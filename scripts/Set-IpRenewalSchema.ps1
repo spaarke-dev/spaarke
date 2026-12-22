@@ -4,7 +4,8 @@
     (the next period only), with the right, the period and its dates, the decision, the outcome, the agent confirmation, the
     payer, the money, the pipeline, the basis facts, the engine output reference, the family stamp and the onboarding landing
     columns. DRY RUN by default; -Apply writes; -Verify checks (read-only, exit 0 / 1); -Probe writes and then deletes a few
-    test rows to prove the key and the column behaviour; -RemovePeriodKey removes the retired period key (opt-in only).
+    test rows to prove the key and the column behaviour; -RemovePeriodKey removes the retired period key (opt-in only);
+    -CheckRowIds counts the rows whose id is not the computed one (read-only).
 
 .DESCRIPTION
     Design: projects/spaarke-ip-module-r1/design.md 9.1 to 9.4 (the record, who creates it, the standing instruction) and
@@ -64,7 +65,12 @@
 
 .PARAMETER RemovePeriodKey
     Its own mode: deletes the alternate key sprk_iprenewal_rightperiod, and nothing else, when the environment has it, then
-    publishes the table. A dry run unless -Apply is also passed. Re-runnable. Run it with -Apply only on the owner's go.
+    publishes the table. A dry run unless -Apply is also passed. Re-runnable: a re-run publishes too, so a run that stopped before
+    the publish is completed by running it again. Run it with -Apply only on the owner's go.
+
+.PARAMETER CheckRowIds
+    Its own mode, read-only: counts the renewal rows whose id is not the one computed from their right, design item and period
+    number (IpRenewalPeriodRules.RowIdOf). Prints counts only. Exit 0 when there are none, else 1.
 
 .PARAMETER Probe
     Writes test rows (a family, rights, a design item and renewal rows), proves the required members, the column types and
@@ -77,6 +83,7 @@
     pwsh scripts/Set-IpRenewalSchema.ps1 -Probe
     pwsh scripts/Set-IpRenewalSchema.ps1 -RemovePeriodKey          # dry run of the key removal
     pwsh scripts/Set-IpRenewalSchema.ps1 -RemovePeriodKey -Apply
+    pwsh scripts/Set-IpRenewalSchema.ps1 -CheckRowIds
 
 .NOTES
     OPERATOR-RUN. Auth: the operator's own `az login` (System Administrator in the environment). No secrets.
@@ -94,12 +101,14 @@ param(
     [switch]$Apply,
     [switch]$Verify,
     [switch]$Probe,
-    [switch]$RemovePeriodKey
+    [switch]$RemovePeriodKey,
+    [switch]$CheckRowIds
 )
 
 $ErrorActionPreference = 'Stop'
 if (@($Apply, $Verify, $Probe | Where-Object { $_ }).Count -gt 1) { throw '-Apply, -Verify and -Probe are separate modes; pass at most one.' }
 if ($RemovePeriodKey -and ($Verify -or $Probe)) { throw '-RemovePeriodKey is its own mode: pass it alone (dry run) or with -Apply.' }
+if ($CheckRowIds -and ($Apply -or $Verify -or $Probe -or $RemovePeriodKey)) { throw '-CheckRowIds is its own mode: pass it alone.' }
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $DryRun = -not $Apply
 $Renewal = 'sprk_iprenewal'
@@ -250,7 +259,7 @@ function New-BoolDef([string]$Schema, [string]$Display, [string]$Description) {
        OptionSet = @{ TrueOption = @{ Value = 1; Label = (New-Label 'Yes') }; FalseOption = @{ Value = 0; Label = (New-Label 'No') } } }
 }
 
-$ModeText = if ($RemovePeriodKey) { if ($Apply) { 'REMOVE PERIOD KEY' } else { 'REMOVE PERIOD KEY, DRY RUN (read-only; add -Apply to delete)' } } elseif ($Apply) { 'APPLY' } elseif ($Verify) { 'VERIFY (read-only)' } elseif ($Probe) { 'PROBE (writes and deletes test rows)' } else { 'DRY RUN (read-only; pass -Apply to write)' }
+$ModeText = if ($CheckRowIds) { 'CHECK ROW IDS (read-only)' } elseif ($RemovePeriodKey) { if ($Apply) { 'REMOVE PERIOD KEY' } else { 'REMOVE PERIOD KEY, DRY RUN (read-only; add -Apply to delete)' } } elseif ($Apply) { 'APPLY' } elseif ($Verify) { 'VERIFY (read-only)' } elseif ($Probe) { 'PROBE (writes and deletes test rows)' } else { 'DRY RUN (read-only; pass -Apply to write)' }
 Write-Host ''
 Write-Host "Set-IpRenewalSchema  -  $ModeText" -ForegroundColor White
 Write-Host "Environment: $EnvironmentUrl   Table: $Renewal   Solution: $SolutionUniqueName"
@@ -313,6 +322,34 @@ function Remove-RetiredPeriodKey {
     for ($i = 0; $i -lt 36 -and (Get-RetiredPeriodKey); $i++) { Start-Sleep -Seconds 10 }
     if (Get-RetiredPeriodKey) { throw "key $RetiredPeriodKey is still readable 360 s after the delete; run -Verify later." }
     $State.Changed.Add("key $RetiredPeriodKey"); Write-Host "  DELETED  alternate key $RetiredPeriodKey (reads as gone)" -ForegroundColor Green
+}
+
+# ── Computed row ids ─────────────────────────────────────────────────────────────────────────────────────────────
+# IpRenewalPeriodRules.RowIdOf, step for step (the Pester test compares this function with the C# source).
+function Get-ComputedRowId([guid]$RightId, $DesignItemId, [int]$Period) {
+    $design = if ($DesignItemId) { ([guid]$DesignItemId).ToString('D') } else { '-' }
+    $text = "ip-renewal-period|$($RightId.ToString('D'))|$design|$($Period.ToString([cultureinfo]::InvariantCulture))"
+    [byte[]]$bytes = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($text))[0..15]
+    $bytes[6] = ($bytes[6] -band 0x0F) -bor 0x80
+    $bytes[8] = ($bytes[8] -band 0x3F) -bor 0x80
+    [guid]::new([System.Convert]::ToHexString($bytes))
+}
+
+# Reads every renewal row (all pages) and returns how many there are and how many have another id than the computed one.
+function Read-RowIdCounts {
+    $path = 'sprk_iprenewals?$select=sprk_iprenewalid,_sprk_rightid_value,_sprk_designitemid_value,sprk_periodnumber'
+    $rows = 0; $other = 0
+    while ($path) {
+        $page = Invoke-Dv -Path $path
+        if ($null -eq $page -or $null -eq $page.PSObject.Properties['value']) { throw 'the renewal rows could not be read; nothing was counted.' }
+        foreach ($r in $page.value) {
+            $rows++
+            if (-not $r._sprk_rightid_value -or $null -eq $r.sprk_periodnumber) { $other++; continue }
+            if ((Get-ComputedRowId $r._sprk_rightid_value $r._sprk_designitemid_value $r.sprk_periodnumber) -ne [guid]$r.sprk_iprenewalid) { $other++ }
+        }
+        $path = $page.PSObject.Properties['@odata.nextLink']?.Value
+    }
+    [pscustomobject]@{ Rows = $rows; Other = $other }
 }
 
 # ── Verify helpers ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -559,15 +596,22 @@ function Invoke-Probe {
 try {
     if ($Probe) { Invoke-Probe; exit 0 }
 
+    if ($CheckRowIds) {
+        $counts = Read-RowIdCounts
+        Write-Host "Renewal rows: $($counts.Rows). With another id than the computed one: $($counts.Other)."
+        if ($counts.Other -gt 0) { Write-Host 'FAIL: every renewal row must have its computed id.' -ForegroundColor Red; exit 1 }
+        Write-Host 'PASS: every renewal row has its computed id.' -ForegroundColor Green
+        exit 0
+    }
+
     if ($RemovePeriodKey) {
         Write-Host ''
         Write-Host "Remove the retired alternate key $RetiredPeriodKey" -ForegroundColor Cyan
         Remove-RetiredPeriodKey
         if ($DryRun) { Write-Host 'DRY RUN: nothing was written. Re-run with -RemovePeriodKey -Apply.' -ForegroundColor Cyan; exit 0 }
-        if ($State.Changed.Count -gt 0) {
-            Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$Renewal</entity></entities></importexportxml>" } | Out-Null
-            Write-Host '  customizations published' -ForegroundColor Green
-        }
+        # Always: a run that stopped between the delete and the publish is completed by running it again.
+        Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$Renewal</entity></entities></importexportxml>" } | Out-Null
+        Write-Host '  customizations published' -ForegroundColor Green
         Write-Host 'Done. Run -Verify to check.' -ForegroundColor Green
         exit 0
     }

@@ -14,9 +14,13 @@ Ruling: end of `defer-issues.md`, "Renewal period key, 2026-12-22" (uac-r2 AGREE
 
 Before it: data-onboarding-r1 confirms that rows are found by the landing key or the computed id, and that imported rows are created with the computed id (ruling point 6).
 
+Order (uac-r2, 2026-12-22): PeriodStanding is merged with the three columns on its secured list, and a field-security script that carries them exists. Then uac-r2 runs both dry runs and asks the owner once for both steps.
+
+First, read-only: `-CheckRowIds` counts the rows whose id is not the computed one for their right, design item and period. It must be 0.
+
 Both steps in one session:
 
-1. Remove the key: `pwsh scripts/Set-IpRenewalSchema.ps1 -RemovePeriodKey` (dry run), then `-RemovePeriodKey -Apply`, then `-Verify` (the key reads as absent).
+1. Remove the key: `pwsh scripts/Set-IpRenewalSchema.ps1 -RemovePeriodKey` (dry run), then `-RemovePeriodKey -Apply`, then `-Verify` (the key reads as absent). If the delete takes longer than 360 s the script stops before the publish: run `-RemovePeriodKey -Apply` again, which publishes.
 2. Secure `sprk_rightid`, `sprk_designitemid` and `sprk_periodnumber` with the field-security script that carries them (not this one). Read stays for everyone who can read the row; only the BFF writer profile may create or update them. Then `-Verify` here reports all three as field-secured, and a person's read of the grid and the form is tested.
 
 The renewal switch stays off until all three are secured.

@@ -302,6 +302,13 @@ function Initialize-EbillingSchema {
 function Invoke-Dv {
     param([string]$Path, [string]$Method = 'GET', $Body, [hashtable]$ExtraHeaders, [switch]$NoRetry)
     Add-Call "$Method $Path"
+    if ($Path -like 'http*page2') { return [pscustomobject]@{ value = @($script:Org.rows | Select-Object -Skip 1 | ForEach-Object { [pscustomobject]$_ }) } }
+    if ($Path -like 'sprk_iprenewals*') {
+        if ($null -eq $script:Org.rows) { return $null }
+        $first = [pscustomobject]@{ value = @($script:Org.rows | Select-Object -First 1 | ForEach-Object { [pscustomobject]$_ }) }
+        if (@($script:Org.rows).Count -gt 1) { $first | Add-Member -NotePropertyName '@odata.nextLink' -NotePropertyValue 'https://example.invalid/page2' }
+        return $first
+    }
     if ($Method -eq 'DELETE' -and $Path -match '/Keys\((.+)\)$') { $id = $Matches[1]; $script:Org.keys = @($script:Org.keys | Where-Object { $_.MetadataId -ne $id }) }
 }
 function Invoke-RestMethod { [pscustomobject]@{ value = @([pscustomobject]@{ solutionid = 'sol'; ismanaged = $false }) } }
@@ -353,9 +360,9 @@ Export-ModuleMember -Function *
         $script:SourceKey = @{ SchemaName = 'sprk_iprenewal_source'; KeyAttributes = @('sprk_sourceid', 'sprk_sourcesystem'); EntityKeyIndexStatus = 'Active'; MetadataId = 'key-source' }
         $script:PeriodKey = @{ SchemaName = 'sprk_iprenewal_rightperiod'; KeyAttributes = @('sprk_designitemid', 'sprk_periodnumber', 'sprk_rightid'); EntityKeyIndexStatus = 'Active'; MetadataId = 'key-period' }
 
-        function script:Invoke-Schema([string[]]$Switches, [object[]]$Keys, [string[]]$Secured = @()) {
+        function script:Invoke-Schema([string[]]$Switches, [object[]]$Keys, [string[]]$Secured = @(), $Rows = $null) {
             foreach ($n in $script:FakeColumns.Keys) { $script:FakeColumns[$n].secured = $n -in $Secured }
-            @{ keys = @($Keys); columns = $script:FakeColumns } | ConvertTo-Json -Depth 6 | Set-Content $script:OrgFile
+            @{ keys = @($Keys); columns = $script:FakeColumns; rows = $Rows } | ConvertTo-Json -Depth 6 | Set-Content $script:OrgFile
             Set-Content $script:LogFile -Value $null
             $env:IPR_FAKE_ORG = $script:OrgFile; $env:IPR_FAKE_LOG = $script:LogFile
             try { $out = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -File $script:Copy -EnvironmentUrl 'https://example.invalid' @Switches 2>&1 | Out-String; $code = $LASTEXITCODE }
@@ -421,15 +428,67 @@ Export-ModuleMember -Function *
         $r.Exit | Should -Be 0 -Because $r.Out
         $r.Writes | Should -Be @("DELETE EntityDefinitions(LogicalName='sprk_iprenewal')/Keys(key-period)", 'POST PublishXml')
     }
-    It '-RemovePeriodKey -Apply writes nothing when the key is already gone (re-runnable)' {
+    It '-RemovePeriodKey -Apply deletes nothing and still publishes when the key is already gone (completes an interrupted run)' {
         $r = Invoke-Schema @('-RemovePeriodKey', '-Apply') @($script:SourceKey)
         $r.Exit | Should -Be 0 -Because $r.Out
         $r.Out | Should -Match 'sprk_iprenewal_rightperiod is not present'
-        $r.Writes | Should -BeNullOrEmpty
+        $r.Writes | Should -Be @('POST PublishXml')
     }
     It 'refuses -RemovePeriodKey together with -Verify or -Probe' {
         foreach ($mode in '-Verify', '-Probe') {
             $r = Invoke-Schema @('-RemovePeriodKey', $mode) @($script:SourceKey, $script:PeriodKey)
+            $r.Exit | Should -Not -Be 0
+            $r.Out | Should -Match 'is its own mode'
+            $r.Writes | Should -BeNullOrEmpty
+        }
+    }
+
+    Context '-CheckRowIds: every renewal row must have its computed id' {
+        BeforeAll {
+            # RowIdOf compiled from the C# source itself, so the script's function cannot drift from it.
+            $cs = Get-Content (Join-Path $PSScriptRoot '../../src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodRules.cs') -Raw
+            $body = [regex]::Match($cs, '(?s)internal (static Guid RowIdOf\(.*?\n    \})')
+            $body.Success | Should -BeTrue
+            Add-Type -TypeDefinition "using System; using System.Globalization; using System.Security.Cryptography; using System.Text; public static class IprRowId { public $($body.Groups[1].Value) }"
+            . ([scriptblock]::Create(([regex]::Match($script:Text, '(?s)function Get-ComputedRowId.*?\n\}').Value -replace '^function ', 'function script:')))
+            $script:RightA = [guid]'11111111-2222-4333-8444-555555555555'
+            $script:DesignA = [guid]'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+            function script:Row($Right, $Design, $Period, $Id) {
+                @{ sprk_iprenewalid = "$(if ($Id) { $Id } else { [IprRowId]::RowIdOf($Right, $Design, $Period) })"; _sprk_rightid_value = "$Right"; _sprk_designitemid_value = $(if ($Design) { "$Design" }); sprk_periodnumber = $Period }
+            }
+        }
+        It 'computes the id the BFF computes, with and without a design item' {
+            foreach ($period in 1, 3, 20, 200) {
+                Get-ComputedRowId $script:RightA $null $period | Should -Be ([IprRowId]::RowIdOf($script:RightA, $null, $period))
+                Get-ComputedRowId $script:RightA $script:DesignA $period | Should -Be ([IprRowId]::RowIdOf($script:RightA, $script:DesignA, $period))
+            }
+        }
+        It 'passes when every row has its computed id, on every page, and when there are no rows (must-not-fire)' {
+            $r = Invoke-Schema @('-CheckRowIds') @($script:SourceKey) -Rows @((Row $script:RightA $null 3), (Row $script:RightA $script:DesignA 1))
+            $r.Exit | Should -Be 0 -Because $r.Out
+            $r.Out | Should -Match 'Renewal rows: 2\. With another id than the computed one: 0'
+            $r.Writes | Should -BeNullOrEmpty
+            $r = Invoke-Schema @('-CheckRowIds') @($script:SourceKey) -Rows @()
+            $r.Exit | Should -Be 0 -Because $r.Out
+            $r.Out | Should -Match 'Renewal rows: 0\.'
+        }
+        It 'fails with the count when a row on a later page has another id, right, design item or period (must-fire)' {
+            $good = Row $script:RightA $null 3
+            $id = $good.sprk_iprenewalid
+            $rows = @($good, (Row $script:RightA $null 4 $id), (Row $script:DesignA $null 3 $id), (Row $script:RightA $script:DesignA 3 $id), (Row $script:RightA $null 5 ([guid]::NewGuid())))
+            $r = Invoke-Schema @('-CheckRowIds') @($script:SourceKey) -Rows $rows
+            $r.Exit | Should -Be 1 -Because $r.Out
+            $r.Out | Should -Match 'Renewal rows: 5\. With another id than the computed one: 4'
+            $r.Out | Should -Not -Match $id
+            $r.Writes | Should -BeNullOrEmpty
+        }
+        It 'fails, never passes, when the rows could not be read' {
+            $r = Invoke-Schema @('-CheckRowIds') @($script:SourceKey)
+            $r.Exit | Should -Not -Be 0
+            $r.Out | Should -Not -Match 'PASS'
+        }
+        It 'is its own mode' {
+            $r = Invoke-Schema @('-CheckRowIds', '-Apply') @($script:SourceKey) -Rows @()
             $r.Exit | Should -Not -Be 0
             $r.Out | Should -Match 'is its own mode'
             $r.Writes | Should -BeNullOrEmpty
