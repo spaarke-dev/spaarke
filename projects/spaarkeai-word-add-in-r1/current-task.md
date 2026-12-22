@@ -7,11 +7,11 @@
 | Field | Value |
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | 165: PR #4462, CI green. 164: PR #4467 open, CI running. 166 step 1: with uac-r2 for review |
-| **Next Action** | Ask the owner for both merges (#4462 now, #4467 when green). 166: repeat checks, then uac-r2's findings |
+| **Status** | 165 merged (#4462, 4bddecfae8), not deployed. 164: PR #4467, owner approved the merge 2026-12-22, one advisory check still running. 166 step 1: with uac-r2 |
+| **Next Action** | 164: merge #4467 at 31f5091b85 once its last check passes, confirm the add-in deploy run, then POML + TASK-INDEX. 165: ask for a dev BFF deploy (uac-r2 runs it), then time a save. 166: send uac-r2 the repeat numbers |
 
 ## Lanes
-- **165** — `C:\wt165`, `task/wai-165-save-enrichment-background`, d3b08fb27c. Full review done, 3 findings handled, fix diff re-checked by the main session. PR #4462. Merge only on the owner's go. After merge: POML + TASK-INDEX, then the time is measured on dev after a deploy.
+- **165** — merged 2026-12-22 (PR #4462, 4bddecfae8). Owed: dev BFF deploy (owner's go), then time a new email save (was 21.8 s).
 - **164** — `C:\wt164`, `task/wai-164-remove-email-save-again`, 31f5091b85. Reviewed, 4 findings fixed, fix diff re-checked by the main session. PR #4467. Merge only on the owner's go; merging deploys the add-in site to dev (no manifest change). Then a live Outlook check.
 - **166 step 1** — `C:\wt166`, `task/wai-166-change-filing-fewer-reads`: built, not pushed; keep HEAD at df14e6973a until uac-r2's two passes are back. An agent is repeating the fail-before runs, Secure-move read counts and the timed-out test class (no commits). After the passes: add a log line for a fault not raised because the cap came first (type and table only) with tests for both orders, plus their findings, then push + PR. R3 reader test: edit in step 2 only, under uac-r2's B4 limits (one separately named id comparison on a found, cached team; nothing found reads fresh; the reconciler pass is not a caller).
 - **166 step 2** — separate PR after step 1 passes: one family walk, approved repeats, S19 parallel reads. Binding rulings and the call inventory: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).

@@ -3,7 +3,7 @@
   <metadata>
     <title>Office save: run email enrichment in a background job</title>
     <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <model-tier>opus</model-tier>
     <effort>high</effort>
@@ -43,4 +43,11 @@
     <criterion testable="true">Release build 0/0; ArchTests and the affected BFF tests pass; publish size reported.</criterion>
   </acceptance-criteria>
   <escalation><trigger>The envelope cannot be rebuilt from stored data with the same content, or the payload would have to carry email content.</trigger></escalation>
+  <notes>
+    Merged 2026-12-22 (PR #4462, 4bddecfae8) on the owner's go. Not deployed; the time saved is not measured yet.
+    Built by extending CommunicationPostSendJobHandler with a CapturedIncoming payload flag; enrichment of a saved email starts at most once (marker :enrich-started, Warning event 50427).
+    Known limits: host death during enrichment leaves later steps undone (Warning only); a lost cache marker with no review row can repeat a task and its notifications.
+    Filed: #4448 (HTML body missing on rebuild), #4451 (customer staging slot takes queue jobs; check before a stamp takes this build).
+    rework: fix-round-1 task 165
+  </notes>
 </task>
