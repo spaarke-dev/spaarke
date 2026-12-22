@@ -267,6 +267,30 @@ public class EngineInvariantTests
             Caller, It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact(DisplayName = "Record number: a field-mapping push rule aimed at the event's number is skipped; the rest is written")]
+    public async Task TheFieldMappingPush_SkipsARuleAimedAtTheRecordNumber()
+    {
+        var (updated, failed, skipped, errors, results) = await Push(Rule("sprk_name", "sprk_description"), Rule("sprk_name", "sprk_eventnumber"));
+
+        (updated, failed, skipped).Should().Be((1, 0, 0));
+        errors.Should().BeEmpty();
+        results.Should().ContainSingle(r => r.Status == FieldMappingStatus.Skipped).Which.ErrorMessage
+            .Should().Contain("sprk_eventnumber").And.Contain("cannot be changed");
+        _writes.Verify(w => w.UpdateExistingRecordFieldsAsync(
+            Event, Row, It.Is<Dictionary<string, object?>>(f => f.Count == 1 && f.ContainsKey("sprk_description")),
+            Caller, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact(DisplayName = "Record number: a playbook's output mapping is refused the event's number, and nothing is written")]
+    public async Task TheOutputMapping_IsRefusedTheRecordNumber()
+    {
+        var mapping = () => Handler().UpdateAsync(
+            Event, Row, new Dictionary<string, object?> { ["sprk_EventNumber"] = "EVT-999999" }, ConcurrencyMode.None, maxRetries: 1, CancellationToken.None);
+
+        (await mapping.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(RecordTableRules.FixedAfterCreateReasonCode);
+        _writes.Invocations.Should().BeEmpty();
+    }
+
     // ── The user due-date route (Path A: it keeps refusing the final due date) ─────────────────────────────────────
 
     [Fact(DisplayName = "305 Path A: the user due-date route binds only a due date and an assignee, and its PATCH never names the final due date or a stamp")]
