@@ -11,11 +11,11 @@
 
 ## Now — read first
 
-- **IN REVIEW: ISS-080 (#4432), Procedure create fails.** PR #4443, head 902f35baae, worktree `C:\wt080`, branch `fix/ebilling-iss080-procedure-owner`. Sent 2026-12-22 to uac-r2 (two access passes) and ontology-r1.
+- **IN REVIEW: ISS-080 (#4432), Procedure create fails.** PR #4443, head 0ff1101a52, worktree `C:\wt080`, branch `fix/ebilling-iss080-procedure-owner`. Sent 2026-12-22 to uac-r2 (two access passes) and ontology-r1.
   - uac-r2 ruling 2026-12-22: Procedures and versions are owned by the customer's restricted-content owner team through a named context (`ForProcedure`), NOT added to RestrictedContentTableSet.
   - Tests: unit 67,860/0 (the 39 failures before the restart did not come back), integration 357/0, Pester 86/0. ArchTests 3597/0 before the rebase.
   - **NEXT ACTION:** rerun ArchTests on the PR head and measure publish size against fresh master (scratchpad `pub080.ps1`; wait for 12 GB free memory), add both to the PR body. Then answer review findings; merge on the owner's go.
-  - Open with uac-r2: whether `config/secure-record-owner-role.json` should list the two Procedure tables.
+  - uac-r2 decided 2026-12-22: `secure-record-owner-role.json` never lists the Procedure tables; a caller in the Secure Record unit is refused instead (done in 0ff1101a52, 6,473 related tests pass; the full unit run was on the commit before).
   - Still open in #4432: the page title says "not known" for a definite failure (ProceduresPage; separate page change).
   - Live step after PR approval, before the BFF build: Set-CustomerOwnerTeams.ps1 dry run / -Apply / -Verify on dev, only on the owner's go relayed from uac-r2's session. Then retest create + form button as the test user, remove the temporary access (shared notes), close 196.
   - Test runs: split the unit suite into parts and check free memory first; other sessions' runs can fill the PC.
