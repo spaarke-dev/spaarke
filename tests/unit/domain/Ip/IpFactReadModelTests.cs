@@ -390,6 +390,40 @@ public class IpFactReadModelTests
         (At(none, "renewalInstruction.code"), At(none, "renewalInstruction.source")).Should().Be(("ASK", "DEFAULT"));
     }
 
+    /// <summary>
+    /// Task 064c-1 characterization, written against the 1.5.0 builder BEFORE the resolver was switched: the TOP of <c>renewalInstruction</c>
+    /// (code, source, fromPeriod, serviceStartDate) is the first level that holds an instruction, whatever its from-period, for every
+    /// combination of the three levels. 1.6.0 adds <c>belowFromPeriod</c> beneath it and changes nothing here.
+    /// </summary>
+    [Fact]
+    public void RenewalInstruction_TopOfTheDocument_IsTheFirstLevelHoldingAnInstruction_ForEveryCombination()
+    {
+        long?[] values = [null, 659490000, 659490002, 659490003];
+        int?[] froms = [null, 4];
+        var checkedCombinations = 0;
+        foreach (var r in values) foreach (var rf in froms) foreach (var p in values) foreach (var pf in froms) foreach (var f in values) foreach (var ff in froms)
+        {
+            var doc = Fixtures.Build("patent-family.json", "pat-ep-up",
+                rightInstruction: r is null ? null : (r.Value, rf, "2027-01-01"), parentInstruction: p, parentInstructionFrom: pf,
+                familyInstruction: f, familyInstructionFrom: ff);
+
+            var (value, from, source, start) =
+                r is not null ? (r, rf, "RIGHT", "2027-01-01")
+                : p is not null ? (p, pf, "PARENT", (string?)null)
+                : f is not null ? (f, ff, "FAMILY", (string?)null)
+                : ((long?)null, (int?)null, "DEFAULT", (string?)null);
+            var why = $"right {r}/{rf}, parent {p}/{pf}, family {f}/{ff}";
+
+            At(doc, "renewalInstruction.code").Should().Be(IpFactCodes.RenewalInstruction(value) ?? "ASK", why);
+            At(doc, "renewalInstruction.source").Should().Be(source, why);
+            doc["renewalInstruction"]!["fromPeriod"]?.GetValue<int>().Should().Be(from, why);
+            At(doc, "renewalInstruction.serviceStartDate").Should().Be(start, why);
+            checkedCombinations++;
+        }
+
+        checkedCombinations.Should().Be(4 * 2 * 4 * 2 * 4 * 2);
+    }
+
     // =====================================================================================
     // Task 064h (contract 1.5.0): renewalScope { code, source }, from the one helper W3 and W5 use
     // =====================================================================================
@@ -756,12 +790,12 @@ public class IpFactReadModelTests
         internal static JsonObject Build(
             string file, string key, string? nationalPhaseEntry = null, string? allowance = null, bool linksPending = false,
             (int Period, long? Outcome, string? PaidOn)[]? renewals = null, (int Period, long? Outcome, string? PaidOn)[]? parentRenewals = null,
-            (long Instruction, int FromPeriod, string ServiceStart)? rightInstruction = null, long? parentInstruction = null,
+            (long Instruction, int? FromPeriod, string ServiceStart)? rightInstruction = null, long? parentInstruction = null,
             long? familyInstruction = null,
             (bool IsRight, long Role, string Org, string From, string? To)[]? extraOwners = null,
             (int Period, long? Outcome, int? Covered)[]? coveredRenewals = null,
             (int Period, long? Outcome, int? Covered)[]? parentCoveredRenewals = null, IEnumerable<IpFactRenewal>? extraRenewals = null,
-            long? rightScope = null, long? familyScope = null)
+            long? rightScope = null, long? familyScope = null, int? parentInstructionFrom = null, int? familyInstructionFrom = null)
         {
             using var json = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(FindFixtureDirectory(), file)));
             var root = json.RootElement;
@@ -783,14 +817,14 @@ public class IpFactReadModelTests
             };
             rights[subjectId] = subject;
             if (parentKey is not null && parentInstruction is not null)
-                rights[Stable(parentKey)] = rights[Stable(parentKey)] with { RenewalInstruction = parentInstruction };
+                rights[Stable(parentKey)] = rights[Stable(parentKey)] with { RenewalInstruction = parentInstruction, RenewalInstructionFromPeriod = parentInstructionFrom };
 
             var familyKey = Str(subjectJson, "family")!;
             var familyJson = root.GetProperty("families").EnumerateArray().Single(f => f.GetProperty("key").GetString() == familyKey);
             var firstFiling = Str(familyJson, "firstFiling");
             var family = new IpFactFamily(
                 Stable(familyKey), IpTypeValue(Str(familyJson, "type")!), firstFiling is null ? null : Stable(firstFiling),
-                Str(familyJson, "earliestPriorityDate") is { } d ? DateOnly.Parse(d) : null, Stable("client:" + familyKey), familyInstruction, null, null, familyScope);
+                Str(familyJson, "earliestPriorityDate") is { } d ? DateOnly.Parse(d) : null, Stable("client:" + familyKey), familyInstruction, familyInstructionFrom, null, familyScope);
 
             var links = root.GetProperty("links").EnumerateArray().Select(LinkOf).ToList();
             var owners = OwnershipOf(root, familyKey, extraOwners);
