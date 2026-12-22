@@ -6,11 +6,12 @@
 
 | Field | Value |
 |---|---|
-| Task | 405a, renewal periods to IP (RaiseRenewal handler, W3): `tasks/405a-renewal-periods-to-ip.poml` |
-| Worktree / branch | `spaarke-wt-rre-t405`, `work/spaarke-rules-engine-r1-t405`, based on `work/spaarke-ip-module-r1` 832a536902 (owner, 2026-12-20: lands on master after IP) |
-| Status | in-progress, started 2026-12-21. Rigor FULL, Opus @ high. Step 8 is delegated to one Opus implementer (the change is coupled: one handler, its registration, and IP's pin lists). |
-| Next action | Run Step 9.5 on the implementer's result: an adversarial-reviewer pass, then adr-check. Then send the diff to uac-r2 for two Opus passes. |
-| Open | IP asked (2026-12-21) to add `OfficeZoneId` to IpRenewalPeriod / FromIntent, plus a writer-only column; not yet answered. 405b–d and 410 follow (`notes/task-405-split.md`). |
+| Task | 405a, renewal periods to IP (RaiseRenewal handler, W3, plus the Q-IP-4043 Closed-right skip): `tasks/405a-renewal-periods-to-ip.poml` |
+| Worktree / branch | `spaarke-wt-rre-t405`, `work/spaarke-rules-engine-r1-t405`, head 97fa697072, pushed. Based on IP's `work/spaarke-ip-module-r1` at 832a536902 (owner, 2026-12-20: engine tasks land on master after IP). No PR. |
+| Status | Built and reviewed internally: an Opus adversarial pass found F1, F2 and F4, fixed in 6cd2c970be; a scoped Sonnet re-check found no F-class. Notes: `notes/task-405a-renewal-periods.md`. Publish size +2,642 bytes; no vulnerable packages. |
+| Waiting | uac-r2's two Opus passes on 97fa697072, running since 2026-12-21. |
+| Next action | Fix any uac-r2 findings (resume implementer task "405a", or a new Opus implementer). When IP 064h (FromIntent `officeZoneId`, W3 `scope_off`, renewalScope fact, contract 1.5.0) merges into IP's branch, merge it in and pass `OfficeZoneOf(intent)` to FromIntent. Then mark 405a done (POML status, TASK-INDEX, drift check) and start 405b and 405c in parallel (`notes/task-405-split.md`). |
+| Open | How engine branches land: merge into IP's branch, or a PR to master after IP? This needs the owner's decision. 401 was marked done without the Q-IP-4043 skip, so correct its note. IP was told about its 2 failing tests (RecordProcedureDecisionJobTests K1) and the stale golden file. 405b–d and 410 inputs: the shared-notes file `rules-engine-405-410-inputs.md`. |
 
 ## Quick recovery
 
