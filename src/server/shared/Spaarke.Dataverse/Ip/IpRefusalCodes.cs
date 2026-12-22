@@ -199,6 +199,18 @@ public static class IpRefusalCodes
     /// <summary>A renewal decision on a period that is not open.</summary>
     public const string RenewalPeriodNotOpen = "ip_renewal_period_not_open";
 
+    /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal create names no right, or no period from 1 to
+    /// <see cref="IpRenewalRowId.MaxPeriod"/>.</summary>
+    public const string RenewalIdentityIncomplete = "ip_renewal_identity_incomplete";
+
+    /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal create is not at the id computed from its right, design item and
+    /// period (<see cref="IpRenewalRowId.RowIdOf"/>), or its id column holds another id.</summary>
+    public const string RenewalRowIdInvalid = "ip_renewal_row_id_invalid";
+
+    /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal update names the right, design item or period, and the stored
+    /// row does not show the same value. The three are fixed at create.</summary>
+    public const string RenewalIdentityFixed = "ip_renewal_identity_fixed";
+
     // ── The write path's own (task 021) ───────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An IP check could not decide (a read it needed failed): nothing was written (fail closed). 500.</summary>

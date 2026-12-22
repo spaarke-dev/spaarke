@@ -7,7 +7,7 @@ namespace Spaarke.Dataverse.Ip;
 /// <summary>
 /// spaarke-ip-module-r1: the ONE formula of a renewal row's id. The id is derived from the row's right, design item and period, so every
 /// writer of the same period names the same row. A writer creates the row at this id with Create, never an upsert. The BFF's renewal
-/// writer and an import host both call it.
+/// writer and an import host both call it, and <see cref="IpRenewalRowIdCheck"/> refuses a create at any other id.
 /// </summary>
 /// <remarks>
 /// <para><b>Stored ids depend on it.</b> The input text and the byte steps never change: <c>IpRenewalRowIdTests</c> pins known ids.</para>
