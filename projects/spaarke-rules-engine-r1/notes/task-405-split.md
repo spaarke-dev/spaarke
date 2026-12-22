@@ -59,3 +59,9 @@ The 405 POML predates contract 1.4.0+, the owner decisions of 2026-12-19 and 202
   - Source: RIGHT, FAMILY or DEFAULT. With no value set, the default is ENGINE_MANAGED.
   - 405c keys the planner on these: MONITOR_ONLY drops the instruction Task, OFF plans nothing, ENGINE_MANAGED is as today.
 - **Office zone:** `IpRenewalPeriod.OfficeZoneId` and a trailing `string? officeZoneId` parameter on FromIntent. W3 writes it to `sprk_iprenewal.sprk_officetimezone` (writer-only, mapping-protected) and W5 reads it. The live column waits on the owner's go.
+
+## Changes to the split (2026-12-22)
+
+- **405c is now the planner only** (renewal scope, do-not-renew, the closed record Task). The reconcile moved to a new **405e**, because it needs 405b's close-by-Action write and 405c's created-closed Task. 405b and 405c run in parallel; 405e follows both; 405d and 410 follow 405e.
+- **Landing (owner, 2026-12-22):** engine tasks merge into `work/spaarke-ip-module-r1` after uac-r2 AGREE, and reach master with IP. 405a landed there at 2b74fa1f7b.
+- **Abandoned on a renewal due or grace Task** is refused in 405b and pointed to the decision flow (ip-064-answers R2.4). Until 410 is built, a renewal cannot be abandoned from its Task.
