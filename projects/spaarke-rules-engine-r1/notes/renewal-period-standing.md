@@ -20,6 +20,24 @@ W5 may trust the stored outcome, decision, actor, payment facts and closed reaso
 
 Across deliveries, on Settled: nothing created yet, create nothing; some open Tasks exist (due but not grace), create no more and leave them for 405g; only the record exists, create nothing.
 
+## Turning the renewal switch on: the one list (uac-r2, 2026-12-22)
+
+`Rules:IpRenewals:Enabled` is off by default. This list is **per environment**, and it is the only copy: other notes point here. uac-r2 checks against it and makes the settings change.
+
+| # | Condition | State on 2026-12-22 |
+|---|---|---|
+| 1 | IP 064c-1 to 064c-4 reviewed and landed | 064c-1 built, in test |
+| 2 | 405b and 405c reviewed and landed, including 405b's refusal of engine renewal Tasks on the event complete route | both in progress |
+| 3 | IP's PeriodStanding commit reviewed (with 405c) and landed | in progress |
+| 4 | Engine tasks 405d, 405e, 405f and 405g landed; 405d and 405e each with a test that a reopened period gets its open Tasks back | not started |
+| 5 | The switch's own code: `RaiseRenewalHandler.ApplyAsync` refuses when off, and tests pin the accepted values | built (e13650f4dc), not landed |
+| 6 | Field security live, the full list from 405a and 064c section 6.1: `sprk_lifecycle`, `sprk_officetimezone`, grace end, due date, `sprk_event.sprk_intentkey`; the `sprk_iprenewal` outcome, decision, actor and payment facts, and every other column the Settled test reads; the closed reason on the right. `-Verify` passes on the target environment | not live |
+| 7 | Native Create and Delete on `sprk_iprenewal` removed from the IP roles, and verified on the target environment | not done |
+| 8 | All of it in one deployed build that has passed uac-r2's gate with the switch still off | - |
+| 9 | Then the setting, as its own step, by uac-r2 on the owner's go | - |
+
+Renewals planned while the switch was off are not replayed: the affected rights need a re-plan (405g).
+
 ## What later tasks owe
 
 Settled creates no Task, and two Settled cases can be reversed. The task that reverses one must create the period's ordinary open Tasks, with a test, because the stored plan will not. uac-r2 makes this a condition for turning the switch on in any environment:
