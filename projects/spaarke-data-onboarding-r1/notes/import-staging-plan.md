@@ -68,3 +68,14 @@
 - **Teardown:** after the load, the migration role is removed from the user (or the user disabled), with a read-back.
 - **Owner-team Read:** for every team the owner route can pick for a table (BU default teams and the A2 fallback team), prove the team holds a role with Read on that table.
 - **DEV proof, once, in task 034's dry run:** a create with a team owner is refused without Assign and succeeds with it. Record counts and codes only (no ids), then delete the test rows. It is a live DEV action and needs the owner's OK when it runs.
+
+## Post-load reconcile capacity (uac-r2 measurement, DEV, 2026-12-22)
+
+A load test wrote 53,600 `sprk_event` rows. The External-team pass of the share job (`ExternalTeamShareSynchronizer.ListModifiedSinceAsync`) reads at most 500 changed rows per table every 2 minutes, oldest first, with no filter for bulk-written rows: about 15,000 rows an hour per table. It stayed at that limit for 24 runs (about 46 minutes). While it drains, a real change in the same table waits its turn for its external-access update. The access-permission reconcile job has a separate limit of 500 writes per run.
+
+**Against our targets:** NFR-01 loads Mid (2.4 to 2.8 million rows) in 8 hours or less. A single table of 1 million rows would take about 67 hours to drain at 15,000 an hour. The per-table split is not measured, so this is arithmetic, not a forecast. Reported to uac-r2 as too slow for Mid.
+
+Required before slice 4f and any customer load:
+1. The pacing trial (with the access-permission job) measures this list per table and states how long a real change would wait.
+2. Either the load rate stays below what the pass drains, or the import runs before the customer's outside users are switched on.
+3. Runbook: the import is not finished until the pass reports fewer than 500 rows for every imported table.
