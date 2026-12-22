@@ -1,117 +1,51 @@
-# Current Task State
+# Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-16 (196 entry points live on dev, awaiting owner check; ISS-076 PR #4354 in uac-r2 review; task 201 fix round done)
-> History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
+> **Last Updated:** 2026-12-22 22:20Z (context-handoff)
+> Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
-## Owner mode
+## Quick Recovery (READ THIS FIRST)
 
-- "Continue with open work items that are available." Keep `notes/owner-testing-checklist.md` current.
-- The owner works over Remote Control. The closing message says what was done and what failed, plus the decisions needed, as questions with reply choices.
+| Field | Value |
+|---|---|
+| **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
+| **Step** | Fix round before the owner's retest (checklist section AT) |
+| **Status** | Waiting: GitHub CI and uac-r2's pass 2 on PR #4460; one owner answer (#4465) |
+| **Next Action** | When CI on #4460 finishes, send uac-r2 the result, naming "Full Unit Tests (Debug) / rest". Do not poll CI. Then wait for pass 2 |
 
+**Uncommitted:** nothing in this worktree or in `C:\wt082`, `C:\wt083`, `C:\wt084`.
 
-## Now — read first
+## Open work
 
-- **ISS-080 (#4432): PR #4443 MERGED 2026-12-22, merge commit 6dac9a31394962581efea7aadf402d42937e2168.** NOT live. uac-r2 has the SHA; provisioning-r1 told about the control-plane build.
-  - Next is uac-r2's: owner-team script dry run and role reads, `-Apply` on the owner's go in uac-r2's session, `-Verify`, then the BFF build (also a go). Change nothing live from here.
-  - Then the owner retests create as Test User 1 (checklist section AT). Test as an administrator NOT homed in the root unit.
-  - #4432 stays open for the page title "Whether the Procedure was created is not known" on a definite failure. Worktree `C:\wt080` can go once #4460 is merged.
-- **PR #4460 NEW HEAD b304dcc364b4532bfd2f984954e8f6be0dc5d6b2 (2026-12-22):** fixes for uac-r2's pass 1 (no answer = system_failure, timeouts, `sprk_procedure` writer-only). uac-r2 checks the diff from d20b89b514, then runs pass 2 on this head, then #4470. ontology-r1 must be told of the server commit after its sign-off. Hold this head. Filed ISS-085 (#4482), ISS-086 (#4483). Older head SHAs below are superseded.
-- **ISS-082 (#4452): PR #4460**, base master since the merge. Worktree `C:\wt082`, head abc98c141a.
-  - `StoredFileService.GetCallerRightsOnParentAsync`: Read on the version plus Write on its Procedure (uac-r2 ruling; it read the source at 97bf2d8121 and agrees). `CanDraft` already needs Read on the rule set.
-  - Publish size measured 2026-12-22: 43.490 MB both sides, 185 files, delta 0.000 (master 16f9b560a2). Master merged into the branch on GitHub (update-branch); `C:\wt082` is behind: pull when the local run has ended.
-  - READY FOR REVIEW at **d20b89b5143ed253e83a12f4cd4e47e697593797**. ontology-r1 AGREE 2026-12-22. uac-r2's two passes asked for.
-  - Local full run on abc98c141a (scratchpad `run82/*.txt`): six failures in unrelated areas, every class passes alone (chat one is #1633). rest 36,777/5, integration 357/0, ArchTests 3,597/0, all in the PR body. CI all green on d20b89b514 (49 pass); uac-r2 wants CI green on this head including ArchTests, and the name and error of any of the six that fails there. Hold the head until both passes are back; add them to the PR body BEFORE merge. Then CI green and the owner's go.
-- **ISS-084 (#4466): PR #4470, out of draft for CI**, worktree `C:\wt084`, head d61a28b55f, diff reviewed here and follows the ruling. Size delta -0.001 MB; Pester 21/0 in CI. Sent 2026-12-22 to uac-r2 (one pass) and ontology-r1. CI: all green except `Full Unit Tests / rest`, still running. The role step comes before the build, on the owner's go in uac-r2's session.
-  - ontology-r1 AGREE at d61a28b55f (2026-12-22); CI all green (53 pass). #4460 merges first; **then take master into #4470 and rerun CI before its merge** (both change RateCardImportEndpoints.cs and its tests). Tell uac-r2 and ontology-r1 the new head.
-  - provisioning-r1 has no objection at d61a28b55f (2026-12-22); tell it if H11c or the grants file changes before the merge. **Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF** (an older control plane stops on the extra Creates). It adds the three Creates to the next release's expectations file.
-- **ISS-083 (https://github.com/spaarke-dev/spaarke/issues/4465):** version publish ignores rate cards (fails safe: findings). uac-r2 agreed: refuse a Draft card or conflicting Published cards. STOPPED before coding (`C:\wt083` clean): the copied Draft card of a new version could never be cleared, so the Draft rule would block the version. **Owner question open 2026-12-22, recommendation CHANGED after uac-r2's advice:** Drafts do not block; refuse only no Published card or conflicting Published cards (conflict = what billing calls ambiguous, same code); the page lists leftover Drafts with their firm before publishing; guard test that billing reads Published only. Do not deactivate Drafts on import. One uac-r2 pass. Detail in the #4465 comment. Build after #4460 merges. HOLD the heads of #4460 and #4470 until uac-r2 reports.
-  - Until then the import, publishing a card and version 2 of a Rate card Procedure are refused for this role: put that in the test plan.
-- Drafting from a unit below the customer's top unit is refused by design (EB-D-162, rule set Read is Deep). The role guide must say: give the role to people homed in the customer's top unit, not the root. Changing it reopens EB-D-162 (owner question).
-- Owner answered 2026-12-22: leave git history as it is; the temporary test access stays until the test is done. Open owner decision: ISS-081 (#4433), who may open the Spaarke Administration app.
+- **PR #4460 (ISS-082, #4452)** version rights = Read on the version plus Write on its Procedure. Worktree `C:\wt082`, branch `fix/ebilling-iss082-version-rights`.
+  - Head **b304dcc364b4532bfd2f984954e8f6be0dc5d6b2. HOLD IT** until uac-r2's pass 2 is back.
+  - uac-r2: pass 1 fixes accepted 2026-12-22. Pass 2 (tests) runs when it has a free slot.
+  - ontology-r1: agreed at d20b89b514; asked whether that stands on b304dcc364, no answer yet.
+  - CI started 22:14Z. Then: owner's go, and `gh pr merge 4460 --merge --match-head-commit <full SHA>`.
+- **PR #4470 (ISS-084, #4466)** rate card rights for billing administrators. Worktree `C:\wt084`, head **d61a28b55f1eaa13f0a36e435ab94af8905578ef, hold it**. CI green; ontology-r1 agrees; provisioning-r1 has no objection; uac-r2's one pass follows #4460.
+  - After #4460 merges: take master in, rerun CI, tell uac-r2, ontology-r1 (and provisioning-r1 if H11c or the grants file changes) the new head, then the owner's go.
+  - Dev order: role script, then BFF build, each on the owner's go in uac-r2's session. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
+- **ISS-083 (#4465)** version publish ignores rate cards. Nothing coded; `C:\wt083` is clean. Build after #4460 merges, own PR, one uac-r2 pass plus ontology-r1. Waits for the owner question below.
+- **ISS-080 (#4432)** PR #4443 merged as 6dac9a3139, NOT live. uac-r2 runs the owner-team script and the build on the owner's gos in its session. Do not test Procedure create before its LIVE notice. #4432 stays open for the page title shown on a definite failure.
+- **Filed 2026-12-22:** ISS-085 (#4482, who published is not recorded; before a customer), ISS-086 (#4483, Read on the version for dates, publish and retire), and the same timeout filter in `StoredFileService.TryReadRowAsync` (issue number in `notes/defer-issues.md`, ISS-087).
 
+## After uac-r2's LIVE notice
 
-- **task 207** ✅ closed 2026-12-13: merged 7df77d8378 (#4204); live on dev (BFF candidate 81 e919ae9070 and later; RecordSectionPcf 1.0.4.0 imported 2026-12-13 04:12Z; layout applied from master 19:18Z after a stale-script apply, see CLAUDE.md gotcha 2026-12-13). Owner check AS passed 2026-12-13. ontology-r1 post-merge review AGREE; owner accepted note 2; owner decided pending stays bucketed by invoice date. ISS-073 #4169 recurred (stored customcontrols row 1.0.1). C:\wt207 (detached at origin/master) can be removed with scripts/worktree/Remove-WorktreeSafe.ps1.
-- **ACTIVE: task 196** (FULL). Page PR #4306 merged 02cf5ef66a; build 90 LIVE on dev 2026-12-16T04:21Z with sprk_procedurespage + sprk_rulereviewpage (gate result pending). Build 90 GATE PASS. Entry points: **PR #4370 MERGED** 2026-12-16 as 3b8c91e527 (head aac7e848c4, uac-r2 AGREE; ontology-r1: not theirs; C:\wt196c): Deploy-EbillingFormsViews -SiteMapOnly adds subarea_eb_procedures; Deploy-EbillingProcedureRibbon.ps1 + sprk_procedure RibbonDiff; apexport_ribbon.js v1.3.0 openProceduresPage. Sitemap XML in SpaarkeMaster NOT changed (SpaarkePackageScope guard: page not packaged; lands with the release that packages it). DEV 2026-12-16: uac-r2 deployed apexport_ribbon.js v1.3.0 (owner go there); on owner go here, from master ef1057e236 (C:\wt207) with uac-r2 BEFORE/AFTER notices: -SiteMapOnly applied (sprk_SpaarkeAdministration b3e6c66f; WhatIf re-run changed 0) and ProcedureRibbons -Apply + -Verify PASS (scoped publish, 1 entity). Owner check 2026-12-21: nav entry + Procedures page PASS (dev has 0 Procedures). Button untested: owner's New Procedure refused record_owner_restricted_content_team_unresolved (AnswerIsRootBusinessUnit) because the owner's user sits in root BU "Spaarke" (Restricted Content Owners team is in Spaarke Business Unit 1) - by design (UAC owner round 136), decision pending. Rule Review: list empty is correct (dev rule sets are Docketing, not Billing); New Rule Set button shows. Copilot: "None" correct (dev has no finance Threshold policy; POL-MATTER-NOBUDGET is Existence, excluded by 201 design). 2026-12-22: a TEMPORARY dev test-access change is live for this test; details and the undo step are in the shared session notes folder, file ebilling-r1-temp-dev-access.md (not in the repo, uac-r2 request). Undo on the owner's word, via uac-r2. Finding: app sprk_SpaarkeAdministration admits only System Administrator / System Customizer, so a billing admin cannot reach its Procedures / Rule Review entries; test runs in Matter Management. Dev role or permission changes need the owner's go relayed from uac-r2's session; never write who holds which role into the repo, issues or PRs. When work/ebilling-r1 next merges to master: SQUASH only (a merge commit would carry d7314f9953 and 6a6e091ea4 into master) and delete the messages that describe the test-access change from the squash body (uac-r2 condition). Test 2026-12-22: create FAILS (ISS-080 https://github.com/spaarke-dev/spaarke/issues/4432: default team cannot own sprk_procedure). Asked uac-r2 for the owner-team ruling and who builds it. App access gap = ISS-081 https://github.com/spaarke-dev/spaarke/issues/4433. NEXT: uac-r2 ruling, fix PR, dev role script (owner go via uac-r2), deploy, then retest create + button; step 6 read-only forms; close 196.
-- **ISS-076 #4301: PR #4354 MERGED** 2026-12-16 as c8ef7329f4 (head ee3c596f92, uac-r2 AGREE). NEXT: dev via uac-r2 (BFF + sprk_rulereviewpage, owner go in uac-r2), owner check on dev, then close ISS-076 / #4301. Follow-up render test noted on #4342. #4351 (503 on probe fault): owner 'next round'.
-- **Task 201: PR #4357 MERGED** 2026-12-16 as bbf2671ca0 (head 6bedb414de, ontology-r1 AGREE, EB-D-281: matter summary carries no alerts). C:\wt201 can go via Remove-WorktreeSafe.ps1. NEXT: dev via uac-r2's next BFF candidate (owner go in uac-r2), owner check of Copilot 'matter finance' alerts on dev, then close 201 (POML, TASK-INDEX, checklist, portfolio sync). Follow-up ISS-079 #4362 (drop activeSignals from sum-matter-narrate-v1 inputShape at next reseed). Merged by ontology-r1 on owner go in its session.
-- **Task 201 follow-up: PR #4366 MERGED** 2026-12-16 as b8a4d868f9 (head 2f311c0d57, uac-r2 + ontology-r1 AGREE). Build 91 (60a033bfa1) LIVE on dev 2026-12-16T16:08:56Z, healthz 200 (GATE PASS over 30 min: no 5xx, exceptions or job failures; 91 was baseline; build 92 80ad7015c0 LIVE 2026-12-17T02:34:42Z, GATE PASS; build 93 a985d19539 LIVE 2026-12-19T15:01:13Z, GATE PASS; build 94 68a98ce725 LIVE 2026-12-21T20:16:47Z, GATE PASS, now the dev baseline, rollback 93); owner Copilot matter-finance check pending. #4367 (SignalClosureService full-exception logs) is ontology's. C:\wt201b can go via Remove-WorktreeSafe.ps1.
-- **task 206** ✅ closed 2026-12-12: merged cdd276e1bd (#4122), live on dev 2026-12-11 22:30Z, owner check AR passed (Total Incurred Spend updates after an accrual save without Refresh). Portfolio Tasks Completed 204. On dev the stored customcontrol row for RecordSection still says 1.0.1 although the 1.0.3 bundle loads (ISS-073 #4169); a later PCF import may hit the same thing.
-- Task 205: owner decided 2026-12-12 NOT to run Recalculate for the ~100 dev matters/projects with an empty pending count; they fill in at their next roll-up.
-- Branch work/ebilling-r1 was last merged with master 2026-12-11 (00a3854656); on 2026-12-13 it is 332 commits behind origin/master (task PRs merge to master from their own worktrees). Run live scripts from master.
+1. The owner retests as Test User 1: create a Procedure, "Manage in Procedures page". Upload, draft and publish need #4460 live too; rate cards need #4470.
+2. Then the temporary dev test access is removed, on the owner's word, through uac-r2. Details are only in the shared session notes, file `ebilling-r1-temp-dev-access.md`; never write them in the repo.
+3. Step 6 (read-only forms), then close 196: POML, TASK-INDEX, checklist, portfolio sync.
 
-- **task 205** ✅ closed 2026-12-11: live on dev (candidate 76), verified on PAT-792345 (count 1 = 1 In Review). There is NO nightly roll-up (SignalReevaluationJob recalculates only a subject whose Signal it raises): the other 64 matters and 36 projects keep an empty count until an invoice change or POST .../recalculate. Owner decided 2026-12-12: no bulk Recalculate.
-- **Columns on dev (owner's go 2026-12-10, uac-r2 BEFORE/AFTER sent, types confirmed to uac-r2):** `sprk_pendinginvoicecount` Integer on sprk_matter + sprk_project (script; in SpaarkeMaster source via PR #4045). `sprk_totalincurredspend` Decimal formula (SourceType 3) on both, created in the maker portal inside SpaarkeMaster on dev = `Decimal('Total Spend to Date') + Decimal('Pending Spend') + Decimal('Accrued Spend')`; MAT-000113 reads 48450.83. Task 206 must bring the formula column into SpaarkeMaster source (export from dev; includes `Formulas/*-FormulaDefinitions.yaml`). The BFF never writes it.
-- **task 208** ✅ closed 2026-12-10: merged 014ee43a2f, live on dev in candidate 77 (95f9c76302). Its first runs come with intake-r1 042 (go given; starts after intake Phase 1). When 042 ships: check the first runs in App Insights (traces with "Invoice attachment classification job") and one sprk_document in the Invoice Review Queue.
-- **Was owner-to-confirm (now decided as EB-D-281), asked by intake-r1 2026-12-10, #1920:** the attachment classification producer. Recommended to intake-r1: option 1 = a fresh finance job in Services/Finance after UAT (IDocumentTextSource -> IInvoiceAi.ClassifyAsync; writes sprk_classification, confidence, the four separate hint columns, and ToReview only when the review status is empty; idempotent; low confidence -> ToReview per DEF-018); intake enqueues only. The matter-suggestion pair is not needed (matching is out of R1, D-62/D-65), so RecordMatchService deletion (#3970) can proceed for us. The only consumer is the "Invoice Review Queue" view on sprk_document. AGREED with intake-r1 the same day: intake enqueues from IncomingCommunicationProcessor (intake mailboxes only; .pdf/.png/.jpg/.jpeg/.tif/.tiff; only when our job type is in the dispatcher handler set), payload {DocumentId} only, CorrelationId = communication id, IdempotencyKey InvoiceClassification:{documentId}, our constant InvoiceAttachmentClassificationJobHandler.JobTypeName; intake 042 lands after our job is on master; tell intake-r1 the SHA. Needs a new ebilling task after UAT (no POML yet); FinanceOptions.ClassificationConfidenceThreshold was deleted in #3653, so use the eBilling settings threshold (D-59).
-- The ebilling worktree still has an untracked copy of the schema script (identical to the PR's); delete it after #4045 merges and master is merged in.
-- **Browser test 2026-12-10 (done):** AP passed; AO approve on MAT-000113 and PRJ-000046 passed (job ran ~57 s after each). AO adjustment / new submission / reject-return remain for the owner. Task 204 complete.
-- **Task 204 DONE on dev** (PR #4029 merged ba5b671fe1; applied 01:59Z; owner saw Pending Spend). TASK-INDEX row still 🔄 until AP fully checked. Task 203 PR #4004 merged 9ad51dddfe, live since candidate 71; dev BFF now candidate 74 (7fc6201c40). No one-time recalculation (owner: Refresh per record; LITG-153116, MAT-000113, COM-2026-0137 refreshed by owner OK).
-- ISS-071 #4006 DONE (PR #4028 Identity.Web 4.16.1, in candidate 74). ISS-070 #4003 (re-file roll-ups) open.
-- **ACTIVE: task 200, form placement DONE on dev 2026-12-09 (owner's go "Yes, place it").** `Set-EbillingFinancialsSection.ps1 -Apply` placed the RecordSection control on the Matter and Project main forms, removed the Matter SubgridRollup handlers and library, published both tables once, and verified by read-back. uac-r2 BEFORE and AFTER notices sent. The pre-change formxml backups are in the session scratchpad `placement-backup` folder; master's form source is the rollback shape too.
-  - PR #3983 (branch `feat/ebilling-financials-placement` in C:wt200d, head 979cd636fe; owner said "Yes, merge it"; auto-merge ON (--merge). Billing fixed by the owner 2026-12-09; the first CI run timed out (Arch Tests 20m, Tier 2 rest 40m, during runner starvation; master passes in 10-15m), failed jobs re-run as run 48304755611 attempt 2. Do not poll; on merge record the SHA): the script plus 40 Pester 5.7.1 tests, all passing; ArchTest Strong guard 2/2. The adversarial review is fixed: F1 the SpaarkeMaster source edit was reverted and -UpdateSource removed, F2/F4/K1 refusals added, K3 the cell classid is now {F9A8A302-…}. Re-applied on dev 2026-12-09 ~04:55Z under the same owner go, uac-r2 BEFORE/AFTER sent, -Verify passes; backups in scratchpad placement-backup-2. Task 153 carries the obligation to bring the RecordSection control and the placed forms into SpaarkeMaster together. ISS-069 #3985 filed (no publish check for custom-control references). Owner said "Yes, merge it" 2026-12-09. The Codex review thread (read-back baseline) is fixed in 979cd636fe (42/42 Pester) and resolved, and auto-merge (--merge) is ON. CI cannot start: GitHub Actions refuses jobs because of a failed account payment or the spending limit, so the merge waits for the owner to fix billing. After the merge, record the SHA; the POML/TASK-INDEX close still waits for the owner's UI test (AM).
-  - Open: owner UI test (checklist AM, including dark mode; the built-in browser cannot sign in to dev). Then: POML 200 completed, TASK-INDEX row ✅, portfolio +1, tell uac-r2, remove C:\wt200d with Remove-WorktreeSafe after #3983 merges.
-- **Task 202b DONE:** PR #3958 merged b67ce2a17a (2026-12-08 21:55Z) after uac-r2's gate approved f4e7bd4ee4; closing status Completed (owner). TASK-INDEX ✅, POML completed, checklist AN has the 202b checks, C:\wt202b removed. uac-r2 has the SHA: it is NOT in candidate 68 (4db44d0870, live ~22:02Z, gate passed) and goes in candidate 69, which needs the owner's go in uac-r2's session.
-- **Task 202 DONE:** PR #3942 merged 20dc923205, live on dev with candidate 67 (875882bc14) and kept in candidate 68. Checklist AN and AL are ready to test.
-- **Task 200: PR #3915 MERGED 2026-12-09 00:31Z (e5c2fe84e9)** after the stale-suppression prune (6f9a5911df). C:\wt200 removed. uac-r2 candidate 69 (87838be08e = 4db44d0870 + master e5c2fe84e9, LIVE on dev with gate passed, rollback 4db44d0870) carries #3958 (202b) and #3915; #3915 has no BFF code, so the control itself needs its own PCF deploy. ISS-066 #3921 (VisualHost dark mode) is unblocked.
-  - Done: TASK-INDEX 200 row and checklist AM carry the merge SHA (row stays 🔄 until deploy, placement and UI test).
-  - Done 2026-12-09 on the owner's go: RecordSectionPcf 1.0.0.0 imported on dev from master e5c2fe84e9 (import job 100, served bundle byte-identical, 875,322 bytes; scoped publish; uac-r2 BEFORE/AFTER sent). C:\wt200d now holds the placement branch: keep it until #3983 merges.
-  - Form placement: done 2026-12-09 (see ACTIVE).
-- **Filed today:**
-  - ISS-067 #3934: the invoice create builder is invisible to the owner census. Fix after data-onboarding-r1's master PR merges: const table name, ownerid refusal with a seeded proof, OwnerSeam entry, test callers, delete the baseline entry. Their baseline reason cites #3934.
-  - ISS-068 #3935: task 202.
-- **Peers:**
-  - 2026-12-09 reviews sent (no open action here): data-onboarding-r1 036c stored-file use OK (their ImportReport download refusal 048276d7aa also OK); rules-engine-r1 302/303 (541233783d, eabe25620b) AGREE with notes: task 700 must run their -IncludeStoredFile before any re-run/-Verify of Deploy-EbillingStoredFileSchema on DEV (exact-match F1), and their BFF task must extend StoredFileSchema for purposes 100000005/6 (and refuse them on the content route) before the reconcile job is enabled; they send that change to us for review.
-  - data-onboarding-r1 sends its master PR number when it opens (it waits on their owner). We review the stored-file and census parts. Task 011 is live on DEV (8f62f084d0, 2026-12-08): purpose 100000004 "Import report" and the sprk_importbatch lookup on sprk_storedfile. Until their PR merges, our master Deploy-EbillingStoredFileSchema.ps1 stops at F1 on DEV (its four-label list); do not run it there. Their branch updates the list to five. rules-engine-r1 was told to add 5 and 6 on top.
-  - **Don't Monitor (D-ON-23), answered 2026-12-08:**
-    - No flag on sprk_billingevent, and no filter in BillingFactLoader: Duplicate priors are history, not monitored subjects.
-    - No objection to the column on sprk_invoice, provided no lifecycle, review, spend or priors path reads it and it stays out of the external projection.
-    - Flagged to them and the owner: imported invoices with no submission row are not Duplicate priors at all.
-  - rules-engine-r1 sends 302/303/304 PRs touching Services/Finance/Files, scripts/ebilling or the bicep module. Our review asked for purposes 100000005/6, two parent lookups registered in the contracts and the reconciler, the container on dev first, and the procedure-schema verify accepting 100000004.
-  - #3925 provisioning-r1 merge needs the owner's OK.
-- **Later:**
-  - Task 201: design note to ontology-r1 first.
-  - ISS-065 #3859; PR #3805 (owner's call).
-  - Task 163 first half; status report §11 note.
-  - Checklists AL and AN (task 202 part) are live on dev for the owner; AN 202b part live since candidate 69.
-  - Checklists AJ and AK are live on dev for the owner.
-- **ACME "eBilling on" (owner 2026-12-01, relayed to provisioning-r1):** order sent (1.3.4.0 → file store + settings → CU resource/defaults/analyzers/role/endpoint → BFF → `Set-BffDecisionRecordReaderRole.ps1` → `Ebilling__Enabled=true` last → W5 `-Billing -WhatIf` then real). provisioning-r1 asked its owner: wire file store + CU into provisioning (closes #2232, #1915) or do them by hand on ACME. Each live step needs the owner's OK in provisioning-r1's session.
-- **Dev:** BFF 849ad73a4c live 2026-12-01 ~23:03Z (uac-r2; rollback f796f0f763). Theme work #3516 merged (e767345bdc, hide-until-hover scrollbar); uac-r2 rebuilds the listed pages/PCFs from it on the owner's go in its session. Not ebilling work.
-- **Delivered, close after owner checks:** ISS-060 #3363, DEF-073 #3364 (checklist AC); ISS-061 #3365, ISS-062 #3366 (AE, from a record form); DEF-074 #3367 (AD); DEF-070 #3124 (AA); AF and AG (right pane, firm step wording).
-- 079 step 10: no UI creates a Procedure / version / file / draft (BFF routes only); needs a signed-in billing admin → owner choice (script with the owner's own device-code sign-in, or wait for an admin UI).
-- 161: data scripts are PowerShell, scoring/rendering is Python (never run here) → owner choice. Run after 079 step 10.
-- Open owner questions on the billing firm: K1 (second law-firm slot also makes it the Billing firm?) and K2 (backfill the Billing firm on records with none?). Not blocking.
-- Test data: invoice f77002ac-eda1-ee67-6b60-85b66e79d2b2 (INV-2025-79967.1, LITG-153116, In Review) is Claude's AE test; owner: keep it.
-- Deploy-EbillingFormsViews full run: owner OK, holding until the feedback fixes settle.
-- `Ebilling:StoredFileReconcileEnabled` stays false everywhere.
+## Open owner questions
 
-## Tasks left (10)
+- **#4465, asked 2026-12-22:** leftover Draft rate cards. "Leave and warn" (recommended, uac-r2 agrees) or "Replace drafts".
+- ISS-081 (#4433): who may open the Spaarke Administration app. Can wait.
+- Owner checks on dev: ISS-076 (#4301, Rule Review) and task 201 (Copilot matter finance alerts); close both once accepted.
+- 079 step 10 and 161 (live runs); billing firm K1 and K2; #3805; #3925 (provisioning-r1).
 
-- In progress: **079** (step 10/11 data go, step 9 signed-in half and step 12 UI tests need the owner), **161** (live runs S1/S2 need the owner's OK).
-- Not started: **112** (Deploy WP4, including the first `sprk_recordprocedures` rollout), **136**, **153**, **160**, **162**, **163** (UAT), **190** (wrap-up), **199**, **200**, **201**. (121 done 2026-12-07.)
-- **Pages pre-created on dev 2026-12-04 (uac-r2, owner's go there; scrollbar rollout #3634):** web resources ONLY in SpaarkeMaster, from 568eeefc19 builds, published, no form or sitemap reference: `sprk_invoicefiles` {e4bd6ade-2589-4f64-a6dc-1cf3cc7c0813} "Invoice Files" (source id) and `sprk_recordprocedures` {7029759d-f9ef-f111-a5ed-00224829aef9} "Record Procedures" (Dataverse-assigned; 112 step 6's export brings this id into source). 112 and 153 keep form placement, privileges, the access check and their own-SHA deploys.
+## Tasks left
 
-## Owner-gated, waiting
+- In progress: 079, 161, 196, 201 (owner check). Not started: 112, 136, 153, 162, 163, 190. `TASK-INDEX.md` is the source.
+- Later: #4351 (503 on a probe fault, uac-r2's two passes); ISS-079 (#4362) at the next reseed; ISS-067 (#3934) after data-onboarding's PR; task 200's UI test (AM) and close.
 
-- Checklists W, X, Y, Z, AA, AB (dev ready); T (iss051 backfill `-Apply`, typed OK + uac-r2 notices); U (waits for spa-r4's SPA deploy); AC (after merge + page deploy).
-- MAT-000113 resubmission; 117 Apply; ISS-042 dev apply; a live full run of `Deploy-EbillingFormsViews.ps1` (DEF-046).
-- Stays off: `Ebilling:StoredFileReconcileEnabled` false; 117 Apply off.
+## Housekeeping
 
-## Housekeeping (not urgent)
-
-- Drift check lists 25 index sub-rows without a POML (pre-existing) and 028, 040, 050a, 084d, 093, 113 for evidence review.
-- Locked agent worktrees (all pushed) are listed in the history file; remove them with `scripts/worktree/Remove-WorktreeSafe.ps1` once unlocked. Also `C:\code_files\spaarke\.claude\worktrees\agent-a15b3dc87b2a84c85`. A human should delete C:\wt131a and C:\wt131b.
-- Found and left: RuleReview `assignmentPanelFirmPicker.test.ts` fails to load = ISS-033 #2885 (ontology-r1).
-- An empty untracked `current-task.md` sits at the worktree root (0 bytes; not ours to delete without looking).
-
-## Standing reminders
-
-- **Live Dataverse writes or role changes:** the owner's OK typed in THIS session; uac-r2 notice before and after; private access findings to uac-r2 by message only, never into the public repo.
-- **Deploys:** dev BFF only on the owner's exact-SHA go in uac-r2's session; dev SPA via spa-r4; pages via uac-r2 (it asks the owner itself); the Console deploys itself on a master push; solution imports only via `scripts/Import-SolutionScoped.ps1`, never into ACME.
-- **Commands:**
-  - Never `python`, `python3` or `python -`. No `git stash`, no `--no-verify`.
-  - Master PRs merge as merge commits; auto-merge only on the owner's ask.
-  - Never run the whole `Sprk.Bff.Api.Tests` or ArchTests: filter, with `-- xUnit.MaxParallelThreads=4`. Pester runs on each file's declared version (5.7.1 / 3.4.0).
-  - Paths: `MSYS_NO_PATHCONV=1` for `git show ref:.github/...`; .NET `[IO.File]` calls need full paths; `R` is the PowerShell alias for Invoke-History.
-  - Search: grep over `src` with `--include` walks node_modules and times out, so use the Grep tool.
-  - Bash heredocs with apostrophes can truncate a file: write files with the Write tool.
-- **Agents:** at most 4, each with a named model; worktree agents get a named base sha; reviewer briefs forbid checkout/switch/reset/merge/stash in this worktree; remove worktrees only with `Remove-WorktreeSafe.ps1`.
+- Worktrees to remove with `scripts/worktree/Remove-WorktreeSafe.ps1`: `C:\wt080` (after #4460), `wt196`, `wt196c`, `wt201`, `wt201b`, `wt207`; later `wt082`, `wt083`, `wt084`.

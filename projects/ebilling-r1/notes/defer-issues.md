@@ -3619,3 +3619,7 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 ## ISS-086 — dates, publish and retire of a Procedure version do not ask Read on the version
 
 - **GitHub:** #4483. Left out of PR #4460: the page's flags are per Procedure and would disagree with the routes. No effect with the shipped roles.
+
+## ISS-087 — a timeout escapes the stored file re-read after a failed create
+
+- **GitHub:** #4484. `StoredFileService.TryReadRowAsync`; same filter fix as PR #4460 made elsewhere.

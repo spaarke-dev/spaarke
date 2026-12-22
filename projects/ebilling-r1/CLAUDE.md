@@ -232,6 +232,13 @@ None open from the prototype (F-2, F-7, F-8, F-9 decided as D-72 to D-75). Remai
 - 2026-11-27 — **The dev file-store account now carries another project's lifecycle policy** (intake-pipeline-r1, owner-approved: 7-day delete on its own `intake-staging/` container). An account holds ONE lifecycle policy document, so any lifecycle rule we add must be merged into the existing policy; a fresh `managementPolicies` write drops theirs. `ebilling-file-store.bicep` writes none today (blob service: soft delete only).
 - 2026-12-13 — **Run dev scripts from master, not from `work/ebilling-r1`.** Task PRs merge to master from their own worktrees, so this branch can be far behind (332 commits on 2026-12-13). Running its `Set-EbillingFinancialsSection.ps1` put back an old layout on dev. Before any live script run, check `git diff HEAD origin/master -- <script>` or run it from a checkout of origin/master.
 - 2026-11-15 — **Ebilling Pester runs on each test file's declared version** (5.7.1 or 3.4.0). A plain `Invoke-Pester` loads 6.2, which fails (the Money suite went 0/18).
+- 2026-12-22 — Standing items moved here from `current-task.md`:
+  - The next merge of `work/ebilling-r1` to master is a **squash**, and its body leaves out the messages that describe test access (uac-r2). Task PRs still merge with merge commits.
+  - Dev role or permission changes wait for the owner's go relayed from uac-r2's session. Never write who holds which role into the repo, issues or PRs.
+  - uac-r2 reviews every PR that touches a BFF background job; decide from the diff. After a reviewer signs off, every later notice to it lists the server commits since.
+  - `Ebilling:StoredFileReconcileEnabled` stays false everywhere. Never import a solution into ACME from here.
+  - Run live scripts from a master checkout, never from `work/ebilling-r1`.
+  - Bash: `MSYS_NO_PATHCONV=1` for `git show ref:.github/...`; .NET `[IO.File]` calls need full paths. Pester runs on each file's declared version.
 
 ## 7. Key documents
 
