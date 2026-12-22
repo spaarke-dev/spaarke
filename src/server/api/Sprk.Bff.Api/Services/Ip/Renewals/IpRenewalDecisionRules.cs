@@ -271,7 +271,8 @@ internal static class IpRenewalDecisionRules
     /// <summary>
     /// The other stored columns of the period and its right that <see cref="PeriodStandingOf"/>'s gates concern (the row's trust, the right's
     /// state). None produces Settled: each can only keep the answer Open. Period number and periods covered are loaded with the row but not read
-    /// by the classification (the period comes from the row id). Pinned with <see cref="SettledColumns"/> by the same guard.
+    /// by the classification (the period comes from the row id). Pinned with <see cref="SettledColumns"/> by the same guard. The right, design
+    /// item, period number and periods covered are to be field-secured as well (uac-r2; in the required list).
     /// </summary>
     internal static readonly IReadOnlyList<string> OpenOnlyColumns =
     [

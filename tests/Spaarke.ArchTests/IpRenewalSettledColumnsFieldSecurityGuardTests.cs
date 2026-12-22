@@ -154,6 +154,21 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
         }
     }
 
+    [Fact(DisplayName = "IP renewal field security: the further columns ruled secured are in the required list")]
+    public void TheFurtherSecuredColumns_AreInTheExpectedList()
+    {
+        var expected = ExpectedColumns(File.ReadAllText(ExpectedListPath));
+        var further = new[] { "sprk_ipfamily", "sprk_ipright" }
+            .SelectMany(table => IpRenewalDecisionWriter.InstructionColumns.Select(column => $"{table}.{column}"))
+            .Concat(
+            [
+                "sprk_iprenewal.sprk_periodscovered", "sprk_iprenewal.sprk_rightid", "sprk_iprenewal.sprk_designitemid",
+                "sprk_iprenewal.sprk_periodnumber",
+            ]);
+
+        Assert.Empty(further.Where(c => !expected.Contains(c)));
+    }
+
     [Fact(DisplayName = "IP renewal Settled: the whole classification reads only the Settled columns and the columns that can only keep it Open")]
     public void TheClassification_ReadsOnlyTheTwoPinnedLists()
     {

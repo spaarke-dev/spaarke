@@ -138,6 +138,11 @@ internal sealed class IpRenewalPeriodWriter
     /// <summary>The columns written on create only, besides <see cref="EngineColumns"/> and the resolver's owner.</summary>
     internal static readonly IReadOnlyList<string> CreateOnlyColumns = [NameColumn, FamilyStampColumn, OriginalDueDateColumn, OutcomeColumn];
 
+    /// <summary>With the office zone (task 064h), the engine's period values no generic write may set or map (the registry's entry, task 064,
+    /// uac-r2): the due date, grace end and periods covered, and the period's identity (the right, design item and period number).</summary>
+    internal static readonly IReadOnlyList<string> WriterOnlyPeriodColumns =
+        [DueDateColumn, GraceEndColumn, PeriodsCoveredColumn, RightColumn, DesignItemColumn, PeriodColumn];
+
     /// <summary>How long the per-right lease lives (one write is a few reads and one transaction).</summary>
     internal static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
 

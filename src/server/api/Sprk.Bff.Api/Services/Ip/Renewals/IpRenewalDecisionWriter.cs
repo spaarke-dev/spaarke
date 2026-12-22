@@ -81,13 +81,19 @@ internal sealed class IpRenewalDecisionWriter
     /// test pins that they agree).</summary>
     internal const string RecordRightColumn = "sprk_regardingipright";
 
-    // The standing instruction's columns (on sprk_ipright and sprk_ipfamily), read as the application; never written here.
+    // The standing instruction's columns W5 reads (on sprk_ipright and sprk_ipfamily), as the application; never written here.
     internal const string InstructionColumn = "sprk_renewalinstruction";
     internal const string FromPeriodColumn = "sprk_renewalinstructionfromperiod";
     internal const string ScopeColumn = "sprk_renewalscope";
 
-    /// <summary>The three standing-instruction columns, writer-only and mapping-protected on the family and the right (uac-r2 review 1, F4).</summary>
-    internal static readonly string[] InstructionColumns = [InstructionColumn, FromPeriodColumn, ScopeColumn];
+    /// <summary>The standing-instruction columns that are writer-only and mapping-protected on the family and the right: the three W5 reads
+    /// (uac-r2 review 1, F4), and the service start date and who set the instruction and when (task 064, uac-r2). A protection list, not what
+    /// W5 reads.</summary>
+    internal static readonly string[] InstructionColumns =
+    [
+        InstructionColumn, FromPeriodColumn, ScopeColumn, "sprk_renewalservicestartdate", "sprk_renewalinstructionsetby",
+        "sprk_renewalinstructionseton",
+    ];
     internal const string ParentColumn = "sprk_parentrightid";
     internal const string FamilyIdColumn = "sprk_ipfamilyid";
 
