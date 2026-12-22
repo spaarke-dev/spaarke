@@ -480,6 +480,58 @@ public sealed class ProcedureServiceTests
         w.H.Transactions.Should().BeEmpty();
     }
 
+    /// <summary>Refuses the owner of <paramref name="table"/> only; every other owner question is answered.</summary>
+    private static void RefuseTheOwnerOf(World w, string table) =>
+        w.H.Ownership.Setup(o => o.ResolveOwnerAsync(It.Is<RecordOwnershipContext>(c => c.ChildEntityLogicalName == table), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RecordOwnerResolution.Refused(RecordOwnerRefusal.NoOwnerSource, "no team"));
+
+    [Fact(DisplayName = "ISS-080 (fail closed): when only the rule set's owner is refused, the Procedure is refused with that answer and nothing is written")]
+    public async Task Create_WhenOnlyTheRuleSetOwnerIsRefused_IsRefused_AndWritesNothing()
+    {
+        var w = new World();
+        RefuseTheOwnerOf(w, "sprk_ruleset");
+
+        var outcome = await w.Service().CreateAsync(Create(), CallerOid, default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused, "the route maps it to 409");
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.NoOwnerSource);
+        w.H.Transactions.Should().BeEmpty();
+        w.H.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "ISS-080 (fail closed): when only the copied policy versions' owner is refused, the new version is refused with that answer and nothing is written")]
+    public async Task CreateVersion_WhenOnlyTheCopiesOwnerIsRefused_IsRefused_AndWritesNothing()
+    {
+        var w = new World();
+        var p = w.Procedure();
+        var set = w.RuleSetOf(p);
+        var v1 = w.Version(p, 1, ProcedureEntity.VersionStatusActive, Jan1);
+        w.Rule(set, "BILL-A", v1);
+        RefuseTheOwnerOf(w, "sprk_policyversion");
+
+        var outcome = await w.Service().CreateVersionAsync(p, Mar1, null, CallerOid, w.TypeOf(p), default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused, "the route maps it to 409");
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.NoOwnerSource);
+        w.H.Transactions.Should().BeEmpty();
+        w.H.Rows["sprk_procedureversion"].Should().ContainSingle("only v1");
+    }
+
+    [Fact(DisplayName = "ISS-080: a new version's owner question is the Procedure question for sprk_procedureversion, asked once")]
+    public async Task CreateVersion_AsksTheOwnerOfTheVersionTable()
+    {
+        var w = new World();
+        var p = w.Procedure();
+        w.RuleSetOf(p);
+
+        (await w.Service().CreateVersionAsync(p, Mar1, null, CallerOid, w.TypeOf(p), default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        w.H.Ownership.Verify(o => o.ResolveOwnerAsync(
+            It.Is<RecordOwnershipContext>(c => c.ProcedureRow && c.ChildEntityLogicalName == "sprk_procedureversion"), It.IsAny<CancellationToken>()), Times.Once);
+        w.H.Ownership.Verify(o => o.ResolveOwnerAsync(
+            It.Is<RecordOwnershipContext>(c => c.ChildEntityLogicalName == "sprk_procedure"), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task Create_WhenTheTransactionFails_LeavesNeitherRow()
     {
