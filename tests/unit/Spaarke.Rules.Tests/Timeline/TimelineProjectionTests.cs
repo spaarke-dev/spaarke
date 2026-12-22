@@ -362,6 +362,70 @@ public sealed class TimelineProjectionTests
         Assert.Equal(2, projection.Items[0].Trigger.PreviousPeriodNumber);
     }
 
+    // ── task 405c: the projection agrees with the plan on scope and do not renew ─────────────────────────────────────
+
+    private static FactSnapshot Instructed(FactSnapshot facts, string scope, string instruction, long? from = null) =>
+        With(With(With(facts, "asset.renewalScope.code", FactValue.OfText(scope)), "asset.renewalInstruction.code", FactValue.OfText(instruction)),
+            "asset.renewalInstruction.fromPeriod", from is { } period ? FactValue.OfInteger(period) : FactValue.Null);
+
+    private static CompiledRule InstructedMaintenance() => Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", rule =>
+    {
+        var cycle = rule["cycle"]!.AsObject();
+        cycle["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+        cycle["instructionLead"] = "P1M";
+        cycle["instructionCloseMode"] = "quick";
+    }));
+
+    [Fact(DisplayName = "405c: scope Off projects nothing and reports no defect")]
+    public void ScopeOff_ProjectsNothing()
+    {
+        var projection = TimelineProjector.Project(
+            Context(Instructed(InForce("2020-02-18", 1, 1), "OFF", "ASK"), [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        Assert.Empty(projection.Items);
+        Assert.Empty(projection.Diagnostics);
+    }
+
+    [Fact(DisplayName = "405c: Monitor only projects every period with its due and grace Tasks and no instruction Task; Engine-managed projects them")]
+    public void MonitorOnly_ProjectsNoInstructionTask()
+    {
+        TimelineProjection Project(string scope) => TimelineProjector.Project(
+            Context(Instructed(InForce("2020-02-18", 1, 1), scope, "DO_NOT_RENEW", 9), [InstructedMaintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        Assert.Equal(
+            [
+                "period:2", "period:2/due", "period:2/grace", "period:3", "period:3/due", "period:3/grace",
+            ],
+            Project("MONITOR_ONLY").Items.Select(i => i.MemberKey));
+        Assert.Contains(Project("ENGINE_MANAGED").Items, i => i.MemberKey == "period:2/instruction");
+    }
+
+    [Fact(DisplayName = "405c must-fire: a do-not-renew period is projected as its closed record, and nothing after it")]
+    public void DoNotRenew_EndsTheProjection()
+    {
+        var start = InForce("2020-02-18", 1, 1);
+        var atOnce = TimelineProjector.Project(Context(Instructed(start, "ENGINE_MANAGED", "DO_NOT_RENEW"), [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        Assert.Equal(["2027-08-18 US-PAT-MAINTENANCE period:2", "2027-08-18 US-PAT-MAINTENANCE period:2/do-not-pay"], Rows(atOnce));
+        Assert.Equal(ContentCompletionOutcome.Abandoned, atOnce.Items[1].ClosedOutcome);
+        Assert.Empty(atOnce.Diagnostics);
+
+        // From period 3: period 2 is projected as open work, period 3 as the record.
+        var later = TimelineProjector.Project(Context(Instructed(start, "ENGINE_MANAGED", "DO_NOT_RENEW", 3), [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P20Y", 20));
+        Assert.Equal(["period:2", "period:2/due", "period:2/grace", "period:3", "period:3/do-not-pay"], later.Items.Select(i => i.MemberKey));
+        Assert.All(later.Items.Where(i => !i.MemberKey.EndsWith("/do-not-pay", StringComparison.Ordinal)), i => Assert.Null(i.ClosedOutcome));
+    }
+
+    [Fact(DisplayName = "405c: an open period the client does not renew is real, so nothing at all is projected (no later period)")]
+    public void DoNotRenew_OpenPeriod_ProjectsNothing()
+    {
+        var facts = Instructed(InForce("2020-02-18", 1, 1, open: 2), "ENGINE_MANAGED", "DO_NOT_RENEW");
+        var projection = TimelineProjector.Project(Context(facts, [Maintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        Assert.Empty(projection.Items);
+        Assert.Empty(projection.Diagnostics);
+    }
+
     [Fact(DisplayName = "No next period after an abandon: the latest recorded period was not paid, so nothing is projected")]
     public void Recorded_AbandonedPeriod_ProjectsNothing()
     {

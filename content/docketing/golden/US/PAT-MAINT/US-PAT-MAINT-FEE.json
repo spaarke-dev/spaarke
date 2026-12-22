@@ -3,6 +3,11 @@
   "ruleKey": "US-PAT-MAINT-FEE",
   "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates computed from the cited authority, not from the engine.",
   "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": {
+    "asset.renewalScope.code": "ENGINE_MANAGED",
+    "asset.renewalInstruction.code": "ASK",
+    "asset.renewalInstruction.fromPeriod": null
+  },
   "cases": [
     {
       "key": "p1-large-due-and-grace-roll",
@@ -722,6 +727,223 @@
             "graceEnd": "2028-02-29",
             "windowOpen": "2027-02-28",
             "nextRenewal": "2027-08-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "scope-off",
+      "title": "Renewal scope Off: nothing is planned, and the plan says so",
+      "source": "IP fact contract 1.5.0 section 1.12 (renewalScope); rules engine design 14.1 (FR-22)",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-06-13"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2023-06-13",
+        "asset.renewal": null,
+        "asset.renewalScope.code": "OFF"
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": [],
+        "scopeOff": true
+      }
+    },
+    {
+      "key": "scope-unknown",
+      "title": "A renewal scope the engine does not know is treated as Off (fail closed)",
+      "source": "IP fact contract 1.5.0 section 1.12 (renewalScope); an unknown value is Off",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-06-13"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2023-06-13",
+        "asset.renewal": null,
+        "asset.renewalScope.code": "PROVIDER_X"
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": [],
+        "scopeOff": true
+      }
+    },
+    {
+      "key": "scope-missing",
+      "title": "No renewal scope in the facts: nothing is planned and the missing fact is named",
+      "source": "IP fact contract 1.5.0 section 1.12 (renewalScope); a missing renewalScope plans nothing",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-06-13"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2023-06-13",
+        "asset.renewal": null
+      },
+      "omitFacts": [
+        "asset.renewalScope.code"
+      ],
+      "expect": {
+        "tasks": [],
+        "renewals": [],
+        "missingFacts": [
+          "asset.renewalScope.code"
+        ]
+      }
+    },
+    {
+      "key": "monitor-only-ignores-do-not-renew",
+      "title": "Monitor only: the period and its due Task as usual, whatever the standing instruction (the provider decides); no do-not-pay record",
+      "source": "IP fact contract 1.5.0 section 1.12 (renewalScope); MONITOR_ONLY ignores the standing instruction; dates: 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-06-13"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2023-06-13",
+        "asset.renewal": null,
+        "asset.renewalScope.code": "MONITOR_ONLY",
+        "asset.renewalInstruction.code": "DO_NOT_RENEW"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2026-12-13",
+            "due": "2026-12-14",
+            "finalDue": "2027-06-14"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2023-06-13",
+            "basisDateKind": "GRANT",
+            "due": "2026-12-14",
+            "graceEnd": "2027-06-14",
+            "windowOpen": "2026-06-13",
+            "nextRenewal": "2026-12-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "do-not-renew",
+      "title": "Do not renew: the period and one Task created closed as Abandoned, the record of the instruction; no open Task (this rule declares no instruction Task type)",
+      "source": "Owner decision 2026-12-19 item 2 (do not renew shows one closed do-not-pay Task); dates: 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-06-13"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2023-06-13",
+        "asset.renewal": null,
+        "asset.renewalInstruction.code": "DO_NOT_RENEW"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/do-not-pay",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2026-12-13",
+            "due": "2026-12-14",
+            "finalDue": "2027-06-14",
+            "closed": "Abandoned"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2023-06-13",
+            "basisDateKind": "GRANT",
+            "due": "2026-12-14",
+            "graceEnd": "2027-06-14",
+            "windowOpen": "2026-06-13",
+            "nextRenewal": "2026-12-14"
+          }
+        ]
+      }
+    },
+    {
+      "key": "do-not-renew-from-a-later-period",
+      "title": "Do not renew from period 2: period 1 is planned as usual",
+      "source": "IP fact contract 1.5.0 section 1.12 (renewalInstruction.fromPeriod); dates: 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-06-13"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2023-06-13",
+        "asset.renewal": null,
+        "asset.renewalInstruction.code": "DO_NOT_RENEW",
+        "asset.renewalInstruction.fromPeriod": 2
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2026-12-13",
+            "due": "2026-12-14",
+            "finalDue": "2027-06-14"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2023-06-13",
+            "basisDateKind": "GRANT",
+            "due": "2026-12-14",
+            "graceEnd": "2027-06-14",
+            "windowOpen": "2026-06-13",
+            "nextRenewal": "2026-12-14"
           }
         ]
       }

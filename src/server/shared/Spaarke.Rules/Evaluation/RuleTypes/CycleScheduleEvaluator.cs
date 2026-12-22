@@ -20,13 +20,23 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// <item>The due-date Task, its final due date the rolled grace end.</item>
 /// <item>The grace Task, when grace is a second tier (parameter 6). The schema names no grace Task type, so it is the due Task type.</item>
 /// </list>
+/// <para>A period the client's standing instruction says not to renew (task 405c, owner 2026-12-19) has the renewal and ONE Task,
+/// <c>period:{N}/do-not-pay</c>: the record of the instruction, of the due Task type at the period's due date, created already closed as
+/// Abandoned (<see cref="CreateTaskIntent.ClosedOutcome"/>), with no reminders and no assignee roles: nobody acts on it.</para>
 /// <para>A period due before the renewal service start date (parameter 14b) is raised as paid by another channel, with no Task.
 /// The plan is whole or nothing: a missing fact, a content defect or a roll outside coverage plans no intent and says why. A start
 /// Action that arrives while the right is outside the start stages plans no intent and says so with an informational
-/// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7).</para>
+/// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7). A right whose renewal scope is off plans no intent and says so with an
+/// informational <see cref="PlanDiagnosticKind.ScopeOff"/> (task 405c).</para>
 /// </remarks>
 internal static class CycleScheduleEvaluator
 {
+    /// <summary>
+    /// The member key suffix of a period's do-not-pay record Task: <c>period:{N}/do-not-pay</c>. Under the period's key like its other Tasks, so
+    /// a period IP refuses takes it along (task 405a's cascade).
+    /// </summary>
+    internal const string DoNotPaySuffix = "/do-not-pay";
+
     /// <summary>The intents a triggered CycleSchedule rule version plans, or the reason it plans none.</summary>
     internal static void Trigger(RuleRun run, PlanBuilder plan)
     {
@@ -64,6 +74,11 @@ internal static class CycleScheduleEvaluator
             case CyclePlanKind.NotStarted:
                 // Decided, and said (R4c-7): the start Action came while the right is outside the start stages. Information only.
                 plan.Add(Diagnostics.NotStarted(rule.RuleKey, run.Context.Action.TypeCode, result.Stage!, cycle.StartStageCodes));
+                return;
+
+            case CyclePlanKind.ScopeOff:
+                // Decided, and said (task 405c): the right's scope switches renewal planning off. Information only.
+                plan.Add(Diagnostics.ScopeOff(rule.RuleKey, result.Scope!));
                 return;
 
             case CyclePlanKind.Nothing:
@@ -112,6 +127,18 @@ internal static class CycleScheduleEvaluator
         if (result.PaidOtherChannel)
         {
             return; // nothing to do: the period is paid elsewhere (parameter 14b)
+        }
+
+        if (result.DoNotRenew)
+        {
+            // The client's instruction is the decision: one closed record of it, and no Task anybody has to act on (owner 2026-12-19).
+            plan.Add(Task(run, cycle, key + DoNotPaySuffix, cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts) with
+            {
+                ClosedOutcome = ContentCompletionOutcome.Abandoned,
+                Reminders = null,
+                Assignees = null,
+            });
+            return;
         }
 
         if (result.InstructionTask && result.Instruction is { } instruction)

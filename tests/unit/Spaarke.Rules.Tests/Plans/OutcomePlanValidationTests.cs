@@ -287,6 +287,52 @@ public class OutcomePlanValidationTests
         Assert.Equal("/diagnostics/0", Refused(PlanSamples.Plan([], [defect with { ActionTypeCode = "US.PAT.GRANTED" }])).Pointer);
     }
 
+    [Fact(DisplayName = "405c: a ScopeOff diagnostic validates and round-trips; without its rule, or with a missing fact, it is refused")]
+    public void AScopeOffDiagnosticIsChecked()
+    {
+        var off = new PlanDiagnostic { Kind = PlanDiagnosticKind.ScopeOff, Message = "Off.", RuleKey = "US-TM-RENEWAL", MissingFacts = [] };
+        var plan = PlanSamples.Plan([], [off]);
+
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(plan)))));
+        Assert.Equal("/diagnostics/0/ruleKey", Refused(PlanSamples.Plan([], [off with { RuleKey = null }])).Pointer);
+        Assert.Equal("/diagnostics/0/missingFacts", Refused(PlanSamples.Plan([], [off with { MissingFacts = ["asset.renewalScope.code"] }])).Pointer);
+        Assert.Equal("/diagnostics/0", Refused(PlanSamples.Plan([], [off with { StageCode = "FILED" }])).Pointer);
+    }
+
+    [Fact(DisplayName = "405c: a Task created closed is Abandoned with no reminders; any other outcome, reminders, or a system Action is refused")]
+    public void AClosedTaskIsChecked()
+    {
+        var task = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with { Reminders = null, ClosedOutcome = ContentCompletionOutcome.Abandoned };
+        Assert.Equal(PlanEventKind.Task, task.EventKind);
+
+        var plan = PlanSamples.Plan([task]);
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(plan));
+        Assert.Contains("\"closedOutcome\":\"Abandoned\"", json, StringComparison.Ordinal);
+        Assert.Equal(ContentCompletionOutcome.Abandoned, Assert.IsType<CreateTaskIntent>(Assert.Single(PlanJson.Parse(json).Intents)).ClosedOutcome);
+        Assert.Contains("ClosedOutcome = Abandoned", task.ToString(), StringComparison.Ordinal);
+
+        foreach (var outcome in Enum.GetValues<ContentCompletionOutcome>().Where(o => o != ContentCompletionOutcome.Abandoned))
+        {
+            Assert.Equal("/intents/0/closedOutcome", Refused(PlanSamples.Plan([task with { ClosedOutcome = outcome }])).Pointer);
+        }
+
+        Assert.Equal("/intents/0/reminders", Refused(PlanSamples.Plan([task with { Reminders = "standard" }])).Pointer);
+        Assert.Equal("/intents/0/closedOutcome", Refused(PlanSamples.Plan(
+            [task with { EventKind = PlanEventKind.SystemAction, BaseDate = new LocalDate(2026, 1, 5), Assignees = null }])).Pointer);
+    }
+
+    [Fact(DisplayName = "405c: a plan stored before the closedOutcome field still loads, as open work, and writes back the same bytes")]
+    public void AStoredPlanWithoutTheFieldLoads()
+    {
+        var plan = PlanSamples.Plan([PlanSamples.Intent(IntentKind.CreateTask)]);
+        var stored = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
+        Assert.DoesNotContain("closedOutcome", stored, StringComparison.Ordinal);
+
+        var loaded = PlanJson.Parse(stored);
+        Assert.Null(Assert.IsType<CreateTaskIntent>(Assert.Single(loaded.Intents)).ClosedOutcome);
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(loaded));
+    }
+
     [Fact(DisplayName = "Negative: a wrong schema version, a blank source or a blank engine version is refused")]
     public void TheHeaderIsChecked()
     {

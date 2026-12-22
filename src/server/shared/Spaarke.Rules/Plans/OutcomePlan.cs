@@ -17,8 +17,8 @@ public sealed record PlanSource
 
 /// <summary>What a <see cref="PlanDiagnostic"/> reports. Closed.</summary>
 /// <remarks>
-/// Every kind but <see cref="NotStarted"/> means "no intent, review this": a host shows it for review. <see cref="NotStarted"/> is
-/// informational: a host must not treat it as a review item or as blocking (review R4c-7).
+/// Every kind but <see cref="NotStarted"/> and <see cref="ScopeOff"/> means "no intent, review this": a host shows it for review. Those two
+/// are informational: a host must not treat them as a review item or as blocking (review R4c-7, task 405c).
 /// </remarks>
 public enum PlanDiagnosticKind
 {
@@ -49,11 +49,18 @@ public enum PlanDiagnosticKind
     /// <see cref="PlanDiagnostic.StartStageCodes"/>), so a reader can see why. Used only for a start refused by its stage gate.
     /// </summary>
     NotStarted,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the right's renewal scope (<c>asset.renewalScope.code</c>) is off, or a code the engine
+    /// does not know (treated as off, and named in the message), so a CycleSchedule rule plans nothing for it (task 405c). Carries the rule.
+    /// </summary>
+    ScopeOff,
 }
 
 /// <summary>
 /// A reason the run produced no intent, or fewer than expected. Reported in the plan, never thrown (FR-03). Hosts treat every kind as
-/// an item to review except <see cref="PlanDiagnosticKind.NotStarted"/>, which is information only and never blocks.
+/// an item to review except <see cref="PlanDiagnosticKind.NotStarted"/> and <see cref="PlanDiagnosticKind.ScopeOff"/>, which are information
+/// only and never block.
 /// </summary>
 public sealed record PlanDiagnostic
 {
@@ -122,7 +129,7 @@ public sealed record OutcomePlan
 
     /// <summary>
     /// Why the run decided nothing, or less, where it could not; and, information only, where a cycle did not start
-    /// (<see cref="PlanDiagnosticKind.NotStarted"/>, never for review). In evaluation order, so the same inputs give the same list.
+    /// (<see cref="PlanDiagnosticKind.NotStarted"/>, never for review) or is switched off (<see cref="PlanDiagnosticKind.ScopeOff"/>). In evaluation order, so the same inputs give the same list.
     /// </summary>
     public required IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; }
 
@@ -174,6 +181,14 @@ public sealed record OutcomePlan
 
             RequireEach(diagnostic.MissingFacts, pointer + "/missingFacts");
             ValidateNotStarted(diagnostic, pointer);
+            if (diagnostic.Kind == PlanDiagnosticKind.ScopeOff)
+            {
+                RequireText(diagnostic.RuleKey, pointer + "/ruleKey");
+                if (diagnostic.MissingFacts.Count > 0)
+                {
+                    throw new PlanModelException(pointer + "/missingFacts", "A ScopeOff diagnostic names no missing fact.");
+                }
+            }
         }
 
         // Each element, not only the count: a null or blank entry would pass here and be refused by PlanJson.Parse, or render as an
@@ -259,6 +274,19 @@ public sealed record OutcomePlan
                 if (task.EventKind != PlanEventKind.Task && task.Assignees is not null)
                 {
                     throw new PlanModelException(pointer + "/assignees", "Only a Task maps assignee roles; a system Action is never assigned.");
+                }
+
+                if (task.ClosedOutcome is { } closed)
+                {
+                    if (task.EventKind != PlanEventKind.Task || closed != ContentCompletionOutcome.Abandoned)
+                    {
+                        throw new PlanModelException(pointer + "/closedOutcome", "Only a Task is created closed, and only as Abandoned: any other outcome closes a Task that was open.");
+                    }
+
+                    if (task.Reminders is not null)
+                    {
+                        throw new PlanModelException(pointer + "/reminders", "A Task created closed has no reminders.");
+                    }
                 }
 
                 break;

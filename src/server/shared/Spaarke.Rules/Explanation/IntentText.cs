@@ -105,6 +105,11 @@ internal static class IntentText
             + (task.TaskClass is { } taskClass ? ", " + ExplanationFormat.TaskClass(taskClass) : string.Empty)
             + (task.ClosureGroup is null ? string.Empty : ", closure group " + task.ClosureGroup)
             + (task.BlockId is null ? string.Empty : ", block " + task.BlockId));
+        if (task.ClosedOutcome is { } closed)
+        {
+            lines.Add("Created already closed as " + ExplanationFormat.Outcome(closed) + ", to record the decision: nobody has to act on it", 1);
+        }
+
         if (task.CloseMode is { } closeMode)
         {
             lines.Add("Close mode: " + ExplanationFormat.CloseMode(closeMode, null), 1);
@@ -204,7 +209,8 @@ internal static class IntentText
             PlanDiagnosticKind.OutsideCalendarCoverage => "Outside calendar coverage",
             PlanDiagnosticKind.ContentDefect => "Content defect",
             PlanDiagnosticKind.NotStarted => "Not started (information only, not for review)",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect or NotStarted."),
+            PlanDiagnosticKind.ScopeOff => "Renewal planning is off (information only, not for review)",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted or ScopeOff."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")

@@ -221,6 +221,20 @@ internal static class Diagnostics
         StartStageCodes = startStageCodes.ToList(),
     };
 
+    /// <summary>
+    /// Renewal planning switched off by the right's scope (task 405c): information only, never a review item. A scope code the engine does not
+    /// know is treated as Off and named, so the two can be told apart.
+    /// </summary>
+    internal static PlanDiagnostic ScopeOff(string ruleKey, string scopeCode) => new()
+    {
+        Kind = PlanDiagnosticKind.ScopeOff,
+        Message = string.Equals(scopeCode, Cycles.CyclePlanner.ScopeOffCode, StringComparison.Ordinal)
+            ? "Renewal planning is off for the right (renewal scope " + scopeCode + "). Nothing is planned for it; information only."
+            : "The right's renewal scope " + scopeCode + " is not one the engine knows, so it is treated as off. Nothing is planned for it; information only.",
+        RuleKey = ruleKey,
+        MissingFacts = [],
+    };
+
     internal static string Iso(LocalDate date) => LocalDatePattern.Iso.Format(date);
 
     internal static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);

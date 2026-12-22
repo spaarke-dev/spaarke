@@ -17,6 +17,12 @@ internal enum CyclePlanKind
     /// <summary>Decided: the series does not start, the right is not at a start stage (parameter 10). Reported for information (R4c-7).</summary>
     NotStarted,
 
+    /// <summary>
+    /// Decided: the right's renewal scope is Off, or a scope this engine does not know (fail closed: nothing is planned on it). Reported
+    /// for information (task 405c).
+    /// </summary>
+    ScopeOff,
+
     /// <summary>A fact the cycle needs is missing (FR-03).</summary>
     Missing,
 
@@ -51,6 +57,9 @@ internal sealed class CyclePlan
     /// <summary>The right's stage that refused the start (NotStarted).</summary>
     internal string? Stage { get; init; }
 
+    /// <summary>The renewal scope code that switched planning off (ScopeOff): <see cref="CyclePlanner.ScopeOffCode"/>, or a code the engine does not know.</summary>
+    internal string? Scope { get; init; }
+
     /// <summary>The computed date that could not be rolled, the day outside coverage and the calendar (OutsideCoverage).</summary>
     internal LocalDate? UnrolledDate { get; init; }
 
@@ -78,6 +87,18 @@ internal sealed class CyclePlan
     /// <summary>The instruction Task is created (an instruction Task type is set and no standing instruction decides the period).</summary>
     internal bool InstructionTask { get; init; }
 
+    /// <summary>
+    /// The standing instruction that decides this period (<c>PAY_AUTO</c>, <c>DO_NOT_RENEW</c>, <c>PAID_OTHER_CHANNEL</c>), or null when none
+    /// does: ASK, a period below the instruction's first period, or a right whose provider decides (Monitor only).
+    /// </summary>
+    internal string? StandingCode { get; init; }
+
+    /// <summary>
+    /// The client's standing instruction is not to renew this period (task 405c, owner 2026-12-19): its only Task is the closed do-not-pay
+    /// record. A period paid by another channel is not one (parameter 14b goes first: there is nothing to decide).
+    /// </summary>
+    internal bool DoNotRenew => !PaidOtherChannel && string.Equals(StandingCode, CyclePlanner.DoNotRenewCode, StringComparison.Ordinal);
+
     /// <summary>The period is due before the renewal service start date: W3 records it as paid by another channel (parameter 14b).</summary>
     internal bool PaidOtherChannel { get; init; }
 
@@ -93,6 +114,13 @@ internal sealed class CyclePlan
 /// materialise and dates it. Pure: facts, the Action, the calendars and the as-of date and instant are inputs (NFR-01).
 /// </summary>
 /// <remarks>
+/// <para><b>Renewal scope (task 405c; IP fact contract 1.5.0 section 1.12).</b> <c>asset.renewalScope.code</c> is read before anything else.
+/// Off, or a code the engine does not know, plans nothing and says so; Monitor only plans the period, its due Task and its grace Task, but no
+/// instruction Task, and the standing instruction is not read (the provider decides); Engine-managed plans everything. A missing scope is a
+/// missing fact.</para>
+/// <para><b>Standing instruction.</b> Read for every Engine-managed cycle, whether or not the rule declares an instruction Task type: Do not
+/// renew changes the plan of any rule. The scope, and the instruction of a rule with no instruction Task type, go into the derivation trace
+/// only where they changed the plan, so a plan they did not change is byte for byte the one planned before task 405c.</para>
 /// <para><b>Which period.</b> The right's own renewal state (IP fact contract 1.3.0, <c>asset.renewal.*</c>) decides:</para>
 /// <list type="number">
 /// <item>Never after an abandon: when the Action is about an abandoned outcome (the LAPSE_INSTRUCTED completion), or the latest
@@ -125,13 +153,26 @@ internal static class CyclePlanner
     internal const string ServiceStartFact = "asset.renewalInstruction.serviceStartDate";
     internal const string InstructionCodeFact = "asset.renewalInstruction.code";
     internal const string InstructionFromFact = "asset.renewalInstruction.fromPeriod";
+    internal const string ScopeFact = "asset.renewalScope.code";
+
+    /// <summary>The scope code of a right the engine manages (contract 1.5.0; the default).</summary>
+    internal const string ScopeEngineManagedCode = "ENGINE_MANAGED";
+
+    /// <summary>The scope code of a right whose provider decides: tracked, never instructed.</summary>
+    internal const string ScopeMonitorOnlyCode = "MONITOR_ONLY";
+
+    /// <summary>The scope code of a right with no renewal planning.</summary>
+    internal const string ScopeOffCode = "OFF";
+
+    /// <summary>The standing instruction not to renew.</summary>
+    internal const string DoNotRenewCode = "DO_NOT_RENEW";
 
     // A forward roll moves a date over closed days only: never anywhere near a month. Periods whose final day is further before the
     // as-of date are past without rolling them (their years may lie outside the calendar's coverage).
     private const int RollReachDays = 31;
 
     // Standing instructions that decide a period without an instruction Task (contract 1.2.0: "creates no instruction task").
-    private static readonly HashSet<string> StandingDecisions = new(StringComparer.Ordinal) { "PAY_AUTO", "DO_NOT_RENEW", "PAID_OTHER_CHANNEL" };
+    private static readonly HashSet<string> StandingDecisions = new(StringComparer.Ordinal) { "PAY_AUTO", DoNotRenewCode, "PAID_OTHER_CHANNEL" };
 
     internal static CyclePlan Plan(EvaluationContext ctx, ParametersCycleSchedule cycle, FactReader facts)
     {
@@ -158,6 +199,23 @@ internal static class CyclePlanner
 
     private static CyclePlan PlanCore(EvaluationContext ctx, ParametersCycleSchedule cycle, FactReader facts)
     {
+        var missing = new List<string>();
+
+        // The right's renewal scope, before everything else (contract 1.5.0): Off plans nothing, whatever else is missing or wrong. Read
+        // untraced: it is recorded only where it changes the plan (class remarks).
+        var untraced = new FactReader(ctx);
+        var scope = Text(ScopeFact, untraced, missing);
+        if (scope is not null and not ScopeEngineManagedCode and not ScopeMonitorOnlyCode)
+        {
+            return new CyclePlan { Kind = CyclePlanKind.ScopeOff, Scope = scope };
+        }
+
+        var monitorOnly = scope is ScopeMonitorOnlyCode;
+        if (monitorOnly)
+        {
+            facts.TryRead(ScopeFact, out _);
+        }
+
         if (cycle.Granularity != ParametersCycleGranularity.Right)
         {
             // The fact contract carries the renewal state per right only (1.3.0 renewal.*): a series per design item or class has no
@@ -169,8 +227,6 @@ internal static class CyclePlanner
         {
             return Defect("The accumulated-at-grant mode " + ContentEnumNames.ToSchemaName(other.Mode) + " has no defined evaluation in R1 (owner question Q-109-3).");
         }
-
-        var missing = new List<string>();
 
         // Parameter 1: the base date.
         var (baseDate, baseFact) = Base(ctx, cycle.Base, facts, missing);
@@ -200,13 +256,15 @@ internal static class CyclePlanner
         // Parameter 14b: the renewal service start date (null: none).
         var serviceStart = cycle.PaidOtherChannelBeforeServiceStart ? OptionalDate(ServiceStartFact, facts, missing) : null;
 
-        // The standing instruction decides whether the instruction Task is created.
+        // The standing instruction decides whether the instruction Task is created, and Do not renew decides the whole period, so it is read
+        // for every rule. Monitor only ignores it: the provider decides.
         string? instructionCode = null;
         long? instructionFrom = null;
-        if (cycle.InstructionTaskType is not null)
+        if (!monitorOnly)
         {
-            instructionCode = Text(InstructionCodeFact, facts, missing);
-            instructionFrom = Integer(InstructionFromFact, null, facts, missing);
+            var instructionFacts = cycle.InstructionTaskType is not null ? facts : untraced;
+            instructionCode = Text(InstructionCodeFact, instructionFacts, missing);
+            instructionFrom = Integer(InstructionFromFact, null, instructionFacts, missing);
         }
 
         if (missing.Count > 0)
@@ -307,7 +365,7 @@ internal static class CyclePlanner
         var decidedByStanding = instructionCode is not null && StandingDecisions.Contains(instructionCode)
             && (instructionFrom is not { } fromPeriod || selected.FirstTerm >= fromPeriod);
 
-        return new CyclePlan
+        var plan = new CyclePlan
         {
             Kind = CyclePlanKind.Planned,
             Period = selected,
@@ -317,10 +375,19 @@ internal static class CyclePlanner
             GraceEnd = graceEnd,
             WindowOpen = windowOpen,
             Instruction = instruction,
-            InstructionTask = instruction is not null && !decidedByStanding,
+            InstructionTask = cycle.InstructionTaskType is not null && instruction is not null && !decidedByStanding && !monitorOnly,
+            StandingCode = decidedByStanding ? instructionCode : null,
             PaidOtherChannel = paidOtherChannel,
             Calendar = view?.Name,
         };
+        if (plan.DoNotRenew)
+        {
+            // It decided the plan, so the trace names it (already read there when the rule declares an instruction Task type).
+            facts.TryRead(InstructionCodeFact, out _);
+            facts.TryRead(InstructionFromFact, out _);
+        }
+
+        return plan;
     }
 
     /// <summary>With no renewal history: the first period whose final day (grace end, else due date), rolled, is not before the as-of date.</summary>

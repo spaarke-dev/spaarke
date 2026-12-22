@@ -8,7 +8,10 @@
     "asset.office.st3Code": "US",
     "asset.ipType": "TRADEMARK",
     "asset.filingType.code": "US-TM-APP",
-    "asset.status.stageCode": "REGISTERED"
+    "asset.status.stageCode": "REGISTERED",
+    "asset.renewalScope.code": "ENGINE_MANAGED",
+    "asset.renewalInstruction.code": "ASK",
+    "asset.renewalInstruction.fromPeriod": null
   },
   "cases": [
     {

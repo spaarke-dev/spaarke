@@ -284,7 +284,8 @@ public sealed class RuleGoldenSuiteTests
               "asOf": "2023-06-20",
               "facts": {
                 "asset.ipType": "PATENT", "asset.office.st3Code": "US", "asset.filingType.code": "US-PAT-UTIL", "asset.status.stageCode": "GRANTED",
-                "asset.entitySize": "LARGE", "asset.dates.grant": "2023-06-13", "asset.renewal": null
+                "asset.entitySize": "LARGE", "asset.dates.grant": "2023-06-13", "asset.renewal": null,
+                "asset.renewalScope.code": "ENGINE_MANAGED", "asset.renewalInstruction.code": "ASK", "asset.renewalInstruction.fromPeriod": null
               },
               "expect": {
                 "tasks": [ { "member": "period:1/due", "taskType": "PAT.MAINT.FEE", "class": "Mandatory", "computed": "2026-12-13", "due": "2026-12-14", "finalDue": "2027-06-14" } ],
@@ -457,6 +458,64 @@ public sealed class RuleGoldenSuiteTests
 
         run.Exit.Should().Be(ExitCodes.Errors);
         run.Out.Should().Contain("US-PAT-MAINT-FEE/p1: notStarted expected, but the plan has no NotStarted diagnostic of the rule");
+    }
+
+    [Theory(DisplayName = "rule golden (405c): a right whose scope is off passes only with scopeOff: true, and scopeOff: true needs it")]
+    [InlineData("OFF", true, true)]
+    [InlineData("OFF", null, false)]
+    [InlineData("ENGINE_MANAGED", true, false)]
+    public void ScopeOff_NeedsTheFlag(string scope, bool? expectScopeOff, bool passes)
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root =>
+        {
+            var item = root["cases"]![0]!.AsObject();
+            item["facts"]!["asset.renewalScope.code"] = scope;
+            if (scope == "OFF")
+            {
+                item["expect"] = new JsonObject { ["tasks"] = new JsonArray() };
+            }
+
+            if (expectScopeOff is { } value)
+            {
+                item["expect"]!["scopeOff"] = value;
+            }
+        });
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(passes ? ExitCodes.Ok : ExitCodes.Errors, run.Out + run.Err);
+        if (!passes)
+        {
+            run.Out.Should().Contain(scope == "OFF" ? "unexpected ScopeOff diagnostic" : "scopeOff expected, but the plan has no ScopeOff diagnostic of the rule");
+        }
+    }
+
+    [Theory(DisplayName = "rule golden (405c): a Task created closed passes only when the case names its outcome in closed")]
+    [InlineData("Abandoned", true)]
+    [InlineData(null, false)]
+    public void ClosedTask_NeedsTheOutcome(string? closed, bool passes)
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root =>
+        {
+            var item = root["cases"]![0]!.AsObject();
+            item["facts"]!["asset.renewalInstruction.code"] = "DO_NOT_RENEW";
+            var task = item["expect"]!["tasks"]![0]!.AsObject();
+            task["member"] = "period:1/do-not-pay";
+            if (closed is not null)
+            {
+                task["closed"] = closed;
+            }
+        });
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(passes ? ExitCodes.Ok : ExitCodes.Errors, run.Out + run.Err);
+        if (!passes)
+        {
+            run.Out.Should().Contain("closed Abandoned");
+        }
     }
 
     [Fact(DisplayName = "rule golden (negative): an expected notStarted that is not a boolean does not read")]

@@ -88,6 +88,19 @@ public class IntentSnapshotTests
         Snapshot.Assert("plan.not-started", text);
     }
 
+    [Fact(DisplayName = "405c: a ScopeOff diagnostic is explained as information only; a Task created closed says nobody has to act on it")]
+    public void ExplainPlan_ScopeOffAndClosedTask()
+    {
+        var off = PlanSamples.Plan([], [new PlanDiagnostic { Kind = PlanDiagnosticKind.ScopeOff, Message = "Renewal planning is off for the right.", RuleKey = "US-TM-RENEWAL", MissingFacts = [] }]);
+        Assert.Contains("Renewal planning is off (information only, not for review) (rule US-TM-RENEWAL)", RuleExplainer.ExplainPlan(off, _ => null), StringComparison.Ordinal);
+
+        var task = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with { Reminders = null };
+        const string Line = "Created already closed as Abandoned, to record the decision: nobody has to act on it";
+        var tier = Spaarke.Rules.Model.ContentAssurance.AuthoredDraft;
+        Assert.Contains(Line, RuleExplainer.ExplainPlan(PlanSamples.Plan([task with { ClosedOutcome = Spaarke.Rules.Model.ContentCompletionOutcome.Abandoned }]), _ => tier), StringComparison.Ordinal);
+        Assert.DoesNotContain(Line, RuleExplainer.ExplainPlan(PlanSamples.Plan([task]), _ => tier), StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "FR-12: a plan with no intent still names the tier: draft, never verified (Wave 3a review finding 4)")]
     public void ExplainPlan_NoIntents_NamesTheTier()
     {

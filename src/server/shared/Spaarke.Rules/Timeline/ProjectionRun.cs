@@ -391,7 +391,10 @@ internal sealed class ProjectionRun
 
         foreach (var raise in raises.OrderBy(r => r.Rule.RuleKey, StringComparer.Ordinal).ThenBy(r => r.PeriodNumber))
         {
-            Track(start, raise, all, continuing);
+            // Task 405c: the client does not renew this period, so the right lapses there: no later period follows it.
+            var last = plan.Intents.OfType<CreateTaskIntent>().Any(t => t.ClosedOutcome is not null && SameRule(t.Rule, raise.Rule)
+                && t.MemberKey.StartsWith(raise.MemberKey + "/", StringComparison.Ordinal));
+            Track(start, raise, all, continuing, last);
         }
     }
 
@@ -405,9 +408,9 @@ internal sealed class ProjectionRun
 
         foreach (var diagnostic in plan.Diagnostics)
         {
-            if (diagnostic.Kind == PlanDiagnosticKind.NotStarted)
+            if (diagnostic.Kind is PlanDiagnosticKind.NotStarted or PlanDiagnosticKind.ScopeOff)
             {
-                // Information only (R4c-7): the projection plans nothing for that start, as the evaluator decided; never a defect.
+                // Information only (R4c-7, task 405c): the projection plans nothing for that start, as the evaluator decided; never a defect.
                 continue;
             }
 
@@ -461,6 +464,7 @@ internal sealed class ProjectionRun
             FinalDueDate = task.FinalDueDate,
             TaskClass = task.TaskClass,
             ClosureGroup = task.ClosureGroup,
+            ClosedOutcome = task.ClosedOutcome,
             PeriodNumber = raise?.PeriodNumber,
             DateBasis = start.Basis,
             Trigger = trigger,
@@ -518,7 +522,7 @@ internal sealed class ProjectionRun
 
     // ── cycles ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    private void Track(Start start, RaiseRenewalIntent raise, List<Series> all, Series? continuing)
+    private void Track(Start start, RaiseRenewalIntent raise, List<Series> all, Series? continuing, bool last)
     {
         var through = raise.ThroughPeriodNumber ?? raise.PeriodNumber;
         var slot = SlotOf(raise.Rule);
@@ -540,8 +544,14 @@ internal sealed class ProjectionRun
                 LastThrough = through,
                 LastDue = raise.DueDate,
                 CompletionActionCode = CompletionActionOf(raise.Rule),
+                Active = !last,
             });
             return;
+        }
+
+        if (last)
+        {
+            cycle.Active = false;
         }
 
         if (through > cycle.LastThrough)
