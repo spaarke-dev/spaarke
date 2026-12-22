@@ -59,12 +59,34 @@ Code page deploy — ONE-TIME EXCEPTION to project CLAUDE.md §5 (no deploys fro
 | Check | Result |
 |---|---|
 | Message compose accepts png, xlsx, pptx (uploaded 70 B / 1.5 KB / 912 B) | PASS |
-| Existing document "nda-01-bluefin-harbor-mutual3 - Clean.docx" via the picker | PASS (attached), but see defect D1 |
+| Existing document "nda-01-bluefin-harbor-mutual3 - Clean.docx" via the picker | PASS (attached), but see defect D13 |
 | Send in the Direct thread with Test User 1 | PASS. Message cef556a4-befd-f111-a2cf-002248359bb2, 4 attachment rows, 4 docs owned by "Spaarke Direct Message Owners". The composer showed "Sending…" ~30 s before "Sent" |
 | Sender opens all four (1 of 4 … 4 of 4) | PASS. preview-url 200 ×4; the NDA renders |
 | SprkChat (Assistant) refuses png | PASS. Its file input accepts only txt, md, pdf, docx; a png set on it produced no chip (no message either) |
 | Email compose (Email workspace → New Email) accepts png, xlsx, pptx | PASS (all three listed, "Attach" ticked); draft discarded unsent |
 
 Defects found:
-- **D1** — An existing document attached to a message is copied under its SharePoint stored file name, not its document name: "nda-01-bluefin-harbor-mutual3 - Clean.docx" became "3b8e2afe60815b808baeb9ab20db1490_clean.docx" on the attachment row, the new sprk_document and the recipient's chip. Cause: `CommunicationService.cs` ~5887 `var fileName = metadata.Name` (SPE drive item name) — shared with the email send's existing-document path. Fix: prefer the source `sprk_documentname`/`sprk_filename`. ("Test Document 16.docx" was unaffected: its stored name equals its document name.)
-- **D2** — Email compose refused a local file because the same name had been uploaded before: "Could not attach uat030-sheet.xlsx: A file named "uat030-sheet.xlsx" already exists in this location." (the message upload of that name minutes earlier). Uploads share one location and do not rename on conflict.
+- **D13** (#4421) — An existing document attached to a message is copied under its SharePoint stored file name, not its document name: "nda-01-bluefin-harbor-mutual3 - Clean.docx" became "3b8e2afe60815b808baeb9ab20db1490_clean.docx" on the attachment row, the new sprk_document and the recipient's chip. Cause: `CommunicationService.cs` ~5887 `var fileName = metadata.Name` (SPE drive item name) — shared with the email send's existing-document path. Fix: prefer the source `sprk_documentname`/`sprk_filename`. ("Test Document 16.docx" was unaffected: its stored name equals its document name.)
+- **D14** (#4422) — Email compose refused a local file because the same name had been uploaded before: "Could not attach uat030-sheet.xlsx: A file named "uat030-sheet.xlsx" already exists in this location." (the message upload of that name minutes earlier). Uploads share one location and do not rename on conflict.
+
+### Host 2 — Conversation Panel PCF 1.18.16 (matter MAT-000032 form → Email & Messages → + New Message) — 2026-12-22 04:25Z
+
+| Check | Result |
+|---|---|
+| Local file attach + send on the record thread "MAT-000032" (External) | PASS. Message c48946c2-bffd-f111-a2cf-002248359bb2, attachment "uat030-pcf-record-3.txt" → doc c68946c2-bffd-f111-a2cf-002248359bb2. Chip shows on the sent bubble |
+| Filing (#3880): the attachment's document follows the message's record | PASS. doc `sprk_matter` = MAT-000032 (49b8eaf8-…), `sprk_relatedcommunication` = the message, owner = the matter's team (Spaarke Business Unit 1) |
+| Record-thread readers can read it | PASS. Test User 1 and Jessica Broyles both read the matter, and both read the message and the doc (RetrievePrincipalAccess) |
+| Existing document from the PCF host | **FAIL — D15.** The panel closes on the first click in the lookup side pane and the draft is lost (reproduced 3×) |
+| Composer state after send | Observation: the sent bubble shows "Sent" while the composer keeps "Sending…" and the text for a while (also seen in the Console host) |
+
+Further checks:
+- Recipient/non-participant on the Console message cef556a4 and its 4 docs: Test User 1 READ on all 5; Jessica Broyles None on all 5 — PASS (NFR-01).
+- Contact sees no attachments: verified by contract, not live — the external message DTO carries no attachment field (`Api/ExternalAccess/Dtos/ExternalMessageDtos.cs:10`) and external posts with one are refused (`ExternalMessageEndpoints.cs:234`). A live look as the contact needs the owner's external sign-in.
+- Dark mode (Console, Messages workspace, MAT-000032 thread): the attachment chip and bubble read correctly; theme restored to light afterwards — PASS.
+- Console errors: only the known `sprk_matter … Does Not Exist` worklist errors and platform 404s; none from messaging or attachments.
+
+- **D15** (#4423) — In the Conversation Panel PCF, "Attach → Spaarke document" opens the platform lookup side pane outside the panel's modal; the first click in the pane light-dismisses the panel (`ConversationModal.tsx:226` `SprkModalR16 … dismiss="light"`, no `yieldToSidePane`), closing it and losing the draft. Existing-document attach is unusable in that host. Fix: yield to the side pane while the lookup is open (the `SprkModal` `yieldToSidePane` / `SidePaneYieldContext` mechanism the wizards use), or suspend light dismiss while it is open.
+
+### Result
+
+Attach/send/open passes in all three hosts for local files; existing documents pass in the code page and the Console and fail in the PCF host (D15). Access (NFR-01), filing (#3880), types and dark mode pass. Defects D13–D15 (#4421–#4423) are filed in `defer-issues.md` and on GitHub.
