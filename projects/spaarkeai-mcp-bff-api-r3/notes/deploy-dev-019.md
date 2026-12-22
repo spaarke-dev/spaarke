@@ -27,5 +27,5 @@ Merge of master 481aec134f. Checks on 2026-12-22:
 ### Owner go and request, 2026-12-22
 
 - The owner, asked "Do you want me to ask the access-control team to deploy build 7d1f79547d to DEV: yes, or hold off?", answered: "Yes, ask them". Covers this SHA on DEV only.
-- Request sent to uac-r2 (message ba175c51-34a3-48e2-9991-6de495c6cb0f), reported as queued. Confirm receipt in its transcript before relying on it.
+- Request sent to uac-r2 (message ba175c51-34a3-48e2-9991-6de495c6cb0f), confirmed in its transcript the same day; no answer yet.
 - Asked: which candidate and whether a PR must merge first; timing against rules-engine task 414's data load (pilot started about 19:40 UTC; not to be interrupted); Redis sizing for drafts; review of the email-document gate port into RecordUpdateService.
