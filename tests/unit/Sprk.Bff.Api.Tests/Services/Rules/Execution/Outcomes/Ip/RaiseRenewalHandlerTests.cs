@@ -193,7 +193,7 @@ public sealed class RaiseRenewalHandlerTests
     [InlineData(nameof(IpRenewalWriteOutcome.NotDecided), false, RaiseRenewalHandler.Codes.UnexpectedOutcome)]
     public void EachOutcome_MapsExplicitly(string outcome, bool applied, string? code)
     {
-        var answer = RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(Enum.Parse<IpRenewalWriteOutcome>(outcome), Guid.NewGuid(), "ip_renewal.after_abandon"));
+        var answer = RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(Enum.Parse<IpRenewalWriteOutcome>(outcome), Guid.NewGuid(), "ip_renewal.after_abandon"), finalDelivery: false);
 
         answer.Should().Be(new OutcomeApplyResult(applied, code));
     }
@@ -202,7 +202,7 @@ public sealed class RaiseRenewalHandlerTests
     public void Unavailable_Throws_WithIpsCode()
     {
         var thrown = Assert.Throws<RaiseRenewalUnavailableException>(() =>
-            RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Guid.NewGuid(), IpRenewalPeriodRules.BusyCode)));
+            RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Guid.NewGuid(), IpRenewalPeriodRules.BusyCode), finalDelivery: false));
 
         thrown.Code.Should().Be(IpRenewalPeriodRules.BusyCode);
     }
@@ -219,7 +219,7 @@ public sealed class RaiseRenewalHandlerTests
 
         foreach (var outcome in Enum.GetValues<IpRenewalWriteOutcome>())
         {
-            var act = () => RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(outcome, Guid.Empty, "ip_renewal.x"));
+            var act = () => RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(outcome, Guid.Empty, "ip_renewal.x"), finalDelivery: false);
             if (outcome == IpRenewalWriteOutcome.Unavailable)
                 act.Should().Throw<RaiseRenewalUnavailableException>();
             else
@@ -329,6 +329,154 @@ public sealed class RaiseRenewalHandlerTests
     }
 
     // =====================================================================================
+    // uac-r2 pass 2 F1/F2/F3: a refused period takes its Tasks; the final delivery records IP's code; standing_pending resumes
+    // =====================================================================================
+
+    [Theory(DisplayName = "405a F1 must-fire: a period IP refuses for good takes its /instruction, /due and /grace Tasks with it (same code, never claimed); another period's and another rule's intents still run")]
+    [InlineData("ip_renewal.after_abandon")]
+    [InlineData("ip_renewal.scope_off")]
+    public async Task ARefusedPeriod_RefusesItsOwnTasks_Only(string code)
+    {
+        var refused = Intent(4);
+        var other = Intent(5);
+        var intents = new PlanIntent[]
+        {
+            refused, TaskOf(refused, "instruction"), TaskOf(refused, "due"), TaskOf(refused, "grace"),
+            other, TaskOf(other, "due"),
+            TaskOf(refused, "due", OtherRule),
+        };
+
+        var result = await Executor(new RefusingRenewal(refused.IntentId, code)).ExecuteAsync(Request(Plan(intents)), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed, "a refusal is recorded and the plan goes on");
+        var byId = result.Intents!.ToDictionary(o => o.IntentId);
+        foreach (var refusedOne in intents.Take(4))
+        {
+            byId[refusedOne.IntentId].State.Should().Be(nameof(IntentState.Refused), refusedOne.MemberKey);
+            byId[refusedOne.IntentId].Code.Should().Be(code);
+        }
+
+        foreach (var task in intents.Skip(1).Take(3))
+            _claims.Rows.Should().NotContainKey(task.IntentId, "a refused period's Task is never created");
+        foreach (var running in intents.Skip(4))
+            byId[running.IntentId].State.Should().Be(nameof(IntentState.Applied), running.MemberKey + " (" + running.Rule.RuleKey + ")");
+    }
+
+    [Fact(DisplayName = "405a F1 must-fire (real W3): a W3 final refusal takes the period's Tasks with IP's code")]
+    public async Task ARealW3Refusal_RefusesThePeriodsTasks()
+    {
+        var refused = Intent(4, designItem: "D-1");
+        var due = TaskOf(refused, "due");
+
+        var result = await Executor().ExecuteAsync(Request(Plan(refused, due)), CancellationToken.None);
+
+        result.Intents!.Should().OnlyContain(o => o.State == nameof(IntentState.Refused) && o.Code == IpRenewalPeriodRules.DesignItemUnsupportedCode);
+        _claims.Rows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405a F1 must-not-fire: a period W3 writes keeps its Tasks")]
+    public async Task AWrittenPeriod_KeepsItsTasks()
+    {
+        var period = Intent(4);
+
+        var result = await Executor().ExecuteAsync(Request(Plan(period, TaskOf(period, "due"))), CancellationToken.None);
+
+        result.Intents!.Should().OnlyContain(o => o.State == nameof(IntentState.Applied));
+        _claims.Rows.Should().HaveCount(2);
+    }
+
+    [Fact(DisplayName = "405a F2: on the FINAL delivery a persistent W3 Unavailable is refused with IP's code, the period's Tasks go with it, and the rest of the plan runs")]
+    public async Task APersistentUnavailable_OnTheFinalDelivery_IsRefusedWithIpsCode()
+    {
+        var grant = await _dataverse.Lease.TryAcquireAsync(IpRenewalPeriodWriter.LeaseIdOf(Right), null, TimeSpan.FromMinutes(5), CancellationToken.None);
+        grant.Status.Should().Be(ScheduledJobLeaseStatus.Granted);
+        var period = Intent(4);
+        var due = TaskOf(period, "due");
+        var otherRule = TaskOf(period, "due", OtherRule);
+
+        var result = await Executor().ExecuteAsync(Request(Plan(period, due, otherRule), finalDelivery: true), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed, "the final delivery records the code; it never drops the rest of the plan");
+        result.Intents![0].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == IpRenewalPeriodRules.BusyCode);
+        result.Intents[1].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == IpRenewalPeriodRules.BusyCode);
+        result.Intents[2].State.Should().Be(nameof(IntentState.Applied));
+        _claims.Rows.Should().ContainSingle().Which.Key.Should().Be(otherRule.IntentId);
+        _dataverse.Transactions.Should().BeEmpty();
+
+        RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Guid.Empty, IpRenewalPeriodRules.BusyCode), finalDelivery: true)
+            .Should().Be(OutcomeApplyResult.Refused(IpRenewalPeriodRules.BusyCode));
+    }
+
+    [Fact(DisplayName = "405a F3 (IP 064 notes): W5 standing_pending once: delivery 1 fails with the claim released and the row present; delivery 2 applies, finishes the standing record, and writes no second row or claim")]
+    public async Task StandingPending_IsRetried_AndTheReSendFinishesIt()
+    {
+        _dataverse.Rights[Right][IpRenewalDecisionWriter.InstructionColumn] = new OptionSetValue(659490002); // do not renew
+        var failOnce = true;
+        _dataverse.BeforeApply = requests =>
+        {
+            if (failOnce && requests.Any(r => r is UpdateRequest { Target: { LogicalName: IpRenewalPeriodWriter.Table } t } && t.Contains(IpRenewalDecisionRules.DecisionColumn)))
+            {
+                failOnce = false;
+                throw new TimeoutException("the process went away after the standing record");
+            }
+        };
+        var period = Intent(4);
+        var request = Request(Plan(period));
+
+        var first = await Executor().ExecuteAsync(request, CancellationToken.None);
+
+        first.State.Should().Be(PlanExecutionState.Failed, "W3 answered Unavailable standing_pending: the run is retried");
+        first.Intents!.Single().Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Failed) && o.Code == ExecutorCodes.HandlerFault);
+        _claims.Rows.Should().BeEmpty("the claim is released for the retry");
+        _dataverse.Renewals.Should().ContainSingle("W3's own row committed before the hand-off");
+        _dataverse.Renewals.Single().Value.Contains(IpRenewalDecisionRules.DecisionColumn).Should().BeFalse();
+
+        var second = await Executor().ExecuteAsync(request, CancellationToken.None);
+
+        second.State.Should().Be(PlanExecutionState.Executed);
+        second.Intents!.Single().State.Should().Be(nameof(IntentState.Applied));
+        _dataverse.Renewals.Should().ContainSingle("no second row");
+        _dataverse.Renewals.Single().Value.Contains(IpRenewalDecisionRules.DecisionColumn).Should().BeTrue("the re-send's hand-off finished the standing decision");
+        _dataverse.Standing.Creates.Should().Be(1, "the resume found the standing record at its keyed id");
+        _claims.Rows.Should().ContainSingle("one claim");
+    }
+
+    // =====================================================================================
+    // uac-r2 pass 1: claim holders are verified like run rows
+    // =====================================================================================
+
+    [Fact(DisplayName = "405a must-fire: a claim holder that is not verified like a run row is refused with its code, logged and counted, never applied or counted as applied; its period's Tasks go with it")]
+    public async Task AnUnverifiedClaimHolder_IsRefused()
+    {
+        var period = Intent(4);
+        var due = TaskOf(period, "due");
+        _claims.Rows[period.IntentId] = (Guid.NewGuid(), Run, null!);
+        _claims.Unverified.Add(period.IntentId);
+
+        var result = await Executor().ExecuteAsync(Request(Plan(period, due)), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents![0].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == ExecutorCodes.ClaimHolderUnverified);
+        result.Intents[1].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == ExecutorCodes.ClaimHolderUnverified);
+        _dataverse.Queries.Should().Be(0, "the handler, and so W3, was never called");
+        _executorLog.Events.Should().ContainSingle(e => e.Id == RulesExecutionEvents.ClaimHolderUnverified.Id);
+        ExecutorCodes.ClaimHolderUnverified.Length.Should().BeLessThanOrEqualTo(50);
+    }
+
+    [Fact(DisplayName = "405a must-not-fire: a genuine engine holder of this run is applied again as before")]
+    public async Task AGenuineClaimHolder_OfThisRun_IsAppliedAgain()
+    {
+        var period = Intent(4);
+        _claims.Rows[period.IntentId] = (Guid.NewGuid(), Run, null!);
+
+        var result = await Executor().ExecuteAsync(Request(Plan(period)), CancellationToken.None);
+
+        result.Intents!.Single().State.Should().Be(nameof(IntentState.Applied));
+        _dataverse.Renewals.Should().ContainSingle();
+        _executorLog.Events.Should().NotContain(e => e.Id == RulesExecutionEvents.ClaimHolderUnverified.Id);
+    }
+
+    // =====================================================================================
     // Helpers
     // =====================================================================================
 
@@ -336,14 +484,16 @@ public sealed class RaiseRenewalHandlerTests
 
     private RaiseRenewalHandler Handler() => new(_dataverse.Writer(), NullLogger<RaiseRenewalHandler>.Instance);
 
-    private PlanExecutor Executor() =>
-        new(new OutcomeHandlerRegistry([Handler(), new CreateTaskHandler()]), _claims, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+    private readonly StateLog<PlanExecutor> _executorLog = new();
+
+    private PlanExecutor Executor(IOutcomeHandler? renewal = null) =>
+        new(new OutcomeHandlerRegistry([renewal ?? Handler(), new CreateTaskHandler()]), _claims, GateSettings.None, _executorLog);
 
     private static OutcomeContext Context(RaiseRenewalIntent intent) =>
         new(Request(Plan(intent)), intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
 
-    private static PlanExecutionRequest Request(OutcomePlan plan, IReadOnlyDictionary<string, string>? zones = null) =>
-        new(Run, Action, Right, Family, Release, "settings-1", "corr-405a", plan, OfficeZones: zones);
+    private static PlanExecutionRequest Request(OutcomePlan plan, IReadOnlyDictionary<string, string>? zones = null, bool finalDelivery = false) =>
+        new(Run, Action, Right, Family, Release, "settings-1", "corr-405a", plan, FinalDelivery: finalDelivery, OfficeZones: zones);
 
     private static PlanRuleReference Rule() => new() { RuleKey = "EP-PAT-ANNUITY", Version = 3, ContentHash = "sha256:" + new string('0', 64) };
 
@@ -397,6 +547,41 @@ public sealed class RaiseRenewalHandlerTests
         DueDate = renewal.DueDate,
     };
 
+    /// <summary>A Task of the period as the CycleSchedule evaluator names it (<c>{period}/{suffix}</c>), of the period's rule or of <paramref name="rule"/>.</summary>
+    private static CreateTaskIntent TaskOf(RaiseRenewalIntent renewal, string suffix, PlanRuleReference? rule = null)
+    {
+        var trace = rule is null ? renewal.Trace : renewal.Trace with { Rule = rule };
+        var member = renewal.MemberKey + "/" + suffix;
+        return new CreateTaskIntent
+        {
+            IntentId = IntentId.Compute(Action.ToString("D"), trace.Rule, IntentKind.CreateTask, member),
+            MemberKey = member,
+            Gate = ContentGate.Auto,
+            Trace = trace,
+            EventKind = PlanEventKind.Task,
+            TypeCode = "PAT.ANNUITY." + suffix.ToUpperInvariant(),
+            DueDate = renewal.DueDate,
+        };
+    }
+
+    private static readonly PlanRuleReference OtherRule = new() { RuleKey = "EP-PAT-OTHER", Version = 1, ContentHash = "sha256:" + new string('1', 64) };
+
+    /// <summary>A RaiseRenewal handler stand-in that refuses one intent with a code and applies every other (the executor's cascade under test).</summary>
+    private sealed class RefusingRenewal(string refusedIntentId, string code) : IOutcomeHandler
+    {
+        public IntentKind Kind => IntentKind.RaiseRenewal;
+
+        public bool CanDraft => false;
+
+        public IReadOnlyDictionary<string, object?> ClaimColumns(OutcomeContext context) =>
+            new Dictionary<string, object?>(StringComparer.Ordinal) { [PlanExecutor.NameColumn] = "Renewal" };
+
+        public Task<OutcomeApplyResult> ApplyAsync(OutcomeContext context, OutcomeApplyMode mode, CancellationToken ct) =>
+            Task.FromResult(context.Intent.IntentId == refusedIntentId ? OutcomeApplyResult.Refused(code) : OutcomeApplyResult.Done);
+
+        public Task CompensateAsync(OutcomeContext context, CancellationToken ct) => Task.CompletedTask;
+    }
+
     private static OutcomePlan Plan(params PlanIntent[] intents) => PlanOn(["USPTO 2027.1"], intents);
 
     private static OutcomePlan PlanOn(IReadOnlyList<string> calendars, params PlanIntent[] intents) => new()
@@ -437,11 +622,21 @@ public sealed class RaiseRenewalHandlerTests
             Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
                 {
+                    BeforeApply?.Invoke(requests);
                     Apply(requests);
                     Transactions.Add(requests);
                     return Task.CompletedTask;
                 });
+            Standing = new Integration.DataMutation.Ip.IpRenewalDecisionWriterTests.StandingRecords(Records, RecordWriter);
         }
+
+        /// <summary>W5's keyed standing records (IP's own stand-in for the Decision Record writer).</summary>
+        public Dictionary<Guid, Entity> Records { get; } = [];
+
+        public Integration.DataMutation.Ip.IpRenewalDecisionWriterTests.StandingRecords Standing { get; }
+
+        /// <summary>Runs inside a transaction before it applies (a fault).</summary>
+        public Action<IReadOnlyList<OrganizationRequest>>? BeforeApply { get; set; }
 
         public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Strict);
 
@@ -462,7 +657,7 @@ public sealed class RaiseRenewalHandlerTests
         public IpRenewalPeriodWriter Writer() => new(
             Entities.Object, new RecordOwnershipResolverDouble(), Lease,
             new IpRenewalDecisionWriter(Entities.Object, Lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter),
-                (_, _) => Task.CompletedTask, TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance),
+                Standing.WriteAsync, TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance),
             Log);
 
         private EntityCollection Query(QueryExpression q)
@@ -478,6 +673,7 @@ public sealed class RaiseRenewalHandlerTests
                 IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.RightColumn =>
                     Renewals.Values.Where(r => r.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightColumn)?.Id == value),
                 "sprk_ipfamily" => [],
+                IpRenewalDecisionWriter.RecordTable => Records.TryGetValue(value, out var d) ? [d] : [],
                 _ => throw new InvalidOperationException($"Unexpected query {q.EntityName}.{condition.AttributeName}"),
             };
             return new EntityCollection(rows.Select(Copy).ToList());
@@ -532,10 +728,12 @@ public sealed class RaiseRenewalHandlerTests
     /// <summary>Captures each entry's structured values (the message template's named holes), never the formatted text.</summary>
     private sealed class StateLog<T> : Microsoft.Extensions.Logging.ILogger<T>
     {
-        private readonly ConcurrentQueue<IReadOnlyList<KeyValuePair<string, object?>>> _entries = new();
+        private readonly ConcurrentQueue<(Microsoft.Extensions.Logging.EventId Event, IReadOnlyList<KeyValuePair<string, object?>> Values)> _entries = new();
 
         public IEnumerable<object?> ValuesOf(string name) =>
-            _entries.SelectMany(e => e).Where(kv => kv.Key == name).Select(kv => kv.Value);
+            _entries.SelectMany(e => e.Values).Where(kv => kv.Key == name).Select(kv => kv.Value);
+
+        public IEnumerable<Microsoft.Extensions.Logging.EventId> Events => _entries.Select(e => e.Event);
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -545,7 +743,7 @@ public sealed class RaiseRenewalHandlerTests
             Exception? exception, Func<TState, Exception?, string> formatter)
         {
             if (state is IReadOnlyList<KeyValuePair<string, object?>> values)
-                _entries.Enqueue(values.ToList());
+                _entries.Enqueue((eventId, values.ToList()));
         }
     }
 
@@ -553,6 +751,9 @@ public sealed class RaiseRenewalHandlerTests
     private sealed class ClaimStore : IEngineEventCreator
     {
         public ConcurrentDictionary<string, (Guid Id, Guid Run, EngineEventCreate Create)> Rows { get; } = new();
+
+        /// <summary>Intent keys whose holder is not verified like a run row (FindClaimAsync's verdict).</summary>
+        public HashSet<string> Unverified { get; } = new(StringComparer.Ordinal);
 
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
@@ -564,7 +765,7 @@ public sealed class RaiseRenewalHandlerTests
         }
 
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) : null);
+            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null, !Unverified.Contains(intentKey)) : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>
             Task.FromResult(Rows.TryGetValue(intentKey, out var row) && row.Id == eventId && Rows.TryRemove(intentKey, out _));

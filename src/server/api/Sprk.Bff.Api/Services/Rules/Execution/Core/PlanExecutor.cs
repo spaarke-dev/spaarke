@@ -5,6 +5,13 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
 
+/// <summary>Event ids of the plan executor (task 405a: the rules execution range is 50530-50539; the evaluation range 50500-50519 is full).</summary>
+internal static class RulesExecutionEvents
+{
+    /// <summary>A claim holder that is not verified like a run row was refused (counted; ids and code only).</summary>
+    public static readonly EventId ClaimHolderUnverified = new(50530, nameof(ClaimHolderUnverified));
+}
+
 /// <summary>The stable codes of the executor (ADR-015). Each fits <c>sprk_processingjob.sprk_errorcode</c> (50 characters).</summary>
 internal static class ExecutorCodes
 {
@@ -27,7 +34,13 @@ internal static class ExecutorCodes
     internal const string ClaimRefused = "rules.exec.claim_refused";
 
     /// <summary>Every executor code, for the length test.</summary>
-    internal static readonly IReadOnlyList<string> All = [HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused];
+    /// <summary>
+    /// Task 405a (uac-r2 pass 1): the row holding an intent's claim is not verified like a run row (origin Engine, created and last modified by
+    /// this application, <c>RunRecorder.IntegrityOf</c>). Refused: never counted as applied.
+    /// </summary>
+    internal const string ClaimHolderUnverified = "rules.exec.claim_holder_unverified";
+
+    internal static readonly IReadOnlyList<string> All = [HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused, ClaimHolderUnverified];
 }
 
 /// <summary>Where one intent ended in a run (the partial state, <see cref="IntentOutcome.State"/>).</summary>
@@ -127,12 +140,23 @@ internal sealed class PlanExecutor : IPlanExecutor
             return new PlanExecutionResult(PlanExecutionState.Failed, ExecutorCodes.UnknownKind, outcomes);
         }
 
+        // Task 405a (uac-r2 pass 2 F1): a renewal period IP refused for good takes its own Tasks with it. The CycleSchedule evaluator emits a
+        // period's RaiseRenewal intent before its Tasks (member keys "{period}/instruction", "/due", "/grace"); each later intent of the same
+        // rule under that period is refused with the period's code and never claimed or created.
+        List<(string RuleKey, string Prefix, string Code)>? refusedPeriods = null;
         for (var index = 0; index < intents.Count; index++)
         {
             ct.ThrowIfCancellationRequested();
             var intent = intents[index];
             var (_, handler) = _handlers.Resolve(intent.Kind);
             var gate = GatePolicy.Effective(intent, _settings);
+
+            if (refusedPeriods?.FirstOrDefault(p => string.Equals(p.RuleKey, intent.Rule.RuleKey, StringComparison.Ordinal)
+                                                     && intent.MemberKey.StartsWith(p.Prefix, StringComparison.Ordinal)) is { Code: { } periodCode })
+            {
+                outcomes.Add(Outcome(intent, gate, IntentState.Refused, periodCode));
+                continue;
+            }
 
             if (handler is null)
             {
@@ -142,6 +166,8 @@ internal sealed class PlanExecutor : IPlanExecutor
 
             var (failed, outcome) = await RunIntentAsync(request, route, intent, gate, handler, ct).ConfigureAwait(false);
             outcomes.Add(outcome);
+            if (intent is RaiseRenewalIntent && outcome.State == nameof(IntentState.Refused))
+                (refusedPeriods ??= []).Add((intent.Rule.RuleKey, intent.MemberKey + "/", outcome.Code ?? ExecutorCodes.ClaimRefused));
             if (failed)
                 return Stop(intents, index, outcomes, outcome.Code ?? ExecutorCodes.HandlerFault);
         }
@@ -190,6 +216,13 @@ internal sealed class PlanExecutor : IPlanExecutor
 
             case EngineEventCreateOutcome.Refused:
                 return (false, Outcome(intent, gate, IntentState.Refused, claim.Code ?? ExecutorCodes.ClaimRefused));
+
+            case EngineEventCreateOutcome.ClaimHeld when holder is { Verified: false }:
+                // Task 405a (uac-r2 pass 1): claim holders are verified like run rows. One that is not is refused, logged and counted.
+                _logger.LogWarning(RulesExecutionEvents.ClaimHolderUnverified,
+                    "[RULES-EXEC] run {RunId}: intent {IntentId}: claim holder {EventId} is not verified ({Code}); nothing applied.",
+                    request.RunId, intent.IntentId, holder.EventId, ExecutorCodes.ClaimHolderUnverified);
+                return (false, Outcome(intent, gate, IntentState.Refused, ExecutorCodes.ClaimHolderUnverified));
 
             case EngineEventCreateOutcome.ClaimHeld:
                 var ours = holder?.RunId is { } runId && string.Equals(runId, request.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase);

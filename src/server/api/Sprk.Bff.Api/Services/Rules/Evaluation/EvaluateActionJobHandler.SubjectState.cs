@@ -13,8 +13,9 @@ namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 /// </summary>
 /// <remarks>
 /// <para><b>The rule.</b> "If record is inactive (meaning closed and no further work) then do not trigger rules." Inactive is the right's
-/// lifecycle Closed (<c>sprk_ipright.sprk_lifecycle</c> = <see cref="IpStatus.ClosedLifecycle"/>, derived from its stage by IP and never written
-/// by a client), read app-only when the job runs, so the Action that closes a right also triggers nothing. Never <c>statecode</c>: an IP close
+/// lifecycle Closed (<c>sprk_ipright.sprk_lifecycle</c> = <see cref="IpStatus.ClosedLifecycle"/>, which IP derives from its stage), read
+/// app-only when the job runs, so the Action that closes a right also triggers nothing. Known limit (task 405a notes, K): the column is not
+/// field-secured today and IP User holds Write, so a person can edit it natively; the engine's dependency on it is listed for DEF-40 (#4405). Never <c>statecode</c>: an IP close
 /// leaves a right Active. Planned, Pending and In force evaluate as before; so does a right with no lifecycle (no stage yet) and a row that does
 /// not exist (the facts read then reports the facts unavailable and nothing is planned).</para>
 /// <para><b>Skipped.</b> The run finishes with execution state <see cref="SkippedExecution"/> and code <see cref="SubjectInactiveCode"/>, and

@@ -91,7 +91,7 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         var period = IpRenewalPeriod.FromIntent(intent, request.RightId, request.ReleaseId, request.RunId);
         var result = await _writer.WriteAsync(period, ct).ConfigureAwait(false);
 
-        var answer = ResultOf(result);
+        var answer = ResultOf(result, request.FinalDelivery);
         if (answer.Applied)
         {
             _logger.LogInformation(
@@ -120,10 +120,11 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
     /// The executor's answer for one W3 result. Every <see cref="IpRenewalWriteOutcome"/> member is named and there is no default branch, so a
     /// member IP adds fails the build (CS8509, an error under <c>-warnaserror</c>) until it is mapped here. Only CS8524 (a cast integer that
     /// names no member) is silenced: such a value throws <see cref="System.Runtime.CompilerServices.SwitchExpressionException"/>, a handler
-    /// fault, never a guessed answer.
+    /// fault, never a guessed answer. Unavailable on the FINAL delivery (task 405a, uac-r2 pass 2 F2) is refused with IP's code, as the Notify
+    /// handlers do (<c>RulesNoticeDelivery</c>): the run records IP's code, the period's Tasks are refused with it, and the rest of the plan runs.
     /// </summary>
-    /// <exception cref="RaiseRenewalUnavailableException">W3 answered Unavailable: retryable, so the run is retried.</exception>
-    internal static OutcomeApplyResult ResultOf(IpRenewalWriteResult result)
+    /// <exception cref="RaiseRenewalUnavailableException">W3 answered Unavailable before the final delivery: the run is retried.</exception>
+    internal static OutcomeApplyResult ResultOf(IpRenewalWriteResult result, bool finalDelivery)
     {
         ArgumentNullException.ThrowIfNull(result);
 #pragma warning disable CS8524 // Unnamed enum values only; every named member is mapped below (CS8509 still fires for a new one).
@@ -133,7 +134,7 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
             IpRenewalWriteOutcome.Updated => OutcomeApplyResult.Done,
             IpRenewalWriteOutcome.AlreadyWritten => OutcomeApplyResult.Done,
             IpRenewalWriteOutcome.Refused => OutcomeApplyResult.Refused(result.Code),
-            IpRenewalWriteOutcome.Unavailable => throw new RaiseRenewalUnavailableException(result.Code),
+            IpRenewalWriteOutcome.Unavailable => finalDelivery ? OutcomeApplyResult.Refused(result.Code) : throw new RaiseRenewalUnavailableException(result.Code),
             IpRenewalWriteOutcome.NotDecided => OutcomeApplyResult.Refused(Codes.UnexpectedOutcome),
         };
 #pragma warning restore CS8524

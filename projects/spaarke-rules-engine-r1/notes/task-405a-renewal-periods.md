@@ -46,6 +46,37 @@ Branch `work/spaarke-rules-engine-r1-t405`, based on `work/spaarke-ip-module-r1`
    - The real-assembly scan (`callers: module`) also fails if the listed handler stops calling W3.
 7. **ThroughPeriodNumber.** There is no gap. `FromIntent` carries it, and W3 stores `periodscovered = through − period + 1`. The executor test asserts `sprk_periodscovered = 2` for periods 4–5. The PlanIntent.cs comments are fixed.
 
+## uac-r2 re-review (97fa697072): changes in this head
+
+- **Pass 2 F1, a refused period refuses its own Tasks.** `PlanExecutor.ExecuteAsync`'s loop records each RaiseRenewal intent that ends Refused, keyed by its rule and member key. A later intent of the same rule whose member key starts with `{period}/` (the period's /instruction, /due and /grace Tasks) is refused with the same code and never claimed or created. It covers any final W3 refusal (owner_unresolved, right_unavailable, after_abandon, and scope_off once IP 064h adds it), a refusal of the claim, and F2's final-delivery refusal. It adds no new type.
+- **Pass 2 F2, a persistent Unavailable.** On the final delivery, `RaiseRenewalHandler.ResultOf` maps Unavailable to `Refused(IP's code)`, as the Notify handlers do. The run records IP's code, F1 refuses the period's Tasks, and the rest of the plan runs. Earlier deliveries still throw and retry.
+- **Pass 2 F3, standing_pending.** IP's own W5 stand-in (`StandingRecords`) is used with a W5 update that faults once. Delivery 1 fails with the claim released and the W3 row present. Delivery 2 is Applied, with one row, the standing decision finished, one standing record and one claim.
+- **Pass 1 F4, the hop before W3 is pinned.** `RulesOutcomeHandlerCallerGuardTests` (ArchTests, new, owned by 405a) pins all of the following in the BFF, by full signature:
+  - `IOutcomeHandler.ApplyAsync` is called only by `PlanExecutor.ApplyAsync`.
+  - `RaiseRenewalHandler.ApplyAsync` is called directly by no method, and `RaiseRenewalHandler` is constructed by no method (DI activates it).
+  - `OutcomeContext` is constructed, cloned and its setters called only by `PlanExecutor.RunIntentAsync`, which may set only `ClaimEventId`.
+
+  Must-fire controls: a forged intent through the interface (`with { Intent = ... }`), through the concrete class resolved from DI, and through a constructed handler. A sibling-method control fails if the shared matcher is ever widened to a whole class. Must-not-fire: the executor in the real assembly.
+- **Pass 1, claim holders are verified like run rows.** `EngineEventCreator.FindClaimAsync` reads the origin and the creator columns. It marks a holder verified only when the origin is Engine and `RunRecorder.IntegrityOf` against the app identity is Intact (the existing K3 helper, reused). `PlanExecutor` refuses an unverified holder with `rules.exec.claim_holder_unverified`, logs it at Warning with ids and code only under event id 50530, and never treats it as applied.
+  - 50530 opens the rules execution range, 50530–50539, because the evaluation range is full.
+  - `EngineClaimHolder.Verified` defaults to true, so the existing test fakes keep describing genuine holders. `FindClaimAsync` is the one production constructor and always sets it.
+  - The other callers of `FindClaimAsync` (`CreateAsync`, `ReleaseClaimAsync`, `CompletionActionEnqueuer`) are unchanged; this check is on the executor's claim-held path only.
+
+### Re-review checks
+
+Seeded checks (each file restored byte-identical, checked with `cmp`):
+- **F1:** the cascade's record of a refused period was disabled. 5 of the 32 handler tests failed: both F1 must-fire codes, the real-W3 refusal, F2's final delivery, and the unverified-holder test's Task.
+- **Claim holder:** `FindClaimAsync` was forced to verified and the executor's check disabled. 7 tests failed: every must-fire holder shape and the executor's must-fire test.
+- **F4:** a forged hand-off (`handler.ApplyAsync(genuine with { Intent = forged }, ...)`) was added in the BFF. The real-assembly guard reported the `callvirt`, the `<Clone>$` and the `set_Intent`.
+
+| Run | Result |
+|---|---|
+| BFF and unit-test builds, `-warnaserror` | 0 warnings, 0 errors |
+| Filtered unit tests (`Services.Rules\|Services.Ip`) | 2416 passed, 0 failed |
+| Rules seam and auth (NotifyOutcome, NoticeGroup, FactResolver, InteractiveAuth, TimelineAuth) | 115 passed, 0 failed |
+| ArchTests | 3907 passed, 0 failed (8 new in `RulesOutcomeHandlerCallerGuardTests`) |
+| `dotnet format whitespace` on the changed files | clean |
+
 ## Placement justification (bff-extensions)
 
 The handler and the skip are in the BFF. Execution needs the Dataverse write path (IP's W3, which is scoped and app-only) and the job infrastructure (`rules.evaluate`, an ADR-004 `IJobHandler`). Both live only in the BFF, so a separate service would have to re-host them. There is no new endpoint, package, interface, identity or background service. The publish-size delta is left to the caller. No `PackageReference` changed (`git diff a9a0aed59c -- '*.csproj' Directory.Packages.props` is empty), so the CVE surface is unchanged. `dotnet list package --vulnerable` was not run here.
@@ -108,7 +139,10 @@ These are classified from the files involved, not by running the base commit. No
 - **K2, the interactive commit has no lifecycle check.** `InteractiveRulesService.CommitAsync` executes plans without the job's skip. It is unreachable while RightSource is unset (uac-r2 condition e, `RightSourceWiringGuardTests`). If RightSource is ever wired, the skip has to be added there too (W3 and 405 go back to uac-r2 first anyway).
 - **K3, a right with no lifecycle evaluates.** This covers a right with no stage yet. Only 659490003 is "inactive", per the owner's wording "closed and no further work".
 - **K3, the release id passed to FromIntent is not asserted.** The run id is asserted through W3's own structured log (review K3). W3 neither writes nor logs `ReleaseId`, so asserting it needs a production seam; per the review it was skipped. Two things cover it instead: the handler passes `request.ReleaseId`, and the executor's request carries the job's stored release (`EvaluateActionJobHandlerResumeTests`).
-- **K4, the event-id range is now full.** 50519 is the last id of the documented rules-evaluation range (50500–50519). The next id there needs a new range.
+- **K5, `sprk_lifecycle` is natively editable.** It is not field-secured, and IP User holds Write, so a person can set a right Closed (skipping its rules) or un-Close it. The engine depends on it for Q-IP-4043. It goes on the DEF-40 field-security list (#4405) together with `sprk_intentkey` (the claim key), which is natively updatable too. Claim holders are now verified like run rows, but field security is still the fix.
+- **K6, an orphaned claim when a resumed plan meets a now-Closed right.** The resume completes without executing, so a claim that an earlier delivery took for an intent it had not finished (an Applied claim row with no effect, or a Task row) stays as it is. Nothing releases it, because the run is complete. It is visible on the run (stored Execution plus the SubjectInactive diagnostic).
+- **K7, the resume via M1a is equivalent.** The 1b path forces the right, so it meets the same check. No action.
+- **K4, the event-id range is now full.** 50519 is the last id of the documented rules-evaluation range (50500–50519). The executor's first id opens 50530–50539 (`RulesExecutionEvents`).
 
 ## Out-of-scope findings, with failure scenarios
 

@@ -684,15 +684,22 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         ArgumentException.ThrowIfNullOrWhiteSpace(intentKey);
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(EngineEventColumns.RunId, EngineEventColumns.ConfirmationState),
+            ColumnSet = new ColumnSet(EngineEventColumns.RunId, EngineEventColumns.ConfirmationState, EngineEventColumns.Source,
+                Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.ModifiedByColumn,
+                Evaluation.RunRecorder.CreatedOnBehalfByColumn, Evaluation.RunRecorder.ModifiedOnBehalfByColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.Equal, intentKey);
         var row = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
-        return row is null
-            ? null
-            : new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId),
-                row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value);
+        if (row is null)
+            return null;
+
+        // Task 405a (uac-r2 pass 1): claim holders are verified like run rows (the run row's own K3 check, reused).
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var verified = row.GetAttributeValue<OptionSetValue>(EngineEventColumns.Source)?.Value == EngineEventColumns.EngineSourceValue
+                       && Evaluation.RunRecorder.IntegrityOf(row, app) == Evaluation.RunIntegrity.Intact;
+        return new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId),
+            row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value, verified);
     }
 
     /// <summary>
@@ -758,8 +765,12 @@ internal sealed class EngineEventCreator : IEngineEventCreator
 /// </summary>
 internal sealed record TaskAssigneeDecision(IReadOnlyDictionary<TaskAssigneeSlot, Guid> Assignees, string? NotFilled);
 
-/// <summary>The row holding a claim: its id, the run that claimed it and its gate state.</summary>
-internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState);
+/// <summary>
+/// The row holding a claim: its id, the run that claimed it and its gate state. <paramref name="Verified"/> (task 405a, uac-r2 pass 1): the
+/// holder is verified like a run row (origin Engine, and <c>RunRecorder.IntegrityOf</c> Intact against this application); set by
+/// <see cref="EngineEventCreator.FindClaimAsync"/>, the one production constructor. The executor refuses an unverified holder.
+/// </summary>
+internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState, bool Verified = true);
 
 /// <summary>
 /// Task 411c R3 S2b: the type row of a code (<see cref="Id"/>, with its catalog <see cref="Kind"/>), or why there is none (<see cref="Code"/>: not found,
