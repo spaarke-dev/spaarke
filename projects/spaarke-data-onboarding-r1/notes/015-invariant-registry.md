@@ -285,3 +285,11 @@ A new `RecordNumberCheck : IRowCheck` in `Spaarke.Dataverse/Invariants`, registe
 **Not done:**
 - The two table sets (`R1SearchIndexedTables`, `R1RecordNumberTablesWithoutKey`) are not in the no-copy guard: adding them flags 15 unrelated table lists. They are pinned by unit tests instead, as `R1SecureRootTables` is.
 - field-mapping-r1 found a single-path gap: no BFF update path refuses the record-number column (RefuseFixedAfterCreateColumns lacks it). The owner is asked in their session.
+
+**uac-r2 Opus pass on #4415 (2026-12-21): CHANGES, one F1, fix in progress.** The 8 mutants were all killed, and the BFF widening is correct.
+- **F1, being fixed in #4415:** the platform-shape rule let lookalikes through: fullwidth digits or letters, a fullwidth hyphen, accents, zero-width or BOM characters. Under the default collation Latin1_General_CI_AI these still collide with the autonumber.
+  - Fix, judge only: fold the value (NFKC, strip Cf, strip Mn) before the shape test. The writer keeps the raw value.
+  - `RecordNumberKey.Comparer` uses the same fold, so the event Taken fact and task 034's dedupe judge equality the way Dataverse does.
+- **K, merge condition of slice 4e (extends 4b's K1):** derived keys never reach row 9 either. The derived-key check in DerivedKeyRefusal must also refuse `RecordColumnSets.SearchIndexColumns`; 4d's fill-only mapping (row 3) is exactly that path. Keep the reviewer's probe as a must-fire test.
+- **K, merge condition of the job's `RecordNumberTaken` loader:** SQL `=` ignores trailing spaces and misses leading ones. The loader must build each stored value's key with `RecordNumberCheck.NumberKey` (trimmed and folded) and compare with `RecordNumberKey.Comparer`, never trust the SQL match alone. Otherwise a padded event number reads as absent and a duplicate gets through.
+- **K, no action:** the two table sets left out of the no-copy guard are covered by parity pins.
