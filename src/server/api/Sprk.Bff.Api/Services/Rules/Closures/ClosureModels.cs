@@ -38,6 +38,12 @@ internal static class ClosureCodes
     /// <summary>Decision 2: the close was written but its completion Action was not enqueued. Closing the same Task with the same outcome again retries it.</summary>
     internal const string CompletionNotEnqueued = "rules.closure.completion_not_enqueued";
 
+    /// <summary>
+    /// Task 409c (uac-r2): the close was written but its completion Action was refused for good (the reasonCode says why, <c>rules.completion.*</c>),
+    /// so closing again does not help.
+    /// </summary>
+    internal const string CompletionRefused = "rules.closure.completion_refused";
+
     /// <summary>Decision 2: the Task is already closed with another outcome.</summary>
     internal const string AlreadyClosed = "rules.closure.already_closed";
 
@@ -45,8 +51,8 @@ internal static class ClosureCodes
     internal const string SiblingNotWritable = "rules.closure.sibling_not_writable";
 
     /// <summary>
-    /// Task 409c (uac-r2 route pass K1): the caller may not read or write the Task's source Action, or the check could not answer. One answer
-    /// for all three; the Action is not named. Nothing is written or enqueued.
+    /// Task 409c (uac-r2 route pass K1): a close or a confirm whose source Action the caller may not read or write, that does not exist (#4436), or
+    /// whose check could not answer. One answer for all; the Action is not named. Nothing is written or enqueued.
     /// </summary>
     internal const string SourceActionNotWritable = "rules.closure.source_action_not_writable";
 
@@ -208,7 +214,14 @@ internal sealed record ClosureResult(TaskCloseResponse? Value, ClosureRefusal? R
 /// future-date bound), and their own Write check on another row (the Task's source Action, task 409c, and the siblings a close would close by
 /// block, decision 3), asked AS THE CALLER.
 /// </summary>
-internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Guid, CancellationToken, Task<bool>> CanWrite);
+internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Guid, CancellationToken, Task<bool>> CanWrite)
+{
+    /// <summary>
+    /// The source Actions this request was already refused on (task 409c). Refusals only, never an allow: a refusal repeated within one request
+    /// fails closed. One caller is built per request, so it never outlives it.
+    /// </summary>
+    internal HashSet<Guid> RefusedActions { get; } = [];
+}
 
 /// <summary>What a close needs to know about a rule member: its close mode, its class, and its closure group's policy and close gate.</summary>
 internal sealed record ClosureMemberRule(ContentCloseMode CloseMode, ContentTaskClass Class, RuleClosurePolicy Policy, ContentGate CloseGate);

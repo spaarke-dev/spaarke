@@ -20,18 +20,18 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// </summary>
 /// <remarks>
 /// <para><b>Order (decisions of 2026-12-11, <c>notes/task-409-closure-endpoints.md</c>).</b> The route filters (internal caller, Write on the
-/// Task as the caller) have already answered. Then: (1) the request shape (400); (2) the Task read app-only (uniform 404 when gone), and,
-/// after the origin check below, the caller's Read and Write on the Task's source Action, as the caller (task 409c: 403
-/// <see cref="ClosureCodes.SourceActionNotWritable"/>, before anything can record the completion Action); (3) the
+/// Task as the caller) have already answered. Then: (1) the request shape (400); (2) the Task read app-only (uniform 404 when gone), then
+/// the caller's Read and Write on the Task's source Action, as the caller (task 409c: 403
+/// <see cref="ClosureCodes.SourceActionNotWritable"/>, the same for an absent Action, #4436), then the origin check below; (3) the
 /// right check over the SAME seam as the interactive commit (<see cref="ActionRightSource"/>, asked for the Task's source Action): with the
 /// production source, <see cref="ClosureCodes.Unavailable"/> (503) BEFORE any write; a right that is not the Action's is the uniform 404;
 /// (4) the release (catalog outcome valid for the Task type, 400; the member's close mode and class, design 8.7); (5) an already-closed Task:
 /// the same outcome again is a 200 that re-runs the enqueue, another outcome is 409; (6) the siblings, each checked as the caller (403
 /// <see cref="ClosureCodes.SiblingNotWritable"/>, no sibling named); (7) ONE all-or-nothing write (<see cref="EngineEventWriter.CloseAsync"/>);
 /// (8) <see cref="CompletionActionEnqueuer.RecordAsync"/>: a failure there keeps the close and answers 503
-/// <see cref="ClosureCodes.CompletionNotEnqueued"/>.</para>
+/// <see cref="ClosureCodes.CompletionNotEnqueued"/>, or 422 <see cref="ClosureCodes.CompletionRefused"/> when a retry cannot help.</para>
 /// <para><b>Stamps a person can forge natively (uac-r2 409a K3).</b> The engine stamp columns are writer-only on BFF paths only, not
-/// field-secured. So before (3) the Task's link to its source Action is re-derived from what a person cannot set (<see cref="EngineTaskOrigin"/>:
+/// field-secured. So before (3), and after the caller's check, the Task's link to its source Action is re-derived from what a person cannot set (<see cref="EngineTaskOrigin"/>:
 /// the Task's creator and its intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
 /// plan of the Task's run names it (a run that is not trusted: 422 <see cref="ClosureCodes.BlockPlanUntrusted"/>; no plan: the Task alone,
 /// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>).</para>
@@ -139,6 +139,17 @@ internal sealed partial class ClosureService
         if (sourceAction is not { } action || action == Guid.Empty)
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The Task names no source Action.");
 
+        // Task 409c (uac-r2 route pass K1, the first RightSourceWiringGuardTests precondition): the caller must hold Read and Write on the
+        // source Action, asked AS THE CALLER with the route filter's own decision, before anything can record the completion Action (step 8, and
+        // the repeat in step 5), and BEFORE the origin check (#4436): that check answers whether the Action exists, so an absent Action, one the
+        // caller cannot read or write and a check fault are one constant answer that names no row.
+        if (!await CallerMayChangeActionAsync(caller, taskId, action, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the caller may not change its source Action {ActionId}; nothing written.", taskId, action);
+            return ClosureResult.Refused(StatusCodes.Status403Forbidden, ClosureCodes.SourceActionNotWritable,
+                "Closing this Task records its completion against the Action it was raised by, and you cannot change that Action.");
+        }
+
         // uac-r2 409a K3: the stamps are writer-only on BFF paths only (not field-secured), so before anything acts on the source Action the link
         // is re-derived from what a person cannot set natively: the Task created by this application and its intent key a CreateTask intent of that Action,
         // which must exist (EngineTaskOrigin; a person-recorded Action is a valid source).
@@ -148,16 +159,6 @@ internal sealed partial class ClosureService
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its link to its source Action is not the engine's ({Reason}); nothing written.", taskId, stampRefusal);
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
                 "The Task's rules marking does not match the Action it names, so it cannot be closed here.");
-        }
-
-        // Task 409c (uac-r2 route pass K1, the first RightSourceWiringGuardTests precondition): the caller must hold Read and Write on the
-        // source Action, asked AS THE CALLER with the route filter's own decision, before the right seam and before anything can record the
-        // completion Action (step 8, and the repeat in step 5). No Read, no Write and a check fault are one constant answer that names no row.
-        if (!await CallerMayWriteAsync(caller, action, ct).ConfigureAwait(false))
-        {
-            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the caller may not change its source Action; nothing written.", taskId);
-            return ClosureResult.Refused(StatusCodes.Status403Forbidden, ClosureCodes.SourceActionNotWritable,
-                "Closing this Task records its completion against the Action it was raised by, and you cannot change that Action.");
         }
 
         // (3) The right (decision B2): the same seam as the interactive commit, asked for the Task's source Action, BEFORE any write.
@@ -379,7 +380,7 @@ internal sealed partial class ClosureService
 
         foreach (var sibling in siblings)
         {
-            if (!await CallerMayWriteAsync(caller, sibling.Id, ct).ConfigureAwait(false))
+            if (!await CallerMayWriteAsync(caller, taskId, sibling.Id, ct).ConfigureAwait(false))
             {
                 return ClosureResult.Refused(StatusCodes.Status403Forbidden, ClosureCodes.SiblingNotWritable,
                     "Closing this Task also closes other tasks of its group, and you cannot change all of them.");
@@ -388,8 +389,8 @@ internal sealed partial class ClosureService
 
         // (7) One all-or-nothing write of the Task and its siblings, under the close's run id (decision 4).
         var route = new EngineRunRoute(EngineRunKind.Closure, ClosureRunId.For(taskId, choice));
-        var closes = new List<EngineEventUpdate> { Close(task, choice, completedOn, caller.SystemUserId) };
-        closes.AddRange(siblings.Select(s => Close(s, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
+        var closes = new List<EngineEventUpdate> { Close(task, action, choice, completedOn, caller.SystemUserId) };
+        closes.AddRange(siblings.Select(s => Close(s, action, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
         var written = await _writer.CloseAsync(route, closes, ct).ConfigureAwait(false);
         switch (written.Outcome)
         {
@@ -402,6 +403,7 @@ internal sealed partial class ClosureService
             case EngineEventWriteOutcome.NotFound:
                 return ClosureResult.Refused(ClosureRefusal.NotFound);
             case EngineEventWriteOutcome.Conflict:
+            case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.MatchKeyChangedCode:
                 return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.RowChanged, "The Task or a task of its group changed while it was closed. Try again.");
             case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.NotOpenCode:
                 return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.AlreadyClosed, "The Task or a task of its group was closed meanwhile. Try again.");
@@ -417,10 +419,26 @@ internal sealed partial class ClosureService
     }
 
     /// <summary>
+    /// Task 409c: whether the caller may change (Read and Write) the source Action <paramref name="action"/> of <paramref name="taskId"/>. The close
+    /// and the confirm ask it. A refusal is remembered for the request (<see cref="ClosureCaller.RefusedActions"/>), so a bulk close of many Tasks
+    /// under one refused Action asks once; an allow is never remembered, so each write has its own check.
+    /// </summary>
+    private async Task<bool> CallerMayChangeActionAsync(ClosureCaller caller, Guid taskId, Guid action, CancellationToken ct)
+    {
+        if (caller.RefusedActions.Contains(action))
+            return false;
+        if (await CallerMayWriteAsync(caller, taskId, action, ct).ConfigureAwait(false))
+            return true;
+
+        caller.RefusedActions.Add(action);
+        return false;
+    }
+
+    /// <summary>
     /// Task 409c: the caller's Write (with Read) on <paramref name="rowId"/>, through <see cref="ClosureCaller.CanWrite"/>. A check that faults
     /// answers false (fail closed); a cancelled request stays cancelled.
     /// </summary>
-    private async Task<bool> CallerMayWriteAsync(ClosureCaller caller, Guid rowId, CancellationToken ct)
+    private async Task<bool> CallerMayWriteAsync(ClosureCaller caller, Guid taskId, Guid rowId, CancellationToken ct)
     {
         try
         {
@@ -428,7 +446,7 @@ internal sealed partial class ClosureService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning("[RULES-CLOSE] Row {RowId}: the caller's access check failed ({ExceptionType}); refused.", rowId, ex.GetType().Name);
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the caller's access check on row {RowId} failed ({ExceptionType}); refused.", taskId, rowId, ex.GetType().Name);
             return false;
         }
     }
@@ -456,7 +474,10 @@ internal sealed partial class ClosureService
         if (recorded.State is CompletionRecordState.Refused or CompletionRecordState.Unavailable)
         {
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: closed, but its completion Action was not enqueued ({ReasonCode}).", taskId, recorded.Code);
-            return NotEnqueued(recorded.Code);
+            return recorded.State == CompletionRecordState.Refused
+                ? ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.CompletionRefused,
+                    "The Task was closed, but its next steps cannot be started from it.", recorded.Code)
+                : NotEnqueued(recorded.Code);
         }
 
         _logger.LogInformation("[RULES-CLOSE] Task {TaskId} closed ({Outcome}); {Siblings} sibling(s) closed by block; completion {Completion}.",
@@ -471,9 +492,9 @@ internal sealed partial class ClosureService
 
     /// <summary>
     /// A close of one row: its outcome, the outcome's status (and the completed date only with Completed), the person and the close's date, stamped
-    /// by the row's own rule key.
+    /// by the row's own rule key, and refused when the row no longer names <paramref name="action"/>, the source Action the caller was checked on.
     /// </summary>
-    private static EngineEventUpdate Close(Entity row, int choice, DateOnly closedOn, Guid person) =>
+    private static EngineEventUpdate Close(Entity row, Guid action, int choice, DateOnly closedOn, Guid person) =>
         new(row.Id, new EngineEventStamp(Text(row, EngineEventColumns.RuleKey)!, Text(row, EngineEventColumns.RuleVersion)!,
             Text(row, EngineEventColumns.ReleaseId)!, Text(row, EngineEventColumns.ContentHash)!))
         {
@@ -481,6 +502,7 @@ internal sealed partial class ClosureService
             StatusCode = EngineEventWriter.ClosureStatusFor(choice),
             CompletedDate = EngineEventWriter.ClosureStatusFor(choice) == EventStatusCode.Completed ? closedOn : null,
             ClosedBy = person,
+            ExpectedSourceActionId = action,
             ClosedOn = closedOn,
         };
 

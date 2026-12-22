@@ -707,7 +707,7 @@ internal sealed record RecordedTaskOutcome(
     /// longer names it at the time of recording (re-pointed natively between the check and the record) records nothing
     /// (<see cref="CompletionCodes.StampMismatch"/>). Null for the app-only callers, which check no caller.
     /// </summary>
-    public Guid? ExpectedSourceAction { get; init; }
+    public required Guid? ExpectedSourceAction { get; init; }
 }
 
 /// <summary>How a completion record ended.</summary>

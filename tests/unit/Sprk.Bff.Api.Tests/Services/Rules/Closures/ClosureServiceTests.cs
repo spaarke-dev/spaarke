@@ -238,19 +238,75 @@ public sealed class ClosureServiceTests
     [Fact(DisplayName = "409c review F1 must-fire: a Task re-pointed to another engine Action between the caller's check and the record records nothing under that Action")]
     public async Task TaskRepointedAfterTheCheck_RecordsNothing()
     {
-        var other = Guid.Parse("40900000-0000-4000-8000-0000000001a2");
-        _rig.Rows[other] = EventOutcomeTestData.EngineRow(other,
-            (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
-            (ClosureService.CreatedByColumn, new EntityReference("systemuser", ClosureTestRig.Engine)));
+        var other = _rig.AddOtherAction();
         _rig.RepointAfterWrite = (ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
 
         var result = await CloseAsync(ClosureTestRig.TaskA);
 
-        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletionRefused, "closing again would not help");
         result.Refusal.ReasonCode.Should().Be(CompletionCodes.StampMismatch);
         _rig.WriteChecks.Should().NotContain(other, "the caller was never asked about the Action the Task was moved to");
         _rig.Claims.Rows.Should().BeEmpty();
         _rig.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "409c must-fire: a Task re-pointed to another engine Action during a REPEAT close, after the caller's check, records nothing under that Action")]
+    public async Task RepeatClose_TaskRepointedAfterTheCheck_RecordsNothing()
+    {
+        var other = _rig.AddOtherAction();
+        _rig.FailJobs = true;
+        (await CloseAsync(ClosureTestRig.TaskA)).Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+        _rig.FailJobs = false;
+        var claims = _rig.Claims.Rows.Count;
+        var service = _rig.Service((_, _, _) =>
+        {
+            _rig.Repoint(ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
+            return Task.FromResult(ActionRightCheck.Matches);
+        });
+
+        var again = await service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), _rig.Caller(), bulk: false, "corr-409", CancellationToken.None);
+
+        again.Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionRefused);
+        again.Refusal.ReasonCode.Should().Be(CompletionCodes.StampMismatch);
+        _rig.WriteChecks.Should().NotContain(other);
+        _rig.Submitted.Should().BeEmpty();
+        _rig.Claims.Rows.Should().HaveCount(claims);
+    }
+
+    [Fact(DisplayName = "409c must-fire: a Task re-pointed between the caller's check and the write is 409 row_changed and stays open")]
+    public async Task TaskRepointedBeforeTheWrite_Is409_AndStaysOpen()
+    {
+        var other = _rig.AddOtherAction();
+        var service = _rig.Service((_, _, _) =>
+        {
+            _rig.Repoint(ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
+            return Task.FromResult(ActionRightCheck.Matches);
+        });
+
+        var result = await service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), _rig.Caller(), bulk: false, "corr-409", CancellationToken.None);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status409Conflict);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.RowChanged);
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "409c: within one request a refusal on an Action is remembered, an allow never is (a right lost between two items refuses the second)")]
+    public async Task OneCaller_RemembersARefusal_NeverAnAllow()
+    {
+        var caller = _rig.Caller();
+        var service = _rig.Service();
+        Task<ClosureResult> Close() => service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), caller, bulk: true, "corr-409", CancellationToken.None);
+
+        (await Close()).Value.Should().NotBeNull();
+        _rig.NotWritable.Add(ClosureTestRig.SourceAction);
+        (await Close()).Refusal!.ErrorCode.Should().Be(ClosureCodes.SourceActionNotWritable, "the first allow was not remembered");
+        var asked = _rig.WriteChecks.Count;
+        (await Close()).Refusal!.ErrorCode.Should().Be(ClosureCodes.SourceActionNotWritable);
+
+        _rig.WriteChecks.Should().HaveCount(asked, "the refusal was remembered");
     }
 
     // ── Decision 3: the cascade ──

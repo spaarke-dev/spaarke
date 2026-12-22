@@ -7,14 +7,15 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1, uac-r2 pre-master route pass K1 (2026-12-13): nothing in the BFF may wire a <c>RightSource</c> into
-/// <see cref="InteractiveRulesService"/> or <see cref="ClosureService"/> until the close checks the caller's rights on the source Action.
+/// <see cref="InteractiveRulesService"/> or <see cref="ClosureService"/> until every item of <see cref="Preconditions"/> holds. The first one, the caller's rights on the source Action, was met by
+/// task 409c; the ban stays.
 /// </summary>
 /// <remarks>
 /// <para><b>Why.</b> The close path enqueues <c>rules.evaluate</c> for the Task type's completion Action through <c>CompletionActionEnqueuer</c>, and
-/// until task 409c it never asked whether the caller may read or write the source Action that the Task was raised by. 409c added that check (and the
-/// enqueuer refuses a Task re-pointed after it); the other preconditions below still hold. Nothing sets <c>RightSource</c>: the default is
-/// <see cref="InteractiveRulesService.NoActionRightSource"/>, which answers Unavailable, so the close, the confirm and the commit all answer 503 (after
-/// 409c's 403 for a caller who may not change the source Action) before they record anything.</para>
+/// until task 409c it never asked whether the caller may read or write the source Action that the Task was raised by. 409c added that check to the close and the
+/// confirm (and the enqueuer refuses a Task re-pointed after it); the other preconditions below are still open. Nothing sets <c>RightSource</c>: the default is
+/// <see cref="InteractiveRulesService.NoActionRightSource"/>, which answers Unavailable, so the close, the confirm and the commit all answer 503 before they record anything; the
+/// close and the confirm first answer 409c's 403 to a caller who may not change the source Action.</para>
 /// <para><b>What is pinned (IL).</b> <see cref="IlCallScan"/> reads every compiled body of the BFF assembly (lambdas, async state machines and object
 /// initializers included) and fails on any call to the <c>init</c> accessor <c>set_RightSource</c> of either service. Tests set it from the test
 /// assembly (the auth and unit tests), which is not scanned. The task that wires a source ships <see cref="Preconditions"/> with it and changes this
@@ -52,7 +53,7 @@ public class RightSourceWiringGuardTests
         + "OPEN DESIGN QUESTION (needs a uac-r2 ruling, likely with the owner, before any RightSource is wired): "
         + "What does an interactive commit do when the background plan differs from what the caller previewed (because of rights the caller cannot see), "
         + "and how do the Tasks it writes avoid showing that caller a date derived from rights hidden from them? "
-        + "STATUS (task 409c, 2026-12-22): the close's Read/Write check on the source Action is in place (ClosureService, "
+        + "STATUS (task 409c, 2026-12-22): the Read/Write check on the source Action is in place for the close and the confirm (ClosureService, "
         + "rules.closure.source_action_not_writable; ClosureAuthTests 409c); items (1)-(4) and the open design question still hold.";
 
     [Fact(DisplayName = "uac-r2 pre-master K1: nothing in the BFF sets RightSource on InteractiveRulesService or ClosureService, so close, confirm and commit stay unavailable")]

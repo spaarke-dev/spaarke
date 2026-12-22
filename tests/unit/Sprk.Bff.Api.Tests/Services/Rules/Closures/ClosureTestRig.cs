@@ -469,7 +469,7 @@ internal sealed class ClosureTestRig
 
     public static readonly ActionRightSource KnownRight = (_, _, _) => Task.FromResult(ActionRightCheck.Matches);
 
-    public ClosureCaller Caller() => new(Person, Today, (id, _) =>
+    public ClosureCaller Caller(Guid? person = null) => new(person ?? Person, Today, (id, _) =>
     {
         WriteChecks.Add(id);
         if (FaultingWriteChecks.Contains(id))
@@ -635,12 +635,29 @@ internal sealed class ClosureTestRig
         if (RepointAfterWrite is { } repoint)
         {
             RepointAfterWrite = null;
-            Rows[repoint.Task][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, repoint.Action);
-            Rows[repoint.Task][EngineEventColumns.IntentKey] = IntentKeyOf(repoint.Member, repoint.Action);
-            Bump(Rows[repoint.Task]);
+            Repoint(repoint.Task, repoint.Action, repoint.Member);
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>Task 409c: another engine Action, which exists and which the caller may change unless a test takes it away.</summary>
+    public Guid AddOtherAction()
+    {
+        var other = Guid.Parse("40900000-0000-4000-8000-0000000001a2");
+        Rows[other] = EventOutcomeTestData.EngineRow(other,
+            (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+            (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
+        return other;
+    }
+
+    /// <summary>Task 409c: natively re-points a Task to <paramref name="action"/>, with that Action's own intent key and block id.</summary>
+    public void Repoint(Guid task, Guid action, string member)
+    {
+        Rows[task][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, action);
+        Rows[task][EngineEventColumns.IntentKey] = IntentKeyOf(member, action);
+        Rows[task][EngineEventColumns.BlockId] = BlockKeys.BlockId(action.ToString("D"), EventOutcomeTestData.RuleKey, 3);
+        Bump(Rows[task]);
     }
 
     private static void Bump(Entity row)

@@ -111,7 +111,7 @@ public sealed class CompletionActionEnqueuerTests
     public async Task AnOutcomeThatRecordsNoCompletionAction_WritesAndEnqueuesNothing(CompletionCause cause, ContentCompletionOutcome outcome)
     {
         var result = await Enqueuer().RecordAsync(
-            new RecordedTaskOutcome(Right, RenewalTask, outcome, new LocalDate(2027, 1, 15), cause, 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+            new RecordedTaskOutcome(Right, RenewalTask, outcome, new LocalDate(2027, 1, 15), cause, 2) { ExpectedSourceAction = null }, EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
         result.State.Should().Be(CompletionRecordState.NothingToRecord);
         _claims.Rows.Should().BeEmpty();
@@ -387,7 +387,7 @@ public sealed class CompletionActionEnqueuerTests
         NullLogger<CompletionActionEnqueuer>.Instance); // the release is read only by the TaskMissed path (task 411c-2)
 
     private static RecordedTaskOutcome Completed(Guid task, int? period) =>
-        new(Right, task, ContentCompletionOutcome.Completed, new LocalDate(2027, 1, 15), CompletionCause.Person, period);
+        new(Right, task, ContentCompletionOutcome.Completed, new LocalDate(2027, 1, 15), CompletionCause.Person, period) { ExpectedSourceAction = null };
 
     /// <summary>The <c>sprk_event_intentkey</c> alternate key in memory.</summary>
     private sealed class ClaimStore : IEngineEventCreator
