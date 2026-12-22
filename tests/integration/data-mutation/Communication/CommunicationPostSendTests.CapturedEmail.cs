@@ -188,20 +188,89 @@ public partial class CommunicationPostSendTests
         h.HandlerLog.At(LogLevel.Error).Should().ContainSingle().Which.Should().Contain(id!.Value.ToString());
     }
 
-    [Fact]
-    public async Task SavedEmail_AFaultBeforeEnrichmentStarts_RetriesTheJob_WhichThenEnrichesOnce()
+    [Theory]
+    [InlineData("review rows")]
+    [InlineData("message rebuild")]
+    public async Task SavedEmail_AFaultBeforeEnrichmentStarts_RetriesTheJob_WhichThenEnrichesOnce(string where)
     {
         var h = Build();
         await CaptureOver(h).Capture.CaptureAsync(SavedEmail(), "user-1", CancellationToken.None);
         var job = h.PostSendJobs.Single();
-        h.ReviewQueryFault = new TimeoutException("Dataverse did not answer");
+        var faulting = true;
+        if (where == "review rows")
+            h.ReviewQueryFault = new TimeoutException("Dataverse did not answer");
+        else
+            h.Entities.Setup(e => e.RetrieveAsync("sprk_communication", It.IsAny<Guid>(),
+                    It.Is<string[]>(c => faulting && c.Contains("sprk_body")), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new TimeoutException("Dataverse did not answer"));
 
         (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Failed, "nothing ran, so a retry is safe");
         h.EnrichCalls.Should().Be(0);
 
         h.ReviewQueryFault = null;
+        faulting = false;
         (await h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
         h.EnrichCalls.Should().Be(1);
+        IncompleteWarnings(h).Should().BeEmpty();
+    }
+
+    /// <summary>From here the host dies inside enrichment: the steps ran (<paramref name="wroteReviewRow"/>: one of them a review row),
+    /// and the call never returns, so no later marker is written.</summary>
+    private static void HostDiesInsideEnrichment(Harness h, bool wroteReviewRow) =>
+        h.Enrichment.Setup(e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(),
+                It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid id, CommunicationDirection _, NormalizedMessage _, Guid? _, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? _, CancellationToken _) =>
+            {
+                if (wroteReviewRow)
+                    lock (h.Created) h.Created.Add((new Entity("sprk_emailreviewlog") { ["sprk_communication"] = new EntityReference("sprk_communication", id) }, Guid.NewGuid()));
+                return new TaskCompletionSource().Task;
+            });
+
+    private static List<string> IncompleteWarnings(Harness h) =>
+        h.HandlerLog.At(LogLevel.Warning).Where(l => l.Contains("may be incomplete")).ToList();
+
+    [Theory]
+    [InlineData(false, false)] // only a task and bells, which leave no review row: the start marker is the evidence
+    [InlineData(true, false)]
+    [InlineData(true, true)] // the cache lost the start marker: the review row is the evidence
+    public async Task SavedEmail_TheHostDiedInsideEnrichment_ARedeliveryRunsNothingAgain_AndWarnsOnce(bool wroteReviewRow, bool cacheLost)
+    {
+        var h = Build();
+        var id = await CaptureOver(h).Capture.CaptureAsync(SavedEmail(), "user-1", CancellationToken.None);
+        var job = h.PostSendJobs.Single();
+        HostDiesInsideEnrichment(h, wroteReviewRow);
+        var died = h.Handler().ProcessAsync(job, CancellationToken.None);
+        died.IsCompleted.Should().BeFalse();
+        h.EnrichCalls.Should().Be(1);
+        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id!.Value)); // the dead run's lock, taken over
+        if (cacheLost) h.Idempotency.Forget();
+
+        var again = await h.Handler().ProcessAsync(job, CancellationToken.None);
+        await h.Handler().ProcessAsync(job, CancellationToken.None);
+
+        again.Status.Should().Be(JobStatus.Completed);
+        h.EnrichCalls.Should().Be(1, "the steps that ran may have created a task and bells");
+        IncompleteWarnings(h).Should().ContainSingle().Which.Should().Contain(id.Value.ToString());
+    }
+
+    [Fact]
+    public async Task SavedEmail_TheHostDiedInTheInlineFallback_ALateJobRunsNothingAgain_AndWarnsOnce()
+    {
+        var h = Build();
+        HostDiesInsideEnrichment(h, wroteReviewRow: false);
+        var died = CaptureOver(h, _ => throw new InvalidOperationException("Service Bus is down"))
+            .Capture.CaptureAsync(SavedEmail(), "user-1", CancellationToken.None);
+        died.IsCompleted.Should().BeFalse();
+        h.EnrichCalls.Should().Be(1);
+        var id = h.Communications.Single().Id;
+        await h.Idempotency.ReleaseProcessingLockAsync(CommunicationPostSendJobHandler.KeyFor(id));
+
+        var late = CommunicationPostSendJobHandler.CreateJob(
+            new CommunicationPostSendPayload(id, null, Archive: false, Enrich: true, CreateThreadPrivate: false, CapturedIncoming: true), "late");
+        (await h.Handler().ProcessAsync(late, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        h.EnrichCalls.Should().Be(1);
+        IncompleteWarnings(h).Should().ContainSingle().Which.Should().Contain(id.ToString());
     }
 
     [Fact]

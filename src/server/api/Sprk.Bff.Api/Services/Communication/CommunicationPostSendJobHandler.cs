@@ -77,6 +77,10 @@ public static class CommunicationPostSendEvents
     /// <summary>Error: a step faulted on the job's final delivery; no retry will be made (the archive bell follows when the .eml was not
     /// archived).</summary>
     public static readonly EventId PostSendFailedFinal = new(50426, nameof(PostSendFailedFinal));
+
+    /// <summary>Warning: a saved email's enrichment was started before and is not known to have finished; it is not run again, so some of
+    /// its results may be missing.</summary>
+    public static readonly EventId EnrichmentMayBeIncomplete = new(50427, nameof(EnrichmentMayBeIncomplete));
 }
 
 /// <summary>
@@ -98,6 +102,11 @@ public static class CommunicationPostSendEvents
 /// create-task step closes its own proposal on create, so a re-run could create a second task) and after its <c>:enriched</c> marker;
 /// the participant indexer is idempotent per (role, address); communication-arrived runs once per <c>:arrived</c> marker (known limit:
 /// a crash between the emit and the mark can repeat one outbox row; the bell inside is deduplicated per thread).</para>
+/// <para><b>A saved email's enrichment is at most once</b> (task 165). Its last step can create a task, outbox rows and bells with no
+/// review row, so an <c>:enrich-started</c> marker is set just before it runs, as the archive bell's is. A delivery that finds that
+/// marker, or a review row, without <c>:enriched</c> never runs it again and logs one
+/// <see cref="CommunicationPostSendEvents.EnrichmentMayBeIncomplete"/> Warning. Known limit: when the cache lost the marker and no
+/// review row was written, a redelivery runs it again.</para>
 /// <para><b>Outcomes.</b> Success: done, or the row is gone (nothing to fix). Poisoned: an unreadable payload, and an archive fault no
 /// retry can fix (a 409 refusal other than <c>archive_in_progress</c>: the owner refusal, a sent attachment whose recorded version or
 /// drive item can no longer be read or verified; and <c>ARCHIVE_NOT_CONFIGURED</c>, <c>ATTACHMENT_NOT_FOUND</c>,
@@ -127,6 +136,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
 
     /// <summary>How long the completion and step markers are kept (beyond the broker's redelivery window).</summary>
     internal static readonly TimeSpan MarkerRetention = TimeSpan.FromDays(7);
+
+    /// <summary>How long a saved email's <c>:enrich-started</c> marker is kept: longer than the queue keeps a message (14 days,
+    /// <c>service-bus.bicep</c>), so a redelivery after a long outage still finds it.</summary>
+    internal static readonly TimeSpan EnrichStartedRetention = TimeSpan.FromDays(15);
 
     private static readonly JsonSerializerOptions PayloadOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -175,6 +188,9 @@ public class CommunicationPostSendJobHandler : IJobHandler
 
     /// <summary>The marker set once enrichment ran (by the job, or by an inline fallback).</summary>
     internal static string EnrichedKeyFor(Guid communicationId) => $"{KeyFor(communicationId)}:enriched";
+
+    /// <summary>The marker set BEFORE a saved email's enrichment runs: at most one run per communication, whatever the redeliveries.</summary>
+    internal static string EnrichStartedKeyFor(Guid communicationId) => $"{KeyFor(communicationId)}:enrich-started";
 
     /// <summary>The marker set once communication-arrived was emitted (by the job, or by an inline fallback).</summary>
     internal static string ArrivedKeyFor(Guid communicationId) => $"{KeyFor(communicationId)}:arrived";
@@ -456,7 +472,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
     /// <remarks>Task 165, a saved email (<see cref="CommunicationPostSendPayload.CapturedIncoming"/>): enrichment is all the job does, so a
     /// fault BEFORE it starts (the review-row read, the rebuild of the message) propagates and the job is retried, nothing having run.
     /// It runs without the host's token: the steps swallow a cancellation, so a host stopping would skip them and the job would still be
-    /// marked done. A host that stops first leaves the job unsettled, and its redelivery meets the guards above.</remarks>
+    /// marked done. A host that dies leaves the job unsettled; its redelivery finds <c>:enrich-started</c> or a review row and does not run
+    /// enrichment a second time.</remarks>
     private async Task<string> EnrichOnceAsync(
         JobContract job, CommunicationPostSendPayload payload, Guid? archivedDocumentId,
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache ownerLookups, CancellationToken ct)
@@ -469,19 +486,31 @@ public class CommunicationPostSendJobHandler : IJobHandler
         var bestEffort = !payload.CapturedIncoming;
         try
         {
+            if (payload.CapturedIncoming
+                && (await _idempotency.IsEventProcessedAsync(EnrichStartedKeyFor(id), ct).ConfigureAwait(false)
+                    || await HasReviewRowsAsync(id, ct).ConfigureAwait(false)))
+            {
+                _logger.LogWarning(CommunicationPostSendEvents.EnrichmentMayBeIncomplete,
+                    "[COMM-POSTSEND] job {JobId}: enrichment of saved email {CommunicationId} was started before and is not known to have " +
+                    "finished; it is not run again and may be incomplete (delivery {Delivery}).", job.JobId, id, job.DeliveryCount);
+                return "may-be-incomplete";
+            }
+
             // Run 3 (review F1): the review-row read is part of a send's best-effort enrichment; its fault never fails that job.
-            if (await HasReviewRowsAsync(id, ct).ConfigureAwait(false))
+            if (!payload.CapturedIncoming && await HasReviewRowsAsync(id, ct).ConfigureAwait(false))
             {
                 await _idempotency.MarkEventAsProcessedAsync(enrichedKey, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
                 return "already-enriched";
             }
 
             var (message, _) = await _communication.ReconstructEnvelopeAsync(id, ct).ConfigureAwait(false);
-            bestEffort = true; // from here steps may have written, so a fault is never answered by a re-run
             if (payload.CapturedIncoming)
             {
+                message = AsCaptured(message);
+                await _idempotency.MarkEventAsProcessedAsync(EnrichStartedKeyFor(id), EnrichStartedRetention, CancellationToken.None).ConfigureAwait(false);
+                bestEffort = true; // from here steps may have written, so a fault is never answered by a re-run
                 await _enrichment.EnrichAsync(
-                    id, CommunicationDirection.Incoming, AsCaptured(message), archivedDocumentId, ownerLookups, CancellationToken.None).ConfigureAwait(false);
+                    id, CommunicationDirection.Incoming, message, archivedDocumentId, ownerLookups, CancellationToken.None).ConfigureAwait(false);
             }
             else
             {
