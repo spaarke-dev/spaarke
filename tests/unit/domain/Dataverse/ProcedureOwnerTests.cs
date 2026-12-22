@@ -103,10 +103,21 @@ public class ProcedureOwnerTests
             question with { Parents = new[] { new RecordOwnershipParent("sprk_matter", Guid.NewGuid()) } },
             question with { WhenUnfiled = UnfiledOwnership.KeepCreator },
             question with { KeepCreatorUnlessTargetIsTeamOwned = true },
+            question with { TargetEntityLogicalName = "sprk_matter", TargetRecordId = Guid.NewGuid() },
+            question with { SecureOnlyParents = new[] { new RecordOwnershipParent("sprk_document", Guid.NewGuid()) } },
+            question with { UnfiledFrom = UnfiledCommunicationFacts.Keep(Guid.NewGuid(), "a reason") },
+            question with { UnsecuringRoot = new RecordOwnershipParent("sprk_matter", Guid.NewGuid()) },
+            question with { PlannedOwningTeams = new Dictionary<RecordOwnershipParent, Guid>() },
         };
 
+        using var everyClause = new FluentAssertions.Execution.AssertionScope();
         foreach (var context in changed)
-            ShouldRefuse(await AskAsync(directory, context));
+        {
+            var resolution = await AskAsync(directory, context);
+
+            ShouldRefuse(resolution);
+            resolution.Reason.Should().Be("a Procedure row is owned only through the Procedure service's own question", "refused as a changed question, not further on");
+        }
     }
 
     [Theory]
