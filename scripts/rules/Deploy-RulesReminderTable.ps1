@@ -24,7 +24,7 @@
       The four KEY columns are created ApplicationRequired and raised to SystemRequired (a null key column escapes the unique key).
       sprk_event             lookup -> sprk_event    The Task the reminder belongs to. KEY column. Delete = Cascade (the row means nothing
                                                      without its Task); assign, share, unshare and reparent do NOT cascade (the BFF sets the
-                                                     owner through IRecordOwnershipResolver from the Task, uac-r2 absent-record rule 2).
+                                                     owner through IRecordOwnershipResolver as the restricted-content team, uac-r2 2026-12-22).
       sprk_offset            text 16                 How long before the due date, as a canonical period (P7D, P1M). KEY column.
       sprk_duedate           date only               The Task's due date the reminder was computed for. KEY column: a moved due date gets
                                                      fresh rows, and an old row never matches the new date.
@@ -110,7 +110,7 @@ $KeySchema = 'sprk_docketreminder_event_offset_due_recipient'
 $KeyColumns = @('sprk_event', 'sprk_offset', 'sprk_duedate', 'sprk_recipientkey')
 $KeyColumnsSorted = (@($KeyColumns | Sort-Object) -join ',')
 
-# The Task lookup: the row is deleted with its Task; nothing else cascades (the BFF owns ownership, uac-r2 absent-record rule 2).
+# The Task lookup: the row is deleted with its Task; nothing else cascades (the BFF sets the owner).
 $EventCascade = @{ Assign = 'NoCascade'; Delete = 'Cascade'; Merge = 'NoCascade'; Reparent = 'NoCascade'; Share = 'NoCascade'; Unshare = 'NoCascade' }
 $PersonCascade = @{ Assign = 'NoCascade'; Delete = 'RemoveLink'; Merge = 'NoCascade'; Reparent = 'NoCascade'; Share = 'NoCascade'; Unshare = 'NoCascade' }
 $CascadeActions = @('Assign', 'Delete', 'Merge', 'Reparent', 'Share', 'Unshare')
@@ -124,7 +124,7 @@ $Specs = @(
     # column would let a row escape the unique key (EbillingSchema.psm1 REQUIRED LEVELS, DEF-009). RequiredKind is the metadata cast.
     @{ Group = 'key'; Kind = 'Lookup'; Column = 'sprk_event'; Schema = 'sprk_Event'; Display = 'Task'; Target = 'sprk_event'
         Rel = 'sprk_docketreminder_event'; Delete = 'Cascade'; Cascade = $EventCascade; Required = 'SystemRequired'; RequiredKind = 'Lookup'
-        Desc = 'The Task (sprk_event) the reminder belongs to. Part of the unique key. Deleted with its Task; assign and share do not cascade (the BFF sets the owner from the Task). Written only by the BFF.' }
+        Desc = 'The Task (sprk_event) the reminder belongs to. Part of the unique key. Deleted with its Task; assign and share do not cascade (the BFF sets the owner). Written only by the BFF.' }
     @{ Group = 'key'; Kind = 'Text'; Column = 'sprk_offset'; Schema = 'sprk_Offset'; Display = 'Offset'; Max = 16; Required = 'SystemRequired'; RequiredKind = 'String'
         Desc = 'How long before the due date the reminder is, as a canonical period (P7D, P1M). Part of the unique key. A code, never client data. Written only by the BFF.' }
     @{ Group = 'key'; Kind = 'DateOnly'; Column = 'sprk_duedate'; Schema = 'sprk_DueDate'; Display = 'Due Date'; Required = 'SystemRequired'; RequiredKind = 'DateTime'

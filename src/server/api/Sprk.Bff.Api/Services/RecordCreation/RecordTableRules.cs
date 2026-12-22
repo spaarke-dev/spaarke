@@ -610,6 +610,17 @@ internal static partial class RecordTableRules
             CreatedOnlyByItsWriter = true,
         },
 
+        // ── The rules engine's reminder rows: written only by its typed writer (spaarke-rules-engine-r1 task 412) ──
+        // A sprk_docketreminder row silences, moves or records a Task's reminder (docs/data-model/sprk_docketreminder.md). The generic writers run
+        // app-only as the user the sweep trusts, so a playbook or a field-mapping push could otherwise suppress a deadline's reminder. Every generic
+        // create, update and delete is refused for every identity, as for sprk_rulesimulation; Services/Rules/Sweeps/Reminder/ReminderStore writes it.
+        new RecordTableRule
+        {
+            Table = "sprk_docketreminder",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
+
         // ── Policies and policy versions: the columns that decide which rule is in force (uac-r2 pass 1 on spaarke-rules-engine-r1 task 418, item 2) ──
         // uac-r2 ruling on the fix round: every column that changes what is in force, not only the body. The policy: its current-version pointer,
         // code, domain, enabled switch, rule set and record (sprk_matter: a record rule's record), and its state and status. The version: its body,

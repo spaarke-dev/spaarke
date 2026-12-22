@@ -167,6 +167,9 @@ internal sealed class MissWorld
 
     public List<(Guid User, string Table, Guid Id)> AccessAsked { get; } = [];
 
+    /// <summary>Runs during a recipient's access check (task 412: something changes while a delivery is running).</summary>
+    public Action<Guid>? OnAccess { get; set; }
+
     public List<Entity> Outbox { get; } = [];
 
     public List<(Guid Row, Guid User)> Pings { get; } = [];
@@ -213,6 +216,11 @@ internal sealed class MissWorld
             task[MissQuery.SlotColumns[i]] = new EntityReference("contact", contacts[i]);
     }
 
+    /// <summary>The recording access check and ping, for a notifier other than the miss sweep's (task 412).</summary>
+    public NotificationRecipientAccess Access() => new RecordingAccess(this);
+
+    public SignalRDeliveryService Delivery() => new RecordingDelivery(this);
+
     public MissNotifier Notifier()
     {
         var access = new RecordingAccess(this);
@@ -255,6 +263,7 @@ internal sealed class MissWorld
         {
             world.Journal.Add("access");
             world.AccessAsked.Add((recipientId, recordTable!, recordId));
+            world.OnAccess?.Invoke(recipientId);
             return System.Threading.Tasks.Task.FromResult(world.AccessOf.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed));
         }
     }
@@ -512,6 +521,7 @@ internal sealed class MissWorld
             ConditionOperator.Like when condition.Values.Single() is string pattern && pattern.EndsWith('%') && pattern.IndexOf('%') == pattern.Length - 1
                 => stored is string text && text.StartsWith(pattern[..^1], StringComparison.Ordinal),
             ConditionOperator.OnOrBefore => stored is DateTime date && date.Date <= ((DateTime)condition.Values.Single()).Date,
+            ConditionOperator.OnOrAfter => stored is DateTime start && start.Date >= ((DateTime)condition.Values.Single()).Date,
             ConditionOperator.On => stored is DateTime day && day.Date == ((DateTime)condition.Values.Single()).Date,
             ConditionOperator.GreaterThan when stored is Guid id => new SqlGuid(id).CompareTo(new SqlGuid((Guid)condition.Values.Single())) > 0,
             _ => throw new InvalidOperationException($"the store does not model {condition.Operator} on {condition.AttributeName}"),

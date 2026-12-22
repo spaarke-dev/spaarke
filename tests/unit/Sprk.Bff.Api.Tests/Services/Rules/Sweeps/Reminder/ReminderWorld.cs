@@ -1,0 +1,209 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Notifications;
+using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
+using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Reminder;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 412: the miss sweep's in-memory store (<see cref="MissWorld"/>: Tasks, recipients, access checks, outbox, job
+/// queue) with the reminder table beside it: its unique key, its rows, and the committed release with one reminder set added to US-DES-CPA.
+/// </summary>
+internal sealed class ReminderWorld
+{
+    internal const string Rule = MissWorld.DeadlineRule;
+    internal const string RecommendedMember = "ext1";
+    internal const string MandatoryMember = "bar";
+
+    public ReminderWorld()
+    {
+        Base.Paralegal = MissWorld.ParalegalContact;
+        Base.Dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == ReminderStore.Table), It.IsAny<CancellationToken>()))
+            .Returns<QueryExpression, CancellationToken>((q, _) =>
+            {
+                RowReads++;
+                var tasks = q.Criteria.Conditions.Single(c => c.AttributeName == ReminderStore.EventColumn).Values.Cast<Guid>().ToHashSet();
+                var app = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "createdby").Values.Single();
+                return Task.FromResult(new EntityCollection(Rows
+                    .Where(r => tasks.Contains(r.GetAttributeValue<EntityReference>(ReminderStore.EventColumn).Id)
+                                && r.GetAttributeValue<EntityReference>("createdby").Id == app).Take(q.TopCount!.Value).ToList()));
+            });
+        Base.Dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == ReminderStore.Table), It.IsAny<CancellationToken>()))
+            .Returns<Entity, CancellationToken>((row, _) =>
+            {
+                if (Rows.Any(r => KeyOf(r) == KeyOf(row)))
+                {
+                    return Task.FromException<Guid>(new InvalidOperationException("Dataverse create failed",
+                        new System.ServiceModel.FaultException<OrganizationServiceFault>(
+                            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, new System.ServiceModel.FaultReason("duplicate"))));
+                }
+
+                return Task.FromResult(Add(row).Id);
+            });
+        Base.Dataverse.Setup(d => d.UpdateAsync(ReminderStore.Table, It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, Dictionary<string, object>, CancellationToken>((_, id, fields, _) =>
+            {
+                foreach (var (column, value) in fields)
+                    Rows.Single(r => r.Id == id)[column] = value;
+                return Task.CompletedTask;
+            });
+        Owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Owner);
+        SetReminders(("P7D", ParametersDelivery.InApp, "assignedParalegal1"));
+    }
+
+    public MissWorld Base { get; } = new();
+
+    /// <summary>The stored reminder rows.</summary>
+    public List<Entity> Rows { get; } = [];
+
+    /// <summary>How often the reminder table was read.</summary>
+    public int RowReads { get; private set; }
+
+    public Mock<IRecordOwnershipResolver> Owners { get; } = new();
+
+    public RecordOwnerResolution Owner { get; set; } = RecordOwnerResolution.Owned(Guid.Parse("41200000-0000-4000-8000-0000000000aa"));
+
+    public bool Enabled { get; set; } = true;
+
+    public string SettingsBody { get; set; } = Body();
+
+    public ReleaseContentRead Release { get; set; } = null!;
+
+    public IReadOnlyList<Guid> Told => Base.Outbox.Select(o => o.GetAttributeValue<EntityReference>("ownerid").Id).ToList();
+
+    public static string Body(bool sweep = true, string suppressed = "") => """
+        {"killSwitches":{"engine":true,"reminderSweep":SWEEP},
+         "reminders":{"dispatchHorizon":"P90D","digestLowUrgency":true,"defaultDelivery":"inApp","suppressedReminderSets":[SETS]}}
+        """.Replace("SWEEP", sweep ? "true" : "false").Replace("SETS", suppressed);
+
+    /// <summary>The committed release with set STD on every member of US-DES-CPA.</summary>
+    public void SetReminders(params (string Before, ParametersDelivery Delivery, string Role)[] reminders)
+    {
+        var real = MissWorld.Release.Value;
+        var set = new ParametersReminderSet("STD", reminders.Select(r => new ParametersReminder(ParametersPeriod.Parse(r.Before), r.Delivery, r.Role)).ToList());
+        var rules = real.Rules.Select(r => r.Document.RuleKey != Rule ? r
+            : CompiledRule.Compile(r.Document with { Members = r.Document.Members!.Select(m => m with { Reminders = "STD" }).ToList() })).ToList();
+        Release = new ReleaseContentRead(ReleaseContentState.Found, new ReleaseBundleContent
+        {
+            ReleaseId = real.ReleaseId,
+            VersionLabel = real.VersionLabel,
+            Rules = rules,
+            Calendars = real.Calendars,
+            Catalog = real.Catalog,
+            SignalMaps = real.SignalMaps,
+            Parameters = [real.Parameters[0] with { ReminderSets = [set] }, .. real.Parameters.Skip(1)],
+        });
+    }
+
+    /// <summary>The matter names a second person beside the paralegal: Assigned Attorney 1, who is <see cref="MissWorld.UserA"/>.</summary>
+    public void AssignAttorney() =>
+        Base.Dataverse.Setup(d => d.RetrieveAsync("sprk_matter", MissWorld.Matter, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new Entity("sprk_matter", MissWorld.Matter)
+            {
+                ["sprk_assignedparalegal1"] = new EntityReference("contact", MissWorld.ParalegalContact),
+                ["sprk_assignedattorney1"] = new EntityReference("contact", MissWorld.ContactA),
+            });
+
+    public Entity AddTask(DateOnly due, string member = RecommendedMember, Guid? creator = null) =>
+        Base.AddTask(due, member: member, ruleKey: Rule, version: 1, creator: creator);
+
+    public Entity AddRow(Entity task, int kind, string offset, string key, DateOnly due, DateTimeOffset? until = null, Guid? creator = null)
+    {
+        var row = new Entity(ReminderStore.Table)
+        {
+            [ReminderStore.EventColumn] = task.ToEntityReference(),
+            [ReminderStore.OffsetColumn] = offset,
+            [ReminderStore.DueDateColumn] = due.ToDateTime(TimeOnly.MinValue),
+            [ReminderStore.RecipientKeyColumn] = key,
+            [ReminderStore.KindColumn] = new OptionSetValue(kind),
+        };
+        if (until is { } at)
+            row[ReminderStore.SnoozeUntilColumn] = at.UtcDateTime;
+        Add(row);
+        if (creator is { } other)
+            row["createdby"] = new EntityReference("systemuser", other);
+        return row;
+    }
+
+    /// <summary>One sweep run at <paramref name="now"/>; the jobs it queued are in <see cref="MissWorld.Submitted"/>.</summary>
+    public async Task<ReminderSweepRun> SweepAsync(DateTimeOffset now)
+    {
+        using var scope = Services(now).CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ReminderSweepService>().RunAsync("corr-412", CancellationToken.None);
+    }
+
+    /// <summary>Runs one queued job, as the processor does (a new scope).</summary>
+    public async Task<JobOutcome> RunAsync(JobContract job, DateTimeOffset now)
+    {
+        using var scope = Services(now).CreateScope();
+        return await new ReminderDeliveryJobHandler(scope.ServiceProvider, new FakeTimeProvider(now), NullLogger<ReminderDeliveryJobHandler>.Instance)
+            .ProcessAsync(job, CancellationToken.None);
+    }
+
+    /// <summary>One sweep run and every job it queued.</summary>
+    public async Task<IReadOnlyList<JobOutcome>> TickAsync(DateTimeOffset now)
+    {
+        var before = Base.Submitted.Count;
+        await SweepAsync(now);
+        var outcomes = new List<JobOutcome>();
+        foreach (var job in Base.Submitted.Skip(before).ToList())
+            outcomes.Add(await RunAsync(job, now));
+        return outcomes;
+    }
+
+    private ServiceProvider Services(DateTimeOffset now)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
+        services.AddSingleton(Base.Dataverse.Object);
+        services.AddSingleton(Owners.Object);
+        services.AddSingleton(Base.Cursor);
+        services.AddSingleton(Base.Jobs.Object);
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton(Options.Create(new ReminderSweepOptions { Enabled = Enabled }));
+        services.AddSingleton(new ReminderSettingsSource(_ => Task.FromResult(MissWorld.SettingsWith(SettingsBody))));
+        services.AddSingleton(AssignedAccessTestDoubles.Representation(Base.Links, Base.ContactStore.Object));
+        services.AddSingleton(Base.Identities.Object);
+        services.AddScoped<NotificationRecipientAccess>(_ => Base.Access());
+        services.AddSingleton(new OutboxService(Base.Dataverse.Object, NullLogger<OutboxService>.Instance));
+        services.AddSingleton(Base.Delivery());
+        services.AddScoped<ReminderStore>();
+        services.AddScoped(sp => new ReminderPlanner(
+            sp.GetRequiredService<ReminderStore>(), new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance))
+        {
+            ReleaseSource = (_, _) => Task.FromResult(Release),
+        });
+        services.AddScoped<ReminderNotifier>();
+        services.AddScoped<ReminderSweepService>();
+        return services.BuildServiceProvider();
+    }
+
+    private Entity Add(Entity row)
+    {
+        row.Id = Guid.NewGuid();
+        row["createdby"] = new EntityReference("systemuser", MissWorld.App);
+        row["modifiedon"] = new DateTime(2027, 3, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(Rows.Count);
+        Rows.Add(row);
+        return row;
+    }
+
+    private static (Guid, string, DateTime, string) KeyOf(Entity row) => (
+        row.GetAttributeValue<EntityReference>(ReminderStore.EventColumn).Id, row.GetAttributeValue<string>(ReminderStore.OffsetColumn),
+        row.GetAttributeValue<DateTime>(ReminderStore.DueDateColumn), row.GetAttributeValue<string>(ReminderStore.RecipientKeyColumn));
+}

@@ -25,6 +25,12 @@ public sealed record RulesNoticeEnvelope
     /// </summary>
     public const string TaskMissedOutcomeKind = "task-missed";
 
+    /// <summary>
+    /// The outcome kind of a reminder (task 412): the Task the notice names (<c>sprk_event</c>) is coming due. No date and no offset travel here;
+    /// the client reads the Task.
+    /// </summary>
+    public const string ReminderOutcomeKind = "reminder";
+
     /// <summary>Discriminator. MUST be <see cref="NotificationKind.RulesNotice"/> (enforced by <see cref="Validate"/>).</summary>
     [JsonPropertyName("kind")]
     public required NotificationKind Kind { get; init; }
@@ -41,7 +47,7 @@ public sealed record RulesNoticeEnvelope
     [JsonPropertyName("ruleKey")]
     public required string RuleKey { get; init; }
 
-    /// <summary>The outcome kind (<see cref="NotifyOutcomeKind"/> or <see cref="TaskMissedOutcomeKind"/>).</summary>
+    /// <summary>The outcome kind (<see cref="NotifyOutcomeKind"/>, <see cref="TaskMissedOutcomeKind"/> or <see cref="ReminderOutcomeKind"/>).</summary>
     [JsonPropertyName("outcomeKind")]
     public required string OutcomeKind { get; init; }
 
