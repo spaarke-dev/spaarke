@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Rules Engine R1 task 306 (FR-22) - creates the sprk_docketreminder table: reminder overrides, snoozes, suppressions and the reminder
-    delivery log, with a unique alternate key on (task, offset, due date). -PlanOnly lists the plan with no connection, -WhatIf is a
+    delivery log, with a unique alternate key on (task, offset, due date, recipient key). -PlanOnly lists the plan with no connection, -WhatIf is a
     read-only dry run against the environment, -Apply writes, -Verify checks.
 
 .DESCRIPTION
@@ -10,9 +10,9 @@
 
     Reminders are computed, not stored (FR-22, design 8.3): the reminder sweep (task 412) computes each reminder from the open Task's due
     date and its reminder set. A row exists only for an override, a snooze, a suppression or a delivery. Delivery itself goes through the
-    notification outbox; this table records the delivery. The unique key gives each reminder exactly one row, which the delivery job
-    CLAIMS before sending (a create-only write, or a conditional update of an existing row); the claim, not an upsert, is what stops a
-    second delivery (docs/data-model/sprk_docketreminder.md "Delivery claim").
+    notification outbox, whose row id is fixed per reminder and person: that is what stops a second notice. This table then records the
+    delivery with a create-only write; the unique key gives each reminder one delivery-log row (docs/data-model/sprk_docketreminder.md
+    "Delivery and the log row"). A snooze is per person (owner ruling 2026-12-22), so the key carries the recipient.
 
     TABLE TYPE: STANDARD (owner ruling 2026-12-22, M8 of task 016 not measured; docs/data-model/sprk_docketreminder.md). A standard table
     gives the unique alternate key the transactional guarantee delivery idempotency needs.
@@ -21,13 +21,15 @@
     as skipped and creates nothing. Nothing is ever deleted, renamed, retyped or relabelled, and no row is written.
 
     Table sprk_docketreminder (user-owned, primary name sprk_name text 200; docs/data-model/sprk_docketreminder.md):
-      The three KEY columns are created ApplicationRequired and raised to SystemRequired (a null key column escapes the unique key).
+      The four KEY columns are created ApplicationRequired and raised to SystemRequired (a null key column escapes the unique key).
       sprk_event             lookup -> sprk_event    The Task the reminder belongs to. KEY column. Delete = Cascade (the row means nothing
                                                      without its Task); assign, share, unshare and reparent do NOT cascade (the BFF sets the
                                                      owner through IRecordOwnershipResolver from the Task, uac-r2 absent-record rule 2).
       sprk_offset            text 16                 How long before the due date, as a canonical period (P7D, P1M). KEY column.
       sprk_duedate           date only               The Task's due date the reminder was computed for. KEY column: a moved due date gets
                                                      fresh rows, and an old row never matches the new date.
+      sprk_recipientkey      text 36                 Whose row it is. KEY column: the person's systemuser id on a Snooze, 'task' on an Override or
+                                                     Suppress, 'all' on a delivery-log row. A lookup could be null and escape the key.
       sprk_kind              choice   Override 100000000, Snooze 100000001, Suppress 100000002. Empty on a plain delivery-log row.
       sprk_recipientrole     text 64                 For an Override: the recipient role code; empty = the rule's own recipient.
       sprk_snoozeuntil       date and time           When a snoozed reminder is due again.
@@ -36,7 +38,7 @@
       sprk_channel           choice   In app 100000000, Email 100000001, Digest 100000002 (the ParametersDelivery order).
       sprk_createdbyperson   lookup -> systemuser    The person who snoozed, suppressed or overrode the reminder; empty when the sweep
                                                      wrote the row. RemoveLink.
-      alternate key sprk_docketreminder_event_offset_duedate on (sprk_event, sprk_offset, sprk_duedate).
+      alternate key sprk_docketreminder_event_offset_due_recipient on (sprk_event, sprk_offset, sprk_duedate, sprk_recipientkey).
     Every lookup shows no entry in the target's Related menu. No column is field-secured: nobody but the BFF application user holds
     Create or Write on this table (the security role change, listed in the data-model doc, is applied by task 700).
 
@@ -104,8 +106,8 @@ $TableSchema = 'sprk_DocketReminder'
 $ExpectedEntitySet = 'sprk_docketreminders'   # Dataverse appends 's'; the reminder sweep (task 412) will pin it
 $PrimaryColumn = 'sprk_name'
 $PrimaryLength = 200
-$KeySchema = 'sprk_docketreminder_event_offset_duedate'
-$KeyColumns = @('sprk_event', 'sprk_offset', 'sprk_duedate')
+$KeySchema = 'sprk_docketreminder_event_offset_due_recipient'
+$KeyColumns = @('sprk_event', 'sprk_offset', 'sprk_duedate', 'sprk_recipientkey')
 $KeyColumnsSorted = (@($KeyColumns | Sort-Object) -join ',')
 
 # The Task lookup: the row is deleted with its Task; nothing else cascades (the BFF owns ownership, uac-r2 absent-record rule 2).
@@ -127,6 +129,8 @@ $Specs = @(
         Desc = 'How long before the due date the reminder is, as a canonical period (P7D, P1M). Part of the unique key. A code, never client data. Written only by the BFF.' }
     @{ Group = 'key'; Kind = 'DateOnly'; Column = 'sprk_duedate'; Schema = 'sprk_DueDate'; Display = 'Due Date'; Required = 'SystemRequired'; RequiredKind = 'DateTime'
         Desc = 'The Task due date this reminder was computed for. Part of the unique key: a snooze or delivery row for an old due date never matches the moved date. Written only by the BFF.' }
+    @{ Group = 'key'; Kind = 'Text'; Column = 'sprk_recipientkey'; Schema = 'sprk_RecipientKey'; Display = 'Recipient Key'; Max = 36; Required = 'SystemRequired'; RequiredKind = 'String'
+        Desc = 'Whose row this is: the person''s systemuser id (D form) on a Snooze, "task" on an Override or a Suppress (they apply to the whole Task), "all" on a delivery-log row. Part of the unique key. An id or a fixed code, never a name. Written only by the BFF.' }
     @{ Group = 'state'; Kind = 'Choice'; Column = 'sprk_kind'; Schema = 'sprk_Kind'; Display = 'Override Kind'
         Labels = @('Override', 'Snooze', 'Suppress')
         Desc = 'Override (a reminder added or changed for this Task), Snooze (deliver at Snooze Until) or Suppress (do not deliver). Empty on a plain delivery-log row. A Mandatory rule''s minimum reminders are never suppressed (the sweep refuses). Written only by the BFF.' }
@@ -469,7 +473,7 @@ try {
     Set-KeyColumnsRequired
 
     Write-Host "B. Alternate key $KeySchema on ($($KeyColumns -join ', '))" -ForegroundColor Cyan
-    Add-AlternateKey -Table $Table -Schema $KeySchema -Display 'Task, Offset and Due Date' -Attributes $KeyColumns
+    Add-AlternateKey -Table $Table -Schema $KeySchema -Display 'Task, Offset, Due Date and Recipient' -Attributes $KeyColumns
 
     Write-Host "Publish" -ForegroundColor Cyan
     if ($DryRun) {
