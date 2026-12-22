@@ -611,3 +611,16 @@ Relayed by rules-engine-r1. Both are built from 2b74fa1f7b and edit no IP files,
 - **OQ-5:** "follow recommendation". When an instruction no longer decides a period, its standing decision is withdrawn to undecided, through the pinned W5 entry, with a record. Periods a person decided are untouched.
 - **OQ-12:** "follow recommendation". The engine's renewal calls stay off on DEV (the `Rules:IpRenewals:Enabled` switch) until 064c-1 to 064c-4 have passed review, the field security is live, and engine 405e, 405f and 405g are in.
 - **OQ-3 (the cap):** owner, after asking whether 250 was arbitrary: "yes drop limit". No cap on the governed set: checks run in parallel batches and the duration is logged. The 064c shape is updated at 0407001393.
+
+## uac-r2 on the 064c shape amendments (2026-12-22): must-change closed; no-cap conditions (binding for 064c-2/3)
+- The must-change is closed at 7d2471c146:
+  - a salted hash in the facts, with the salt only in the app-only payload;
+  - the 200 carries no count;
+  - Abandon → Pay is bound to the verified set while the record is current;
+  - OQ-7 is option (b), with no grant change.
+- **No cap (OQ-3), with no access objection.** A too_many_rights code would itself have disclosed the set's size. Conditions:
+  1. **Request deadline.** An over-time or throttled check fails with nothing written, and answers exactly as any other check fault (`ip_check_failed`). There is no separate code and never a partial result.
+  2. **Job payload size.** Above a safe Service Bus size, keep the set app-only: a writer-only, field-secured blob column on the record, or chunked messages all bound to the same salted hash. The set never reaches the caller's view, and no right is dropped silently. Add a test at the size boundary.
+  3. **Bounded load.** The batched parallel checks run under the existing OBO concurrency limit, with a per-caller rate limit.
+  4. **K (accepted).** Response time grows with the governed set, hidden rights included. It is a coarse signal of size, limited to the target's own family or children.
+- These go into the 064c shape's §2/§3 when 064c-2 starts (the shape file is not edited while 064c-1 is being built in the same worktree).
