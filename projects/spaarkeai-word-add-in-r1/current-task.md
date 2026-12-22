@@ -1,33 +1,35 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-22 (by context-handoff, before an owner-approved Claude Desktop/PC restart). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log and `notes/handoff-history/2026-12.md` (do not load on recovery).
+> **Last Updated**: 2026-12-22 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | none active. Task 144 (email filing umbrella) CLOSED 2026-12-22 on the owner's UAT pass (5df72f7657, pushed). Task 157 done earlier (#4356). |
-| **Status** | idle, waiting for the owner's answers to four decisions (below). Resume only when the owner says so after the restart. |
-| **Next Action** | Ask the owner the four open decisions again (below). If "fix the slow save/Change": start with the App Insights breakdown below, find which code makes the per-document Dataverse calls, and propose a task. |
+| **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
+| **Status** | 164 and 165: worktrees ready, one implementer each. 166: design only, waits for uac-r2's agreement |
+| **Next Action** | Review each implementer's diff when it reports (one full review per task; 166 two), then open PRs. Merge only on the owner's go |
 
-## Owner feedback at 144 close (2026-12-22) — decisions open
-1. **Slow save / Change (F3, confirmed server-side, build 94):** Change PATCH `/api/communications/{id}/filing` 28.2 s = 214 Dataverse SDK (Organization.svc) calls, 22.3 s; Office save 21.8 s = 107 SDK calls (12.5 s) + 3 gpt-4o-mini calls (3.7 s) inline. Query: App Insights appId `6a76b012-46d9-412f-b4ab-4905658a9559`, join requests (duration > 10 s) to dependencies by operation_Id. Asked: fix here now or later?
-2. **"Save again as a new document" for an email:** the pick is ignored when C is Resolved (task 155 D3, `OfficeDocumentPersistence` EmailFilingAtCreate copies C's filing); either a dedup to the first copy or a second .eml on MAT-000120 (not confirmed which). Link came from task 120, never revisited after 155. Recommended: remove it for emails, keep Change; Word's save-as-new stays. Asked.
-3. **Multi-record filing (new ask):** today one record per save (`SaveRequest.TargetEntity` single); only C's filing holds several (primary direct + `sprk_related*`, mirrored by 154). Recommended: one document linked to several records (an "Add another record" list in the Change dialog/save form, one primary deciding owner/access/container), not copies; needs uac-r2 review. Asked.
-4. **Document naming convention service (new ask):** none exists; at least six server writers set `sprk_documentname` (Office save, CommunicationService, IncomingCommunicationProcessor, MessageAttachmentMaterializer, Compose, Finance). Recommended: one server naming service, per-customer policy, pane previews. Conflicts with the 2026-09-15 rule "a typed name is never changed automatically" — override or constrain? Likely its own project. Asked.
+- Worktrees from master 481aec134f: `C:\wt164` (`task/wai-164-remove-email-save-again`), `C:\wt165` (`task/wai-165-save-enrichment-background`). If no agent is running there and there are no commits, start it from the POML.
+- Measurements and causes: `notes/164-166-slow-save-and-change.md`.
+
+## Owner decisions
+- 2026-12-22: fix the slow save and Change here; remove "Save again" for emails.
+- OPEN: multi-record filing (owner asked for best practice; recommended one document with one home record plus links to others, needs uac-r2 review).
+- OPEN: naming convention (owner: customers configure their own convention; asked whether it is AI-assisted. Recommended: rules-based, with AI only suggesting descriptive parts; its own project).
+- OPEN: whether to look at moving the dev BFF closer to Dataverse (78 ms floor per call).
 
 ## Dev state
-- Dev BFF build 95 (e78fd50b83) LIVE 2026-12-22T15:40:53Z; uac-r2's 30-minute gate result not yet received. Builds 90–94 gated PASS; signed-in no-write identity probe passed on 90, 91, 92, 93, 94 (not yet run on 95; needs the owner's go per build).
-- Add-in site: manifest 1.0.22, `outlook/refile-dialog.html` live; no package reinstall needed for 157.
+- Dev BFF build 95 (e78fd50b83) is live, gate PASS (uac-r2). Signed-in identity probe not run on 95 (owner's go per build).
+- Add-in site manifest 1.0.22.
 
 ## Other state
-- #3880 merged (#4320); housekeeping owed: POML 163 + TASK-INDEX row.
-- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms the patch), `C:\wt157`.
-- In this main worktree leave `.claude/agent-memory/researcher/*` alone; the untracked `src/.../DocumentPutEmailRefile.cs`, `tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs` and `tests/integration/contract/Api/Documents/DocumentEmailIdentityCommunicationOnlyContractTests.cs` are stray copies (real ones on master): never commit, delete before merging master into this branch.
-- This branch is ~8,300 commits behind origin/master (project files only change here); merge master before any code work in this worktree.
+- Housekeeping owed: POML 163 + TASK-INDEX row for #3880 (merged #4320).
+- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt157`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms). `C:\wt160e` is not ours.
+- Uncommitted here, leave alone: `.claude/agent-memory/researcher/*`. Stray copies, never commit, delete before merging master: `src/server/api/Sprk.Bff.Api/Api/DocumentPutEmailRefile.cs`, `tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs`, `tests/integration/contract/Api/Documents/DocumentEmailIdentityCommunicationOnlyContractTests.cs`.
+- This branch is about 8,300 commits behind master: build code only in fresh master worktrees.
 
 ## Other open items (owner's pick)
-- D4: delete `DataverseUpdateHandler` as its own task. Tasks 125, 126, 128, 135, 090 wrap-up (`/test-diet`); #3879 follow-up.
-- Live checks: 162/162b in Word on dev; DEV `permanentDelete` check (needs go).
+- D4: delete `DataverseUpdateHandler`. Tasks 125, 126, 128, 135, 090 (`/test-diet`); #3879 follow-up.
+- Live checks: 162/162b in Word; DEV `permanentDelete` check (needs go).
 - Deploys pending owner: PCFs CommunicationConnections 1.8.0, RegardingResolver 1.6.12; code pages; dev backfill; ACME 1.3.8.0. WritesEnabled stays OFF.
-- Open quality alert #2866 (weekly duplication sweep), not ours, untouched.

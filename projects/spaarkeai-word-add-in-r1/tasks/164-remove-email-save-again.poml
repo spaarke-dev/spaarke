@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="164" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Remove "Save again as a new document" for a saved email</title>
+    <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <model-tier>sonnet</model-tier>
+    <effort>high</effort>
+    <parallel-safe>true</parallel-safe>
+    <deps>157</deps>
+    <tags>frontend, fluent-ui, office-addins</tags>
+  </metadata>
+  <prompt>A saved email offers "Save again as a new document" and a record picker, but the server files the copy like its confirmed Communication and ignores the pick. The owner wants it removed: re-filing is done with Change.</prompt>
+  <goal>A saved email cannot be saved a second time from the pane. Change, Clear, adding attachments and File to record still work. Word is unchanged.</goal>
+  <context>
+    <relevant-files>
+      <file role="modify">src/client/office-addins/shared/taskpane/components/SaveFlow.tsx (button near 3109; handleSaveAsNewInstead 2370; uses near 3465, 3798, 3913)</file>
+      <file role="modify">src/client/office-addins/shared/taskpane/components/SaveModeSection.tsx (email wording near 199-215)</file>
+      <file role="modify">src/client/office-addins/shared/taskpane/components/__tests__/SaveFlow.emailAlreadySaved.test.tsx</file>
+    </relevant-files>
+  </context>
+  <constraints>
+    <constraint source="owner">2026-12-22: "yes remove save again". Emails only; Word "Save as new document" and the name-collision choices stay.</constraint>
+    <constraint source="project">No manifest change. Reuse existing components; add none.</constraint>
+  </constraints>
+  <knowledge><files><file>projects/spaarkeai-word-add-in-r1/notes/164-166-slow-save-and-change.md</file><file>projects/spaarkeai-word-add-in-r1/CLAUDE.md</file></files></knowledge>
+  <steps mode="directional">
+    <step order="1">List every caller of handleSaveAsNewInstead and say which are reachable for an email.</step>
+    <step order="2">Remove the email paths and the wording and state only they used.</step>
+    <step order="3">Replace the email tests with ones that pin the button is absent and no create request can be sent for a saved email.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">For a saved email, no control or state leads to a second create of the .eml.</criterion>
+    <criterion testable="true">Adding unsaved attachments, Change, Clear and File to record behave as before (existing tests pass).</criterion>
+    <criterion testable="true">Word save-as-new and collision tests pass unchanged.</criterion>
+    <criterion testable="true">No dead code or comment still describes saving an email again.</criterion>
+    <criterion testable="true">Full office-addins jest passes; typecheck adds no error; npm run build succeeds.</criterion>
+  </acceptance-criteria>
+  <escalation><trigger>An email state is found whose only way forward was "Save again" (for example, the saved document can no longer be opened).</trigger></escalation>
+</task>

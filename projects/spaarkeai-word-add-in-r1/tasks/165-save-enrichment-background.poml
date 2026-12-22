@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="165" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Office save: run email enrichment in a background job</title>
+    <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <parallel-safe>true</parallel-safe>
+    <deps>155</deps>
+    <tags>bff-api, api, worker, job</tags>
+  </metadata>
+  <prompt>The Office email save awaits CommunicationEnrichmentService.EnrichAsync before it stores the file: 10.4 s of a measured 21.8 s. Queue it as an ADR-004 job, as CommunicationPostSendJobHandler does for sent email.</prompt>
+  <goal>A newly captured email save answers without waiting for enrichment, and enrichment still runs once with the same results.</goal>
+  <context>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/EmailUploadCaptureService.cs (EnrichAsync call near 265; BuildEnvelope 344)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs (reference to copy or extend)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI (job registration)</file>
+    </relevant-files>
+  </context>
+  <constraints>
+    <constraint source="ADR-004">Job through the existing Service Bus queue; ids only in the payload, no email body. No in-process fire-and-forget.</constraint>
+    <constraint source="ADR-052">State the placement decision.</constraint>
+    <constraint source="CLAUDE.md §11">Prefer extending an existing handler; justify a new one with the three questions.</constraint>
+    <constraint source="project">Enrichment is not idempotent: a re-run can create a second task or proposal. Use the same durable guards as the post-send job.</constraint>
+    <constraint source="project">Known trap: the assessment step uses the AI classification produced during association. Keep that input the same.</constraint>
+    <constraint source="ADR-029">Measure publish size against a fresh master build.</constraint>
+  </constraints>
+  <knowledge><files><file>projects/spaarkeai-word-add-in-r1/notes/164-166-slow-save-and-change.md</file><file>projects/spaarkeai-word-add-in-r1/CLAUDE.md</file></files></knowledge>
+  <steps mode="directional">
+    <step order="1">Compare what EnrichAsync reads from the in-memory envelope with what can be rebuilt from stored data; record any gap.</step>
+    <step order="2">Queue the job after C exists and settle the behaviour when queueing fails (run inline, as the send does, or log; copy the send).</step>
+    <step order="3">Pass a RecordOwnerLookupCache for the job run if ForJobRun can be used; it is guarded by RequestOwnerLookupCacheCallerGuardTests.</step>
+    <step order="4">Tests: the save does not call enrichment inline; the job runs it once; redelivery creates nothing twice; a queue failure loses nothing silently.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">The save path makes no enrichment or enrichment AI call before it answers.</criterion>
+    <criterion testable="true">The job gives the same enrichment inputs as today, or each difference is recorded and accepted by the owner.</criterion>
+    <criterion testable="true">A redelivered job creates no second task, proposal or notification.</criterion>
+    <criterion testable="true">A failed enqueue never fails the save and never loses enrichment silently.</criterion>
+    <criterion testable="true">Release build 0/0; ArchTests and the affected BFF tests pass; publish size reported.</criterion>
+  </acceptance-criteria>
+  <escalation><trigger>The envelope cannot be rebuilt from stored data with the same content, or the payload would have to carry email content.</trigger></escalation>
+</task>

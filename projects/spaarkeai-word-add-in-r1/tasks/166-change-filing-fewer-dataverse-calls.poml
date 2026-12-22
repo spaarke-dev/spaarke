@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="166" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Change filing: stop repeating Dataverse reads</title>
+    <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <parallel-safe>false</parallel-safe>
+    <deps>157; design agreed by uac-r2</deps>
+    <tags>bff-api, api, auth, security</tags>
+  </metadata>
+  <prompt>One Change made 264 serial Dataverse calls in 28.2 s. Reuse RecordOwnerLookupCache on the filing route and stop asking the same question twice, without weakening any access step.</prompt>
+  <goal>A Change that moves an email with one document makes far fewer Dataverse calls, with the same writes, shares and refusals.</goal>
+  <context>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/CommunicationEndpoints.cs (PATCH /{id}/filing, 158)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs (ReparentAsync 3061; RecordOwnerLookupCache)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Access/SecureChildReconciler.cs (AfterRefileAsync)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Access/SecureChildShareSynchronizer.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs</file>
+      <file role="modify">tests/Spaarke.ArchTests/RequestOwnerLookupCacheCallerGuardTests.cs</file>
+    </relevant-files>
+  </context>
+  <constraints>
+    <constraint source="uac-r2">They own this code: agree the design with them BEFORE building.</constraint>
+    <constraint source="ADR-009">Never cache a caller-access answer. Only the business unit, default owner team and secure owner team reads go through the cache.</constraint>
+    <constraint source="project">Version-checked re-reads of the communication and documents stay: they protect against concurrent changes.</constraint>
+    <constraint source="project">No access step (owner, shares, cache eviction) moves to after the response without uac-r2 and the owner agreeing.</constraint>
+  </constraints>
+  <knowledge><files><file>projects/spaarkeai-word-add-in-r1/notes/164-166-slow-save-and-change.md</file><file>projects/spaarkeai-word-add-in-r1/CLAUDE.md</file></files></knowledge>
+  <steps mode="directional">
+    <step order="1">Attribute each repeated read in operation 3abe648fc9b7f9bf1a3bb6a5d8bfcbba to its code; mark it safe to reuse or required.</step>
+    <step order="2">Send uac-r2 the design: cache on this route; child-table probes run a few at a time; which repeats are removed.</step>
+    <step order="3">After agreement: build, with a call-count budget test for the route.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">A call-count test pins the new number for one email with one document, and fails if repeats return.</criterion>
+    <criterion testable="true">Writes, shares, refusals and response codes are unchanged (existing tests pass unedited, except the caller guard list).</criterion>
+    <criterion testable="true">No caller-access answer is cached.</criterion>
+    <criterion testable="true">uac-r2 agrees on the final diff.</criterion>
+  </acceptance-criteria>
+  <escalation><trigger>A saving needs a security-relevant re-read to be dropped, or access work to run after the response.</trigger></escalation>
+</task>
