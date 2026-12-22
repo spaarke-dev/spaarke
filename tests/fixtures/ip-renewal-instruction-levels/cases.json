@@ -422,6 +422,19 @@
       ]
     },
     {
+      "id": "service-start-between-unrolled-and-rolled-due",
+      "name": "The service start falls between the unrolled and the rolled due date",
+      "why": "dueDate is the rolled date on the row (Monday; the unrolled date is Saturday 2026-06-06), and it is the date compared: not before the service start, so the pay stands.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": "2026-06-07" },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": "2026-06-07", "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-02", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-06-07", "standing": "UNDECIDED", "reason": "BEFORE_SERVICE_START" } },
+        { "period": 4, "dueDate": "2026-06-08", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": "2026-06-07", "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
       "id": "due-day-before-start-parent",
       "name": "Period 4 is due the day before the service start on the parent, as the first level",
       "why": "Payment is instructed only from the service start date; a period due before it is left for a person.",
