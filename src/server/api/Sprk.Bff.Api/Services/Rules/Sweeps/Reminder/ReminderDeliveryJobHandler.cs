@@ -163,6 +163,10 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
             var store = _services.GetRequiredService<ReminderStore>();
             if (snooze is not null)
             {
+                // Nothing was decided for the person: the Task or its rows changed just now, and the next run plans them as they are.
+                if (result.HeldBack)
+                    return null;
+
                 // Settled either way: a person who may no longer read the Task is not asked again on every run.
                 await store.MarkSnoozeDeliveredAsync(snooze.RowId, job.JobId, now, ct).ConfigureAwait(false);
                 return null;
@@ -181,8 +185,8 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
             return ReminderStore.OwnerUnresolvedCode;
         }
 
-        // No hold that would outlast the due date: the reminder could then never be sent.
-        Task RetryLaterAsync() => now + RetryAfter < ReminderResolver.EndOf(due, planned.Office!)
+        // No hold that would outlast the due date's last sweep (every 15 minutes): the reminder could then never be sent.
+        Task RetryLaterAsync() => now + RetryAfter + TimeSpan.FromMinutes(30) < ReminderResolver.EndOf(due, planned.Office!)
             ? HoldAsync(payload.TaskId, key, now + RetryAfter, now, ct)
             : Task.CompletedTask;
 

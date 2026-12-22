@@ -58,8 +58,12 @@ No rule in `content/docketing/rules` names a reminder set, and no parameter file
 
 **Known limits.**
 - A Task stamped with an older release whose reminders start earlier than both the setting and the applied release is read late.
+- A reminder a Task override adds further ahead than both the setting and the applied release is read late; the override route must refuse it (#4473).
+- A snooze changed to a too-late time after the reminder went out is never sent; the snooze route must refuse it (#4473).
 - A Mandatory reminder marked `digest` follows the digest ruling: it sends no notice, and the Daily Briefing shows the Task.
 - Once one recipient has been told, someone added later at that offset is not told.
 - No app displays rules notices yet (#4477).
 
-rework: fix-round-1 task 412
+A scoped re-check confirmed the fixes and found two small cases, both fixed: a snooze stopped by a change to the Task was recorded as delivered, and a hold could outlast the last sweep before midnight.
+
+rework: fix-round-2 task 412

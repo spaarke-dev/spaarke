@@ -216,7 +216,8 @@ public sealed class ReminderSweepTests
     [InlineData(11, true)]
     public async Task ALastingFault_IsHeldAfterTheLastAttempt(int day, bool lastHours)
     {
-        var at = lastHours ? Noon(day).AddHours(11) : Noon(day);
+        // 21:45: a two-hour hold would end at 23:45, just after the day's last sweep has looked.
+        var at = lastHours ? Noon(day).AddHours(9).AddMinutes(45) : Noon(day);
         var task = _world.AddTask(Due);
         if (!lastHours)
             _world.AddRow(task, ReminderStore.KindSnooze, "P7D", MissWorld.UserA.ToString("D"), Due, until: Noon(3));
@@ -307,6 +308,37 @@ public sealed class ReminderSweepTests
         await _world.RunAsync(_world.Base.Submitted.Single(), Noon(4));
 
         _world.Told.Should().Equal(MissWorld.UserA);
+    }
+
+    [Fact(DisplayName = "412: a snooze delivery stopped because the Task moved is not recorded as delivered: it is sent when the date moves back")]
+    public async Task ASnoozeStoppedByAChange_IsNotSettled()
+    {
+        var task = _world.AddTask(Due);
+        _world.AddRow(task, ReminderStore.KindSnooze, "P7D", MissWorld.UserP.ToString("D"), Due, until: Noon(5));
+        await _world.SweepAsync(Noon(5));
+        var job = _world.Base.Submitted.Single(j => j.IdempotencyKey.Contains(MissWorld.UserP.ToString("D"), StringComparison.Ordinal));
+        _world.OnRowRead = () =>
+        {
+            // The job's own plan has been made; the Task moves before the check for the person.
+            _world.Base.Rows[task.Id] = Moved(task, Due.AddDays(3));
+        };
+
+        await _world.RunAsync(job, Noon(5));
+        _world.Told.Should().BeEmpty();
+
+        _world.OnRowRead = null;
+        _world.Base.Rows[task.Id] = Moved(task, Due);
+        await _world.TickAsync(Noon(5).AddMinutes(15));
+        _world.Told.Should().Equal(MissWorld.UserP);
+    }
+
+    private static Entity Moved(Entity task, DateOnly due)
+    {
+        var changed = new Entity(task.LogicalName, task.Id);
+        foreach (var (column, value) in task.Attributes)
+            changed[column] = value;
+        changed[EventStateColumns.DueDate] = due.ToDateTime(TimeOnly.MinValue);
+        return changed;
     }
 
     [Fact(DisplayName = "412: a delivery job left over when the sweep is switched off reads neither the Task nor the reminder table")]

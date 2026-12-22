@@ -14,7 +14,7 @@ using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 
 /// <summary>What one delivery did. <see cref="Faulted"/>: at least one recipient could not be decided, so the job is retried.</summary>
-internal sealed record ReminderNoticeResult(int Delivered, bool Faulted, IReadOnlyDictionary<string, int> Counts);
+internal sealed record ReminderNoticeResult(int Delivered, bool Faulted, IReadOnlyDictionary<string, int> Counts, bool HeldBack = false);
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 412 (FR-22, ADR-047): the recipients of one reminder and their notices, through the Notify outcome's own
@@ -121,7 +121,7 @@ internal sealed class ReminderNotifier
         }
 
         pending.Flush();
-        return new ReminderNoticeResult(delivered, faulted, counts);
+        return new ReminderNoticeResult(delivered, faulted, counts, heldBack);
 
         // One person's fault never stops the others: it is retried, and the ones already sent are found by their row ids.
         async Task SendAsync(Guid user)

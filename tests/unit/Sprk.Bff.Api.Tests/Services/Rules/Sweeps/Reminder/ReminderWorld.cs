@@ -37,6 +37,7 @@ internal sealed class ReminderWorld
             .Returns<QueryExpression, CancellationToken>((q, _) =>
             {
                 RowReads++;
+                OnRowRead?.Invoke();
                 var tasks = q.Criteria.Conditions.Single(c => c.AttributeName == ReminderStore.EventColumn).Values.Cast<Guid>().ToHashSet();
                 var app = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "createdby").Values.Single();
                 return Task.FromResult(new EntityCollection(Rows
@@ -73,6 +74,9 @@ internal sealed class ReminderWorld
 
     /// <summary>How often the reminder table was read.</summary>
     public int RowReads { get; private set; }
+
+    /// <summary>Runs when the reminder table is read (something changes while a delivery is running).</summary>
+    public Action? OnRowRead { get; set; }
 
     public Mock<IRecordOwnershipResolver> Owners { get; } = new();
 
