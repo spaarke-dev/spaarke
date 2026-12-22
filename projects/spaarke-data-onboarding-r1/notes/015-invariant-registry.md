@@ -226,3 +226,47 @@ Merge conditions carried forward:
 - **K3, a merge condition of the BulkRecordWriter PR (next to the census):** a malformed key can reach a decision's Column raw, including CR/LF inside a lowercase key. Escape Column (the ShownKey helper) wherever it is logged or returned.
 - **K2 (no action):** five per-rule pre-filters pass no logger. They still refuse as Undecided, and the write paths behind them log.
 - **Coordination:** SharedSetCopyPinTests `accessNotNamed` vs field-mapping's #4412 (the fix for #4409). Whichever PR merges second updates the pin and the citation.
+
+## Slice 4c: design proposal (2026-12-21, for uac-r2 and field-mapping-r1)
+
+Worktree `C:\code_files\spaarke-wt-onboarding-015-number`, branch `work/onboarding-015-search-number` off master 1932613443.
+
+### Row 10: record number (matter, project, event; bulk only)
+
+A new `RecordNumberCheck : IRowCheck` in `Spaarke.Dataverse/Invariants`, registered for the three tables after rows 1 and 2.
+- **Data.** The column is `TableColumnPolicy.AutonumberColumn`, which is already shared. The shape prefixes (`MAT-`, `PRJ-`, `EVT-`) go into `RecordColumnSets` next to the number columns, pinned against the SpaarkeMaster autonumber formats.
+- **Create:**
+  - The number is required and non-empty after trimming: `invariant.I-11.number_required`.
+  - The platform shape `<prefix>` + 6 digits, case-insensitive, is refused: `invariant.I-11.platform_number_shape`.
+- **Update** (owner, 2026-12-16):
+  - A payload number different from the stored value is refused: `invariant.I-11.renumber_refused`.
+  - The same number re-sent is accepted, and so is an absent number.
+  - **Comparison:** ordinal after trimming both sides. A case-only difference counts as a renumber. Open for reviewers: ordinal or ordinal-ignore-case? Dataverse alternate keys are case-insensitive.
+  - **No stored number:** if the stored row has none, the payload value is judged as on Create (required is moot; shape applies).
+- **Uniqueness is NOT a row check.** The registry judges one row at a time.
+  - **Within the batch:** the validate stage (task 034, dedupe, FR-09) owns it. It is a batch-level check over the staged rows, refused per row with `invariant.I-11.number_duplicate_in_batch`. 4c only adds the code constant, so 034 uses the same one.
+  - **Against Dataverse:**
+    - matter and project: the alternate keys enforce it at write time;
+    - event: has no alternate key. A reference fact `RecordNumberTaken(table, number)` loaded in one set read per chunk refuses a number already used by another record: `invariant.I-11.number_taken`. NotLoaded counts as undecided, so the check fails closed.
+- **BFF parity:** none. The single path refuses the number column outright (row 1 with `numberAllowed: false`). The parity test asserts both paths refuse a platform-shaped number, with different codes, as stated.
+
+### Row 9: search-index columns (matter, project, event, document)
+
+- **The contract (agreed 2026-12-10) says "drop and log, as the single path".** The registry has no drop: checks never change a row, and derivations only fill.
+- **Proposal: refuse instead** with `invariant.I-5.search_index_server_only` on Create and Update. The search-index columns are `SearchIndexNameResolver.LookupColumn` and `LegacyTextColumn`; both move to `RecordColumnSets.SearchIndexColumns`, with the BFF reading the shared set.
+- **Why refuse rather than drop:**
+  - a value can only reach these columns through a mapping rule that targets them, so it is a mapping-definition error;
+  - refusing it at validate/preview, where nothing is written, surfaces it once and the mapping is fixed (D-ON-25 route);
+  - a silent drop on a migration would hide a wrong mapping;
+  - it adds no new "strip" surface to the registry (§11).
+- **Batch impact:** no row is blocked once the mapping is fixed. The mapping editor should also refuse these columns as targets.
+- **Alternative (not recommended):** a registry `IRowDrop` kind, which is new surface.
+- **This changes contract row 9, so it needs both reviewers' AGREE.**
+
+### Tests
+
+- A must-fire test for each code.
+- Registry-level tests through `RecordInvariants.Entries`.
+- The order pinned after row 2.
+- `R1TableColumnPoliciesTests` entry counts updated.
+- Fact NotLoaded → undecided.
