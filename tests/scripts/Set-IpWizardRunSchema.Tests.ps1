@@ -158,7 +158,7 @@ Describe 'IP roles: no privilege on the run table (the BFF reads and writes it a
     }
     It 'grants a server-written table nothing: every privilege on it is asserted absent' {
         $script:PartyText | Should -Not -Match "isServerWritten -and \`$v"
-        $script:PartyText | Should -Match '\(\$isCore -or \$isServerWritten\) -and \$tp.Ownership'
+        $script:PartyText | Should -Match '\(\$isCore -or \$isEngineCreated -or \$isServerWritten\) -and \$tp.Ownership'
     }
 }
 
