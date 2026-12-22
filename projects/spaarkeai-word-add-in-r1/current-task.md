@@ -16,6 +16,9 @@
 - 166 step 2 (one walk, approved repeats): rulings in the shared notes folder, `word-add-in-166-call-inventory.md`. Build only after step 1 is reviewed; separate PR.
 - 164: option A (remove the button, plain message). Agent running in `C:\wt164`.
 
+- 165: built on `task/wai-165-save-enrichment-background` (0b32c66f49), checks green; its one full review started 2026-12-22. Next: fix findings, then PR (merge on the owner's go).
+- Filed #4448 (HTML email body missing on rebuild; ISS-052).
+
 ## Owner decisions
 - OPEN: attachments not stored with a saved email, savable on their own? (recommended yes).
 - OPEN: finish part of a Change after the response, in a durable job (needs uac-r2 too).

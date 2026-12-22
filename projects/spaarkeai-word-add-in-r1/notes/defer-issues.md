@@ -1481,3 +1481,15 @@ A document created by the Word save stores no inherited access permission (I-16)
 A secure-placed Word copy is filed to the pick P (direct lookup) and linked to the secure record S (related lookup). When P and S are the same root type, a child stamped through the document (To Do, memo, analysis, signal, decision record via `sprk_regardingdocument`) is refused `stamp_underivable` (MultipleRoots). Fails closed; reachable only for unstamped bytes. "Prefer the direct lookup" is rejected (drops S, fails open); only "prefer the secure root S for this exact shape" is acceptable, as a uac-r2 resolver change, if the owner wants it.
 
 **Entry-points**: `CoreAncestorResolver.cs` (MultipleRoots refusal); `OfficeService.cs` (secure-copy placement).
+
+## ISS-052 — AI suggestions from HTML emails cannot be approved, and sent-email enrichment sees no body
+
+| Field | Value |
+|---|---|
+| **Status** | Open (owner to decide where it is fixed) |
+| **Urgency** | next |
+| **Filed** | 2026-12-22 |
+| **Source** | Task 165 build; confirmed by reading the code, not reproduced live |
+| **GitHub Issue** | [#4448](https://github.com/spaarke-dev/spaarke/issues/4448) |
+
+`CommunicationService.ReconstructEnvelopeAsync` leaves `BodyText` null for an HTML email. The two apply services then compare a suggestion's quote with the subject only and answer 422 `CITATION_NOT_FOUND`. The post-send job's enrichment also gets an empty body.
