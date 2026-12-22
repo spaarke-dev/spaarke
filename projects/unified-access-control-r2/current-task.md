@@ -11,22 +11,26 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner question (open)** | None. |
-| **NEXT ACTION** | (1) #4437 (409c): CHANGES sent; check the fix diff against d0815af753 when the new head comes from local_864c1c8b. (2) #4443 (ebilling Procedure owner): two Opus passes RUNNING on 0ff1101a52 (scratchpad r4443a, r4443b; r4443.diff), one combined verdict to local_30cf05b5; then merge, role script dry run, -Apply on the owner go here, -Verify, build. Rules 414 (local_40bb426b) may load synthetic DEV rows: warn it before any deploy. Waiting: 405b part 1; 405c with PeriodStanding; 405h; IP 064c; intake #4155; word-add-in 166; onboarding 4d. |
+| **Owner question (open)** | Asked in the closing message 2026-12-22: make the GitHub repository private? (recommended yes; first check what depends on it being public). No answer yet. |
+| **NEXT ACTION** | #4443 (ebilling Procedure owner, 0ff1101a52): pass 1 = AGREE; pass 2 (behaviour, mutants; scratchpad r4443b) is RUNNING, do not spawn again. When it reports: one verdict to local_30cf05b5; then the fix diff (exception wording, control-plane note, three stale doc lines), their merge, role script dry run, -Apply on the owner go here, -Verify, build. |
 
 ## Live: build 95
 e78fd50b83 = build 94 (68a98ce725) + master ba6be44292 (#4415, #4417). API Release 0/0; ArchTests 3,683/0; unit 69,669 passed + 35 load timeouts, all 35 passed when re-run alone (79/79). Test builds used -p:NuGetAudit=false (YamlDotNet advisory, fixed on master by #4425, test projects only). Deploy t0 15:02:24Z; "Application started" 15:40:53Z; /healthz 200. BEFORE + LIVE sent (bff-performance archived). GATE PASS 16:14Z (no 5xx since start; baselines only). Worktree C:\wtdep95. Rollback 94 (C:\wtdep94).
 
 ## Queued for build 96
-- Nothing.
+- #4437 (rules 409c) once merged; #4443 once merged, and only after its role step on DEV.
+- Warn rules 414 (local_40bb426b) before any deploy. At every gate, check by name that Rules:IpRenewals:Enabled is absent or off on DEV.
 
 ## In review (2026-12-22)
-- **#4437 (rules 409c, d0815af753):** two Opus passes running. Exports r409c (pass 1) and r409c-m2 (pass 2); diff r409c.diff.
-- **AGREE, waiting for owners' merges:** #4424 at 36eb39c7b0 (Console only); #4434 at e5a670f11d (schema only, after #4427); IP 064h at deac7d978c.
-- **Done:** rules 405a AGREE e14733c86a, landed on the IP branch at 2b74fa1f7b.
-- **Coming:** rules switch AGREE e13650f4dc (check at every gate that it is absent or off on DEV); 405b; 405c with IP PeriodStanding (two passes); 405h intent-key copy (one pass); onboarding 4d-1, 4d-2 (one pass each), 4d-3 (two); word-add-in 166 step 1 then step 2 (two each); IP 064c-1..5 (shape 7d2471c146 agreed; 064c-2 and -3 two passes); ebilling Procedure owner (ProcedureTableSet, two passes); intake #4155 (two passes).
-- **Before renewals run on DEV (owner go here):** 064c-1..4 reviewed, 405e/f/g, field security on lifecycle, office zone, grace end, due date, sprk_event.sprk_intentkey and the 064c list, then the setting.
+- **AGREE, waiting for merges:** #4437 at fcb8428e82 (when its PR checks are green); #4424 at 36eb39c7b0 (Console only); #4434 at e5a670f11d (after #4427); IP 064h deac7d978c; rules switch e13650f4dc (on the IP branch as f6cb4619b8).
+- **ebilling, own PR on top of #4443 (two passes):** the right to change a Procedure version = the caller's Write on its Procedure plus Read on the version; roles unchanged.
+- **Shapes coming from rules-engine-r1:** 405k daily renewal check; 405h seal over an engine Task's fixed stamps. 405g may leave the switch-on list only if 405k recovers a refused period safely AND the owner says yes (the owner named 405g).
+- **Heads coming:** 405b part 1; 405c with IP PeriodStanding and the writer-only commit (two passes); IP DEF-40 (c), shape agreed (two passes); IP parent and family links (short shape first); IP dates, history and identity shape; IP role change for closing a right (AppendTo on the closed reasons; DEV grant on the owner go here); 064c-1 to 064c-4; onboarding 4d-1, 4d-2 (one pass each), 4d-3, 4d-4 (two), batch columns script with refusals (two); word-add-in 166 step 1, then step 2 (two each); intake #4155 (two).
+- **Mine:** #4449, the External-team share pass during bulk loads; design after onboarding's DEV trial numbers.
+- **Owner item to bring later, with rules-engine's inventory:** Core User's Delete on events.
+- **Rules 414:** about 9,500 tagged rows (2,001 events) agreed by me; waits for its owner's yes; it sends start and finish messages.
 - **Temporary DEV test role** (ebilling): kept by the owner until the Procedure test is done; ebilling removes it with notices.
+- **Full renewal notes** (kept out of git): shared notes folder, renewal-input-table-full.md and renewal-switch-on-list-full-2026-12-22.md. Notes on public branches say what is required, not what is missing.
 
 ## Reviews (state 2026-12-20; details in notes/decisions.md)
 - **IP 064a (f8abaf0cc2) and 064g-1 (cb2185ace4) AGREE and merged into the module branch (fcbaba00cf). Owner 2026-12-21: users switch instructions freely until Paid or Lapsed; reinstatement allowed. Open: 064g-2 (Will-lapse move and restore, stage seed needs the owner go) no later than 064f; 064c (instruction field security, setby/seton writer-only, Write on every right, person record); 405/410 (#4414 note agreed: Write on the right leaving Abandon, stale final for users, task reconcile serialized, reinstatement pin); 064f (office-zone lapse, pairing rule).**
@@ -49,7 +53,7 @@ BEFORE notices (11) → remove publish, t0 to scratchpad t90.txt → background 
 ACME B consent; dev pairing column (#4183); delete 5 orphan dev work assignments (#4187); Console deploy for #4271.
 
 ## Worktrees
-C:/wtdep90 (candidate), C:/wtdep89 (live), C:/wtdep88 (rollback), C:/wt4311 and C:/wt4311b (both merged; removable via Remove-WorktreeSafe). C:/wtdep83–87, C:/wtrole84 removable.
+C:/wtdep95 (live), C:/wtdep94 (rollback). Removable with Remove-WorktreeSafe: C:/wtam, C:/wtdep90 to C:/wtdep93.
 
 ## Leave alone
 untracked 0-byte DirectMessageParticipantSharesTests.cs; stash e7cf90513a; `C:\wtD\scripts\logs\`; C:/wtrib RibbonDiff.xml; `.claude/agent-memory/researcher/*` uncommitted; peers' worktrees C:\wt\ip037, C:\wt\ip061, C:\wt156, C:\wt3880, C:\wt4331.
