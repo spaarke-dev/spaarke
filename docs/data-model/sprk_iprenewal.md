@@ -48,7 +48,7 @@ Who writes what:
 |---|---|---|
 | `sprk_iprenewal_source` | `sprk_sourcesystem` + `sprk_sourceid` | Onboarding landing contract; not applied while either is null. Created while the table is empty |
 
-`sprk_rightid`, `sprk_designitemid` and `sprk_periodnumber` **must not be members of an alternate key**: the three columns are to be field-secured, and Dataverse does not allow column security on an alternate key column. **One row per period** comes from the row id, computed from the three (`IpRenewalPeriodRules.RowIdOf`) and written with Create; a reader trusts a row's period only through that id. The BFF also allows at most one open period per right and design item (fact contract 3.3, task 063).
+`sprk_rightid`, `sprk_designitemid` and `sprk_periodnumber` **must not be members of an alternate key**: the three columns are to be field-secured, and Dataverse does not allow column security on an alternate key column. **One row per period** comes from the row id, computed from the three (`IpRenewalRowId.RowIdOf`) and written with Create; a reader trusts a row's period only through that id. The BFF also allows at most one open period per right and design item (fact contract 3.3, task 063).
 
 The right and the period number are **SystemRequired**. The design item is optional (a right that renews as a whole has none).
 

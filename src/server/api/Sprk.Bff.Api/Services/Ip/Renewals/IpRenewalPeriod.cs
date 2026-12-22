@@ -1,4 +1,5 @@
 using NodaTime;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 
@@ -81,7 +82,7 @@ internal sealed class IpRenewalPeriod
     /// <summary>The engine run. Logged; the table has no column for it.</summary>
     public Guid RunId { get; private init; }
 
-    /// <summary>The engine's intent id. Logged; not stored (the row id is the idempotency key, see <see cref="IpRenewalPeriodRules.RowIdOf"/>).</summary>
+    /// <summary>The engine's intent id. Logged; not stored (the row id is the idempotency key, see <see cref="IpRenewalRowId.RowIdOf"/>).</summary>
     public string IdempotencyKey { get; private init; } = "";
 
     /// <summary>How many periods the one payment covers: <c>through − period + 1</c>, or 1.</summary>

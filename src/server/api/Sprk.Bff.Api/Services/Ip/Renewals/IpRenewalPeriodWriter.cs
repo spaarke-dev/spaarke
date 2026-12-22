@@ -2,6 +2,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
 
@@ -67,7 +68,7 @@ internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid 
 /// right read after a colliding create. The judgement is on the lifecycle only; an inactive right is still <see cref="IpRenewalPeriodRules.RightUnavailableCode"/>.</para>
 /// <para><b>Race.</b> A per-right lease (<see cref="IScheduledJobLease"/> as a keyed mutex, the task 143 / AssignedAccessCreateGrantJobHandler
 /// pattern) serializes W3 per right; a held lease is <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.BusyCode"/>).
-/// The row id is deterministic (<see cref="IpRenewalPeriodRules.RowIdOf"/>) and created with Create, never upserted: a create that collides is
+/// The row id is deterministic (<see cref="IpRenewalRowId.RowIdOf"/>) and created with Create, never upserted: a create that collides is
 /// re-read and judged again (a row the application did not write is refused, <see cref="IpRenewalPeriodRules.IdForeignCode"/>, never adopted).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>RecordCreationService</c> (no caller-chosen id: its create is an upsert
 /// by id), <c>IpCreatingActionWriter</c> (the shape copied here, for a <c>sprk_event</c>), the engine's <c>EngineEventCreator</c> (Tasks only).
@@ -181,7 +182,7 @@ internal sealed class IpRenewalPeriodWriter
     private async Task<IpRenewalWriteResult> WritePeriodAsync(IpRenewalPeriod period, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(period);
-        var id = IpRenewalPeriodRules.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
+        var id = IpRenewalRowId.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
 
         if (IpRenewalPeriodRules.ShapeProblem(period) is { } shape)
             return Refused(period, id, shape);

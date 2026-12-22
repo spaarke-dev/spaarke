@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -76,7 +77,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         _entities.Object, _lease, new NoEngineRenewalTaskConfirmation(), _ => Task.FromResult(RecordWriter), _standing.WriteAsync,
         TimeProvider.System, _decisionLog);
 
-    private static Guid IdOf(int period) => IpRenewalPeriodRules.RowIdOf(Right, null, period);
+    private static Guid IdOf(int period) => IpRenewalRowId.RowIdOf(Right, null, period);
 
     // =====================================================================================
     // Create, re-send, update

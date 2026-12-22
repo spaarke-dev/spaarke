@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -28,7 +29,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     private static readonly Guid RecordWriter = Guid.Parse("06400000-0000-4000-8000-0000000000aa");
     private static readonly Guid Decider = Guid.Parse("06400000-0000-4000-8000-0000000000d2");
     private static readonly Guid Task4 = Guid.Parse("06400000-0000-4000-8000-0000000000e4");
-    private static readonly Guid Renewal = IpRenewalPeriodRules.RowIdOf(Right, null, 4);
+    private static readonly Guid Renewal = IpRenewalRowId.RowIdOf(Right, null, 4);
     private static readonly DateTimeOffset At = new(2026, 5, 2, 9, 30, 0, TimeSpan.Zero);
     private const string SecretReason = "client-asked-to-stop-xyzzy";
 
@@ -224,7 +225,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         Guid recordId = bad switch
         {
             // A Pay record for period 3 cannot pass for period 4 of the same right (rules-engine TRUST flag).
-            "another period's record" => EngineRecord(IpRenewalDecisionKey.Pay, IpRenewalPeriodRules.RowIdOf(Right, null, 3)),
+            "another period's record" => EngineRecord(IpRenewalDecisionKey.Pay, IpRenewalRowId.RowIdOf(Right, null, 3)),
             "no record" => EngineIdNow(IpRenewalDecisionKey.Pay),
             "created by the BFF identity" => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["createdby"] = new EntityReference("systemuser", Me)),
             "created by a person" => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r["createdby"] = new EntityReference("systemuser", Person)),

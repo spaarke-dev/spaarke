@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodaTime;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
@@ -47,7 +48,7 @@ public class IpFactSourceRowMappingTests
         w.Add("sprk_ipdesignitem", Guid.NewGuid(), ("sprk_rightid", InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open)), ("sprk_itemnumber", 1),
             ("sprk_locarnoclass", "02-02"), ("sprk_status", InMemoryEntityWorld.Opt(100000000)));
         // Task 063 (uac-r2 063a AGREE follow-up 1): a W3 row, at its W3 id (only those count).
-        w.Add("sprk_iprenewal", Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.RowIdOf(IpFactsScenario.Open, null, 3),
+        w.Add("sprk_iprenewal", IpRenewalRowId.RowIdOf(IpFactsScenario.Open, null, 3),
             ("sprk_rightid", InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open)), ("sprk_periodnumber", 3),
             ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)), ("sprk_paidon", InMemoryEntityWorld.Day("2026-10-05")),
             ("createdby", InMemoryEntityWorld.Ref("systemuser", InMemoryEntityWorld.ApplicationIdentity)));
@@ -117,7 +118,7 @@ public class IpFactSourceRowMappingTests
         var me = InMemoryEntityWorld.ApplicationIdentity;
         var person = Guid.Parse("a0630000-0000-4000-8000-0000000000d1");
         var right = InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open);
-        w.Add("sprk_iprenewal", Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.RowIdOf(IpFactsScenario.Open, null, 3), ("sprk_rightid", right),
+        w.Add("sprk_iprenewal", IpRenewalRowId.RowIdOf(IpFactsScenario.Open, null, 3), ("sprk_rightid", right),
             ("sprk_periodnumber", 9), ("sprk_periodscovered", 2), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)),
             ("sprk_paidon", InMemoryEntityWorld.Day("2026-10-05")), ("createdby", InMemoryEntityWorld.Ref("systemuser", me)));
         w.Add("sprk_iprenewal", Guid.NewGuid(), ("sprk_rightid", right), ("sprk_periodnumber", 20), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)),

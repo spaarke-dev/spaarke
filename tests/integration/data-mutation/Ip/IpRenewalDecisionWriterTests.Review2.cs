@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -81,7 +82,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("created by a person")]
     public async Task F4_ARecordAtAStaleIdThatFailsTheFactsCheck_StaysDecisionRecordInvalid(string variant)
     {
-        var other = IpRenewalPeriodRules.RowIdOf(Right, null, 3);
+        var other = IpRenewalRowId.RowIdOf(Right, null, 3);
         var staleId = variant switch
         {
             "no transition facts" => EngineRecord(IpRenewalDecisionKey.Pay, change: r => r.Attributes.Remove("sprk_factsnapshot")),
@@ -102,7 +103,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     public async Task ARepeat_FromAnotherRenewalsRecord_IsNotAlreadyWritten()
     {
         // uac-r2's probe: the row holds this Pay at this second, and the payload names a genuine Pay record of ANOTHER renewal of the right.
-        var other = IpRenewalPeriodRules.RowIdOf(Right, null, 3);
+        var other = IpRenewalRowId.RowIdOf(Right, null, 3);
         var othersRecord = EngineRecord(IpRenewalDecisionKey.Pay, other);
         Row["sprk_decision"] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionPay);
         Row["sprk_decisionactor"] = new OptionSetValue((int)IpRenewalDecisionRules.ActorUser);
