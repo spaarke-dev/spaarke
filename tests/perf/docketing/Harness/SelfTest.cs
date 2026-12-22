@@ -165,6 +165,9 @@ internal static class SelfTest
         Check(GuidV5.Compute(dns, "www.example.com") == new Guid("2ed6657d-e927-568b-95e1-2665a8aea6a2"), "name-based GUID matches the published version 5 vector");
         Check(GuidV5.For("a1", "k") != GuidV5.For("a2", "k"), "ids differ between runs");
 
+        // ---- task 017 prototype: m4 (chunks, names, resume dedupe), m5, m7 (diff, merge, zero writes), the fact mapping ----
+        DocketSelfTest.Run((ok, name) => Check(ok, name));
+
         Console.WriteLine(failures.Count == 0 ? "selftest: all checks passed" : $"selftest: {failures.Count} FAILED");
         return failures.Count == 0 ? 0 : 1;
     }

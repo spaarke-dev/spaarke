@@ -98,6 +98,29 @@ internal sealed class CountingLogger : ILogger
     }
 }
 
+/// <summary>
+/// Counts the requests the harness sends, by kind. Every write funnel of the harness (the bulk Writer, the bulk-delete job, any non-GET Web API
+/// call) reports through <see cref="Write"/>; m7 sets <see cref="Forbid"/> so the first write attempt throws, and asserts the count is 0 at the end.
+/// Reads are counted through <see cref="Read"/> (the paged reader).
+/// </summary>
+internal sealed class WriteAudit
+{
+    private int _writes;
+    private int _reads;
+    public bool Forbid { get; set; }
+    public int WriteRequests => Volatile.Read(ref _writes);
+    public int ReadRequests => Volatile.Read(ref _reads);
+
+    public void Read() => Interlocked.Increment(ref _reads);
+
+    /// <summary>Records one write request. Throws when writes are forbidden (the request is still counted, so the assertion sees it).</summary>
+    public void Write(string what)
+    {
+        Interlocked.Increment(ref _writes);
+        if (Forbid) throw new InvalidOperationException($"A write request ({what}) was attempted while writes are forbidden (read-only command).");
+    }
+}
+
 /// <summary>An environment connection plus the facts every results row records (env, org id, version, label).</summary>
 internal sealed class HarnessContext : IDisposable
 {
@@ -112,6 +135,7 @@ internal sealed class HarnessContext : IDisposable
     public required CountingLogger SdkLog { get; init; }
     public required HttpClient Http { get; init; }
     public required string ResultsDir { get; init; }
+    public WriteAudit Audit { get; } = new();
     public string OrgId { get; private set; } = "";
     public string OrgVersion { get; private set; } = "";
     public string WebApiBase => EnvUrl.TrimEnd('/') + "/api/data/v9.2/";
@@ -196,6 +220,7 @@ internal sealed class HarnessContext : IDisposable
         var uri = relativeOrAbsolute.StartsWith("http", StringComparison.OrdinalIgnoreCase)
             ? new Uri(relativeOrAbsolute, UriKind.Absolute)
             : new Uri(WebApiBase + relativeOrAbsolute, UriKind.Absolute);
+        if (method != HttpMethod.Get) Audit.Write($"Web API {method} {uri.AbsolutePath}");
         using var req = new HttpRequestMessage(method, uri);
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await Tokens.GetAsync(ct));
         req.Headers.Add("OData-MaxVersion", "4.0");

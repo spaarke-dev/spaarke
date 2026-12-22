@@ -1,5 +1,5 @@
 <!--
-  Docketing perf harness (spaarke-rules-engine-r1 task 016: M2, M3, M6, M8; also the data loader task 017 M4/M7 reuses).
+  Docketing perf harness (spaarke-rules-engine-r1 task 016: M2, M3, M6, M8; also the data loader task 017 M4/M5/M7 reuses; task 017 adds the m4, m4-verify, m5, m7 and dry-eval prototype commands).
   A measurement tool, NOT a KEEP-path test (ADR-038) and NOT part of Spaarke.sln. Nothing under src/ references it.
   Build and run standalone: dotnet build -c Release, then dotnet run -c Release with the command and its arguments (see Program.cs for the list).
   Patterns (Retry-After handling with MaxRetryCount = 0, AzureCliCredential, bulkdelete cleanup, results CSV) are copied from the
@@ -21,6 +21,14 @@
   <ItemGroup>
     <Compile Include="*.cs" />
     <None Include="*.ps1" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Task 017 (M4, M7): the real pure core, and the BFF's own bundle reader and index linked in as source (as tests/perf/docketing/Benchmarks does),
+         so the prototype evaluates with production code and does not reference the whole Sprk.Bff.Api project. NodaTime arrives with Spaarke.Rules. -->
+    <ProjectReference Include="..\..\..\..\src\server\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
+    <Compile Include="..\..\..\..\src\server\api\Sprk.Bff.Api\Services\Rules\Store\CompiledRuleIndex.cs" Link="Linked\CompiledRuleIndex.cs" />
+    <Compile Include="..\..\..\..\src\server\api\Sprk.Bff.Api\Services\Rules\Store\ReleaseBundleContent.cs" Link="Linked\ReleaseBundleContent.cs" />
   </ItemGroup>
 
   <ItemGroup>

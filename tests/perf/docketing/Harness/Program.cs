@@ -16,6 +16,14 @@
 //    m6        [--asof yyyy-MM-dd] [--extrapolate 100000,221250,...] [--repeat 2] [--no-count-table]                      (read-only)
 //    m8        [--rows 20000] [--path createmultiple] [--size 1000] [--dop 8] [--partition none|day] [--ttl-rows 1000] [--ttl-seconds 900]
 //              [--ttl-observe-minutes 0] [--plan-only] [--confirm-rows N]
+//  Task 017 prototype commands (the real docket build 415 and impact preview 414 do not exist yet; every result is "prototype, DEV, provisional"):
+//    m4        --run --build <buildTag> --profile small|mid [--scenario base|stress] [--limit N] [--asof yyyy-MM-dd] [--chunk-size 5000] [--size 500] [--dop 8]
+//              [--chunk-dop 1] [--tasks-per-right base|stress] [--eval-path index|all] [--us-share 100] [--kill-at 0.5] [--resume] [--plan-only] [--confirm-rows N]
+//              a chunked docket build over the tagged Active and In-force rights; ledger results/m4-ledger-{buildTag}.jsonl; rows PERF-DK-{run}-B{buildTag}-{right}-{intent}
+//    m4-verify --run --build <buildTag> (same plan arguments as m4)   READ-ONLY: duplicates (must be 0), missing vs the plan, chunks re-done
+//    m5        --run --duration S --rate R [--label baseline|with-m4] [--baseline-csv file] [--plan-only] [--confirm-rows N]   interference probe (single-row update + retrieve)
+//    m7        --run --change us-patent-rules --profile small|mid [--scenario] [--limit] [--mode shift|disable|both] [--chunk-size 5000] [--plan-only]   impact preview, NO writes
+//    dry-eval  [--profile small] [--count 1000] [--tasks-per-right base]   OFFLINE m4 and m7 compute over synthetic in-memory rights (no environment)
 //    cleanup   [--plan-only]                    deletes every row carrying the tag (events, rights, families), after the untagged-reference check
 //  Write commands refuse to run unless --confirm-rows equals the planned total that --plan-only printed.
 //  --env-label is required for any environment but DEV (DEV rows are labelled "DEV, not representative / provisional").
@@ -28,7 +36,7 @@ using Spaarke.Docketing.PerfHarness;
 
 if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 {
-    Console.WriteLine("Commands: selftest | probe | load-assets | m2 | m3 | m6 | m8 | cleanup. See the header of Program.cs.");
+    Console.WriteLine("Commands: selftest | probe | load-assets | m2 | m3 | m6 | m8 | m4 | m4-verify | m5 | m7 | dry-eval | cleanup. See the header of Program.cs.");
     return 2;
 }
 
@@ -44,6 +52,11 @@ try
         case "m8": return await M8.RunAsync(parsed);
         case "m2": return await M2.RunAsync(parsed);
         case "m6": return await M6.RunAsync(parsed);
+        case "m4": return await M4.RunAsync(parsed);
+        case "m4-verify": return await M4Verify.RunAsync(parsed);
+        case "m5": return await M5.RunAsync(parsed);
+        case "m7": return await M7.RunAsync(parsed);
+        case "dry-eval": return DryEval.Run(parsed);
         case "cleanup":
             {
                 HarnessContext.RequireEnv(parsed);

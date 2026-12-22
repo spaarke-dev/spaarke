@@ -80,6 +80,7 @@ internal static class BulkDeleter
     /// <summary>Submits a bulk-delete job for a tag-asserted query and polls it to a final status. Returns a note with the job's counts.</summary>
     public static async Task<string> RunAsync(HarnessContext ctx, QueryExpression query, string jobName, int pollSeconds = 2, int maxPolls = 3000)
     {
+        ctx.Audit.Write("bulk delete job");
         var response = (BulkDeleteResponse)await ctx.Service.ExecuteAsync(new BulkDeleteRequest
         {
             JobName = jobName,

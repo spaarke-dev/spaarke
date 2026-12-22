@@ -61,6 +61,7 @@ internal static class PagedReader
                 var sw = Stopwatch.StartNew();
                 try
                 {
+                    ctx.Audit.Read();
                     result = await ctx.Service.RetrieveMultipleAsync(new FetchExpression(pageXml(page, cookie)), ct);
                     lat.Add(sw.Elapsed.TotalMilliseconds);
                 }

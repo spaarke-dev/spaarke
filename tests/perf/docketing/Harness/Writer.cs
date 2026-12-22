@@ -138,6 +138,7 @@ internal static class Writer
     /// <summary>One request over the chosen path. A throttle is reported, never retried here.</summary>
     internal static async Task<RequestOutcome> SendAsync(HarnessContext ctx, WriteSpec spec, Entity[] batch, CancellationToken ct)
     {
+        ctx.Audit.Write($"{spec.Path} into {spec.Table}");
         var sw = Stopwatch.StartNew();
         try
         {
