@@ -48,6 +48,14 @@ change gets the same 403 whatever is stored. The question uses the caller's own 
 inside `CallerOnRight.CheckRightAsync`, the only place that makes a `CallerOnRight`, so no stage write can be reached around it. On the other two routes
 it is a call of its own, held by the tests (mutants 14c and 14d).
 
+**A new route must compare too** (uac-r2, 2026-12-22). `IpStageChangeAppWriteGuardTests` part 3 fails when:
+- another type that writes and names the right also names a key field or a base date. The columns come from the two changes' own lists. Ten existing types are
+  reviewed, each with its exact columns and reason; a further column in one of them fires. Part 2 already did this for stage, lifecycle and closed reason;
+- the key-field or base-date change writes in a method not listed, or one of its writing steps is called from anywhere but `ApplyAsync`;
+- `ApplyAsync` of either has no comparison, or reaches a write before it;
+- the comparison is asked from anywhere but the three places.
+Six must-fire and three must-not-fire controls. Limit: it can't see a column name built at run time. The generic update paths refuse these columns by table rule.
+
 ## 2. Answers that changed
 
 | Case | Before | After |

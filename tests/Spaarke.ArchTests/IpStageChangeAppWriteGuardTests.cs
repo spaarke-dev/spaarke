@@ -12,7 +12,7 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// spaarke-ip-module-r1 DEF-40 (c) (uac-r2 rulings 2026-12-22): the stage change writes an IP right as the application, so the caller's rights must be
 /// asked before every write, and no other code may write a right's status. An IL scan (Mono.Cecil; the reference reader is
-/// <see cref="IpCloseWriterCallSiteGuardTests"/>') pins two things.
+/// <see cref="IpCloseWriterCallSiteGuardTests"/>') pins three things.
 /// <list type="number">
 /// <item><b>One checked write.</b> <c>IpStageChange</c> makes exactly one application write, a version-conditional update in <c>WriteStageAsync</c>, and
 /// none as the user. <c>WriteStageAsync</c> and <c>CloseNonRoutineAsync</c> take a <c>CheckedWrite</c>; it and the <c>CallerOnRight</c> it is made from
@@ -20,6 +20,10 @@ namespace Spaarke.ArchTests;
 /// from <c>ApplyAsync</c> only. The compiler already refuses a write without the check; this guard stops the check from being widened.</item>
 /// <item><b>No second status writer.</b> No other type that writes and names the right names one of its five status columns (stage, closed reason, lifecycle,
 /// ST.27 state and stage), in the BFF or the shared Dataverse library, outside <see cref="Reviewed"/>.</item>
+/// <item><b>Every change of a stored right compares its status first</b> (uac-r2, 2026-12-22). No other type that writes and names the right names one of its
+/// key fields or base dates, outside <see cref="ReviewedKeyWriters"/>. The key-field and base-date changes write only where <see cref="Changes"/> says, and
+/// in <c>ApplyAsync</c> the comparison (<c>IpKeyFieldChange.StoredStatusRefusalAsync</c>) comes before every write. In the stage change the comparison is
+/// inside the check that makes <c>CallerOnRight</c>.</item>
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire and must-not-fire controls.
 /// </summary>
@@ -30,7 +34,7 @@ namespace Spaarke.ArchTests;
 /// <para><b>Maintenance.</b> (a) A renamed or re-typed method fails with the declared signature in the message: update <see cref="Real"/>. (b) A second write or
 /// a new way to make a check result is refused on purpose: put the columns in the one write, or have uac-r2 review the change. (c) A new type that
 /// fires the status scan: if it writes a right's status, send it through the stage change; if it only reads the column and writes something else, add
-/// it to <see cref="Reviewed"/> with the exact columns and the reason.</para>
+/// it to <see cref="Reviewed"/> with the exact columns and the reason. The same holds for the key fields and base dates and <see cref="ReviewedKeyWriters"/>.</para>
 /// </remarks>
 public class IpStageChangeAppWriteGuardTests
 {
@@ -265,7 +269,14 @@ public class IpStageChangeAppWriteGuardTests
         Assert.DoesNotContain(FixtureNamespace + nameof(IpStatusReaderFixture), found);
     }
 
-    private static List<(string Type, string Columns)> StatusWriters(ModuleDefinition module)
+    /// <summary>The columns one scan looks for: by name, and through the shared lists that hold them.</summary>
+    private sealed record ColumnScan(Regex Column, IReadOnlySet<string> Lists, IReadOnlySet<string> ListOwners);
+
+    private static List<(string Type, string Columns)> StatusWriters(ModuleDefinition module) =>
+        RightWriters(module, new ColumnScan(StatusColumn, StatusLists, StatusListOwners));
+
+    /// <summary>The outer types that write, name the right and name one of the scan's columns, each with the columns it names.</summary>
+    private static List<(string Type, string Columns)> RightWriters(ModuleDefinition module, ColumnScan scan)
     {
         var found = new List<(string, string)>();
         foreach (var type in module.Types)
@@ -278,17 +289,18 @@ public class IpStageChangeAppWriteGuardTests
                 {
                     case string text when instruction.OpCode.Code == Code.Ldstr:
                         namesRight |= text.TrimStart('/') is "sprk_ipright" or "sprk_iprights" || text.TrimStart('/').StartsWith("sprk_iprights(", StringComparison.Ordinal);
-                        if (StatusColumn.IsMatch(text))
+                        if (scan.Column.IsMatch(text))
                             columns.Add(text);
                         break;
-                    case FieldReference field when StatusLists.Contains(field.Name) && StatusListOwners.Contains(field.DeclaringType.Name):
+                    case FieldReference field when scan.Lists.Contains(field.Name) && scan.ListOwners.Contains(field.DeclaringType.Name):
                         columns.Add(field.Name);
                         break;
                     case MethodReference method:
                         writes |= IsDataClient(method.DeclaringType.FullName) && IsWriteName(method.Name)
                                   || method.Name == ".ctor" && WriteRequests.Contains(method.DeclaringType.Name);
-                        if (method.Name.StartsWith("get_", StringComparison.Ordinal) && StatusLists.Contains(method.Name[4..]) && StatusListOwners.Contains(method.DeclaringType.Name))
-                            columns.Add(method.Name[4..]);
+                        var list = method.Name.StartsWith("get_", StringComparison.Ordinal) ? method.Name[4..] : method.Name;
+                        if (scan.Lists.Contains(list) && scan.ListOwners.Contains(method.DeclaringType.Name))
+                            columns.Add(list);
                         break;
                 }
             }
@@ -298,6 +310,138 @@ public class IpStageChangeAppWriteGuardTests
         }
 
         return found;
+    }
+
+    // =====================================================================================
+    // (3) Every change of a stored right compares its status first
+    // =====================================================================================
+
+    private const string KeyFieldChange = "Sprk.Bff.Api.Services.Ip.IpKeyFieldChange";
+    private const string BaseDateChange = "Sprk.Bff.Api.Services.Ip.IpBaseDateChange";
+    private const string Comparison = "StoredStatusRefusalAsync";
+
+    /// <summary>The right's key fields and base dates, from the lists the two changes use, so a new one is scanned without an edit here.</summary>
+    private static readonly ColumnScan KeyScan = new(
+        new Regex("^(" + string.Join("|", IpKeyFieldChange.KeyColumns(IpFamilyInvariant.RightTable).Concat(IpBaseDateRule.BaseDateColumns).Select(Regex.Escape))
+                  + ")(@odata\\.bind)?$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase),
+        new HashSet<string>(StringComparer.Ordinal) { "KeyColumns", "BaseDateColumns", "FactColumns" },
+        new HashSet<string>(StringComparer.Ordinal) { "IpKeyFieldChange", "IpBaseDateRule", "IpClassificationRules", "IpClassification" });
+
+    /// <summary>The outer types that write, name the right and name a key field or base date, besides the two changes: exactly the columns each may name, and
+    /// the reviewed reason it does not change them on a stored right.</summary>
+    internal static readonly IReadOnlyDictionary<string, (string Columns, string Reason)> ReviewedKeyWriters = new Dictionary<string, (string, string)>(StringComparer.Ordinal)
+    {
+        [StageChange] = ("BaseDateColumns, sprk_filingtypeid",
+            "Reads the dates and the filing type for the base-date rule; its one write is of StageChangeColumns, behind its own comparison (Real)."),
+        ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService"] = ("sprk_iptype, sprk_officeid",
+            "The create: reads the new row's office and type to confirm a duplicate identity. Its repair of a stored row fills mapped columns, and these are "
+            + "fixed after create there (RecordTableRules)."),
+        ["Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter"] = ("FactColumns, sprk_FamilyId@odata.bind, sprk_FilingTypeId@odata.bind, sprk_OfficeId@odata.bind, sprk_ParentRightId@odata.bind, sprk_iptype",
+            "Creates a member through RecordCreationService; it updates no stored right."),
+        ["Sprk.Bff.Api.Services.Ip.IpWizardLinkWriter"] = ("sprk_familyid", "Reads the family's rights; writes link rows only."),
+        ["Sprk.Bff.Api.Services.Ip.IpWizardRunWriter"] = ("sprk_familyid", "Reads the family's rights; writes the wizard's run row only."),
+        ["Sprk.Bff.Api.Services.Ip.IpLinkChange"] = ("sprk_filingtypeid", "Reads the right's filing type for the required-link rule; its one write deletes a link."),
+        ["Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionWriter"] = ("sprk_familyid, sprk_parentrightid",
+            "Reads the levels above the right; writes the renewal row and the standing instruction."),
+        ["Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter"] = ("sprk_familyid",
+            "Reads the family; writes the renewal row and the right's next renewal date."),
+        ["Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver"] = ("sprk_familyid",
+            "Its maps say which column names a row's parent; it writes the core-record stamps."),
+        ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver"] = ("sprk_parentrightid",
+            "A list of lookups that do not decide a row's owner. It writes the owner; when a family move's owner assignment fails it puts back the family that move "
+            + "replaced, and a right's family move reaches it only from IpKeyFieldChange.MoveFamilyAsync, after the comparison."),
+    };
+
+    [Fact(DisplayName = "IP right changes: no other type that writes a right names a key field or a base date, outside the reviewed list")]
+    public void NoOtherTypeWritesARightsKeyFieldsOrBaseDates()
+    {
+        using var bff = Bff();
+        using var shared = SharedDataverse();
+        var found = RightWriters(bff, KeyScan).Concat(RightWriters(shared, KeyScan)).ToDictionary(f => f.Type, f => f.Columns, StringComparer.Ordinal);
+
+        Assert.True(found.ContainsKey(KeyFieldChange) && found.ContainsKey(BaseDateChange), "The scan does not see the two changes: it is looking at the wrong assembly or shape.");
+        var problems = found.Where(f => f.Key is not (KeyFieldChange or BaseDateChange) && (!ReviewedKeyWriters.TryGetValue(f.Key, out var reviewed) || reviewed.Columns != f.Value))
+            .Select(f => $"{f.Key}: {f.Value}" + (ReviewedKeyWriters.TryGetValue(f.Key, out var reviewed) ? $" (reviewed for: {reviewed.Columns})" : string.Empty)).ToList();
+        Assert.True(problems.Count == 0,
+            "A type that writes and names sprk_ipright also names one of its key fields or base dates. A stored right's are changed only by IpKeyFieldChange and "
+            + "IpBaseDateChange, which compare its stored status first (DEF-40 (c)):\n  " + string.Join("\n  ", problems));
+
+        var stale = ReviewedKeyWriters.Keys.Where(k => !found.ContainsKey(k)).ToList();
+        Assert.True(stale.Count == 0, "Stale ReviewedKeyWriters entries: " + string.Join(", ", stale));
+    }
+
+    /// <summary>A change that asks the comparison itself: its type, and the methods its writes may sit in (<c>ApplyAsync</c>, or one only it calls).</summary>
+    internal sealed record Change(string Type, IReadOnlyList<string> WriteMethods);
+
+    /// <summary>The two changes as shipped. A write anywhere else in the type is refused, so a second route in it must go through <c>ApplyAsync</c>.</summary>
+    internal static readonly IReadOnlyList<Change> Changes =
+    [
+        new(KeyFieldChange, ["ApplyAsync", "MoveFamilyAsync"]),
+        new(BaseDateChange, ["ApplyAsync", "RightUpdate"]),
+    ];
+
+    [Fact(DisplayName = "IP right changes: the key-field and base-date changes compare the stored status before every write, and the stage change's check asks it")]
+    public void EveryChangeComparesTheStoredStatusBeforeItWrites()
+    {
+        using var module = Bff();
+        var references = References(module);
+        var problems = Changes.SelectMany(c => ComparisonProblems(references, c, KeyFieldChange)).ToList();
+
+        var asked = references.Where(r => r.TargetType == KeyFieldChange && r.TargetName == Comparison).Select(r => MethodName(r.Source)).ToList();
+        Assert.Equal(["CallerOnRight::CheckRightAsync", "IpBaseDateChange::ApplyAsync", "IpKeyFieldChange::ApplyAsync"], asked.Order(StringComparer.Ordinal));
+        Assert.True(problems.Count == 0, "A change of a stored right must compare its status with the application's read before it writes (DEF-40 (c)):\n  "
+            + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "IP right changes controls: a new writer of a key field or base date, a write before the comparison, no comparison and a write in another method fire; a reader, another table and the shipped order do not")]
+    public void KeyWriterControls()
+    {
+        using var module = Controls();
+        var found = RightWriters(module, KeyScan).Select(f => f.Type).ToHashSet(StringComparer.Ordinal);
+        Assert.Contains(FixtureNamespace + nameof(IpKeyUserWriterFixture), found);
+        Assert.Contains(FixtureNamespace + nameof(IpBaseDateListWriterFixture), found);
+        Assert.DoesNotContain(FixtureNamespace + nameof(IpKeyReaderFixture), found);
+        Assert.DoesNotContain(FixtureNamespace + nameof(IpKeyOtherTableFixture), found);
+
+        var references = References(module);
+        List<string> Of(string fixture) => ComparisonProblems(references, new Change(FixtureNamespace + fixture, ["ApplyAsync", "StepAsync"]), FixtureNamespace + nameof(IpComparisonFixture));
+        Assert.Empty(Of(nameof(IpComparedChangeFixture)));
+        Assert.Contains(Of(nameof(IpLateComparisonFixture)), p => p.Contains("before the comparison", StringComparison.Ordinal));
+        Assert.Contains(Of(nameof(IpLateStepFixture)), p => p.Contains("before the comparison", StringComparison.Ordinal));
+        Assert.Contains(Of(nameof(IpNoComparisonFixture)), p => p.Contains("does not ask", StringComparison.Ordinal));
+        Assert.Contains(Of(nameof(IpSecondRouteFixture)), p => p.Contains("writes in OtherAsync", StringComparison.Ordinal));
+        Assert.Contains(Of(nameof(IpSecondCallerFixture)), p => p.Contains("is called from OtherAsync", StringComparison.Ordinal));
+    }
+
+    /// <summary>What is wrong with one change: a write outside its write methods, a write method called from elsewhere, no comparison in <c>ApplyAsync</c>, or
+    /// a write (or a call of a write method) that comes before it. An async method's calls keep their source order in the compiled body.</summary>
+    internal static List<string> ComparisonProblems(IReadOnlyList<Reference> references, Change change, string comparer)
+    {
+        var problems = new List<string>();
+        var own = references.Where(r => r.Outer == change.Type).ToList();
+        bool IsWrite(Reference r) => IsDataClient(r.TargetType) && IsWriteName(r.TargetName) || r.TargetName == ".ctor" && WriteRequests.Contains(r.TargetType[(r.TargetType.LastIndexOf('.') + 1)..]);
+        string Method(Reference r) => MethodName(r.Source)[(MethodName(r.Source).IndexOf("::", StringComparison.Ordinal) + 2)..];
+
+        foreach (var write in own.Where(r => IsWrite(r) && !change.WriteMethods.Contains(Method(r))))
+            problems.Add($"{change.Type} writes in {Method(write)} ({write.TargetName}); its writes sit in {string.Join(", ", change.WriteMethods)}");
+        foreach (var call in references.Where(r => r.TargetType == change.Type && r.TargetName != "ApplyAsync" && change.WriteMethods.Contains(r.TargetName)
+                                                   && !(r.Outer == change.Type && Method(r) == "ApplyAsync")))
+            problems.Add($"{change.Type}::{call.TargetName} is called from {Method(call)}; only ApplyAsync may");
+
+        var apply = own.Where(r => Method(r) == "ApplyAsync").ToList();
+        var compared = apply.FindIndex(r => r.TargetType == comparer && r.TargetName == Comparison);
+        if (compared < 0)
+            problems.Add($"{change.Type}::ApplyAsync does not ask {Comparison}");
+        foreach (var early in apply.Take(Math.Max(compared, 0)).Where(r => IsWrite(r) || r.TargetType == change.Type && change.WriteMethods.Contains(r.TargetName)))
+            problems.Add($"{change.Type}::ApplyAsync reaches a write ({early.TargetName}) before the comparison");
+        return problems;
+    }
+
+    /// <summary><c>Type::Method</c> of a reference's source, without the namespace, outer types and parameters.</summary>
+    private static string MethodName(string source)
+    {
+        var name = source[..source.IndexOf('(')];
+        return name[(name[..name.IndexOf("::", StringComparison.Ordinal)].LastIndexOfAny(['.', '/']) + 1)..];
     }
 
     private static IEnumerable<TypeDefinition> Tree(TypeDefinition type) => new[] { type }.Concat(type.NestedTypes.SelectMany(Tree));
@@ -491,4 +635,107 @@ internal static class IpStatusReaderFixture
 {
     internal static Task Read(IGenericEntityService entities, Guid id, CancellationToken ct) =>
         entities.RetrieveAsync("sprk_ipright", id, ["sprk_stageid", "sprk_lifecycle"], ct);
+}
+
+/// <summary>MUST FIRE: a right's office changed as the user, outside the key-field change.</summary>
+internal static class IpKeyUserWriterFixture
+{
+    internal static Task Move(IDataverseUserClient user, Guid id, Guid office, CancellationToken ct) =>
+        user.PatchAsync($"sprk_iprights({id:D})", new System.Text.Json.Nodes.JsonObject { ["sprk_OfficeId@odata.bind"] = $"/sprk_countryregion_refs({office:D})" }.ToJsonString(), ct);
+}
+
+/// <summary>MUST FIRE: a right's base dates cleared through the shared list, outside the base-date change.</summary>
+internal static class IpBaseDateListWriterFixture
+{
+    internal static Task Clear(IGenericEntityService entities, Guid id, CancellationToken ct) =>
+        entities.UpdateAsync("sprk_ipright", id, IpBaseDateRule.BaseDateColumns.ToDictionary(c => c, _ => (object)DBNull.Value), ct);
+}
+
+/// <summary>MUST NOT FIRE: a reader of a right's key fields.</summary>
+internal static class IpKeyReaderFixture
+{
+    internal static Task Read(IGenericEntityService entities, Guid id, CancellationToken ct) =>
+        entities.RetrieveAsync("sprk_ipright", id, ["sprk_officeid", "sprk_filingtypeid"], ct);
+}
+
+/// <summary>MUST NOT FIRE: the same column name on another table.</summary>
+internal static class IpKeyOtherTableFixture
+{
+    internal static Task Seed(IGenericEntityService entities, Guid id, CancellationToken ct) =>
+        entities.UpdateAsync("sprk_ipfilingtype_ref", id, new Dictionary<string, object> { ["sprk_officeid"] = id }, ct);
+}
+
+/// <summary>Stands in for the shared comparison.</summary>
+internal static class IpComparisonFixture
+{
+    internal static Task<bool> StoredStatusRefusalAsync(CancellationToken ct) => Task.FromResult(ct.IsCancellationRequested);
+}
+
+/// <summary>MUST NOT FIRE: the comparison, then a write and a step that writes.</summary>
+internal static class IpComparedChangeFixture
+{
+    internal static async Task ApplyAsync(IGenericEntityService entities, CancellationToken ct)
+    {
+        await entities.RetrieveAsync("sprk_x", Guid.Empty, ["sprk_name"], ct);
+        if (await IpComparisonFixture.StoredStatusRefusalAsync(ct))
+            return;
+        await StepAsync(entities, ct);
+        await entities.UpdateAsync("sprk_x", Guid.Empty, [], ct);
+    }
+
+    private static async Task StepAsync(IGenericEntityService entities, CancellationToken ct) => await entities.UpdateAsync("sprk_x", Guid.Empty, [], ct);
+}
+
+/// <summary>MUST FIRE: the write comes first.</summary>
+internal static class IpLateComparisonFixture
+{
+    internal static async Task ApplyAsync(IGenericEntityService entities, CancellationToken ct)
+    {
+        await entities.UpdateAsync("sprk_x", Guid.Empty, [], ct);
+        await IpComparisonFixture.StoredStatusRefusalAsync(ct);
+    }
+}
+
+/// <summary>MUST FIRE: a step that writes comes first.</summary>
+internal static class IpLateStepFixture
+{
+    internal static async Task ApplyAsync(IGenericEntityService entities, CancellationToken ct)
+    {
+        await StepAsync(entities, ct);
+        await IpComparisonFixture.StoredStatusRefusalAsync(ct);
+    }
+
+    private static async Task StepAsync(IGenericEntityService entities, CancellationToken ct) => await entities.UpdateAsync("sprk_x", Guid.Empty, [], ct);
+}
+
+/// <summary>MUST FIRE: no comparison.</summary>
+internal static class IpNoComparisonFixture
+{
+    internal static async Task ApplyAsync(IGenericEntityService entities, CancellationToken ct) => await entities.UpdateAsync("sprk_x", Guid.Empty, [], ct);
+}
+
+/// <summary>MUST FIRE: a second route in the same type writes on its own.</summary>
+internal static class IpSecondRouteFixture
+{
+    internal static async Task ApplyAsync(IGenericEntityService entities, CancellationToken ct)
+    {
+        await IpComparisonFixture.StoredStatusRefusalAsync(ct);
+        await entities.UpdateAsync("sprk_x", Guid.Empty, [], ct);
+    }
+
+    internal static async Task OtherAsync(IGenericEntityService entities, CancellationToken ct) => await entities.UpdateAsync("sprk_x", Guid.Empty, [], ct);
+}
+
+/// <summary>MUST FIRE: a second route in the same type reaches the writing step.</summary>
+internal static class IpSecondCallerFixture
+{
+    internal static async Task ApplyAsync(IGenericEntityService entities, CancellationToken ct)
+    {
+        await IpComparisonFixture.StoredStatusRefusalAsync(ct);
+        await StepAsync(entities, ct);
+    }
+
+    internal static async Task OtherAsync(IGenericEntityService entities, CancellationToken ct) => await StepAsync(entities, ct);
+
+    private static async Task StepAsync(IGenericEntityService entities, CancellationToken ct) => await entities.UpdateAsync("sprk_x", Guid.Empty, [], ct);
 }
