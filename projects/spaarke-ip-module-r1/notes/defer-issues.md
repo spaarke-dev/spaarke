@@ -650,3 +650,13 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 - **Onboarding (070):** the bulk writer gets a typed way to set the row id for `sprk_iprenewal`; no renewal row loads before that exists. The load resolves every lookup to an id before the checks run.
 - **IP, before 070 starts:** move `IpRenewalPeriodRules.RowIdOf` to `Spaarke.Dataverse` (one copy), and have the shared renewal check refuse a create whose id is not `RowIdOf` of its own right, design item and period. Built with requirements 5 and 6.
 - **Repo change for the key removal:** branch ip-r1/renewal-key-removal (C:\wt\iprenewalkey). No live step.
+
+**W3 expected row state, 2026-12-22 (rules-engine-r1, agreed by uac-r2; a condition for the renewal switch; needed by engine 405n).** W3's write takes a REQUIRED expected state of the period's row.
+
+- A small read on W3 (right, design item, period) returns one opaque value, `IpRenewalRowState`: the computed row id with a version or "no row". Only that read creates it; W3 refuses a state for another row; a failed read throws.
+- The state is compared before W3 decides. "No row" means Create at the computed id. Any difference answers Unavailable `ip_renewal.changed` (the existing code), AlreadyWritten included. W3 does not read again and retry by itself.
+- The caller reads the state again for each delivery.
+- Tests with a pause between the call and W3's read, in both orders.
+- Order: after PeriodStanding and the one-history slice (same files), before 405n. The engine handler's first use lands in the same merge (asked who edits it).
+
+**Lookup ids, follow-up (uac-r2, optional):** a guard that fails when an IP rule reads a lookup through `Id(...)` that is neither in `IpLookupIdCheck.ColumnsByTable` nor in a short list of rules that require it themselves. Take it with the one-history slice.
