@@ -1212,6 +1212,35 @@ public sealed record RecordOwnershipContext
     internal bool RulesChangeSet { get; private init; }
 
     /// <summary>
+    /// ebilling-r1 ISS-080 (#4432, uac-r2 ruling 2026-12-22): the question for a Procedure or Procedure Version row. It is
+    /// <see cref="ForRow"/>'s with no parent (neither row is filed under a record), so the caller's business unit decides; the
+    /// resolver's ordinary exit then answers with the customer's restricted-content owner team in place of that unit's default team,
+    /// which may hold no Read on either table (EB-D-168). A caller in the root is refused
+    /// (<see cref="RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved"/>); a caller in the Secure Record unit keeps its named team.
+    /// </summary>
+    /// <remarks>
+    /// The ONLY way to set <see cref="ProcedureRow"/> (private setter). One caller, <c>ProcedureService.OwnerQuestionOf</c>, pinned by
+    /// <c>ProcedureOwnerCallerGuardTests</c>. The tables are deliberately NOT hard-deny tables
+    /// (<see cref="RecordOwnershipResolver.RestrictedContentTables"/>): billing administrators hold Read on them (D-76, EB-D-220).
+    /// </remarks>
+    /// <param name="table"><c>sprk_procedure</c> or <c>sprk_procedureversion</c> (<see cref="RecordOwnershipResolver.ProcedureTables"/>).</param>
+    /// <param name="callerObjectId">The Entra object id of the person creating the row.</param>
+    /// <exception cref="ArgumentException"><paramref name="table"/> is not one of those two.</exception>
+    internal static RecordOwnershipContext ForProcedure(string table, Guid? callerObjectId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        if (!RecordOwnershipResolver.ProcedureTables.Contains(table.Trim(), StringComparer.OrdinalIgnoreCase))
+            throw new ArgumentException($"'{table}' is not a Procedure table.", nameof(table));
+        return ForRow(table, Array.Empty<KeyValuePair<string, RecordOwnershipParent?>>(), callerObjectId: callerObjectId) with
+        {
+            ProcedureRow = true,
+        };
+    }
+
+    /// <summary>ISS-080: the question is a Procedure's or a Procedure Version's (<see cref="ForProcedure"/>, the only setter).</summary>
+    internal bool ProcedureRow { get; private init; }
+
+    /// <summary>
     /// The owner is the given user's business-unit team; used when a row is owned on behalf of a person who is not the
     /// caller (D-134: a personal To Do's Assigned To). No parent is named, so the resolver answers through its unfiled
     /// path (<see cref="UnfiledOwnership.ActingUserTeam"/>) with <paramref name="systemUserId"/> as the user.
@@ -2685,6 +2714,18 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// <summary>The rules change set tables (<see cref="RulesChangeSetTableSet"/>).</summary>
     public static IReadOnlyCollection<string> RulesChangeSetTables => RulesChangeSetTableSet;
 
+    /// <summary>
+    /// ebilling-r1 ISS-080 (uac-r2 ruling 2026-12-22): the tables whose rows <c>ProcedureService</c>, and only it, owns to the
+    /// customer's restricted-content owner team (<see cref="RecordOwnershipContext.ForProcedure"/>). Not hard-deny tables
+    /// (<see cref="RestrictedContentTableSet"/>); <c>config/restricted-content-owner-role.json</c> lists them beside those so the team
+    /// may own their rows (<c>RestrictedContentOwnerRoleGuardTests</c>).
+    /// </summary>
+    private static readonly HashSet<string> ProcedureTableSet = new(
+        ["sprk_procedure", "sprk_procedureversion"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The Procedure tables (<see cref="ProcedureTableSet"/>).</summary>
+    public static IReadOnlyCollection<string> ProcedureTables => ProcedureTableSet;
+
     private sealed class CitationComparer : IEqualityComparer<(string Table, string Column)>
     {
         public static readonly CitationComparer Instance = new();
@@ -2917,6 +2958,18 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private async Task<RecordOwnerResolution> ResolveOwnerOnlyAsync(
         RecordOwnershipContext context, bool committedParentReads, CancellationToken ct)
     {
+        // ISS-080: a Procedure question that was changed after ForProcedure built it (another table, a parent, another unfiled rule)
+        // is refused before any read; only the caller, RequestedBy and the lookup cache may be set.
+        if (context.ProcedureRow && !IsProceduresOwnQuestion(context))
+        {
+            _logger.LogError(
+                "Refusing to resolve an owner for a Procedure question on {Table}: it is not ProcedureService's own (it names another "
+                + "table, a parent or another rule). ISS-080.", context.ChildEntityLogicalName);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved,
+                "a Procedure row is owned only through the Procedure service's own question");
+        }
+
         // Q-700-1: an Official rules release row is Spaarke product content, owned in the root; nothing below applies to it.
         if (context.OfficialRulesRelease)
             return await OfficialRulesReleaseOwnerAsync(context, ct).ConfigureAwait(false);
@@ -6210,10 +6263,20 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 .ConfigureAwait(false);
     }
 
+    /// <summary>ISS-080: whether a <see cref="RecordOwnershipContext.ProcedureRow"/> question is still as
+    /// <see cref="RecordOwnershipContext.ForProcedure"/> built it.</summary>
+    private static bool IsProceduresOwnQuestion(RecordOwnershipContext context) =>
+        ProcedureTableSet.Contains(context.ChildEntityLogicalName ?? string.Empty)
+        && !context.OfficialRulesRelease && !context.RulesChangeSet
+        && !context.HasTarget && context.Parents.Count == 0 && context.SecureOnlyParents.Count == 0
+        && context.WhenUnfiled == UnfiledOwnership.ActingUserTeam && context.UnfiledFrom is null
+        && !context.KeepCreatorUnlessTargetIsTeamOwned && context.UnsecuringRoot is null && context.PlannedOwningTeams is null;
+
     /// <summary>
     /// UAC task 194b R4b-2 (owner round 131) and R4b-2c (owner round 136): the ordinary exit. A business unit's default team
     /// answer for a row of a hard-deny table (<see cref="IsRestrictedContentTable"/>, the table
-    /// <see cref="RecordOwnershipContext.ChildEntityLogicalName"/> names) becomes the restricted-content owner team of the
+    /// <see cref="RecordOwnershipContext.ChildEntityLogicalName"/> names), or for a Procedure question
+    /// (<see cref="RecordOwnershipContext.ProcedureRow"/>, ISS-080), becomes the restricted-content owner team of the
     /// CUSTOMER's top business unit above <paramref name="answerBusinessUnitId"/> (the root's direct child it sits under) —
     /// the walk and the team kept for the pass when the question carries the pass's cache — recording the default team it
     /// replaced (<see cref="RecordOwnerResolution.InPlaceOfDefaultTeamId"/>). Every other answer passes through unchanged: a
@@ -6224,7 +6287,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private async Task<RecordOwnerResolution> OrdinaryExitAsync(
         RecordOwnerResolution defaultTeam, Guid answerBusinessUnitId, RecordOwnershipContext context, CancellationToken ct)
     {
-        if (!defaultTeam.IsOwned || defaultTeam.IsSecureOwner || !IsRestrictedContentTable(context.ChildEntityLogicalName))
+        if (!defaultTeam.IsOwned || defaultTeam.IsSecureOwner
+            || !(IsRestrictedContentTable(context.ChildEntityLogicalName) || context.ProcedureRow))
             return defaultTeam;
 
         var identity = await RestrictedContentOwnerTeamForAsync(answerBusinessUnitId, context.LookupCache, ct).ConfigureAwait(false);
@@ -6233,7 +6297,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             _logger.LogError(
                 "Refusing to resolve an owning team for a {Table} row: the restricted-content owner team cannot be used "
                 + "({Status}; answer business unit {AnswerBusinessUnitId}, customer business unit {CustomerBusinessUnitId}; "
-                + "{MembersFound} member(s) read). A hard-deny row is never owned by a business unit's default team "
+                + "{MembersFound} member(s) read). A hard-deny or Procedure row is never owned by a business unit's default team "
                 + "(UAC task 194b R4b-2c).",
                 context.ChildEntityLogicalName, identity.Status, answerBusinessUnitId, identity.CustomerBusinessUnitId,
                 identity.MembersFound);

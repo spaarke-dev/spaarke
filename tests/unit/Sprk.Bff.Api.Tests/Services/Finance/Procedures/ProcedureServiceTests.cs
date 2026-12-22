@@ -299,7 +299,7 @@ public sealed class ProcedureServiceTests
         var procedure = w.H.Rows["sprk_procedure"].Single();
         procedure.GetAttributeValue<OptionSetValue>("sprk_area").Value.Should().Be(RuleDomains.PolicyDomainBilling);
         procedure.GetAttributeValue<OptionSetValue>("sprk_status").Value.Should().Be(ProcedureEntity.StatusActive);
-        procedure.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(TeamId, "owned by the caller's business-unit team (model 5.1)");
+        procedure.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(TeamId, "owned by the team the resolver answers");
         procedure.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column).Id.Should().Be(CallerUserId, "creator person = the caller (O-23)");
         var set = w.H.Rows["sprk_ruleset"].Single();
         set.GetAttributeValue<EntityReference>("sprk_procedure").Id.Should().Be(procedure.Id);
@@ -312,12 +312,12 @@ public sealed class ProcedureServiceTests
         set.GetAttributeValue<EntityReference>(RecordCreatorPerson.Column).Id.Should().Be(CallerUserId);
         outcome.Value!.RuleSetId.Should().Be(set.Id);
 
-        // Two owner questions, each with no parents and naming the caller (model 5.1): the Procedure's (the caller's business-unit team) and
-        // the rule set's, a hard-deny row asked for its table (EB-D-168a).
+        // Two owner questions, each with no parents and naming the caller (model 5.1): the Procedure's own
+        // question (ISS-080) and the rule set's, a hard-deny row asked for its table (EB-D-168a).
         w.H.Ownership.Verify(o => o.ResolveOwnerAsync(
-            It.Is<RecordOwnershipContext>(c => !c.Parents.Any() && c.RequestedBy != null && c.ChildEntityLogicalName == null), It.IsAny<CancellationToken>()), Times.Once);
+            It.Is<RecordOwnershipContext>(c => !c.Parents.Any() && c.RequestedBy != null && c.ProcedureRow && c.ChildEntityLogicalName == "sprk_procedure"), It.IsAny<CancellationToken>()), Times.Once);
         w.H.Ownership.Verify(o => o.ResolveOwnerAsync(
-            It.Is<RecordOwnershipContext>(c => !c.Parents.Any() && c.RequestedBy != null && c.ChildEntityLogicalName == "sprk_ruleset"), It.IsAny<CancellationToken>()), Times.Once);
+            It.Is<RecordOwnershipContext>(c => !c.Parents.Any() && c.RequestedBy != null && !c.ProcedureRow && c.ChildEntityLogicalName == "sprk_ruleset"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ── EB-D-168 / EB-D-168a: the rule set and the copied policy versions are hard-deny rows ──
@@ -334,8 +334,8 @@ public sealed class ProcedureServiceTests
     private static Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory CallerIn(Guid businessUnit) =>
         Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.Standard().WithUser(CallerUserId, CallerOid, businessUnit);
 
-    [Fact(DisplayName = "EB-D-168a: a new Procedure's rule set is owned by the restricted-content owner team; the Procedure by the caller's team")]
-    public async Task Create_TheRuleSetIsOwnedByTheRestrictedContentTeam_TheProcedureByTheCallersTeam()
+    [Fact(DisplayName = "ISS-080 must fire: a child-unit caller's Procedure and its rule set are owned by the customer's restricted-content owner team")]
+    public async Task Create_TheProcedureAndItsRuleSetAreOwnedByTheRestrictedContentTeam()
     {
         var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CustomerChildBu));
 
@@ -345,7 +345,7 @@ public sealed class ProcedureServiceTests
         w.H.Rows["sprk_ruleset"].Single().GetAttributeValue<EntityReference>("ownerid").Id
             .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam);
         w.H.Rows["sprk_procedure"].Single().GetAttributeValue<EntityReference>("ownerid").Id
-            .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CustomerChildTeam, "sprk_procedure is not a hard-deny table");
+            .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam, "a default team may hold no Read on sprk_procedure, so Dataverse refuses it as owner");
     }
 
     [Fact(DisplayName = "EB-D-168a (fail closed): a Procedure whose rule set is answered in the root business unit is refused and nothing is written")]
@@ -360,8 +360,8 @@ public sealed class ProcedureServiceTests
         w.H.Transactions.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "EB-D-168a: a new version's copied policy versions are owned by the restricted-content owner team; the version by the caller's team")]
-    public async Task CreateVersion_TheCopiesAreOwnedByTheRestrictedContentTeam()
+    [Fact(DisplayName = "EB-D-168a: a new version's copied policy versions and the version itself are owned by the restricted-content owner team (ISS-080)")]
+    public async Task CreateVersion_TheVersionAndItsCopiesAreOwnedByTheRestrictedContentTeam()
     {
         var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CustomerChildBu));
         var p = w.Procedure();
@@ -377,7 +377,21 @@ public sealed class ProcedureServiceTests
             .Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid").Id
             .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam);
         w.H.Row("sprk_procedureversion", v2).GetAttributeValue<EntityReference>("ownerid").Id
-            .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.CustomerChildTeam);
+            .Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam);
+    }
+
+    [Fact(DisplayName = "ISS-080 (fail closed): a version created by a caller in the root business unit is refused and nothing is written")]
+    public async Task CreateVersion_ByACallerInTheRoot_IsRefused_NothingWritten()
+    {
+        var w = WithRealOwnership(CallerIn(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.GeneralBu));
+        var p = w.Procedure();
+        w.RuleSetOf(p);
+
+        var outcome = await w.Service().CreateVersionAsync(p, Mar1, null, CallerOid, w.TypeOf(p), default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.OwnerRefused);
+        outcome.OwnerRefusal!.RefusalCode.Should().Be(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved);
+        w.H.Transactions.Should().BeEmpty();
     }
 
     [Theory]
