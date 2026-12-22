@@ -3597,3 +3597,17 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 - **What:** the version upload and draft ask for the caller's Write on sprk_procedureversion, which no role holds by design.
 - **Fix (uac-r2 ruling):** the caller's Write on the version's Procedure (read server-side) plus Read on the version, in one shared function. Own PR on #4443, two uac-r2 passes.
 - **Issue:** https://github.com/spaarke-dev/spaarke/issues/4452
+
+## ISS-083 — a Procedure version can come into force without a Published rate card, or with conflicting cards
+
+- **Found:** trace for uac-r2, 2026-12-22 (source only). Urgency: next; nothing is approved by mistake, every hourly line gets a finding.
+- **What:** PublishVersionAsync never reads the version's cards; card publish checks overlaps within one card only.
+- **Fix:** proposed: refuse the version publish without a Published card; check a card against the version's other Published cards.
+- **Issue:** https://github.com/spaarke-dev/spaarke/issues/4465
+
+## ISS-084 — billing administrators cannot import or publish rate cards
+
+- **Found:** uac-r2's review of PR #4443, 2026-12-22. Urgency: now.
+- **What:** the role lacks the table privileges the rate card routes ask for.
+- **Fix (uac-r2 ruling):** Create only, at Basic, on card, rate and timekeeper, in a list of their own; the publish route asks Create plus prvWritesprk_ruleset plus Write on the card's Procedure; guards; one uac-r2 pass; live role step on the owner's go in uac-r2's session.
+- **Issue:** https://github.com/spaarke-dev/spaarke/issues/4466
