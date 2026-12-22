@@ -3,7 +3,7 @@
 //  A measurement tool: not part of Spaarke.sln, src/ or any KEEP-path test. Synthetic data only.
 //  Authentication: Azure.Identity AzureCliCredential (run `az login` first; ADR-028: no client secret). There is deliberately no default
 //  environment: --env https://<org>.crm.dynamics.com is required on every command. Results CSVs go to ./results (every row records
-//  env URL, UTC time, run tag, org id, org version and the environment label).
+//  env URL, UTC time, run tag, org version and the environment label).
 //
 //  Commands (all take --env and --run <tag>, 2 to 16 lower-case letters or digits; every row written is named "PERF-DK-{run}-..."):
 //    selftest                                   offline checks of the harness's own logic; no environment, no login

@@ -9,8 +9,8 @@
 //  columns are not written (they are a lookup to a real contact, which the synthetic rows must not reference). The event is created on the first run
 //  (name PERF-DK-{run}-M5-PROBE, name-based id, the Task shape of the other synthetic rows) and cleanup removes it with the tag.
 //
-//  Identity: the harness runs as the signed-in admin through the Dataverse SDK, NOT as the BFF application user. So this measures interference on the
-//  same Dataverse organization and the same user's service-protection budget as m4, not on the BFF's own identity. A 429 here is a 429 for the admin
+//  Identity: the harness runs as an interactive operator account through the Dataverse SDK, NOT as the BFF application user. So this measures interference on the
+//  same Dataverse organization and the same user's service-protection budget as m4, not on the BFF's own identity. A 429 here is a 429 for that account
 //  user; the BFF identity's budget is separate and is not exercised.
 // =====================================================================================
 
@@ -47,7 +47,7 @@ internal static class M5
         var plannedWrites = 1 + total;
         Console.WriteLine($"m5 plan ({M4.Label}): env {envUrl}; run {run}; label '{label}'; {duration}s at {rate.ToString("0.##", CultureInfo.InvariantCulture)} iterations/s = {total:N0} iterations, each one UPDATE (sprk_duedate, sprk_rescheduleddate) and one RETRIEVE of the one probe event PERF-DK-{run}-M5-PROBE");
         Console.WriteLine($"  writes: up to {plannedWrites:N0} requests (1 create of the probe if it does not exist yet, {total:N0} updates); reads: {total:N0} retrieves (+ 1 existence check); at most {maxInflight} calls in flight");
-        Console.WriteLine("  identity: the signed-in admin, not the BFF application user (interference on the same org and user, not on the BFF's identity)");
+        Console.WriteLine("  identity: an interactive operator account, not the BFF application user (interference on the same org and user, not on the BFF's identity)");
         if (args.Has("plan-only")) { Console.WriteLine("  plan-only: no environment contact."); return 0; }
         if (!ConfirmGate.Check(args, plannedWrites, "m5")) return 2;
 
@@ -108,7 +108,7 @@ internal static class M5
             Console.WriteLine($"  {op,-8}: n={mine.Count:N0} ok={ok.Count:N0} p50={Stat.Percentile(ok, 50):0.0} ms p95={p95:0.0} ms p99={Stat.Percentile(ok, 99):0.0} ms max={(ok.Count > 0 ? ok.Max() : double.NaN):0.0} ms; 429s={n429:N0}; other errors={errs:N0}"
                               + (change is { } c ? $"; p95 vs baseline {c:+0.0;-0.0}%{(c > 10 ? "  ** ABOVE the +10% line: stop and escalate (task 017) **" : "")}" : ""));
             csv.Row("summary", label, op, null, null, null, null, null, null, null, mine.Count, ok.Count, Stat.Percentile(ok, 50), p95, Stat.Percentile(ok, 99), ok.Count > 0 ? ok.Max() : null, n429, errs, skipped, rate, wall,
-                $"{M4.Label}; identity=signed-in admin");
+                $"{M4.Label}; identity=interactive operator account");
         }
         Console.WriteLine($"Wrote {csv.Path}");
         return 0;

@@ -135,7 +135,7 @@ internal sealed class WriteAudit
     }
 }
 
-/// <summary>An environment connection plus the facts every results row records (env, org id, version, label).</summary>
+/// <summary>An environment connection plus the facts every results row records (env, version, label).</summary>
 internal sealed class HarnessContext : IDisposable
 {
     public const string DevHost = "spaarkedev1.crm.dynamics.com";
@@ -283,10 +283,10 @@ internal static class CsvLine
     }
 }
 
-/// <summary>Results CSV. Every row starts with the environment facts: env URL, UTC time, run tag, org id, version, label.</summary>
+/// <summary>Results CSV. Every row starts with the environment facts: env URL, UTC time, run tag, version, label. No organization id: the files are committed to a public repository.</summary>
 internal sealed class CsvOut : IDisposable
 {
-    internal static readonly string[] MetaHeader = { "env_url", "utc", "run", "org_id", "org_version", "env_label", "harness" };
+    internal static readonly string[] MetaHeader = { "env_url", "utc", "run", "org_version", "env_label", "harness" };
     private readonly StreamWriter _writer;
     private readonly HarnessContext _ctx;
     public string Path { get; }
@@ -302,7 +302,7 @@ internal sealed class CsvOut : IDisposable
 
     public void Row(params object?[] values)
     {
-        var meta = new object?[] { _ctx.EnvUrl, DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture), _ctx.Run, _ctx.OrgId, _ctx.OrgVersion, _ctx.EnvLabel, "perf-harness-1" };
+        var meta = new object?[] { _ctx.EnvUrl, DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture), _ctx.Run, _ctx.OrgVersion, _ctx.EnvLabel, "perf-harness-1" };
         var line = FormatLine(meta.Concat(values));
         lock (_writer) { _writer.WriteLine(line); _writer.Flush(); }
     }

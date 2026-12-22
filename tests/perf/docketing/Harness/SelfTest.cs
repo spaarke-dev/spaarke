@@ -60,7 +60,7 @@ internal static class SelfTest
         Check(fetch.Contains("PERF-DK-r1-%") && fetch.Contains("not-like") && fetch.Contains("link-type=\"inner\""), "orphan fetch for a self reference links to tagged parents and excludes tagged referencing rows");
         var fetchOther = OrphanCheck.BuildFetch("sprk_document", "sprk_documentid", "sprk_relatedevent", Names.Event, "r1");
         Check(fetchOther.Contains("PERF-DK-r1-%") && !fetchOther.Contains("not-like"), "orphan fetch for another table has no self filter (must-not-fire)");
-        Check(OrphanCheck.IsChecked("sprk_document") && OrphanCheck.IsChecked("annotation") && !OrphanCheck.IsChecked("queueitem"), "custom tables and notes are checked; platform tables are not");
+        Check(OrphanCheck.IsChecked("sprk_document") && OrphanCheck.IsChecked("annotation") && OrphanCheck.IsChecked("activitypointer") && OrphanCheck.IsChecked("connection") && !OrphanCheck.IsChecked("queueitem"), "custom tables, notes, activities and connections are checked; other platform tables are not");
         Check(OrphanCheck.Total(new[] { new OrphanFinding("a", "b", "c", 0, false, null) }) == 0
               && OrphanCheck.Total(new[] { new OrphanFinding("a", "b", "c", 3, false, null) }) == 3
               && OrphanCheck.Total(new[] { new OrphanFinding("a", "b", "c", 0, false, "boom") }) == 1, "an unchecked relationship counts as a finding (fail closed)");
@@ -150,7 +150,7 @@ internal static class SelfTest
 
         // ---- CSV ----
         Check(CsvOut.FormatLine(new object?[] { "a,b", "say \"hi\"", 1.23456, null, true, 7 }) == "\"a,b\",\"say \"\"hi\"\"\",1.235,,true,7", "CSV quoting, rounding, nulls and booleans");
-        Check(CsvOut.MetaHeader.SequenceEqual(new[] { "env_url", "utc", "run", "org_id", "org_version", "env_label", "harness" }), "every results row starts with env URL, UTC time, run tag, org id, version and label");
+        Check(CsvOut.MetaHeader.SequenceEqual(new[] { "env_url", "utc", "run", "org_version", "env_label", "harness" }), "every results row starts with env URL, UTC time, run tag, version and label (no organization id)");
 
         // ---- FetchXML ----
         var page = Fx.Page("sprk_event", 5000, 2, "<cookie page=\"1\"><a last=\"1\"/></cookie>", new[] { "a", "b" }, "sprk_eventid", Fx.Cond("a", "eq", "x&y"));

@@ -11,7 +11,7 @@
 | A7 performance environment | **DEV (`spaarkedev1`), provisional.** This overrides the 016/017 POML constraint "never DEV". All figures are labelled "DEV, not representative". D-DK-19 is recorded as **provisional** and re-checked on a customer-sized environment (onboarding D-ON-09) before go-live | Owner in chat, 2026-12-22 |
 | Loads into DEV | OK to load synthetic rows and delete them after measuring. uac-r2 notified before the first write | Owner in chat, 2026-12-22 |
 | M4 / M7 subject | The docket build (415) and impact preview (414) do not exist yet. M4 and M7 are measured with a **prototype harness**: real paged reads, the pure `Spaarke.Rules` core and real bulk writes, plus a forced kill and resume. The figure is a floor for the shape, not a measurement of product code | Main session (directional steps) |
-| Identity | The harness runs as the signed-in admin through the Dataverse SDK, not as the BFF application user, so per-user limits apply to that user. Noted as a known limit | Main session |
+| Identity | The harness runs as an interactive operator account through the Dataverse SDK, not as the BFF application user, so per-user limits apply to that user. Noted as a known limit | Main session |
 | `IBulkRecordWriter` (onboarding 014) | Not on master on 2026-12-22 (it is on the onboarding branch). The harness uses the SDK bulk messages directly (CreateMultiple), with the onboarding 003 retry pattern | Main session |
 
 ### 1.1 uac-r2 conditions for the DEV load (2026-12-22, no objection)
@@ -22,7 +22,7 @@ uac-r2 accepted raw SDK writes to `sprk_event`, because a copy table would not m
 3. Leave `sprk_source` unset (never Engine) and the engine stamps unset, unless the measurement needs them. If it does, expect "unverified holder" warnings and refusal counts.
 4. Self-contained: no synthetic row may reference a real record, and no real row may reference a synthetic one. Before cleanup, the count of untagged rows with a tagged parent must be 0. Delete children before parents, by tag only, with counts before and after.
 5. The M8 tables are a schema change: create them in the default solution only, with throwaway names, never in SpaarkeMaster, then drop them and confirm they are gone.
-6. Touch no security: no field security, sharing, teams, roles or secure flags. The admin user owns the rows.
+6. Touch no security: no field security, sharing, teams, roles or secure flags. The operator account owns the rows.
 7. After cleanup, report the final counts to uac-r2: tagged rows 0, throwaway tables gone.
 
 Platform check (read-only, 2026-12-22):
@@ -122,7 +122,7 @@ One update and one retrieve, 5 per second for 40 s, alone and then alongside M4.
 | Update | 176.9 ms | 176.3 ms | 144.8 ms (94 calls) |
 | Retrieve | 128.4 ms | 130.9 ms | 86.6 ms (94 calls) |
 
-No 429s. Within the +10% limit, but this is weak evidence: the overlap was 19 s, and both sides ran as the signed-in admin rather than the BFF's application user, whose limits are its own.
+No 429s. Within the +10% limit, but this is weak evidence: the overlap was 19 s, and both sides ran as an interactive operator account rather than the BFF's application user, whose limits are its own.
 
 ### 2.8 M7: impact preview prototype (017; prototype, DEV, provisional)
 

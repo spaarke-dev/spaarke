@@ -23,8 +23,12 @@ internal static class OrphanCheck
 
     private static string PkOf(string table) => table switch { Names.Event => Names.EventId, Names.Right => Names.RightId, Names.Family => Names.FamilyId, _ => throw new ArgumentException(table) };
 
-    /// <summary>Only custom tables and notes are checked; platform tables (queue items, async operations, access records, sync errors) cannot hold a lookup a user wrote.</summary>
-    public static bool IsChecked(string referencingEntity) => referencingEntity.StartsWith("sprk_", StringComparison.Ordinal) || referencingEntity == "annotation";
+    /// <summary>
+    /// The tables a user can link to a tagged row: custom tables, notes, activities (activitypointer covers every type: email, appointment, task) and connections.
+    /// Every other relationship is skipped, and cleanup prints each skipped one.
+    /// </summary>
+    public static bool IsChecked(string referencingEntity) =>
+        referencingEntity.StartsWith("sprk_", StringComparison.Ordinal) || referencingEntity is "annotation" or "activitypointer" or "connection";
 
     /// <summary>
     /// FetchXML for "rows of <paramref name="refEntity"/> whose <paramref name="refAttr"/> points at a tagged row of <paramref name="referenced"/>,
@@ -132,7 +136,8 @@ internal static class Cleanup
         foreach (var f in findings.Where(f => f.Count > 0 || f.Error is not null))
             Console.WriteLine($"  ORPHAN: {f.ReferencingEntity}.{f.ReferencingAttribute} -> {f.ReferencedTable}: {f.Count}{(f.More ? "+" : "")} untagged rows {(f.Error is null ? "" : "(UNCHECKED: " + f.Error + ")")}");
         var orphans = OrphanCheck.Total(findings);
-        Console.WriteLine($"  untagged rows that reference a tagged row (sprk_ tables and notes): {orphans} ({findings.Count} relationships checked, {skipped.Count} platform-table relationships not checked)");
+        Console.WriteLine($"  untagged rows that reference a tagged row (sprk_ tables, notes, activities, connections): {orphans} ({findings.Count} relationships checked, {skipped.Count} not checked)");
+        if (skipped.Count > 0) Console.WriteLine($"  not checked: {string.Join(", ", skipped.Distinct().Order(StringComparer.Ordinal))}");
 
         using var csv = new CsvOut(ctx, planOnly ? "cleanup-plan" : "cleanup", "table", "phase", "rows_before", "rows_after", "seconds", "orphan_untagged_referencing", "note");
         foreach (var t in Order) csv.Row(t, "before", before[t], null, null, orphans, planOnly ? "plan-only" : "");

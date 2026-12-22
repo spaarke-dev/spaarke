@@ -13,7 +13,7 @@
 //
 //  The ADR-052 shape question: does producing ONE preview report need a fan-in of chunk results? Here: yes. Each chunk writes a partial result
 //  file; one final merge step reads them all and adds them up. The merge is timed apart, so the owner can see what the fan-in costs.
-//  The harness runs as the signed-in admin, not the BFF application user.
+//  The harness runs as an interactive operator account, not the BFF application user.
 // =====================================================================================
 
 using System.Diagnostics;
@@ -233,7 +233,7 @@ internal static class M7
         using var ctx = HarnessContext.Connect(args);
         ctx.Audit.Forbid = true; // from here on any write funnel of the harness throws
         await ctx.LoadFactsAsync();
-        Console.WriteLine($"Connected. org {ctx.OrgId} version {ctx.OrgVersion}; label '{ctx.EnvLabel}'; {M4.Label}; harness identity = signed-in admin, not the BFF application user.");
+        Console.WriteLine($"Connected. org {ctx.OrgId} version {ctx.OrgVersion}; label '{ctx.EnvLabel}'; {M4.Label}; harness identity = an interactive operator account, not the BFF application user.");
 
         var engine = new M7Engine { Old = oldEv, New = newEvs, NewCounters = modes.ToDictionary(m => m, _ => new EvalCounters()) };
         double readS = 0, partialS = 0;

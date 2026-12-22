@@ -37,7 +37,7 @@ internal sealed class LedgerEntry
     [JsonPropertyName("utc")] public string? Utc { get; set; }
     [JsonPropertyName("run")] public string? Run { get; set; }
     [JsonPropertyName("build")] public string? Build { get; set; }
-    /// <summary>The organization the rows went to. A resume against another one would skip chunks it never received.</summary>
+    /// <summary>A fingerprint (not the id: the repository is public) of the organization the rows went to. A resume against another one would skip chunks it never received.</summary>
     [JsonPropertyName("org")] public string? Org { get; set; }
     [JsonPropertyName("chunkSize")] public int? ChunkSize { get; set; }
     [JsonPropertyName("chunks")] public int? Chunks { get; set; }
@@ -189,12 +189,15 @@ internal sealed class M4Outcome
 
 internal static class M4Runner
 {
+    public static string OrgFingerprint(string orgId) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(orgId.ToLowerInvariant())))[..16];
+
     public static LedgerEntry HeaderOf(DocketPlan plan, M4Options o, long plannedRows) => new()
     {
         Type = "header",
         Run = o.Run,
         Build = o.Build,
-        Org = o.OrgId,
+        Org = OrgFingerprint(o.OrgId),
         ChunkSize = plan.ChunkSize,
         Chunks = plan.Chunks.Count,
         Mode = o.Mode,
@@ -222,7 +225,7 @@ internal static class M4Runner
         if (state.Exists)
         {
             var h = state.Header ?? throw new InvalidOperationException("The ledger has no header line.");
-            if (h.Run != o.Run || h.Build != o.Build || h.Org != o.OrgId || h.ChunkSize != plan.ChunkSize || h.Chunks != plan.Chunks.Count || h.Mode != o.Mode || h.Profile != o.Profile || h.Scenario != o.Scenario || h.Limit != o.Limit || h.AsOf != o.AsOf)
+            if (h.Run != o.Run || h.Build != o.Build || h.Org != OrgFingerprint(o.OrgId) || h.ChunkSize != plan.ChunkSize || h.Chunks != plan.Chunks.Count || h.Mode != o.Mode || h.Profile != o.Profile || h.Scenario != o.Scenario || h.Limit != o.Limit || h.AsOf != o.AsOf)
                 throw new InvalidOperationException("The ledger header does not match this command's arguments (run, build, organization, chunk size, mode, profile, scenario, limit, as-of): a resume must use the same plan.");
         }
         else ledger.Append(LedgerLines.Line(HeaderOf(plan, o, plannedRows)));
@@ -530,7 +533,7 @@ internal static class M4
         var dop = args.GetInt("dop", 8);
         var chunkDop = args.GetInt("chunk-dop", 1);
         Console.WriteLine($"Connected. org {ctx.OrgId} version {ctx.OrgVersion}; label '{ctx.EnvLabel}'; {Label}; CreateMultiple size {size}, DOP {dop}, chunk DOP {chunkDop}; sdk-recommended-dop {ctx.SdkHint}.");
-        Console.WriteLine("  identity: the harness runs as the signed-in admin through the Dataverse SDK, not as the BFF application user.");
+        Console.WriteLine("  identity: the harness runs as an interactive operator account through the Dataverse SDK, not as the BFF application user.");
 
         var io = new DataverseChunkIo(ctx, plan, build, size, dop, args.GetInt("max-throttles", 50), args.GetInt("max-failures", 3));
         var options = new M4Options(ctx.Run, build, chunkDop, killAt, args.Has("resume"), planned, mode, load.Profile.Name, load.Scenario.Name, load.Limit, DocketArgs.AsOfText(load), ctx.OrgId);
