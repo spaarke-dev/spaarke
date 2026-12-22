@@ -21,6 +21,8 @@
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
+| DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
+| DEF-47 | Record a renewal period as Not payable or Cancelled | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4475 |
 | DEF-40 | Native writes to sprk_ipright bypass the BFF's stage, key-field and base-date rules (dateless slice review) | IP module; uac-r2 reviews (c) with two Opus passes. Blocks the module merge | #4405 |
 | DEF-38 | sprk_iprenewal engine and decision columns writable only by the BFF (task 063) | IP module after #4228 | #4395 |
 | DEF-37 | Re-raise sweep for creating Actions that did not reach the rules engine (task 062) | IP module | #4390 |
@@ -662,3 +664,11 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 - uac-r2 reviews the change before it merges.
 
 **Lookup ids, follow-up (uac-r2, optional):** a guard that fails when an IP rule reads a lookup through `Id(...)` that is neither in `IpLookupIdCheck.ColumnsByTable` nor in a short list of rules that require it themselves. Take it with the one-history slice.
+
+## DEF-46: a checked way to correct a renewal record the daily check reports (https://github.com/spaarke-dev/spaarke/issues/4474)
+
+Asked by rules-engine-r1, 2026-12-22; it reports that uac-r2 agrees IP owns it. For a period whose record is not the application's, or a history that can't be read. No route exists today. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after the one-history slice.
+
+## DEF-47: record a period as Not payable or Cancelled (https://github.com/spaarke-dev/spaarke/issues/4475)
+
+Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` and close the period, but no route sets them. Paid by another channel comes with engine 405b part 2. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after DEF-46's or together with it.
