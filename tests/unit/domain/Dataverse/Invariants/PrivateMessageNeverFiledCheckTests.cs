@@ -224,6 +224,17 @@ public class PrivateMessageNeverFiledCheckTests
         decision.Code.Should().Be(Filed);
     }
 
+    [Theory]
+    [InlineData("sprk_regardingipright")]
+    [InlineData("sprk_regardingipfamily")]
+    public async Task AStoredPrivateMessage_SentAnIpLookup_IsRefused_ByTheStampRule(string column)
+    {
+        var decision = await Decide(Update([(column, Ref("sprk_ipright"))], [(Marker, Ref())]));
+
+        decision.Code.Should().Be(CoreAncestorStampCheck.UnsupportedRegardingTableCode);
+        decision.Column.Should().Be(column);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static EntityReference Ref(string table = "sprk_matter") => new(table, Record);

@@ -12,24 +12,26 @@ namespace Spaarke.Dataverse.Invariants;
 /// <remarks>
 /// <para><b>Filing columns.</b> The table's stamp sources (<see cref="CoreAncestorTaxonomy.StampSourceColumns"/>), its core
 /// ancestor columns (<see cref="RecordColumnSets.R1CoreAncestorColumns"/>), its party columns
-/// (<see cref="CoreAncestorTaxonomy.PartyRegardingColumns"/>), the regarding pair and, on a communication, the private reference
-/// columns. Each is the payload's value when supplied (<see cref="RowSupply.IsSupplied"/>), else the stored one
+/// (<see cref="CoreAncestorTaxonomy.PartyRegardingColumns"/>), the regarding lookups it does not support
+/// (<see cref="RecordColumnSets.R1UnsupportedRegardingLookups"/>), the regarding pair and, on a communication, the private
+/// reference columns. Each is the payload's value when supplied (<see cref="RowSupply.IsSupplied"/>), else the stored one
 /// (<see cref="InvariantOperation.ReadStored"/>). An Update whose payload supplies none of them is not judged. A stored value that
 /// was not read, and a lookup that is not a reference with an id (an alternate-key reference included, which
 /// <see cref="CoreAncestorTaxonomy.ClassifyStampSource"/> would read as not set), leave the row undecided.</para>
-/// <para><b>Order.</b> (1) A whole regarding pair whose id no typed lookup of the row holds is resolved first, from the table its
-/// record type names (<see cref="RegardingRecordUrlCheck.RecordTypeTable"/>). A core table whose column is empty, on a row with no
+/// <para><b>Order.</b> (1) The record type of every whole regarding pair is read first
+/// (<see cref="RegardingRecordUrlCheck.RecordTypeTable"/>). When typed lookups (source, core or party) hold the pair's id, one of
+/// them must be for the table the type names. (2) A row holding an unsupported regarding lookup is refused. (3) A whole pair whose
+/// id no typed lookup holds is resolved from that table. A core table whose column is empty, on a row with no
 /// other core column, is filled from the pair's id (a private message is not: it holds no core ancestor). A held column is never
-/// overwritten. A table this child has a typed lookup for, and any other table, refuse. (2) The filled row is classified by
-/// <see cref="CoreAncestorTaxonomy.ClassifyStampSource"/>. (3) A row filed under an intermediate must hold exactly that
+/// overwritten. A table this child has a typed lookup for, and any other table, refuse. (4) The filled row is classified by
+/// <see cref="CoreAncestorTaxonomy.ClassifyStampSource"/>. (5) A row filed under an intermediate must hold exactly that
 /// intermediate's root (<see cref="CoreAncestorStampCheck.IntermediateRow"/>) in each core column the intermediate can carry; the
 /// other core columns are left alone.</para>
 /// <para><b>A pair that is not whole</b> is contract row NEW-7's (<see cref="TypeOnlyRegardingPairCheck"/>, which runs before
 /// this): nothing is derived from it. Except a pair bound by alternate key on a row filed under no intermediate, which is
 /// undecided here.</para>
-/// <para><b>Facts.</b> <see cref="FactsNeeded"/> and <see cref="Judge"/> share the reading, so the keys asked are the keys
-/// read. A row whose pair must be resolved is never also filed under an intermediate: the pair names a record no source lookup
-/// holds, so after the fill the row is a direct link (or refused).</para>
+/// <para><b>Facts.</b> <see cref="FactsNeeded"/> and <see cref="Judge"/> share the reading, so every key read was asked. A row
+/// can need both facts: the type of its pair and the intermediate it is filed under. A refused row may leave one unread.</para>
 /// <para><b>No value leaves it.</b> A reason names columns, never an id, a record type's table or another row value.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>ClassifyStampSource</c> (which record the stamp is copied
 /// from) and <c>CoreAncestorStamps.Apply</c> (what the table cannot hold), both called here; the BFF's
@@ -49,6 +51,10 @@ internal sealed class CoreAncestorStampJudgment
     private readonly IReadOnlyList<(string Column, string Target)> _sources;
     private readonly IReadOnlyList<(string Column, string Target)> _parties;
     private readonly IReadOnlyList<string> _coreColumns;
+    private readonly IReadOnlyList<string> _unsupported;
+
+    /// <summary>Every lookup that can hold the record the pair names (source, core, party), with the table it is for.</summary>
+    private readonly IReadOnlyList<(string Column, string Target)> _typed;
 
     /// <summary>Every filing column but the pair: the values that must be a reference with an id.</summary>
     private readonly IReadOnlyList<string> _lookups;
@@ -72,6 +78,15 @@ internal sealed class CoreAncestorStampJudgment
             .Select(l => l.LookupAttribute)
             .Where(stampColumns.Contains)
             .ToArray();
+        _unsupported = RecordColumnSets.R1UnsupportedRegardingLookups[_table].Order(StringComparer.Ordinal).ToArray();
+        _typed =
+        [
+            .. _sources,
+            .. CoreAncestorTaxonomy.CoreAncestorLookups
+                .Where(l => stampColumns.Contains(l.LookupAttribute))
+                .Select(l => (Column: l.LookupAttribute, Target: l.EntityType)),
+            .. _parties,
+        ];
         _lookups =
         [
             .. _sources.Select(s => s.Column),
@@ -90,8 +105,8 @@ internal sealed class CoreAncestorStampJudgment
             return [];
         }
 
-        var requests = new List<ReferenceFactRequest>(1);
-        if (merged.ResolvesThePair)
+        var requests = new List<ReferenceFactRequest>(2);
+        if (merged.Pair.Shape == RegardingPairShape.Whole)
         {
             requests.Add(RegardingRecordUrlCheck.RecordTypeTable.For(merged.Pair.TypeId));
         }
@@ -115,8 +130,33 @@ internal sealed class CoreAncestorStampJudgment
             return StampOutcome.Of(decided);
         }
 
+        // The pair's type, before anything else is made of the row: a wrong type is never reported as something else.
+        var named = string.Empty;
+        if (merged.Pair.Shape == RegardingPairShape.Whole)
+        {
+            var fact = refs.Lookup(RegardingRecordUrlCheck.RecordTypeTable, merged.Pair.TypeId);
+            named = fact.State == FactState.Present ? fact.Value?.Trim().ToLowerInvariant() ?? string.Empty : string.Empty;
+            if (named.Length == 0)
+            {
+                return StampOutcome.Of(Undecided(TypeColumn, $"the table its regarding type ('{TypeColumn}') names is not known"));
+            }
+
+            if (merged.HeldBy.Count > 0 && !merged.HeldBy.Contains(named))
+            {
+                return StampOutcome.Of(Refuse(CoreAncestorStampCheck.InconsistentPairCode, TypeColumn,
+                    $"The regarding type ('{TypeColumn}') of a {_table} names another kind of record than the lookup that holds "
+                    + $"the record of its regarding pair ('{IdColumn}'); they must agree."));
+            }
+        }
+
+        if (merged.Unsupported is { } unsupported)
+        {
+            return StampOutcome.Of(Refuse(CoreAncestorStampCheck.UnsupportedRegardingTableCode, unsupported,
+                $"A load does not support '{unsupported}' on a {_table}, so who may see it cannot be told. It is not written."));
+        }
+
         var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
-        if (merged.ResolvesThePair && ResolvePair(row, merged, refs, derived) is { } refused)
+        if (merged.ResolvesThePair && ResolvePair(row, merged, named, derived) is { } refused)
         {
             return StampOutcome.Of(refused);
         }
@@ -145,7 +185,7 @@ internal sealed class CoreAncestorStampJudgment
     private Merged? Read(InvariantRow row, out CheckResult decided)
     {
         decided = CheckResult.Accept;
-        string[] filing = [.. _lookups, TypeColumn, IdColumn];
+        string[] filing = [.. _lookups, .. _unsupported, TypeColumn, IdColumn];
         if (row.Operation.Kind == InvariantOperationKind.Update && !filing.Any(column => Supplies(row, column)))
         {
             return null;
@@ -203,27 +243,25 @@ internal sealed class CoreAncestorStampJudgment
         }
 
         var pair = RegardingPair.Of(values[TypeColumn], values[IdColumn]);
-        var resolvesThePair = pair.Shape == RegardingPairShape.Whole
-            && !_sources.Concat(_parties).Select(l => l.Column).Concat(_coreColumns)
-                .Any(column => Held(merged, column)?.Id == pair.RecordId);
+        string[] heldBy = pair.Shape == RegardingPairShape.Whole
+            ? _typed.Where(l => Held(merged, l.Column)?.Id == pair.RecordId).Select(l => l.Target).ToArray()
+            : [];
 
-        return new Merged(merged, pair, CoreAncestorTaxonomy.IsPrivateMessage(_table, merged), resolvesThePair);
+        return new Merged(
+            merged,
+            pair,
+            CoreAncestorTaxonomy.IsPrivateMessage(_table, merged),
+            heldBy,
+            _unsupported.FirstOrDefault(column => values[column] is not null));
     }
 
     /// <summary>
-    /// Step (1): the pair names a record none of the row's typed lookups holds. Returns the refusal, or null after filling the
-    /// core column (on <paramref name="merged"/> and in <paramref name="derived"/>).
+    /// Step (3): the pair names a record of <paramref name="target"/> that none of the row's typed lookups holds. Returns the
+    /// refusal, or null after filling the core column (on <paramref name="merged"/> and in <paramref name="derived"/>).
     /// </summary>
     private CheckResult? ResolvePair(
-        InvariantRow row, Merged merged, IReferenceSnapshot refs, Dictionary<string, object?> derived)
+        InvariantRow row, Merged merged, string target, Dictionary<string, object?> derived)
     {
-        var named = refs.Lookup(RegardingRecordUrlCheck.RecordTypeTable, merged.Pair.TypeId);
-        var target = named.State == FactState.Present ? named.Value?.Trim().ToLowerInvariant() : null;
-        if (string.IsNullOrEmpty(target))
-        {
-            return Undecided(TypeColumn, $"the table its regarding type ('{TypeColumn}') names is not known");
-        }
-
         var core = CoreAncestorTaxonomy.CoreAncestorLookups.FirstOrDefault(l => l.EntityType == target).LookupAttribute;
         if (core is not null)
         {
@@ -275,7 +313,7 @@ internal sealed class CoreAncestorStampJudgment
             : InconsistentPair();
     }
 
-    /// <summary>Step (3): each core column the intermediate can carry holds its root, or nothing.</summary>
+    /// <summary>Step (5): each core column the intermediate can carry holds its root, or nothing.</summary>
     private StampOutcome CompareWithSource(
         InvariantRow row,
         Merged merged,
@@ -384,8 +422,14 @@ internal sealed class CoreAncestorStampJudgment
         Refuse(CoreAncestorStampCheck.UnstampableCode, column,
             $"A {_table} has no column '{column}' for the record it belongs to, so who may see it would be lost. It is not written.");
 
-    /// <summary>The filing columns as the row will hold them, the pair, and whether the pair must be resolved first.</summary>
-    private sealed record Merged(Entity Row, RegardingPair Pair, bool IsPrivate, bool ResolvesThePair);
+    /// <summary>The filing columns as the row will hold them: the pair, the tables of the typed lookups that hold its id, and
+    /// the first unsupported regarding lookup that is set.</summary>
+    private sealed record Merged(
+        Entity Row, RegardingPair Pair, bool IsPrivate, IReadOnlyList<string> HeldBy, string? Unsupported)
+    {
+        /// <summary>Whether the pair names a record no typed lookup of the row holds.</summary>
+        public bool ResolvesThePair => Pair.Shape == RegardingPairShape.Whole && HeldBy.Count == 0;
+    }
 }
 
 /// <summary>A <see cref="CoreAncestorStampJudgment"/>: the check's result and, when accepted, the columns to fill.</summary>

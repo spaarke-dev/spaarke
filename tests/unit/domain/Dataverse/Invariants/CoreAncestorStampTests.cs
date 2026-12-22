@@ -174,7 +174,7 @@ public class CoreAncestorStampTests
                      "sprk_regardinganalysis", "sprk_regardingcommunication", "sprk_regardingevent", "sprk_regardinginvoice",
                      "sprk_regardingagreement", "sprk_regardingbudget", "sprk_regardingreportcard", MatterColumn, ProjectColumn,
                      WorkAssignmentColumn, ServiceRequestColumn, "sprk_regardingcontact", "sprk_regardingorganization",
-                     "sprk_regardingaccount", TypeColumn, IdColumn,
+                     "sprk_regardingaccount", "sprk_regardingipright", "sprk_regardingipfamily", TypeColumn, IdColumn,
                  })
         {
             data.Add(Event, column);
@@ -184,7 +184,8 @@ public class CoreAncestorStampTests
                  {
                      "sprk_regardinginvoice", "sprk_regardingevent", "sprk_regardinganalysis", "sprk_regardingbudget",
                      "sprk_regardingreportcard", MatterColumn, ProjectColumn, WorkAssignmentColumn, ServiceRequestColumn,
-                     "sprk_regardingperson", "sprk_regardingorganization", "sprk_regardingaccount", TypeColumn, IdColumn,
+                     "sprk_regardingperson", "sprk_regardingorganization", "sprk_regardingaccount", "sprk_regardingipright",
+                     "sprk_regardingipfamily", TypeColumn, IdColumn,
                      PrivateContextColumns.Matter, PrivateContextColumns.Project, PrivateContextColumns.WorkAssignment,
                  })
         {
@@ -215,7 +216,8 @@ public class CoreAncestorStampTests
         var data = new TheoryData<string, string>();
         foreach (var x in FilingColumns())
         {
-            if ((string)x[1] != TypeColumn && (string)x[1] != IdColumn)
+            if ((string)x[1] != TypeColumn && (string)x[1] != IdColumn
+                && !RecordColumnSets.R1UnsupportedRegardingLookups[(string)x[0]].Contains((string)x[1]))
                 data.Add((string)x[0], (string)x[1]);
         }
 
@@ -306,7 +308,188 @@ public class CoreAncestorStampTests
         decision.IsAccepted.Should().BeTrue("the other core lookups stand beside the pair's own");
         decision.DerivedValues.Should().BeEmpty();
         world.AskedRows.Should().BeEmpty();
-        world.AskedTypes.Should().BeEmpty();
+        world.AskedTypes.Should().Equal(TypeIds["sprk_matter"]);
+    }
+
+    // ── The pair's type agrees with the lookup that holds its id ──────────────────────────────────────────────────────
+
+    public static TheoryData<string, string> Holders()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var table in new[] { Event, Communication })
+        {
+            foreach (var holder in new[] { "core", "intermediate", "party" })
+                data.Add(table, holder);
+        }
+
+        return data;
+    }
+
+    /// <summary>The lookup that holds <see cref="SourceId"/>, and the table it is for.</summary>
+    private static (string Column, string Target) Holder(string table, string holder) => holder switch
+    {
+        "core" => (MatterColumn, "sprk_matter"),
+        "intermediate" => (EventSource, Event),
+        _ => (table == Event ? "sprk_regardingcontact" : "sprk_regardingperson", "contact"),
+    };
+
+    [Theory]
+    [MemberData(nameof(Holders))]
+    public async Task APairTypeForAnotherTableThanTheLookupHoldingItsId_IsRefused_AndTheRightOnePasses(string table, string holder)
+    {
+        var (column, target) = Holder(table, holder);
+        var held = (column, (object?)Ref(target, SourceId));
+        var id = (IdColumn, (object?)Text(SourceId));
+        var right = (TypeColumn, (object?)Type(target));
+        var wrong = (TypeColumn, (object?)Type("sprk_project"));
+        var world = new World();
+        world.Rows[new(Event, SourceId)] = Derived();
+
+        (await world.Decide(table, Create(table, held, id, right))).Code.Should().BeNull();
+        (await world.Decide(table, Update(table, [id], [held, right]))).Code.Should().BeNull();
+        (await world.Decide(table, Update(table, [right], [held, id]))).Code.Should().BeNull();
+
+        await Refused(table, Create(table, held, id, wrong), world, Inconsistent, TypeColumn);
+        await Refused(table, Update(table, [id], [held, wrong]), world, Inconsistent, TypeColumn);
+        await Refused(table, Update(table, [wrong], [held, id]), world, Inconsistent, TypeColumn);
+
+        // Through every registered entry: whichever rule answers first, a wrong type is never accepted.
+        var full = await world.Full().EvaluateAsync(
+            table,
+            [Writers(Create(table, held, id, wrong)), Update(table, [id], [held, wrong]), Update(table, [wrong], [held, id])],
+            Context);
+        full[0].Code.Should().Be(Inconsistent);
+        full.Should().AllSatisfy(d => d.IsAccepted.Should().BeFalse());
+
+        // The judgment itself, whatever row NEW-7 says of a payload with one half.
+        foreach (var row in new[] { Update(table, [id], [held, wrong]), Update(table, [wrong], [held, id]) })
+            world.Check(table, row).Code.Should().Be(Inconsistent);
+    }
+
+    [Theory]
+    [MemberData(nameof(Holders))]
+    public async Task ATypeThatNamesNoKnownTable_IsUndecided_WhenALookupHoldsTheId(string table, string holder)
+    {
+        var (column, target) = Holder(table, holder);
+        var held = (column, (object?)Ref(target, SourceId));
+        var id = (IdColumn, (object?)Text(SourceId));
+        var world = new World();
+        world.Rows[new(Event, SourceId)] = Derived();
+
+        await Refused(table, Create(table, held, id, (TypeColumn, Type("blank"))), world, Undecided, TypeColumn);
+        await Refused(table,
+            Create(table, held, id, (TypeColumn, new EntityReference("sprk_recordtype_ref", OtherSourceId))),
+            world, Undecided, TypeColumn);
+        new CoreAncestorStampCheck(table)
+            .Check(Create(table, held, id, (TypeColumn, Type(target))), Context, ReferenceSnapshot.Empty)
+            .Code.Should().Be(Undecided);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task OneOfTheLookupsHoldingTheId_BeingForTheTypesTable_IsEnough(string table)
+    {
+        // The same id in a source and in the matter column: the type names one of them.
+        var row = Create(table,
+            (EventSource, Ref(Event, SourceId)), (MatterColumn, Ref("sprk_matter", SourceId)),
+            (IdColumn, Text(SourceId)), (TypeColumn, Type("sprk_matter")));
+
+        (await new World().Decide(table, row)).Code.Should().BeNull();
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AWrongType_IsReportedBeforeTheClassification(string table)
+    {
+        // Two sources and the pair naming one of them under the wrong type: not "ambiguous".
+        var row = Create(table,
+            (EventSource, Ref(Event, SourceId)), (InvoiceSource, Ref("sprk_invoice", OtherSourceId)),
+            (IdColumn, Text(SourceId)), (TypeColumn, Type("sprk_budget")));
+
+        await Refused(table, row, new World(), Inconsistent, TypeColumn);
+    }
+
+    [Fact]
+    public void APrivateCommunicationsPairType_IsJudgedTheSameWay()
+    {
+        var row = Update(Communication,
+            [(TypeColumn, Type("sprk_project"))],
+            [
+                (PrivateContextColumns.Matter, Ref("sprk_matter", MatterB)), (MatterColumn, Ref("sprk_matter", MatterA)),
+                (IdColumn, Text(MatterA)),
+            ]);
+
+        new World().Check(Communication, row).Code.Should().Be(Inconsistent);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task ARowFiledUnderAnIntermediateWithItsPair_NeedsBothFacts(string table)
+    {
+        var world = new World();
+        world.Rows[new(Event, SourceId)] = Derived(("sprk_matter", MatterA));
+        var row = Create(table, (EventSource, Ref(Event, SourceId)), (IdColumn, Text(SourceId)), (TypeColumn, Type(Event)));
+
+        var asked = new CoreAncestorStampCheck(table).FactsNeeded(row, Context).Select(r => r.Key).ToList();
+        var decision = await world.Decide(table, row);
+
+        asked.Should().BeEquivalentTo(new object[] { TypeIds[Event], new IntermediateRowKey(Event, SourceId) });
+        decision.Code.Should().BeNull();
+        decision.DerivedValues[MatterColumn].Should().Be(Ref("sprk_matter", MatterA));
+        world.AskedTypes.Should().Equal(TypeIds[Event]);
+        world.AskedRows.Should().Equal(new IntermediateRowKey(Event, SourceId));
+    }
+
+    // ── A regarding lookup the rule does not support ──────────────────────────────────────────────────────────────────
+
+    public static TheoryData<string, string> UnsupportedLookups()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var table in new[] { Event, Communication })
+        {
+            data.Add(table, "sprk_regardingipright");
+            data.Add(table, "sprk_regardingipfamily");
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(UnsupportedLookups))]
+    public async Task ARowHoldingAnUnsupportedRegardingLookup_IsRefused_NeverReadAsFiledNowhere(string table, string column)
+    {
+        var lookup = (column, (object?)Ref("sprk_ipright", PartyId));
+        var code = CoreAncestorStampCheck.UnsupportedRegardingTableCode;
+        var matter = (MatterColumn, (object?)Ref("sprk_matter", MatterA));
+
+        await Refused(table, Create(table, lookup), new World(), code, column);
+        await Refused(table, Create(table, lookup, matter), new World(), code, column);
+        await Refused(table, Update(table, [lookup], []), new World(), code, column);
+        await Refused(table, Update(table, [matter], [lookup]), new World(), code, column);
+
+        // Through every entry, so no earlier rule answers in its place.
+        var decisions = await new World().Full().EvaluateAsync(
+            table, [Writers(Create(table, lookup)), Update(table, [lookup], [])], Context);
+        decisions.Should().AllSatisfy(d =>
+        {
+            d.Code.Should().Be(code);
+            d.Column.Should().Be(column);
+        });
+    }
+
+    [Theory]
+    [MemberData(nameof(UnsupportedLookups))]
+    public async Task AnUnsupportedLookup_UnreadOnAJudgedUpdate_IsUndecided_AndAnUnjudgedUpdateIsAccepted(
+        string table, string column)
+    {
+        var others = FilingColumns().Select(x => (Table: (string)x[0], Column: (string)x[1]))
+            .Where(x => x.Table == table && x.Column != column).Select(x => x.Column).ToArray();
+
+        await Refused(table,
+            Update(table, [(MatterColumn, Ref("sprk_matter", MatterA))], [], StoredColumns.Of(others)),
+            new World(), Undecided, column);
+        (await new World().Decide(table, Update(table, [("sprk_name", "n")], [(column, Ref("sprk_ipright", PartyId))])))
+            .IsAccepted.Should().BeTrue();
     }
 
     // ── The pair names a record no typed lookup holds ─────────────────────────────────────────────────────────────────
@@ -440,6 +623,7 @@ public class CoreAncestorStampTests
     {
         var world = new World();
         world.Types[TypeIds["blank"]] = " SPRK_Matter ";
+        world.Types[TypeIds[Event]] = " SPRK_Event ";
         world.Rows[new(Event, SourceId)] = Derived(("sprk_matter", MatterA));
         var braced = "{" + SourceId.ToString("D").ToUpperInvariant() + "}";
 

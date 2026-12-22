@@ -15,6 +15,10 @@ namespace Spaarke.Dataverse.Invariants;
 /// <item>A regarding pair with no typed lookup naming a core record: a load FILLS the core column from the pair. No BFF code fills
 /// a lookup from the pair; the BFF's writers write the two together.</item>
 /// <item>A regarding pair naming a record no typed lookup of the row holds, of a kind that is not core: refused.</item>
+/// <item>A regarding pair whose type names another table than the typed lookup that holds its id: refused. The BFF does not
+/// compare the two.</item>
+/// <item>A regarding lookup the rule does not support (<see cref="RecordColumnSets.R1UnsupportedRegardingLookups"/>): refused.
+/// The BFF ignores it.</item>
 /// </list>
 /// <para><b>Order.</b> <see cref="Order"/> 260: after the pair (240) and its URL (250), before the private message rule
 /// (270).</para>
@@ -34,7 +38,8 @@ public sealed class CoreAncestorStampCheck : IRowCheck
     /// <summary>More than one intermediate lookup is set and the pair does not say which one.</summary>
     public const string AmbiguousSourceCode = "invariant.I-1.ambiguous_source";
 
-    /// <summary>The regarding pair names a record the row's lookups do not hold.</summary>
+    /// <summary>The regarding pair names a record the row's lookups do not hold, or another kind of record than the lookup
+    /// that holds it.</summary>
     public const string InconsistentPairCode = "invariant.I-1.inconsistent_pair";
 
     /// <summary>The record the row is filed under does not exist.</summary>
@@ -52,7 +57,8 @@ public sealed class CoreAncestorStampCheck : IRowCheck
     /// <summary>The pair names a record of a kind the row has a lookup for, and that lookup is empty.</summary>
     public const string TypedLookupMissingCode = "invariant.I-1.typed_lookup_missing";
 
-    /// <summary>The pair names a kind of record no lookup of the table this rule reads can hold.</summary>
+    /// <summary>The pair names a kind of record no lookup of the table this rule reads can hold, or the row holds a regarding
+    /// lookup the rule does not support.</summary>
     public const string UnsupportedRegardingTableCode = "invariant.I-1.regarding_table_unsupported";
 
     /// <summary>The table has no column for a core record the row belongs to (FR-26: a finding, never dropped).</summary>

@@ -387,6 +387,19 @@ public static class RecordColumnSets
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The regarding lookups of each stamped table that the core ancestor rule does not support, keyed by table in any case:
+    /// the IP right and IP family lookups. A row that holds one is refused (<c>invariant.I-1.regarding_table_unsupported</c>),
+    /// never read as filed under nothing. <c>RecordColumnSetsTests</c> pins that every regarding lookup of each table's
+    /// <c>Entity.xml</c> is a stamp source, a core column, a party column, the pair's type or a member of this set.
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> R1UnsupportedRegardingLookups =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_event"] = Of("sprk_regardingipright", "sprk_regardingipfamily"),
+            ["sprk_communication"] = Of("sprk_regardingipright", "sprk_regardingipfamily"),
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The columns that file a <c>sprk_communication</c> under a record, which a private message never holds
     /// (<see cref="PrivateMessageNeverFiledCheck"/>): every typed regarding lookup, parties included, the regarding pair, and the
     /// pair's display columns. Not the thread lookup. Equal to the BFF's <c>DirectMessageOwnerStep.PrivateFilingColumns</c> and
