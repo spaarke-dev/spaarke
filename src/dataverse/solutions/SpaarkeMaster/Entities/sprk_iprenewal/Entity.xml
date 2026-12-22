@@ -2240,7 +2240,7 @@
             <displayname description="Period Number" languagecode="1033" />
           </displaynames>
           <Descriptions>
-            <Description description="The renewal period: annuity year or renewal term number. Required: a member of the alternate key. Written by the engine through the BFF." languagecode="1033" />
+            <Description description="The renewal period: annuity year or renewal term number. Required. Written by the engine through the BFF." languagecode="1033" />
           </Descriptions>
         </attribute>
         <attribute PhysicalName="sprk_PeriodsCovered">
@@ -2492,7 +2492,7 @@
             <displayname description="Right" languagecode="1033" />
           </displaynames>
           <Descriptions>
-            <Description description="The right the renewal period belongs to. Required. A right has one row per period (alternate key with the design item and the period number)." languagecode="1033" />
+            <Description description="The right the renewal period belongs to. Required. A right has one row per period." languagecode="1033" />
           </Descriptions>
         </attribute>
         <attribute PhysicalName="sprk_ServiceFee">
