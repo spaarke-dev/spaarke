@@ -533,7 +533,7 @@ This is a live step and needs the owner's go; nothing was applied by 064h. Until
 
 Rules-engine task 601 builds DocketTimelineWidget (Spaarke.AI.Widgets, context { rightId } or { familyId }) and RuleProvenancePanel without touching IP files (agreed 2026-12-21). IP still has to choose where it opens: a row action in the Console IP section, a tab on the sprk_ipright form, or the RecordFamily code page. That's an owner decision. The family timeline returns 503 until the IP IFamilyMemberSource adapter exists. 601 sends the registration key and context shape once it's merged.
 
-**DEF-41 update, 2026-12-22:** task 601 is merged to master (PR #4424, 4c9627c00f), not deployed. It reaches the IP branch with the next master merge.
+**DEF-41 update, 2026-12-22:** task 601 is merged to master (PR #4424, 4c9627c00f). Task 601 reports it live in the DEV Console since 14:28Z (merging to master triggers deploy-spaarke-ai.yml). It reaches the IP branch with the next master merge.
 - Registration key: `docket-timeline` (constant `DOCKET_TIMELINE_WIDGET_TYPE`, `DocketTimelineWidget.tsx` in Spaarke.AI.Widgets).
 - Context: exactly one of `{ rightId }` or `{ familyId }`, a record GUID.
 - A right the user can't read shows "not available". A family shows "not available yet" until IP provides an `IFamilyMemberSource`.
