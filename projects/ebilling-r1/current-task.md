@@ -19,7 +19,7 @@
 - **PR #4460 (ISS-082, #4452)** version rights = Read on the version plus Write on its Procedure. Worktree `C:\wt082`, branch `fix/ebilling-iss082-version-rights`.
   - Head **b304dcc364b4532bfd2f984954e8f6be0dc5d6b2. HOLD IT** until uac-r2's pass 2 is back.
   - uac-r2: pass 1 fixes accepted 2026-12-22. Pass 2 (tests) runs when it has a free slot.
-  - ontology-r1: agreed at d20b89b514; asked whether that stands on b304dcc364, no answer yet.
+  - ontology-r1: AGREE at b304dcc364 (2026-12-22). Another commit under src/server needs another look.
   - CI started 22:14Z. Then: owner's go, and `gh pr merge 4460 --merge --match-head-commit <full SHA>`.
 - **PR #4470 (ISS-084, #4466)** rate card rights for billing administrators. Worktree `C:\wt084`, head **d61a28b55f1eaa13f0a36e435ab94af8905578ef, hold it**. CI green; ontology-r1 agrees; provisioning-r1 has no objection; uac-r2's one pass follows #4460.
   - After #4460 merges: take master in, rerun CI, tell uac-r2, ontology-r1 (and provisioning-r1 if H11c or the grants file changes) the new head, then the owner's go.
