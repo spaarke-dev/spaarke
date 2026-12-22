@@ -7,13 +7,17 @@
 | Field | Value |
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | 164 merged (#4467, 6cca022eba), add-in deploy run 51153807449. 165 merged (#4462, 4bddecfae8), BFF not deployed. 166 step 1: with uac-r2 |
-| **Next Action** | Confirm the add-in deploy run; owner checks 164 in Outlook. Ask the owner for a dev BFF deploy (uac-r2 runs it), then time a new email save. 166: wait for uac-r2's two passes |
+| **Status** | 164 merged and live on the dev add-in site (#4467). 165 merged (#4462), in dev build 96 candidate `677b7e8079`, not deployed. 166 step 1: uac-r2's two passes are back, fix round in progress in `C:\wt166` (uncommitted) |
+| **Next Action** | 166: get `C:\wt166` test projects building, fill the pinned counts, prove each new test fails without its code, run suites, commit, send uac-r2 the new head with the diff from df14e6973a. Owner: go for build 96; Outlook check of 164 |
 
 ## Lanes
-- **165** — merged 2026-12-22 (PR #4462, 4bddecfae8). Owed: dev BFF deploy (owner's go), then time a new email save (was 21.8 s).
-- **164** — merged 2026-12-22 (PR #4467, 6cca022eba). Owed: the live Outlook check.
-- **166 step 1** — `C:\wt166`, `task/wai-166-change-filing-fewer-reads`: built, not pushed; keep HEAD at df14e6973a until uac-r2's two passes are back. Repeats done and sent to uac-r2 (reads: 179 to 159, 235 to 220, 247 to 226, 240 to 225; the timed-out class passed 3 times). After the passes: add a log line for a fault not raised because the cap came first (type and table only) with tests for both orders, plus their findings, then push + PR. R3 reader test: edit in step 2 only, under uac-r2's B4 limits (one separately named id comparison on a found, cached team; nothing found reads fresh; the reconciler pass is not a caller).
+- **165** — merged (4bddecfae8). Owed: owner's go for build 96 (asked, unanswered; uac-r2 deploys after the dev load test), then time a new email save (was 21.8 s).
+- **164** — merged (6cca022eba), confirmed live on the dev site 2026-12-22. Owed: the owner's Outlook check.
+- **166 step 1** — `C:\wt166`, `task/wai-166-change-filing-fewer-reads`, HEAD df14e6973a, not pushed. uac-r2 verdict: CHANGES, tests and comments only, no production defect. No third pass if production changes only in point 3 and the log line; uac-r2 checks the diff.
+  - Production edits done (builds 0/0): `RecordOwnerLookupCache.RequireRequestScoped` at every entry point and both `LookupCache` inits; `LogUnraisedFaults` in the family walk; two remarks.
+  - Tests written, ArchTests project builds: syntax-based parallel guard; cap/fault in one group both orders; level over 200 conditions; filed-between-two-questions; exact reconciler-pass counts (placeholders 0,0,0 in `FilingRouteOwnerLookupCacheTests` to fill from a run); pinned totals 159/220/226/225; walk rounds per place; pass cache refused everywhere.
+  - Then mutate: request cache to `Pass`, to `ReconcileBelowAsync`; fault beats cap; plain `Task.WhenAll`; drop each hand-on of the cache and the parallel flag; remove the scope check at 5847. Uncovered places (pair move `EmailDocumentFilingMirror.cs:452`, plain update, created/anchored/missing thread): test if easy, else file.
+  - R3 reader test: edit in step 2 only, under uac-r2's B4 limits.
 - **166 step 2** — separate PR after step 1 passes: one family walk, approved repeats, S19 parallel reads. Binding rulings and the call inventory: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).
 - Expected Change time after both steps: about 18-20 s, from 28 s.
 
@@ -34,7 +38,7 @@
 
 ## Dev state
 - Dev BFF build 95 (e78fd50b83) is live, gate PASS (uac-r2). Signed-in identity probe not run on 95 (owner's go per build). Dev has no deployment slots.
-- Add-in site manifest 1.0.22.
+- Add-in site manifest 1.0.22; "Save again" removal live 2026-12-22 19:52 UTC.
 
 ## Other state
 - Housekeeping owed: POML 163 + TASK-INDEX row for #3880 (merged #4320).
