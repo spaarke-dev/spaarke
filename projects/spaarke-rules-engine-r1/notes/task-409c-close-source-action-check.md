@@ -55,14 +55,14 @@ With the check disabled (`if (false && ...)`), the closure filter gives 11 faile
 - **K2 (filed: [#4436](https://github.com/spaarke-dev/spaarke/issues/4436), `defer-issues.md`).** A forged source link reveals whether an `sprk_event` id exists (422 versus 403). Pre-existing, and nothing is written.
 - **K3.** The bulk "others go on" case is not shown for this refusal, because every rig Task shares one source Action. Continuation is structural (the refusal is returned, not thrown) and is proven by `Bulk_TwoSucceed_OneForbidden`.
 - **K4.** Bulk asks one more uncached access probe per item, up to 200. A per-request memo is possible if it is ever measured as slow.
-- **K4, for uac-r2 and the owner.** A caller with Write on the Task but not its Action now cannot close it at all, even with an outcome that records no completion Action. This matches the guard and the POML goal.
+- **Design note, for uac-r2 and the owner.** A caller with Write on the Task but not its Action now cannot close it at all, even with an outcome that records no completion Action. This matches the guard and the POML goal.
 
 ## Gates
 
 - BFF build: 0 errors.
 - Closure and enqueuer tests (fresh build): 427 passed.
 - Full ArchTests at 57f650d1e3: 3595 passed.
-- Final Rules filter and ArchTests: see the PR.
+- Final gates at c821682f46: BFF build 0 warnings / 0 errors; Rules filter 4871 passed; full ArchTests 3595 passed.
 - Publish size, measured with Compress-Archive on fresh `git archive` trees:
   - master base `d3446e4eb4`: 44,494,549 bytes, 185 files;
   - branch `57f650d1e3`: 44,495,143 bytes, 185 files;
