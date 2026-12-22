@@ -16,12 +16,11 @@
 | **Uncommitted, not mine to touch** | See "Leave alone". |
 
 ## Agents running (2 of 2)
-- IP DEF-40 (c), head 557bf227b7: pass 1 DONE = AGREE (result below); pass 2 `a4f8414a9f72dfa74` (tests, guards) running. Send both results together to local_81160a7a.
-  - Pass 1, to send: two PRE-EXISTING key-field defects to fix or file: (F2) `IpKeyFieldChange.cs:923-966`, a family move plus another field in one body, when the owner assignment fails, puts back only the family: refuse a body naming the family with any other field (400); (F1) `IpKeyFieldChange.cs:1026`, a 5xx on the write says "nothing was changed": use the stage route wording. Tests to add: family move without Write is 403, and with a differing stored status is 500; a re-close with another reason is written. K: HttpClient timeout not caught (`DataverseUserClient.cs:300`); actor claim in the notes too broad (`DecisionRecordWriter.ReadChangedByAsync`); creating Action not re-raised (#4390).
+- Rules 405b part 1 pass 1 (production code, b5a10e2ea5): agent running since 2026-12-22 evening. Hold its result; pass 2 (tests) next. Send both to local_4d54f7e0.
 - ebilling #4460 pass 2 `ac39e12e06e93bce7` (tests, b304dcc364). Result to local_30cf05b5.
 
 ## Review queue, in order
-1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): two passes; 408b waits for it.
+1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): pass 1 running, then pass 2; 408b waits for it.
 2. **Rules 405c with IP PeriodStanding**, 37fcbddfa0 (contains IP 52ed27911a; export `r405cc`, `r405c-rules.diff`, `r405c-ip.diff`): two passes on this one head; start with DoNotRenewExecutionTests.RealStanding.cs.
 3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): CI GREEN (checked); two passes. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
@@ -31,8 +30,9 @@
 - #4460 CI is green at b304dcc364 (checked by name, "rest" included). For #4470 confirm the same.
 
 ## Waiting for a peer (I check only the fix diff)
+- **IP DEF-40 (c)** (557bf227b7): both passes done, CHANGES sent (approver cleared on a re-send, create with a secured stage column, a missing log line, two older key-field points, tests). Check the diff from 557bf227b7, closely the create exemption. The live step for `sprk_stageid` waits for it.
 - **Word-add-in 166 step 1:** AGREE at 3b43d6dbfd; PR, then merge on the owner go in their session (build 97; compare the filing route times at that gate). Step 2 (two passes) and the task 165 guard line to come.
-- **IP:** full suites for 557bf227b7 and 6c132b846e; size delta for 52ed27911a.
+- **IP:** full suites for 6c132b846e; size delta for 52ed27911a.
 
 ## AGREED, waiting for their merge (owner's go in their session)
 intake #4463 at 5d6fabbd80 (PR text edited first; send the SHA); rules #4476 at 19008bed15; IP history slice 1 at 6c132b846e; IP base-date check 50fc70db1b; IP import batch links 347c180f01; IP 064c-1 at 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc. Onboarding 4d-1 is MERGED (8cfee13198, build 97).
