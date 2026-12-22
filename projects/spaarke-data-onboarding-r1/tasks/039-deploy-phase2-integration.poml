@@ -41,6 +41,7 @@
     </dependencies>
   </context>
 
+    <constraint source="uac-r2, 2026-12-22">Scope: test cleanup. Delete the loaded rows first, children before parents and IP rows included, then the batch: once task 049 is applied, a batch that still has rows refuses delete.</constraint>
   <constraints>
     <constraint source="project">Scope: every live change in this task (job image or Bicep deploy, BFF deploy request, each batch run, each approval, each correction, each cleanup delete). Ask the owner in chat, naming the change and environment, and wait for a clear yes before each one; record the OK in the notes file.</constraint>
     <constraint source="project">Scope: the BFF deploy. Send the deploy request (commit, change summary, the Placement Justification and publish-size delta from task 036) to the unified-access-control-r2 gate session; never run `bff-deploy` or `az webapp deploy` from this task.</constraint>
