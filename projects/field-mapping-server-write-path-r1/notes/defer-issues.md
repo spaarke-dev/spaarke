@@ -705,4 +705,4 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4416 |
 | **Class** | Fix in this project (owner "Fix it here", 2026-12-21) |
 | **Rule** | `RecordTableRule.AutonumberColumn` (matter, project, event, budget number) is set by the platform at create. Create refuses it already; `RecordTableRules.RefuseFixedAfterCreateColumns`, which every generic update path asks (Push Updates included), now refuses it too. |
-| **Status** | In progress: branch `fix/number-fixed-after-create`. Dev: 0 of 57 rules target a number column. |
+| **Status** | Done 2026-12-22: PR #4417 merged ba6be44292 (uac-r2 AGREE, owner go); #4416 closed. Dev: 0 of 57 rules target a number column. |
