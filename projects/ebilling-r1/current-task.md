@@ -16,6 +16,9 @@
   - Tests: unit 67,860/0 (the 39 failures before the restart did not come back), integration 357/0, Pester 86/0. ArchTests 3597/0 before the rebase.
   - **NEXT ACTION:** rerun ArchTests on the PR head and measure publish size against fresh master (scratchpad `pub080.ps1`; wait for 12 GB free memory), add both to the PR body. Then answer review findings; merge on the owner's go.
   - uac-r2 decided 2026-12-22: `secure-record-owner-role.json` never lists the Procedure tables; a caller in the Secure Record unit is refused instead (done in 0ff1101a52, 6,473 related tests pass; the full unit run was on the commit before).
+  - ontology-r1 AGREE at 0ff1101a52. uac-r2's two passes are running on that head: do NOT move it until they report.
+  - To push with uac-r2's fixes (or alone), wording agreed by uac-r2: at the end of the "Never add a depth" entry of `howToExtend` in `config/restricted-content-owner-role.json` (wt080): "Exception: sprk_procedure and sprk_procedureversion are not hard-deny tables (ebilling-r1 ISS-080). The Global grants on them that uac-r2 agreed are pinned by ProcedureRolePrivilegeGuardTests (Billing Administrator, D-76; Core User Read, O-6); no other user-facing grant is allowed."
+  - Dev dry run, before -Apply: read (names and depths only) what Billing Administrator and Core User hold on both Procedure tables and compare with ProcedureRolePrivilegeGuardTests. Output stays out of git; send it to uac-r2.
   - Still open in #4432: the page title says "not known" for a definite failure (ProceduresPage; separate page change).
   - Live step after PR approval, before the BFF build: Set-CustomerOwnerTeams.ps1 dry run / -Apply / -Verify on dev, only on the owner's go relayed from uac-r2's session. Then retest create + form button as the test user, remove the temporary access (shared notes), close 196.
   - Test runs: split the unit suite into parts and check free memory first; other sessions' runs can fill the PC.
