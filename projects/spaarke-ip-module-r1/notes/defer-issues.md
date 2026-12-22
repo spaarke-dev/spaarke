@@ -558,3 +558,10 @@ Rules-engine task 601 builds DocketTimelineWidget (Spaarke.AI.Widgets, context {
 - **Checked in the solution source:** none of IP's columns on the list is a member of an alternate key on sprk_iprenewal, sprk_ipright or sprk_ipfamily, so this limit does not touch them.
 
 **DEF-40 update, 2026-12-22 (final on the intent key):** `sprk_event.sprk_intentkey` is dropped from the field-security list for good (uac-r2's ruling, relayed by rules-engine). It supersedes every earlier list here that names it. Engine task 405h adds a second, field-secured copy instead, which must be live before `Rules:IpRenewals:Enabled` goes on. IP builds nothing for it.
+
+## DEF-42: closing a right is refused for users with only the IP roles (https://github.com/spaarke-dev/spaarke/issues/4444)
+
+Found 2026-12-22 while shaping DEF-40 (c). It fails closed; nothing is written.
+- **Role gap, confirmed on dev (read-only query):** both IP roles lack AppendTo on `sprk_ipclosedreason_ref`. Fix: a separate reviewed role change (owner decides; live go).
+- **Non-routine close check, from source, not confirmed live:** `IpStageChange.CallerCloseAccessAsync` asks for record-level access on two organization-owned tables. Fix in the DEF-40 (c) change.
+- Shape and evidence: `def40-c-stage-change-shape.md` F1, F2, OQ-1, OQ-8.
