@@ -218,3 +218,5 @@ These win over the text above where they differ.
 3. **An approver out of reach** gets its own refusal the person can act on. An unknown approver and one they can't use get the same answer.
 4. **The PR states the changed answers** (404 and 429 becoming 500), and the 500's wording tells the person to reload before trying again.
 5. All 12 mutants run before the push; two Opus passes at the head.
+
+**Added 2026-12-22 (uac-r2's later ruling):** the columns to secure are THREE, in one live step: `sprk_stageid`, `sprk_lifecycle` and `sprk_closedreasonid`. Where §10 and §11 name two, read three. What `-Verify` must prove: `def40-c-notes.md` §5.
