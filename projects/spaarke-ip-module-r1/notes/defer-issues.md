@@ -644,3 +644,9 @@ IP changes the shared check; onboarding supplies the fact. Reviewed with onboard
 6. data-onboarding-r1 confirms first: rows found by the landing key or the computed id, and imported rows created with the computed id. Asked 2026-12-22.
 
 Order on DEV: onboarding's yes, then both live steps in one session on the owner's go (asked in uac-r2's session, naming the key removal).
+
+**data-onboarding-r1's answer, 2026-12-22: yes to removing the key.** Its bulk writer finds stored rows only by the landing key.
+
+- **Onboarding (070):** the bulk writer gets a typed way to set the row id for `sprk_iprenewal`; no renewal row loads before that exists. The load resolves every lookup to an id before the checks run.
+- **IP, before 070 starts:** move `IpRenewalPeriodRules.RowIdOf` to `Spaarke.Dataverse` (one copy), and have the shared renewal check refuse a create whose id is not `RowIdOf` of its own right, design item and period. Built with requirements 5 and 6.
+- **Repo change for the key removal:** branch ip-r1/renewal-key-removal (C:\wt\iprenewalkey). No live step.
