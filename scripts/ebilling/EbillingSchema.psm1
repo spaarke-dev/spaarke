@@ -15,6 +15,8 @@
         relationship is already there, DEF-008). A refused duplicate is confirmed on a settled read before it counts.
       - MetadataCache retries (Invoke-WhilePropagating) for calls issued while a table created by this run propagates.
       - Add-Table / Add-Column / Add-Lookup / Add-LocalChoice / Add-AlternateKey / Add-ManyToMany.
+      - Set-LookupDeleteBehavior (the Delete behaviour of an EXISTING lookup's relationship, then publish; Add-Lookup
+        -EnforceDelete calls it) and Get-LookupDeleteGap (the read-only check of the same).
       - Set-PrimaryNameLength (exact row count, no false "has rows"; DEF-010), Set-PrimaryNameRequired (the required
         level in an entity-create body is ignored by Dataverse; DEF-006 / DEF-007), Set-LookupRequiredLevel,
         Set-ColumnRequiredLevel (never lowers a level, refuses to raise to SystemRequired while rows hold a null).
@@ -337,6 +339,8 @@ function Add-Column {
 # never cascades onto the child). Scripts that do not pass it are unchanged.
 # -RequiredLevel is what the create body asks for; Dataverse honours None and ApplicationRequired there, so a lookup that
 # must be SystemRequired is raised afterwards with Set-LookupRequiredLevel.
+# -EnforceDelete: a lookup that is ALREADY there is brought to -DeleteBehavior too (Set-LookupDeleteBehavior). Without it an existing
+# relationship is left as it is, so scripts that do not pass it are unchanged. Not for use with -Parental or -Cascade.
 # -MenuBehavior (UseCollectionName, UseLabel or DoNotDisplay) sets AssociatedMenuConfiguration, the entry the relationship adds to
 # the TARGET table's Related menu. Left empty the body carries none (the platform default: the entry is shown), so scripts that do
 # not pass it are unchanged. Task 088 passes DoNotDisplay.
@@ -344,6 +348,7 @@ function Add-Lookup {
     param(
         [string]$Column, [string]$SchemaName, [string]$RelSchema, [string]$Target, [string]$Display, [string]$Description,
         [string]$DeleteBehavior = 'RemoveLink', [string]$RequiredLevel = 'None', [switch]$Parental, [hashtable]$Cascade = $null,
+        [switch]$EnforceDelete,
         [ValidateSet('', 'UseCollectionName', 'UseLabel', 'DoNotDisplay')][string]$MenuBehavior = ''
     )
     $table = $script:Entity
@@ -358,6 +363,7 @@ function Add-Lookup {
             throw [EscalationException]::new("$table.$Column already exists as a lookup to '$($lk.Targets -join ',')' but this task needs '$Target'. Owner decision needed.")
         }
         $script:Skipped.Add($tally); Write-Host "  skipped  $Column (exists, Lookup -> $Target)" -ForegroundColor Yellow
+        if ($EnforceDelete) { Set-LookupDeleteBehavior -Table $table -Column $Column -Behavior $DeleteBehavior }
         return
     }
     if (-not (Test-TableKnown $Target)) {
@@ -388,9 +394,65 @@ function Add-Lookup {
     }
     if ($MenuBehavior) { $rel.AssociatedMenuConfiguration = @{ Behavior = $MenuBehavior; Group = 'Details'; Order = 10000 } }
     $r = Invoke-DvCreate -Path 'RelationshipDefinitions' -Body $rel -Column $Column -ExpectedType 'Lookup'
-    if ($r -eq 'exists') { $script:Skipped.Add($tally); Write-Host "  skipped  $Column (exists, found via create refusal)" -ForegroundColor Yellow; return }
+    if ($r -eq 'exists') {
+        $script:Skipped.Add($tally); Write-Host "  skipped  $Column (exists, found via create refusal)" -ForegroundColor Yellow
+        if ($EnforceDelete) { Set-LookupDeleteBehavior -Table $table -Column $Column -Behavior $DeleteBehavior }
+        return
+    }
     Wait-AttrVisible $Column
     $script:Created.Add($tally); Write-Host "  CREATED  $Column (Lookup -> $Target$note)" -ForegroundColor Green
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Delete behaviour of an existing lookup
+# ---------------------------------------------------------------------------------------------------------------
+
+# The many-to-one relationship behind a lookup column; $null when none can be read.
+function Get-LookupRelationship([string]$Table, [string]$Column) {
+    $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$Column'&`$select=SchemaName,ReferencedEntity,CascadeConfiguration" -Retries 1
+    return @($rels.value) | Select-Object -First 1
+}
+
+# Read only. $null when the relationship of the lookup has Delete = -Behavior, else the gap in words. A relationship that
+# cannot be read is a gap, never a pass.
+function Get-LookupDeleteGap([string]$Table, [string]$Column, [string]$Behavior) {
+    $rel = Get-LookupRelationship $Table $Column
+    if (-not $rel) { return "$Table.$Column delete behaviour could not be read, expected $Behavior" }
+    if ($rel.CascadeConfiguration.Delete -ne $Behavior) { return "$Table.$Column delete behaviour is $($rel.CascadeConfiguration.Delete), expected $Behavior" }
+    return $null
+}
+
+# Changes ONLY CascadeConfiguration.Delete of the lookup's relationship and publishes both tables; does nothing when the
+# value is already the wanted one. The update is a PUT of the full definition (the Web API has no partial update for
+# relationship metadata; same form as scripts/Set-DocumentLinkDeleteRestrict.ps1).
+function Set-LookupDeleteBehavior {
+    param([string]$Table, [string]$Column, [ValidateSet('RemoveLink', 'Restrict')][string]$Behavior)
+    $found = Get-LookupRelationship $Table $Column
+    if (-not $found) { throw "$Table.$Column exists but its relationship cannot be read; its delete behaviour was not checked. Re-run." }
+    $was = $found.CascadeConfiguration.Delete
+    if ($was -eq $Behavior) { return }
+    $tally = "$(Format-Tally $Table $Column) delete $Behavior"
+    if ($script:DryRun) { $script:Changed.Add($tally); Write-Host "  WOULD SET $Column delete behaviour $was -> $Behavior" -ForegroundColor Cyan; return }
+    $read = "RelationshipDefinitions(SchemaName='$($found.SchemaName)')/Microsoft.Dynamics.CRM.OneToManyRelationshipMetadata"
+    $rel = Invoke-Dv -Path $read
+    $body = [ordered]@{ '@odata.type' = 'Microsoft.Dynamics.CRM.OneToManyRelationshipMetadata' }
+    foreach ($p in $rel.PSObject.Properties) {
+        if ($p.Name -like '@odata.*' -or $p.Name -like '*@odata.*') { continue }
+        $body[$p.Name] = $p.Value
+    }
+    $body.CascadeConfiguration.Delete = $Behavior
+    # MSCRM.MergeLabels keeps any label translations the PUT body does not carry.
+    Invoke-Dv -Path "RelationshipDefinitions($($rel.MetadataId))" -Method PUT -Body $body -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null
+    # Relationship metadata is read through a cache: an immediate read-back can still show the old value.
+    $after = $null
+    for ($i = 0; $i -lt 24; $i++) {
+        $after = Invoke-Dv -Path $read
+        if ($after.CascadeConfiguration.Delete -eq $Behavior) { break }
+        Start-Sleep -Seconds 5
+    }
+    if ($after.CascadeConfiguration.Delete -ne $Behavior) { throw "$($found.SchemaName) still reads Delete = $($after.CascadeConfiguration.Delete) after the update." }
+    Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$Table</entity><entity>$($found.ReferencedEntity)</entity></entities></importexportxml>" } | Out-Null
+    $script:Changed.Add($tally); Write-Host "  CHANGED  $Column delete behaviour $was -> $Behavior (published)" -ForegroundColor Green
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -900,6 +962,6 @@ Export-ModuleMember -Function @(
     'Add-Column', 'Add-Lookup', 'Add-LocalChoice', 'Get-PicklistLabels', 'Add-Table',
     'New-StringDef', 'New-MemoDef', 'New-MoneyDef', 'New-DateOnlyDef', 'New-DateTimeDef',
     'Get-RowCountExact', 'Get-ReadAllRowsGap', 'Set-PrimaryNameLength', 'Set-PrimaryNameRequired', 'Set-ColumnRequiredLevel',
-    'Set-LookupRequiredLevel', 'Set-StringRequiredLevel', 'Set-PicklistRequiredLevel', 'Set-IntegerRequiredLevel',
+    'Set-LookupRequiredLevel', 'Get-LookupRelationship', 'Get-LookupDeleteGap', 'Set-LookupDeleteBehavior', 'Set-StringRequiredLevel', 'Set-PicklistRequiredLevel', 'Set-IntegerRequiredLevel',
     'Get-Keys', 'Add-AlternateKey', 'Get-ManyToMany', 'Add-ManyToMany'
 )

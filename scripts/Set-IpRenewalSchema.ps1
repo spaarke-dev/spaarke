@@ -44,6 +44,8 @@
 
     The onboarding lookup sprk_importbatchid (-> sprk_importbatch) is added only when onboarding's sprk_importbatch table
     exists in the environment; otherwise it is reported as DEFERRED (a later column-only change, notes/defer-issues.md).
+    Its relationship is Delete = Restrict (a batch with rows cannot be deleted): -Apply also corrects an existing one and
+    publishes; -Verify fails on any other value.
 
     Solution (ADR-027): everything is created under the -SolutionUniqueName header (default SpaarkeMaster). The unpacked
     source sync and the solution version bump are task 067. The form, subgrid and views are scripts/Deploy-IpMatterManagementUi.ps1.
@@ -466,7 +468,11 @@ function Read-Checks {
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
     if (-not $ib) { Report 'DEFERRED' "$ImportBatchTable does not exist in this environment: $Renewal.sprk_importbatchid not added (notes/defer-issues.md; later column-only change)" }
     elseif ($hasTable) {
-        if (-not (Get-Attr $Renewal 'sprk_importbatchid')) { Report 'MISSING' "$Renewal.sprk_importbatchid (onboarding's $ImportBatchTable exists)" } else { Report 'OK' "$Renewal.sprk_importbatchid" }
+        if (-not (Get-Attr $Renewal 'sprk_importbatchid')) { Report 'MISSING' "$Renewal.sprk_importbatchid (onboarding's $ImportBatchTable exists)" }
+        else {
+            $gap = Get-LookupDeleteGap $Renewal 'sprk_importbatchid' 'Restrict'
+            if ($gap) { Report 'FAIL' $gap } else { Report 'OK' "$Renewal.sprk_importbatchid (delete Restrict)" }
+        }
     }
 
     if (-not $hasTable) { return }
@@ -650,7 +656,7 @@ try {
             foreach ($c in $t.Columns) { Add-SpecColumn $t.Name $c }
             if ($importBatchKnown) {
                 Add-Lookup -Column 'sprk_importbatchid' -SchemaName 'sprk_ImportBatchId' -RelSchema "sprk_importbatch_$($t.Name)_importbatchid" -Target $ImportBatchTable `
-                    -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay
+                    -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay -DeleteBehavior 'Restrict' -EnforceDelete
             }
             else { Write-Host "  DEFERRED $($t.Name).sprk_importbatchid: $ImportBatchTable does not exist yet (notes/defer-issues.md)" -ForegroundColor DarkYellow }
         }
