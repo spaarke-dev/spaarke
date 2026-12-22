@@ -371,40 +371,27 @@ internal static class IpFactReadModel
 
     /// <summary>
     /// Contract 1.6.0, §1.12 (task 064c-1): the standing instruction as <see cref="IpFactCodes.InstructionChain"/> resolves it, the SAME resolver W5 uses.
-    /// The top is the first level (right, procedural parent, family) that holds an instruction, as in 1.5.0: <c>code</c>, <c>source</c>, <c>fromPeriod</c>
-    /// and the supplying level's <c>serviceStartDate</c>. <c>belowFromPeriod</c> is what resolves for the periods before that from-period.
+    /// The top is the first level (right, procedural parent, family) that holds an instruction, as in 1.5.0. <c>belowFromPeriod</c> is what resolves
+    /// for the periods before its from-period, nested at most <see cref="IpFactCodes.MaxInstructionDepth"/> levels. Every level has the same members;
+    /// <c>serviceStartDate</c> is the date of the level that supplied that <c>code</c>.
     /// </summary>
     private static JsonObject RenewalInstruction(IpFactRight right, IpFactRight? parent, IpFactFamily? family)
     {
         var chain = IpFactCodes.InstructionChain(
         [
-            new(IpFactCodes.InstructionSourceRight, right.RenewalInstruction, right.RenewalInstructionFromPeriod),
-            new(IpFactCodes.InstructionSourceParent, parent?.RenewalInstruction, parent?.RenewalInstructionFromPeriod),
-            new(IpFactCodes.InstructionSourceFamily, family?.RenewalInstruction, family?.RenewalInstructionFromPeriod),
+            new(IpFactCodes.InstructionSourceRight, right.RenewalInstruction, right.RenewalInstructionFromPeriod, right.RenewalServiceStartDate),
+            new(IpFactCodes.InstructionSourceParent, parent?.RenewalInstruction, parent?.RenewalInstructionFromPeriod, parent?.RenewalServiceStartDate),
+            new(IpFactCodes.InstructionSourceFamily, family?.RenewalInstruction, family?.RenewalInstructionFromPeriod, family?.RenewalServiceStartDate),
         ]);
-        var serviceStart = chain.Source switch
-        {
-            IpFactCodes.InstructionSourceRight => right.RenewalServiceStartDate,
-            IpFactCodes.InstructionSourceParent => parent?.RenewalServiceStartDate,
-            IpFactCodes.InstructionSourceFamily => family?.RenewalServiceStartDate,
-            _ => null,
-        };
-        return new JsonObject
-        {
-            ["code"] = chain.Code,
-            ["source"] = chain.Source,
-            ["fromPeriod"] = chain.FromPeriod,
-            ["serviceStartDate"] = Date(serviceStart),
-            ["belowFromPeriod"] = chain.BelowFromPeriod is { } below ? Below(below) : null,
-        };
+        return Node(chain);
 
-        // { code, source, fromPeriod, belowFromPeriod }, nested at most IpFactCodes.MaxInstructionDepth levels (task 064c-1).
-        static JsonObject Below(IpInstructionChain c) => new()
+        static JsonObject Node(IpInstructionChain c) => new()
         {
             ["code"] = c.Code,
             ["source"] = c.Source,
             ["fromPeriod"] = c.FromPeriod,
-            ["belowFromPeriod"] = c.BelowFromPeriod is { } next ? Below(next) : null,
+            ["serviceStartDate"] = Date(c.ServiceStartDate),
+            ["belowFromPeriod"] = c.BelowFromPeriod is { } below ? Node(below) : null,
         };
     }
 
@@ -514,14 +501,17 @@ internal sealed record IpFactFamily(
     Guid Id, long? IpType, Guid? FirstFilingRightId, DateOnly? EarliestPriorityDate, Guid? ClientId,
     long? RenewalInstruction, int? RenewalInstructionFromPeriod, DateOnly? RenewalServiceStartDate, long? RenewalScope = null);
 
-/// <summary>One level a renewal instruction can sit on (<see cref="IpFactCodes.InstructionFor"/>): its source code, the instruction option value and the from-period.</summary>
-internal sealed record IpInstructionLevel(string Source, long? Instruction, int? FromPeriod);
+/// <summary>One level a renewal instruction can sit on (<see cref="IpFactCodes.InstructionFor"/>): its source code, the instruction option value, the
+/// from-period and the renewal service start date the level holds (each level has its own).</summary>
+internal sealed record IpInstructionLevel(string Source, long? Instruction, int? FromPeriod, DateOnly? ServiceStartDate);
 
-/// <summary>The instruction that resolves for one period: the code, the level that supplied it (<c>DEFAULT</c> when none) and that level's from-period.</summary>
-internal sealed record IpInstructionAt(string Code, string Source, int? FromPeriod);
+/// <summary>The instruction that resolves for one period: the code, the level that supplied it (<c>DEFAULT</c> when none) and that level's from-period
+/// and service start date.</summary>
+internal sealed record IpInstructionAt(string Code, string Source, int? FromPeriod, DateOnly? ServiceStartDate);
 
-/// <summary>One node of the fact document's resolution (<see cref="IpFactCodes.InstructionChain"/>): a level, and what the periods before its from-period resolve to.</summary>
-internal sealed record IpInstructionChain(string Code, string Source, int? FromPeriod, IpInstructionChain? BelowFromPeriod);
+/// <summary>One node of the fact document's resolution (<see cref="IpFactCodes.InstructionChain"/>): a level (with its own
+/// service start date), and what the periods before its from-period resolve to.</summary>
+internal sealed record IpInstructionChain(string Code, string Source, int? FromPeriod, DateOnly? ServiceStartDate, IpInstructionChain? BelowFromPeriod);
 
 /// <summary>A <c>sprk_ipfilingtype_ref</c> row: its code and the hidden route, kind and subtype choices.</summary>
 internal sealed record IpFactFilingType(Guid Id, string? Code, long? Route, long? FilingKind, long? Subtype, long? IpType, string? ContentVersion);
@@ -798,10 +788,10 @@ internal static class IpFactCodes
         foreach (var level in HoldingInstruction(levels))
         {
             if (level.FromPeriod is not { } from || period >= from)
-                return new IpInstructionAt(InstructionCodeOf(level.Instruction), level.Source, level.FromPeriod);
+                return new IpInstructionAt(InstructionCodeOf(level.Instruction), level.Source, level.FromPeriod, level.ServiceStartDate);
         }
 
-        return new IpInstructionAt(InstructionDefaultCode, InstructionSourceDefault, null);
+        return new IpInstructionAt(InstructionDefaultCode, InstructionSourceDefault, null, null);
     }
 
     /// <summary>
@@ -819,10 +809,23 @@ internal static class IpFactCodes
         for (var i = holders.Count - 1; i >= 0; i--)
         {
             var h = holders[i];
-            below = new IpInstructionChain(InstructionCodeOf(h.Instruction), h.Source, h.FromPeriod, h.FromPeriod is > 1 ? below : null);
+            below = new IpInstructionChain(
+                InstructionCodeOf(h.Instruction), h.Source, h.FromPeriod, h.ServiceStartDate, h.FromPeriod is > 1 ? below : null);
         }
 
-        return below ?? new IpInstructionChain(InstructionDefaultCode, InstructionSourceDefault, null, null);
+        return below ?? new IpInstructionChain(InstructionDefaultCode, InstructionSourceDefault, null, null, null);
+    }
+
+    /// <summary>
+    /// Whether the period <paramref name="at"/> was resolved for is due before the renewal service starts (contract 1.6.0, §1.12). The service start
+    /// date is the one of the level that covers the period, which <see cref="InstructionFor"/> put on <paramref name="at"/>; the date itself is in
+    /// service. A level with no service start date is never before it. With one and no due date the answer is true: the service is not shown to
+    /// have started.
+    /// </summary>
+    internal static bool IsBeforeServiceStart(IpInstructionAt at, DateOnly? dueDate)
+    {
+        ArgumentNullException.ThrowIfNull(at);
+        return at.ServiceStartDate is { } start && (dueDate is not { } due || due < start);
     }
 
     private static IEnumerable<IpInstructionLevel> HoldingInstruction(IReadOnlyList<IpInstructionLevel> levels)

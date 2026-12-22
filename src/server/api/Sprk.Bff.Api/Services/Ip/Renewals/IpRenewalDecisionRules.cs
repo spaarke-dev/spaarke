@@ -57,19 +57,25 @@ internal sealed record IpRenewalRightStatus(bool Active, long? Lifecycle, string
 
 /// <summary>
 /// The stored data a standing instruction is derived from, read as the application under the lease (uac-r2 condition 3): the right's
-/// instruction, from-period and scope, its procedural parent's instruction and from-period, and its family's instruction, from-period and scope.
+/// instruction, from-period and scope, its procedural parent's instruction and from-period, and its family's instruction, from-period and scope;
+/// and each level's service start date.
 /// </summary>
 internal sealed record IpRenewalStandingFacts(
     long? RightInstruction, int? RightFromPeriod, long? RightScope,
     long? ParentInstruction, int? ParentFromPeriod,
     long? FamilyInstruction, int? FamilyFromPeriod, long? FamilyScope)
 {
+    // Each level's own service start date (fact contract 1.6.0, §1.12): it belongs to the level that covers the period.
+    public DateOnly? RightServiceStart { get; init; }
+    public DateOnly? ParentServiceStart { get; init; }
+    public DateOnly? FamilyServiceStart { get; init; }
+
     /// <summary>The three levels in resolution order, for <see cref="IpFactCodes.InstructionFor"/> (task 064c-1): the ONE resolver.</summary>
     internal IReadOnlyList<IpInstructionLevel> InstructionLevels =>
     [
-        new(IpFactCodes.InstructionSourceRight, RightInstruction, RightFromPeriod),
-        new(IpFactCodes.InstructionSourceParent, ParentInstruction, ParentFromPeriod),
-        new(IpFactCodes.InstructionSourceFamily, FamilyInstruction, FamilyFromPeriod),
+        new(IpFactCodes.InstructionSourceRight, RightInstruction, RightFromPeriod, RightServiceStart),
+        new(IpFactCodes.InstructionSourceParent, ParentInstruction, ParentFromPeriod, ParentServiceStart),
+        new(IpFactCodes.InstructionSourceFamily, FamilyInstruction, FamilyFromPeriod, FamilyServiceStart),
     ];
 }
 
@@ -206,7 +212,8 @@ internal static class IpRenewalDecisionRules
     internal const string DecisionRecordInvalidCode = "ip_renewal.decision_record_invalid";
 
     /// <summary>Not an error (standing path): the stored data decides nothing for this period (no standing instruction, ASK, paid by another
-    /// channel (owner O2), below the instruction's from-period, Monitor only (owner O5)), or a user's decision stands. Nothing is written.</summary>
+    /// channel (owner O2), below the instruction's from-period, due before the service start, Monitor only (owner O5)), or a user's decision stands.
+    /// Nothing is written.</summary>
     internal const string NoStandingDecisionCode = "ip_renewal.no_standing_decision";
 
     /// <summary>
@@ -434,8 +441,10 @@ internal static class IpRenewalDecisionRules
     /// procedural parent, family, by <see cref="IpFactCodes.InstructionFor"/> (task 064c-1: the one resolver the fact document uses): the first
     /// level whose instruction applies to the period. Before a level's from-period the period is the next level up's (contract 1.6.0, §1.12),
     /// and ASK when no level above holds an instruction. Only PAY_AUTO and DO_NOT_RENEW decide; ASK and PAID_OTHER_CHANNEL (owner O2) decide nothing.
+    /// PAY_AUTO decides only a period due on or after the covering level's service start date (<see cref="IpFactCodes.IsBeforeServiceStart"/>):
+    /// before it, or with no <paramref name="dueDate"/> on the row, a person decides.
     /// </summary>
-    internal static IpRenewalStandingDerivation StandingDecisionOf(IpRenewalStandingFacts facts, int period)
+    internal static IpRenewalStandingDerivation StandingDecisionOf(IpRenewalStandingFacts facts, int period, DateOnly? dueDate)
     {
         ArgumentNullException.ThrowIfNull(facts);
         var scope = IpFactCodes.ResolveRenewalScope(facts.RightScope, facts.FamilyScope);
@@ -451,7 +460,7 @@ internal static class IpRenewalDecisionRules
             "DO_NOT_RENEW" => IpRenewalDecisionKey.DoNotRenew,
             _ => null,
         };
-        return decision is null
+        return decision is null || (decision == IpRenewalDecisionKey.PayAuto && IpFactCodes.IsBeforeServiceStart(resolved, dueDate))
             ? new(null, null, NoStandingDecisionCode)
             : new(decision, resolved.Source, WrittenCode);
     }

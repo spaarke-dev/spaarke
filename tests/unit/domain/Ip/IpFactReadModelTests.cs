@@ -434,7 +434,7 @@ public class IpFactReadModelTests
     private static JsonObject InstructionOf(JsonObject doc) => doc["renewalInstruction"]!.AsObject();
 
     [Fact]
-    public void RenewalInstruction_HasExactlyTheContractsMembers_AndEveryNestedLevelHasThree()
+    public void RenewalInstruction_HasExactlyTheContractsMembers_AtEveryLevel()
     {
         var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (PayAutoValue, 7, "2027-01-01"),
             parentInstruction: DoNotRenewValue, parentInstructionFrom: 4, familyInstruction: PayAutoValue, familyInstructionFrom: 2);
@@ -442,8 +442,8 @@ public class IpFactReadModelTests
         var top = InstructionOf(doc);
         top.Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "serviceStartDate", "belowFromPeriod");
         var below = top["belowFromPeriod"]!.AsObject();
-        below.Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "belowFromPeriod");
-        below["belowFromPeriod"]!.AsObject().Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "belowFromPeriod");
+        below.Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "serviceStartDate", "belowFromPeriod");
+        below["belowFromPeriod"]!.AsObject().Select(p => p.Key).Should().Equal("code", "source", "fromPeriod", "serviceStartDate", "belowFromPeriod");
     }
 
     [Fact]
@@ -490,9 +490,9 @@ public class IpFactReadModelTests
             {
               "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 7, "serviceStartDate": "2027-01-01",
               "belowFromPeriod": {
-                "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 4,
+                "code": "DO_NOT_RENEW", "source": "PARENT", "fromPeriod": 4, "serviceStartDate": null,
                 "belowFromPeriod": {
-                  "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 2,
+                  "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": 2, "serviceStartDate": null,
                   "belowFromPeriod": null
                 }
               }
@@ -534,7 +534,7 @@ public class IpFactReadModelTests
                 var (code, source) = ReadAt(InstructionOf(doc), period);
                 var expected = IpFactCodes.InstructionFor(levels.InstructionLevels, period);
                 (code, source).Should().Be((expected.Code, expected.Source), $"right {r}/{rf}, parent {p}/{pf}, family {f}/{ff} at period {period}");
-                var derived = IpRenewalDecisionRules.StandingDecisionOf(levels, period);
+                var derived = IpRenewalDecisionRules.StandingDecisionOf(levels, period, null);
                 derived.Decision.Should().Be(code switch { "PAY_AUTO" => IpRenewalDecisionKey.PayAuto, "DO_NOT_RENEW" => IpRenewalDecisionKey.DoNotRenew, _ => null });
                 if (derived.Decision is not null)
                     derived.Source.Should().Be(source);
@@ -574,6 +574,7 @@ public class IpFactReadModelTests
         Text("asset.renewalInstruction.belowFromPeriod.belowFromPeriod.source").Should().Be("FAMILY");
         read.Facts.TryGet("asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod", out var from).Should().BeTrue();
         from!.Integer.Should().Be(2);
+        read.Facts.TryGet("asset.renewalInstruction.belowFromPeriod.serviceStartDate", out _).Should().BeTrue("a held null: every level carries the member");
     }
 
     // =====================================================================================
