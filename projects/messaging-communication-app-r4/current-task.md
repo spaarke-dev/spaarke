@@ -1,17 +1,17 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-15 (#4314 option 1 pushed, in uac-r2 review; 16/18 tasks done; 030 and 090 blocked)
+> **Last Updated**: 2026-12-22 (task 030 done; 17/18 tasks done; only 090 left)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | **PR #4314 (#4211 + #4212), uac-r2 review of the owner's option 1 (2026-12-15).** Head 47905edf61 pushed (commit 4e15772572 + a master merge). The Direct pair send is rechecked after the owner step and BEFORE enrichment (new order: index → owner step → recheck → enrich → grant again → arrived); the undo deletes participant rows, then the message, and keeps the pair thread. Full tests 63283 pass (1 load-flaky ExternalAccess test, passes alone); ArchTests 3481; publish −29.7 KB; no CVE. #4319 narrowed. PR body updated. Review request sent to uac-r2 2026-12-15; fix its findings, then merge when green. |
-| **Previously** | None runnable. Task 031 done 2026-12-13 (spaarke-acs-dev deleted with the owner's go, verified; owner confirmed sends before and after; notes/task-031-notes.md). Remaining: **030** (UAT of attach/open, blocked on #3880, word-add-in-r1) and **090** wrap-up (after 030; run /test-diet). |
+| **Active task** | None. **Next: 090 project wrap-up** (FULL, opus/high; includes /test-diet). Not started. |
+| **Previously** | Task 030 done 2026-12-22: UAT passes in all three hosts; D15 (#4423) fixed (PCF 1.18.17, d50202c91b), imported by the owner and re-tested on dev. Evidence: notes/task-030-uat.md. |
 | **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`. PR #4219 merged (447c149ce8), #4114 closed; dev runs candidate 81 (e919ae9070, gate PASS). |
 | **Portfolio** | Project Issue #3887, Board #2, Epic #431. Board says Tasks Completed = 12 (synced 2026-12-10); actual 16/18. Sync failed 2026-12-13: the gh token lacks `read:project`/`project` scope (`gh auth refresh -s project`). |
-| **Next action** | Wait for uac-r2's review of #4314; fix any F-class findings. **#3880 merged 2026-12-15 (PR #4320, 396ea25d18)**; it reaches the DEV BFF with uac-r2's next DEV deploy, after which task 030 UAT can run. Open follow-ups: #4236 (D10, SPA threads); #4318/#4319; close #3902 after an ACME deploy. |
+| **Next action** | **Ask the owner to approve a PR to master for the D15 fix** (PCF 1.18.17 is live on dev but the source is only on this branch, so a panel build from master would undo it). Close #4423 when merged. Then task 090. Open defects: D13 #4421, D14 #4422. Board sync and Type for #4421–#4423 blocked: gh token lacks project scope. |
 
 ## Open with the owner / others
 

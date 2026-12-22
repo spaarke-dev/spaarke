@@ -20,7 +20,7 @@ namespace Sprk.Bff.Api.Tests.Seam.Communication;
 /// Vertical-slice seam (ADR-038) for FR-B3 — the user-upload ("Save to Spaarke") capture path. Wires the REAL
 /// <see cref="EmailUploadCaptureService"/> → REAL <see cref="IncomingAssociationResolver"/> (real rungs, real
 /// <see cref="AssociationStatusMapper"/> + <see cref="AutoFileGate"/> over real <see cref="AutoFileOptions"/>),
-/// faking only the Dataverse boundary and the separately-tested enrichment step. Proves a user-saved email is
+/// faking only the Dataverse boundary and the job queue its enrichment goes to (task 165; tested in CommunicationPostSendTests). Proves a user-saved email is
 /// routed through the SAME association engine as mailbox capture (parity), deduped structurally on
 /// internet-message-id (FR-C1 / NFR-02), and that the whole capture is non-fatal (NFR-04) — a router-unit test
 /// alone would not exercise this slice.
@@ -31,14 +31,13 @@ public sealed class EmailUploadCaptureSeamTests
 
     /// <summary>
     /// Builds the real capture service over the real association spine, faking the Dataverse boundary and the
-    /// enrichment step. <paramref name="dv"/> doubles as BOTH the race-proof create seam
+    /// job queue. <paramref name="dv"/> doubles as BOTH the race-proof create seam
     /// (<see cref="ICommunicationDataverseService"/>) and the rung/resolver Dataverse boundary
     /// (<see cref="IGenericEntityService"/>) — the production composite implements both.
     /// </summary>
     private static EmailUploadCaptureService BuildCapture(
         Mock<IDataverseService> dv,
-        out List<(Guid Id, Dictionary<string, object> Fields)> writes,
-        Mock<ICommunicationEnrichmentService>? enrichment = null)
+        out List<(Guid Id, Dictionary<string, object> Fields)> writes)
     {
         var captured = new List<(Guid, Dictionary<string, object>)>();
         writes = captured;
@@ -61,10 +60,9 @@ public sealed class EmailUploadCaptureSeamTests
         var resolver = new IncomingAssociationResolver(
             rungs, dv.Object, dv.Object, mapper, Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(), new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<IncomingAssociationResolver>.Instance);
 
-        var enrich = enrichment ?? new Mock<ICommunicationEnrichmentService>();
-
         return new EmailUploadCaptureService(
-            dv.Object, resolver, enrich.Object, new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<EmailUploadCaptureService>.Instance);
+            dv.Object, resolver, Sprk.Bff.Api.Tests.TestInfrastructure.EmailCaptureEnrichmentQueue.Accepting(), Sprk.Bff.Api.Tests.TestInfrastructure.EmailCaptureEnrichmentQueue.NoScope,
+            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(), NullLogger<EmailUploadCaptureService>.Instance);
     }
 
     private static SaveRequest EmailSave(string? internetMessageId, SaveEntityReference? target)
@@ -157,8 +155,7 @@ public sealed class EmailUploadCaptureSeamTests
         dv.Setup(d => d.UpdateAsync("sprk_communication", It.IsAny<Guid>(),
                 It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("dataverse down"));
-        var enrichment = new Mock<ICommunicationEnrichmentService>();
-        var capture = BuildCapture(dv, out _, enrichment);
+        var capture = BuildCapture(dv, out _);
 
         var request = EmailSave("<err@x.com>",
             new SaveEntityReference { EntityType = "Matter", EntityId = Guid.NewGuid() });
