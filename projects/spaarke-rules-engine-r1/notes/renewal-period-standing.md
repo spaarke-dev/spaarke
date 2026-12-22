@@ -31,7 +31,7 @@ Across deliveries, on Settled: nothing created yet, create nothing; some open Ta
 | 3 | IP's PeriodStanding commit reviewed (with 405c) and landed | in progress |
 | 4 | Engine tasks 405d, 405e, 405f and 405g landed; 405d and 405e each with a test that a reopened period gets its open Tasks back | not started |
 | 5 | The switch's own code: `RaiseRenewalHandler.ApplyAsync` refuses when off, and tests pin the accepted values | built (e13650f4dc), not landed |
-| 6 | Field security live, the full list from 405a and 064c section 6.1: `sprk_lifecycle`, `sprk_officetimezone`, grace end, due date, `sprk_event.sprk_intentkey`; the `sprk_iprenewal` outcome, decision, actor and payment facts, and every other column the Settled test reads; the closed reason on the right. `-Verify` passes on the target environment | not live |
+| 6 | Field security live, the full list from 405a and 064c section 6.1: `sprk_lifecycle`, `sprk_officetimezone`, grace end, due date, `sprk_event.sprk_intentkey`; the `sprk_iprenewal` outcome, decision, actor and payment facts, and every other column the Settled test reads; the closed reason on the right. `-Verify` passes on the target environment | not live. **Blocked in part:** `sprk_lifecycle` and `sprk_closedreasonid` can't be secured until IP's stage change checks the caller's field-level access (DEF-40 item (c), not built); IP has asked uac-r2 to rule on the order |
 | 7 | Native Create and Delete on `sprk_iprenewal` removed from the IP roles, and verified on the target environment | not done |
 | 8 | All of it in one deployed build that has passed uac-r2's gate with the switch still off | - |
 | 9 | Then the setting, as its own step, by uac-r2 on the owner's go | - |
