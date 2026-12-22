@@ -21,7 +21,7 @@
 ## Review queue, in order
 1. **IP PeriodStanding + rules 405c**, 52ed27911a (ip-r1/period-standing-final; export `r405c`): two passes. First ask rules-engine-r1 where the rules part of 405c is and which base to use.
 2. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes, only after they say CI is green. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
-3. **ebilling #4460**: pass 1 done, CHANGES sent; on the new head check the diff from d20b89b514, then pass 2 (tests).
+3. **ebilling #4460**, b304dcc364 (export `r4460`, `r4460.diff`, `r4460-fix.diff`): pass 1 done and its fix diff ACCEPTED; pass 2 (tests) next free slot; tell the reviewer not to read `r4460-p1`.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
 5. **Rules 405b part 1**: two passes on the merged sha to come.
 - For #4460 and #4470 confirm "Full Unit Tests (Debug) / rest" is green myself.
