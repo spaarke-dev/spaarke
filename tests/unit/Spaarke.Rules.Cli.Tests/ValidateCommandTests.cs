@@ -85,6 +85,25 @@ public sealed class ValidateCommandTests
         load.Out.Should().Contain("warning RV026");
     }
 
+    [Theory(DisplayName = "405i: a rule that sets the service-start flag exits 1 with RV069 at the load and the publish stage; the same tree without the flag exits 0")]
+    [InlineData("load")]
+    [InlineData("publish")]
+    public void ServiceStartFlag_ExitsOne(string stage)
+    {
+        using var flagged = TempContent.WithValidRule();
+        flagged.AddCycleRule(serviceStartFlag: true);
+        using var control = TempContent.WithValidRule();
+        control.AddCycleRule(serviceStartFlag: false);
+
+        var refused = Cli.Run("validate", flagged.Root, "--stage", stage);
+        var passed = Cli.Run("validate", control.Root, "--stage", stage);
+
+        passed.Exit.Should().Be(ExitCodes.Ok, passed.Out + passed.Err);
+        passed.Out.Should().Contain("Validated 2 rule file(s)").And.NotContain("RV069");
+        refused.Exit.Should().Be(ExitCodes.Errors, refused.Out);
+        refused.Out.Should().Contain("error RV069 rules/US/PAT/US-PAT-MAINTENANCE.json#/cycle/paidOtherChannelBeforeServiceStart");
+    }
+
     [Fact(DisplayName = "validate (negative): a malformed catalog exits 1 and the rule check is not drowned out by it")]
     public void MalformedCatalog_ExitsOne()
     {

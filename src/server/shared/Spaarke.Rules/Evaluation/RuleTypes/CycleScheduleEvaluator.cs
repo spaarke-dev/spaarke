@@ -26,7 +26,8 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// Abandoned (<see cref="CreateTaskIntent.ClosedOutcome"/>), with no reminders and no assignee roles: nobody acts on it. The second is the
 /// period's ordinary due and grace Tasks. The instruction alone does not settle the period: IP may refuse to record the abandonment, or not have
 /// been asked, and then somebody must have the open Tasks.</para>
-/// <para>A period due before the renewal service start date (parameter 14b) is raised as paid by another channel, with no Task.
+/// <para>A period due before the renewal service start date (parameter 14b) is raised as paid by another channel, with no Task. A rule that sets
+/// that parameter is refused until the conditions in the 405i brief are met (RV069): it plans no intent and says so as a content defect.
 /// The plan is whole or nothing: a missing fact, a content defect or a roll outside coverage plans no intent and says why. A start
 /// Action that arrives while the right is outside the start stages plans no intent and says so with an informational
 /// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7). A right whose renewal scope is off plans no intent and says so with an

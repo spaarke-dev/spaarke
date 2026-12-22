@@ -290,6 +290,11 @@ internal static class ValidatorCases
         cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a month grace counted from the due date", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Set("/cycle/graceAndWindowFrom", "due"))));
         cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a grace in days and no window", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Set("/cycle/grace/period", "P30D"), Remove("/cycle/windowOpenBefore"))));
         cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with no grace and no window", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Remove("/cycle/grace"), Remove("/cycle/windowOpenBefore"))));
+        cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "a cycle that sets the service-start flag, load stage", Cycle, Set("/cycle/paidOtherChannelBeforeServiceStart", true), RuleValidator.ServiceStartPointer, CaseRefs.Load));
+        cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "a cycle that sets the service-start flag, publish stage", Cycle, Set("/cycle/paidOtherChannelBeforeServiceStart", true), RuleValidator.ServiceStartPointer, CaseRefs.Publish));
+        cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "the Helios example, which shows every parameter", HeliosCycle, null, RuleValidator.ServiceStartPointer));
+        cases.Add(Quiet(DiagnosticCodes.CycleServiceStartRefused, "a cycle without the service-start flag", Cycle, refs: CaseRefs.Publish));
+        cases.Add(Quiet(DiagnosticCodes.CycleServiceStartRefused, "the Helios example without the flag: the other half of parameter 14 stays allowed", HeliosCycle, Remove("/cycle/paidOtherChannelBeforeServiceStart")));
 
         // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────
         cases.Add(Fire(DiagnosticCodes.OutcomeGateInvalid, "an external Email that is not a draft", "rule.invalid.external-email-auto.json", null, "/outcomes/1/gate"));

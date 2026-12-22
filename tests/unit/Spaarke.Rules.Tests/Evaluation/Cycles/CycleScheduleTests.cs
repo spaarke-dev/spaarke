@@ -860,24 +860,68 @@ public sealed class CycleScheduleTests
         Assert.Equal(["asset.parent.lastPaidPeriod"], Assert.Single(missing.Diagnostics).MissingFacts);
     }
 
-    [Fact(DisplayName = "P14b: a period due before the renewal service start is raised as paid by another channel, with no Task")]
-    public void P14b_PaidOtherChannelBeforeServiceStart()
+    /// <summary>The service start date the facts give: before the next period's due date (2024-05-20), after it, none, or not given at all.</summary>
+    public static TheoryData<string> ServiceStarts() => new() { "2024-01-01", "2025-01-01", "none", "missing" };
+
+    [Theory(DisplayName = "405i (P14b) must-fire: a stored rule that sets the service-start flag plans nothing and says why (RV069), whatever the service start date")]
+    [MemberData(nameof(ServiceStarts))]
+    public void P14b_ServiceStartFlag_IsRefused(string serviceStart)
     {
         var rule = Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true);
-        var start = ("asset.renewalInstruction.serviceStartDate", FactValue.OfDate(Date("2025-01-01")));
+        foreach (var instruction in new[] { "ASK", "DO_NOT_RENEW", "PAY_AUTO" })
+        {
+            var plan = Run(rule, ServiceStartFacts(serviceStart, instruction), baseDate: Date("2024-09-18"));
 
-        // Annuity 4 is due 2024-05-20, before the service start: recorded as paid elsewhere, no Task.
-        var before = Run(rule, Patent(Date("2024-09-18"), 3, 3, extra: [start]), baseDate: Date("2024-09-18"));
-        Assert.True(Raise(before).PaidOtherChannel);
-        Assert.Empty(before.Intents.OfType<CreateTaskIntent>());
+            Assert.Empty(plan.Intents);
+            var said = Assert.Single(plan.Diagnostics);
+            Assert.Equal(PlanDiagnosticKind.ContentDefect, said.Kind);
+            Assert.Equal(rule["ruleKey"]!.GetValue<string>(), said.RuleKey);
+            Assert.StartsWith("RV069: ", said.Message, StringComparison.Ordinal);
+        }
+    }
 
-        // Annuity 5 (2025-05-20) is after it: an ordinary period.
-        var after = Run(rule, Patent(Date("2024-09-18"), 4, 4, extra: [start]), baseDate: Date("2024-09-18"));
-        Assert.Null(Raise(after).PaidOtherChannel);
-        Assert.Single(after.Intents.OfType<CreateTaskIntent>());
+    [Theory(DisplayName = "405i (P14b) must-not-fire: the same rule without the flag plans its period and Task and never reads the service start date")]
+    [MemberData(nameof(ServiceStarts))]
+    public void P14b_WithoutTheFlag_PlansAsBefore(string serviceStart)
+    {
+        var plan = Run(Annuity(), ServiceStartFacts(serviceStart, "ASK"), baseDate: Date("2024-09-18"));
 
-        // No service start date: nothing is paid elsewhere.
-        Assert.Null(Raise(Run(rule, Patent(Date("2024-09-18"), 3, 3, extra: [("asset.renewalInstruction.serviceStartDate", FactValue.Null)]), baseDate: Date("2024-09-18"))).PaidOtherChannel);
+        Assert.Empty(plan.Diagnostics);
+        Assert.Equal(["period:4", "period:4/due"], Members(plan));
+        Assert.Null(Raise(plan).PaidOtherChannel);
+        Assert.Null(TraceFact(Raise(plan), "asset.renewalInstruction.serviceStartDate"));
+    }
+
+    [Fact(DisplayName = "405i: beside a rule with the flag, a rule without it plans exactly what it plans alone")]
+    public void P14b_OnlyTheFlaggedRulePlansNothing()
+    {
+        var facts = Patent(Date("2023-08-15"), extra: [("asset.renewalInstruction.serviceStartDate", FactValue.Null)]);
+        var flagged = Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true);
+        flagged["ruleKey"] = "US-PAT-ANNUITY-FLAGGED";
+        flagged["slot"] = "US-PAT-ANNUITY-FLAGGED";
+
+        var alone = Run(Maintenance(), facts);
+        var both = Evaluator.Evaluate(Ctx([Maintenance(), flagged], facts, Granted, Date("2023-08-15")));
+
+        Assert.NotEmpty(alone.Intents);
+        Assert.Equal(Members(alone), Members(both));
+        Assert.All(both.Intents, i => Assert.Equal("US-PAT-MAINTENANCE", i.Rule.RuleKey));
+        var said = Assert.Single(both.Diagnostics);
+        Assert.Equal("US-PAT-ANNUITY-FLAGGED", said.RuleKey);
+        Assert.StartsWith("RV069: ", said.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A right with periods 1 to 3 paid (period 4 is next), the standing instruction and the service start date.</summary>
+    private static FactSnapshot ServiceStartFacts(string serviceStart, string instruction)
+    {
+        const string Fact = "asset.renewalInstruction.serviceStartDate";
+        var facts = Patent(Date("2024-09-18"), 3, 3, extra: [(InstructionCode, FactValue.OfText(instruction))]);
+        return serviceStart switch
+        {
+            "missing" => facts,
+            "none" => With(facts, (Fact, FactValue.Null)),
+            _ => With(facts, (Fact, FactValue.OfDate(Date(serviceStart)))),
+        };
     }
 
     [Fact(DisplayName = "Legacy G8: a rule plans only the cycles whose unrolled due date is in its range")]
@@ -1100,17 +1144,6 @@ public sealed class CycleScheduleTests
 
         Assert.Equal(["period:2", "period:2/due", "period:2/grace"], Members(plan));
         Assert.Equal(PlanJson.Hash(Run(Maintenance(), Scoped("ENGINE_MANAGED", lastRecorded: 1, lastPaid: 1))), PlanJson.Hash(plan));
-    }
-
-    [Fact(DisplayName = "405c: a period paid by another channel (parameter 14b) stays the row alone, also under Do not renew: there is nothing to decide")]
-    public void DoNotRenew_PaidOtherChannel_RowOnly()
-    {
-        var rule = Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true);
-        var facts = Patent(Date("2024-09-18"), 3, 3, extra:
-            [(InstructionCode, FactValue.OfText("DO_NOT_RENEW")), ("asset.renewalInstruction.serviceStartDate", FactValue.OfDate(Date("2025-01-01")))]);
-        var plan = Run(rule, facts, baseDate: Date("2024-09-18"));
-        Assert.Equal(["period:4"], Members(plan));
-        Assert.True(Raise(plan).PaidOtherChannel);
     }
 
     [Fact(DisplayName = "405c (D2): the plan follows the period's latest decision through IP's renewal state: abandoned plans nothing; reversed plans it again; paid plans the next; on hold plans the same")]

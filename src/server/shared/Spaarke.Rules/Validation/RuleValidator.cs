@@ -25,6 +25,19 @@ namespace Spaarke.Rules.Validation;
 /// </remarks>
 public static class RuleValidator
 {
+    /// <summary>Where a rule sets the service-start flag (parameter 14b).</summary>
+    public const string ServiceStartPointer = "/cycle/paidOtherChannelBeforeServiceStart";
+
+    /// <summary>
+    /// The one check behind <see cref="DiagnosticCodes.CycleServiceStartRefused"/> (task 405i): why <paramref name="cycle"/> is refused, or null.
+    /// A cycle that sets <c>paidOtherChannelBeforeServiceStart</c> is refused until the conditions in the 405i brief are met. This validator asks
+    /// it (save and publish), the release importer asks it before anything is stored, and the planner asks it for a rule that is already stored.
+    /// </summary>
+    public static string? ServiceStartRefusal(ParametersCycleSchedule? cycle) =>
+        cycle is { PaidOtherChannelBeforeServiceStart: true }
+            ? "the cycle sets paidOtherChannelBeforeServiceStart, which is refused until the conditions for the service start date are met; leave it out"
+            : null;
+
     /// <summary>Validates rule JSON text: loads it strictly, then validates the document.</summary>
     /// <param name="json">The rule document text.</param>
     /// <param name="context">The reference data and stage; null means <see cref="RuleValidationContext.Empty"/>.</param>
