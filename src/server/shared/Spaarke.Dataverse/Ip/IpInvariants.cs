@@ -23,6 +23,7 @@ public static class IpInvariants
         new(IpNumbering.RightTable, 100, IpNumberCollisionCheck.Instance),
         new(IpNumbering.RightTable, 200, IpFamilyRequiredCheck.Instance),
         new(IpNumbering.RightTable, 300, IpClassificationCheck.Instance),
+        new(IpNumbering.RightTable, 400, IpBaseDateRequiredCheck.Instance),
         new(IpLinks.LinkTable, 100, IpLinkDerivation.Instance),
         new(IpLinks.LinkTable, 100, IpLinkCheck.Instance),
         new(IpParties.InventorLinkTable, 100, IpPartyRowCheck.Instance),
