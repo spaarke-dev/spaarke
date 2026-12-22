@@ -3611,3 +3611,11 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 - **What:** the role lacks the table privileges the rate card routes ask for.
 - **Fix (uac-r2 ruling):** Create only, at Basic, on card, rate and timekeeper, in a list of their own; the publish route asks Create plus prvWritesprk_ruleset plus Write on the card's Procedure; guards; one uac-r2 pass; live role step on the owner's go in uac-r2's session.
 - **Issue:** https://github.com/spaarke-dev/spaarke/issues/4466
+
+## ISS-085 — publishing, re-dating or retiring a Procedure version, or publishing a rate card, does not record who did it
+
+- **GitHub:** #4482. Found by uac-r2 reviewing PR #4460 (2026-12-22). Fix before a customer uses Procedures.
+
+## ISS-086 — dates, publish and retire of a Procedure version do not ask Read on the version
+
+- **GitHub:** #4483. Left out of PR #4460: the page's flags are per Procedure and would disagree with the routes. No effect with the shipped roles.

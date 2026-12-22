@@ -15,6 +15,7 @@
   - Next is uac-r2's: owner-team script dry run and role reads, `-Apply` on the owner's go in uac-r2's session, `-Verify`, then the BFF build (also a go). Change nothing live from here.
   - Then the owner retests create as Test User 1 (checklist section AT). Test as an administrator NOT homed in the root unit.
   - #4432 stays open for the page title "Whether the Procedure was created is not known" on a definite failure. Worktree `C:\wt080` can go once #4460 is merged.
+- **PR #4460 NEW HEAD b304dcc364b4532bfd2f984954e8f6be0dc5d6b2 (2026-12-22):** fixes for uac-r2's pass 1 (no answer = system_failure, timeouts, `sprk_procedure` writer-only). uac-r2 checks the diff from d20b89b514, then runs pass 2 on this head, then #4470. ontology-r1 must be told of the server commit after its sign-off. Hold this head. Filed ISS-085 (#4482), ISS-086 (#4483). Older head SHAs below are superseded.
 - **ISS-082 (#4452): PR #4460**, base master since the merge. Worktree `C:\wt082`, head abc98c141a.
   - `StoredFileService.GetCallerRightsOnParentAsync`: Read on the version plus Write on its Procedure (uac-r2 ruling; it read the source at 97bf2d8121 and agrees). `CanDraft` already needs Read on the rule set.
   - Publish size measured 2026-12-22: 43.490 MB both sides, 185 files, delta 0.000 (master 16f9b560a2). Master merged into the branch on GitHub (update-branch); `C:\wt082` is behind: pull when the local run has ended.
