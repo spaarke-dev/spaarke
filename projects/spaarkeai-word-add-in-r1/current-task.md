@@ -7,16 +7,13 @@
 | Field | Value |
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | 164 merged and live on the dev add-in site (#4467). 165 merged (#4462), in dev build 96 candidate `677b7e8079`, not deployed. 166 step 1: uac-r2's two passes are back, fix round in progress in `C:\wt166` (uncommitted) |
-| **Next Action** | 166: get `C:\wt166` test projects building, fill the pinned counts, prove each new test fails without its code, run suites, commit, send uac-r2 the new head with the diff from df14e6973a. Owner: go for build 96; Outlook check of 164 |
+| **Status** | 164 merged and live on the dev add-in site (#4467). 165 merged (#4462), in dev build 96 candidate `677b7e8079`, not deployed. 166 step 1: review list done, new head 3b43d6dbfd sent to uac-r2 for a diff check |
+| **Next Action** | 166: wait for uac-r2's check of `df14e6973a..3b43d6dbfd`; then merge master into the branch, rerun affected suites, push, open the PR, ask the owner to merge. Owner: go for build 96; Outlook check of 164 |
 
 ## Lanes
 - **165** — merged (4bddecfae8). Owed: owner's go for build 96 (asked, unanswered; uac-r2 deploys after the dev load test), then time a new email save (was 21.8 s).
 - **164** — merged (6cca022eba), confirmed live on the dev site 2026-12-22. Owed: the owner's Outlook check.
-- **166 step 1** — `C:\wt166`, `task/wai-166-change-filing-fewer-reads`, HEAD df14e6973a, not pushed. uac-r2 verdict: CHANGES, tests and comments only, no production defect. No third pass if production changes only in point 3 and the log line; uac-r2 checks the diff.
-  - Production edits done (builds 0/0): `RecordOwnerLookupCache.RequireRequestScoped` at every entry point and both `LookupCache` inits; `LogUnraisedFaults` in the family walk; two remarks.
-  - Tests written, ArchTests project builds: syntax-based parallel guard; cap/fault in one group both orders; level over 200 conditions; filed-between-two-questions; exact reconciler-pass counts (placeholders 0,0,0 in `FilingRouteOwnerLookupCacheTests` to fill from a run); pinned totals 159/220/226/225; walk rounds per place; pass cache refused everywhere.
-  - Then mutate: request cache to `Pass`, to `ReconcileBelowAsync`; fault beats cap; plain `Task.WhenAll`; drop each hand-on of the cache and the parallel flag; remove the scope check at 5847. Uncovered places (pair move `EmailDocumentFilingMirror.cs:452`, plain update, created/anchored/missing thread): test if easy, else file.
+- **166 step 1** — `C:\wt166`, `task/wai-166-change-filing-fewer-reads`, HEAD 3b43d6dbfd, committed, not pushed; keep HEAD until uac-r2 answers. All review points done; 38 of 43 hand-ons proven by mutation, the other five filed as #4485 (ISS-055). ArchTests 3619/3619; BFF 47,032 passed, 1 load timeout (passes alone).
   - R3 reader test: edit in step 2 only, under uac-r2's B4 limits.
 - **166 step 2** — separate PR after step 1 passes: one family walk, approved repeats, S19 parallel reads. Binding rulings and the call inventory: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).
 - Expected Change time after both steps: about 18-20 s, from 28 s.

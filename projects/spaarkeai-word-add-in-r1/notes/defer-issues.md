@@ -1517,3 +1517,15 @@ A secure-placed Word copy is filed to the pick P (direct lookup) and linked to t
 | **GitHub Issue** | [#4453](https://github.com/spaarke-dev/spaarke/issues/4453) |
 
 A repeat save of an email matches the earlier completed job without checking that its document still exists. A failed first lookup, or an unknown save result, still lets the user store a second .eml on another record.
+
+## ISS-055 — Filing change: five rare paths have no test that the request's cache reaches them
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | later |
+| **Filed** | 2026-12-22 |
+| **Source** | Task 166 step 1 mutation check (38 of 43 switches caught) |
+| **GitHub Issue** | [#4485](https://github.com/spaarke-dev/spaarke/issues/4485) |
+
+The regarding-pair move (cache and parallel opt-in) and three Secure-unit reads (release, unfiled facts, direct-message unfile). If a hand-on is dropped there, no test fails and the path makes extra Dataverse reads; owners and shares are unaffected.
