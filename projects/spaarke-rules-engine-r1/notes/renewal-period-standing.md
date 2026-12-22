@@ -12,24 +12,22 @@ Agreed between rules-engine-r1 and ip-module-r1 on 2026-12-22. uac-r2 has ruled 
 
 Unavailable is not a value: W3 answers `standing_pending` and the engine retries. On an AlreadyWritten re-send W5 needs one more query, to find its record; a fault there is `standing_pending`.
 
-## Settled needs evidence (uac-r2, binding)
+## Settled: what it rests on (uac-r2, binding; revised 2026-12-22)
 
-Settled leaves nobody with a Task, so it is never judged from the outcome alone. All three must hold, read under the right's lease; anything missing, unreadable as a fact or in conflict is Open, and a read fault is Unavailable:
+Settled leaves nobody with a Task. It holds only when the row is the engine's own renewal row for that right and period (its W3 id, verified as in 405a) and its stored state says it is finished. Anything in doubt is Open; a read fault is Unavailable.
 
-1. The row is the engine's own renewal row for that right and period (its W3 id, verified as in 405a).
-2. The outcome has the evidence its own writer leaves: an intact Decision Record for a person's Abandon, W5's payment facts for paid or paid elsewhere, the lapse writer's stamp for lapsed. An outcome whose writer leaves nothing checkable answers Open until field security is live on it.
-3. Nothing contradicts it, such as Paid with a later reopen or reinstatement.
+W5 may trust the stored outcome, decision, actor, payment facts and closed reason, because those columns join the field-security list that must be live before `Rules:IpRenewals:Enabled` goes on in any environment. IP pins the columns the test reads against that list. This replaces the earlier rule that each outcome needs its own writer's evidence.
 
 Across deliveries, on Settled: nothing created yet, create nothing; some open Tasks exist (due but not grace), create no more and leave them for 405g; only the record exists, create nothing.
 
 ## What later tasks owe
 
-Settled creates no Task, and two Settled cases can be reversed. The task that reverses one must create the period's ordinary open Tasks, with a test, because the stored plan will not (uac-r2):
+Settled creates no Task, and two Settled cases can be reversed. The task that reverses one must create the period's ordinary open Tasks, with a test, because the stored plan will not. uac-r2 makes this a condition for turning the switch on in any environment:
 
 - **405e (reconcile):** a person's Abandon changed to Pay or Hold.
 - **405d (reinstatement):** a lapsed right reinstated.
 
 ## Known limits
 
-- W5 trusts the stored outcome, decision and actor (#4395, DEF-40), so a wrong stored value could answer Settled and suppress Tasks. IP has raised this with uac-r2.
+- W5 trusts the stored outcome, decision and actor (#4395, DEF-40), so a wrong stored value could answer Settled and suppress Tasks. Field security on those columns closes this, and the switch stays off until it is live.
 - The client reverses between W5's confirmation and the record's creation. 405f's cross-check must cover it (uac-r2).
