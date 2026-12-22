@@ -345,3 +345,17 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-derivations`, branch `work/onb
 - **4d-2 also moves or places** `PartyRegardingColumns`, `SingleRootIntermediates`, `CarriableRootTypes` and the private-message test. ArchTests that name `CoreAncestorResolver.cs` by path must still scan the moved code, each with a must-fire: CommunicationBatchLinkNotFiling, DocumentAccessPermissionWriter, PrivateContextColumn, RecordFamilyEdges, SubmissionSourceEmailLinkNotFiling, FeatureRolePrivilege. uac-r2 must agree too (`RecordContainerResolver` and the access code read the taxonomy).
 - **4d-1 stated differences:** a type-only pair is filled or cleared on the single path and refused on the load. A non-canonical URL naming the right record is rewritten on the single path and refused on the load. Blank URL = absent; URL with no pair id = refused; id with no type = only the id is compared, with the URL's own table.
 - field-mapping-r1 reviews 4d-2 and 4d-4 as PRs, and 4d-1 only if it touches their files.
+
+**uac-r2 review of the 4d design (2026-12-22, checked at master).** Agreed with one change: the access record is **option B** (derive it), not A.
+- **4d-1: OK.** Test the exemption through `DerivedKeyRefusal` itself, with a must-fire on an undeclared app-only column and on a search-index column.
+- **Condition (d): closed.** Pin that no Access Permission derivation is registered for matter or project.
+- **4d-3: OK**, with: `NoParent` follows #3707 (a communication whose only parent is a thread with no regarding is filed under nothing); an unknown level at any top is Undetermined, never Standard; one definition, called by the BFF.
+- **`sprk_accessinheritance`: B.** Reasons: the BFF's own create writes it with the value; without it, a parent that loosens before the reconcile job arrives leaves the row at the stricter level for good; and the job writes at most 500 rows per run (about 15,000 an hour), a limit shared with real raises. Conditions:
+  - `AccessInheritance`'s stored shape, `Serialize` and `Parse` move by reference. The provisional and until-return factories keep their guards.
+  - The load writes only a plain inherited record: the real parents, the live floor, no own value, neither marker. No filing parent, no record.
+  - Parity test: `DecideDocument` over the migrated row returns no value write and no record write.
+  - Both columns are then declared server-owned derivations, pinned by the snapshot test.
+  - The column is field-secured on `sprk_communication` only. The migration identity needs CREATE on that one column. **Live step per environment, on the owner's go (task 021).**
+- **Pacing (staging plan, tasks 021/034):** the reconcile job still examines each new row once (largest DEV run seen: about 24,000 rows). Load in batches, let the job catch up between them, and measure it on a DEV trial before any customer load.
+- **4d-4 exemption: agreed in principle**, subject to the owner's decision and two passes on the PR: one named member, one use, reason in the entry; filing-parent sources only, checked against the parents the owner is decided over; Repair's source gates unchanged; access-model columns neither read nor passed to the engine; unknown column metadata maps nothing. **Explicit owner question:** may a bulk load copy field-secured source columns from the filing parent, as Repair does (owner decision 2026-11-27)?
+- **Review passes:** one each for 4d-1 and 4d-2; two each for 4d-3 and 4d-4.
