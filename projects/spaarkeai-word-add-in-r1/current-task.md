@@ -13,7 +13,12 @@
 - Worktrees from master 481aec134f: `C:\wt164` (`task/wai-164-remove-email-save-again`), `C:\wt165` (`task/wai-165-save-enrichment-background`). If no agent is running there and there are no commits, start it from the POML.
 - Measurements and causes: `notes/164-166-slow-save-and-change.md`.
 
+- 166 step 2 (one walk, approved repeats): rulings in the shared notes folder, `word-add-in-166-call-inventory.md`. Build only after step 1 is reviewed; separate PR.
+- 164: option A (remove the button, plain message). Agent running in `C:\wt164`.
+
 ## Owner decisions
+- OPEN: attachments not stored with a saved email, savable on their own? (recommended yes).
+- OPEN: finish part of a Change after the response, in a durable job (needs uac-r2 too).
 - 2026-12-22: fix the slow save and Change here; remove "Save again" for emails.
 - OPEN: multi-record filing (owner asked for best practice; recommended one document with one home record plus links to others, needs uac-r2 review).
 - OPEN: naming convention (owner: customers configure their own convention; asked whether it is AI-assisted. Recommended: rules-based, with AI only suggesting descriptive parts; its own project).

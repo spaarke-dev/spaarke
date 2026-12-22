@@ -36,3 +36,8 @@ uac-r2 agreed to (1) the request cache on the filing route and (2) parallel chil
 **4. Expected gain is modest** (uac-r2's estimate): about 3-4 s from 1 and about 2 s from 2, so a Change still takes over 20 s. Next, design first: the call-site inventory of all 264 calls, and one family walk instead of two (`SyncFamiliesAsync` takes several starting rows) if nothing between the two relies on the first and a failure in between still leaves the job to finish it.
 
 Measure before and after on the same kind of Change, by call count and time.
+
+## Task 166 step 2 (agreed by uac-r2 2026-12-22, separate PR after step 1)
+One family walk instead of two where that is safe, plus three approved groups of repeats. The call inventory and uac-r2's binding rulings are in the local file `word-add-in-166-call-inventory.md` in this session group's shared notes folder (kept out of the public repo). Read both before building.
+
+Expected after steps 1 and 2: a Change of about 18-20 s. Going lower needs finishing part of the work after the response (owner decision plus uac-r2) or shorter distance to Dataverse.
