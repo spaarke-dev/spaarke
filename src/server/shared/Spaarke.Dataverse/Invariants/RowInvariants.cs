@@ -26,7 +26,8 @@ public interface IRowInvariant
     /// </summary>
     /// <remarks>
     /// <b>Which row.</b> <paramref name="row"/> is the row as handed to the registry, BEFORE any derivation: its payload and, on
-    /// <see cref="InvariantOperationKind.Update"/>, its stored row (read through <see cref="InvariantRow.GetMergedValue"/>). Facts
+    /// <see cref="InvariantOperationKind.Update"/>, its stored row (read through <see cref="InvariantRow.GetMergedValue"/> or
+    /// <see cref="InvariantOperation.ReadStored"/>). Facts
     /// are loaded once, so a key must come from those inputs, never from a derived value. A check whose fact is keyed on a value
     /// a derivation fills computes the same key from the same inputs the derivation reads (both are pure, so they can share the
     /// function); otherwise the fact is not loaded and every row is rejected <c>….undecided</c>.
@@ -38,8 +39,10 @@ public interface IRowInvariant
 public interface IRowCheck : IRowInvariant
 {
     /// <summary>
-    /// Decides <paramref name="row"/> after every derivation has run (§2.3), reading columns through
-    /// <see cref="InvariantRow.GetMergedValue"/> so an <see cref="InvariantOperationKind.Update"/> is judged on the merged row.
+    /// Decides <paramref name="row"/> after every derivation has run (§2.3). A rule about what the row will hold reads columns
+    /// through <see cref="InvariantRow.GetMergedValue"/> or <see cref="InvariantOperation.ReadStored"/>, so an
+    /// <see cref="InvariantOperationKind.Update"/> is not judged on its payload alone; a rule about what the payload names reads
+    /// <see cref="InvariantRow.Row"/>.
     /// </summary>
     CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs);
 }

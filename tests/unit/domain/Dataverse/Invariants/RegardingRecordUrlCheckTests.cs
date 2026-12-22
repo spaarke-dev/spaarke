@@ -30,6 +30,16 @@ public class RegardingRecordUrlCheckTests
 
     private static readonly Guid MatterType = Guid.Parse("dddddddd-1111-2222-3333-eeeeeeeeeeee");
 
+    private static readonly Guid OtherType = Guid.Parse("dddddddd-1111-2222-3333-ffffffffffff");
+
+    private const string Undecided = RegardingRecordUrlCheck.UndecidedCode;
+
+    private const string Differs = RegardingRecordUrlCheck.StoredUrlDiffersCode;
+
+    private const string Absolute = "https://contoso.example" + Canonical;
+
+    private static readonly string OtherCanonical = Canonical.Replace(Id, OtherId, StringComparison.Ordinal);
+
     private static readonly string[] Tables = ["sprk_communication", "sprk_event", "sprk_project"];
 
     private static readonly InvariantWriteContext Context = RecordNumberFixture.Context;
@@ -61,6 +71,7 @@ public class RegardingRecordUrlCheckTests
     {
         RegardingRecordUrlCheck.RecordUrlMismatchCode.Should().Be("invariant.NEW-8.record_url_mismatch");
         RegardingRecordUrlCheck.UndecidedCode.Should().Be("invariant.NEW-8.undecided");
+        RegardingRecordUrlCheck.StoredUrlDiffersCode.Should().Be("invariant.NEW-8.stored_url_differs");
         RegardingRecordUrlCheck.InvariantName.Should().Be("RegardingRecordUrlCanonical");
         RegardingRecordUrlCheck.Order.Should().Be(250);
     }
@@ -195,13 +206,13 @@ public class RegardingRecordUrlCheckTests
             ShouldMismatch(Check("sprk_event", Create("sprk_event", Canonical, Id, type), MatterNamed));
     }
 
-    // ── A pair with an id and no type: the URL's own table stands (as the single path) ────────────────────────────────
+    // ── A pair with an id and no type names no record ─────────────────────────────────────────────────────────────────
 
     [Theory]
     [InlineData("sprk_matter")]
     [InlineData("account")]
     [InlineData("sprk_anything2")]
-    public void WithNoType_TheCanonicalUrlOfItsOwnTable_IsAccepted_AndAsksNoFact(string etn)
+    public void WithNoType_EvenTheCanonicalUrlOfItsOwnTable_IsRefused_AndAsksNoFact(string etn)
     {
         var url = RegardingRecordType.BuildRecordUrl(etn, Id);
         foreach (var table in Tables)
@@ -211,11 +222,12 @@ public class RegardingRecordUrlCheckTests
 
             new RegardingRecordUrlCheck(table).FactsNeeded(create, Context).Should().BeEmpty();
             new RegardingRecordUrlCheck(table).FactsNeeded(update, Context).Should().BeEmpty();
-            Check(table, create, ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue();
-            Check(table, update, ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue();
+            ShouldMismatch(Check(table, create, ReferenceSnapshot.Empty));
+            ShouldMismatch(Check(table, update, ReferenceSnapshot.Empty));
         }
 
-        RegardingPairWrite.TryAdmitRecordUrl(url, null, Guid.Parse(Id), out var canonical).Should().BeTrue("the single path agrees");
+        RegardingPairWrite.TryAdmitRecordUrl(url, null, Guid.Parse(Id), out var canonical)
+            .Should().BeTrue("the stated difference: the single path lets the URL's own table stand");
         canonical.Should().Be(url);
     }
 
@@ -242,7 +254,7 @@ public class RegardingRecordUrlCheckTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public void ABlankUrl_CountsAsAbsent_WhateverThePair(string? url)
+    public void ABlankUrl_CountsAsAbsent_OnACreateWhateverThePair(string? url)
     {
         foreach (var table in Tables)
         {
@@ -251,8 +263,12 @@ public class RegardingRecordUrlCheckTests
                 var create = Create(table, url, pairId, Type());
                 new RegardingRecordUrlCheck(table).FactsNeeded(create, Context).Should().BeEmpty();
                 Check(table, create, ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue();
-                Check(table, Update(table, Payload(table, url, pairId, Type())), ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue();
             }
+
+            // An Update that names the whole pair, over a stored row whose URL was read and is empty.
+            var update = Update(table, Payload(table, url, Id, Type()), StoredColumns.All);
+            new RegardingRecordUrlCheck(table).FactsNeeded(update, Context).Should().BeEmpty();
+            Check(table, update, ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue();
         }
     }
 
@@ -275,32 +291,219 @@ public class RegardingRecordUrlCheckTests
         }
     }
 
-    // ── Update: the merged row ────────────────────────────────────────────────────────────────────────────────────────
+    // ── Update, the URL sent: the payload's pair, else the stored one ─────────────────────────────────────────────────
 
-    [Fact]
-    public void AnUpdateSendingOnlyTheUrl_IsJudgedAgainstTheStoredPair()
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public void AnUpdateSendingOnlyTheUrl_IsJudgedAgainstTheStoredPair(string table)
     {
-        var stored = Payload("sprk_event", null, Id, Type());
+        var stored = Stored(table, null, Id, Type());
 
-        Check("sprk_event", Update("sprk_event", new Entity("sprk_event") { [UrlColumn] = Canonical }, stored), MatterNamed)
-            .IsAccepted.Should().BeTrue();
-        ShouldMismatch(Check("sprk_event",
-            Update("sprk_event", new Entity("sprk_event") { [UrlColumn] = Canonical.Replace(Id, OtherId, StringComparison.Ordinal) }, stored),
-            MatterNamed));
+        Check(table, Update(table, UrlOnly(table, Canonical), stored), MatterNamed).IsAccepted.Should().BeTrue();
+        ShouldMismatch(Check(table, Update(table, UrlOnly(table, OtherCanonical), stored), MatterNamed));
+    }
+
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public void AnUpdateSendingOnlyTheUrl_OverAStoredHalfThatWasNotRead_IsUndecided_AndAsksNoFact(string table)
+    {
+        var noType = new Entity(table, Guid.NewGuid()) { [IdColumn] = Id };
+        var noId = new Entity(table, Guid.NewGuid()) { [TypeColumn] = Type() };
+
+        foreach (var row in new[]
+                 {
+                     Update(table, UrlOnly(table, Canonical), noType),
+                     Update(table, UrlOnly(table, Canonical), noId),
+                     Update(table, UrlOnly(table, Canonical), noType, StoredColumns.Of(IdColumn, UrlColumn)),
+                     Update(table, UrlOnly(table, Canonical), noId, StoredColumns.Of(TypeColumn, UrlColumn)),
+                 })
+        {
+            ShouldBeUndecided(Check(table, row, MatterNamed));
+            new RegardingRecordUrlCheck(table).FactsNeeded(row, Context).Should().BeEmpty();
+        }
+
+        // Read, and empty: the stored pair names no record.
+        ShouldMismatch(Check(table, Update(table, UrlOnly(table, Canonical), noType, StoredColumns.All), MatterNamed));
+        ShouldMismatch(Check(table, Update(table, UrlOnly(table, Canonical), noId, StoredColumns.Of(IdColumn)), MatterNamed));
+    }
+
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public void AnUpdateSendingTheUrlAndOneHalf_IsJudgedOnThePayloadsPair_NeverMergedWithTheStoredOne(string table)
+    {
+        var stored = Stored(table, Canonical, Id, Type());
+
+        ShouldMismatch(Check(table,
+            Update(table, new Entity(table) { [IdColumn] = Id, [UrlColumn] = Canonical }, stored), MatterNamed));
+        ShouldMismatch(Check(table,
+            Update(table, new Entity(table) { [TypeColumn] = Type(), [UrlColumn] = Canonical }, stored), MatterNamed));
+        Check(table, Update(table, Payload(table, OtherCanonical, OtherId, Type()), stored), MatterNamed)
+            .IsAccepted.Should().BeTrue("the new pair and its URL together");
     }
 
     [Fact]
-    public void AnUpdateMovingEitherHalfOfThePair_AwayFromTheStoredUrl_IsRefused_UnlessItSendsTheNewUrl()
+    public void AUrlBesideATypeBoundByAlternateKey_IsUndecided_WhetherThePairIsSentOrStored()
     {
-        var stored = Payload("sprk_event", Canonical, Id, Type());
-        var newUrl = RegardingRecordType.BuildRecordUrl("sprk_matter", OtherId);
+        var byKey = new EntityReference("sprk_recordtype_ref", new KeyAttributeCollection { { "sprk_recordlogicalname", "sprk_matter" } });
+        foreach (var table in Tables)
+        {
+            ShouldBeUndecided(Check(table, Create(table, Canonical, Id, byKey), MatterNamed));
+            ShouldBeUndecided(Check(table, Update(table, Payload(table, Canonical, Id, byKey)), MatterNamed));
+            ShouldBeUndecided(Check(table, Update(table, UrlOnly(table, Canonical), Stored(table, null, Id, byKey)), MatterNamed));
+        }
+    }
 
-        ShouldMismatch(Check("sprk_event", Update("sprk_event", new Entity("sprk_event") { [IdColumn] = OtherId }, stored), MatterNamed));
-        ShouldMismatch(Check("sprk_event", Update("sprk_event", new Entity("sprk_event") { [TypeColumn] = Type() }, stored), Named("sprk_project")));
-        Check("sprk_event", Update("sprk_event", new Entity("sprk_event") { [IdColumn] = OtherId, [UrlColumn] = newUrl }, stored), MatterNamed)
+    // ── Update, no URL sent ───────────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public void AnUpdateNamingAPairThatIsNotWhole_IsRefused_BeforeTheStoredRowIsRead(string table)
+    {
+        var stored = Stored(table, Canonical, Id, Type());
+        Entity[] halves =
+        [
+            new(table) { [IdColumn] = Id },
+            new(table) { [TypeColumn] = Type() },
+            new(table) { [IdColumn] = "not-an-id", [TypeColumn] = Type() },
+        ];
+
+        foreach (var payload in halves)
+        {
+            var result = Check(table, Update(table, payload, stored), MatterNamed);
+            ShouldMismatch(result);
+            result.Reason.Should().NotContain("omit", "an Update is never told to leave the URL out");
+            ShouldMismatch(Check(table, Update(table, payload), MatterNamed));
+        }
+    }
+
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public void AnUpdateReSendingTheStoredPair_IsAccepted_LeavingAStoredAbsoluteUrlAlone(string table)
+    {
+        var stored = Stored(table, Absolute, "{" + Id.ToUpperInvariant() + "}", Type());
+
+        foreach (var id in new object[] { Id, Id.ToUpperInvariant(), Guid.Parse(Id) })
+        {
+            var update = Update(table, new Entity(table) { [IdColumn] = id, [TypeColumn] = Type() }, stored);
+
+            new RegardingRecordUrlCheck(table).FactsNeeded(update, Context).Should().BeEmpty();
+            Check(table, update, ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue("the pair does not change");
+        }
+    }
+
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public void AnUpdateMovingThePair_WithoutTheUrl_NeedsTheStoredUrlToNameTheNewRecord(string table)
+    {
+        var stored = Stored(table, Absolute, Id, Type());
+        var check = new RegardingRecordUrlCheck(table);
+
+        // Another record, then the same record under another type: each is a change.
+        foreach (var (moved, type) in new[] { (Pair(table, OtherId, Type()), MatterType), (Pair(table, Id, Type(OtherType)), OtherType) })
+        {
+            var update = Update(table, moved, stored);
+            check.FactsNeeded(update, Context).Should().ContainSingle().Which.Key.Should().Be(type);
+
+            foreach (var refs in new[] { Named("sprk_matter", type), Named("sprk_project", type), Named(null, type), Named("  ", type) })
+                ShouldDiffer(Check(table, update, refs));
+
+            ShouldBeUndecided(Check(table, update, ReferenceSnapshot.Empty));
+        }
+
+        // The stored URL is already the new record's canonical URL: nothing is left pointing elsewhere.
+        var ahead = Stored(table, OtherCanonical, Id, Type());
+        Check(table, Update(table, Pair(table, OtherId, Type()), ahead), MatterNamed).IsAccepted.Should().BeTrue();
+
+        // Sending the new URL with the new pair is the other way through.
+        Check(table, Update(table, Payload(table, OtherCanonical, OtherId, Type()), stored), MatterNamed)
             .IsAccepted.Should().BeTrue();
-        Check("sprk_event", Update("sprk_event", new Entity("sprk_event") { [IdColumn] = Id }, stored), MatterNamed)
-            .IsAccepted.Should().BeTrue("the same pair, sent again");
+    }
+
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public void AnUpdateMovingThePair_WhenTheStoredUrlWasNotRead_IsUndecided_AndAsksNoFact(string table)
+    {
+        var stored = new Entity(table, Guid.NewGuid()) { [IdColumn] = Id, [TypeColumn] = Type() };
+
+        foreach (var row in new[]
+                 {
+                     Update(table, Pair(table, OtherId, Type()), stored),
+                     Update(table, Pair(table, OtherId, Type()), stored, StoredColumns.Of(IdColumn, TypeColumn)),
+                     Update(table, Pair(table, Id, Type()), stored),
+                 })
+        {
+            ShouldBeUndecided(Check(table, row, MatterNamed));
+            new RegardingRecordUrlCheck(table).FactsNeeded(row, Context).Should().BeEmpty();
+        }
+
+        foreach (var read in new[] { StoredColumns.All, StoredColumns.Of(" SPRK_RegardingRecordUrl ") })
+            Check(table, Update(table, Pair(table, OtherId, Type()), stored, read), ReferenceSnapshot.Empty)
+                .IsAccepted.Should().BeTrue("the stored URL was read, and it is empty");
+
+        var blank = Stored(table, " ", Id, Type());
+        Check(table, Update(table, Pair(table, OtherId, Type()), blank), ReferenceSnapshot.Empty)
+            .IsAccepted.Should().BeTrue("a column present and blank is empty, whatever was declared");
+    }
+
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public void AnUpdateOverAStoredUrl_WhoseStoredPairWasNotRead_IsUndecided(string table)
+    {
+        var noType = new Entity(table, Guid.NewGuid()) { [UrlColumn] = Absolute, [IdColumn] = Id };
+        var noId = new Entity(table, Guid.NewGuid()) { [UrlColumn] = Absolute, [TypeColumn] = Type() };
+
+        foreach (var stored in new[] { noType, noId })
+        {
+            var update = Update(table, Pair(table, Id, Type()), stored);
+            ShouldBeUndecided(Check(table, update, MatterNamed));
+            new RegardingRecordUrlCheck(table).FactsNeeded(update, Context).Should().BeEmpty();
+
+            // Read, and that half is empty: the stored pair is not this one, so the pair changes.
+            ShouldDiffer(Check(table, Update(table, Pair(table, Id, Type()), stored, StoredColumns.All), MatterNamed));
+        }
+    }
+
+    [Theory]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_event")]
+    [InlineData("sprk_project")]
+    public async Task ThroughTheRegistry_AnUnchangedPairOverAStoredAbsoluteUrl_IsAccepted_AndAChangedOneIsRefused(string table)
+    {
+        var stored = Stored(table, Absolute, Id, Type());
+        var loader = new TypeTableLoader(new Dictionary<Guid, string> { [MatterType] = "sprk_matter" });
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, loader]);
+
+        var decisions = await registry.EvaluateAsync(
+            table,
+            [Update(table, Pair(table, Id, Type()), stored), Update(table, Pair(table, OtherId, Type()), stored)],
+            Context);
+
+        decisions.Select(d => d.Code).Should().Equal(null, Differs);
+        decisions[1].Column.Should().Be(UrlColumn);
+    }
+
+    [Fact]
+    public void AnUpdatesAlternateKeyType_IsUndecided()
+    {
+        var byKey = new EntityReference("sprk_recordtype_ref", new KeyAttributeCollection { { "sprk_recordlogicalname", "sprk_matter" } });
+        foreach (var table in Tables)
+            ShouldBeUndecided(Check(table, Update(table, Pair(table, Id, byKey), Stored(table, Absolute, Id, Type())), MatterNamed));
     }
 
     // ── The fact ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -377,7 +580,7 @@ public class RegardingRecordUrlCheckTests
             Context);
 
         decisions.Select(d => d.Code).Should().Equal(
-            null, Mismatch, TypeOnlyRegardingPairCheck.TypeOnlyPairCode, null);
+            null, Mismatch, TypeOnlyRegardingPairCheck.TypeOnlyPairCode, TypeOnlyRegardingPairCheck.IdOnlyPairCode);
         loader.Asked.Should().Equal([MatterType], "one set read for the chunk, one distinct key");
     }
 
@@ -394,6 +597,8 @@ public class RegardingRecordUrlCheckTests
 
     private static EntityReference Type() => new("sprk_recordtype_ref", MatterType);
 
+    private static EntityReference Type(Guid id) => new("sprk_recordtype_ref", id);
+
     private static CheckResult Check(string table, InvariantRow row, IReferenceSnapshot refs) =>
         new RegardingRecordUrlCheck(table).Check(row, Context, refs);
 
@@ -406,6 +611,25 @@ public class RegardingRecordUrlCheckTests
     private static InvariantRow Update(string table, Entity payload, Entity? stored = null) =>
         new(payload, InvariantOperation.Update(stored ?? new Entity(table, Guid.NewGuid())));
 
+    private static InvariantRow Update(string table, Entity payload, StoredColumns read) =>
+        Update(table, payload, new Entity(table, Guid.NewGuid()), read);
+
+    private static InvariantRow Update(string table, Entity payload, Entity stored, StoredColumns read) =>
+        new(payload, InvariantOperation.Update(stored, read));
+
+    /// <summary>A stored row that holds all three columns, as given.</summary>
+    private static Entity Stored(string table, object? url, string? pairId, object? type)
+    {
+        var stored = Payload(table, url, pairId, type);
+        stored.Id = Guid.NewGuid();
+        return stored;
+    }
+
+    private static Entity UrlOnly(string table, object url) => new(table) { [UrlColumn] = url };
+
+    private static Entity Pair(string table, string pairId, EntityReference type) =>
+        new(table) { [IdColumn] = pairId, [TypeColumn] = type };
+
     /// <summary>The Create seam's row: the source's columns declared, a legacy number where the table needs one, then the owner bind.</summary>
     private static InvariantRow Writers(Entity payload) =>
         RecordNumberFixture.WithOwnerBind(RecordNumberFixture.WithLegacyNumber(new InvariantRow(payload, InvariantOperation.Create)
@@ -414,11 +638,31 @@ public class RegardingRecordUrlCheckTests
         }));
 
     /// <summary>A snapshot where <see cref="MatterType"/> was read: the catalog names <paramref name="table"/>, or has no row (null).</summary>
-    private static IReferenceSnapshot Named(string? table) =>
+    private static IReferenceSnapshot Named(string? table) => Named(table, MatterType);
+
+    private static IReferenceSnapshot Named(string? table, Guid type) =>
         new ReferenceSnapshot.Builder()
-            .AddLoaded(RegardingRecordUrlCheck.RecordTypeTable, [MatterType],
-                table is null ? new Dictionary<Guid, string>() : new Dictionary<Guid, string> { [MatterType] = table })
+            .AddLoaded(RegardingRecordUrlCheck.RecordTypeTable, [type],
+                table is null ? new Dictionary<Guid, string>() : new Dictionary<Guid, string> { [type] = table })
             .Build();
+
+    private static void ShouldBeUndecided(CheckResult result)
+    {
+        result.IsAccepted.Should().BeFalse();
+        result.Code.Should().Be(Undecided);
+        result.Column.Should().Be(UrlColumn);
+        result.Reason.Should().NotContain(Id).And.NotContain(OtherId).And.NotContain("contoso");
+    }
+
+    private static void ShouldDiffer(CheckResult result)
+    {
+        result.IsAccepted.Should().BeFalse();
+        result.Code.Should().Be(Differs);
+        result.Column.Should().Be(UrlColumn);
+        result.Reason.Should().Contain("send the canonical URL of the new record").And.Contain(ExpectedForm)
+            .And.NotContain("omit").And.NotContain(Id).And.NotContain(OtherId).And.NotContain("contoso")
+            .And.NotContain("sprk_matter");
+    }
 
     private static void ShouldMismatch(CheckResult result)
     {

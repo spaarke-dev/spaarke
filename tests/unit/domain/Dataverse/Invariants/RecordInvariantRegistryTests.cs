@@ -684,6 +684,40 @@ public class RecordInvariantRegistryTests
         (await DecideDerived("sprk_document", new Sets("sprk_description", "d", declares: ["sprk_accesspermission"])))
             .IsAccepted.Should().BeTrue();
 
+    // ── Slice 4d-1: every derived key is judged, not only the first, and a record number is one of them ───────────────
+
+    [Theory]
+    [InlineData("sprk_matter", RecordColumnSets.MatterNumberColumn, ServerOwnedColumnRule.BlockedColumnCode)] // row 1
+    [InlineData("sprk_matter", "sprk_issecure", AppOnlyColumnRule.Codes.SecureRoot)] // row 2
+    [InlineData("sprk_document", "sprk_filepath", AppOnlyColumnRule.Codes.DocumentBffColumn)] // row 2
+    public async Task Evaluate_AHarmlessDerivedKeySortingFirst_DoesNotCoverAProtectedUndeclaredOne(
+        string table, string protectedColumn, string code)
+    {
+        const string harmless = "sprk_description";
+        string.CompareOrdinal(harmless, protectedColumn).Should().BeNegative("the harmless key is judged first");
+
+        var decision = await DecideDerived(table, new SetsSeveral(harmless, protectedColumn));
+
+        decision.IsAccepted.Should().BeFalse();
+        decision.Code.Should().Be(code);
+        decision.Column.Should().Be(protectedColumn);
+    }
+
+    [Theory]
+    [InlineData("sprk_matter", RecordColumnSets.MatterNumberColumn)]
+    [InlineData("sprk_project", RecordColumnSets.ProjectNumberColumn)]
+    [InlineData("sprk_event", RecordColumnSets.EventNumberColumn)]
+    public async Task Evaluate_ADerivedRecordNumber_IsRefusedUndeclared_WithRowOnesCode(string table, string column)
+    {
+        // Row 1's CHECK lets a source keep a legacy number (Q-F3); a derivation gets no such allowance.
+        var undeclared = await DecideDerived(table, new Sets(column, "LEGACY-0042"));
+        var declared = await DecideDerived(table, new Sets(column, "LEGACY-0042", declares: [column]));
+
+        undeclared.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode);
+        undeclared.Column.Should().Be(column);
+        declared.IsAccepted.Should().BeTrue("the refusal is for the undeclared derivation");
+    }
+
     /// <summary>The decision on one plain Create of <paramref name="table"/> with only <paramref name="derivations"/> registered.</summary>
     private static async Task<InvariantRowDecision> DecideDerived(string table, params IRowDerivation[] derivations) =>
         (await Registry(derivations.Select((derivation, i) => new InvariantEntry(table, i + 1, derivation)))
@@ -926,6 +960,15 @@ public class RecordInvariantRegistryTests
 
         public DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
             DerivationResult.Propose(new Dictionary<string, object?> { [column] = value });
+    }
+
+    /// <summary>One derivation that proposes every column of <paramref name="columns"/> and declares none.</summary>
+    private sealed class SetsSeveral(params string[] columns) : IRowDerivation
+    {
+        public string Name => "sets-several";
+
+        public DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
+            DerivationResult.Propose(columns.ToDictionary(column => column, _ => (object?)"v"));
     }
 
     private sealed class NullDeclaration : IRowDerivation

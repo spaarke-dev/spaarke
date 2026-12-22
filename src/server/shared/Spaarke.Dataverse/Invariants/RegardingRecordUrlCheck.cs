@@ -1,38 +1,43 @@
-using Microsoft.Xrm.Sdk;
-
 namespace Spaarke.Dataverse.Invariants;
 
 /// <summary>
 /// Contract row NEW-8 on the bulk path (spaarke-data-onboarding-r1 task 015 slice 4d-1): a supplied regarding record URL
 /// (<see cref="RecordColumnSets.RegardingRecordUrlColumn"/>) must be, character for character, the relative URL Spaarke itself
 /// writes for the record the row's regarding pair names (<see cref="RegardingRecordType.BuildRecordUrl"/>, the id lower-case "D"),
-/// on the tables of <see cref="RecordColumnSets.R1RegardingRecordUrlTables"/>.
+/// and an Update may not move the pair away from the stored URL, on the tables of
+/// <see cref="RecordColumnSets.R1RegardingRecordUrlTables"/>.
 /// </summary>
 /// <remarks>
+/// <para><b>Which pair.</b> The payload's, when it names either half (and always on a Create); otherwise, on an Update, the stored
+/// row's. The two are never merged: the bulk writer omits a blank value from an Update and never sends it as a clear. The pair is
+/// read by <c>RegardingPair</c>, which row NEW-7 shares. "Supplied" is <see cref="RowSupply.IsSupplied"/>, so a blank or whitespace
+/// URL counts as absent.</para>
+/// <para><b>The payload supplies the URL.</b> A whole pair asks the <see cref="RecordTypeTable"/> fact, and the URL must be the
+/// canonical URL of the pair's record in that table. A pair that names no record (neither half, one half, an unusable half, or a
+/// type the catalog does not have) refuses any URL (<see cref="RecordUrlMismatchCode"/>). A pair bound by alternate key, a stored
+/// half that was not read, and a fact that was not loaded refuse the row as undecided (<see cref="UndecidedCode"/>).</para>
+/// <para><b>No URL.</b> A Create is accepted, and so is an Update whose payload names neither half, so a stored row is never
+/// refused for its stored URL. An Update whose payload names the pair is judged against the stored URL:</para>
+/// <list type="bullet">
+/// <item>the payload's pair is not whole: undecided when bound by alternate key, otherwise a mismatch (row NEW-7 refuses it first
+/// in the registry);</item>
+/// <item>the stored URL was not read: undecided. It is empty: accepted;</item>
+/// <item>a stored half of the pair was not read: undecided;</item>
+/// <item>the stored pair equals the payload's (same record type and record): accepted, and the stored URL is left alone, whatever
+/// its form (stored rows hold absolute URLs);</item>
+/// <item>otherwise the pair changes: the stored URL must already be the new record's canonical URL, or the row is refused
+/// (<see cref="StoredUrlDiffersCode"/>) until the payload sends that URL.</item>
+/// </list>
+/// <para>What was read of the stored row is <see cref="InvariantOperation.ReadStored"/>.</para>
 /// <para><b>Refuse, where the single path rewrites (stated difference).</b> The BFF
 /// (<c>RegardingPairWrite.TryAdmitRecordUrl</c>) accepts a non-canonical URL that names the right record (a host, braces, upper
-/// case) and stores the canonical form. A check never changes a row, so the bulk path refuses it; the refusal states the expected
-/// form. A URL naming another record is refused on both paths.</para>
-/// <para><b>When it judges.</b> When the merged row (<see cref="InvariantRow.GetMergedValue"/>) supplies the URL. A blank or
-/// whitespace URL counts as absent, and an absent one stays absent. An Update whose payload supplies neither the URL nor either
-/// half of the pair is not judged, so a stored row is never refused for its stored URL; one that supplies either is judged on the
-/// merged row, so a pair that moves away from the stored URL is refused.</para>
-/// <para><b>What it decides.</b> The pair id must be an id (<see cref="Guid.TryParse(string?, out Guid)"/> after trimming: any case,
-/// braces allowed, as the BFF reads it). The URL must be the canonical form for that id and some well-formed lower-case table name.
-/// Then:
-/// <list type="bullet">
-/// <item>the pair has a type: the URL's table must be the one the type names, read from the <see cref="RecordTypeTable"/> fact;</item>
-/// <item>the pair has no type: nothing names the table, so only the id is compared and the URL's own table stands, as on the single
-/// path. No fact is asked for.</item>
-/// </list>
-/// An absent or malformed id, a type that is not a reference to a catalog row, and a type the catalog does not have (the fact
-/// is <see cref="FactState.Absent"/>) name no record, so any URL is refused (<see cref="RecordUrlMismatchCode"/>). A fact that was
-/// not loaded refuses the row as undecided (<see cref="UndecidedCode"/>), never accepts it.</para>
+/// case) and stores the canonical form; with an id and no type it compares the id only. A check never changes a row, so the bulk
+/// path refuses a non-canonical URL and states the expected form; and it refuses any URL beside a pair that is not whole.</para>
 /// <para><b>One judgment.</b> <see cref="FactsNeeded"/> and <see cref="Check"/> share <c>Judge</c>, so the key asked for is the key
 /// read. A pair a derivation completes after the facts were asked reads as not loaded, so it is undecided (fail closed).</para>
 /// <para><b>Tables.</b> <c>sprk_event</c>, <c>sprk_communication</c> and <c>sprk_project</c>: those the BFF's
 /// <c>OwnedChildWrite.RegardingRecordUrlRuleApplies</c> answers for, restricted to the R1 tables.</para>
-/// <para><b>Order.</b> <see cref="Order"/> 250, after the pair (240): a type-only pair keeps that row's code.</para>
+/// <para><b>Order.</b> <see cref="Order"/> 250, after the pair (240): a half pair keeps that row's code.</para>
 /// <para><b>No value leaves the check.</b> The reasons name the column and the expected form with placeholders, never the row's
 /// URL, id or table.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the BFF's <c>OwnedChildWrite.DecideRegardingRecordUrlAsync</c>, and
@@ -48,10 +53,15 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
     /// <summary>Its position among a table's checks: after row NEW-7 (<see cref="TypeOnlyRegardingPairCheck.Order"/>).</summary>
     public const int Order = 250;
 
-    /// <summary>A URL that is not the canonical URL of the record the pair names, or a URL beside a pair that names none.</summary>
+    /// <summary>A sent URL that is not the canonical URL of the record the pair names, or a URL beside a pair that names none; and
+    /// an Update that names a pair which is not whole.</summary>
     public const string RecordUrlMismatchCode = "invariant.NEW-8.record_url_mismatch";
 
-    /// <summary>The check cannot decide (the type's table was not loaded): refused.</summary>
+    /// <summary>An Update that moves the pair while the stored URL, which it does not replace, names something else.</summary>
+    public const string StoredUrlDiffersCode = "invariant.NEW-8.stored_url_differs";
+
+    /// <summary>The check cannot decide (a stored value was not read, the record type is bound by alternate key, or the type's
+    /// table was not loaded): refused.</summary>
     public const string UndecidedCode = "invariant.NEW-8.undecided";
 
     /// <summary>
@@ -60,11 +70,9 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
     /// </summary>
     public static readonly ReferenceFactKind<Guid, string> RecordTypeTable = new("RecordTypeTable");
 
-    /// <summary>The catalog table a regarding type refers to.</summary>
-    private const string RecordTypeCatalog = "sprk_recordtype_ref";
+    private const string AlternateKeyType = "its regarding type is bound by alternate key";
 
-    /// <summary>The longest table name read out of a URL (the BFF's <c>TryAdmitRecordUrl</c> bound).</summary>
-    private const int MaxTableNameLength = 64;
+    private const string StoredNotRead = "the stored values it depends on were not read";
 
     /// <summary>The expected form, with placeholders, from the one builder: safe to show, because it holds no row value.</summary>
     private static readonly string ExpectedForm = RegardingRecordType.BuildRecordUrl("{table}", "{lower-case id}");
@@ -92,7 +100,8 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
     public IEnumerable<ReferenceFactRequest> FactsNeeded(InvariantRow row, InvariantWriteContext context)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return Judge(row) is { TypeId: { } typeId } ? [RecordTypeTable.For(typeId)] : [];
+        var verdict = Judge(row);
+        return verdict.AsksTheTable ? [RecordTypeTable.For(verdict.TypeId)] : [];
     }
 
     /// <inheritdoc />
@@ -102,105 +111,146 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
         ArgumentNullException.ThrowIfNull(refs);
 
         var verdict = Judge(row);
-        if (verdict.TypeId is not { } typeId)
+        switch (verdict.Kind)
         {
-            return verdict.Refused ? Mismatch() : CheckResult.Accept;
+            case VerdictKind.Accept:
+                return CheckResult.Accept;
+            case VerdictKind.Mismatch:
+                return Mismatch(row);
+            case VerdictKind.Undecided:
+                return Undecided(verdict.Why!);
         }
 
-        var named = refs.Lookup(RecordTypeTable, typeId);
+        var named = refs.Lookup(RecordTypeTable, verdict.TypeId);
+        if (named.State == FactState.Present && NamesTheRecord(verdict, named.Value))
+        {
+            return CheckResult.Accept;
+        }
+
         return named.State switch
         {
-            FactState.Present when NamesTheTypesRecord(verdict, named.Value) => CheckResult.Accept,
-            FactState.Present or FactState.Absent => Mismatch(),
-            _ => CheckResult.Reject(UndecidedCode, RecordColumnSets.RegardingRecordUrlColumn,
-                $"Spaarke could not judge this {_table}'s regarding record URL ('{RecordColumnSets.RegardingRecordUrlColumn}'): "
-                + "the table its regarding type names was not loaded. It is not written."),
+            FactState.Present or FactState.Absent => verdict.Kind == VerdictKind.CompareStoredUrl ? StoredUrlDiffers() : Mismatch(row),
+            _ => Undecided("the table its regarding type names was not loaded"),
         };
     }
 
     /// <summary>Whether the URL is, ordinal, the canonical URL of the pair's record in <paramref name="catalogTable"/> (as the
     /// catalog row holds it: trimmed and lower-cased here, as the BFF's <c>CanonicalRecordUrl</c> does).</summary>
-    private static bool NamesTheTypesRecord(Verdict verdict, string? catalogTable) =>
+    private static bool NamesTheRecord(Verdict verdict, string? catalogTable) =>
         !string.IsNullOrWhiteSpace(catalogTable)
-        && string.Equals(verdict.Url, CanonicalUrl(catalogTable.Trim().ToLowerInvariant(), verdict.PairId), StringComparison.Ordinal);
+        && verdict.Url is string url
+        && string.Equals(
+            url,
+            RegardingRecordType.BuildRecordUrl(catalogTable.Trim().ToLowerInvariant(), verdict.RecordId.ToString("D")),
+            StringComparison.Ordinal);
 
-    private static string CanonicalUrl(string table, Guid id) => RegardingRecordType.BuildRecordUrl(table, id.ToString("D"));
-
-    /// <summary>
-    /// Everything but the fact: not judged or accepted (the default), refused, or the type whose <see cref="RecordTypeTable"/> fact
-    /// decides, with the URL and the pair id to compare.
-    /// </summary>
+    /// <summary>Everything but the fact: accepted, refused, or the type whose <see cref="RecordTypeTable"/> fact decides, with the
+    /// URL (sent or stored) and the record id to compare.</summary>
     private static Verdict Judge(InvariantRow row)
     {
-        if (!NamesTheUrlOrThePair(row) || row.GetMergedValue(RecordColumnSets.RegardingRecordUrlColumn) is not { } value)
+        var sentUrl = Sent(row, RecordColumnSets.RegardingRecordUrlColumn);
+        var sentType = Sent(row, RecordColumnSets.RegardingPairTypeColumn);
+        var sentId = Sent(row, RecordColumnSets.RegardingPairIdColumn);
+        var namesPair = sentType is not null || sentId is not null;
+        var isUpdate = row.Operation.Kind == InvariantOperationKind.Update;
+
+        if (sentUrl is not null)
         {
-            return default;
+            RegardingPair judged;
+            if (namesPair || !isUpdate)
+            {
+                judged = RegardingPair.Of(sentType, sentId);
+            }
+            else if (!TryReadStoredPair(row.Operation, out judged))
+            {
+                return Verdict.Undecided(StoredNotRead);
+            }
+
+            return judged.Shape switch
+            {
+                RegardingPairShape.Whole => Verdict.Compare(VerdictKind.CompareSentUrl, judged, sentUrl),
+                RegardingPairShape.Undecided => Verdict.Undecided(AlternateKeyType),
+                _ => Verdict.Mismatch,
+            };
         }
 
-        if (value is not string url
-            || !TryReadId(row.GetMergedValue(RecordColumnSets.RegardingPairIdColumn), out var pairId)
-            || !IsCanonicalForItsOwnTable(url, pairId))
+        if (!isUpdate || !namesPair)
         {
-            return Verdict.Refuse;
+            return Verdict.Accept;
         }
 
-        return row.GetMergedValue(RecordColumnSets.RegardingPairTypeColumn) switch
+        var next = RegardingPair.Of(sentType, sentId);
+        if (next.Shape != RegardingPairShape.Whole)
         {
-            // No type names no table: the URL's own table stands (as the BFF's TryAdmitRecordUrl).
-            null => default,
-            EntityReference type when type.Id != Guid.Empty
-                                      && string.Equals(type.LogicalName, RecordTypeCatalog, StringComparison.OrdinalIgnoreCase)
-                => new Verdict(false, type.Id, url, pairId),
-            _ => Verdict.Refuse,
-        };
+            return next.Shape == RegardingPairShape.Undecided ? Verdict.Undecided(AlternateKeyType) : Verdict.Mismatch;
+        }
+
+        var storedUrl = row.Operation.ReadStored(RecordColumnSets.RegardingRecordUrlColumn);
+        if (storedUrl.State != StoredValueState.Known)
+        {
+            return storedUrl.State == StoredValueState.KnownEmpty ? Verdict.Accept : Verdict.Undecided(StoredNotRead);
+        }
+
+        if (!TryReadStoredPair(row.Operation, out var held))
+        {
+            return Verdict.Undecided(StoredNotRead);
+        }
+
+        return held.Shape == RegardingPairShape.Whole && held.TypeId == next.TypeId && held.RecordId == next.RecordId
+            ? Verdict.Accept
+            : Verdict.Compare(VerdictKind.CompareStoredUrl, next, storedUrl.Value!);
     }
 
-    /// <summary>A Create always; an Update only when its payload supplies the URL or either half of the pair.</summary>
-    private static bool NamesTheUrlOrThePair(InvariantRow row) =>
-        row.Operation.Kind == InvariantOperationKind.Create
-        || Supplies(row, RecordColumnSets.RegardingRecordUrlColumn)
-        || Supplies(row, RecordColumnSets.RegardingPairIdColumn)
-        || Supplies(row, RecordColumnSets.RegardingPairTypeColumn);
+    /// <summary>The payload's value for <paramref name="column"/>, or null when it does not supply one.</summary>
+    private static object? Sent(InvariantRow row, string column) =>
+        row.Row.Attributes.TryGetValue(column, out var value) && RowSupply.IsSupplied(value) ? value : null;
 
-    private static bool Supplies(InvariantRow row, string column) =>
-        row.Row.Attributes.TryGetValue(column, out var value) && RowSupply.IsSupplied(value);
-
-    /// <summary>The pair id, from the text column's value (or a <see cref="Guid"/>, as the BFF reads one); false when it is no id.</summary>
-    private static bool TryReadId(object? value, out Guid id)
+    /// <summary>The stored pair; false when either half was not read.</summary>
+    private static bool TryReadStoredPair(InvariantOperation operation, out RegardingPair pair)
     {
-        id = value is Guid given ? given : Guid.Empty;
-        return (value is not string text || Guid.TryParse(text.Trim(), out id)) && id != Guid.Empty;
+        var type = operation.ReadStored(RecordColumnSets.RegardingPairTypeColumn);
+        var id = operation.ReadStored(RecordColumnSets.RegardingPairIdColumn);
+        pair = RegardingPair.Of(type.Value, id.Value);
+        return type.State != StoredValueState.Unread && id.State != StoredValueState.Unread;
     }
 
-    /// <summary>
-    /// Whether <paramref name="url"/> is, ordinal, the canonical URL of <paramref name="id"/> in the table it names itself: a
-    /// well-formed lower-case logical name. The name is read as what stands where the builder puts the table, so the format has one
-    /// owner (<see cref="RegardingRecordType.BuildRecordUrl"/>).
-    /// </summary>
-    private static bool IsCanonicalForItsOwnTable(string url, Guid id)
-    {
-        var around = CanonicalUrl("\0", id).Split('\0');
-        var length = url.Length - around[0].Length - around[1].Length;
-        if (length is <= 0 or > MaxTableNameLength)
-        {
-            return false;
-        }
-
-        var table = url.Substring(around[0].Length, length);
-        return DataverseIdentifier.IsTableName(table)
-               && !table.Any(char.IsAsciiLetterUpper)
-               && string.Equals(url, CanonicalUrl(table, id), StringComparison.Ordinal);
-    }
-
-    private CheckResult Mismatch() =>
+    private CheckResult Mismatch(InvariantRow row) =>
         CheckResult.Reject(RecordUrlMismatchCode, RecordColumnSets.RegardingRecordUrlColumn,
             $"The regarding record URL ('{RecordColumnSets.RegardingRecordUrlColumn}') of a {_table} must be exactly {ExpectedForm} "
-            + "for the record its regarding pair names; send that form, or omit the URL.");
+            + "for the record its regarding pair names; send that form"
+            + (row.Operation.Kind == InvariantOperationKind.Create ? ", or omit the URL." : "."));
 
-    /// <summary>A judgment before the fact: refused; or the type whose fact decides, with the URL and pair id to compare; or neither
-    /// (accepted or not judged).</summary>
-    private readonly record struct Verdict(bool Refused, Guid? TypeId, string? Url, Guid PairId)
+    private CheckResult StoredUrlDiffers() =>
+        CheckResult.Reject(StoredUrlDiffersCode, RecordColumnSets.RegardingRecordUrlColumn,
+            $"The stored regarding record URL ('{RecordColumnSets.RegardingRecordUrlColumn}') of a {_table} does not name the record "
+            + $"this update sets its regarding pair to; send the canonical URL of the new record with it: {ExpectedForm}.");
+
+    private CheckResult Undecided(string why) =>
+        CheckResult.Reject(UndecidedCode, RecordColumnSets.RegardingRecordUrlColumn,
+            $"Spaarke could not judge this {_table}'s regarding record URL ('{RecordColumnSets.RegardingRecordUrlColumn}'): "
+            + $"{why}. It is not written.");
+
+    private enum VerdictKind
     {
-        public static Verdict Refuse => new(true, null, null, Guid.Empty);
+        Accept,
+        Mismatch,
+        Undecided,
+        CompareSentUrl,
+        CompareStoredUrl,
+    }
+
+    /// <summary>A judgment before the fact. <paramref name="Why"/> explains an undecided one; the rest is what a comparison needs.</summary>
+    private readonly record struct Verdict(VerdictKind Kind, string? Why, Guid TypeId, Guid RecordId, object? Url)
+    {
+        public static Verdict Accept => new(VerdictKind.Accept, null, Guid.Empty, Guid.Empty, null);
+
+        public static Verdict Mismatch => new(VerdictKind.Mismatch, null, Guid.Empty, Guid.Empty, null);
+
+        public bool AsksTheTable => Kind is VerdictKind.CompareSentUrl or VerdictKind.CompareStoredUrl;
+
+        public static Verdict Undecided(string why) => new(VerdictKind.Undecided, why, Guid.Empty, Guid.Empty, null);
+
+        public static Verdict Compare(VerdictKind kind, RegardingPair pair, object url) =>
+            new(kind, null, pair.TypeId, pair.RecordId, url);
     }
 }
