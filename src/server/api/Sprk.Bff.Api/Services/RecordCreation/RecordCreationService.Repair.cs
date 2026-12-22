@@ -6,13 +6,13 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.FieldMapping;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using RestrictedContentOwnerTeam = Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam;
-using SearchIndexColumns = Sprk.Bff.Api.Services.Ai.SearchIndexNameResolver;
 using SecureRecordOwnerTeam = Sprk.Bff.Api.Infrastructure.Dataverse.SecureRecordOwnerTeam;
 
 namespace Sprk.Bff.Api.Services.RecordCreation;
@@ -1281,8 +1281,9 @@ internal sealed partial class RecordCreationService
             // Review R3 (FR-38), task 041 (FR-40): on a search-indexed table both index columns are server-owned and nothing writes
             // them, so a rule that targets either never copies the parent's index. Kept here, not in ProtectedFromMapping:
             // create's step 3 drops a mapped index itself (and logs it, origin=mapping), so its behaviour stays as it is.
+            // Data-onboarding task 015 slice 4c: the shared set (the same two columns), not a copy of it.
             if (rule.SearchIndexed)
-                protectedColumns.UnionWith([SearchIndexColumns.LookupColumn, SearchIndexColumns.LegacyTextColumn]);
+                protectedColumns.UnionWith(RecordColumnSets.SearchIndexColumns);
 
             // Task 052a: only the columns Repair may copy reach the engine — a gate column (the owner, the secure flag) is read to
             // decide the gate, never copied unless a rule names it and Repair may copy it (task 067: any column of the row's
