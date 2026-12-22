@@ -62,6 +62,9 @@ internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid 
 /// <para><b>Provider scope (task 064h).</b> Under the lease, after the right is reloaded, a resolved provider scope of Off (the right's own, else its
 /// family's, else Engine-managed: <see cref="IpFactCodes.ResolveRenewalScope"/>, read through W5's <see cref="IpRenewalDecisionWriter.StandingFactsAsync"/>)
 /// is refused, final, <see cref="IpRenewalPeriodRules.ScopeOffCode"/>: nothing is written, on every path. Engine-managed and Monitor only write.</para>
+/// <para><b>Closed right (task 064h).</b> A right whose lifecycle is Closed (<c>sprk_lifecycle</c>, <see cref="IpStatusRules.ClosedLifecycle"/>) takes no
+/// period: refused, final, <see cref="IpRenewalPeriodRules.RightClosedCode"/>, on every path (a new period, an update, a re-send) and again on the
+/// right read after a colliding create. The judgement is on the lifecycle only; an inactive right is still <see cref="IpRenewalPeriodRules.RightUnavailableCode"/>.</para>
 /// <para><b>Race.</b> A per-right lease (<see cref="IScheduledJobLease"/> as a keyed mutex, the task 143 / AssignedAccessCreateGrantJobHandler
 /// pattern) serializes W3 per right; a held lease is <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.BusyCode"/>).
 /// The row id is deterministic (<see cref="IpRenewalPeriodRules.RowIdOf"/>) and created with Create, never upserted: a create that collides is
@@ -224,8 +227,10 @@ internal sealed class IpRenewalPeriodWriter
         var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
 
         // No confused deputy: the right is reloaded by id, as the application.
-        if (await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false) is not { } right)
-            return Refused(period, id, IpRenewalPeriodRules.RightUnavailableCode);
+        var loaded = await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false);
+        if (RightProblem(loaded) is { } rightProblem)
+            return Refused(period, id, rightProblem);
+        var right = loaded!;
 
         // Task 064h: provider scope Off (the right's own, else its family's) writes nothing: final. Read as the application, from W5's one read.
         var scopes = await _decisions.StandingFactsAsync(period.RightId, ct).ConfigureAwait(false);
@@ -303,9 +308,10 @@ internal sealed class IpRenewalPeriodWriter
                     throw;
 
                 // The row it met came with its writer's own right update: the right is read again before the row is judged.
-                if (await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false) is not { } fresh)
-                    return Refused(period, id, IpRenewalPeriodRules.RightUnavailableCode);
-                right = fresh;
+                var fresh = await ActiveRightFamilyAsync(period.RightId, ct).ConfigureAwait(false);
+                if (RightProblem(fresh) is { } freshProblem)
+                    return Refused(period, id, freshProblem);
+                right = fresh!;
             }
         }
     }
@@ -380,20 +386,29 @@ internal sealed class IpRenewalPeriodWriter
 
     private static DateTime DateValue(DateOnly date) => date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
 
-    private sealed record RightFacts(Guid? FamilyId, DateOnly? NextRenewalDate);
+    private sealed record RightFacts(Guid? FamilyId, DateOnly? NextRenewalDate, bool Closed);
+
+    /// <summary>Task 064h: why the right takes no period, as a final code. No such active right, or not an IP right, is
+    /// <see cref="IpRenewalPeriodRules.RightUnavailableCode"/>; a right whose lifecycle is Closed is <see cref="IpRenewalPeriodRules.RightClosedCode"/>.
+    /// Null when it takes one. Judged on every path, on the row as read now.</summary>
+    private static string? RightProblem(RightFacts? right) =>
+        right is null ? IpRenewalPeriodRules.RightUnavailableCode : right.Closed ? IpRenewalPeriodRules.RightClosedCode : null;
 
     private async Task<RightFacts?> ActiveRightFamilyAsync(Guid rightId, CancellationToken ct)
     {
         var query = new QueryExpression(RightTable)
         {
-            ColumnSet = new ColumnSet(RightStateColumn, RightFamilyColumn, NextRenewalDateColumn),
+            ColumnSet = new ColumnSet(RightStateColumn, RightFamilyColumn, NextRenewalDateColumn, IpStatusRules.LifecycleColumn),
             TopCount = 1,
         };
         query.Criteria.AddCondition(RightIdColumn, ConditionOperator.Equal, rightId);
         var row = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
         if (row is null || row.GetAttributeValue<OptionSetValue>(RightStateColumn)?.Value != 0)
             return null;
-        return new RightFacts(row.GetAttributeValue<EntityReference>(RightFamilyColumn)?.Id, DateOf(row, NextRenewalDateColumn));
+        return new RightFacts(
+            row.GetAttributeValue<EntityReference>(RightFamilyColumn)?.Id,
+            DateOf(row, NextRenewalDateColumn),
+            row.GetAttributeValue<OptionSetValue>(IpStatusRules.LifecycleColumn)?.Value == IpStatusRules.ClosedLifecycle);
     }
 
     private async Task<IpRenewalRow?> RowAtAsync(Guid id, CancellationToken ct)

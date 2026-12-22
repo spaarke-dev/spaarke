@@ -112,6 +112,10 @@ internal static class IpRenewalPeriodRules
     /// <summary>The right does not exist, is not active, or is not an IP right (one generic answer).</summary>
     internal const string RightUnavailableCode = "ip_renewal.right_unavailable";
 
+    /// <summary>Final (task 064h, a backstop for rules task 405): the right's lifecycle is Closed, so no period is written, on every path (a new
+    /// period, an update, a re-send). The engine does not plan a Closed right; this keeps a stray or late intent from writing one.</summary>
+    internal const string RightClosedCode = "ip_renewal.right_closed";
+
     /// <summary>The resolver gave no owner for the row.</summary>
     internal const string OwnerUnresolvedCode = "ip_renewal.owner_unresolved";
 
