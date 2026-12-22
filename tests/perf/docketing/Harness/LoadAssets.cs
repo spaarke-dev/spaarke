@@ -37,11 +37,11 @@ internal static class ConfirmGate
     /// A write command refuses to start unless --confirm-rows equals the exact planned row count it printed. The count the owner or reviewer
     /// was told is therefore the count that is written.
     /// </summary>
-    public static bool Check(Args args, long planned, string what)
+    public static bool Check(Args args, long planned, string what, string verb = "write")
     {
         var confirmed = args.Get("confirm-rows");
         if (confirmed is not null && long.TryParse(confirmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n == planned) return true;
-        Console.Error.WriteLine($"REFUSED: {what} would write {planned:N0} rows. Run with --plan-only to see the plan, then pass --confirm-rows {planned} to write exactly that many.");
+        Console.Error.WriteLine($"REFUSED: {what} would {verb} {planned:N0} rows. Run with --plan-only to see the plan, then pass --confirm-rows {planned} to {verb} exactly that many.");
         return false;
     }
 }

@@ -132,7 +132,7 @@ internal static class Cleanup
         foreach (var f in findings.Where(f => f.Count > 0 || f.Error is not null))
             Console.WriteLine($"  ORPHAN: {f.ReferencingEntity}.{f.ReferencingAttribute} -> {f.ReferencedTable}: {f.Count}{(f.More ? "+" : "")} untagged rows {(f.Error is null ? "" : "(UNCHECKED: " + f.Error + ")")}");
         var orphans = OrphanCheck.Total(findings);
-        Console.WriteLine($"  untagged rows that reference a tagged row (any lookup): {orphans} ({findings.Count} relationships checked, {skipped.Count} platform-table relationships not checked)");
+        Console.WriteLine($"  untagged rows that reference a tagged row (sprk_ tables and notes): {orphans} ({findings.Count} relationships checked, {skipped.Count} platform-table relationships not checked)");
 
         using var csv = new CsvOut(ctx, planOnly ? "cleanup-plan" : "cleanup", "table", "phase", "rows_before", "rows_after", "seconds", "orphan_untagged_referencing", "note");
         foreach (var t in Order) csv.Row(t, "before", before[t], null, null, orphans, planOnly ? "plan-only" : "");
@@ -148,6 +148,8 @@ internal static class Cleanup
             Console.WriteLine($"Wrote {csv.Path}");
             return 0;
         }
+
+        if (!ConfirmGate.Check(args, before.Values.Sum(v => (long)v), "cleanup", "delete")) return 2;
 
         foreach (var table in Order)
         {

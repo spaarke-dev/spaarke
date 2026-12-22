@@ -47,6 +47,7 @@ internal static class M2
         var repeats = args.GetInt("repeat", 1);
         Console.WriteLine($"m2: env {ctx.EnvUrl} ({ctx.EnvLabel}) org {ctx.OrgId} version {ctx.OrgVersion}; sets {string.Join(',', sets)}; dops {string.Join(',', dops)}; page {pageSize}");
         using var csv = new CsvOut(ctx, "m2", CsvHeader);
+        int aborted = 0, mismatches = 0;
         foreach (var set in sets)
         {
             // Expected counts come from the plan with every group switched on for the read: the read set is what was loaded under the same arguments.
@@ -69,6 +70,8 @@ internal static class M2
                     });
                     wall.Stop();
                     var rows = chains.Sum(c => c.Rows);
+                    aborted += chains.Sum(c => c.ThrottleAborted);
+                    if (rows != n) mismatches++;
                     var pages = chains.Sum(c => c.Pages);
                     var lat = chains.SelectMany(c => c.LatenciesMs).ToList();
                     var rate = rows / wall.Elapsed.TotalSeconds;
@@ -78,8 +81,15 @@ internal static class M2
                 }
         }
         Console.WriteLine($"Wrote {csv.Path}");
-        return 0;
+        return ReadOutcome.ExitCode(aborted, mismatches);
     }
+}
+
+/// <summary>What a read command may claim: a chain cut short by throttling is a failure, never a fast result.</summary>
+internal static class ReadOutcome
+{
+    public static bool InBudget(double seconds, int throttleAborted) => throttleAborted == 0 && seconds <= 300;
+    public static int ExitCode(int throttleAborted, int mismatches) => throttleAborted > 0 ? 3 : mismatches > 0 ? 2 : 0;
 }
 
 internal static class M6
@@ -120,6 +130,7 @@ internal static class M6
             Console.WriteLine($"m6: sprk_event holds {tableRows:N0} rows in total ({sw.Elapsed.TotalSeconds:0.0}s to count); tagged and untagged rows are both swept, as production would sweep them.");
         }
         var prefix = Tag.Prefix(ctx.Run);
+        var aborted = 0;
         foreach (var sweep in Sweeps(asOf))
             for (var rep = 1; rep <= repeats; rep++)
             {
@@ -130,13 +141,15 @@ internal static class M6
                     pageResult => tagged += pageResult.Entities.Count(e => e.GetAttributeValue<string>(Names.EventName)?.StartsWith(prefix, StringComparison.Ordinal) == true));
                 wall.Stop();
                 var w = wall.Elapsed.TotalSeconds;
-                var values = new List<object?> { sweep.Name, asOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), rep, chain.Rows, tagged, chain.Pages, pageSize, w, chain.Rows / w, chain.Throttles, tableRows, w <= 300 };
+                aborted += chain.ThrottleAborted;
+                var inBudget = ReadOutcome.InBudget(w, chain.ThrottleAborted);
+                var values = new List<object?> { sweep.Name, asOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), rep, chain.Rows, tagged, chain.Pages, pageSize, w, chain.Rows / w, chain.Throttles, tableRows, inBudget };
                 // Linear in rows returned: a rough planning figure, not a measurement at that size.
                 values.AddRange(extrapolate.Select(e => chain.Rows > 0 ? (object?)(w * e / chain.Rows) : null));
                 csv.Row(values.ToArray());
-                Console.WriteLine($"  {sweep.Name} rep={rep}: {chain.Rows:N0} rows ({tagged:N0} tagged) in {w:0.0}s, {chain.Pages} pages, 5-min budget {(w <= 300 ? "met" : "MISSED")}");
+                Console.WriteLine($"  {sweep.Name} rep={rep}: {chain.Rows:N0} rows ({tagged:N0} tagged) in {w:0.0}s, {chain.Pages} pages, 5-min budget {(inBudget ? "met" : chain.ThrottleAborted > 0 ? "NOT MEASURED (stopped by throttling)" : "MISSED")}");
             }
         Console.WriteLine($"Wrote {csv.Path}");
-        return 0;
+        return ReadOutcome.ExitCode(aborted, 0);
     }
 }

@@ -5,7 +5,7 @@
 //  environment: --env https://<org>.crm.dynamics.com is required on every command. Results CSVs go to ./results (every row records
 //  env URL, UTC time, run tag, org id, org version and the environment label).
 //
-//  Commands (all take --env and --run <tag>, 2 to 16 letters or digits; every row written is named "PERF-DK-{run}-..."):
+//  Commands (all take --env and --run <tag>, 2 to 16 lower-case letters or digits; every row written is named "PERF-DK-{run}-..."):
 //    selftest                                   offline checks of the harness's own logic; no environment, no login
 //    probe     --env                            READ-ONLY: WhoAmI, version, DOP hints, and the columns the row builders write
 //    load-assets --profile small|mid --scenario base|stress [--synthetic] [--source <dir>] [--limit N] [--groups default|all|rights,actions,
@@ -24,7 +24,7 @@
 //    m5        --run --duration S --rate R [--label baseline|with-m4] [--baseline-csv file] [--plan-only] [--confirm-rows N]   interference probe (single-row update + retrieve)
 //    m7        --run --change us-patent-rules --profile small|mid [--scenario] [--limit] [--mode shift|disable|both] [--chunk-size 5000] [--plan-only]   impact preview, NO writes
 //    dry-eval  [--profile small] [--count 1000] [--tasks-per-right base]   OFFLINE m4 and m7 compute over synthetic in-memory rights (no environment)
-//    cleanup   [--plan-only]                    deletes every row carrying the tag (events, rights, families), after the untagged-reference check
+//    cleanup   [--plan-only] [--confirm-rows N]   deletes every row carrying the tag (events, rights, families), after the untagged-reference check
 //  Write commands refuse to run unless --confirm-rows equals the planned total that --plan-only printed.
 //  --env-label is required for any environment but DEV (DEV rows are labelled "DEV, not representative / provisional").
 //

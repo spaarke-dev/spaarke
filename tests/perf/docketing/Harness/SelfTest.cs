@@ -37,8 +37,8 @@ internal static class SelfTest
         Check(P("small", "base", null, Groups.OpenTasks).TotalRows == 24052, "a single group writes only that group");
 
         // ---- run tag and filters ----
-        Check(new[] { "r1", "A1b2", "DEVRUN2026" }.All(t => !Throws(() => Tag.Validate(t))), "valid run tags are accepted");
-        Check(new[] { "", "x", "a-b", "a b", "a_b", "r1%", "waytoolongtagvalue12" }.All(t => Throws(() => Tag.Validate(t))), "invalid run tags are refused (empty, 1 char, '-', space, '_', wildcard, 17+ chars)");
+        Check(new[] { "r1", "a1b2", "devrun2026" }.All(t => !Throws(() => Tag.Validate(t))), "valid run tags are accepted");
+        Check(new[] { "", "x", "V1", "a-b", "a b", "a_b", "r1%", "waytoolongtagvalue12" }.All(t => Throws(() => Tag.Validate(t))), "invalid run tags are refused (empty, 1 char, '-', space, '_', wildcard, 17+ chars)");
         Check(Tag.Prefix("r1") == "PERF-DK-r1-" && !Tag.IsTagged("PERF-DK-r10-X", "r1") && Tag.IsTagged("PERF-DK-r1-X", "r1"), "prefix ends in '-' so 'r1' never matches 'r10'");
         foreach (var table in OrphanCheck.TaggedTables)
         {
@@ -123,6 +123,18 @@ internal static class SelfTest
         // ---- confirm gate ----
         var origErr = Console.Error;
         Console.SetError(TextWriter.Null);
+        Check(Throws(() => new Args(new[] { "cleanup", "--plan-ony" })) && Throws(() => new Args(new[] { "cleanup", "--dry-run" })) && new Args(new[] { "cleanup", "--plan-only" }).Has("plan-only"),
+            "an unknown option is refused, so a mistyped --plan-only cannot run live");
+        Check(CsvLine.Parse("a,\"DEV, not \"\"x\"\"\",,b").SequenceEqual(new[] { "a", "DEV, not \"x\"", "", "b" }), "csv: a quoted cell with commas and quotes stays one cell");
+        var baseline = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllLines(baseline, new[] { "env_label,row_type,op,p95_ms", "\"DEV, not representative\",call,update,", "\"DEV, not representative\",summary,update,176.9" });
+            Check(M5.ReadBaseline(baseline) is { Count: 1 } b && b["update:p95"] == 176.9, "m5: the baseline p95 is read from a file whose label holds a comma");
+        }
+        finally { File.Delete(baseline); }
+        Check(!ReadOutcome.InBudget(1, throttleAborted: 1) && ReadOutcome.InBudget(1, 0) && !ReadOutcome.InBudget(301, 0), "m6: a sweep cut short by throttling is never within budget");
+        Check(ReadOutcome.ExitCode(1, 0) == 3 && ReadOutcome.ExitCode(0, 1) == 2 && ReadOutcome.ExitCode(0, 0) == 0, "m2 and m6: a throttled read exits 3 and a row-count mismatch exits 2");
         Check(!ConfirmGate.Check(new Args(new[] { "load-assets" }), 100, "t"), "a write without --confirm-rows is refused");
         Check(!ConfirmGate.Check(new Args(new[] { "load-assets", "--confirm-rows", "99" }), 100, "t"), "a write with the wrong --confirm-rows is refused");
         Console.SetError(origErr);

@@ -34,6 +34,19 @@ internal sealed class Args
     public string Command { get; }
     private readonly Dictionary<string, string> _opts = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Every option any command reads. An unknown one is refused: a mistyped --plan-only must never turn a preview into a live run.</summary>
+    internal static readonly HashSet<string> Known = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "all-path-sample", "asof", "base", "baseline-csv", "build", "bundle", "change", "chunk-dop",
+        "chunk-size", "confirm-rows", "content-root", "count", "dop", "dops", "duration", "env",
+        "env-label", "eval-path", "extrapolate", "groups", "kill-at", "label", "limit", "max-cell-rows",
+        "max-failures", "max-inflight", "max-throttles", "mode", "no-count-table", "no-eval-plan", "outstanding-active", "outstanding-inforce",
+        "page", "partials-dir", "partition", "path", "paths", "plan-only", "profile", "rate",
+        "repeat", "results", "resume", "rows", "rows-per-cell", "run", "scenario", "sets",
+        "size", "sizes", "small", "source", "synthetic", "tasks-per-right", "ttl-observe-minutes", "ttl-rows",
+        "ttl-seconds", "us-share",
+    };
+
     public Args(string[] argv)
     {
         Command = argv.Length > 0 && !argv[0].StartsWith("--", StringComparison.Ordinal) ? argv[0].ToLowerInvariant() : "";
@@ -41,6 +54,7 @@ internal sealed class Args
         {
             if (!argv[i].StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException($"Unexpected argument '{argv[i]}'.");
             var key = argv[i][2..];
+            if (!Known.Contains(key)) throw new ArgumentException($"Unknown option '--{key}'.");
             var value = i + 1 < argv.Length && !argv[i + 1].StartsWith("--", StringComparison.Ordinal) ? argv[++i] : "true";
             _opts[key] = value;
         }
@@ -245,6 +259,27 @@ internal sealed class HarnessContext : IDisposable
     {
         Http.Dispose();
         Service.Dispose();
+    }
+}
+
+/// <summary>Reads one line of a results CSV. Quoted cells may hold commas (the DEV label does), so a plain Split shifts every later column.</summary>
+internal static class CsvLine
+{
+    public static List<string> Parse(string line)
+    {
+        var cells = new List<string>();
+        var cell = new StringBuilder();
+        var quoted = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (quoted && c == '"' && i + 1 < line.Length && line[i + 1] == '"') { cell.Append('"'); i++; }
+            else if (c == '"') quoted = !quoted;
+            else if (c == ',' && !quoted) { cells.Add(cell.ToString()); cell.Clear(); }
+            else cell.Append(c);
+        }
+        cells.Add(cell.ToString());
+        return cells;
     }
 }
 

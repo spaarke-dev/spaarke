@@ -21,11 +21,11 @@ namespace Spaarke.Docketing.PerfHarness;
 
 internal static class Tag
 {
-    private static readonly Regex Valid = new("^[A-Za-z0-9]{2,16}$", RegexOptions.Compiled);
+    private static readonly Regex Valid = new("^[a-z0-9]{2,16}$", RegexOptions.Compiled);
 
-    /// <summary>A run tag: letters and digits, 2 to 16. It never contains '-' or '_' or a wildcard, so "PERF-DK-{run}-" prefixes never overlap.</summary>
+    /// <summary>A run tag: lower-case letters and digits, 2 to 16. Dataverse compares text without case, so 'V1' would match (and delete) the rows of 'v1'. It never contains '-' or '_' or a wildcard, so "PERF-DK-{run}-" prefixes never overlap.</summary>
     public static string Validate(string run) =>
-        Valid.IsMatch(run) ? run : throw new ArgumentException($"Run tag '{run}' is not valid: use 2 to 16 letters or digits.");
+        Valid.IsMatch(run) ? run : throw new ArgumentException($"Run tag '{run}' is not valid: use 2 to 16 lower-case letters or digits.");
 
     public static string Prefix(string run) => $"PERF-DK-{Validate(run)}-";
 

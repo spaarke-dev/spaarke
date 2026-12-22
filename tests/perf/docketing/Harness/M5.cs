@@ -152,19 +152,19 @@ internal static class M5
         Console.WriteLine($"  created the tagged probe event ({id}).");
     }
 
-    private static Dictionary<string, double> ReadBaseline(string path)
+    internal static Dictionary<string, double> ReadBaseline(string path)
     {
         var result = new Dictionary<string, double>();
         var lines = File.ReadAllLines(path);
         if (lines.Length < 2) return result;
-        var header = lines[0].Split(',').ToList();
+        var header = CsvLine.Parse(lines[0]);
         int Idx(string n) => header.IndexOf(n);
         int iType = Idx("row_type"), iOp = Idx("op"), iP95 = Idx("p95_ms");
         if (iType < 0 || iOp < 0 || iP95 < 0) return result;
         foreach (var line in lines.Skip(1))
         {
-            var cells = line.Split(',');
-            if (cells.Length <= iP95 || cells[iType] != "summary") continue;
+            var cells = CsvLine.Parse(line);
+            if (cells.Count <= iP95 || cells[iType] != "summary") continue;
             if (double.TryParse(cells[iP95], NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) result[cells[iOp] + ":p95"] = v;
         }
         return result;
