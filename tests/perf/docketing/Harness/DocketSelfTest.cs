@@ -162,7 +162,7 @@ internal static class DocketSelfTest
         var io = new FakeIo(small, "t1", "bk");
         var ledger = new MemoryLedger();
         long budget = expectedNames.Count;
-        M4Options Opts(bool resume, double? kill) => new("t1", "bk", 1, kill, resume, budget, "tasks-per-right-base", "small", "base", 400, "2026-12-22");
+        M4Options Opts(bool resume, double? kill, string org = "org-a") => new("t1", "bk", 1, kill, resume, budget, "tasks-per-right-base", "small", "base", 400, "2026-12-22", org);
         var killed = false;
         try { M4Runner.RunAsync(small, evaluator, new EvalCounters(), io, ledger, Opts(false, 0.5), budget, m => throw new SimulatedKill(m)).GetAwaiter().GetResult(); }
         catch (Exception ex) when (ex is SimulatedKill || ex.InnerException is SimulatedKill) { killed = true; }
@@ -174,6 +174,12 @@ internal static class DocketSelfTest
         check(killed && afterKill.Done.SetEquals(new[] { 0, 1, 2, 3 }) && inflight.SequenceEqual(new[] { 4 }) && partial == 126 && io.Store.Count == 4 * 250 + 126, "resume test: the kill lands in chunk 4 of 8 after 4 done chunks, with 126 of its 250 rows written and no done line");
         check(Throws(() => M4Runner.RunAsync(small, evaluator, new EvalCounters(), io, ledger, Opts(false, null), budget, _ => { }).GetAwaiter().GetResult()), "resume test: a run without --resume refuses an existing ledger");
         check(Throws(() => M4Runner.RunAsync(small, evaluator, new EvalCounters(), io, new MemoryLedger(), Opts(true, null), budget, _ => { }).GetAwaiter().GetResult()), "resume test: --resume with no ledger is refused");
+        try
+        {
+            M4Runner.RunAsync(small, evaluator, new EvalCounters(), io, ledger, Opts(true, null, "org-b"), budget, _ => { }).GetAwaiter().GetResult();
+            check(false, "resume test: a ledger written against another organization is refused");
+        }
+        catch (InvalidOperationException ex) { check(ex.Message.Contains("organization", StringComparison.Ordinal), "resume test: a ledger written against another organization is refused"); }
         check(Throws(() => M4Runner.RunAsync(small, evaluator, new EvalCounters(), io, ledger, Opts(true, null) with { Build = "other" }, budget, _ => { }).GetAwaiter().GetResult()), "resume test: a header that does not match the arguments is refused");
 
         var spare = new FakeIo(small, "t1", "bk");
@@ -223,7 +229,8 @@ internal static class DocketSelfTest
         var ps = partials[ChangeMode.Shift]; var pd = partials[ChangeMode.Disable];
         check(ps.Rights == 200 && ps.Closed == 0 && ps.Created == 0 && pd.Created == 0 && pd.Changed == 0 && pd.Closed > 0 && ps.TasksOld == pd.TasksOld && pd.TasksNew == pd.TasksOld - pd.Closed, "m7 diff over the real bundle: disable closes Tasks only, shift changes or keeps them, old counts agree");
         var dir = Path.Combine(Path.GetTempPath(), "m7-selftest-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
+        M7Merge.PrepareDir(dir);
+        M7Merge.PrepareDir(dir);
         try
         {
             File.WriteAllText(Path.Combine(dir, PartialDiff.FileName("shift", 0)), JsonSerializer.Serialize(ps));
@@ -231,6 +238,7 @@ internal static class DocketSelfTest
             File.WriteAllText(Path.Combine(dir, PartialDiff.FileName("disable", 0)), JsonSerializer.Serialize(pd));
             var merged = M7Merge.Run(dir, "shift");
             check(merged.Partials == 2 && merged.Rights == 400 && merged.Changed == 2 * ps.Changed && merged.TasksOld == 2 * ps.TasksOld && merged.ByRuleVersion.Sum(r => (long)r.Count) == 2 * ps.Rows.Sum(r => (long)r.Count) && M7Merge.Run(dir, "disable").Partials == 1, "m7 merge: the final step adds the partial files of one change and no other");
+            check(Throws(() => M7Merge.PrepareDir(dir)), "m7 merge: a folder that already holds partials is refused, an empty one is accepted");
         }
         finally { Directory.Delete(dir, true); }
 

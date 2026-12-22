@@ -133,6 +133,9 @@ internal static class SelfTest
             Check(M5.ReadBaseline(baseline) is { Count: 1 } b && b["update:p95"] == 176.9, "m5: the baseline p95 is read from a file whose label holds a comma");
         }
         finally { File.Delete(baseline); }
+        var exhausted = new CellStats();
+        exhausted.AddRequest(new RequestOutcome { ErrorCode = CellStats.RetriesExhaustedCode, ErrorText = "t", RowsFailed = 100 });
+        Check(new WriteResult(exhausted, 1, false, false, 1, 0, 0).ExitCode == 3 && new WriteResult(new CellStats(), 1, false, false, 1, 0, 0).ExitCode == 0, "a batch throttled on every retry makes the write exit 3");
         Check(!ReadOutcome.InBudget(1, throttleAborted: 1) && ReadOutcome.InBudget(1, 0) && !ReadOutcome.InBudget(301, 0), "m6: a sweep cut short by throttling is never within budget");
         Check(ReadOutcome.ExitCode(1, 0) == 3 && ReadOutcome.ExitCode(0, 1) == 2 && ReadOutcome.ExitCode(0, 0) == 0, "m2 and m6: a throttled read exits 3 and a row-count mismatch exits 2");
         Check(!ConfirmGate.Check(new Args(new[] { "load-assets" }), 100, "t"), "a write without --confirm-rows is refused");

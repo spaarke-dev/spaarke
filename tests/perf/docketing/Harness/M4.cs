@@ -37,6 +37,8 @@ internal sealed class LedgerEntry
     [JsonPropertyName("utc")] public string? Utc { get; set; }
     [JsonPropertyName("run")] public string? Run { get; set; }
     [JsonPropertyName("build")] public string? Build { get; set; }
+    /// <summary>The organization the rows went to. A resume against another one would skip chunks it never received.</summary>
+    [JsonPropertyName("org")] public string? Org { get; set; }
     [JsonPropertyName("chunkSize")] public int? ChunkSize { get; set; }
     [JsonPropertyName("chunks")] public int? Chunks { get; set; }
     [JsonPropertyName("mode")] public string? Mode { get; set; }
@@ -171,7 +173,7 @@ internal sealed class SimulatedKill : Exception
     public SimulatedKill(string message) : base(message) { }
 }
 
-internal sealed record M4Options(string Run, string Build, int ChunkDop, double? KillAt, bool Resume, long RowBudget, string Mode, string Profile, string Scenario, int? Limit, string AsOf);
+internal sealed record M4Options(string Run, string Build, int ChunkDop, double? KillAt, bool Resume, long RowBudget, string Mode, string Profile, string Scenario, int? Limit, string AsOf, string OrgId);
 
 internal sealed record ChunkResult(
     int Chunk, int Attempt, bool Resumed, int RightsExpected, int RightsRead, int Evaluated, int Padded, int Planned, int Existing, int Written,
@@ -192,6 +194,7 @@ internal static class M4Runner
         Type = "header",
         Run = o.Run,
         Build = o.Build,
+        Org = o.OrgId,
         ChunkSize = plan.ChunkSize,
         Chunks = plan.Chunks.Count,
         Mode = o.Mode,
@@ -212,14 +215,15 @@ internal static class M4Runner
     public static async Task<M4Outcome> RunAsync(
         DocketPlan plan, DocketEvaluator evaluator, EvalCounters counters, IChunkIo io, ILedgerSink ledger, M4Options o, long plannedRows, Action<string> kill, CancellationToken ct = default)
     {
+        if (string.IsNullOrEmpty(o.OrgId)) throw new InvalidOperationException("The organization id is unknown: the ledger must name the organization the rows go to.");
         var state = LedgerState.Parse(ledger.ReadAll());
         if (state.Exists && !o.Resume) throw new InvalidOperationException("The ledger already has lines. Pass --resume to continue that build, or use another --build tag (or delete the ledger file) to start a new one.");
         if (!state.Exists && o.Resume) throw new InvalidOperationException("--resume was given but the ledger is empty or missing: nothing to resume.");
         if (state.Exists)
         {
             var h = state.Header ?? throw new InvalidOperationException("The ledger has no header line.");
-            if (h.Run != o.Run || h.Build != o.Build || h.ChunkSize != plan.ChunkSize || h.Chunks != plan.Chunks.Count || h.Mode != o.Mode || h.Profile != o.Profile || h.Scenario != o.Scenario || h.Limit != o.Limit || h.AsOf != o.AsOf)
-                throw new InvalidOperationException("The ledger header does not match this command's arguments (run, build, chunk size, mode, profile, scenario, limit, as-of): a resume must use the same plan.");
+            if (h.Run != o.Run || h.Build != o.Build || h.Org != o.OrgId || h.ChunkSize != plan.ChunkSize || h.Chunks != plan.Chunks.Count || h.Mode != o.Mode || h.Profile != o.Profile || h.Scenario != o.Scenario || h.Limit != o.Limit || h.AsOf != o.AsOf)
+                throw new InvalidOperationException("The ledger header does not match this command's arguments (run, build, organization, chunk size, mode, profile, scenario, limit, as-of): a resume must use the same plan.");
         }
         else ledger.Append(LedgerLines.Line(HeaderOf(plan, o, plannedRows)));
 
@@ -529,7 +533,7 @@ internal static class M4
         Console.WriteLine("  identity: the harness runs as the signed-in admin through the Dataverse SDK, not as the BFF application user.");
 
         var io = new DataverseChunkIo(ctx, plan, build, size, dop, args.GetInt("max-throttles", 50), args.GetInt("max-failures", 3));
-        var options = new M4Options(ctx.Run, build, chunkDop, killAt, args.Has("resume"), planned, mode, load.Profile.Name, load.Scenario.Name, load.Limit, DocketArgs.AsOfText(load));
+        var options = new M4Options(ctx.Run, build, chunkDop, killAt, args.Has("resume"), planned, mode, load.Profile.Name, load.Scenario.Name, load.Limit, DocketArgs.AsOfText(load), ctx.OrgId);
         var counters = new EvalCounters();
         var wall = Stopwatch.StartNew();
         M4Outcome outcome;

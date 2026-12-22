@@ -29,9 +29,10 @@ internal sealed record WriteSpec(string Label, string Table, WritePath Path, int
 
 internal sealed class CellStats
 {
+    public const string RetriesExhaustedCode = "retries-exhausted";
     private readonly object _gate = new();
     public List<double> Latencies { get; } = new();
-    public int Requests, FailedRequests, RowsOk, RowsFailed, RetryAfterCount, RetryAfterMissing, ThrottleTotal;
+    public int Requests, FailedRequests, RowsOk, RowsFailed, RetryAfterCount, RetryAfterMissing, ThrottleTotal, RetriesExhausted;
     public double RetryAfterTotalS, RetryAfterMaxS;
     public Dictionary<int, int> ThrottleByCode { get; } = new();
     public Dictionary<string, int> Failures { get; } = new();
@@ -47,6 +48,7 @@ internal sealed class CellStats
             if (!o.Ok || o.RowsFailed > 0)
             {
                 FailedRequests++;
+                if (o.ErrorCode == RetriesExhaustedCode) RetriesExhausted++;
                 var key = $"{o.ErrorCode}:{o.ErrorText}";
                 Failures[key] = Failures.GetValueOrDefault(key) + 1;
             }
@@ -77,7 +79,7 @@ internal sealed class CellStats
 internal sealed record WriteResult(CellStats Stats, double WallS, bool AbortedThrottling, bool AbortedFailures, int EffectiveDop, int DopHintStart, int DopHintEnd)
 {
     public double RowsPerS => WallS > 0 ? Stats.RowsOk / WallS : 0;
-    public int ExitCode => AbortedThrottling ? 3 : AbortedFailures ? 2 : 0;
+    public int ExitCode => AbortedThrottling || Stats.RetriesExhausted > 0 ? 3 : AbortedFailures ? 2 : 0;
 }
 
 internal static class Writer
@@ -125,7 +127,10 @@ internal static class Writer
                     }
                     return;
                 }
-                stats.AddRequest(new RequestOutcome { ErrorCode = "retries-exhausted", ErrorText = "throttled past the retry limit", RowsFailed = current.Length });
+                // Every retry was throttled: that is sustained throttling, so the run stops and reports it, whatever --max-throttles says.
+                stats.AddRequest(new RequestOutcome { ErrorCode = CellStats.RetriesExhaustedCode, ErrorText = "throttled past the retry limit", RowsFailed = current.Length });
+                abortedThrottling = true;
+                abort.Cancel();
             });
         }
         catch (OperationCanceledException) when (abortedThrottling || abortedFailures) { /* stopped on purpose */ }

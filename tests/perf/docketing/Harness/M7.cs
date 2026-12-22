@@ -126,6 +126,14 @@ internal static class M7Merge
 {
     public sealed record Merged(string Mode, int Partials, int Rights, long TasksOld, long TasksNew, long Created, long Changed, long Closed, long Unchanged, int RightsAffected, List<DiffRow> ByRuleVersion);
 
+    /// <summary>The merge reads every partial in the folder, so one left by an earlier run would be counted again: only an empty folder is accepted.</summary>
+    public static void PrepareDir(string dir)
+    {
+        if (Directory.Exists(dir) && Directory.EnumerateFileSystemEntries(dir).Any())
+            throw new InvalidOperationException($"--partials-dir '{dir}' is not empty. Use a new or empty folder.");
+        Directory.CreateDirectory(dir);
+    }
+
     public static Merged Run(string dir, string mode)
     {
         var files = Directory.GetFiles(dir, mode + "-chunk*.json").Order(StringComparer.Ordinal).ToList();
@@ -220,7 +228,7 @@ internal static class M7
         var resultsDir = DocketContent.ResultsDir(args);
         var stamp = DateTime.UtcNow.ToString("yyyyMMddTHHmmssZ", CultureInfo.InvariantCulture);
         var partialsDir = args.Get("partials-dir") ?? Path.Combine(resultsDir, $"m7-partials-{run}-{stamp}");
-        Directory.CreateDirectory(partialsDir);
+        M7Merge.PrepareDir(partialsDir);
 
         using var ctx = HarnessContext.Connect(args);
         ctx.Audit.Forbid = true; // from here on any write funnel of the harness throws
