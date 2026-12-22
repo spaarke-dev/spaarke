@@ -610,4 +610,4 @@ Relayed by rules-engine-r1. Both are built from 2b74fa1f7b and edit no IP files,
 ## Owner decisions on 064c (2026-12-22)
 - **OQ-5:** "follow recommendation". When an instruction no longer decides a period, its standing decision is withdrawn to undecided, through the pinned W5 entry, with a record. Periods a person decided are untouched.
 - **OQ-12:** "follow recommendation". The engine's renewal calls stay off on DEV (the `Rules:IpRenewals:Enabled` switch) until 064c-1 to 064c-4 have passed review, the field security is live, and engine 405e, 405f and 405g are in.
-- **OQ-3 (the cap):** the owner questioned 250 as arbitrary ("what if there are 251?"). Open; see the next owner answer.
+- **OQ-3 (the cap):** owner, after asking whether 250 was arbitrary: "yes drop limit". No cap on the governed set: checks run in parallel batches and the duration is logged. The 064c shape is updated at 0407001393.
