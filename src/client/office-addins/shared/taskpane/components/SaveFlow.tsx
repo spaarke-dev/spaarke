@@ -362,7 +362,7 @@ const useStyles = makeStyles({
     marginTop: tokens.spacingVerticalXXS,
   },
   // Task 141 (owner points 1-3, 9): the one "Saved to Spaarke" section — the item's own lines, "Filed to" with its icon
-  // link, the unsaved-attachments warning and the smaller "Save again as a new document".
+  // link and the unsaved-attachments warning.
   savedBarLine: {
     display: 'flex',
     alignItems: 'center',
@@ -382,7 +382,7 @@ const useStyles = makeStyles({
     flexShrink: 0,
     color: tokens.colorPaletteYellowForeground1,
   },
-  saveAgainLink: {
+  savedBarLink: {
     alignSelf: 'flex-start',
     minWidth: 'auto',
     paddingLeft: 0,
@@ -459,8 +459,8 @@ interface SavedBarModel {
    */
   copyUrl: string | null;
   /**
-   * Task 141: an item with no version path (an email): the section also shows its subject, sender and date, the
-   * "Unsaved attachments" warning (`unsavedAttachments`) and the smaller "Save again as a new document".
+   * Task 141: an item with no version path (an email): the section also shows its subject, sender and date and the
+   * "Unsaved attachments" warning (`unsavedAttachments`).
    */
   itemDetails?: boolean;
   /** Task 141 (owner point 9): some attachment is known unsaved. */
@@ -1504,8 +1504,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   useEffect(() => {
     setSaveModeChoice(null);
   }, [documentIdentity]);
-  // Task 120: an item already in Spaarke that has no version path (an email — no document bytes) defaults to "already
-  // saved, nothing to send"; saving it again is the explicit "a new document" choice. Never a version of an email.
+  // Task 120: an item already in Spaarke that has no version path (an email — no document bytes) is "already saved,
+  // nothing to send". Never a version of an email, and (task 164) never a second save of it.
   const saveMode = useMemo(
     () => resolveSaveMode(documentIdentity, saveModeChoice, { versionable: canSaveNewVersion }),
     [documentIdentity, saveModeChoice, canSaveNewVersion]
@@ -1528,14 +1528,11 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
         announce('Save mode: a new document. The existing document will not be changed.', 'polite');
       } else if (choice === 'version') {
         announce(`Save mode: a new version of ${saveMode.documentLabel ?? 'the existing document'}.`, 'polite');
-      } else if (saveMode.versionable === false) {
-        // Task 120: an email's "Don't save again".
-        announce(`Not saving again. The ${itemNoun} stays saved in Spaarke.`, 'polite');
       } else {
         announce('Save as a new document is no longer selected. Save is unavailable.', 'polite');
       }
     },
-    [announce, saveMode.documentLabel, saveMode.versionable, itemNoun]
+    [announce, saveMode.documentLabel]
   );
 
   // NFR-11: announce what identity resolution decided for Save.
@@ -2114,9 +2111,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   };
 
   // Cancel = clear the current selection + fields (wizard "Cancel" pattern), and return the save mode to
-  // the identity's default. Task 088: in the saved state it also leaves that state — the pane returns to an
-  // empty form (what "Save Another" did before the success card was replaced), so Outlook can still save the
-  // same email again, e.g. with other attachments.
+  // the identity's default.
   const handleCancel = useCallback(() => {
     setSelectedEntity(null);
     setDocumentName('');
@@ -2367,6 +2362,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // (pre-save version mode) it clears nothing (there is no saved state yet) but still flips the save
   // mode choice, unlocking the name box into the plain create form; after a save it leaves the saved
   // state the same way 088 did.
+  // Task 164: documents only. Both callers need document bytes (a refused version save, and the locked name), so an
+  // email never reaches this.
   const handleSaveAsNewInstead = useCallback(() => {
     updateSavedState(() => DEFAULT_SAVED_DOCUMENT_PANE_STATE);
     setSaveModeChoice('new');
@@ -2655,7 +2652,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
       <Button
         appearance="transparent"
         size="small"
-        className={styles.saveAgainLink}
+        className={styles.savedBarLink}
         onClick={() => void handleChangeFiling(target)}
         disabled={changingFiling || isSaving}
         data-testid="change-filing"
@@ -2954,8 +2951,9 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   //
   // Task 141 (owner points 1-3, 9): ONE compact "Saved to Spaarke" section. View Document and Copy Link are icon buttons
   // with tooltips; "Filed to {name} ({number})" has an icon-only open-record button. For an email (`itemDetails`) it also
-  // carries the subject, From and Sent lines, the "Unsaved attachments" warning and a smaller "Save again as a new
-  // document" — there is no separate "Email" header and no separate "Filed to" card in the saved states.
+  // carries the subject, From and Sent lines and the "Unsaved attachments" warning — there is no separate "Email"
+  // header and no separate "Filed to" card in the saved states. Task 164: nothing here saves the email a second time
+  // (re-filing is "Change").
   const renderSavedBar = (bar: SavedBarModel) => {
     const viewLabel =
       buttonFeedback.view === 'done' ? 'Opened' : buttonFeedback.view === 'failed' ? "Couldn't open" : 'View Document';
@@ -3068,7 +3066,7 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
               <Button
                 appearance="transparent"
                 size="small"
-                className={styles.saveAgainLink}
+                className={styles.savedBarLink}
                 onClick={handleCheckAddAgain}
                 data-testid="saved-bar-check-again"
               >
@@ -3095,19 +3093,6 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
                   </Text>
                 ))}
               </div>
-            )}
-            {/* Task 120: an email may be saved again, e.g. to another record, behind this explicit action. The error banner
-                offers the same action while it shows one (OFFICE_009/OFFICE_016) — not twice. */}
-            {bar.itemDetails && !error?.offerSaveAsNew && (
-              <Button
-                appearance="transparent"
-                size="small"
-                className={styles.saveAgainLink}
-                onClick={handleSaveAsNewInstead}
-                disabled={isSaving}
-              >
-                Save again as a new document
-              </Button>
             )}
           </MessageBarBody>
         </MessageBar>
@@ -3413,7 +3398,14 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   };
 
   // Render duplicate state. Task 143 (owner A1): with no document named (one this caller may not see), nothing to open.
+  // Task 164: an email is not offered another record here — that sent a second create. Its way on is the saved email: the
+  // lookup the pane runs when it opens is run again, and the saved state it finds offers "Change".
   const duplicateDocumentId = duplicateInfo?.documentId;
+  const handleShowSavedEmail = () => {
+    setSelectedEntity(null);
+    reset();
+    onRetryDocumentIdentity?.();
+  };
   const renderDuplicateState = () => (
     <Card className={styles.duplicateCard}>
       <MessageBar intent="info">
@@ -3430,15 +3422,21 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
             View Existing Document
           </Button>
         )}
-        <Button
-          appearance="outline"
-          onClick={() => {
-            setSelectedEntity(null);
-            reset();
-          }}
-        >
-          Select Different Entity
-        </Button>
+        {itemNoun === 'email' ? (
+          <Button appearance="outline" onClick={handleShowSavedEmail}>
+            Show saved email
+          </Button>
+        ) : (
+          <Button
+            appearance="outline"
+            onClick={() => {
+              setSelectedEntity(null);
+              reset();
+            }}
+          >
+            Select Different Entity
+          </Button>
+        )}
       </div>
     </Card>
   );
@@ -3680,8 +3678,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
               resolvedIdentity &&
               renderSavedEmailAttachments(resolvedAttachmentsViewOf(resolvedIdentity))}
 
-            {/* Attachment Selector (Outlook only). Task 120: not while the email is shown as already saved — there is
-                nothing to send until the user chooses to save it again. */}
+            {/* Attachment Selector (Outlook only). Task 120: not while the email is shown as already saved — that state has
+                its own attachment list, above. */}
             {/* Task 143: "Save the email" (ticked = the email save as before); unticked saves only the ticked attachments. */}
             {firstSaveMode && (
               <Checkbox
@@ -3746,8 +3744,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // - `'locked'`: the Spaarke name, read-only, with a hint + a "Save as new document" link that
   //   unlocks it (pre-save: switches the save mode choice to "new"; post-save: leaves the saved state —
   //   both routes through `handleSaveAsNewInstead`, so there is exactly one unlock path).
-  // Task 141: the former `'readonly'` mode (an email's saved state) is gone — its lines and its "Save again as a new
-  // document" moved into the "Saved to Spaarke" section (`renderSavedBar`, `itemDetails`).
+  // Task 141: the former `'readonly'` mode (an email's saved state) is gone — its lines moved into the "Saved to
+  // Spaarke" section (`renderSavedBar`, `itemDetails`).
   //
   // `lockedName` overrides the displayed value for `'locked'` only — the TRUE Spaarke name (the
   // resolved identity's `documentName`/`fileName` for a version save, or the name this pane's own
@@ -3837,9 +3835,6 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
             ) : (
               <Textarea
                 id="document-name"
-                ref={el => {
-                  nameFocusRef.current = el;
-                }}
                 value={documentName}
                 onChange={(_e, data) => setDocumentName(data.value)}
                 placeholder="Enter document name"
@@ -3910,8 +3905,8 @@ export function SaveFlow(props: SaveFlowProps): React.ReactElement {
   // the document is edited (`hasUnsavedChanges`) — then a lone "Save" (= a new version of this document). The
   // button is never "Save version" and never a gray "Saved" (the confirmation says so).
   function renderFooter(): React.ReactElement | null {
-    // Task 120: an email found ALREADY saved (no version path) has nothing to send until the user chooses "Save again
-    // as a new document" — no Cancel / Save, exactly like the post-save state of the same email.
+    // Task 120: an email found ALREADY saved (no version path) has nothing to send — no Cancel / Save, exactly like the
+    // post-save state of the same email.
     if (savedDocument === null && isExistingMode && !activeTarget && !isSaving) {
       return null;
     }

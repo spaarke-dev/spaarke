@@ -536,8 +536,8 @@ export const App: React.FC<AppProps> = ({
   // `canResolveEmailIdentity`, Outlook read mode), never `hostType`. A saved copy the caller may read becomes an
   // ordinary resolved identity, so task 111's machinery shows the green "Saved to Spaarke" box, the "Filed to" card or
   // the filing picker, and Find / To Do / Send Email see the saved `.eml`. EVERY other answer (not saved, 403, 503,
-  // network, no Message-ID) leaves NO identity — the ordinary save form, exactly as before this lookup existed. An
-  // email may legitimately be saved again, so an undetermined answer never blocks Save the way it does for Word.
+  // network, no Message-ID) leaves NO identity — the ordinary save form, exactly as before this lookup existed: an
+  // undetermined answer never blocks Save the way it does for Word.
   // Shares the attempt counter with the document path, so a stale answer never overwrites a newer one.
   const resolveOpenEmailIdentity = useCallback(async () => {
     const attempt = ++identityAttemptRef.current;
@@ -581,7 +581,7 @@ export const App: React.FC<AppProps> = ({
   }, [hostAdapter]);
 
   // Task 120: after a pane save of an email, the identity becomes the saved `.eml` — read by its id (task 112's route),
-  // so a later Cancel / "Don't save again", Find and To Do all see it, and reopening the pane finds it by message id.
+  // so a later Cancel, Find and To Do all see it, and reopening the pane finds it by message id.
   // A failed read keeps the id with the record unknown; the saved context then keeps what the save itself reported
   // (`handleSaved`), so it is only updated from a fully read identity.
   const adoptSavedEmailIdentity = useCallback(async (documentId: string) => {

@@ -6,15 +6,15 @@
  * - filed → the box and the "Filed to" card name the record; View Document / Copy Link; NO Save, NO Cancel, NO
  *   attachment picker, NO "Related to" picker — nothing to send;
  * - known unfiled → "Not filed to a record yet." + the record picker and "File to record";
- * - saving again is an explicit, collapsed-by-default action ("Save again as a new document"): it opens the ordinary
- *   email form, and its Save is a CREATE — never a version; "Don't save again" returns to the box;
+ * - task 164 (owner 2026-12-22): a saved email cannot be saved a second time from the pane — no control leads to a
+ *   second create, including from the "Document Already Saved" screen (re-filing is done with Change);
  * - while the lookup runs, the line names the item as an email.
  *
  * Real SaveFlow + real useSaveFlow; only fetch, SSE, the Profile section and the picker (a stub) are doubled. No
  * document bytes are supplied — exactly what an Outlook pane has (`canGetDocumentContent` false).
  */
 import { useState } from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { SaveFlow } from '../SaveFlow';
 import { apiClient } from '@shared/services';
@@ -157,8 +157,8 @@ describe('SaveFlow — an Outlook email already in Spaarke (task 120)', () => {
     // Never a version of an email.
     expect(screen.queryByText(/new version/i)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Keep as version' })).toBeNull();
-    // Saving again is offered, collapsed, behind one explicit action.
-    expect(screen.getByRole('button', { name: 'Save again as a new document' })).toBeInTheDocument();
+    // Task 164: nothing offers to save it a second time.
+    expect(screen.queryByRole('button', { name: /save again|new document/i })).toBeNull();
   });
 
   it('known unfiled: "Not filed to a record yet." + the picker; File to record sends ONE lookup for the .eml', async () => {
@@ -202,40 +202,99 @@ describe('SaveFlow — an Outlook email already in Spaarke (task 120)', () => {
     expect(callsTo('/api/v1/documents/', 'PUT')).toHaveLength(0);
   });
 
-  it('"Save again as a new document" opens the email form; its Save is a CREATE, never a version', async () => {
-    render(<OutlookPane initial={savedEmail(FILED_RECORD)} />);
+  // Task 164: behaviour, not a label. Every control of every saved-email state is pressed, each on a fresh pane, and then
+  // a record is picked and Save pressed wherever the pane offers them. No press may end in a create request.
+  it.each<[string, DocumentIdentityState]>([
+    ['filed', savedEmail(FILED_RECORD)],
+    ['known unfiled', savedEmail(null)],
+    ['filing unknown', { ...(savedEmail(null) as object), relatedRecordKnown: false } as DocumentIdentityState],
+  ])('%s: no control in the pane leads to a second create of the .eml', async (_state, identity) => {
+    const controls = () => [...screen.queryAllByRole('button'), ...screen.queryAllByRole('checkbox')];
+    const first = render(<OutlookPane initial={identity} />);
+    const total = controls().length;
+    first.unmount();
+    expect(total).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save again as a new document' }));
+    for (let index = 0; index < total; index += 1) {
+      const pane = render(<OutlookPane initial={identity} />);
+      fireEvent.click(controls()[index]!);
+      const pick = screen.queryByRole('button', { name: 'Pick matter' });
+      if (pick) fireEvent.click(pick);
+      const save = screen.queryByRole('button', { name: 'Save' });
+      if (save) fireEvent.click(save);
+      await act(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+      pane.unmount();
+    }
 
-    expect(screen.queryByText('Saved to Spaarke')).toBeNull();
-    expect(screen.getByTestId('related-to-picker')).toBeTruthy();
-    expect(screen.getByText('Exhibit A.pdf')).toBeInTheDocument();
-    expect(screen.getByText(/store this email in Spaarke again/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Pick matter' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-    await waitFor(() => expect(callsTo('/api/office/save', 'POST').length).toBeGreaterThanOrEqual(1));
-    const body = String((callsTo('/api/office/save', 'POST')[0]![1] as RequestInit).body);
-    expect(JSON.parse(body).email).toBeDefined();
-    expect(body).not.toContain('existingDocumentId');
-    expect(body).not.toContain('isNewVersion');
-  });
-
-  it('"Don\'t save again" returns to the saved box with nothing to send', () => {
-    render(<OutlookPane initial={savedEmail(FILED_RECORD)} />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Save again as a new document' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Don’t save again' }));
-
-    expect(screen.getByText('Saved to Spaarke')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
-    expect(screen.queryByTestId('related-to-picker')).toBeNull();
+    expect(callsTo('/api/office/save', 'POST')).toHaveLength(0);
   });
 
   it('while the lookup runs, the line names the item as an email', () => {
     render(<OutlookPane initial={'checking'} />);
 
     expect(screen.getByText('Checking whether this email is already in Spaarke…')).toBeInTheDocument();
+  });
+});
+
+// Task 164: the "Document Already Saved" screen used to offer "Select Different Entity" — for an email, a second create.
+describe('SaveFlow — an email save answered "already saved" (task 164)', () => {
+  const COMMUNICATION_ID = '9a000000-0000-4000-8000-000000000001';
+
+  /** A pane that did not know the email was saved; the lookup it re-runs on request now finds it. */
+  function NotKnownSavedPane({ lookUp }: { lookUp: jest.Mock }) {
+    const [identity, setIdentity] = useState<DocumentIdentityState | undefined>(undefined);
+    return (
+      <FluentProvider theme={webLightTheme}>
+        <SaveFlow
+          hostType="outlook"
+          itemId="AAMkADAxZWI4YzM4LWVjNTgtNDcwOC1iY2EzLTI1MTc1MGU1MmFhMQBGAAAAAAD/abc+def="
+          itemName="RE: Discovery schedule"
+          senderEmail="opposing@counsel.example"
+          getAccessToken={jest.fn().mockResolvedValue('token')}
+          apiBaseUrl="https://bff"
+          canOpenRecord
+          {...(identity !== undefined ? { documentIdentity: identity } : {})}
+          onRetryDocumentIdentity={() => {
+            lookUp();
+            setIdentity({
+              ...(savedEmail(FILED_RECORD) as object),
+              communicationId: COMMUNICATION_ID,
+              communicationRecord: FILED_RECORD,
+            } as DocumentIdentityState);
+          }}
+        />
+      </FluentProvider>
+    );
+  }
+
+  const ALREADY_SAVED = { duplicate: true, documentId: EML_ID, message: 'Already saved.' };
+
+  const saveAnsweredAlreadySaved = async (lookUp: jest.Mock) => {
+    mockFetch.mockImplementation(async (url: string) =>
+      String(url).includes('/api/office/save')
+        ? { ...fake(true, 200), text: async () => JSON.stringify(ALREADY_SAVED) }
+        : fake(true, 200, { data: {} })
+    );
+    render(<NotKnownSavedPane lookUp={lookUp} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pick matter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Document Already Saved');
+  };
+
+  it('no "Select Different Entity": the way on is the saved email, with View Existing Document and Change', async () => {
+    const lookUp = jest.fn();
+    await saveAnsweredAlreadySaved(lookUp);
+
+    expect(screen.queryByRole('button', { name: 'Select Different Entity' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'View Existing Document' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show saved email' }));
+
+    expect(await screen.findByText('Saved to Spaarke')).toBeInTheDocument();
+    expect(lookUp).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Change' })).toBeEnabled();
+    expect(screen.queryByTestId('related-to-picker')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(callsTo('/api/office/save', 'POST')).toHaveLength(1);
   });
 });
