@@ -23,7 +23,7 @@ The provider scope is not part of the table: every case is engine-managed.
 | Field | Meaning |
 |---|---|
 | `period` | The period number |
-| `dueDate` | The due date on the period's renewal row, or null |
+| `dueDate` | The due date on the period's renewal row, or null. It is the rolled date (moved to a working day), the one both sides compare with the service start |
 | `expected.code`, `expected.source`, `expected.serviceStartDate` | The instruction that covers the period, the level it comes from (`RIGHT`, `PARENT`, `FAMILY`, `DEFAULT`) and that level's service start date |
 | `expected.standing` | The decision the standing instruction records: `PAY_AUTO`, `DO_NOT_RENEW`, or `UNDECIDED` (nothing is recorded; a person decides) |
 | `expected.reason` | Required when `standing` is `UNDECIDED`, absent otherwise (below) |
