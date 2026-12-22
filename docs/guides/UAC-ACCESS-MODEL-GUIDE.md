@@ -566,6 +566,12 @@ least as strict as the matter.
   hard-deny row owned by a non-default team other than the restricted-content team is always reported, by id. A mirrored
   share on a hard-deny row (a Secure root's sharee on its `sprk_policy` or `sprk_policyversion` child) carries Read only,
   whatever the root share carries (#2560); the share reconcile narrows a wider one and logs `HardDenyRowShareWiderThanRead`.
+- **Where a billing administrator is homed (ebilling-r1 ISS-080 / ISS-082, uac-r2 2026-12-22).** Give `Spaarke Billing
+  Administrator` to people homed in the customer's top business unit. In the root unit, creating a Procedure or a version is
+  refused by design (its rows are never owned in the root). In a unit below the top unit, drafting a version's rules is refused:
+  it needs Read on the Procedure's rule set, held at Deep and owned in the top unit (EB-D-162). The page then offers no Draft.
+  The right to change a version is the caller's Write on its Procedure plus Read on the version; no role holds Write on
+  `sprk_procedureversion`.
 - **Reading billing rules across the customer (`Billing Rule Reader`; ebilling-r1 task 089d, owner 2026-11-03 and
   2026-11-04).** A billing rule (`sprk_policy`) sits in the customer's top business unit, and Billing Administrator reads rules
   at Deep from the admin's own unit, so an admin homed in a child unit cannot read it, and the rule-exclude route refuses that
