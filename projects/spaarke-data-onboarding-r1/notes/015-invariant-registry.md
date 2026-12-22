@@ -386,3 +386,10 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-derivations`, branch `work/onb
 | `sprk_assigned*` | matter, project, event |
 | the filing lookups | event, communication, document |
 | the regarding pair | event, communication, project (for a project it is the filing link secure inheritance follows) |
+
+**4d-2 addition (2026-12-22; sent to uac-r2 and field-mapping-r1, answers pending).** The design said a row filed under no intermediate derives nothing; contract row 4 says a direct-core row takes its core lookup from the pair, and no BFF code was found that does it. So on the load:
+- Pair names a core record, typed lookup empty: filled from the pair; a different lookup is `invariant.I-1.stamp_mismatch`.
+- Pair names an intermediate this table can be filed under, typed lookup empty: `.typed_lookup_missing` (facts are asked before derivations, so its roots cannot be loaded).
+- An Update moves the filing over a stored stamp it does not replace: `.stored_stamp_differs`. Unread or alternate-key filing column: `.undecided`.
+- Asked: should the load refuse a private message that carries any filing (its own check)? Proposed yes.
+- `.claude/patterns/CAPABILITY-INDEX.md` row 4 must name `CoreAncestorTaxonomy.cs` (main session edits it, in the 4d-2 PR).
