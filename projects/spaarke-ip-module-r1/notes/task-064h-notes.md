@@ -114,12 +114,16 @@ Tests: `IpFactReadModelTests` (a theory over the 13 combinations of right and fa
 
 Mutants (all caught, then restored): family resolved over right (6 fail); unknown value not OFF (7 fail); source resolved family-first (5 fail); right's column unmapped in the source (2 fail); family's column unmapped (1 fail).
 
-## Final verification (branch head, all three items)
+## Final verification (branch head, every item including the uac-r2 review fixes)
 
-- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
-- The brief's unit filter (`~Ip|~DecisionRecordWriter|~OntologyWriter`): 11,667 passed, 0 failed, 10 skipped.
-- Full `Spaarke.ArchTests`: 3,899 passed, 0 failed.
-- `dotnet format whitespace` on the changed `.cs` files: no findings other than the line-ending notice the LF working copy gives every untouched file.
+- Build of `src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors (the test builds carry no warnings either).
+- **Full unit project `tests/unit/Sprk.Bff.Api.Tests`, no filter:** 70,399 passed, 1 failed, 47 skipped (30 m 55 s). The one failure is `ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut_FailsLoudlyAndLogsTheContainerId` (external access, not IP): it advances a fake clock while a request is in flight and fails with a 1-minute `TimeoutException` when the full suite loads the machine; it passes alone (it is in the 311-test isolated run that passed) and it was also red in the first full run, before the review fixes. The code it exercises (`ProvisionProjectEndpoint`) is untouched by this branch. A load-sensitive timing test, not caused by this work. It was not in the coordinator's list of 3, so it may not fail in the coordinator's environment; not re-run at 832a536902 here.
+- A second failure seen in the FIRST full run (before the review fixes): `IpOfficeNumberRungTests.APctNumberAndAMadridNumberAssociateWithTheirRights` (task 033; `madridMatches` empty). It passed in the second full run and in every isolated run, and `Services/Communication` is untouched by this branch. The rung uses regexes with a match timeout, which under full-suite load is the likely cause (a `RegexMatchTimeoutException` is caught and counted as no match). Intermittent under load, predates this work; not fixed, worth a ticket.
+- **Full `Spaarke.ArchTests`:** 3,899 passed, 0 failed (11 m 41 s).
+- Earlier checkpoint (before the K1, golden, Closed-right and review commits): the brief's unit filter 11,667 passed.
+- Whitespace format check (`--folder`) on the changed `.cs` files: no findings other than the line-ending notice.
+- Pester `Set-IpRenewalSchema.Tests.ps1`: 38 passed, 0 failed.
+- **Fixed in this stretch (each its own commit):** K1 (both tests; 70 passed in `RecordProcedureDecisionJobTests`), the golden file (150 passed across the three tests that read it), the Closed-right backstop (107 passed in the W3 and rules tests; mutants 4 and 1 killed), the review fixes (F3 mutant: the guard fails on a W5 collection-initializer write; K4 mutant: `OfficeZoneOf` without the engine check fails 12).
 
 ## Pester fix: `sprk_createdbyperson` (follow-up commit)
 
