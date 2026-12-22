@@ -4,7 +4,7 @@
     <title>Candidate Action contract, confirmation gate and dispositions</title>
     <phase>1 Phase 1 intake and auto docketing (workstream E)</phase>
     <gate>startable after 115 and 401</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; the gate that guarantees AI and feeds never produce a green Action in R1 (a safety invariant enforced by type).</rigor-reason>
     <model-tier>sonnet</model-tier>
