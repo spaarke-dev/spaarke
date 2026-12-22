@@ -10,7 +10,9 @@
 
     Reminders are computed, not stored (FR-22, design 8.3): the reminder sweep (task 412) computes each reminder from the open Task's due
     date and its reminder set. A row exists only for an override, a snooze, a suppression or a delivery. Delivery itself goes through the
-    notification outbox; this table only records that a reminder was delivered, so the unique key makes a second delivery impossible.
+    notification outbox; this table records the delivery. The unique key gives each reminder exactly one row, which the delivery job
+    CLAIMS before sending (a create-only write, or a conditional update of an existing row); the claim, not an upsert, is what stops a
+    second delivery (docs/data-model/sprk_docketreminder.md "Delivery claim").
 
     TABLE TYPE: STANDARD (owner ruling 2026-12-22, M8 of task 016 not measured; docs/data-model/sprk_docketreminder.md). A standard table
     gives the unique alternate key the transactional guarantee delivery idempotency needs.
@@ -19,6 +21,7 @@
     as skipped and creates nothing. Nothing is ever deleted, renamed, retyped or relabelled, and no row is written.
 
     Table sprk_docketreminder (user-owned, primary name sprk_name text 200; docs/data-model/sprk_docketreminder.md):
+      The three KEY columns are created ApplicationRequired and raised to SystemRequired (a null key column escapes the unique key).
       sprk_event             lookup -> sprk_event    The Task the reminder belongs to. KEY column. Delete = Cascade (the row means nothing
                                                      without its Task); assign, share, unshare and reparent do NOT cascade (the BFF sets the
                                                      owner through IRecordOwnershipResolver from the Task, uac-r2 absent-record rule 2).
@@ -26,6 +29,7 @@
       sprk_duedate           date only               The Task's due date the reminder was computed for. KEY column: a moved due date gets
                                                      fresh rows, and an old row never matches the new date.
       sprk_kind              choice   Override 100000000, Snooze 100000001, Suppress 100000002. Empty on a plain delivery-log row.
+      sprk_recipientrole     text 64                 For an Override: the recipient role code; empty = the rule's own recipient.
       sprk_snoozeuntil       date and time           When a snoozed reminder is due again.
       sprk_deliveredon       date and time           When the reminder was delivered (empty until it is).
       sprk_deliveryjobid     text 36                 The ADR-004 delivery job id (a GUID in D form). Ids only (ADR-015).
@@ -36,9 +40,9 @@
     Every lookup shows no entry in the target's Related menu. No column is field-secured: nobody but the BFF application user holds
     Create or Write on this table (the security role change, listed in the data-model doc, is applied by task 700).
 
-    CONFLICTS (exit 2, nothing further changed): a same-name column of another type, a choice with other options, a lookup to another
-    table or with another delete behaviour, an existing table with another ownership or primary name, a key of this name on other
-    columns, a key of another name on the key columns.
+    CONFLICTS (exit 2, nothing further changed): a same-name column of another type or length, a choice with other options, a lookup
+    to another table or with any other cascade action (all six are compared), a date column with another format or behaviour, an
+    existing table with another ownership or primary name, a key of this name on other columns, a key of another name on the key columns.
 
     Publish is entity-scoped (PublishXml for sprk_docketreminder only; never the tenant-wide publish). Every -Apply run publishes, also
     when nothing was created, so a first run whose publish did not finish is healed by a re-run.
@@ -106,20 +110,28 @@ $KeyColumnsSorted = (@($KeyColumns | Sort-Object) -join ',')
 
 # The Task lookup: the row is deleted with its Task; nothing else cascades (the BFF owns ownership, uac-r2 absent-record rule 2).
 $EventCascade = @{ Assign = 'NoCascade'; Delete = 'Cascade'; Merge = 'NoCascade'; Reparent = 'NoCascade'; Share = 'NoCascade'; Unshare = 'NoCascade' }
+$PersonCascade = @{ Assign = 'NoCascade'; Delete = 'RemoveLink'; Merge = 'NoCascade'; Reparent = 'NoCascade'; Share = 'NoCascade'; Unshare = 'NoCascade' }
+$CascadeActions = @('Assign', 'Delete', 'Merge', 'Reparent', 'Share', 'Unshare')
+# Format and DateTimeBehavior of the date columns. A date-only key column must stay DateOnly/DateOnly, or the moved-due-date match shifts.
+$DateShapes = @{ DateOnly = @{ Format = 'DateOnly'; Behavior = 'DateOnly' }; DateTime = @{ Format = 'DateAndTime'; Behavior = 'UserLocal' } }
 
 # The closed list of table columns. One source for -PlanOnly, -WhatIf / -Apply and -Verify.
 # Kind: Choice (Labels, values 100000000 upward in this order), Lookup (Target, Rel, Delete), Text (Max), DateOnly, DateTime.
 $Specs = @(
+    # Key columns are created ApplicationRequired (what a create body honours) and raised to SystemRequired afterwards: a null key
+    # column would let a row escape the unique key (EbillingSchema.psm1 REQUIRED LEVELS, DEF-009). RequiredKind is the metadata cast.
     @{ Group = 'key'; Kind = 'Lookup'; Column = 'sprk_event'; Schema = 'sprk_Event'; Display = 'Task'; Target = 'sprk_event'
-        Rel = 'sprk_docketreminder_event'; Delete = 'Cascade'; Required = 'ApplicationRequired'
+        Rel = 'sprk_docketreminder_event'; Delete = 'Cascade'; Cascade = $EventCascade; Required = 'SystemRequired'; RequiredKind = 'Lookup'
         Desc = 'The Task (sprk_event) the reminder belongs to. Part of the unique key. Deleted with its Task; assign and share do not cascade (the BFF sets the owner from the Task). Written only by the BFF.' }
-    @{ Group = 'key'; Kind = 'Text'; Column = 'sprk_offset'; Schema = 'sprk_Offset'; Display = 'Offset'; Max = 16; Required = 'ApplicationRequired'
+    @{ Group = 'key'; Kind = 'Text'; Column = 'sprk_offset'; Schema = 'sprk_Offset'; Display = 'Offset'; Max = 16; Required = 'SystemRequired'; RequiredKind = 'String'
         Desc = 'How long before the due date the reminder is, as a canonical period (P7D, P1M). Part of the unique key. A code, never client data. Written only by the BFF.' }
-    @{ Group = 'key'; Kind = 'DateOnly'; Column = 'sprk_duedate'; Schema = 'sprk_DueDate'; Display = 'Due Date'; Required = 'ApplicationRequired'
-        Desc = 'The Task due date this reminder was computed for. Part of the unique key: when the due date moves, the old row no longer matches and fresh reminders are computed. Written only by the BFF.' }
+    @{ Group = 'key'; Kind = 'DateOnly'; Column = 'sprk_duedate'; Schema = 'sprk_DueDate'; Display = 'Due Date'; Required = 'SystemRequired'; RequiredKind = 'DateTime'
+        Desc = 'The Task due date this reminder was computed for. Part of the unique key: a snooze or delivery row for an old due date never matches the moved date. Written only by the BFF.' }
     @{ Group = 'state'; Kind = 'Choice'; Column = 'sprk_kind'; Schema = 'sprk_Kind'; Display = 'Override Kind'
         Labels = @('Override', 'Snooze', 'Suppress')
         Desc = 'Override (a reminder added or changed for this Task), Snooze (deliver at Snooze Until) or Suppress (do not deliver). Empty on a plain delivery-log row. A Mandatory rule''s minimum reminders are never suppressed (the sweep refuses). Written only by the BFF.' }
+    @{ Group = 'state'; Kind = 'Text'; Column = 'sprk_recipientrole'; Schema = 'sprk_RecipientRole'; Display = 'Recipient Role'; Max = 64
+        Desc = 'For an Override: the recipient role code the added or changed reminder goes to (the ParametersReminder recipient role). Empty means the rule''s own recipient. A code, never a name. Written only by the BFF.' }
     @{ Group = 'state'; Kind = 'DateTime'; Column = 'sprk_snoozeuntil'; Schema = 'sprk_SnoozeUntil'; Display = 'Snooze Until'
         Desc = 'When a snoozed reminder is due again (explicit DateTimeBehavior UserLocal). Written only by the BFF.' }
     @{ Group = 'delivery'; Kind = 'DateTime'; Column = 'sprk_deliveredon'; Schema = 'sprk_DeliveredOn'; Display = 'Delivered On'
@@ -130,7 +142,7 @@ $Specs = @(
         Labels = @('In app', 'Email', 'Digest')
         Desc = 'How the reminder is or was delivered: in the application, by email, or in the Daily Briefing digest. Written only by the BFF.' }
     @{ Group = 'delivery'; Kind = 'Lookup'; Column = 'sprk_createdbyperson'; Schema = 'sprk_CreatedByPerson'; Display = 'Created By (Person)'; Target = 'systemuser'
-        Rel = 'sprk_systemuser_sprk_docketreminder_createdbyperson'; Delete = 'RemoveLink'
+        Rel = 'sprk_systemuser_sprk_docketreminder_createdbyperson'; Delete = 'RemoveLink'; Cascade = $PersonCascade
         Desc = 'The person who snoozed, suppressed or overrode the reminder, resolved server-side (createdby is the BFF application user); empty when the sweep wrote the row. REMOVELINK. Written only by the BFF.' }
 )
 
@@ -207,6 +219,40 @@ function Get-KeyConflicts($Keys) {
     return , $problems
 }
 
+# Pure. The gap between a lookup's relationship (as read) and its planned cascade (all six actions), or $null.
+function Get-CascadeGap($Spec, $Rel) {
+    if (-not $Rel) { return "$Table.$($Spec.Column) has no relationship" }
+    $diff = @($CascadeActions | Where-Object { [string]$Rel.CascadeConfiguration.$_ -ne $Spec.Cascade[$_] } | ForEach-Object { "$_ '$($Rel.CascadeConfiguration.$_)', expected $($Spec.Cascade[$_])" })
+    if ($diff.Count -eq 0) { return $null }
+    return "$Table.$($Spec.Column) ($($Rel.SchemaName)) cascade differs: $($diff -join '; ')"
+}
+
+# Pure. The gap between a date column's metadata (as read) and its planned format and behaviour, or $null.
+function Get-DateShapeGap($Spec, $Meta) {
+    $want = $DateShapes[$Spec.Kind]
+    if (-not $Meta) { return "$Table.$($Spec.Column) date metadata could not be read" }
+    $fmt = [string]$Meta.Format; $beh = [string]$Meta.DateTimeBehavior.Value
+    if ($fmt -ne $want.Format -or $beh -ne $want.Behavior) { return "$Table.$($Spec.Column) is format '$fmt' behaviour '$beh', expected $($want.Format) / $($want.Behavior)" }
+    return $null
+}
+
+function Get-DateMeta([string]$Column) {
+    return Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.DateTimeAttributeMetadata?`$select=Format,DateTimeBehavior,RequiredLevel" -Retries 2
+}
+
+function Get-RequiredLevel($Spec) {
+    $a = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$($Spec.Column)')/Microsoft.Dynamics.CRM.$($Spec.RequiredKind)AttributeMetadata" -Retries 2
+    if (-not $a) { return $null }
+    return [string]$a.RequiredLevel.Value
+}
+
+# Raises every key column to SystemRequired (additive; refused while a row holds a null, see Set-ColumnRequiredLevel).
+function Set-KeyColumnsRequired {
+    foreach ($s in @($Specs | Where-Object { $_.Required -eq 'SystemRequired' })) {
+        Set-ColumnRequiredLevel -Table $Table -Column $s.Column -Level 'SystemRequired' -Kind $s.RequiredKind -Tag 'required SystemRequired' -SkipText 'already SystemRequired'
+    }
+}
+
 # -- Reads ------------------------------------------------------------------------------------------------------------------------
 
 # The many-to-one relationship of a lookup column, found by the column. $null when the column has none.
@@ -251,7 +297,14 @@ function Assert-NoConflicts {
                 $lk = Get-DvOrNull "$base/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets" -Retries 2
                 if ($lk -and $lk.Targets -and (@($lk.Targets) -notcontains $s.Target)) { throw [EscalationException]::new("$Table.$($s.Column) is a lookup to '$(@($lk.Targets) -join ',')', expected '$($s.Target)'. Nothing was changed.") }
                 $rel = Get-LookupRelationship $s.Column
-                if ($rel -and [string]$rel.CascadeConfiguration.Delete -ne $s.Delete) { throw [EscalationException]::new("$Table.$($s.Column) ($($rel.SchemaName)) has delete behaviour '$($rel.CascadeConfiguration.Delete)', expected $($s.Delete). Changing it needs an owner decision. Nothing was changed.") }
+                if ($rel) {
+                    $gap = Get-CascadeGap $s $rel
+                    if ($gap) { throw [EscalationException]::new("$gap. Changing it needs an owner decision. Nothing was changed.") }
+                }
+            }
+            { $_ -in 'DateOnly', 'DateTime' } {
+                $gap = Get-DateShapeGap $s (Get-DateMeta $s.Column)
+                if ($gap) { throw [EscalationException]::new("$gap. A date column's format or behaviour is not changed by script. Nothing was changed.") }
             }
         }
     }
@@ -270,7 +323,8 @@ function Assert-NoConflicts {
 # -- Writes -----------------------------------------------------------------------------------------------------------------------
 
 function Add-SpecColumn($Spec) {
-    $req = if ($Spec.Required) { $Spec.Required } else { 'None' }
+    # A create body honours None and ApplicationRequired only; SystemRequired is raised afterwards (Set-KeyColumnsRequired).
+    $req = if ($Spec.Required) { 'ApplicationRequired' } else { 'None' }
     switch ($Spec.Kind) {
         'Choice' { Add-LocalChoice -Column $Spec.Column -Schema $Spec.Schema -Display $Spec.Display -Description $Spec.Desc -Labels $Spec.Labels }
         'Text' { Add-Column $Spec.Column (New-StringDef $Spec.Schema $Spec.Display $Spec.Desc $Spec.Max 'Text' $req) 'String' }
@@ -281,13 +335,8 @@ function Add-SpecColumn($Spec) {
         }
         'DateTime' { Add-Column $Spec.Column (New-DateTimeDef $Spec.Schema $Spec.Display $Spec.Desc) 'DateTime' }
         'Lookup' {
-            if ($Spec.Delete -eq 'Cascade') {
-                Add-Lookup -Column $Spec.Column -SchemaName $Spec.Schema -RelSchema $Spec.Rel -Target $Spec.Target -Display $Spec.Display -Description $Spec.Desc `
-                    -Cascade $EventCascade -RequiredLevel $req -MenuBehavior 'DoNotDisplay'
-            } else {
-                Add-Lookup -Column $Spec.Column -SchemaName $Spec.Schema -RelSchema $Spec.Rel -Target $Spec.Target -Display $Spec.Display -Description $Spec.Desc `
-                    -DeleteBehavior $Spec.Delete -RequiredLevel $req -MenuBehavior 'DoNotDisplay'
-            }
+            Add-Lookup -Column $Spec.Column -SchemaName $Spec.Schema -RelSchema $Spec.Rel -Target $Spec.Target -Display $Spec.Display -Description $Spec.Desc `
+                -Cascade $Spec.Cascade -RequiredLevel $req -MenuBehavior 'DoNotDisplay'
         }
         default { throw "Unknown column kind '$($Spec.Kind)' for $($Spec.Column)." }
     }
@@ -328,9 +377,13 @@ function Get-SchemaGaps {
             'Lookup' {
                 $lk = Get-DvOrNull "$base/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets" -Retries 2
                 if (-not $lk -or @($lk.Targets) -notcontains $s.Target) { $gaps.Add("$Table.$c does not target $($s.Target)") }
-                $rel = Get-LookupRelationship $c
-                if (-not $rel -or [string]$rel.CascadeConfiguration.Delete -ne $s.Delete) { $gaps.Add("$Table.$c delete behaviour is '$($rel.CascadeConfiguration.Delete)', expected $($s.Delete)") }
+                $g = Get-CascadeGap $s (Get-LookupRelationship $c); if ($g) { $gaps.Add($g) }
             }
+            { $_ -in 'DateOnly', 'DateTime' } { $g = Get-DateShapeGap $s (Get-DateMeta $c); if ($g) { $gaps.Add($g) } }
+        }
+        if ($s.Required -eq 'SystemRequired') {
+            $lvl = Get-RequiredLevel $s
+            if ($lvl -ne 'SystemRequired') { $gaps.Add("$Table.$c required level is '$lvl', expected SystemRequired (a key column)") }
         }
     }
     $keys = Get-Keys $Table
@@ -411,6 +464,9 @@ try {
             Add-SpecColumn $s
         }
     }
+
+    Write-Host "A4. Key columns SystemRequired (a null key column would escape the unique key)" -ForegroundColor Cyan
+    Set-KeyColumnsRequired
 
     Write-Host "B. Alternate key $KeySchema on ($($KeyColumns -join ', '))" -ForegroundColor Cyan
     Add-AlternateKey -Table $Table -Schema $KeySchema -Display 'Task, Offset and Due Date' -Attributes $KeyColumns

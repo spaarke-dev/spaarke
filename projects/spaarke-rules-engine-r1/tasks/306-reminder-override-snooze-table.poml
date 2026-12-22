@@ -90,7 +90,7 @@
   </acceptance-criteria>
 
   <notes>Gated after 016. Live apply is a deploy task.
-Completed 2026-12-22. M8 settled by owner ruling (standard table, not measured: no A7 perf environment; 016 still blocked on 015). Script scripts/rules/Deploy-RulesReminderTable.ps1 (-PlanOnly, -WhatIf, -Apply, -Verify) with the unique alternate key sprk_docketreminder_event_offset_duedate on (sprk_event, sprk_offset, sprk_duedate); proved by tests/scripts/Deploy-RulesReminderTable.Tests.ps1 (20 Pester tests, in-memory Dataverse); doc docs/data-model/sprk_docketreminder.md. No live change. Notes: notes/task-306-reminder-table.md.
+Completed 2026-12-22. M8 settled by owner ruling (standard table, not measured: no A7 perf environment; 016 still blocked on 015). Script scripts/rules/Deploy-RulesReminderTable.ps1 (-PlanOnly, -WhatIf, -Apply, -Verify) with the unique alternate key sprk_docketreminder_event_offset_duedate on (sprk_event, sprk_offset, sprk_duedate), key columns SystemRequired; proved by tests/scripts/Deploy-RulesReminderTable.Tests.ps1 (23 Pester tests, in-memory Dataverse); doc docs/data-model/sprk_docketreminder.md. No live change. Notes: notes/task-306-reminder-table.md.
 rework: fix-round-1 task 306</notes>
 
   <execution>

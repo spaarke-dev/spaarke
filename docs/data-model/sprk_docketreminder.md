@@ -3,7 +3,7 @@
 > **Project**: spaarke-rules-engine-r1, task 306 (FR-22; design 8.3 and 15.1 M8)
 > **Last Updated**: 2026-12-22
 > **Status**: Specified and scripted. **Not live anywhere.** Task 700 applies it, with the owner's go.
-> **Script**: `scripts/rules/Deploy-RulesReminderTable.ps1` (idempotent, additive; `-PlanOnly`, `-WhatIf`, `-Apply`, `-Verify`). Proof: `tests/scripts/Deploy-RulesReminderTable.Tests.ps1` (in-memory Dataverse, 20 tests).
+> **Script**: `scripts/rules/Deploy-RulesReminderTable.ps1` (idempotent, additive; `-PlanOnly`, `-WhatIf`, `-Apply`, `-Verify`). Proof: `tests/scripts/Deploy-RulesReminderTable.Tests.ps1` (in-memory Dataverse, 23 tests).
 > **Reader and writer**: the reminder dispatch sweep and its delivery job handler (task 412). Nothing reads or writes the table yet.
 
 ## Purpose
@@ -14,14 +14,33 @@ A row exists in only four cases:
 
 | Case | `sprk_kind` | What the row does |
 |---|---|---|
-| Override | Override | A reminder added or changed for this one Task, at `sprk_offset` |
+| Override | Override | A reminder added or changed for this one Task, at `sprk_offset`, to `sprk_recipientrole` (empty means the rule's own recipient) |
 | Snooze | Snooze | Deliver this reminder at `sprk_snoozeuntil`, not at its computed time |
 | Suppress | Suppress | Do not deliver this reminder. A Mandatory rule's minimum reminders cannot be suppressed; the sweep refuses this independently of task 418's settings check |
 | Delivery log | empty | The reminder was delivered (`sprk_deliveredon`, `sprk_deliveryjobid`, `sprk_channel`) |
 
 An override, snooze or suppression row also carries the delivery columns once the reminder is delivered: it stays one row per key.
 
-Delivery goes through the notification outbox (`OutboxService`), or the Daily Briefing digest for low-urgency reminders. This table only **records** that a delivery happened. Its unique key makes a second delivery impossible.
+Delivery goes through the notification outbox (`OutboxService`), or the Daily Briefing digest for low-urgency reminders. This table **records** the delivery; the claim below is what prevents a second one.
+
+### Matching rules for the reminder sweep (task 412)
+
+| Kind | Matches a computed reminder on | So, when the Task's due date moves |
+|---|---|---|
+| Override, Suppress | (Task, offset), **any** `sprk_duedate` | The override or suppression carries to the new date: it belongs to the Task's reminder set (FR-22: rule, then profile, then Task override), not to one occurrence. The sweep updates the row's `sprk_duedate` to the new date, under the same claim rules, before it delivers. |
+| Snooze, delivery log | (Task, offset, due date), the full key | A snooze or delivery for the old date no longer matches. The old reminder is not sent, and a fresh one is computed for the new date. |
+
+A snoozed reminder is due when `sprk_snoozeuntil` has passed and `sprk_deliveredon` is empty **or earlier than** `sprk_snoozeuntil` (a snooze set after the first delivery re-delivers once). Its ADR-004 delivery job key includes `sprk_snoozeuntil`. The second delivery overwrites `sprk_deliveredon` and `sprk_deliveryjobid`: the row keeps the latest delivery, which is all the claim needs.
+
+### Delivery claim (what makes a duplicate run deliver nothing twice)
+
+An upsert by the alternate key is **not** a guard: it updates an existing row and never refuses. The delivery job instead claims the row **before** it sends:
+
+- **No row yet:** a create-only write at the key (`If-None-Match: *`). A 412 Precondition Failed response, or a duplicate-key refusal, means another run already claimed it, so the job sends nothing.
+- **An existing Override or Snooze row:** a conditional update (`If-Match: <etag>`) of a read in which the reminder is still due by the rules above. A 412 response means another run won.
+- **Per recipient:** one reminder can go to several people. Each recipient's notice is written with `OutboxService.WriteAsync`'s deterministic row id (task 407a), derived from (Task, offset, due date, recipient). A job that claimed the row and crashed part way is retried under the same ADR-004 key, and re-writes only the notices that are missing.
+
+**Open question for the owner:** one row per key means a snooze or suppression applies to every recipient of the reminder. When the recipient role resolves to a team, one member's snooze defers the reminder for all of them. Per-person snooze would need a person column in the key. Decide before task 412.
 
 ## Table type: standard (M8)
 
@@ -30,8 +49,8 @@ Delivery goes through the notification outbox (`OutboxService`), or the Daily Br
 | Choice | **Standard table** |
 | Decided by | **Owner ruling, 2026-12-22**, without measurement. M8 of task 016 (elastic or standard, design 15.1) needs the owner performance environment (A7), which is not available. Task 016 is also blocked on task 015's synthetic portfolio. |
 | Numbers | **None measured.** Design 15.1 asks for them. The ruling settles the table type; M2, M3 and M6 stay with task 016. |
-| Why standard | The unique alternate key on (task, offset, due date) is what makes delivery idempotent. On a standard table, the database enforces that key inside a transaction, so two concurrent sweeps cannot both record the same delivery. The rows are few: overrides, snoozes and one row per delivered reminder. That volume is far below the bulk-write volume an elastic table is built for. |
-| Given up | An elastic table's time-to-live deletion of old delivery-log rows. Retention of the delivery log is left for a later decision. If it is ever needed, it is a scheduled cleanup job under ADR-036, not a schema change. |
+| Why standard | Delivery idempotency rests on a create-only or conditional write against the unique key (see "Delivery claim"). A standard table enforces the key and the etag transactionally, so two concurrent runs cannot both claim one reminder. The write rate is the reminder rate: one claim per delivered reminder (about 3 to 5 per Task over its life, design 8.3), plus a person's occasional override or snooze. That is a steady trickle, not the bulk import an elastic table is built for. |
+| Given up | An elastic table's time-to-live deletion. The delivery log is **not small over time**: one row per delivered reminder, so 100,000+ open Tasks with 3 to 5 reminders each add hundreds of thousands of rows a year and millions over the life of a docket. A retention cleanup job (ADR-036) that deletes old delivery-log rows is needed before that matters; it is filed as #4431. |
 | Revisit if | Task 016 later measures M8 on A7 and finds the delivery-log write rate exceeds what a standard table sustains. The table would then be recreated as elastic before go-live, which is possible because no data exists yet. |
 
 ## Fields
@@ -42,23 +61,24 @@ Every column is written only by the BFF (the server write path). Ids, codes and 
 |---|---|---|---|
 | Docket Reminder (primary key) | `sprk_docketreminderid` | Primary key | |
 | Name | `sprk_name` | Text (200), primary name, application-required | Built from ids and codes: Task id, offset and due date. Never client data. |
-| Task | `sprk_event` | Lookup -> `sprk_event`, application-required, **key column** | The Task the reminder belongs to. |
-| Offset | `sprk_offset` | Text (16), application-required, **key column** | How long before the due date, as a canonical period (`P7D`, `P1M`), the `ParametersReminder.Before` value. |
-| Due Date | `sprk_duedate` | Date only, application-required, **key column** | The Task due date the reminder was computed for. When the due date moves, an existing row no longer matches the new date. Fresh reminders are computed and the old row is never sent. |
+| Task | `sprk_event` | Lookup -> `sprk_event`, **SystemRequired**, **key column** | The Task the reminder belongs to. |
+| Offset | `sprk_offset` | Text (16), **SystemRequired**, **key column** | How long before the due date, as a canonical period (`P7D`, `P1M`), the `ParametersReminder.Before` value. |
+| Due Date | `sprk_duedate` | Date only (format DateOnly, behaviour DateOnly), **SystemRequired**, **key column** | The Task due date the reminder was computed for (see the matching rules). A Task with no due date gets no reminder, so it never needs a row. |
 | Override Kind | `sprk_kind` | Choice (local) | Override 100000000, Snooze 100000001, Suppress 100000002. Empty on a plain delivery-log row. |
+| Recipient Role | `sprk_recipientrole` | Text (64) | For an Override: the recipient role code (the `ParametersReminder.RecipientRole` value). Empty means the rule's own recipient. A code, never a name. |
 | Snooze Until | `sprk_snoozeuntil` | Date and time (UserLocal, explicit) | When a snoozed reminder is due again. |
 | Delivered On | `sprk_deliveredon` | Date and time (UserLocal, explicit) | Empty until the reminder is delivered. |
 | Delivery Job Id | `sprk_deliveryjobid` | Text (36) | The ADR-004 delivery job id, a GUID in D form. |
 | Channel | `sprk_channel` | Choice (local) | In app 100000000, Email 100000001, Digest 100000002, in the order of `Spaarke.Rules.Model.ParametersDelivery`. |
 | Created By (Person) | `sprk_createdbyperson` | Lookup -> `systemuser`, **RemoveLink** | The person who snoozed, suppressed or overrode the reminder, resolved server-side (`createdby` is the BFF application user). Empty when the sweep wrote the row: set only when a person started the chain (uac-r2 absent-record rule 2). |
 
-"Application-required" is enforced on forms only, not on API writes. The BFF always writes the three key columns.
+The three key columns are created application-required (what a create body honours) and raised to **SystemRequired**, which Dataverse enforces on every write. A row with a null key column would escape the unique key. `-Verify` checks the level.
 
 ### Alternate key
 
 | Key | Columns | Purpose |
 |---|---|---|
-| `sprk_docketreminder_event_offset_duedate` | `sprk_event`, `sprk_offset`, `sprk_duedate` | One row per reminder per due date. The delivery job upserts by this key, so a duplicate run or a retried job delivers nothing twice (ADR-004 idempotency). The script waits for the key index to be **Active**. `-Verify` fails on any other status. |
+| `sprk_docketreminder_event_offset_duedate` | `sprk_event`, `sprk_offset`, `sprk_duedate` | One row per reminder per due date: the target of the delivery claim. The script waits for the key index to be **Active**. `-Verify` fails on any other status. One reminder set must not hold two reminders with the same offset (they would share a key); the content loader does not refuse that yet (#4430). |
 
 ### Relationships
 

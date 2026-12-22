@@ -51,7 +51,32 @@ Options for the owner:
 - **(a) Recommended:** a low-urgency reminder is not sent individually. The briefing's existing due-soon listing of sprk_event Tasks is the digest route. The delivery-log row records channel Digest.
 - **(b)** Add a digest seam, such as an outbox channel that the briefing reads. That is new surface and needs a §11 justification.
 
+## Step 9.5 review (one adversarial pass, Opus) and fixes
+
+The review found 6 in-scope F2 findings and no F1; all are fixed:
+
+1. **"The key makes a second delivery impossible" was wrong.** An upsert by the key never refuses. The doc now gives the delivery claim:
+   - a create-only write (`If-None-Match: *`) for a new key;
+   - an `If-Match` update for an existing Override or Snooze row;
+   - per-recipient outbox row ids for the notices themselves.
+2. **A snooze after delivery had no defined outcome.** The rule is now: due when snooze-until has passed and delivered-on is empty or earlier than snooze-until. The job key includes snooze-until.
+3. **Overrides and suppressions were lost when a due date moved.** They now match on (Task, offset) whatever the due date, and are carried to the new date. Snooze and delivery rows match on the full key.
+4. **An Override could not name its recipient.** Added `sprk_recipientrole` (text 64).
+5. **Key columns were ApplicationRequired.** They are now raised to SystemRequired (EbillingSchema DEF-009). `DateTime` was added to the shared `Set-ColumnRequiredLevel` ValidateSet; this is an additive change to the ebilling module.
+6. **The pre-flight and -Verify compared only the delete behaviour.** They now compare all six cascade actions, the date format and behaviour, and the key-column required levels. New must-fire tests cover a parental Task relationship, a UserLocal due date and a non-SystemRequired key column.
+7. **The doc understated volume** (also F2). Corrected, and retention is filed as #4431.
+
+Out of scope, filed:
+- #4430: `ParametersLoader.ReadReminderSet` accepts two reminders with the same offset in one set, and they would collapse onto one key.
+
+Known limits:
+- K4: the fake accepts any cascade payload. Task 080's delete-only cascade is the live precedent.
+- K4: the overlap with outbox row-id de-duplication is justified because the table also covers the Email and Digest channels.
+
+**Owner question (before 412):** a snooze or suppression is per reminder, not per person. One team member's snooze defers the reminder for the whole team. Per-person snooze would need a person column in the key.
+
 ## Verification
 
-- Pester: 20 passed, 0 failed (`Invoke-Pester tests/scripts/Deploy-RulesReminderTable.Tests.ps1`, Pester 5.7.1).
+- Pester: 23 passed, 0 failed (`Invoke-Pester tests/scripts/Deploy-RulesReminderTable.Tests.ps1`, Pester 5.7.1).
+- The sibling suites that use the shared module (`Deploy-RulesSimulationTable.Tests.ps1`, `Deploy-RulesEventSchema.Tests.ps1`): 70 passed.
 - No C# was changed, so there is no BFF build, publish-size delta or CVE scan.

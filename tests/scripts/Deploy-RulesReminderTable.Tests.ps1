@@ -42,7 +42,8 @@ BeforeAll {
                 }
                 if ($Path -match "^EntityDefinitions\(LogicalName='(?<t>[a-z_]+)'\)/ManyToOneRelationships\?.*ReferencingAttribute eq '(?<c>[a-z_]+)'") {
                     $r = @($f.Rels.Values | Where-Object { $_.Referencing -eq $Matches.t -and $_.Column -eq $Matches.c })
-                    return [pscustomobject]@{ value = @($r | ForEach-Object { [pscustomobject]@{ SchemaName = $_.Name; ReferencedEntity = $_.Referenced; CascadeConfiguration = [pscustomobject]@{ Delete = $_.Delete } } }) }
+                    return [pscustomobject]@{ value = @($r | ForEach-Object { [pscustomobject]@{ SchemaName = $_.Name; ReferencedEntity = $_.Referenced; CascadeConfiguration = [pscustomobject]@{
+                                    Assign = $_.Assign; Delete = $_.Delete; Merge = $_.Merge; Reparent = $_.Reparent; Share = $_.Share; Unshare = $_.Unshare } } }) }
                 }
                 if ($Path -match "^EntityDefinitions\(LogicalName='(?<t>[a-z_]+)'\)/Attributes\(LogicalName='(?<c>[a-z_]+)'\)(?<rest>.*)$") {
                     $attr = $f.Attrs["$($Matches.t).$($Matches.c)"]
@@ -51,7 +52,11 @@ BeforeAll {
                         return [pscustomobject]@{ OptionSet = [pscustomobject]@{ IsGlobal = $false; Name = 'x'; Options = @(Get-OptionRows $attr.Options) } }
                     }
                     if ($Matches.rest -like '/Microsoft.Dynamics.CRM.LookupAttributeMetadata*') {
-                        return [pscustomobject]@{ LogicalName = $Matches.c; Targets = @($attr.Target) }
+                        return [pscustomobject]@{ LogicalName = $Matches.c; Targets = @($attr.Target); RequiredLevel = [pscustomobject]@{ Value = $attr.Required } }
+                    }
+                    if ($Matches.rest -like '/Microsoft.Dynamics.CRM.DateTimeAttributeMetadata*') {
+                        return [pscustomobject]@{ LogicalName = $Matches.c; Format = $attr.Format; DateTimeBehavior = [pscustomobject]@{ Value = $attr.Behavior }
+                            RequiredLevel = [pscustomobject]@{ Value = $attr.Required } }
                     }
                     if ($Matches.rest -like '/Microsoft.Dynamics.CRM.StringAttributeMetadata*') {
                         return [pscustomobject]@{ LogicalName = $Matches.c; MaxLength = $attr.Max; RequiredLevel = [pscustomobject]@{ Value = $attr.Required } }
@@ -68,7 +73,8 @@ BeforeAll {
             if ($Method -eq 'PUT') {
                 if ($Path -match "^EntityDefinitions\(LogicalName='(?<t>[a-z_]+)'\)/Attributes\(LogicalName='(?<c>[a-z_]+)'\)/Microsoft.Dynamics.CRM.(?<k>[A-Za-z]+)AttributeMetadata$") {
                     $attr = $f.Attrs["$($Matches.t).$($Matches.c)"]
-                    if ($Matches.k -eq 'String') { $attr.Max = [int]$Body.MaxLength; $attr.Required = [string]$Body.RequiredLevel.Value }
+                    if ($Matches.k -eq 'String') { $attr.Max = [int]$Body.MaxLength }
+                    $attr.Required = [string]$Body.RequiredLevel.Value
                     $f.Writes.Add("put $($Matches.t).$($Matches.c) $($Matches.k)"); return $null
                 }
                 throw "fake: unexpected PUT $Path"
@@ -98,7 +104,7 @@ BeforeAll {
                 $f.Attrs["$($Body.ReferencingEntity).$c"] = @{ Type = 'Lookup'; Target = $Body.ReferencedEntity; Options = @(); Required = [string]$Body.Lookup.RequiredLevel.Value }
                 $cc = $Body.CascadeConfiguration
                 $f.Rels[$Body.SchemaName] = @{ Name = $Body.SchemaName; Referencing = $Body.ReferencingEntity; Column = $c; Referenced = $Body.ReferencedEntity; Delete = $cc.Delete
-                    Assign = $cc.Assign; Share = $cc.Share; Unshare = $cc.Unshare; Reparent = $cc.Reparent }
+                    Assign = $cc.Assign; Merge = $cc.Merge; Share = $cc.Share; Unshare = $cc.Unshare; Reparent = $cc.Reparent }
                 $f.Writes.Add("relationship $($Body.SchemaName) $($Body.ReferencingEntity).$c -> $($Body.ReferencedEntity) delete=$($cc.Delete) menu=$($Body.AssociatedMenuConfiguration.Behavior)"); return $null
             }
             if ($Path -eq 'PublishXml') { $f.Publishes.Add($Body.ParameterXml); return $null }
@@ -127,7 +133,7 @@ BeforeAll {
 
     $script:ExpectedColumns = [ordered]@{
         sprk_event = 'Lookup'; sprk_offset = 'String'; sprk_duedate = 'DateTime'
-        sprk_kind = 'Picklist'; sprk_snoozeuntil = 'DateTime'
+        sprk_kind = 'Picklist'; sprk_recipientrole = 'String'; sprk_snoozeuntil = 'DateTime'
         sprk_deliveredon = 'DateTime'; sprk_deliveryjobid = 'String'; sprk_channel = 'Picklist'; sprk_createdbyperson = 'Lookup'
     }
     $script:Key = 'sprk_docketreminder_event_offset_duedate'
@@ -215,7 +221,7 @@ Describe '-Apply: creates once, then is idempotent' {
         $global:Fake.Attrs['sprk_docketreminder.sprk_duedate'].Format | Should -Be 'DateOnly' -Because 'the key compares the Task due date, a date only'
         $global:Fake.Attrs['sprk_docketreminder.sprk_duedate'].Behavior | Should -Be 'DateOnly'
         foreach ($c in 'sprk_event', 'sprk_offset', 'sprk_duedate') {
-            $global:Fake.Attrs["sprk_docketreminder.$c"].Required | Should -Be 'ApplicationRequired' -Because "$c is a key column"
+            $global:Fake.Attrs["sprk_docketreminder.$c"].Required | Should -Be 'SystemRequired' -Because "$c is a key column: a null would escape the unique key"
         }
         ($global:Fake.Attrs['sprk_docketreminder.sprk_kind'].Options | ForEach-Object { "$($_.Value)=$($_.Label)" }) |
             Should -Be @('100000000=Override', '100000001=Snooze', '100000002=Suppress')
@@ -236,7 +242,7 @@ Describe '-Apply: creates once, then is idempotent' {
         $null = Invoke-Script @{ Apply = $true }
         $ev = $global:Fake.Rels['sprk_docketreminder_event']
         $ev.Delete | Should -Be 'Cascade' -Because 'a reminder row means nothing without its Task'
-        foreach ($k in 'Assign', 'Share', 'Unshare', 'Reparent') { $ev[$k] | Should -Be 'NoCascade' -Because "the BFF sets the owner from the Task; $k must not cascade" }
+        foreach ($k in 'Assign', 'Merge', 'Share', 'Unshare', 'Reparent') { $ev[$k] | Should -Be 'NoCascade' -Because "the BFF sets the owner from the Task; $k must not cascade" }
         $global:Fake.Rels['sprk_systemuser_sprk_docketreminder_createdbyperson'].Delete | Should -Be 'RemoveLink'
     }
 
@@ -321,6 +327,26 @@ Describe 'conflicts stop with exit 2 and write nothing further (must fire)' {
         $r.Exit | Should -Be 2
         $r.Out | Should -Match 'expected Cascade'
     }
+    It 'a parental Task relationship (assign cascades: a Task reassign would re-own the rows past the resolver)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        foreach ($k in 'Assign', 'Share', 'Unshare', 'Reparent') { $global:Fake.Rels['sprk_docketreminder_event'][$k] = 'Cascade' }
+        $global:Fake.Writes.Clear()
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match "Assign 'Cascade', expected NoCascade"
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+    It 'an existing due date column with a UserLocal behaviour' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        $global:Fake.Attrs['sprk_docketreminder.sprk_duedate'].Behavior = 'UserLocal'
+        $global:Fake.Writes.Clear()
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match "sprk_duedate is format 'DateOnly' behaviour 'UserLocal'"
+        $global:Fake.Writes.Count | Should -Be 0
+    }
     It 'a key of this name on other columns' {
         New-Fake
         $null = Invoke-Script @{ Apply = $true }
@@ -373,7 +399,18 @@ Describe '-Verify' {
         $r2 = Invoke-Script @{ Verify = $true }
         $r2.Exit | Should -Be 1
         $r2.Out | Should -Match 'alternate key sprk_docketreminder_event_offset_duedate does not exist'
-        $r2.Out | Should -Match "sprk_event delete behaviour is 'RemoveLink', expected Cascade"
+        $r2.Out | Should -Match "sprk_event \(sprk_docketreminder_event\) cascade differs: Delete 'RemoveLink', expected Cascade"
+    }
+    It 'reports a key column that is not SystemRequired and a due date with another behaviour (must fire)' {
+        New-Fake
+        $null = Invoke-Script @{ Apply = $true }
+        (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
+        $global:Fake.Attrs['sprk_docketreminder.sprk_offset'].Required = 'ApplicationRequired'
+        $global:Fake.Attrs['sprk_docketreminder.sprk_duedate'].Behavior = 'UserLocal'
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match "sprk_offset required level is 'ApplicationRequired', expected SystemRequired"
+        $r.Out | Should -Match "sprk_duedate is format 'DateOnly' behaviour 'UserLocal', expected DateOnly / DateOnly"
     }
 }
 
