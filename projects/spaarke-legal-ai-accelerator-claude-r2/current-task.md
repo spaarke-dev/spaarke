@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-13
+> **Last Updated**: 2026-12-22
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
@@ -21,11 +21,12 @@
 - `tasks/TASK-INDEX.md` and the 001 POML: status in progress.
 
 ### Critical Context
-- Test zip: `C:\Users\ralph\AppData\Local\Temp\claude\s\699844758542\scratchpad\spike\spaarke-legal-test-v0.0.1-test.zip`.
-  - Plugin `spaarke-legal-test`; 65 files; sha256 prefix `092fc772794ce3d0`.
+- Test zip: `C:\tmp\spaarke-legal-spike\upload\spaarke-legal-test-v0.0.2-test.zip`.
+  - Plugin `spaarke-legal-test`; 65 files; sha256 prefix `8ce4f21da63485b0`. v0.0.1 was rejected at upload (`<counterparty>` in the spaarke-nda-review description); v0.0.2 patches the test copy only. The shared fix goes in the task 010 notice, and task 022 gains a description-tag gate.
   - The sample NDA is copied beside it.
-  - The zip is rebuilt by `make_test_zip.py` in the scratchpad from `build-out/package/individual-base/Documents/Cowork/Skills`.
+  - The zip is rebuilt by `C:\tmp\spaarke-legal-spike\make_test_zip.py` from `build-out/package/individual-base/Documents/Cowork/Skills`.
 - The skills call `python scripts/…` relative to the working directory. That is the `{{script_dir}}` question.
+- The branch was 798 commits behind master on 2026-12-22. Merge master before the build tasks (020 onward); L1 does not need it.
 - Registration is complete: #4225 is on Board #2 with all fields set, under Epic #421, with its label.
 
 ---
@@ -40,7 +41,7 @@
 | **Status** | in-progress |
 
 ### Completed Steps
-- [x] Step 1: Built the accelerator package (scratchpad `build-out`).
+- [x] Step 1: Built the accelerator package (`C:\tmp\spaarke-legal-spike\build-out`).
 - [x] Step 2: Assembled the test zip; the zip-rule asserts pass.
 - [x] Steps 3–5: Wrote the owner steps for L1, L2 and L3.
 - [ ] Step 6: Owner runs each test; record the results.
@@ -55,5 +56,5 @@ Waiting on the owner's live runs (by design: the owner does uploads and sign-ins
 
 ## Quick Reference
 
-- **Test venv**: `C:\Users\ralph\AppData\Local\Temp\claude\s\699844758542\scratchpad\accel-venv` (pinned CI deps)
+- **Test venv**: `C:\tmp\spaarke-legal-spike\venv` (pinned CI deps)
 - **Applicable ADR**: ADR-038
