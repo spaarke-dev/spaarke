@@ -58,7 +58,34 @@ Other findings:
 
 **For D-DK-19:** compute is not the constraint. A Mid build evaluates 95,000 assets, and even at 173/s on one core that is about 9 minutes; it is seconds on several cores, or once #4435 is fixed. The decision turns on reads (M2) and writes (M3).
 
-_To be filled: M2, M3, M6, M8 (016), M4, M5, M7 (017)._
+### 2.2 M3: write throughput into `sprk_event` (016; DEV, not representative, provisional)
+
+Run r1, 2026-12-22 16:19-16:33 UTC, 53,600 tagged rows in 32 cells. 0 throttles, 0 failed requests. Raw: `tests/perf/docketing/Harness/results/m3-r1-*.csv`.
+
+| Path | Batch x DOP | Rows/s |
+|---|---|---|
+| CreateMultiple | 100 x 4 / 8 / 16 / 32 | 175 / 267 / 413 / 993 |
+| CreateMultiple | 500 x 1 / 2 / 4 / 8 | 59 / 95 / 192 / 333 |
+| CreateMultiple | 1,000 x 1 / 2 / 4 | 43 / 125 / 243 |
+| ExecuteMultiple | 100 x 16 / 32 | 259 / 125 |
+| ExecuteMultiple | 500 x 8; 1,000 x 4 | 156; 69 |
+| Single create | 1 x 1 / 8 / 16 / 32 | 8 / 66 / 109 / 238 |
+
+- **Recommendation: CreateMultiple, batch 100, DOP 4 to 16.** It meets the 150 rows/s target from DOP 4.
+- **Limits:** each cell is a burst of 3 to 128 s with 1 to 32 requests on the bulk paths, so no sustained rate is proven. 10 larger cells were skipped (4,000-row cell cap). `$batch` and UpsertMultiple were not measured.
+- **BFF during the run** (App Insights, `spaarke-bff-dev` calls to Dataverse): 0 429s, 0 timeouts; p95 239 ms before, 128 ms during M3, 187 ms during cleanup (low traffic, 229 to 492 calls per window).
+- **Deletes are the slow side:** bulk delete removed the 53,600 rows in 2,019 s, **26.6 rows/s**.
+
+### 2.3 M6: sweep queries (016; DEV, provisional)
+
+Run on r1's rows before cleanup: 53,751 `sprk_event` rows in the table. All open Tasks: 53,620 rows in 7.4 to 9.8 s. Miss sweep: 2,192 rows in 0.3 to 0.4 s. Reminder horizon: 30 days 0.3 s, 90 days (6,524 rows) 0.9 to 1.3 s. All are far inside the 5-minute budget. The planned 100,000 to 500,000 event sizes were not loaded; larger figures are linear extrapolations (`m6-r1-*.csv`).
+
+### 2.4 Load size and auditing (2026-12-22)
+
+- Auditing is on for the org and for `sprk_event`, `sprk_ipright` and `sprk_ipfamily`, with retention -1 (never expires). Every synthetic create and delete leaves a permanent audit row: about 107,000 from r1.
+- The full Small load (496,584 rows) is **on hold**: the main session had told uac-r2 "tens of thousands of events" and had not given the owner a row count. At the measured delete rate its cleanup alone would take about 5 hours. A reduced load needs the owner's OK on a stated number.
+
+_To be filled: M2, M8 (016), M4, M5, M7 (017)._
 
 ## 3. D-DK-19 proposal
 
