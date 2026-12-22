@@ -63,8 +63,7 @@ public sealed class AccessColumnsCheck : IRowCheck
     {
         ArgumentNullException.ThrowIfNull(row);
 
-        if (AppOnlyColumnRule.FirstRefusal(
-                _table, SourceKeys(row), appOnly: true, _isSecureRoot, _accessColumns, _writerOnlyColumns) is not { } hit)
+        if (FirstRefusal(SourceKeys(row)) is not { } hit)
         {
             return CheckResult.Accept;
         }
@@ -79,6 +78,14 @@ public sealed class AccessColumnsCheck : IRowCheck
                 $"Column '{hit.Column}' of a {_table} is set only by Spaarke's own writers; omit it from the source row."),
         };
     }
+
+    /// <summary>
+    /// The first arm of <see cref="AppOnlyColumnRule"/> that refuses <paramref name="keys"/> on this check's table, app-only, with the
+    /// table's shared inputs. The one place those inputs are put together for the bulk path: <see cref="Check"/> asks it for the
+    /// row's keys, and <see cref="RecordInvariantRegistry"/> for each key a derivation proposed (slice 4d-1).
+    /// </summary>
+    internal AppOnlyColumnHit? FirstRefusal(IEnumerable<string> keys) =>
+        AppOnlyColumnRule.FirstRefusal(_table, keys, appOnly: true, _isSecureRoot, _accessColumns, _writerOnlyColumns);
 
     /// <summary>
     /// The keys to judge, in order: each row key whose trimmed form is judged (<see cref="InvariantRow.JudgedColumns"/>, or

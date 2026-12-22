@@ -37,7 +37,7 @@ React 19 + Fluent UI v9 **task-pane add-ins** for **Outlook** and **Word**, host
 ```bash
 cd src/client/office-addins
 npm install --legacy-peer-deps --no-audit --no-fund
-npm run build:dev          # dev build; `npm run build` IS the production build — there is no `build:prod` script
+npm run build:dev          # dev build; `npm run build` IS the production build (there is no `build:prod`); set NODE_ENV=production, or it asks to install a dev certificate
 npm run typecheck          # production code is clean (0 errors); errors remaining (284 as of 2026-09-10,
                             # 289 when consciously accepted 2026-09-09) are ALL in test files
                             # (__tests__ / __mocks__ / *.test.* / *.spec.*) — see the 2026-09-09 "CONSCIOUSLY

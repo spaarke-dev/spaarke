@@ -35,14 +35,15 @@ internal sealed partial class ClosureService
     ];
 
     /// <summary>
-    /// Confirms the held item <paramref name="itemId"/> as the person <paramref name="confirmer"/> (their system user id): turns it into the Task its run's stored plan describes, in one
+    /// Confirms the held item <paramref name="itemId"/> as the person <paramref name="caller"/> (recorded by their system user id): turns it into the Task its run's stored plan describes, in one
     /// conditional write (<see cref="EngineEventWriter.ConfirmAsync"/>). A fault anywhere answers 503 <see cref="ClosureCodes.Unavailable"/> rather
     /// than the global 500, as the close does; a cancelled request stays cancelled.
     /// </summary>
     /// <remarks>
     /// <para><b>Order (design D2; each step fails closed and nothing is written on a refusal).</b> The route filters (internal caller, Write on the
     /// item as the caller) have already answered. Then: (1) the request shape (400); (2) the item read app-only (uniform 404 when gone); (3) an engine
-    /// row with a source Action (422); (4) <see cref="EngineTaskOrigin.RefusalAsync"/> BEFORE any right check or plan read (422
+    /// row with a source Action (422); (3a) the caller's Read and Write on that Action, as the caller (task 409c, the close's check: 403
+    /// <see cref="ClosureCodes.SourceActionNotWritable"/>, the same for an absent Action); (4) <see cref="EngineTaskOrigin.RefusalAsync"/> BEFORE any right check or plan read (422
     /// <see cref="ClosureCodes.StampMismatch"/>: created by this application for nobody, its intent key a CreateTask intent of its source Action and
     /// member key, the Action present); (5) the right over the close's seam (503 with the production source, the uniform 404 on a mismatch); (6) the
     /// state: Confirmed already is a 200 no-op (<see cref="TaskConfirmResponse.Repeated"/>), a Pending Red item is a person's review, not a
@@ -61,13 +62,14 @@ internal sealed partial class ClosureService
     /// the right seam and the stored-plan read. (3) Cost of doing nothing: a Confirm-gated intent (ADR-041) is held forever and no Task ever exists
     /// for it (FR-28).</para>
     /// </remarks>
-    internal async Task<ConfirmResult> ConfirmAsync(Guid itemId, TaskConfirmRequest? request, Guid confirmer, CancellationToken ct)
+    internal async Task<ConfirmResult> ConfirmAsync(Guid itemId, TaskConfirmRequest? request, ClosureCaller caller, CancellationToken ct)
     {
-        ArgumentOutOfRangeException.ThrowIfEqual(confirmer, Guid.Empty);
+        ArgumentNullException.ThrowIfNull(caller);
+        ArgumentOutOfRangeException.ThrowIfEqual(caller.SystemUserId, Guid.Empty);
 
         try
         {
-            return await ConfirmCoreAsync(itemId, request, confirmer, ct).ConfigureAwait(false);
+            return await ConfirmCoreAsync(itemId, request, caller, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -76,8 +78,10 @@ internal sealed partial class ClosureService
         }
     }
 
-    private async Task<ConfirmResult> ConfirmCoreAsync(Guid itemId, TaskConfirmRequest? request, Guid confirmer, CancellationToken ct)
+    private async Task<ConfirmResult> ConfirmCoreAsync(Guid itemId, TaskConfirmRequest? request, ClosureCaller caller, CancellationToken ct)
     {
+        var confirmer = caller.SystemUserId;
+
         // (1) Shape. Nothing about a record is told here: the route filter has answered for the item already.
         if (itemId == Guid.Empty || request?.RightId is not { } rightId || rightId == Guid.Empty)
             return ConfirmResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.InvalidRequest, "The request needs the rightId of the item.");
@@ -94,6 +98,15 @@ internal sealed partial class ClosureService
             return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NotEngineTask, "Only an item the rules engine created can be confirmed here.");
         if (item.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } action || action == Guid.Empty)
             return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The item names no source Action.");
+
+        // (3a) Task 409c (uac-r2 ruling a): the confirm files a Task under the Action, so the caller must hold Read and Write on it, asked as the close
+        // asks it and before the origin check (#4436: that check tells whether the Action exists).
+        if (!await CallerMayChangeActionAsync(caller, itemId, action, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the caller may not change its source Action {ActionId}; nothing written.", itemId, action);
+            return ConfirmResult.Refused(StatusCodes.Status403Forbidden, ClosureCodes.SourceActionNotWritable,
+                "Confirming this item creates its Task under the Action it was raised by, and you cannot change that Action.");
+        }
 
         // (4) The stamps are writer-only on BFF paths only (not field-secured): before anything acts on the source Action, re-derive its link from what a
         // person cannot set natively (uac-r2 409a K3): created by this application for nobody, an intent key that is a CreateTask intent of that Action.
@@ -237,6 +250,7 @@ internal sealed partial class ClosureService
             case EngineEventWriteOutcome.NotFound:
                 return ConfirmResult.Refused(ClosureRefusal.NotFound);
             case EngineEventWriteOutcome.Conflict:
+            case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.MatchKeyChangedCode:
                 return ConfirmResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.RowChanged, "The item changed while it was confirmed. Try again.");
             case EngineEventWriteOutcome.Refused when written.ReasonCode == EngineEventWriter.NotHeldItemCode:
                 return ConfirmResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.NotPending, "The item is no longer awaiting a confirmation. Try again.");

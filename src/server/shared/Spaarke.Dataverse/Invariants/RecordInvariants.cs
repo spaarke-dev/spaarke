@@ -9,8 +9,10 @@ namespace Spaarke.Dataverse.Invariants;
 /// <c>sprk_organization</c> waits for its <c>RecordTableRule</c>, Q-F5); slice 4b registers contract row 2
 /// (<see cref="AccessColumnsCheck"/>) for the same tables, after row 1; slice 4c registers contract row 9
 /// (<see cref="SearchIndexColumnsCheck"/>) for <see cref="RecordColumnSets.R1SearchIndexedTables"/> and contract row 10
-/// (<see cref="RecordNumberCheck"/>) for the tables in <see cref="RecordColumnSets.R1RecordNumberPrefixes"/>, after row 2; later
-/// slices add their rows here.
+/// (<see cref="RecordNumberCheck"/>) for the tables in <see cref="RecordColumnSets.R1RecordNumberPrefixes"/>, after row 2; slice
+/// 4d-1 registers contract row NEW-7 (<see cref="TypeOnlyRegardingPairCheck"/>) for
+/// <see cref="RecordColumnSets.R1RegardingPairTables"/> and contract row NEW-8 (<see cref="RegardingRecordUrlCheck"/>) for
+/// <see cref="RecordColumnSets.R1RegardingRecordUrlTables"/>, after row 10; later slices add their rows here.
 /// </summary>
 /// <remarks>
 /// The BFF does not register these: its single path calls each extracted pure function itself (row 1:
@@ -22,7 +24,7 @@ public static class RecordInvariants
 {
     /// <summary>
     /// Every entry: per R1 table, in ordinal table order, the row-1 check, the row-2 check, then (where the table has them) the
-    /// row-9 check and the row-10 check, in their order. Immutable (uac-r2 condition iv):
+    /// row-9, row-10, row-NEW-7 and row-NEW-8 checks, in their order (200, 210, 220, 230, 240, 250). Immutable (uac-r2 condition iv):
     /// an <see cref="ImmutableArray{T}"/>, so no caller can cast it back to a list and add, remove or replace an entry.
     /// </summary>
     public static IReadOnlyList<InvariantEntry> Entries { get; } =
@@ -31,7 +33,8 @@ public static class RecordInvariants
             .SelectMany(pair => EntriesOf(pair.Key, pair.Value))
             .ToImmutableArray();
 
-    /// <summary>One table's entries, in order: rows 1 and 2 always; row 9 on a search-indexed table; row 10 on a number table.</summary>
+    /// <summary>One table's entries, in order: rows 1 and 2 always; row 9 on a search-indexed table; row 10 on a number table; row
+    /// NEW-7 on a regarding-pair table; row NEW-8 on a table the record URL rule applies to.</summary>
     private static IEnumerable<InvariantEntry> EntriesOf(string table, TableColumnPolicy policy)
     {
         yield return new InvariantEntry(table, ServerOwnedColumnsCheck.Order, new ServerOwnedColumnsCheck(table, policy));
@@ -44,6 +47,16 @@ public static class RecordInvariants
         if (RecordColumnSets.R1RecordNumberPrefixes.ContainsKey(table))
         {
             yield return new InvariantEntry(table, RecordNumberCheck.Order, new RecordNumberCheck(table, policy));
+        }
+
+        if (RecordColumnSets.R1RegardingPairTables.Contains(table))
+        {
+            yield return new InvariantEntry(table, TypeOnlyRegardingPairCheck.Order, new TypeOnlyRegardingPairCheck(table));
+        }
+
+        if (RecordColumnSets.R1RegardingRecordUrlTables.Contains(table))
+        {
+            yield return new InvariantEntry(table, RegardingRecordUrlCheck.Order, new RegardingRecordUrlCheck(table));
         }
     }
 }
