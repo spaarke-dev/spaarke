@@ -663,11 +663,20 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 - The same merge holds the engine handler's first use, and IP makes that edit (rules-engine-r1's OK, 2026-12-22): only the state read just before the call, inside `RaiseRenewalHandler.ApplyAsync`. Base it on engine 405c, whose `ResultOf` ends the run Failed on a final Unavailable. Add one test there: `ip_renewal.changed` on an earlier delivery is retried; on the final one the run ends Failed with that code. 405n then moves the read and the call into its guard.
 - uac-r2 reviews the change before it merges.
 
+**W3 "would create" read, 2026-12-22 (rules-engine-r1, for engine 405s "Plan this period again"; before the renewal switch).** A read-only answer from W3: would it create the row for this right, design item and period now? Yes, or no with W3's own code.
+- Built with `IpRenewalRowState`, same files. It runs the write's own checks in the same order (shape, right, scope, `IpRenewalPeriodRules.Decide`) from one shared method, never a copy, and writes nothing.
+- Input: the same `IpRenewalPeriod` the write takes, because shape is part of the decision. A failed read is Unavailable, never a yes.
+- A yes holds only at the time of the read; the write still decides.
+- Tests: for each refusal code, the read and the write give the same answer; no write is sent.
+- rules-engine-r1 says uac-r2 agreed the shape of 405s. It starts after 405h, 405l, 405m, 405n and 405o.
+
 **Lookup ids, follow-up (uac-r2, optional):** a guard that fails when an IP rule reads a lookup through `Id(...)` that is neither in `IpLookupIdCheck.ColumnsByTable` nor in a short list of rules that require it themselves. Take it with the one-history slice.
 
 ## DEF-46: a checked way to correct a renewal record the daily check reports (https://github.com/spaarke-dev/spaarke/issues/4474)
 
 Asked by rules-engine-r1, 2026-12-22; it reports that uac-r2 agrees IP owns it. For a period whose record is not the application's, or a history that can't be read. No route exists today. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after the one-history slice.
+
+Also covers a period whose record no longer exists (rules-engine-r1, same day): the correction puts the record or its result back. Until then the engine's 405s refuses to plan that period again if the record may have held a result.
 
 ## DEF-47: record a period as Not payable or Cancelled (https://github.com/spaarke-dev/spaarke/issues/4475)
 
