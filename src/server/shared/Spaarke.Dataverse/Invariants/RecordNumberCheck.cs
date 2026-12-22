@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+
 namespace Spaarke.Dataverse.Invariants;
 
 /// <summary>
@@ -13,7 +16,12 @@ namespace Spaarke.Dataverse.Invariants;
 /// table's prefix (<see cref="RecordColumnSets.R1RecordNumberPrefixes"/>, ASCII letters in any case) followed by exactly
 /// <see cref="RecordColumnSets.PlatformNumberDigits"/> ASCII digits <c>0</c>–<c>9</c>, is refused
 /// (<see cref="PlatformNumberShapeCode"/>): the autonumber does not check uniqueness, so a kept number in that shape could
-/// collide with a later sequence value. Any other digit (Arabic-Indic, fullwidth) is not the platform shape.</para>
+/// collide with a later sequence value. The shape is judged on the value folded as the org collation compares it
+/// (<see cref="FoldForCollation"/>; Latin1_General_CI_AI ignores case, accents and width, uac-r2 F1 on #4415), so a lookalike of
+/// the shape is refused too: fullwidth letters, digits or hyphen, an accented or combining-marked prefix letter, and an invisible
+/// format character (a zero-width space, a BOM). A non-ASCII decimal digit (Arabic-Indic, Devanagari) is not folded to ASCII,
+/// and is not the platform shape. <b>Judge only:</b> the fold decides, it never changes the row; the writer sends the raw value,
+/// and the alternate key folds it the same way. A value with an unpaired surrogate cannot be folded and is undecided.</para>
 /// <para><b>Update.</b> A payload that does not name the number is accepted. One that names it is compared, ordinal after
 /// trimming both sides, with the stored value: a different value, a case-only difference and a blank value included, is a
 /// renumber and is refused (<see cref="RenumberRefusedCode"/>); the same value is accepted. When the stored row has no number,
@@ -55,7 +63,8 @@ public sealed class RecordNumberCheck : IRowCheck
 
     /// <summary>
     /// A number two staged rows of one batch share. Used by the validate stage's dedupe (task 034, FR-09), not by this check, so
-    /// both use one code. Task 034 compares the numbers case-insensitively after trimming (as Dataverse's alternate keys do).
+    /// both use one code. Task 034 compares the numbers with <see cref="RecordNumberKey.Comparer"/>: after trimming, folded by
+    /// <see cref="FoldForCollation"/> and ignoring case, as Dataverse's alternate keys compare them under the org collation.
     /// </summary>
     public const string NumberDuplicateInBatchCode = "invariant.I-11.number_duplicate_in_batch";
 
@@ -178,6 +187,77 @@ public sealed class RecordNumberCheck : IRowCheck
     private static char AsciiUpper(char c) => c is >= 'a' and <= 'z' ? (char)(c - ('a' - 'A')) : c;
 
     /// <summary>
+    /// <paramref name="value"/> folded as the org collation (Latin1_General_CI_AI: case-, accent- and width-insensitive) compares
+    /// it, for judging only: (1) NFKC, so fullwidth and other compatibility forms become their plain form (<c>０</c> → <c>0</c>,
+    /// <c>Ｍ</c> → <c>M</c>, <c>－</c> → <c>-</c>); (2) every format character (Unicode category Cf: a zero-width space, a BOM) removed;
+    /// (3) NFD, every non-spacing mark (Mn) removed, then NFC, so an accent is dropped (<c>Á</c> → <c>A</c>); (4) trimmed. Case is
+    /// left as it is; callers compare ignoring case. A non-ASCII decimal digit (Arabic-Indic, Devanagari) is not changed. An
+    /// unpaired surrogate, which cannot be normalised, is replaced by U+FFFD first, so the fold is total. Pure.
+    /// </summary>
+    public static string FoldForCollation(string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var text = HasUnpairedSurrogate(value) ? ReplaceUnpairedSurrogates(value) : value;
+
+        text = text.Normalize(NormalizationForm.FormKC);
+        text = Without(text, UnicodeCategory.Format);
+        text = Without(text.Normalize(NormalizationForm.FormD), UnicodeCategory.NonSpacingMark).Normalize(NormalizationForm.FormC);
+        return text.Trim();
+    }
+
+    /// <summary>Whether <paramref name="value"/> holds a surrogate that is not half of a pair (not valid UTF-16).</summary>
+    internal static bool HasUnpairedSurrogate(string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            {
+                i++;
+            }
+            else if (char.IsSurrogate(value[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string ReplaceUnpairedSurrogates(string value)
+    {
+        var text = new StringBuilder(value.Length);
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (char.IsHighSurrogate(value[i]) && i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+            {
+                text.Append(value[i]).Append(value[i + 1]);
+                i++;
+            }
+            else
+            {
+                text.Append(char.IsSurrogate(value[i]) ? '\uFFFD' : value[i]);
+            }
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary><paramref name="text"/> without the characters of <paramref name="category"/> (by code point).</summary>
+    private static string Without(string text, UnicodeCategory category)
+    {
+        var kept = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i += char.IsSurrogatePair(text, i) ? 2 : 1)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(text, i) != category)
+            {
+                kept.Append(text, i, char.IsSurrogatePair(text, i) ? 2 : 1);
+            }
+        }
+
+        return kept.ToString();
+    }
+
+    /// <summary>
     /// Everything but the fact: either a final result, or the key whose <see cref="RecordNumberTaken"/> fact decides (with the
     /// stored row's id on an Update), or neither (accepted). <see cref="FactsNeeded"/> and <see cref="Check"/> both call it, so the
     /// key asked for is the key read.
@@ -234,9 +314,15 @@ public sealed class RecordNumberCheck : IRowCheck
             : Shape(sent, stored.Id);
     }
 
-    /// <summary>The platform-shape rule, then (on an event) the taken fact for <paramref name="number"/>.</summary>
+    /// <summary>
+    /// The platform-shape rule on <paramref name="number"/> folded as the collation compares it (<see cref="FoldForCollation"/>;
+    /// the row keeps the raw value), then (on an event) the taken fact for the raw <paramref name="number"/>. A number that is not
+    /// valid UTF-16 cannot be folded, so it is undecided.
+    /// </summary>
     private Verdict Shape(string number, Guid? ownId) =>
-        IsPlatformShape(number, _prefix)
+        HasUnpairedSurrogate(number)
+            ? new(Undecided("its number is not valid text"), null, null)
+            : IsPlatformShape(FoldForCollation(number), _prefix)
             ? new(CheckResult.Reject(PlatformNumberShapeCode, _numberColumn,
                 $"The {_table}'s record number ('{_numberColumn}') has the platform's {_prefix} plus {RecordColumnSets.PlatformNumberDigits} digits shape, which the autonumber may issue later; keep legacy numbers out of it."),
                 null, null)
@@ -286,8 +372,9 @@ public sealed class RecordNumberCheck : IRowCheck
 public readonly record struct RecordNumberKey(string Table, string Number)
 {
     /// <summary>
-    /// The fact kind's key comparer: the table ordinal, the number ordinal-ignore-case, so the fact answers for the number as a
-    /// case-insensitive store (and task 034's dedupe) sees it.
+    /// The fact kind's key comparer, and task 034's dedupe comparer: the table ordinal; the number folded by
+    /// <see cref="RecordNumberCheck.FoldForCollation"/> and compared ordinal-ignore-case, so equality is judged as Dataverse's
+    /// alternate keys judge it under the org collation (case-, accent- and width-insensitive; uac-r2 F1 on #4415).
     /// </summary>
     public static IEqualityComparer<RecordNumberKey> Comparer { get; } = new KeyComparer();
 
@@ -295,12 +382,14 @@ public readonly record struct RecordNumberKey(string Table, string Number)
     {
         public bool Equals(RecordNumberKey x, RecordNumberKey y) =>
             string.Equals(x.Table, y.Table, StringComparison.Ordinal)
-            && string.Equals(x.Number, y.Number, StringComparison.OrdinalIgnoreCase);
+            && string.Equals(Fold(x.Number), Fold(y.Number), StringComparison.OrdinalIgnoreCase);
 
         public int GetHashCode(RecordNumberKey key) =>
             HashCode.Combine(
                 StringComparer.Ordinal.GetHashCode(key.Table ?? string.Empty),
-                StringComparer.OrdinalIgnoreCase.GetHashCode(key.Number ?? string.Empty));
+                StringComparer.OrdinalIgnoreCase.GetHashCode(Fold(key.Number)));
+
+        private static string Fold(string? number) => RecordNumberCheck.FoldForCollation(number ?? string.Empty);
     }
 }
 

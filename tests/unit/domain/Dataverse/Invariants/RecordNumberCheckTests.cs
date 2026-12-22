@@ -159,8 +159,10 @@ public class RecordNumberCheckTests
         { "sprk_matter", "MAT-000 123" },
         { "sprk_matter", "PRJ-000123" },
         { "sprk_matter", "MAT-\u0661\u0662\u0663\u0664\u0665\u0666" },
-        { "sprk_matter", "MAT-\uFF10\uFF10\uFF10\uFF11\uFF12\uFF13" },
-        { "sprk_matter", "\uFF2DAT-000123" },
+        { "sprk_matter", "M\u00FCller-42" },
+        { "sprk_matter", "Mu\u0308ller-42" },
+        { "sprk_matter", "MAT-000\u200B12" },
+        { "sprk_matter", "MAT-\u00B9\u00B2\u00B3\u2074\u2075" },
         { "sprk_project", "P-2020-17" },
         { "sprk_project", "PRJ-12345A" },
         { "sprk_project", "PRJ-\u0661\u0662\u0663\u0664\u0665\u0666" },
@@ -179,6 +181,112 @@ public class RecordNumberCheckTests
         judge.Should().NotThrow();
         judge().IsAccepted.Should().BeTrue("'{0}' is not the platform shape of {1}", number, table);
     }
+
+    // ── uac-r2 F1 on #4415: lookalikes, judged as the org collation (case-, accent- and width-insensitive) compares them ──────
+
+    public static TheoryData<string, string> Lookalikes() => new()
+    {
+        { "sprk_matter", "MAT-\uFF10\uFF10\uFF10\uFF11\uFF12\uFF13" },     // fullwidth digits
+        { "sprk_matter", "\uFF2DAT-000123" },                              // fullwidth M
+        { "sprk_matter", "MAT\uFF0D000123" },                              // fullwidth hyphen-minus
+        { "sprk_matter", "M\u00C1T-000123" },                              // precomposed A acute
+        { "sprk_matter", "MA\u0301T-000123" },                             // combining acute
+        { "sprk_matter", "MAT-000\u200B123" },                             // zero-width space
+        { "sprk_matter", "\uFEFFMAT-000123" },                             // BOM
+        { "sprk_matter", "MAT-000123 \u200B" },                            // trailing space left by a removed format character
+        { "sprk_matter", "m\u00E0t-\uFF10\uFF10\uFF10\uFF11\uFF12\uFF13" }, // lower case, accent and width together
+        { "sprk_project", "\uFF30RJ-000123" },                             // fullwidth P
+        { "sprk_project", "PR\u0134-000123" },                             // J circumflex
+        { "sprk_project", "PRJ-000\uFEFF123" },                            // BOM inside
+        { "sprk_event", "\u00C9VT-000123" },                               // E acute
+        { "sprk_event", "EVT-\uFF10\uFF10\uFF10\uFF11\uFF12\uFF13" },      // fullwidth digits
+        { "sprk_event", "EVT\uFF0D000\u200B123" },                         // fullwidth hyphen and a zero-width space
+    };
+
+    [Theory]
+    [MemberData(nameof(Lookalikes))]
+    public void ACreate_ThatTheCollationFoldsToThePlatformShape_IsRefused(string table, string number)
+    {
+        var create = Check(table).Check(Create(table, number), Context, RecordNumberFixture.NothingTaken(table, number));
+        var update = Check(table).Check(Update(table, number, storedNumber: null), Context, RecordNumberFixture.NothingTaken(table, number));
+
+        create.Code.Should().Be(RecordNumberCheck.PlatformNumberShapeCode, "'{0}' folds to {1}'s platform shape", number, table);
+        update.Code.Should().Be(RecordNumberCheck.PlatformNumberShapeCode, "the same on an Update of a row with no number");
+    }
+
+    [Fact]
+    public void TheFold_IsJudgeOnly_TheRowKeepsTheRawValue()
+    {
+        var row = Create("sprk_matter", "M\u00FCller-42");
+
+        Check("sprk_matter").Check(row, Context, ReferenceSnapshot.Empty).IsAccepted.Should().BeTrue();
+        row.Row[RecordColumnSets.MatterNumberColumn].Should().Be("M\u00FCller-42", "a check never changes the row");
+    }
+
+    [Theory]
+    [InlineData("MAT-\uFF10\uFF10\uFF10\uFF11\uFF12\uFF13", "MAT-000123")] // step 1, NFKC
+    [InlineData("MAT\uFF0D000123", "MAT-000123")]                         // step 1
+    [InlineData("MAT-000\u200B123", "MAT-000123")]                        // step 2, Cf
+    [InlineData("\uFEFFMAT-000123", "MAT-000123")]                        // step 2
+    [InlineData("M\u00C1T-000123", "MAT-000123")]                         // step 3, NFD then Mn
+    [InlineData("MA\u0301T-000123", "MAT-000123")]                        // step 3
+    [InlineData("MAT-000123 \u200B", "MAT-000123")]                       // step 4, trim
+    [InlineData("\uD55C-1", "\uD55C-1")]                                  // step 3's NFC: the fold returns composed text
+    [InlineData("MAT-\u0661\u0662\u0663", "MAT-\u0661\u0662\u0663")]      // a non-ASCII decimal digit is not folded
+    [InlineData("mat-000123", "mat-000123")]                              // case is left to the comparison
+    public void FoldForCollation_FoldsWidthFormatCharactersAndAccents_AndNothingElse(string value, string folded) =>
+        RecordNumberCheck.FoldForCollation(value).Should().Be(folded);
+
+    [Fact]
+    public void ANumberWithAnUnpairedSurrogate_IsUndecided_AndTheFoldIsTotal()
+    {
+        const string broken = "MAT-00012\uD800";
+
+        FluentActions.Invoking(() => RecordNumberCheck.FoldForCollation(broken)).Should().NotThrow();
+        Check("sprk_matter").Check(Create("sprk_matter", broken), Context, ReferenceSnapshot.Empty)
+            .Code.Should().Be(RecordNumberCheck.UndecidedCode);
+        RecordNumberKey.Comparer.Equals(new RecordNumberKey("sprk_event", broken), new RecordNumberKey("sprk_event", broken))
+            .Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("EVT-000123", "EVT-000123")]
+    [InlineData("EVT-000123", "EVT-\uFF10\uFF10\uFF10\uFF11\uFF12\uFF13")]
+    [InlineData("EVT-000123", "evt-000123")]
+    [InlineData("EVT-000123", "\u00C9VT-000123")]
+    [InlineData("EVT-000123", "EVT-000\u200B123")]
+    [InlineData("M\u00FCller-42", "MULLER-42")]
+    public void TheKeyComparer_JudgesEqualityAsTheCollation(string a, string b)
+    {
+        var x = RecordNumberCheck.NumberKey("sprk_event", a);
+        var y = RecordNumberCheck.NumberKey("sprk_event", b);
+
+        RecordNumberKey.Comparer.Equals(x, y).Should().BeTrue("'{0}' and '{1}' are one number to the org collation", a, b);
+        RecordNumberKey.Comparer.GetHashCode(x).Should().Be(RecordNumberKey.Comparer.GetHashCode(y));
+    }
+
+    [Theory]
+    [InlineData("EVT-000123", "EVT-000124")]
+    [InlineData("EVT-000123", "EVT-\u0660\u0660\u0660\u0661\u0662\u0663")]
+    [InlineData("EVT-000123", "EVT-000123-A")]
+    public void TheKeyComparer_KeepsDifferentNumbersApart(string a, string b) =>
+        RecordNumberKey.Comparer.Equals(RecordNumberCheck.NumberKey("sprk_event", a), RecordNumberCheck.NumberKey("sprk_event", b))
+            .Should().BeFalse();
+
+    [Fact]
+    public void AnEventCreate_WhoseFoldedNumberAnotherRecordHolds_IsRefusedTaken()
+    {
+        var refs = RecordNumberFixture.Taken("sprk_event", "\u00C9V-77", RecordNumberHolders.One(Guid.NewGuid()));
+
+        Check("sprk_event").Check(Create("sprk_event", "ev-77"), Context, refs).Code.Should().Be(RecordNumberCheck.NumberTakenCode);
+    }
+
+    [Theory]
+    [InlineData("OLD-1", "\uFF2FLD-1")]
+    [InlineData("M\u00FCller-42", "Muller-42")]
+    public void AnUpdate_WhoseNumberDiffersOnlyAsTheCollationFoldsIt_IsStillARenumber(string stored, string sent) =>
+        Check("sprk_matter").Check(Update("sprk_matter", sent, stored), Context, ReferenceSnapshot.Empty)
+            .Code.Should().Be(RecordNumberCheck.RenumberRefusedCode, "any change to the stored string is a write");
 
     // ── Update ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
