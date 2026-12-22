@@ -376,7 +376,7 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-derivations`, branch `work/onb
 - A type bound by alternate key is undecided. A stored column that was not read is undecided, never empty: `InvariantOperation.Update` carries what was read.
 - An unchanged pair with no URL sent leaves the stored URL alone (real rows hold absolute URLs). A changed pair over a different stored URL is refused, and the message says to send the canonical one.
 
-**Owed on this branch when 4d-1 merges in (the bulk writer lives here):** pass "all columns read" from `ReadStoredRowsAsync` (it reads every column; undeclared would refuse every pair move as undecided); a writer test that a null or blank is dropped whether the source or a derivation gave it.
+**Owed on this branch when 4d-1 merges in (the bulk writer lives here):** pass "all columns read" from `ReadStoredRowsAsync` (it reads every column; undeclared would refuse every pair move as undecided); a writer test that a null or blank is dropped whether the source or a derivation gave it. Also (uac-r2 AGREE at 12942270e8, 2026-12-22): a test or start-up check that fails when a column the checks judge is field-secured and the loading identity has no Read on it, because such a column would look empty.
 
 **Added to 4d-3 (uac-r2):** before any derivation is registered and before the first load, record for each column below who may supply it (source, a named derivation, or nobody), and enforce it:
 | Column | Tables |
