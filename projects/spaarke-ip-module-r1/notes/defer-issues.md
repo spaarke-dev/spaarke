@@ -618,10 +618,18 @@ IP changes the shared check; onboarding supplies the fact. Reviewed with onboard
 | # | Requirement | Where |
 |---|---|---|
 | 1 | The stage is secured with the lifecycle and closed reason, after (c) | (c), being built |
-| 2 | The renewal row's right and design item are secured with the other sprk_iprenewal columns | PeriodStanding branch (list) |
+| 2 | The renewal row's right and design item are secured with the other sprk_iprenewal columns | PeriodStanding branch (list). Both are in the alternate key `sprk_iprenewal_rightperiod`, and Dataverse does not allow column security on a key column: uac-r2 to rule (IP recommends removing the key; no code reads by it) |
 | 3 | Grant and registration dates change through a typed change like the filing date's; every generic path refuses them; the form and the Right actions dialog follow | new slice, shape to uac-r2 first |
 | 4 | Filing types change only through the admin route: role change, audit on the four reference tables, `sprk_creatingactioncode` refused on generic updates | new slice; role and audit are live steps (owner) |
 | 5 | The fact source and W3 read the same renewal history, design item included | new slice with 6 (IP takes it) |
 | 6 | A renewal row at a W3 id created by another application reads as "history can't be read" | with 5 |
 
 **Order question, with the owner:** the daily renewal check (engine 405k) comes before switch-on, and immediate re-planning (405g) after it. It also needs 064c's binding condition (064c-4 not live before 405g) re-ruled; asked of rules-engine-r1 and uac-r2.
+
+**405k, 2026-12-22 (uac-r2: AGREE to build, with conditions; full text in the shared notes folder, last section).** For IP:
+
+- **Milestone Action (first fee):** a separate entry point on `IpCreatingActionWriter`, called only by the daily check and pinned by a test; its own map of the two milestone codes, not the base-date map; date, right and owner from the server's own read; active rights only. Needs requirement 3 above live first. Two review passes.
+- **A payment for a term past its grace date that never had a row:** shown and acknowledged with a reason. The import (onboarding 070) does not cover it: it is a migration load. A typed way to record it would be a new slice, reviewed by uac-r2.
+- **Reinstatement record** states whether the lapsed fee was paid; "no" or "unknown" is shown to a person. Asked of the owner.
+- **064c-4** may go live after 405k with guards G1 and G2, instead of after 405g, only once the owner accepts the wait (OQ-12, asked 2026-12-22).
+- **Batched reads (#4260):** IP, after requirements 5 and 6.

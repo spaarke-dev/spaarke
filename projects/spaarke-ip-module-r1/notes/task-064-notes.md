@@ -632,7 +632,7 @@ IP builds it as its own small commit on ip-r1/task-064c after 064c-1. It lands o
 - **StandingAbandoned:** the derived decision is DO_NOT_RENEW, the row holds it (actor Standing instruction, outcome Abandoned), and W5's own record is intact. The engine creates the closed record.
 - **Open:** everything else, including an Abandon with no actor, an unreadable closed reason, Monitor only, an older standing Abandon whose instruction changed, and an untrusted row. When in doubt, Open.
 - **Record check on an AlreadyWritten re-send:** one query by renewal, decided-on and action code (the id is keyed on the prior decision, which the row no longer holds). A fault answers `standing_pending`; no intact record answers Open.
-- **Settled is not final:** engine 405e recreates the Tasks when a person's Abandon becomes Pay or Hold, and 405d on a reinstatement. Neither reversal may be reachable on DEV before its task lands.
+- **Settled is not final:** engine 405e recreates the Tasks when a person's Abandon becomes Pay or Hold (405d plans only the periods after a lapsed one: D5). Neither reversal may be reachable on DEV before its task lands.
 - **Asked of uac-r2:** (1) are those two tasks a condition for turning the switch on; (2) must sprk_outcome, sprk_decision and sprk_decisionactor on sprk_iprenewal be field-secured first (#4395 / DEF-40)? Send the answer to rules-engine.
 - Engine-side write-up: `projects/spaarke-rules-engine-r1/notes/renewal-period-standing.md` on work/spaarke-rules-engine-r1-t405c.
 
@@ -641,6 +641,6 @@ IP builds it as its own small commit on ip-r1/task-064c after 064c-1. It lands o
   - Settled must never swallow a standing Abandon: tell them apart by the actor, pinned by a test. A standing Abandon whose instruction changed is Open.
   - The re-send query must find exactly ONE intact record written by the app. None or several: Open. A fault: `standing_pending`.
   - The row must be the engine's own, at its W3 id. An imported or hand-made row is Open.
-- **Switch-on condition 1:** 405e and 405d recreate the period's open Tasks on a reversal or a reinstatement, each with a test.
+- **Switch-on condition 1:** 405e recreates the period's open Tasks on a reversal, with a test. (Corrected 2026-12-22, uac-r2: D5 holds, so a reinstatement never recreates the lapsed period's Tasks; 405d plans the period after it onwards, including any already due.)
 - **Switch-on condition 2 (field security, extends the DEF-40 list):** sprk_iprenewal outcome, decision and actor, plus every other column the Settled test reads (payment facts included), and the closed reason on sprk_ipright. No extra evidence reads are needed once these are live. A test lists the columns the Settled test reads and fails if one is not in the expected field-security list. The switch-on check runs the field-security script's `-Verify` on the target environment. Applying on DEV needs the owner's go in uac-r2's session.
 - Built on ip-r1/period-standing (C:\wt\ipstanding), cut from 064c-1 at a40aca299c, so 064c-1's test runs are not disturbed.
