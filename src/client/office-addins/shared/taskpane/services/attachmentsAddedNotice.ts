@@ -44,13 +44,13 @@ export function readAttachmentsNotStored(value: unknown): string[] {
 
 /**
  * The confirmation title for an add that is QUEUED, or `null` when nothing is being added (the caller keeps its own title).
- * It never says "Added": the documents are created after this answer, and if they fail the user saves the email again.
+ * It never says "Added": the documents are created after this answer, and if they fail the user reopens the email and adds them again.
  */
 export function describeAttachmentsAdded(count: number | undefined): string | null {
   if (!count || count < 1) return null;
   return count === 1
-    ? "Adding 1 attachment to the saved email. If it doesn't appear on the record in a few minutes, save the email again."
-    : `Adding ${count} attachments to the saved email. If they don't appear on the record in a few minutes, save the email again.`;
+    ? "Adding 1 attachment to the saved email. If it doesn't appear on the record in a few minutes, reopen the email and add it again."
+    : `Adding ${count} attachments to the saved email. If they don't appear on the record in a few minutes, reopen the email and add them again.`;
 }
 
 /**
