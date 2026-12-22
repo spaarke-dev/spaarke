@@ -66,7 +66,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Standing();
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode, IpRenewalPeriodStanding.Open));
         var request = _standingRecords.Requests.Should().ContainSingle().Subject;
         request.Should().Be(new IpRenewalDecisionRecordRequest(
             Renewal, Right, 4, IpRenewalDecisionKey.PayAuto, "RIGHT", new DateOnly(2026, 6, 1), new DateOnly(2026, 12, 1), _time.GetUtcNow()),
@@ -122,7 +122,7 @@ public sealed partial class IpRenewalDecisionWriterTests
                 break;
         }
 
-        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.NotDecided, Renewal, IpRenewalDecisionRules.NoStandingDecisionCode));
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.NotDecided, Renewal, IpRenewalDecisionRules.NoStandingDecisionCode, IpRenewalPeriodStanding.Open));
         _standingRecords.Requests.Should().BeEmpty("a period the data does not decide gets no record");
         _transactions.Should().BeEmpty();
     }
@@ -133,7 +133,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         Instruct(_rights[Right], PayAuto);
         Instruct(FamilyRow(), null, scope: IpFactCodes.RenewalScopeOff);
 
-        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.ScopeOffCode));
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.ScopeOffCode, IpRenewalPeriodStanding.Open));
         _standingRecords.Requests.Should().BeEmpty();
 
         Instruct(_rights[Right], PayAuto, scope: IpFactCodes.RenewalScopeEngineManaged);
@@ -182,7 +182,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         _records[id] = record; // the id is taken: the writer finds it and creates nothing
 
-        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionRecordInvalidCode));
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionRecordInvalidCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
         Row.Contains("sprk_decision").Should().BeFalse();
     }
@@ -193,7 +193,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         Instruct(_rights[Right], PayAuto);
         _standingRecords.FaultBeforeCreate = true;
 
-        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.UnavailableCode));
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.UnavailableCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
 
         _standingRecords.FaultBeforeCreate = false;
@@ -214,7 +214,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var first = await Standing();
 
-        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.UnavailableCode));
+        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.UnavailableCode, IpRenewalPeriodStanding.Open));
         _records.Should().ContainKey(StandingRecordOf(IpRenewalDecisionKey.DoNotRenew));
         Row.Contains("sprk_decision").Should().BeFalse();
 
@@ -226,7 +226,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         Option(Row, "sprk_outcome").Should().Be(IpFactCodes.OutcomeAbandoned);
 
         var repeat = await Standing();
-        repeat.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode));
+        repeat.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.Open));
         _standingRecords.Requests.Should().HaveCount(2, "the repeat judges the row first and writes no record");
         _standingRecords.Creates.Should().Be(1);
         _transactions.Should().HaveCount(2, "the crashed attempt and the resume; the repeat writes nothing");
@@ -337,7 +337,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         await Decide(IpRenewalDecisionKey.Pay);
 
         (await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(3))).Should()
-            .Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode));
+            .Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.Open));
         Row.GetAttributeValue<DateTime>("sprk_decidedon").Should().Be(At.UtcDateTime, "a no-op changes neither the time nor the decider");
         _transactions.Should().ContainSingle();
     }
@@ -359,7 +359,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         var skips = new List<string>();
         using var listener = ListenTo("ip.renewal.standing_skip", skips);
 
-        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.NotDecided, Renewal, IpRenewalDecisionRules.StandingSkipUserDecidedCode));
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.NotDecided, Renewal, IpRenewalDecisionRules.StandingSkipUserDecidedCode, IpRenewalPeriodStanding.Open));
 
         _standingRecords.Requests.Should().HaveCount(requests);
         _transactions.Should().HaveCount(transactions);

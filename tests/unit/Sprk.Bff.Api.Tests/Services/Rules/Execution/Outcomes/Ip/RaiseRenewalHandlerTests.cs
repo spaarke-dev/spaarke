@@ -194,7 +194,7 @@ public sealed class RaiseRenewalHandlerTests
     [InlineData(nameof(IpRenewalWriteOutcome.NotDecided), false, RaiseRenewalHandler.Codes.UnexpectedOutcome)]
     public void EachOutcome_MapsExplicitly(string outcome, bool applied, string? code)
     {
-        var answer = RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(Enum.Parse<IpRenewalWriteOutcome>(outcome), Guid.NewGuid(), "ip_renewal.after_abandon"), finalDelivery: false);
+        var answer = RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(Enum.Parse<IpRenewalWriteOutcome>(outcome), Guid.NewGuid(), "ip_renewal.after_abandon", IpRenewalPeriodStanding.Open), finalDelivery: false);
 
         answer.Should().Be(new OutcomeApplyResult(applied, code));
     }
@@ -203,7 +203,7 @@ public sealed class RaiseRenewalHandlerTests
     public void Unavailable_Throws_WithIpsCode()
     {
         var thrown = Assert.Throws<RaiseRenewalUnavailableException>(() =>
-            RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Guid.NewGuid(), IpRenewalPeriodRules.BusyCode), finalDelivery: false));
+            RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Guid.NewGuid(), IpRenewalPeriodRules.BusyCode, IpRenewalPeriodStanding.Open), finalDelivery: false));
 
         thrown.Code.Should().Be(IpRenewalPeriodRules.BusyCode);
     }
@@ -220,7 +220,7 @@ public sealed class RaiseRenewalHandlerTests
 
         foreach (var outcome in Enum.GetValues<IpRenewalWriteOutcome>())
         {
-            var act = () => RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(outcome, Guid.Empty, "ip_renewal.x"), finalDelivery: false);
+            var act = () => RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(outcome, Guid.Empty, "ip_renewal.x", IpRenewalPeriodStanding.Open), finalDelivery: false);
             if (outcome == IpRenewalWriteOutcome.Unavailable)
                 act.Should().Throw<RaiseRenewalUnavailableException>();
             else
@@ -417,7 +417,7 @@ public sealed class RaiseRenewalHandlerTests
         _claims.Rows.Should().ContainSingle().Which.Key.Should().Be(intents[4].IntentId);
         _dataverse.Transactions.Should().BeEmpty();
         IpRenewalPeriodRules.RightClosedCode.Should().Be("ip_renewal.right_closed");
-        RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Guid.Empty, IpRenewalPeriodRules.RightClosedCode), finalDelivery: false)
+        RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Guid.Empty, IpRenewalPeriodRules.RightClosedCode, IpRenewalPeriodStanding.Open), finalDelivery: false)
             .Should().Be(OutcomeApplyResult.Refused(IpRenewalPeriodRules.RightClosedCode), "final, never retried");
     }
 
@@ -479,7 +479,7 @@ public sealed class RaiseRenewalHandlerTests
         _claims.Rows.Should().ContainSingle().Which.Key.Should().Be(otherRule.IntentId);
         _dataverse.Transactions.Should().BeEmpty();
 
-        RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Guid.Empty, IpRenewalPeriodRules.BusyCode), finalDelivery: true)
+        RaiseRenewalHandler.ResultOf(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Guid.Empty, IpRenewalPeriodRules.BusyCode, IpRenewalPeriodStanding.Open), finalDelivery: true)
             .Should().Be(OutcomeApplyResult.Refused(IpRenewalPeriodRules.BusyCode));
     }
 
