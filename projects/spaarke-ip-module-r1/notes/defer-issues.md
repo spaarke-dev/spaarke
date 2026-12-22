@@ -551,3 +551,8 @@ Rules-engine task 601 builds DocketTimelineWidget (Spaarke.AI.Widgets, context {
   - Inventory every writer of the two columns (stage change, reopen, reinstatement, wizard, key-field change, generic PATCH, form and ribbon actions). Each writes as the app after the caller check, or is refused with a clear message.
   - **Rollback (runbook):** once secured, a BFF without (c) stops stage changes. Unsecure the columns first.
 - **Can be secured earlier, as their own live step:** the `sprk_iprenewal` columns (office zone, grace end, due date, outcome, decision, actor, and the payment columns the Settled test reads) and `sprk_event.sprk_intentkey`, once the same writer inventory for them comes back clean.
+
+**DEF-40 update, 2026-12-22 (`sprk_event.sprk_intentkey` on hold):**
+- rules-engine reports it is the whole of the alternate key `sprk_event_intentkey`, and that Microsoft's documentation says a column with column security can't be in an alternate key. Leave it OUT of any live step until uac-r2 rules (asked by rules-engine).
+- Its only writer is app-only (`EngineEventCreator`, at create). One reader runs as the user (the docket timeline), so if it is ever secured, users keep Read.
+- **Checked in the solution source:** none of IP's columns on the list is a member of an alternate key on sprk_iprenewal, sprk_ipright or sprk_ipfamily, so this limit does not touch them.
