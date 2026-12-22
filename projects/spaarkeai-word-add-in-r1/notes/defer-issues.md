@@ -1505,3 +1505,15 @@ A secure-placed Word copy is filed to the pick P (direct lookup) and linked to t
 | **GitHub Issue** | [#4451](https://github.com/spaarke-dev/spaarke/issues/4451) |
 
 `ServiceBusJobProcessor` has no slot check, so after a swap the staging slot's older build can take jobs whose payload it does not understand. Dev has no slots.
+
+## ISS-054 — Outlook save: a deleted email is reported as saved, and two ways remain to store a second copy
+
+| Field | Value |
+|---|---|
+| **Status** | Open (item 2 needs an owner decision) |
+| **Urgency** | next |
+| **Filed** | 2026-12-22 |
+| **Source** | Task 164 review; existed before the change, read from code |
+| **GitHub Issue** | [#4453](https://github.com/spaarke-dev/spaarke/issues/4453) |
+
+A repeat save of an email matches the earlier completed job without checking that its document still exists. A failed first lookup, or an unknown save result, still lets the user store a second .eml on another record.
