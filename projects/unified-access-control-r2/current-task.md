@@ -12,13 +12,18 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
 | **Owner question (open)** | None. |
-| **NEXT ACTION** | Build 94 is live (gate passed). Review IP 064g-2, 064c, DEF-40, 064f and rules 405/410 when sent (two passes each). Remove C:/wtam, C:/wtdep90, C:/wtdep91, C:/wtdep92 via Remove-WorktreeSafe when convenient. |
+| **NEXT ACTION** | Check IP 064h fix head deac7d978c (the golden regeneration must change no existing answer: compare per table|identity|column by reason TEXT). Wait for: rules 405a fix head (scoped Opus check of the F4 pin and claim-holder check); #4415 and #4417 merges (verify, then offer build 95). DEF-40 field security (lifecycle, zone, grace, due, intentkey) before 405a live: owner go. |
 
 ## Live: build 94
 68a98ce725 = build 93 (a985d19539) + master 1932613443 (#4407, #4411, #4412, #4413, #4394; clean merge). Release build 0/0; ArchTests 3,680/0; unit tests 69,473/0. Deploy t0 20:08:41Z; "Application started" 2026-12-21T20:16:47Z. GATE PASS (no 5xx, no exceptions, no job failures; baseline census 48, anonymous 401s, 2 x 400 on externalrecordaccesses). Worktree C:\wtdep94. Rollback 93 (C:\wtdep93).
 
 ## Queued for build 95
-- Nothing queued. Miss sweep OFF until rules-engine 700/702 (owner 2026-12-18). Build 95 only on the owner's go here, for an exact SHA.
+- #4415 (onboarding 4c, rows 9 and 10) AGREE at bad7df119d; #4417 (autonumber fixed after create) AGREE at ec623f3232. Both await their owners' merges; verify merged files, then offer build 95 to the owner.
+
+## In review (2026-12-21)
+- IP 064h: pass CHANGES; fix head deac7d978c to check myself (F3 guard, K4 one zone check, K2 note, right_closed backstop, golden regen).
+- Rules 405a (97fa697072): both passes CHANGES (F4 pin to PlanExecutor; claim-holder verification like run rows, keep details out of public text; F1 cascade refusal to {key}/ Tasks; F2 FinalDelivery Unavailable to Refused; F3 standing_pending re-queue test). Fix head gets a scoped Opus check.
+- DEF-40 additions before 405a goes live: field security on sprk_lifecycle, sprk_officetimezone, grace end, due date, sprk_event.sprk_intentkey (live step, owner go here).
 
 ## Reviews (state 2026-12-20; details in notes/decisions.md)
 - **IP 064a (f8abaf0cc2) and 064g-1 (cb2185ace4) AGREE and merged into the module branch (fcbaba00cf). Owner 2026-12-21: users switch instructions freely until Paid or Lapsed; reinstatement allowed. Open: 064g-2 (Will-lapse move and restore, stage seed needs the owner go) no later than 064f; 064c (instruction field security, setby/seton writer-only, Write on every right, person record); 405/410 (#4414 note agreed: Write on the right leaving Abandon, stale final for users, task reconcile serialized, reinstatement pin); 064f (office-zone lapse, pairing rule).**
