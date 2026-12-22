@@ -6,7 +6,7 @@ import '@testing-library/jest-dom';
 import * as React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { NOT_ENGINE_EXPLANATION, RuleProvenancePanel } from '../RuleProvenancePanel';
+import { NOT_ENGINE_EXPLANATION, RuleProvenancePanel, UNKNOWN_ORIGIN_EXPLANATION } from '../RuleProvenancePanel';
 import { NOT_AVAILABLE_MESSAGE, RULE_ASSURANCE_NOT_VERIFIED } from '../rulesReadService';
 import type { RuleTaskProvenance, RulesReadCall } from '../rulesReadService';
 
@@ -101,6 +101,13 @@ describe('RuleProvenancePanel', () => {
     expect(screen.queryByTestId('rule-provenance-assurance')).not.toBeInTheDocument();
   });
 
+  it('an unknown origin (an engine row without a stamp) is never said to be "not created by a rule"', async () => {
+    renderPanel(serviceAnswering({ ok: true, value: { taskId: TASK, source: 'unknown', sources: [] } }));
+    expect(await screen.findByText(UNKNOWN_ORIGIN_EXPLANATION)).toBeInTheDocument();
+    expect(screen.queryByText(NOT_ENGINE_EXPLANATION)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('rule-provenance-stamp')).not.toBeInTheDocument();
+  });
+
   it('a Task the caller may not read is the plain "not available" sentence', async () => {
     renderPanel(serviceAnswering({ ok: false, status: 404, errorCode: null, message: NOT_AVAILABLE_MESSAGE }));
     expect(await screen.findByText(NOT_AVAILABLE_MESSAGE)).toBeInTheDocument();
@@ -113,6 +120,7 @@ describe('RuleProvenancePanel', () => {
     expect(screen.getByTestId('host')).toContainElement(panel);
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Where this Task came from' })).toBe(panel);
     expect(screen.getByText('Timeline content')).toBeVisible();
   });
 

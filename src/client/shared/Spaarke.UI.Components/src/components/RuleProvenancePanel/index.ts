@@ -1,6 +1,11 @@
 // RuleProvenancePanel: "where did this Task come from" for rules-engine Tasks, as a side panel, plus the read client of the
 // timeline and provenance routes (spaarke-rules-engine-r1 task 601, FR-27, FR-37). Main barrel only: not pcf-safe.
-export { RuleProvenancePanel, assuranceLabelFor, NOT_ENGINE_EXPLANATION } from './RuleProvenancePanel';
+export {
+  RuleProvenancePanel,
+  assuranceLabelFor,
+  NOT_ENGINE_EXPLANATION,
+  UNKNOWN_ORIGIN_EXPLANATION,
+} from './RuleProvenancePanel';
 export type { RuleProvenancePanelProps } from './RuleProvenancePanel';
 export {
   createRulesReadService,

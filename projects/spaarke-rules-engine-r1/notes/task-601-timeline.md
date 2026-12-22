@@ -42,3 +42,21 @@ otherwise (missing or anything else) it shows the constant. Nothing is ever show
 
 Every `ProjectionDiagnosticKind` (ExpectedMilestoneRecorded included) and `PlanDiagnosticKind.NotStarted` has its own case in
 `diagnosticTitle`; all are notes (information), never errors; an unknown kind is a note too. NotStarted shows its stage codes.
+
+## State (checkpoint 2026-12-21)
+
+Branch `work/spaarke-rules-engine-r1-t601` (worktree `.claude/worktrees/rre-t601-736187`). Commit 41e2f151aa holds the build. Adversarial
+review (Opus, one full pass) done; fixes in progress (uncommitted at this checkpoint):
+- F4 FR-12: draft label badge on every rule-made row (engine Tasks and projected items).
+- F4 FR-37: "Created when ..." from `projected.trigger`; projected rows show their rule key, version and hash prefix inline.
+- F1: `source: unknown` says "not known", never "not created by a rule".
+- F1 a11y: panel `role="complementary"` so its label reaches screen readers (still not a dialog).
+- F2: test that ExpectedAction + Computed is not "Estimated".
+- K4 fixed in passing: the view is keyed by target (no stale frame); braced/upper-case GUIDs accepted.
+Next: run the two targeted suites, scoped re-check of the fix diff, commit, TASK-INDEX + POML status, push, PR, uac-r2 review request,
+send IP the key `docket-timeline` and context `{ rightId } | { familyId }` after merge.
+
+Known limits (K): sign-in message without a retry button (app-only callers only); no retry button in the panel (close/reopen
+retries); diagnostic kinds typed by hand in the test (an unknown kind fails safe to "Note"); URL built from the host-only
+`bffBaseUrl` (as task 602). Server contract gaps outside this diff: FR-27 evaluated-at and derivation trace are not in
+`TaskProvenanceResponse`.

@@ -32,6 +32,7 @@ import {
 } from '@fluentui/react-components';
 import {
   FAMILY_UNAVAILABLE_CODE,
+  RULE_ASSURANCE_NOT_VERIFIED,
   RuleProvenancePanel,
   thinScrollbarStyle,
   type RuleFamilyTimeline,
@@ -184,7 +185,18 @@ const Row: React.FC<{ row: TimelineRow; onExplain: (row: TimelineRow) => void }>
             </Badge>
           ) : null}
           {row.mayBeOverdue ? <Text className={styles.meta}>{MAY_BE_OVERDUE_LABEL}</Text> : null}
+          {row.ruleMade ? (
+            // FR-12: the assurance tier is shown wherever a rule's outcome appears. R1 has no verified tier.
+            <Badge appearance="tint" color="warning" shape="rounded" data-testid="docket-timeline-draft">
+              {RULE_ASSURANCE_NOT_VERIFIED}
+            </Badge>
+          ) : null}
         </div>
+        {row.createdWhen ? (
+          <Text className={styles.meta} data-testid="docket-timeline-created-when">
+            {row.createdWhen}
+          </Text>
+        ) : null}
         <Text className={styles.meta}>
           {[
             row.memberNumber !== null ? `Member ${row.memberNumber}` : null,
@@ -192,8 +204,11 @@ const Row: React.FC<{ row: TimelineRow; onExplain: (row: TimelineRow) => void }>
             entry.typeCode && entry.typeCode !== row.title ? entry.typeCode : null,
             entry.finalDueDate ? `Final date ${entry.finalDueDate}` : null,
             entry.completedDate ? `Completed ${entry.completedDate}` : null,
-            row.projected && entry.ruleKey
-              ? `Rule ${entry.ruleKey}${entry.ruleVersion ? ` v${entry.ruleVersion}` : ''}`
+            // FR-37: a projected item has no Task to open, so its provenance (the rule that would create it) is shown inline.
+            row.projectedRule
+              ? `Rule ${row.projectedRule.ruleKey}${row.projectedRule.version !== null ? ` v${row.projectedRule.version}` : ''}${
+                  row.projectedRule.contentHash ? ` (${row.projectedRule.contentHash.slice(0, 19)}…)` : ''
+                }`
               : null,
           ]
             .filter(Boolean)

@@ -52,6 +52,8 @@ export interface RuleProvenancePanelProps {
 }
 
 export const NOT_ENGINE_EXPLANATION = 'This Task was not created by a rule, so it has no rule stamp.';
+/** `source: unknown` is an origin this build does not know, or an engine origin with no stamp: it is never said to be "not a rule". */
+export const UNKNOWN_ORIGIN_EXPLANATION = 'Where this Task came from is not known, so no rule stamp is shown.';
 
 const useStyles = makeStyles({
   drawer: {
@@ -194,7 +196,7 @@ const OtherProvenance: React.FC<{ provenance: RuleTaskProvenance }> = ({ provena
       <dl className={styles.fields}>
         <Field term="Origin" value={<span data-testid="rule-provenance-origin">{provenance.source}</span>} />
       </dl>
-      <Text size={200}>{NOT_ENGINE_EXPLANATION}</Text>
+      <Text size={200}>{provenance.source === 'unknown' ? UNKNOWN_ORIGIN_EXPLANATION : NOT_ENGINE_EXPLANATION}</Text>
     </section>
   );
 };
@@ -228,6 +230,8 @@ export const RuleProvenancePanel: React.FC<RuleProvenancePanelProps> = ({
       position="end"
       separator
       className={mergeClasses(styles.drawer, className)}
+      // InlineDrawer renders a plain div: the landmark role gives the label effect for screen readers. Not "dialog": it is not a modal.
+      role="complementary"
       aria-label="Where this Task came from"
       data-testid="rule-provenance-panel"
     >

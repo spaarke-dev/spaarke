@@ -30,12 +30,19 @@ export const NO_TARGET_MESSAGE = 'Open the timeline from an IP right or an IP fa
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** A bare GUID, lower case; Xrm's braced form (`{...}`, from `getId()`) is accepted. Null when it is not a GUID. */
+function guidOf(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const bare = value.trim().replace(/^\{(.*)\}$/, '$1');
+  return GUID.test(bare) ? bare.toLowerCase() : null;
+}
+
 /** The target named by the mount data; null when it names neither, both, or an id that is not a GUID. */
 export function targetOf(data: unknown): TimelineTarget | null {
   if (typeof data !== 'object' || data === null) return null;
   const { rightId, familyId } = data as { rightId?: unknown; familyId?: unknown };
-  const right = typeof rightId === 'string' && GUID.test(rightId) ? rightId : null;
-  const family = typeof familyId === 'string' && GUID.test(familyId) ? familyId : null;
+  const right = guidOf(rightId);
+  const family = guidOf(familyId);
   if (right && !family) return { kind: 'right', id: right };
   if (family && !right) return { kind: 'family', id: family };
   return null;
@@ -57,7 +64,13 @@ export const DocketTimelineWidget: React.FC<WorkspaceWidgetProps<DocketTimelineW
   return (
     <div className={styles.host} data-testid="docket-timeline-widget">
       {target ? (
-        <DocketTimelineWidgetView target={target} service={service} className={className} />
+        // Keyed by the target: another right or family mounts a fresh view, so no frame of the previous one (or its open panel) shows.
+        <DocketTimelineWidgetView
+          key={`${target.kind}:${target.id}`}
+          target={target}
+          service={service}
+          className={className}
+        />
       ) : (
         <MessageBar intent="info">
           <MessageBarBody>{NO_TARGET_MESSAGE}</MessageBarBody>

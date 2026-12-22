@@ -30,6 +30,7 @@ import {
   FAMILY_NOT_AVAILABLE_YET_MESSAGE,
   FAMILY_UNAVAILABLE_CODE,
   RULES_NOT_AVAILABLE_MESSAGE,
+  RULE_ASSURANCE_NOT_VERIFIED,
   type RuleFamilyTimeline,
   type RuleRightTimeline,
   type RuleTimelineEntry,
@@ -43,7 +44,7 @@ jest.mock('../../../providers/useAiSession', () => ({
 
 import { DocketTimelineWidget, NO_TARGET_MESSAGE, targetOf } from '../DocketTimelineWidget';
 import { DocketTimelineWidgetView, EMPTY_TIMELINE_MESSAGE, SHOW_PROJECTED_LABEL } from '../DocketTimelineWidgetView';
-import { buildNotes, buildRows, diagnosticTitle } from '../DocketTimelineWidgetModel';
+import { buildNotes, buildRows, createdWhen, diagnosticTitle } from '../DocketTimelineWidgetModel';
 
 const RIGHT = '20000000-0000-4000-8000-000000000001';
 const RIGHT_B = '20000000-0000-4000-8000-000000000002';
@@ -177,6 +178,39 @@ describe('DocketTimelineWidgetView - right', () => {
     expect(within(late).queryByText(/^overdue$/i)).not.toBeInTheDocument();
     expect(within(late).queryByText('Date passed')).not.toBeInTheDocument();
     expect(within(est).getByText('Estimated')).toBeInTheDocument();
+  });
+
+  it('FR-12/FR-37: rule-made rows carry the draft label; a projected row shows its rule and what creates it; a manual row has no label', async () => {
+    const service = fakeService({
+      getRightTimeline: jest.fn().mockResolvedValue({
+        ok: true,
+        value: rightTimeline([
+          actualTask(),
+          actualTask({
+            eventId: '10000000-0000-4000-8000-000000000009',
+            ruleKey: null,
+            memberKey: null,
+            name: 'Manual reminder',
+          }),
+          projected({
+            projected: {
+              rule: { ruleKey: 'US-PAT-MAINT', version: 4, contentHash: `sha256:${'b'.repeat(64)}` },
+              trigger: { origin: 'PreviousPeriod', previousPeriodNumber: 2 },
+            },
+          }),
+        ]),
+      }),
+    });
+    renderView(service);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    const [engine, manual, proj] = rows();
+    expect(within(engine).getByTestId('docket-timeline-draft')).toHaveTextContent(RULE_ASSURANCE_NOT_VERIFIED);
+    expect(within(proj).getByTestId('docket-timeline-draft')).toHaveTextContent(RULE_ASSURANCE_NOT_VERIFIED);
+    expect(within(manual).queryByTestId('docket-timeline-draft')).not.toBeInTheDocument();
+    expect(within(proj).getByTestId('docket-timeline-created-when')).toHaveTextContent(
+      'Created when period 2 is completed'
+    );
+    expect(proj).toHaveTextContent('Rule US-PAT-MAINT v4 (sha256:bbbbbbbbbbbb');
   });
 
   it('real wins: a projected item of the same rule key and member key as a real engine Task is not shown', async () => {
@@ -313,14 +347,12 @@ describe('DocketTimelineWidgetView - family', () => {
   it('the 503 before an IP family source exists is "not available yet", never an empty timeline', async () => {
     renderView(
       fakeService({
-        getFamilyTimeline: jest
-          .fn()
-          .mockResolvedValue({
-            ok: false,
-            status: 503,
-            errorCode: FAMILY_UNAVAILABLE_CODE,
-            message: FAMILY_NOT_AVAILABLE_YET_MESSAGE,
-          }),
+        getFamilyTimeline: jest.fn().mockResolvedValue({
+          ok: false,
+          status: 503,
+          errorCode: FAMILY_UNAVAILABLE_CODE,
+          message: FAMILY_NOT_AVAILABLE_YET_MESSAGE,
+        }),
       }),
       { kind: 'family', id: FAMILY }
     );
@@ -332,6 +364,34 @@ describe('DocketTimelineWidgetView - family', () => {
 });
 
 describe('DocketTimelineWidgetModel', () => {
+  it('FR-37: a projected item says what creates it', () => {
+    expect(createdWhen({ trigger: { origin: 'PreviousPeriod', previousPeriodNumber: 1 } })).toBe(
+      'Created when period 1 is completed'
+    );
+    expect(
+      createdWhen({ trigger: { origin: 'ExpectedAction', actionTypeCode: 'GRANT', actionDate: '2027-03-01' } })
+    ).toBe('Created when GRANT is recorded (expected 2027-03-01)');
+    expect(
+      createdWhen({ trigger: { origin: 'RecordedAction', actionTypeCode: 'GRANT', actionDate: '2026-01-05' } })
+    ).toBe('Created from GRANT recorded on 2026-01-05');
+    expect(createdWhen({ trigger: { origin: 'SomethingNew' } })).toBeNull();
+    expect(createdWhen(null)).toBeNull();
+  });
+
+  it('wave 4b fix A: an item from an expected Action whose date is Computed is not "Estimated"', () => {
+    const [row] = buildRows(
+      [
+        projected({
+          dateBasis: 'Computed',
+          projected: { trigger: { origin: 'ExpectedAction', actionTypeCode: 'GRANT' } },
+        }),
+      ],
+      { asOf: '2026-12-21', includeProjected: true }
+    );
+    expect(row.estimated).toBe(false);
+    expect(row.createdWhen).toBe('Created when GRANT is recorded');
+  });
+
   it('never shows "Missed": a missed status reads "Date passed"', () => {
     const [row] = buildRows([actualTask({ status: 'Missed' })], { asOf: '2026-12-21', includeProjected: true });
     expect(row.statusLabel).toBe('Date passed');
@@ -378,6 +438,8 @@ describe('DocketTimelineWidget host', () => {
     expect(targetOf({ rightId: RIGHT, familyId: FAMILY })).toBeNull();
     expect(targetOf({ rightId: 'not-a-guid' })).toBeNull();
     expect(targetOf(null)).toBeNull();
+    // Xrm's braced, upper-case form.
+    expect(targetOf({ rightId: `{${RIGHT.toUpperCase()}}` })).toEqual({ kind: 'right', id: RIGHT });
   });
 
   it('without a target it reads nothing and says where to open it from', () => {

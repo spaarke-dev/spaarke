@@ -33,6 +33,12 @@ export interface TimelineRow {
   mayBeOverdue: boolean;
   /** True for an actual Task with an event id: its provenance can be opened. */
   canExplain: boolean;
+  /** True when a rule created the row or would create it (it carries a rule key): the draft assurance label applies (FR-12). */
+  ruleMade: boolean;
+  /** "Created when ..." for a projected row (FR-37), from its trigger; null for an actual row or an unknown trigger. */
+  createdWhen: string | null;
+  /** The projected row's rule, inline (FR-37 provenance for an item that has no Task yet); null for an actual row. */
+  projectedRule: { ruleKey: string; version: number | null; contentHash: string | null } | null;
   /** The 1-based member number of the row's right in a family view; null for a right view. */
   memberNumber: number | null;
 }
@@ -73,6 +79,40 @@ function kindLabel(kind: string): string {
 }
 
 const isProjected = (entry: RuleTimelineEntry): boolean => entry.source === 'Projected';
+
+/**
+ * "Created when ..." for a projected item (FR-37, design 8.8), from its trigger (`ProjectedTrigger`): what has to happen for the item
+ * to become a real Task. Reads `origin` only to choose the words: whether the date is an estimate is `dateBasis`'s alone (wave 4b fix A).
+ */
+export function createdWhen(projectedJson: Record<string, unknown> | null | undefined): string | null {
+  const trigger = projectedJson && isRecord(projectedJson.trigger) ? projectedJson.trigger : null;
+  if (!trigger) return null;
+  const action = str(trigger.actionTypeCode);
+  const actionDate = str(trigger.actionDate);
+  switch (str(trigger.origin)) {
+    case 'RecordedAction':
+      return `Created from ${action ?? 'a recorded Action'}${actionDate ? ` recorded on ${actionDate}` : ''}`;
+    case 'ExpectedAction':
+      return `Created when ${action ?? 'an expected Action'} is recorded${actionDate ? ` (expected ${actionDate})` : ''}`;
+    case 'PreviousPeriod': {
+      const period = typeof trigger.previousPeriodNumber === 'number' ? trigger.previousPeriodNumber : null;
+      return period !== null
+        ? `Created when period ${period} is completed`
+        : 'Created when the previous period is completed';
+    }
+    default:
+      return null;
+  }
+}
+
+/** The rule of a projected item, from its JSON (`rule`) with the entry's own key and version as the fallback. */
+function projectedRule(entry: RuleTimelineEntry): TimelineRow['projectedRule'] {
+  const rule = entry.projected && isRecord(entry.projected.rule) ? entry.projected.rule : null;
+  const ruleKey = (rule && str(rule.ruleKey)) ?? entry.ruleKey ?? null;
+  if (!ruleKey) return null;
+  const version = rule && typeof rule.version === 'number' ? rule.version : (entry.ruleVersion ?? null);
+  return { ruleKey, version, contentHash: rule ? str(rule.contentHash) : null };
+}
 
 /** The identity of an engine Task or projected item: right + rule key + member key. Null when the entry has no rule stamp. */
 function ruleIdentity(entry: RuleTimelineEntry): string | null {
@@ -121,6 +161,9 @@ export function buildRows(
       // ISO yyyy-MM-dd compares as text.
       mayBeOverdue: projected && date !== null && date < options.asOf,
       canExplain: !projected && entry.kind === 'Task' && typeof entry.eventId === 'string' && entry.eventId.length > 0,
+      ruleMade: typeof entry.ruleKey === 'string' && entry.ruleKey.length > 0,
+      createdWhen: projected ? createdWhen(entry.projected) : null,
+      projectedRule: projected ? projectedRule(entry) : null,
       memberNumber: options.memberOrder ? (memberIndex.get(entry.rightId.toLowerCase()) ?? null) : null,
     });
   });
