@@ -3577,3 +3577,16 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 - **What:** under EB-D-281, the matter summary never sends alerts, but `infra/dataverse/actions/sum-matter-narrate-v1.prompt.json` and `scripts/seed-data/ai-content/sprk_analysisaction.json` still list `activeSignals[{type,severity}]` in `inputShape`. This is harmless because the member is never sent.
 - **Fix:** remove the member from both files and reseed at the next reseed of that playbook.
 - **Issue:** https://github.com/spaarke-dev/spaarke/issues/4362
+
+## ISS-080 — Procedure create always fails: owner team lacks Read on sprk_procedure
+
+- **Found:** owner DEV test, 2026-12-22 (task 196). Urgency: now; blocks 196's form-button check.
+- **What:** ProcedureService gives the row to the caller's business unit default team, which must not hold Read on the table (EB-D-168). Version create uses the same context.
+- **Fix:** proposed: restricted-content owner team for both tables; waiting for uac-r2's ruling.
+- **Issue:** https://github.com/spaarke-dev/spaarke/issues/4432
+
+## ISS-081 — billing administrators cannot open the Spaarke Administration app
+
+- **Found:** task 196 test setup, 2026-12-22. The app admits only System Administrator and System Customizer.
+- **Fix:** owner decision: add the role to the app, or move the eBilling entries.
+- **Issue:** https://github.com/spaarke-dev/spaarke/issues/4433
