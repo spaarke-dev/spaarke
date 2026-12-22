@@ -7,6 +7,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Jobs;
 
@@ -31,9 +32,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <param name="SentAttachments">Task 020 review fix (owner decision #archive-pin): the documents the send attached, in send order,
 /// each with the file version it sent. The archive embeds (and copies) exactly these versions; the attachment rows are never read
 /// to choose them. Null (every payload queued before this member existed, and a send with none) archives no attachment.</param>
+/// <param name="CapturedIncoming">spaarkeai-word-add-in-r1 task 165: the communication is an email a user saved from Outlook
+/// (<see cref="EmailUploadCaptureService"/>), not one we sent. The save already filed and threaded it, so the job runs its enrichment
+/// alone, as Incoming. False (a send, and every payload queued before this member existed) runs the whole post-send work.</param>
 public sealed record CommunicationPostSendPayload(
     Guid CommunicationId, Guid? RequestedByObjectId, bool Archive, bool Enrich, bool CreateThreadPrivate, Guid? SenderSystemUserId = null,
-    bool ArchiveAttachments = false, Guid? ThreadId = null, IReadOnlyList<CommunicationPostSendAttachment>? SentAttachments = null);
+    bool ArchiveAttachments = false, Guid? ThreadId = null, IReadOnlyList<CommunicationPostSendAttachment>? SentAttachments = null,
+    bool CapturedIncoming = false);
 
 /// <summary>
 /// One attachment a send transmitted (task 020 review fix, owner decision #archive-pin): the <c>sprk_document</c> it was read from and
@@ -80,6 +85,9 @@ public static class CommunicationPostSendEvents
 /// → communication-arrived, today's order. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp, the attachment
 /// rows and the archive opt-in read already ran in the request; for an interactive send (<c>POST /api/communications/send</c>,
 /// bff-performance-r1 task 021) the thread step did too, so this job finds the row threaded and skips it.
+/// <para>spaarkeai-word-add-in-r1 task 165: it also runs the enrichment of an email a user saved from Outlook
+/// (<see cref="CommunicationPostSendPayload.CapturedIncoming"/>), and nothing else for it: the save threads the email itself, and has
+/// never archived it, indexed its participants or announced its arrival here.</para>
 /// </summary>
 /// <remarks>
 /// <para><b>Once per communication.</b> A completion entry under <c>comm-postsend:{id:N}</c> (set after a successful run) and a processing
@@ -102,7 +110,9 @@ public static class CommunicationPostSendEvents
 /// <para>Placement (ADR-004, ADR-052, spec ADR Tensions row for ADR-052): a queue consumer on the main queue, consumed by
 /// <c>ServiceBusJobProcessor</c>; every step is app-only. §11: no existing handler takes a sent communication id
 /// (<c>AppOnlyDocumentAnalysis</c> needs the Document this job creates; <c>AssignTaskEmail</c> sends, it does not process after a send);
-/// without it the decision emails keep ~40-50 SDK calls and the AI inside the commit request.</para>
+/// without it the decision emails keep ~40-50 SDK calls and the AI inside the commit request. Task 165 (§11): a saved email's
+/// enrichment needs this handler's envelope rebuild, processing lock, markers and review-row guard, so it is one payload flag here, not
+/// a second handler; without it an Outlook save waits about 10 seconds for the AI before it answers.</para>
 /// </remarks>
 public class CommunicationPostSendJobHandler : IJobHandler
 {
@@ -299,6 +309,16 @@ public class CommunicationPostSendJobHandler : IJobHandler
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
 
+        // Task 165: an email saved from Outlook. The save filed and threaded it; only its enrichment is left to do.
+        if (payload.CapturedIncoming)
+        {
+            var captured = await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, null, ownerLookups, ct)).ConfigureAwait(false);
+            await _idempotency.MarkEventAsProcessedAsync(key, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
+            _logger.LogInformation(CommunicationPostSendEvents.PostSendCompleted,
+                "[COMM-POSTSEND] job {JobId} done: saved email {CommunicationId}: enrichment {EnrichStep}.", job.JobId, id, captured);
+            return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+        }
+
         // 1. Thread (skipped when the row already has one: a redelivery, or the inline fallback ran).
         var threadStep = "skipped";
         if (row.GetAttributeValue<EntityReference>("sprk_communicationthread") is null)
@@ -364,7 +384,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         // 3. Enrichment, with the archive id. A failure that will be retried skips it (RAG indexing needs the document); a final or
         //    poisoned one runs it without a document, as the inline path does after a failed archive.
         var willRetryArchive = archiveFailure is { Status: JobStatus.Failed } && !job.IsFinalDelivery;
-        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await TimeStage("enrichment", () => EnrichOnceAsync(job, id, archivedDocumentId, ownerLookups, ct)).ConfigureAwait(false)) : "not-requested";
+        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await TimeStage("enrichment", () => EnrichOnceAsync(job, payload, archivedDocumentId, ownerLookups, ct)).ConfigureAwait(false)) : "not-requested";
 
         // 4. Participant index (idempotent per role and address).
         await TimeStage("participant-index", () => _communication.WriteParticipantIndexAsync(
@@ -433,16 +453,23 @@ public class CommunicationPostSendJobHandler : IJobHandler
     /// <summary>Enrichment, at most once: skipped after its marker, and when a <c>sprk_emailreviewlog</c> row already names the
     /// communication (durable; field-mapping-r1 Q6). The marker is written after <see cref="ICommunicationEnrichmentService.EnrichAsync"/>
     /// returns; a fault there is logged and not marked.</summary>
+    /// <remarks>Task 165, a saved email (<see cref="CommunicationPostSendPayload.CapturedIncoming"/>): enrichment is all the job does, so a
+    /// fault BEFORE it starts (the review-row read, the rebuild of the message) propagates and the job is retried, nothing having run.
+    /// It runs without the host's token: the steps swallow a cancellation, so a host stopping would skip them and the job would still be
+    /// marked done. A host that stops first leaves the job unsettled, and its redelivery meets the guards above.</remarks>
     private async Task<string> EnrichOnceAsync(
-        JobContract job, Guid id, Guid? archivedDocumentId, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache ownerLookups, CancellationToken ct)
+        JobContract job, CommunicationPostSendPayload payload, Guid? archivedDocumentId,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache ownerLookups, CancellationToken ct)
     {
+        var id = payload.CommunicationId;
         var enrichedKey = EnrichedKeyFor(id);
         if (await _idempotency.IsEventProcessedAsync(enrichedKey, ct).ConfigureAwait(false))
             return "already-enriched";
 
+        var bestEffort = !payload.CapturedIncoming;
         try
         {
-            // Run 3 (review F1): the review-row read is part of the best-effort enrichment; its fault never fails the job.
+            // Run 3 (review F1): the review-row read is part of a send's best-effort enrichment; its fault never fails that job.
             if (await HasReviewRowsAsync(id, ct).ConfigureAwait(false))
             {
                 await _idempotency.MarkEventAsProcessedAsync(enrichedKey, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
@@ -450,9 +477,18 @@ public class CommunicationPostSendJobHandler : IJobHandler
             }
 
             var (message, _) = await _communication.ReconstructEnvelopeAsync(id, ct).ConfigureAwait(false);
-            await _enrichment.EnrichAsync(id, CommunicationDirection.Outgoing, message, archivedDocumentId, ownerLookups, ct).ConfigureAwait(false);
+            bestEffort = true; // from here steps may have written, so a fault is never answered by a re-run
+            if (payload.CapturedIncoming)
+            {
+                await _enrichment.EnrichAsync(
+                    id, CommunicationDirection.Incoming, AsCaptured(message), archivedDocumentId, ownerLookups, CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                await _enrichment.EnrichAsync(id, CommunicationDirection.Outgoing, message, archivedDocumentId, ownerLookups, ct).ConfigureAwait(false);
+            }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex) when (bestEffort && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
         {
             _logger.LogWarning(CommunicationPostSendEvents.PostSendRetry,
                 "[COMM-POSTSEND] job {JobId}: enrichment of communication {CommunicationId} failed (non-fatal, {ExceptionType}).",
@@ -463,6 +499,11 @@ public class CommunicationPostSendJobHandler : IJobHandler
         await _idempotency.MarkEventAsProcessedAsync(enrichedKey, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
         return "enriched";
     }
+
+    /// <summary>The rebuilt message as the save's own envelope had it: the row rebuild leaves <see cref="NormalizedMessage.BodyText"/>
+    /// null for an HTML body, while the save reduced the HTML to text, which every AI step reads.</summary>
+    private static NormalizedMessage AsCaptured(NormalizedMessage message) =>
+        message.BodyHtml is null ? message : message with { BodyText = GraphMessageNormalizer.HtmlToPlainText(message.BodyHtml) };
 
     /// <summary>True when enrichment already wrote a review row for the communication (its propose and create-task steps do).</summary>
     private async Task<bool> HasReviewRowsAsync(Guid id, CancellationToken ct)
