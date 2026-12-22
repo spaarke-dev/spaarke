@@ -370,3 +370,19 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-derivations`, branch `work/onb
   **Agreed by uac-r2 (2026-12-22); now task 049.** Approval columns: BFF writes, the migration identity reads only, and empty always refuses. Status, report hash, mapping version and policy text: a second profile with both. Status alone never proves approval. Generic BFF paths refuse all of them, deployed first. The Decision Record states the two-person setting and both people.
 - uac-r2 owns the External-team pass change: spaarke-dev/spaarke#4449, needed before the first delta import. Add the DEV trial's per-table numbers there.
 - Migrated renewal instructions are a separate request to uac-r2 (they can stop renewals from being planned), after the owner's answer.
+
+**4d-1 review (uac-r2 on #4461 at a5035eb636, 2026-12-22): CHANGES.** `DerivedKeyRefusal` held. Rulings for the pair and the URL:
+- An Update that names neither half and no URL is not judged. One that names either half must bring both, usable (the id parses and is not all zeros; the type is a `sprk_recordtype_ref` reference). Same on Create. An id with no type is refused too: no planned source is known to need it, and uac-r2 reports the BFF's create refuses it.
+- A type bound by alternate key is undecided. A stored column that was not read is undecided, never empty: `InvariantOperation.Update` carries what was read.
+- An unchanged pair with no URL sent leaves the stored URL alone (real rows hold absolute URLs). A changed pair over a different stored URL is refused, and the message says to send the canonical one.
+
+**Owed on this branch when 4d-1 merges in (the bulk writer lives here):** pass "all columns read" from `ReadStoredRowsAsync` (it reads every column; undeclared would refuse every pair move as undecided); a writer test that a null or blank is dropped whether the source or a derivation gave it.
+
+**Added to 4d-3 (uac-r2):** before any derivation is registered and before the first load, record for each column below who may supply it (source, a named derivation, or nobody), and enforce it:
+| Column | Tables |
+|---|---|
+| `sprk_accesspermission` | event: refused from the source AND from any undeclared derivation (the BFF overwrites it with the parent's level) |
+| container id columns | every R1 table that has one |
+| `sprk_assigned*` | matter, project, event |
+| the filing lookups | event, communication, document |
+| the regarding pair | event, communication, project (for a project it is the filing link secure inheritance follows) |
