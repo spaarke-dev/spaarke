@@ -552,6 +552,144 @@ public class RecordInvariantRegistryTests
         decision.Code.Should().Be(RecordInvariantRegistry.FaultCode, "a declaration that cannot be read fails closed");
     }
 
+    // ── Slice 4d-1: derived keys and row 9 (whatever is declared) ─────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("sprk_matter", "sprk_ai_search_index")]
+    [InlineData("sprk_matter", "sprk_searchindexname")]
+    [InlineData("contact", "sprk_ai_search_index")]
+    [InlineData("sprk_madeup", "sprk_ai_search_index")]
+    public async Task Evaluate_ADerivedSearchIndexColumn_IsRefused_DeclaredOrNot_OnEveryTable(string table, string column)
+    {
+        var undeclared = await DecideDerived(table, new Sets(column, "v"));
+        var declared = await DecideDerived(table, new Sets(column, "v", declares: [column]));
+
+        foreach (var decision in new[] { undeclared, declared })
+        {
+            decision.IsAccepted.Should().BeFalse();
+            decision.Code.Should().Be(SearchIndexColumnsCheck.ServerOnlyCode);
+            decision.Column.Should().Be(column);
+        }
+    }
+
+    [Fact]
+    public async Task Evaluate_ADerivedColumnNamedLikeTheSearchIndex_IsAccepted() =>
+        (await DecideDerived(Table, new Sets("sprk_searchindexed", true))).IsAccepted.Should().BeTrue("a similar name is another column");
+
+    // ── Slice 4d-1: derived keys and row 2 (exempt only when every proposer declares) ─────────────────────────────────
+
+    /// <summary>table, derived column, row 2's code: columns row 1 does not hold, one or more per arm row 2 alone answers.</summary>
+    public static TheoryData<string, string, string> RowTwoOnlyColumns() => new()
+    {
+        { "sprk_document", "sprk_accesspermission", AppOnlyColumnRule.Codes.Narrowing },
+        { "sprk_communication", "sprk_accesspermission", AppOnlyColumnRule.Codes.Narrowing },
+        { "sprk_document", "sprk_parentdocument", AppOnlyColumnRule.Codes.DocumentLink },
+        { "sprk_document", "sprk_filepath", AppOnlyColumnRule.Codes.DocumentBffColumn },
+        { "sprk_matter", "sprk_issecure", AppOnlyColumnRule.Codes.SecureRoot },
+        { "sprk_project", "sprk_accessinheritance", AppOnlyColumnRule.Codes.SecureRoot },
+        { "contact", "sprk_standinggrant", AppOnlyColumnRule.Codes.AccessColumn },
+        { "sprk_communication", "sprk_isinternalonly", AppOnlyColumnRule.Codes.AccessColumn },
+        { "sprk_event", "sprk_createdbycontact", AppOnlyColumnRule.Codes.Creator },
+    };
+
+    [Theory]
+    [MemberData(nameof(RowTwoOnlyColumns))]
+    public async Task Evaluate_ADerivedRowTwoColumn_IsRefusedUndeclared_WithRowTwosCode_AndAcceptedDeclared(
+        string table, string column, string code)
+    {
+        var refused = await DecideDerived(table, new Sets(column, "v"));
+        var accepted = await DecideDerived(table, new Sets(column, "v", declares: [column]));
+
+        refused.IsAccepted.Should().BeFalse("no check judges a derived key, so the registry asks row 2's rule");
+        refused.Code.Should().Be(code);
+        refused.Column.Should().Be(column);
+        accepted.IsAccepted.Should().BeTrue("the derivation that proposed it declares it");
+        accepted.DerivedValues.Should().ContainKey(column);
+
+        var named = new InvariantRow(new Entity(table) { [column] = "v" }, InvariantOperation.Create);
+        new AccessColumnsCheck(table, RecordColumnSets.R1TableColumnPolicies[table]).Check(named, Context, ReferenceSnapshot.Empty)
+            .Code.Should().Be(code, "the source naming it gets the same answer from the same inputs");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Evaluate_ADerivedRowTwoColumnWithTwoProposers_OneOfWhichDoesNotDeclareIt_IsRefused_InEitherOrder(bool declaringFirst)
+    {
+        const string column = "sprk_accesspermission";
+        var declaring = new Sets(column, 1, declares: [column]);
+        var silent = new Sets(column, 1);
+
+        var mixed = await DecideDerived("sprk_document", declaringFirst ? [declaring, silent] : [silent, declaring]);
+        var agreed = await DecideDerived("sprk_document", declaring, new Sets(column, 1, declares: [column]));
+
+        mixed.Code.Should().Be(AppOnlyColumnRule.Codes.Narrowing, "every proposer must declare it");
+        mixed.Column.Should().Be(column);
+        agreed.IsAccepted.Should().BeTrue("both declare it");
+    }
+
+    [Fact]
+    public async Task Evaluate_ADerivedKeyThatIsNotAWellFormedName_IsRefusedMalformed()
+    {
+        // Canonical (equal to its own normalised form), so the first arm passes it; row 2's last arm does not.
+        var decision = await DecideDerived(Table, new Sets("sprk description", "v"));
+
+        decision.Code.Should().Be(AppOnlyColumnRule.Codes.Malformed);
+        decision.Column.Should().Be("sprk description");
+    }
+
+    [Fact]
+    public async Task Evaluate_OnATableWithNoR1Policy_EveryDerivedKeyIsRefusedUndecided_DeclaredOrNot_AfterRowOne()
+    {
+        const string madeUp = "sprk_madeup";
+
+        var ordinary = await DecideDerived(madeUp, new Sets("sprk_description", "d"));
+        var declared = await DecideDerived(madeUp, new Sets("sprk_description", "d", declares: ["sprk_description"]));
+        var rowOne = await DecideDerived(madeUp, new Sets("sprk_createdbyperson", "p"));
+
+        foreach (var decision in new[] { ordinary, declared })
+        {
+            decision.Code.Should().Be(AppOnlyColumnRule.Codes.Undecided, "row 2 has no inputs for the table: fail closed, never exempt");
+            decision.Column.Should().Be("sprk_description");
+        }
+
+        rowOne.Code.Should().Be(ServerOwnedColumnRule.BlockedColumnCode, "the row-1 arm answers first, as before");
+    }
+
+    // ── Slice 4d-1: a declaration is a canonical logical name, or the row faults ──────────────────────────────────────
+
+    [Theory]
+    [InlineData("Sprk_AccessPermission")]
+    [InlineData(" sprk_accesspermission ")]
+    [InlineData("sprk_accesspermission@odata.bind")]
+    [InlineData("_sprk_accesspermission_value")]
+    [InlineData("sprk access")]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task Evaluate_ADeclarationThatIsNotACanonicalLogicalName_FaultsTheRow_WhateverTheProposedKey(string declaration)
+    {
+        var protectedKey = await DecideDerived("sprk_document", new Sets("sprk_accesspermission", 1, declares: [declaration]));
+        var ordinaryKey = await DecideDerived("sprk_document", new Sets("sprk_description", "d", declares: [declaration]));
+        var besideACanonicalOne = await DecideDerived(
+            "sprk_document", new Sets("sprk_filepath", "p", declares: ["sprk_filepath", declaration]));
+        var secondProposer = await DecideDerived(
+            "sprk_document", new Sets("sprk_accesspermission", 1), new Sets("sprk_accesspermission", 1, declares: [declaration]));
+
+        foreach (var decision in new[] { protectedKey, ordinaryKey, besideACanonicalOne, secondProposer })
+            decision.Code.Should().Be(RecordInvariantRegistry.FaultCode, "a declaration is never trimmed or lower-cased into a match");
+    }
+
+    [Fact]
+    public async Task Evaluate_ACanonicalDeclarationOfAColumnNotProposed_IsNoFault() =>
+        (await DecideDerived("sprk_document", new Sets("sprk_description", "d", declares: ["sprk_accesspermission"])))
+            .IsAccepted.Should().BeTrue();
+
+    /// <summary>The decision on one plain Create of <paramref name="table"/> with only <paramref name="derivations"/> registered.</summary>
+    private static async Task<InvariantRowDecision> DecideDerived(string table, params IRowDerivation[] derivations) =>
+        (await Registry(derivations.Select((derivation, i) => new InvariantEntry(table, i + 1, derivation)))
+            .EvaluateAsync(table, [new InvariantRow(new Entity(table) { ["sprk_name"] = "row" }, InvariantOperation.Create)], Context))
+        .Single();
+
     [Fact]
     public async Task Evaluate_ACallerSetSuppliedColumns_IsUsedAsGiven_NotRecomputedFromTheRow()
     {

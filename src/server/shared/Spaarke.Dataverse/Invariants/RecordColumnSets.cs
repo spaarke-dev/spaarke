@@ -331,6 +331,31 @@ public static class RecordColumnSets
     /// </summary>
     public static readonly FrozenSet<string> R1RecordNumberTablesWithoutKey = Of("sprk_event");
 
+    // ── data-onboarding task 015 slice 4d-1: contract rows NEW-7 (type-only pair) and NEW-8 (regarding record URL) ──
+
+    /// <summary>
+    /// The regarding record URL, the ADR-024 pair's link column. Equal to the BFF's <c>RegardingPairWrite.RecordUrlColumn</c>; a BFF
+    /// test pins the two equal.
+    /// </summary>
+    public const string RegardingRecordUrlColumn = "sprk_regardingrecordurl";
+
+    /// <summary>
+    /// The R1 tables that hold the whole ADR-024 regarding pair (the BFF's <c>OwnedChildWrite.RegardingPairTables</c>, restricted to
+    /// <see cref="R1TableColumnPolicies"/>): event, communication and project. Not the matter, whose regarding type stands alone.
+    /// Contract row NEW-7 (<see cref="TypeOnlyRegardingPairCheck"/>) is registered for exactly these.
+    /// <c>TypeOnlyRegardingPairCheckTests</c> pins it.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RegardingPairTables = Of("sprk_event", "sprk_communication", "sprk_project");
+
+    /// <summary>
+    /// The R1 tables whose regarding record URL must name the pair's record (those the BFF's
+    /// <c>OwnedChildWrite.RegardingRecordUrlRuleApplies</c> answers for, restricted to <see cref="R1TableColumnPolicies"/>): event,
+    /// communication and project. Contract row NEW-8 (<see cref="RegardingRecordUrlCheck"/>) is registered for exactly these. The
+    /// same members as <see cref="R1RegardingPairTables"/> today, but the BFF's two sets differ (the invoice family, the thread),
+    /// so each has its own pin; <c>RegardingRecordUrlCheckTests</c> holds this one.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RegardingRecordUrlTables = Of("sprk_event", "sprk_communication", "sprk_project");
+
     // ── uac-r2 pass 2 condition (a): the columns no derivation may propose ─────────────────────────────────────
 
     /// <summary>
