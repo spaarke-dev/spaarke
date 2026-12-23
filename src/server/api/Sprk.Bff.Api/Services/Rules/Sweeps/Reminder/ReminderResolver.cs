@@ -176,13 +176,22 @@ internal static class ReminderResolver
                 continue;
             }
 
-            var template = same.FirstOrDefault() ?? own.FirstOrDefault();
-            var role = string.IsNullOrWhiteSpace(row.RecipientRole) ? template?.RecipientRole ?? lastResort : row.RecipientRole;
+            // No role: the rule's own reminder at this offset stands as the rule has it, also when the tenant suppressed the whole set.
+            var ruled = rule.Reminders.Where(r => r.Before == before).ToList();
+            if (string.IsNullOrWhiteSpace(row.RecipientRole) && ruled.Count > 0)
+            {
+                if (same.Count == 0)
+                    own.AddRange(ruled.Select(r => new ResolvedReminder(r.Before, r.Delivery, r.RecipientRole, Mandatory: false)));
+                continue;
+            }
+
+            var template = own.FirstOrDefault()?.RecipientRole ?? rule.Reminders.Select(r => r.RecipientRole).FirstOrDefault();
+            var role = string.IsNullOrWhiteSpace(row.RecipientRole) ? template ?? lastResort : row.RecipientRole;
             if (same.Any(r => string.Equals(r.RecipientRole, role, StringComparison.Ordinal)))
                 continue;
             if (!rule.Mandatory)
                 own.RemoveAll(r => r.Before == before);
-            own.Add(new ResolvedReminder(before, same.FirstOrDefault()?.Delivery ?? settings.DefaultDelivery, role, Mandatory: false));
+            own.Add(new ResolvedReminder(before, ruled.Count > 0 ? ruled[0].Delivery : settings.DefaultDelivery, role, Mandatory: false));
         }
 
         return own;

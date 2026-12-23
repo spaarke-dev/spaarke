@@ -33,6 +33,9 @@ internal static class ReminderRequestCodes
     internal const string Mandatory = "rules.reminder.mandatory";
     internal const string RoleUnknown = "rules.reminder.role_unknown";
     internal const string OffsetTooFar = "rules.reminder.offset_too_far";
+    internal const string RoleIsAssignees = "rules.reminder.role_is_assignees";
+    internal const string DigestOnly = "rules.reminder.digest_only";
+    internal const string Superseded = "rules.reminder.superseded";
     internal const string AlreadyDelivered = "rules.reminder.already_delivered";
 }
 
@@ -78,8 +81,11 @@ internal sealed class ReminderRequestService
 
         return RunAsync(taskId, offset, person, (basis, _, settings, now) =>
         {
-            if (!ReminderResolver.Resolve(basis.Rule, settings, basis.Rows, new Dictionary<string, int>(StringComparer.Ordinal)).Any(r => r.Offset == offset))
+            var named = Resolved(basis, settings, basis.Rows, offset);
+            if (named.Count == 0)
                 return new Decision(Refusal: NotAReminder());
+            if (named.All(r => IsDigest(r, settings)))
+                return DigestOnly();
             if (until <= now)
                 return Refuse(ReminderRequestCodes.SnoozePast, "The snooze must end in the future.");
 
@@ -116,12 +122,23 @@ internal sealed class ReminderRequestService
         IReadOnlyList<ParametersPeriod>? inUse = null;
         return await RunAsync(taskId, offset, person, (basis, before, settings, now) =>
         {
-            if (role is not null && !TaskAssigneeRoles.TryColumnOf(role, out _) && !settings.NoticeGroups.TryTeamOf(role, out _))
+            if (role is not null && !settings.CanNotify(role))
                 return Refuse(ReminderRequestCodes.RoleUnknown, "recipientRole is not a role this environment can notify.");
+
+            // uac-r2 ruling 2026-12-22: a role that fills the Task's slots means whoever is assigned now, so naming it would tell nobody new.
+            if (role is not null && basis.SlotRoles?.Contains(role) == true)
+                return Refuse(ReminderRequestCodes.RoleIsAssignees, "On an assigned task this role means the people assigned to it, who are already told. Name another role.");
             if (inUse is null)
                 return new Decision(Refusal: Unavailable());
             if (!Reaches(basis.DueDate, before, [settings.Horizon, .. inUse]))
                 return Refuse(ReminderRequestCodes.OffsetTooFar, "The reminder is further ahead of the due date than reminders are sent.");
+
+            // Taking back a suppression (and asking for that again) always stands: it also holds for the next due date.
+            var standing = basis.Rows.Where(r => r.Offset == offset && (r.Kind is ReminderRowKind.Override or ReminderRowKind.Suppress))
+                .OrderByDescending(r => r.ModifiedOn).ThenBy(r => r.Id).FirstOrDefault();
+            var restores = role is null && standing is not null && (standing.Kind == ReminderRowKind.Suppress || string.IsNullOrWhiteSpace(standing.RecipientRole));
+            if (restores)
+                return new Decision(Row());
             if (basis.Rows.Any(r => r.Kind == ReminderRowKind.Log && r.RecipientKey == ReminderResolver.AllKey && r.Offset == offset
                                     && r.DueDate == basis.DueDate && r.DeliveredOn is not null))
             {
@@ -129,10 +146,34 @@ internal sealed class ReminderRequestService
                     "This reminder has already been sent for the current due date."));
             }
 
-            return new Decision(new ReminderRequestRow(
-                taskId, offset, basis.DueDate, ReminderResolver.TaskKey, ReminderStore.KindOverride, null, role, person));
+            // What the sweep would do with this row: the same resolver, the row added.
+            IReadOnlyList<ReminderRow> with = [.. basis.Rows, new ReminderRow(Guid.Empty, taskId, ReminderRowKind.Override, offset,
+                basis.DueDate, ReminderResolver.TaskKey, role, null, null, DateTimeOffset.MaxValue)];
+            bool IsAsked(ResolvedReminder r) => r.Offset == offset && (role is null || r.RecipientRole == role);
+            if (Resolved(basis, settings, with, offset).Where(IsAsked).All(r => IsDigest(r, settings)))
+                return DigestOnly();
+            if (ReminderResolver.FireDate(basis.DueDate, before) <= basis.Today
+                && !ReminderResolver.Plan(basis.Rule, settings, with, basis.DueDate, basis.Today, now, basis.Office, basis.SlotRoles)
+                    .Due.SelectMany(d => d.Reminders).Any(IsAsked))
+            {
+                return Refuse(ReminderRequestCodes.Superseded, "A reminder closer to the due date has already taken this one's place.");
+            }
+
+            return new Decision(Row());
+
+            ReminderRequestRow Row() => new(taskId, offset, basis.DueDate, ReminderResolver.TaskKey, ReminderStore.KindOverride, null, role, person);
         }, ct, async token => inUse = await _planner.OffsetsInUseAsync(token).ConfigureAwait(false)).ConfigureAwait(false);
     }
+
+    private static List<ResolvedReminder> Resolved(TaskReminderBasis basis, ReminderSettings settings, IReadOnlyList<ReminderRow> rows, string offset) =>
+        ReminderResolver.Resolve(basis.Rule, settings, rows, new Dictionary<string, int>(StringComparer.Ordinal)).Where(r => r.Offset == offset).ToList();
+
+    /// <summary>A digest reminder is never sent (owner ruling 2026-12-22), so there is nothing to defer or to address to someone.</summary>
+    private static bool IsDigest(ResolvedReminder reminder, ReminderSettings settings) =>
+        reminder.Delivery == ParametersDelivery.Digest && settings.DigestLowUrgency;
+
+    private static Decision DigestOnly() =>
+        Refuse(ReminderRequestCodes.DigestOnly, "This reminder is not sent: the Daily Briefing shows the task instead.");
 
     /// <summary>
     /// Whether the sweep reads far enough ahead for this offset: no earlier than the longest of <paramref name="horizons"/>. An offset no
@@ -207,12 +248,20 @@ internal sealed class ReminderRequestService
     private static bool TryReadTime(string? text, out DateTimeOffset time)
     {
         time = default;
-        if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var read) || read.Kind == DateTimeKind.Unspecified)
+        if (!DateTimeOffset.TryParseExact(text, TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var read))
             return false;
         var utc = read.ToUniversalTime();
-        time = new DateTimeOffset(utc.AddTicks(-(utc.Ticks % TimeSpan.TicksPerSecond)));
+        time = utc.AddTicks(-(utc.Ticks % TimeSpan.TicksPerSecond));
         return true;
     }
+
+    /// <summary>ISO 8601 only: a general parse reads 03/04 as a date, and takes a time alone as today.</summary>
+    private static readonly string[] TimeFormats =
+    [
+        .. from time in new[] { "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF" }
+           from offset in new[] { "zzz", "'Z'" }
+           select time + offset,
+    ];
 
     private static string KindText(int kind) => kind switch
     {

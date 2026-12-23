@@ -37,6 +37,7 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
     internal const string RecipientFaultCode = "reminder.recipient_fault";
     internal const string FaultCode = "reminder.fault";
     internal const string ReassignedCode = "reminder.reassigned";
+    internal const string RecipientsChangedCode = "reminder.recipients_changed_during_delivery";
 
     internal const string HoldKeyPrefix = "rules:reminder:hold:";
 
@@ -210,9 +211,15 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
             // Reassigned while this delivery runs: the recipients are out of date, so the job is retried with the new ones.
             if (!MissNotifier.SlotContacts(again.Task).SequenceEqual(MissNotifier.SlotContacts(planned.Task)))
                 throw new InvalidOperationException(ReassignedCode);
-            return snooze is not null
-                ? latest.Snoozes.Any(s => s.Offset == snooze.Offset && s.Person == user && s.Until == snooze.Until)
-                : latest.Due.FirstOrDefault(d => d.Offset == payload.Offset) is { } still && !still.SnoozedBy.Contains(user);
+            if (snooze is not null)
+                return latest.Snoozes.Any(s => s.Offset == snooze.Offset && s.Person == user && s.Until == snooze.Until);
+            if (latest.Due.FirstOrDefault(d => d.Offset == payload.Offset) is not { } still)
+                return false;
+
+            // Another recipient was named while this delivery runs: logging it now would settle the reminder for someone who was never told.
+            if (!still.Reminders.Select(r => r.RecipientRole).ToHashSet(StringComparer.Ordinal).SetEquals(main!.Reminders.Select(r => r.RecipientRole)))
+                throw new InvalidOperationException(RecipientsChangedCode);
+            return !still.SnoozedBy.Contains(user);
         }
     }
 

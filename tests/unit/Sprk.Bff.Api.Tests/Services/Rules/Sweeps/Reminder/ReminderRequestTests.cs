@@ -73,6 +73,8 @@ public sealed class ReminderRequestTests
     [InlineData("2027-04-01T17:00:00Z", ReminderRequestCodes.SnoozeTooLate)]
     [InlineData("2027-03-08T12:00:00", ReminderRequestCodes.InvalidRequest)]
     [InlineData("tomorrow", ReminderRequestCodes.InvalidRequest)]
+    [InlineData("03/08/2027 09:00 -05:00", ReminderRequestCodes.InvalidRequest)]
+    [InlineData("09:00Z", ReminderRequestCodes.InvalidRequest)]
     [InlineData(null, ReminderRequestCodes.InvalidRequest)]
     public async Task ASnoozeTime_IsChecked(string? until, string code)
     {
@@ -267,6 +269,104 @@ public sealed class ReminderRequestTests
         refused.Status.Should().Be(409);
         refused.ErrorCode.Should().Be(ReminderRequestCodes.AlreadyDelivered);
         _world.Rows.Should().ContainSingle("only the delivery log");
+    }
+
+    [Fact(DisplayName = "4473: on an assigned Task, a role that fills its slots is refused (it means the people assigned); another role is told")]
+    public async Task AnOverrideToASlotRole_IsRefused()
+    {
+        _world.AssignAttorney();
+        _world.SetGroup((MissWorld.UserB, false));
+        var task = _world.AddTask(Due);
+        _world.Base.Assign(task, MissWorld.ContactA);
+
+        var refused = (await OverrideAsync(task, "P7D", "assignedAttorney1", Noon(3))).Refusal!;
+        refused.Status.Should().Be(422);
+        refused.ErrorCode.Should().Be(ReminderRequestCodes.RoleIsAssignees);
+        _world.Rows.Should().BeEmpty();
+        (await OverrideAsync(task, "P7D", "DOCKETING_TEAM", Noon(3))).Refusal.Should().BeNull();
+        await _world.TickAsync(Noon(4));
+        _world.Told.Should().Contain(MissWorld.UserB);
+    }
+
+    [Fact(DisplayName = "4473: an override whose day has passed is refused when a nearer reminder took its place, and sent when none did")]
+    public async Task ASupersededOverride_IsRefused()
+    {
+        _world.SetGroup((MissWorld.UserB, false));
+        var task = _world.AddTask(Due);
+        await _world.TickAsync(Noon(4));
+        (await OverrideAsync(task, "P14D", null, Noon(5))).Refusal!.ErrorCode.Should().Be(ReminderRequestCodes.Superseded);
+        _world.Rows.Should().ContainSingle("only the delivery log");
+
+        (await OverrideAsync(task, "P14D", "DOCKETING_TEAM", Noon(5))).Refusal.Should().BeNull();
+        await _world.TickAsync(Noon(5));
+        _world.Told.Should().Equal(MissWorld.UserP, MissWorld.UserB);
+    }
+
+    [Fact(DisplayName = "4473: a digest reminder is never sent, so it cannot be snoozed or given a recipient; its suppression can be taken back")]
+    public async Task ADigestReminder_IsRefused()
+    {
+        _world.SetGroup((MissWorld.UserB, false));
+        _world.SetReminders(("P7D", ParametersDelivery.Digest, "assignedParalegal1"));
+        var task = _world.AddTask(Due);
+        (await SnoozeAsync(task, Noon(6), Noon(4))).Refusal!.ErrorCode.Should().Be(ReminderRequestCodes.DigestOnly);
+        (await OverrideAsync(task, "P7D", "DOCKETING_TEAM", Noon(3))).Refusal!.ErrorCode.Should().Be(ReminderRequestCodes.DigestOnly);
+        _world.Rows.Should().BeEmpty();
+
+        (await SuppressAsync(task, Noon(3))).Refusal.Should().BeNull();
+        (await OverrideAsync(task, "P7D", null, Noon(3))).Refusal.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "4473: a suppression made after the delivery can be taken back, twice if asked, and the next due date is reminded")]
+    public async Task ASuppressionAfterDelivery_CanBeTakenBack()
+    {
+        var task = _world.AddTask(Due);
+        await _world.TickAsync(Noon(4));
+        (await SuppressAsync(task, Noon(5))).Refusal.Should().BeNull();
+        (await OverrideAsync(task, "P7D", null, Noon(5))).Refusal.Should().BeNull();
+        (await OverrideAsync(task, "P7D", null, Noon(5))).Refusal.Should().BeNull();
+
+        _world.Base.Rows[task.Id][EventStateColumns.DueDate] = Due.AddDays(10).ToDateTime(TimeOnly.MinValue);
+        await _world.TickAsync(Noon(14));
+        _world.Told.Should().Equal(MissWorld.UserP, MissWorld.UserP);
+    }
+
+    [Fact(DisplayName = "4473: a recipient named while the reminder is being delivered is told too: the delivery is retried, not logged without them")]
+    public async Task AnOverrideDuringTheDelivery_IsHonoured()
+    {
+        _world.SetGroup((MissWorld.UserB, false));
+        var task = _world.AddTask(Due);
+        await _world.SweepAsync(Noon(4));
+        var job = _world.Base.Submitted.Single();
+        var asked = false;
+        _world.OnRowRead = () =>
+        {
+            // After the delivery's own first plan, before its check of the person.
+            if (asked || _world.RowReads < 3)
+                return;
+            asked = true;
+            OverrideAsync(task, "P7D", "DOCKETING_TEAM", Noon(4)).GetAwaiter().GetResult().Refusal.Should().BeNull();
+        };
+
+        (await _world.RunAsync(job, Noon(4))).Status.Should().NotBe(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
+        asked.Should().BeTrue();
+        _world.Rows.Should().NotContain(r => r.GetAttributeValue<string>(ReminderStore.RecipientKeyColumn) == ReminderResolver.AllKey);
+        await _world.RunAsync(job, Noon(4));
+        _world.Told.Should().Equal(MissWorld.UserB);
+    }
+
+    [Fact(DisplayName = "4473: a snooze the sweep ended (the person lost access) can be set again, and is then sent")]
+    public async Task ASnoozeTheSweepEnded_CanBeSetAgain()
+    {
+        var task = _world.AddTask(Due);
+        await SnoozeAsync(task, Noon(5), Noon(4));
+        _world.Base.AccessOf[MissWorld.UserP] = Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientDecision.Refused;
+        await _world.TickAsync(Noon(5).AddMinutes(1));
+        Row(MissWorld.UserP.ToString("D")).GetAttributeValue<OptionSetValue>("statecode").Value.Should().Be(1);
+
+        _world.Base.AccessOf.Remove(MissWorld.UserP);
+        (await SnoozeAsync(task, Noon(7), Noon(6))).Refusal.Should().BeNull();
+        await _world.TickAsync(Noon(7).AddMinutes(1));
+        _world.Told.Should().Contain(MissWorld.UserP);
     }
 
     // ── What is refused for every request ──
