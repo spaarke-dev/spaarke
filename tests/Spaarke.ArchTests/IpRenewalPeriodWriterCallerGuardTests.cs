@@ -107,7 +107,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         var writePeriod = Sig(writer, "WritePeriodAsync", period, RowState, ct); // task 064a: WriteAsync = the period, then the standing hand-off
         var underLease = Sig(writer, "WriteUnderLeaseAsync", period, "System.Guid", RowState, ct);
         var create = Sig(writer, "CreateAsync", period, "System.Guid", "System.Nullable`1<System.Guid>", ct);
-        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid", "System.String"); // task 064a: conditional on the version read
+        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid", "System.String", "System.String", "System.Boolean"); // task 064a: conditional on the version read; the office zone, alone or with the rest
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
             ["WritePeriodAsync"] = new HashSet<MemberSig> { writeAsync },
@@ -674,7 +674,7 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
     {
         _ = expected.RowId;
         _ = await entities.RetrieveMultipleAsync(new Microsoft.Xrm.Sdk.Query.QueryExpression("x"), ct).ConfigureAwait(false);
-        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id, "1") }, .. RightUpdate(period)], ct)
+        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id, "1", null, false) }, .. RightUpdate(period)], ct)
             .ConfigureAwait(false);
         return await CreateAsync(period, id, null, ct).ConfigureAwait(false) ? 1 : 0;
     }
@@ -690,7 +690,7 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
         return family is null;
     }
 
-    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id, string version)
+    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id, string version, string? zone, bool zoneOnly)
     {
         var row = new Microsoft.Xrm.Sdk.Entity("x", id) { RowVersion = version };
         SetEngineColumns(row, period);

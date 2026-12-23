@@ -45,6 +45,31 @@ public sealed class IpOfficeLocalDateTests
         IpOfficeLocalDate.HasPassed(new DateOnly(2020, 1, 1), Utc("2030-01-01T00:00:00Z"), zone).Should().BeFalse();
     }
 
+    /// <summary>The not-confirmed zone: a date has passed only once it has ended everywhere, 12:00 UTC on the next day.</summary>
+    [Theory]
+    [InlineData("2026-12-02T11:59:59Z", false)]
+    [InlineData("2026-12-02T12:00:00Z", true)]
+    public void UnderAnOfficeZoneNotConfirmed_ADatePasses_OnlyOnceItHasPassedEverywhere(string now, bool passed) =>
+        IpOfficeLocalDate.HasPassed(new DateOnly(2026, 12, 1), Utc(now), IpOfficeLocalDate.UnconfirmedOfficeZoneId).Should().Be(passed);
+
     [Fact]
-    public void AnIanaZone_IsUsable() => IpOfficeLocalDate.HasZone("Asia/Tokyo").Should().BeTrue();
+    public void NoZoneOnEarth_EndsADayAfterTheNotConfirmedOne()
+    {
+        var now = Utc("2026-12-02T12:00:00Z");
+        foreach (var id in Spaarke.Rules.PinnedTimeZoneData.Zones.Ids.Where(IpOfficeLocalDate.HasZone))
+            IpOfficeLocalDate.HasPassed(new DateOnly(2026, 12, 1), now, id).Should().BeTrue(id);
+    }
+
+    [Theory]
+    [InlineData("Asia/Tokyo", true, true)]
+    [InlineData("UTC", true, true)]
+    [InlineData(IpOfficeLocalDate.UnconfirmedOfficeZoneId, true, false)]
+    [InlineData("Mars/Olympus_Mons", false, false)]
+    [InlineData(null, false, false)]
+    public void TheNotConfirmedZone_IsUsableForADatePassing_AndIsNotTheOfficesOwn(string? zone, bool usable, bool confirmed)
+    {
+        IpOfficeLocalDate.HasZone(zone).Should().Be(usable);
+        IpOfficeLocalDate.HasConfirmedZone(zone).Should().Be(confirmed);
+        IpRenewalPeriodRules.OfficeZoneOf(zone).Should().Be(usable ? zone : null, "W3 stores exactly what the reader can use");
+    }
 }

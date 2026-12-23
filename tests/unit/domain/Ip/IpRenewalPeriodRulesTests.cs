@@ -257,12 +257,12 @@ public class IpRenewalPeriodRulesTests
         IpRenewalSamples.Decide(withZone, Me, IpRenewalSamples.RowFor(withZone), []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "the zone is the engine's");
         IpRenewalSamples.Decide(withZone, Me, predates, [])
-            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: false),
-                "a row written before the column existed is filled in");
+            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: false, ZoneOnly: true),
+                "a row with no zone is filled in, and nothing else is written");
         IpRenewalSamples.Decide(withZone, Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
-            .Should().Be(IpRenewalDecisionKind.Update, "a natively edited zone is restored");
+            .Should().Be(IpRenewalDecisionKind.Update, "an undecided row takes the engine's zone");
         IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
-            .Should().Be(IpRenewalDecisionKind.Update, "the engine now has no calendar for the office: the zone is cleared");
+            .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "the engine sends no zone: the stored one stays");
         IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { OfficeZoneId = "" }, []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "an empty stored zone is no zone");
     }

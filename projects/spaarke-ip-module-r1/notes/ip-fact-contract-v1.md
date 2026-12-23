@@ -378,6 +378,24 @@ Raised after the change set commits, like §2.1. No-engine behaviour is §2.3.
 
 **Provider scope (1.5.0, task 064h).** A right whose resolved `renewalScope` is `OFF`, or `UNKNOWN` (1.8.0), has no period written (W3 refuses it, §3.3), and the standing path decides nothing for it (W5 refuses `ip_renewal.scope_off` or `ip_renewal.scope_unknown`, §3.6), so no §2.4 raise starts from it. `MONITOR_ONLY` still writes and records periods (a user's decision, a payment or the service-start rule can make a row terminal and raise §2.4 as usual); only the standing path stays silent.
 
+**The renewal row's office zone (engine task 405w; no version change).** `sprk_officetimezone` is the office's IANA zone. While nobody has confirmed an office's zone, the engine sends `Etc/GMT+12` (`IpOfficeLocalDate.UnconfirmedOfficeZoneId`, one constant for both sides), where every date ends last. W3 stores a zone on an open row only:
+
+| The engine sends | Undecided row | Decided row, not Abandoned | Abandoned row |
+|---|---|---|---|
+| no zone | keeps its zone | keeps its zone | keeps its zone |
+| a zone | takes it | takes it only when it has none, or `Etc/GMT+12` | keeps its zone |
+
+A row that differs in the zone alone is updated with that column alone, under its row version, and logged with both ids. Who reads the column, and what `Etc/GMT+12` means there:
+
+| Reader | Question | `Etc/GMT+12` |
+|---|---|---|
+| W5, reversing an Abandon | has the lapse date passed? | used |
+| the lapse sweep (064f, not built) | has the lapse date passed? | used |
+| the lapse Action's date | on which date was it decided? | no zone: the UTC date, reported |
+| anything that says how much time is left, or that a payment is in time | what is the office's date? | no zone, and it says so |
+
+People see it as "office time zone not confirmed", never as a place.
+
 **Counting (1.4.0 clarification, task 063, owner 2026-12-17).** A recorded row covers its period through its last period covered (period + `sprk_periodscovered` − 1; a block payment of several periods, W3's `throughPeriodNumber`), so `lastRecordedPeriod` and `lastPaidPeriod` count through it and the next period is the one after the block. Which rows count is §1.12's table (1.7.0): a row a person created is never evidence that a period was recorded, and a history that cannot be read says nothing about any period. The raise itself moves to IP task 064 (W5).
 
 ---

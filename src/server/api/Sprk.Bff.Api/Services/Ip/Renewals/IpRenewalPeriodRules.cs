@@ -57,8 +57,10 @@ internal enum IpRenewalDecisionKind
 /// touched the row since W3 wrote it (the update then restores the engine's values, <see cref="IpRenewalPeriodRules.EngineValueRestoredCode"/>).</summary>
 /// <remarks><c>ClosedReplanned</c>: an <see cref="IpRenewalDecisionKind.AlreadyWritten"/> for a period whose row is not payable or
 /// cancelled (not recorded, contract 1.3.0 §3.4 step 5): the engine re-planned a dead period, which W3 never reopens (Warning
-/// <see cref="IpRenewalPeriodRules.ClosedPeriodReplannedCode"/>).</remarks>
-internal sealed record IpRenewalDecision(IpRenewalDecisionKind Kind, string Code, bool Restored = false, bool ClosedReplanned = false);
+/// <see cref="IpRenewalPeriodRules.ClosedPeriodReplannedCode"/>). <c>ZoneOnly</c>: an <see cref="IpRenewalDecisionKind.Update"/> of a row that
+/// differs in its office zone alone; the row's update then holds that column only.</remarks>
+internal sealed record IpRenewalDecision(
+    IpRenewalDecisionKind Kind, string Code, bool Restored = false, bool ClosedReplanned = false, bool ZoneOnly = false);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 063 (slice 063a): the pure rules of W3, the one-open-period invariant and the row identity. No I/O.
@@ -239,12 +241,24 @@ internal static class IpRenewalPeriodRules
         && string.Equals(row.EngineRuleVersion, RuleVersionText(period.RuleVersion), StringComparison.Ordinal);
 
     /// <summary>
-    /// Task 064h: whether the stored office zone of <paramref name="row"/> is the engine's. Judged for an OPEN row only (<see cref="Decide"/>): a
-    /// row that is open and matches in everything else but the zone is Updated (so a row written before the column existed is filled in when the
-    /// engine resolves its zone); a recorded, not payable or cancelled row is history and is never rewritten for a zone.
+    /// The office zone an OPEN <paramref name="row"/> holds after <paramref name="period"/> (task 064h; engine task 405w, uac-r2 2026-12-22). A
+    /// recorded, not payable or cancelled row is history and is never rewritten for a zone.
+    /// <list type="bullet">
+    /// <item>The engine sends none: the stored zone stays. A late send of an old run, or a release without the office, never blanks a row.</item>
+    /// <item>Undecided: the engine's zone.</item>
+    /// <item>Decided: the engine's zone only where the row has no confirmed one (<see cref="IpOfficeLocalDate.HasConfirmedZone"/>); a confirmed
+    /// zone is never replaced under a person's decision.</item>
+    /// <item>Decided to abandon: never written.</item>
+    /// </list>
     /// </summary>
-    internal static bool OfficeZoneMatches(IpRenewalRow row, IpRenewalPeriod period) =>
-        string.Equals(row.OfficeZoneId ?? "", period.OfficeZoneId ?? "", StringComparison.Ordinal);
+    internal static string? OfficeZoneAfter(IpRenewalRow row, IpRenewalPeriod period)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(period);
+        if (period.OfficeZoneId is not { } sent || IsCurrentlyAbandoned(row))
+            return row.OfficeZoneId;
+        return row.Decision is null || !IpOfficeLocalDate.HasConfirmedZone(row.OfficeZoneId) ? sent : row.OfficeZoneId;
+    }
 
     /// <summary>
     /// The W3 decision for <paramref name="period"/>, given the row at its id (if any) and the right's judged history, which holds that row when it
@@ -271,9 +285,9 @@ internal static class IpRenewalPeriodRules
             var matches = EngineValuesMatch(atId, period);
             if (IpFactCodes.IsOpenOutcome(atId.Outcome))
             {
-                return matches && OfficeZoneMatches(atId, period)
+                return matches && string.Equals(OfficeZoneAfter(atId, period), atId.OfficeZoneId, StringComparison.Ordinal)
                     ? new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode)
-                    : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode, Restored: TouchedByOthers(atId, me));
+                    : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode, Restored: TouchedByOthers(atId, me), ZoneOnly: matches);
             }
 
             // Not open (recorded, not payable, cancelled): history stays. The same values are a re-send; other values are refused. A not

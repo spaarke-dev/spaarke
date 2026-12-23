@@ -142,9 +142,10 @@ internal abstract record IpRenewalWouldCreate
 /// written: the basis facts (<c>sprk_entitysizeapplied</c>, <c>sprk_claimscount</c>, <c>sprk_classordesigncount</c>), decision, payer,
 /// money, pipeline, agent confirmation, invoice and landing columns.</para>
 /// <para><b>Office zone (task 064h).</b> <c>sprk_officetimezone</c> is an engine-only column: the zone the rules engine resolved from trusted release
-/// data, written on create and on an update of an OPEN row (a null zone clears it). An open row that matches in everything but the zone is
-/// Updated, not AlreadyWritten, so a row written before the column existed is filled in on the engine's next send; a closed row is history and
-/// is never rewritten for a zone (<see cref="IpRenewalPeriodRules.OfficeZoneMatches"/>). W5 reads it (<c>IpRenewalDecisionRow.OfficeZoneId</c>).</para>
+/// data, written on create and on an update of an OPEN row, as <see cref="IpRenewalPeriodRules.OfficeZoneAfter"/> judges it: none sent keeps the
+/// stored one; an undecided row takes another; a decided row takes one only where it has no confirmed zone. An open row that matches in
+/// everything but the zone is Updated with that column alone; a closed row is history and is never rewritten for a zone. W5 reads it
+/// (<c>IpRenewalDecisionRow.OfficeZoneId</c>).</para>
 /// <para><b>Provider scope (task 064h).</b> Under the lease, after the right is reloaded, a resolved provider scope of Off (the right's own, else its
 /// family's, else Engine-managed: <see cref="IpFactCodes.ResolveRenewalScope"/>, read through W5's <see cref="IpRenewalDecisionWriter.StandingFactsAsync"/>)
 /// is refused, final, <see cref="IpRenewalPeriodRules.ScopeOffCode"/>, and a value this code does not know is, with
@@ -398,17 +399,25 @@ internal sealed class IpRenewalPeriodWriter
                 // version read means no condition can be set: nothing is written blind.
                 if (judged.AtId?.RowVersion is not { Length: > 0 } version)
                     return Unavailable(period, id, IpRenewalPeriodRules.UnavailableCode, null);
+                var zone = IpRenewalPeriodRules.OfficeZoneAfter(judged.AtId, period);
                 try
                 {
                     await _entities.ExecuteTransactionAsync(
                         [
-                            new UpdateRequest { Target = UpdateTarget(period, id, version), ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches },
+                            new UpdateRequest { Target = UpdateTarget(period, id, version, zone, decision.ZoneOnly), ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches },
                             .. RightUpdate(period),
                         ], ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (DataverseConcurrencyFault.IsVersionMismatch(ex))
                 {
                     return Unavailable(period, id, IpRenewalPeriodRules.ChangedCode, ex);
+                }
+
+                if (!string.Equals(zone, judged.AtId.OfficeZoneId, StringComparison.Ordinal))
+                {
+                    // Both ids: checked IANA ids, never the stored text when it is not one.
+                    _logger.LogInformation("[IP-RENEWAL] office zone set | RightId: {RightId} | RenewalId: {RenewalId} | RunId: {RunId} | From: {From} | To: {To}",
+                        period.RightId, id, period.RunId, IpRenewalPeriodRules.OfficeZoneOf(judged.AtId.OfficeZoneId) ?? "none", zone);
                 }
 
                 if (decision.Restored)
@@ -520,12 +529,14 @@ internal sealed class IpRenewalPeriodWriter
         return true;
     }
 
-    /// <summary>The update of an open row: the engine-only columns only, never the owner, basis facts or any user column; conditional on
-    /// <paramref name="version"/>, the row version read (task 064a).</summary>
-    private static Entity UpdateTarget(IpRenewalPeriod period, Guid id, string version)
+    /// <summary>The update of an open row: the engine-only columns only (the office zone alone for <paramref name="zoneOnly"/>), never the owner,
+    /// basis facts or any user column; conditional on <paramref name="version"/>, the row version read (task 064a).</summary>
+    private static Entity UpdateTarget(IpRenewalPeriod period, Guid id, string version, string? zone, bool zoneOnly)
     {
         var row = new Entity(Table, id) { RowVersion = version };
-        SetEngineColumns(row, period);
+        if (!zoneOnly)
+            SetEngineColumns(row, period);
+        row[OfficeZoneColumn] = zone;
         return row;
     }
 
@@ -542,7 +553,7 @@ internal sealed class IpRenewalPeriodWriter
         row[InstructionDeadlineColumn] = period.InstructionDeadline is { } deadline ? DateValue(deadline) : null;
         row[RuleRefColumn] = period.RuleKey;
         row[RuleVersionColumn] = IpRenewalPeriodRules.RuleVersionText(period.RuleVersion);
-        // Task 064h: the office zone the engine resolved (null clears it: the release has no calendar for the office).
+        // Task 064h: the office zone the engine resolved; null when it has none. An update then sets what OfficeZoneAfter answers.
         row[OfficeZoneColumn] = period.OfficeZoneId;
     }
 
