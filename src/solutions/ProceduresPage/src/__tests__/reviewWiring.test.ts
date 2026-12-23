@@ -36,14 +36,14 @@ describe('review finding 1: writes need a positive signal', () => {
 describe('review finding 3: the form dialogs show Retry', () => {
   it('every NoticeBar in a form dialog gets onRetry', () => {
     const bars = [...elements(read('components/ProcedureFormModal.tsx'), 'NoticeBar'), ...elements(read('components/VersionModals.tsx'), 'NoticeBar')];
-    expect(bars.length).toBe(4);
+    expect(bars.length).toBe(5);
     expect(missingRetry(bars)).toEqual([]);
   });
 
   it('the detail view passes onRetry to every form dialog', () => {
     const code = read('components/ProcedureDetailView.tsx');
-    const dialogs = ['ProcedureFormModal', 'VersionDatesModal', 'UploadModal', 'PublishModal'].flatMap(t => elements(code, t));
-    expect(dialogs.length).toBe(4);
+    const dialogs = ['ProcedureFormModal', 'VersionDatesModal', 'UploadModal', 'RateImportModal', 'PublishModal'].flatMap(t => elements(code, t));
+    expect(dialogs.length).toBe(5);
     expect(missingRetry(dialogs)).toEqual([]);
   });
 

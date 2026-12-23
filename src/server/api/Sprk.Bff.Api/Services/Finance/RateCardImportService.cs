@@ -8,6 +8,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Finance.Procedures;
+using Sprk.Bff.Api.Services.Finance.Resolution;
 
 namespace Sprk.Bff.Api.Services.Finance;
 
@@ -26,6 +27,15 @@ public sealed record RateCardImportResult(
 
 /// <summary>A successful publish: the card is Published and these timekeepers moved from Pending to Approved.</summary>
 public sealed record RateCardPublishResult(Guid RateCardId, string Status, int TimekeepersApproved);
+
+/// <summary>A refusal text that names what rate cards hold, and the cards it was read from (ISS-083).</summary>
+internal sealed record RateCardDetail(string Text, IReadOnlyList<Guid> CardIds);
+
+/// <summary>A Draft card that was deleted with its rates.</summary>
+public sealed record RateCardDeleted(Guid RateCardId);
+
+/// <summary>A version's rate card as the Procedures page lists it (<c>Draft</c> or <c>Published</c>); no rate and no firm.</summary>
+public sealed record RateCardView(Guid Id, string? Name, string Status, DateOnly? EffectiveFrom, DateOnly? EffectiveTo);
 
 public enum RateCardOutcomeKind
 {
@@ -59,6 +69,10 @@ public sealed class RateCardOutcome<T> where T : class
     public string? ErrorCode { get; private init; }
     public int StatusCode { get; private init; }
     public string? Detail { get; private init; }
+
+    /// <summary>ISS-083: a fuller <see cref="Detail"/>, answered only to a caller who may read the cards it names.</summary>
+    internal RateCardDetail? CardDetail { get; private init; }
+
     public RecordOwnerResolution? OwnerRefusal { get; private init; }
     public StoredFileCreateResult? FileRefusal { get; private init; }
 
@@ -67,8 +81,8 @@ public sealed class RateCardOutcome<T> where T : class
     internal static RateCardOutcome<T> Invalid(IReadOnlyList<RateCardImportError> errors) =>
         new() { Kind = RateCardOutcomeKind.Invalid, Errors = errors };
 
-    internal static RateCardOutcome<T> Refused(int statusCode, string errorCode, string detail) =>
-        new() { Kind = RateCardOutcomeKind.Refused, StatusCode = statusCode, ErrorCode = errorCode, Detail = detail };
+    internal static RateCardOutcome<T> Refused(int statusCode, string errorCode, string detail, RateCardDetail? cardDetail = null) =>
+        new() { Kind = RateCardOutcomeKind.Refused, StatusCode = statusCode, ErrorCode = errorCode, Detail = detail, CardDetail = cardDetail };
 
     internal static RateCardOutcome<T> OwnerRefused(RecordOwnerResolution resolution) =>
         new() { Kind = RateCardOutcomeKind.OwnerRefused, OwnerRefusal = resolution };
@@ -119,6 +133,9 @@ public class RateCardImportService
     internal const string CodeVersionChanged = "ratecard.version_changed";
     internal const string CodeVersionRetired = "ratecard.version_retired";
     internal const string CodeChanged = "ratecard.changed";
+    internal const string CodeConflict = "ratecard.conflict";
+    internal const string CodeRatesUnknown = "ratecard.rates_unknown";
+    internal const string CodeDeleteFailed = "ratecard.delete_failed";
     internal const string CodeOverlap = "ratecard.publish_invalid";
     internal const string CodeImportFailed = "ratecard.import_failed";
     internal const string CodeProcedureVersionInvalid = "ratecard.procedure_version_invalid";
@@ -579,7 +596,7 @@ public class RateCardImportService
     {
         var cards = await _entities.RetrieveMultipleAsync(new QueryExpression(RateCardEntity)
         {
-            ColumnSet = new ColumnSet("statuscode", "sprk_firm", "sprk_procedureversion", "versionnumber"),
+            ColumnSet = new ColumnSet("statuscode", "sprk_firm", "sprk_procedureversion", "sprk_effectivefrom", "sprk_effectiveto", "versionnumber"),
             Criteria = { Conditions = { new ConditionExpression("sprk_ratecardid", ConditionOperator.Equal, rateCardId) } },
             TopCount = 1,
         }, ct);
@@ -603,8 +620,7 @@ public class RateCardImportService
         }
 
         // Before any write: without it the last write could not be conditional.
-        var cardRowVersion = card.RowVersion
-            ?? (card.GetAttributeValue<long?>("versionnumber") is { } number ? number.ToString(CultureInfo.InvariantCulture) : null);
+        var cardRowVersion = RowVersionOf(card);
         if (string.IsNullOrWhiteSpace(cardRowVersion))
         {
             throw new InvalidOperationException($"Rate card {rateCardId} was read without a row version, so it cannot be published conditionally.");
@@ -612,20 +628,29 @@ public class RateCardImportService
 
         var version = (await _entities.RetrieveMultipleAsync(new QueryExpression(ProcedureEntity.VersionEntity)
         {
-            ColumnSet = new ColumnSet(ProcedureEntity.VersionStatusColumn),
+            ColumnSet = new ColumnSet(ProcedureEntity.VersionStatusColumn, "versionnumber"),
             Criteria = { Conditions = { new ConditionExpression(ProcedureEntity.VersionEntity + "id", ConditionOperator.Equal, expectedVersionId) } },
             TopCount = 1,
         }, ct)).Entities.FirstOrDefault();
-        if (version?.GetAttributeValue<OptionSetValue>(ProcedureEntity.VersionStatusColumn)?.Value
-            is not (ProcedureEntity.VersionStatusDraft or ProcedureEntity.VersionStatusActive or ProcedureEntity.VersionStatusSuperseded))
+        var versionStatus = version?.GetAttributeValue<OptionSetValue>(ProcedureEntity.VersionStatusColumn)?.Value;
+        if (versionStatus is not (ProcedureEntity.VersionStatusDraft or ProcedureEntity.VersionStatusActive or ProcedureEntity.VersionStatusSuperseded))
         {
-            return RateCardOutcome<RateCardPublishResult>.Refused(
-                StatusCodes.Status409Conflict, CodeVersionRetired, "The rate card's Procedure Version is retired; nothing was published.");
+            return RateCardOutcome<RateCardPublishResult>.Refused(StatusCodes.Status409Conflict, CodeVersionRetired,
+                versionStatus == ProcedureEntity.VersionStatusRetired
+                    ? "The rate card's Procedure Version is retired; nothing was published."
+                    : "The rate card's Procedure Version is gone or has no status; nothing was published."); // #4496
+        }
+
+        // Read BEFORE the version's published rates below: the publish rewrites the version on this row version.
+        var versionRowVersion = RowVersionOf(version!);
+        if (string.IsNullOrWhiteSpace(versionRowVersion))
+        {
+            throw new InvalidOperationException($"Procedure Version {expectedVersionId} was read without a row version, so its rate card cannot be published conditionally.");
         }
 
         var rateRows = await _entities.RetrieveMultipleAsync(new QueryExpression(RateEntity)
         {
-            ColumnSet = new ColumnSet("sprk_name", "sprk_timekeeper", "sprk_classification", "sprk_effectivefrom", "sprk_effectiveto"),
+            ColumnSet = new ColumnSet("sprk_name", "sprk_timekeeper", "sprk_classification", "sprk_effectivefrom", "sprk_effectiveto", "sprk_approvedrate"),
             Criteria =
             {
                 Conditions =
@@ -652,6 +677,32 @@ public class RateCardImportService
         }
 
         var firmId = card.GetAttributeValue<EntityReference>("sprk_firm")?.Id;
+        if (firmId is { } firm)
+        {
+            RateConflict? conflict;
+            string? rateName;
+            try
+            {
+                conflict = await FindConflictWithPublishedAsync(card, firm, expectedVersionId, rateRows.Entities, ct);
+                rateName = conflict is null ? null : await RateNameAsync(_entities, conflict.RateId, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "Rate card {RateCardId}: the version's published rates could not be read; not published", rateCardId);
+                return RateCardOutcome<RateCardPublishResult>.Refused(StatusCodes.Status503ServiceUnavailable, CodeRatesUnknown,
+                    "The version's published rates could not be read, so nothing was published. Try again in a moment.");
+            }
+
+            if (conflict is not null)
+            {
+                const string Fix = "Nothing was published. Correct the workbook and import it again, or use a new version.";
+                return RateCardOutcome<RateCardPublishResult>.Refused(StatusCodes.Status409Conflict, CodeConflict,
+                    $"These rates differ from rates already published in this version, for the same timekeeper or classification and dates. {Fix}",
+                    new RateCardDetail(
+                        $"The rate '{rateName}' differs from one already published in this version, from {conflict.From:yyyy-MM-dd}. {Fix}", conflict.CardIds));
+            }
+        }
+
         var timekeeperIds = stored.Where(r => r.TimekeeperId is not null).Select(r => r.TimekeeperId!.Value).Distinct().Cast<object>().ToArray();
         var approvals = new List<(Guid id, Dictionary<string, object> fields)>();
         if (timekeeperIds.Length > 0 && firmId is not null)
@@ -687,23 +738,195 @@ public class RateCardImportService
             await _entities.BulkUpdateAsync(TimekeeperEntity, chunk.ToList(), ct);
         }
 
+        // The card and its version in ONE transaction, each on the row version read above. Every publish of a card of this version, and the
+        // version's own publish and retire, rewrite the version row the same way, so of two that overlap only the first is saved: the second
+        // checked rates that are no longer the version's (ISS-083, uac-r2).
+        ct.ThrowIfCancellationRequested(); // the last point at which the caller going away stops the publish
         try
         {
-            await _entities.UpdateIfRowVersionMatchesAsync(RateCardEntity, rateCardId, cardRowVersion, new Dictionary<string, object>
+            await _entities.ExecuteTransactionAsync(new OrganizationRequest[]
             {
-                ["statecode"] = new OptionSetValue(0),
-                ["statuscode"] = new OptionSetValue(CardPublished),
-            }, ct);
+                OnRowVersion(RateCardEntity, rateCardId, cardRowVersion, ("statecode", new OptionSetValue(0)), ("statuscode", new OptionSetValue(CardPublished))),
+                OnRowVersion(ProcedureEntity.VersionEntity, expectedVersionId, versionRowVersion,
+                    (ProcedureEntity.VersionStatusColumn, new OptionSetValue(versionStatus.Value))),
+            }, CancellationToken.None);
         }
-        catch (System.Data.DBConcurrencyException)
+        catch (Exception ex) when (ex is System.Data.DBConcurrencyException || Signals.SignalWriter.IsConcurrencyVersionMismatch(ex))
         {
-            _logger.LogWarning("Rate card {RateCardId} changed while it was being published; not published", rateCardId);
+            _logger.LogWarning("Rate card {RateCardId} or its version {VersionId} changed while it was being published; not published", rateCardId, expectedVersionId);
             return RateCardOutcome<RateCardPublishResult>.Refused(
-                StatusCodes.Status409Conflict, CodeChanged, "The rate card was changed while it was being published. It was not published; check it and try again.");
+                StatusCodes.Status409Conflict, CodeChanged, "The rate card or its version was changed while it was being published. It was not published; check it and try again.");
         }
 
         _logger.LogInformation("Rate card {RateCardId} published; {Approved} timekeepers approved", rateCardId, approvals.Count);
         return RateCardOutcome<RateCardPublishResult>.Done(new RateCardPublishResult(rateCardId, "Published", approvals.Count));
+    }
+
+    /// <summary>
+    /// ISS-083: the first timekeeper or classification for which this Draft card, once Published, would make billing answer Ambiguous with the
+    /// version's other Published cards (<see cref="Resolution.RateCardResolver.CheckVersion"/>, billing's own rule); null when there is none.
+    /// Refused here because a Published card cannot be withdrawn, so a conflict would leave the version unusable.
+    /// </summary>
+    private async Task<RateConflict?> FindConflictWithPublishedAsync(
+        Entity card, Guid firmId, Guid versionId, IEnumerable<Entity> rates, CancellationToken ct)
+    {
+        var published = await InvoiceResolutionService.ReadRatesAsync(_entities, firmId, new[] { versionId }, FirstDay, LastDay, ct);
+        if (published.Count == 0)
+        {
+            return null;
+        }
+
+        static DateOnly? Day(DateTime? d) => d is { } value ? DateOnly.FromDateTime(value) : null;
+        var own = rates.Select(r => new RateRow(
+            r.Id, card.Id, firmId, CardPublished: true, versionId,
+            Day(card.GetAttributeValue<DateTime?>("sprk_effectivefrom")), Day(card.GetAttributeValue<DateTime?>("sprk_effectiveto")),
+            RateActive: true, Day(r.GetAttributeValue<DateTime?>("sprk_effectivefrom")), Day(r.GetAttributeValue<DateTime?>("sprk_effectiveto")),
+            r.GetAttributeValue<EntityReference>("sprk_timekeeper")?.Id, r.GetAttributeValue<OptionSetValue>("sprk_classification")?.Value,
+            r.GetAttributeValue<Money>("sprk_approvedrate")?.Value, RackRate: null));
+        return RateCardResolver.CheckVersion(published.Concat(own).ToList(), firmId, versionId, FirstDay, LastDay).Conflicts.FirstOrDefault();
+    }
+
+    /// <summary>A rate's name (who or what it is for), for a refusal that points at it; null when the rate is gone.</summary>
+    internal static async Task<string?> RateNameAsync(IGenericEntityService entities, Guid rateId, CancellationToken ct) =>
+        (await entities.RetrieveMultipleAsync(new QueryExpression(RateEntity)
+        {
+            ColumnSet = new ColumnSet("sprk_name"),
+            Criteria = { Conditions = { new ConditionExpression("sprk_ratecardrateid", ConditionOperator.Equal, rateId) } },
+            TopCount = 1,
+        }, ct)).Entities.FirstOrDefault()?.GetAttributeValue<string>("sprk_name");
+
+    private static string? RowVersionOf(Entity row) =>
+        row.RowVersion ?? (row.GetAttributeValue<long?>("versionnumber") is { } number ? number.ToString(CultureInfo.InvariantCulture) : null);
+
+    private static UpdateRequest OnRowVersion(string entity, Guid id, string rowVersion, params (string Column, object Value)[] fields)
+    {
+        var target = new Entity(entity, id) { RowVersion = rowVersion };
+        foreach (var (column, value) in fields)
+        {
+            target[column] = value;
+        }
+
+        return new UpdateRequest { Target = target, ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches };
+    }
+
+    /// <summary>The widest window the rate read is asked for (dates Dataverse can hold).</summary>
+    internal static readonly DateOnly FirstDay = new(1900, 1, 1);
+    internal static readonly DateOnly LastDay = new(9999, 12, 30);
+
+    /// <summary>
+    /// Deletes a Draft card nobody needs, with its rates (parental cascade); the owner's decision of 2026-12-23 (ISS-083). A Published card is never
+    /// deleted: only a Draft is (409 <c>ratecard.not_draft</c>), and the delete is conditional on the row version as read, so a card published
+    /// or edited in between is refused 409 <c>ratecard.changed</c> and kept. <paramref name="expectedVersionId"/> is the version the route's
+    /// Procedure check named, as in <see cref="PublishAsync"/>. The version's source file stays (it is the version's), and so do the
+    /// timekeepers an import created (they are the firm's roster).
+    /// </summary>
+    public virtual async Task<RateCardOutcome<RateCardDeleted>> DeleteDraftAsync(
+        Guid rateCardId, Guid expectedVersionId, Guid procedureId, Guid? callerObjectId, CancellationToken ct)
+    {
+        var card = (await _entities.RetrieveMultipleAsync(new QueryExpression(RateCardEntity)
+        {
+            ColumnSet = new ColumnSet("statuscode", "sprk_procedureversion", "versionnumber"),
+            Criteria = { Conditions = { new ConditionExpression("sprk_ratecardid", ConditionOperator.Equal, rateCardId) } },
+            TopCount = 1,
+        }, ct)).Entities.FirstOrDefault();
+        if (card is null)
+        {
+            return RateCardOutcome<RateCardDeleted>.Refused(StatusCodes.Status404NotFound, CodeNotFound, "The rate card was not found.");
+        }
+
+        if (card.GetAttributeValue<EntityReference>("sprk_procedureversion")?.Id != expectedVersionId)
+        {
+            return RateCardOutcome<RateCardDeleted>.Refused(
+                StatusCodes.Status409Conflict, CodeVersionChanged, "The rate card now belongs to a different Procedure Version; nothing was deleted.");
+        }
+
+        if (card.GetAttributeValue<OptionSetValue>("statuscode")?.Value != CardDraft)
+        {
+            return RateCardOutcome<RateCardDeleted>.Refused(StatusCodes.Status409Conflict, CodeNotDraft, "Only a Draft rate card can be deleted.");
+        }
+
+        var rowVersion = RowVersionOf(card);
+        if (string.IsNullOrWhiteSpace(rowVersion))
+        {
+            throw new InvalidOperationException($"Rate card {rateCardId} was read without a row version, so it cannot be deleted conditionally.");
+        }
+
+        ct.ThrowIfCancellationRequested(); // the last point at which the caller going away stops the delete
+        try
+        {
+            await _entities.ExecuteTransactionAsync(new OrganizationRequest[]
+            {
+                new DeleteRequest
+                {
+                    Target = new EntityReference(RateCardEntity, rateCardId) { RowVersion = rowVersion },
+                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+                },
+            }, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is System.Data.DBConcurrencyException || Signals.SignalWriter.IsConcurrencyVersionMismatch(ex))
+        {
+            _logger.LogWarning("Rate card {RateCardId} changed while it was being deleted; kept", rateCardId);
+            return RateCardOutcome<RateCardDeleted>.Refused(
+                StatusCodes.Status409Conflict, CodeChanged, "The rate card was changed while it was being deleted. It was kept; reload and check it.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Rate card {RateCardId}: the delete of the Draft card failed or gave no answer", rateCardId);
+            return RateCardOutcome<RateCardDeleted>.Refused(
+                StatusCodes.Status500InternalServerError, CodeDeleteFailed, "The draft may not have been deleted. Reload the Procedure to see whether it is still there.");
+        }
+
+        _logger.LogInformation("Draft rate card {RateCardId} of version {VersionId}, Procedure {ProcedureId}, deleted by {CallerObjectId}",
+            rateCardId, expectedVersionId, procedureId, callerObjectId);
+        return RateCardOutcome<RateCardDeleted>.Done(new RateCardDeleted(rateCardId));
+    }
+
+    /// <summary>
+    /// The active Draft and Published cards of the given versions, oldest first, for <c>GET /api/finance/procedures/{id}</c> (ISS-083). No rate is
+    /// read. Null when they cannot all be read (a fault, or more than one read returns), so the page says nothing rather than something incomplete.
+    /// </summary>
+    internal static async Task<ILookup<Guid, RateCardView>?> ReadCardsOfVersionsAsync(
+        IGenericEntityService entities, IReadOnlyCollection<Guid> versionIds, ILogger logger, CancellationToken ct)
+    {
+        if (versionIds.Count == 0)
+        {
+            return Array.Empty<RateCardView>().ToLookup(_ => Guid.Empty);
+        }
+
+        var query = new QueryExpression(RateCardEntity)
+        {
+            ColumnSet = new ColumnSet("sprk_name", "sprk_procedureversion", "statuscode", "sprk_effectivefrom", "sprk_effectiveto"),
+            Criteria =
+            {
+                Conditions =
+                {
+                    new ConditionExpression("sprk_procedureversion", ConditionOperator.In, versionIds.Cast<object>().ToArray()),
+                    new ConditionExpression("statecode", ConditionOperator.Equal, 0),
+                    new ConditionExpression("statuscode", ConditionOperator.In, CardDraft, CardPublished),
+                },
+            },
+        };
+        query.AddOrder("createdon", OrderType.Ascending);
+        EntityCollection rows;
+        try
+        {
+            rows = await entities.RetrieveMultipleAsync(query, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "The rate cards of {Count} Procedure Version(s) could not be read; they are not listed", versionIds.Count);
+            return null;
+        }
+
+        return rows.MoreRecords
+            ? null
+            : rows.Entities.ToLookup(
+                r => r.GetAttributeValue<EntityReference>("sprk_procedureversion")?.Id ?? Guid.Empty,
+                r => new RateCardView(
+                    r.Id, r.GetAttributeValue<string>("sprk_name"),
+                    r.GetAttributeValue<OptionSetValue>("statuscode")?.Value == CardPublished ? "Published" : "Draft",
+                    r.GetAttributeValue<DateTime?>("sprk_effectivefrom") is { } from ? DateOnly.FromDateTime(from) : null,
+                    r.GetAttributeValue<DateTime?>("sprk_effectiveto") is { } to ? DateOnly.FromDateTime(to) : null));
     }
 
     /// <summary>A stored rate row, as read at publish.</summary>

@@ -130,6 +130,31 @@ public sealed class RateCardImportServiceTests
                     Updated.Add((entity, id, fields));
                     return Task.CompletedTask;
                 });
+            // ISS-083: the card and its version in one transaction, all or nothing; a version rewritten with its own status is only counted.
+            Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<Microsoft.Xrm.Sdk.OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+                .Returns((IReadOnlyList<Microsoft.Xrm.Sdk.OrganizationRequest> requests, CancellationToken _) =>
+                {
+                    BeforeConditionalUpdate?.Invoke();
+                    var updates = requests.Cast<Microsoft.Xrm.Sdk.Messages.UpdateRequest>().ToList();
+                    if (updates.Any(u => u.ConcurrencyBehavior != Microsoft.Xrm.Sdk.ConcurrencyBehavior.IfRowVersionMatches
+                        || Rows[u.Target.LogicalName].Single(r => r.Id == u.Target.Id).RowVersion != u.Target.RowVersion))
+                    {
+                        throw new System.Data.DBConcurrencyException("simulated row version mismatch: nothing applied");
+                    }
+
+                    foreach (var target in updates.Select(u => u.Target))
+                    {
+                        if (target.LogicalName == ProcedureEntity.VersionEntity)
+                        {
+                            VersionsRewritten.Add((target.Id, target.GetAttributeValue<OptionSetValue>("sprk_status").Value));
+                            continue;
+                        }
+
+                        Updated.Add((target.LogicalName, target.Id, target.Attributes.ToDictionary(a => a.Key, a => a.Value)));
+                    }
+
+                    return Task.CompletedTask;
+                });
             Entities.Setup(e => e.BulkUpdateAsync(It.IsAny<string>(), It.IsAny<List<(Guid id, Dictionary<string, object> fields)>>(), It.IsAny<CancellationToken>()))
                 .Callback((string entity, List<(Guid id, Dictionary<string, object> fields)> updates, CancellationToken _) => BulkUpdated.Add((entity, updates)))
                 .Returns(Task.CompletedTask);
@@ -140,6 +165,9 @@ public sealed class RateCardImportServiceTests
 
         /// <summary>Runs just before a conditional write: what another person does to the row in between.</summary>
         public Action? BeforeConditionalUpdate;
+
+        /// <summary>The versions a card's publish rewrote, with the status written.</summary>
+        public readonly List<(Guid Id, int Status)> VersionsRewritten = new();
 
         public void Seed(params Entity[] rows)
         {
@@ -1162,6 +1190,35 @@ public sealed class RateCardImportServiceTests
 
         outcome.Kind.Should().Be(RateCardOutcomeKind.Done);
         h.Updated.Should().ContainSingle().Which.Id.Should().Be(cardId);
+        h.VersionsRewritten.Should().Equal((VersionId, status)); // its own status: a publish of a card never changes the version's
+    }
+
+    [Fact(DisplayName = "ISS-083 must-fire (uac-r2): a version changed after its rates were checked (another publish of it or of its cards) is refused 409 ratecard.changed")]
+    public async Task Publish_WhenTheVersionChangesBeforeTheLastWrite_IsRefusedWith409_AndIsNotPublished()
+    {
+        var (h, cardId) = CardOnAVersion(ProcedureEntity.VersionStatusDraft);
+        h.BeforeConditionalUpdate = () => h.Rows["sprk_procedureversion"].Single().RowVersion = "2";
+
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+
+        outcome.StatusCode.Should().Be(409);
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeChanged);
+        h.Updated.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "ISS-083 must-fire (uac-r2): a fault reading the version's published rates is 503 ratecard.rates_unknown, never a conflict and never a publish")]
+    public async Task Publish_WhenThePublishedRatesCannotBeRead_IsRefusedAsTemporary()
+    {
+        var (h, cardId) = CardOnAVersion(ProcedureEntity.VersionStatusDraft);
+        h.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_ratecardrate" && q.LinkEntities.Count > 0), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("simulated Dataverse 429"));
+
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+
+        outcome.StatusCode.Should().Be(503);
+        outcome.ErrorCode.Should().Be("ratecard.rates_unknown");
+        h.Updated.Should().BeEmpty();
+        h.BulkUpdated.Should().BeEmpty("no timekeeper is approved for a card that was not checked");
     }
 
     [Fact(DisplayName = "ISS-084 must-fire: a card changed after it was read is refused 409 ratecard.changed and is not published")]

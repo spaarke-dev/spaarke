@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Finance.Resolution;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Signals;
 
@@ -142,17 +143,22 @@ public sealed record ProcedureUpdateRequest(
 /// <param name="CanDraft">Task 196: may the caller start drafting this version's rules (<c>POST …/versions/{versionId}/draft</c>)? The route's
 /// declaration (<c>BillingAdminAuthorization.DraftProcedureVersion</c>), the caller's rights on the version, and the reject rights on the
 /// Procedure's rule set the route asks. True or false on a Draft version, false on every other; null outside <c>GET /procedures/{id}</c>.</param>
+/// <param name="RateCards">ISS-083: on a Rate card Procedure, the version's Draft and Published rate cards, so the page can say which drafts billing
+/// will not use. Null on every other type, when they could not all be read, and outside <c>GET /procedures/{id}</c>.</param>
 public sealed record ProcedureVersionView(
     Guid Id, int VersionNumber, string Status, DateOnly? EffectiveFrom, DateOnly? EffectiveTo, Guid? PreviousVersionId,
-    Guid? FileId = null, string? FileName = null, bool? DraftingInProgress = null, bool? CanUploadFile = null, bool? CanDraft = null);
+    Guid? FileId = null, string? FileName = null, bool? DraftingInProgress = null, bool? CanUploadFile = null, bool? CanDraft = null,
+    IReadOnlyList<RateCardView>? RateCards = null);
 
 /// <summary>A Procedure with its versions (internal callers only; step 0 and the caller's Read on the Procedure guard the route).</summary>
 /// <param name="Permissions">Task 196 (owner option A): the Procedure writes the caller may make, filled only by <c>GET /procedures/{id}</c>
 /// (null in every other answer, and absent from every refusal).</param>
+/// <param name="RateCardsHidden">ISS-083: on <c>GET /procedures/{id}</c> of a Rate card Procedure, true when at least one rate card was left out
+/// of the versions' lists because the caller may not read it. Null elsewhere, and when the cards could not be read.</param>
 public sealed record ProcedureView(
     Guid Id, string Name, string? FirmFacingName, string Type, string AppliesTo, Guid? FirmId, Guid? IssuedById, Guid? ExternalContactId,
     Guid? InternalContactId, string Status, string? Notes, Guid? RuleSetId, IReadOnlyList<ProcedureVersionView> Versions,
-    ProcedurePermissions? Permissions = null);
+    ProcedurePermissions? Permissions = null, bool? RateCardsHidden = null);
 
 /// <summary>
 /// Task 196 (owner option A; uac-r2 conditions 1-3): the Procedure writes the caller may make, one flag per write route of
@@ -161,10 +167,13 @@ public sealed record ProcedureView(
 /// <see cref="CanRetireVersion"/> from <c>WriteProcedure</c>; <see cref="CanAddVersion"/> from <c>CreateProcedureVersion</c>, plus the rate card
 /// privileges on a Rate card Procedure; <see cref="CanPublish"/> from <c>PublishProcedureVersion</c>; <see cref="CanRetire"/> (and its preview)
 /// from <c>RetireProcedure</c>. The per-version writes are on <see cref="ProcedureVersionView"/>. A hint for the page only: the write routes
-/// still decide. False when a check is denied, faulted or not answered.
+/// still decide. False when a check is denied, faulted or not answered. ISS-083: <see cref="CanImportRateCards"/> and
+/// <see cref="CanManageRateCards"/> (publish a card, delete a Draft) from the rate card routes' declarations and Write on the Procedure; false on
+/// a Procedure that is not a Rate card.
 /// </summary>
 public sealed record ProcedurePermissions(
-    bool CanEdit, bool CanChangeVersion, bool CanRetireVersion, bool CanAddVersion, bool CanPublish, bool CanRetire)
+    bool CanEdit, bool CanChangeVersion, bool CanRetireVersion, bool CanAddVersion, bool CanPublish, bool CanRetire,
+    bool CanImportRateCards = false, bool CanManageRateCards = false)
 {
     /// <summary>Every flag false: the fail-closed answer.</summary>
     public static readonly ProcedurePermissions None = new(false, false, false, false, false, false);
@@ -236,6 +245,9 @@ public class ProcedureService
     internal const string CodeTypeChanged = "procedure.type_changed";
     internal const string CodeVersionNotDraft = "procedure.version_not_draft";
     internal const string CodeVersionNotEditable = "procedure.version_not_editable";
+    internal const string CodeRatesMissing = "procedure.rates_missing";
+    internal const string CodeRatesConflict = "procedure.rates_conflict";
+    internal const string CodeRatesUnknown = "procedure.rates_unknown";
     internal const string CodePublishInvalid = "procedure.publish_invalid";
     internal const string CodeConcurrentEdit = "procedure.concurrent_edit";
     internal const string CodeVersionConflict = "procedure.version_conflict";
@@ -403,8 +415,18 @@ public class ProcedureService
 
         var versions = await LoadVersionsAsync(procedureId, ct);
         var ruleSet = await _ruleSets.LoadProcedureRuleSetAsync(procedureId, ct);
-        return RuleSetOutcome<ProcedureView>.Done(View(procedure, versions, ruleSet?.Id));
+        var view = View(procedure, versions, ruleSet?.Id);
+        if (IsRateCard(procedure)
+            && await RateCardImportService.ReadCardsOfVersionsAsync(_entities, versions.Select(v => v.Id).ToArray(), _logger, ct) is { } cards)
+        {
+            view = view with { Versions = view.Versions.Select(v => v with { RateCards = cards[v.Id].ToArray() }).ToArray() }; // every card: the route keeps the caller's
+        }
+
+        return RuleSetOutcome<ProcedureView>.Done(view);
     }
+
+    private static bool IsRateCard(Entity procedure) =>
+        procedure.GetAttributeValue<OptionSetValue>(ProcedureEntity.TypeColumn)?.Value == (int)ProcedureType.RateCard;
 
     /// <summary>
     /// Changes a Procedure's details. I-P3: a Rate card keeps a firm (400 <c>procedure.firm_required</c>). I-P4: Applies to and Firm change only
@@ -572,7 +594,7 @@ public class ProcedureService
             }
 
             // The privilege check covered checkedType; a Rate card Procedure's copy-forward creates cards, which that check may not have asked for.
-            var isRateCard = procedure.GetAttributeValue<OptionSetValue>(ProcedureEntity.TypeColumn)?.Value == (int)ProcedureType.RateCard;
+            var isRateCard = IsRateCard(procedure);
             if (isRateCard && checkedType != ProcedureType.RateCard)
             {
                 return Refused<ProcedureVersionCreated>(StatusCodes.Status409Conflict, CodeTypeChanged,
@@ -783,6 +805,10 @@ public class ProcedureService
     /// <c>sprk_publishedon</c> with the server's UTC now (DEF-061); this is the only writer of it. Refused, with nothing written, without one
     /// Servable Procedure-source Stored File (400 <c>file</c>), without an effective-from (400), with a Proposed rule (400), or when the dates
     /// overlap another version in force (409 <c>procedure.version_overlap</c>). No invoice is re-checked (model 8.2).
+    /// <para><b>A Rate card Procedure (ISS-083)</b> is also refused when billing would find no Published rate for any line in the version's window
+    /// (409 <c>procedure.rates_missing</c>: every hourly line would be flagged) or would answer Ambiguous (409 <c>procedure.rates_conflict</c>).
+    /// Both are asked of billing's own read and rule (<see cref="RateCardResolver.CheckVersion"/>). A leftover Draft card does not block:
+    /// billing never uses one, and the page lists it.</para>
     /// </summary>
     public virtual async Task<RuleSetOutcome<ProcedureVersionPublished>> PublishVersionAsync(
         Guid procedureId, Guid versionId, DateOnly? effectiveFrom, CancellationToken ct)
@@ -841,6 +867,47 @@ public class ProcedureService
             {
                 return Refused<ProcedureVersionPublished>(StatusCodes.Status409Conflict, CodeVersionOverlap,
                     "The version's dates overlap another version in force. A Procedure's versions in force never overlap.");
+            }
+        }
+
+        if (IsRateCard(procedure!))
+        {
+            var lastDay = version.To is { } end ? end.AddDays(-1) : RateCardImportService.LastDay; // [from, to)
+            var firmId = procedure!.GetAttributeValue<EntityReference>(ProcedureEntity.FirmColumn)?.Id;
+            VersionRateCheck? rates = null;
+            RateConflict? conflict = null;
+            string? rateName = null;
+            try
+            {
+                if (firmId is { } firm)
+                {
+                    rates = RateCardResolver.CheckVersion(
+                        await InvoiceResolutionService.ReadRatesAsync(_entities, firm, new[] { versionId }, start, lastDay, ct), firm, versionId, start, lastDay);
+                    conflict = rates.Conflicts.MinBy(c => c.From);
+                    rateName = conflict is null ? null : await RateCardImportService.RateNameAsync(_entities, conflict.RateId, ct);
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "Procedure {ProcedureId}: the published rates of version {VersionId} could not be read; not published", procedureId, versionId);
+                return Refused<ProcedureVersionPublished>(StatusCodes.Status503ServiceUnavailable, CodeRatesUnknown,
+                    "The version's published rates could not be read, so nothing was published. Try again in a moment.");
+            }
+
+            if (rates is not { AnyRate: true })
+            {
+                return Refused<ProcedureVersionPublished>(StatusCodes.Status409Conflict, CodeRatesMissing,
+                    $"This version has no published rates for its dates (from {start:yyyy-MM-dd}{(version.To is { } last ? $" until {last:yyyy-MM-dd}" : "")}), " +
+                    "so every hourly line would be flagged. Publish its rates first.");
+            }
+
+            if (conflict is not null)
+            {
+                const string Fix = "so billing could not choose one. Retire this version and create a new one with the right rates.";
+                return RuleSetOutcome<ProcedureVersionPublished>.Refused(StatusCodes.Status409Conflict, CodeRatesConflict,
+                    $"The version's published rates give different amounts for the same timekeeper or classification, {Fix}",
+                    new RateCardDetail(
+                        $"The version's published rates give different amounts for '{rateName}' from {conflict.From:yyyy-MM-dd}, {Fix}", conflict.CardIds));
             }
         }
 

@@ -30,6 +30,8 @@ Status (`statecode` / `statuscode`):
 | 659490000 | Published | 0 Active |
 | 2 | Inactive | 1 Inactive |
 
+Billing uses Published cards only. A Published card is never withdrawn or deleted; a Draft can be deleted by a billing administrator (`DELETE /api/finance/ratecards/{id}`), with its rates. Only `sprk_ratecardrate` refers to a card (guard: `WriterOnlyTablesDeleteGuardTests.OnlyTheRates_ReferToARateCard`).
+
 ## sprk_ratecardrate (Rate Card Rate)
 
 Entity set `sprk_ratecardrates`. **User / team owned.** Primary name `sprk_name` (Text 200, application-required: required by the BFF write path, not enforced on API writes; composed by the rate import, e.g. timekeeper or classification and period).

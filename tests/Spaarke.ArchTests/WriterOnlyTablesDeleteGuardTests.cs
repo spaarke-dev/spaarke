@@ -113,6 +113,17 @@ public class WriterOnlyTablesDeleteGuardTests
             "Removes a workspace layout row (EntityName); a fixed table."),
     };
 
+    /// <summary>
+    /// ISS-083 (uac-r2 2026-12-23): members that build a <c>DeleteRequest</c> for a Dataverse transaction, which the scan of
+    /// <c>DeleteAsync</c> does not see. Closed list; each table is fixed in code.
+    /// </summary>
+    private static readonly IReadOnlyList<(Type Type, string Method, string Reason)> TransactionDeletes = new[]
+    {
+        (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "DeleteDraftAsync",
+            "Removes ONE Draft sprk_ratecard (RateCardEntity) a billing administrator no longer needs, on the row version it was read as a Draft with "
+            + "(owner decision 2026-12-23; uac-r2 agreed 2026-12-23). A Published card is refused; the only rows that go with it are its rates."),
+    };
+
     private static readonly IReadOnlyList<(Type Type, string Method)> DeleteTools = new[]
     {
         (typeof(Sprk.Bff.Api.Services.Ai.Handlers.DataverseDeleteRecordHandler), "ValidateChat"),
@@ -192,6 +203,36 @@ public class WriterOnlyTablesDeleteGuardTests
                 nameof(RecordTableRule.GenericDeleteRefused))!.GetMethod!),
             "RecordTableRule.GenericDeleteRefused must include CreatedOnlyByItsWriter, so every table refused on update is refused on delete.");
     }
+
+    [Fact(DisplayName = "ISS-083 (uac-r2): every BFF member that builds a DeleteRequest is listed with its fixed table; the control is found")]
+    public void EveryDeleteRequest_IsListed()
+    {
+        Assert.Equal(
+            TransactionDeletes.Select(p => $"{p.Type.FullName}.{p.Method}").Order(StringComparer.Ordinal),
+            DeleteRequestBuildersOf(BffTypes.Value).Select(m => $"{m.Type.FullName}.{m.Method}").Order(StringComparer.Ordinal));
+
+        // Must fire: a member that builds one and is not listed.
+        Assert.Equal([(typeof(WriterOnlyDeleteControlRequest), "Delete")], DeleteRequestBuildersOf([typeof(WriterOnlyDeleteControlRequest)]));
+    }
+
+    [Fact(DisplayName = "ISS-083 (uac-r2): only its rates refer to a rate card, and nothing refers to a rate, so the delete of a Draft card takes nothing else")]
+    public void OnlyTheRates_ReferToARateCard()
+    {
+        var folder = Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions", "SpaarkeMaster", "Other", "Relationships");
+        var toThem = Directory.EnumerateFiles(folder, "*.xml")
+            .SelectMany(path => System.Xml.Linq.XDocument.Load(path).Descendants("EntityRelationship"))
+            .Where(r => ((string?)r.Element("ReferencedEntityName"))?.ToLowerInvariant() is "sprk_ratecard" or "sprk_ratecardrate")
+            .Select(r => $"{(string?)r.Element("ReferencingEntityName")} -> {(string?)r.Element("ReferencedEntityName")}: {(string?)r.Element("CascadeDelete")}".ToLowerInvariant())
+            .ToList();
+
+        Assert.Equal(["sprk_ratecardrate -> sprk_ratecard: cascade"], toThem);
+    }
+
+    internal static IReadOnlyList<(Type Type, string Method)> DeleteRequestBuildersOf(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.IsConstructor && r.Target.DeclaringType == typeof(Microsoft.Xrm.Sdk.Messages.DeleteRequest))
+            .Select(r => (IlCallScan.Outermost(r.Caller), CoreRecordPairUpdateCheckGuardTests.SourceMember(r.Caller, r.CallerMethod)))
+            .Distinct().ToList();
 
     [Fact(DisplayName = "418 guard split (uac-r2 2026-12-12): refused on update implies refused on delete; the delete-only tables are exactly the explicit list")]
     public void RefusedOnUpdate_IsRefusedOnDelete_AndTheDeleteOnlyTablesAreListed()
@@ -395,6 +436,13 @@ public class WriterOnlyTablesDeleteGuardTests
 internal static class WriterOnlyDeleteControlNoCheck
 {
     internal static Task Delete(IGenericEntityService entities, string table, Guid id) => entities.DeleteAsync(table, id);
+}
+
+/// <summary>MUST FIRE: builds a delete for a transaction and is not listed.</summary>
+internal static class WriterOnlyDeleteControlRequest
+{
+    internal static object Delete(string table, Guid id) =>
+        new Microsoft.Xrm.Sdk.Messages.DeleteRequest { Target = new Microsoft.Xrm.Sdk.EntityReference(table, id) };
 }
 
 /// <summary>MUST FIRE: deletes through the Web API client without the check.</summary>
