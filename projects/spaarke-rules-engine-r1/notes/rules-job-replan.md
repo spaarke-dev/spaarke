@@ -89,7 +89,7 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 | Piece | What | Waits for |
 |---|---|---|
 | 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there. **Built 2026-12-23.** `RulesFor` (office, IP type, Action type) is replaced by `RulesForAction` (Action type, open blocks): a rule outside the office or IP type can still add a diagnostic, and versions of one key can differ in scope or trigger, so the narrower key changes plans. The golden suites and an ArchTest hold it | Nothing. One uac-r2 pass |
-| 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. Built, not deployed | 414a. One uac-r2 pass |
+| 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. Built, not deployed. **Built 2026-12-23**, choices in §7 | 414a. One uac-r2 pass |
 | 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. Measure it | 414b; a live IP fact source on master. Two passes |
 | 414d | Impact preview: evaluate old and new, compare, write files, resume after a kill | 414c |
 | 414e | BFF routes: start, stop, status, and the per-reader report | 414d. Two passes |
@@ -115,3 +115,17 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 - A non-administrator gets 403 on every route.
 
 **Component justification (root CLAUDE.md §11).** Existing: the intake engine job and the onboarding job. Extension: intake's parses untrusted documents and must not read Dataverse; onboarding's exists only during migration and can write records. Cost of doing nothing: rule changes go live without a preview (FR-24), and an imported firm starts with no docket (FR-25).
+
+## 7. Choices made while building 414b
+
+| Choice | Alternative | Why |
+|---|---|---|
+| A failed run is not settled. Its lock lapses (at most 5 minutes) and the broker delivers it again; the fifth failure is dead-lettered | Send a delayed copy, as intake does | The job then needs no send right on its own request queue, and a killed run takes the same path |
+| The atomic claim is a 60-second lease on the run's manifest, renewed while it works. The run stops itself before the lease can lapse | Intake's marker with an age limit | A dead run frees itself within a minute; nobody has to guess whether an old marker is still alive |
+| The message carries the SHA-256 of the manifest. The job refuses a manifest with another hash, run, kind or version | Compare ids only | The manifest cannot be changed between the BFF's send and the run |
+| Logs are JSON lines sent to Log Analytics by the environment. No Application Insights | Intake's Application Insights secret | The job then holds no secret at all |
+| The contract (`RulesRunContract`, paths, manifest) is in `Spaarke.Rules` | A copy on each side | The BFF (414e) and the job use one definition |
+| The image is built, tested and scanned in CI but not pushed | Push on every merge | Nothing is deployed yet. The deploy task adds the push |
+| One execution at a time | Several | A run works in parallel inside its process; two runs would compete for Dataverse |
+
+**For the deploy task:** the push step, AcrPull for the identity (output `rulesJobIdentityObjectId`), dead-letter alerts for both queues, a real check of the lease and queue calls (the unit tests use fakes), and the time limit of a run (3600 s now, a placeholder until 414c measures).
