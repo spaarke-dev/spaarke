@@ -3058,3 +3058,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 rules 405n part 1: AGREE moves to 483f17c855 (one test added). Before the first BFF build with 408b B1: also the case through the real close route, brought by whichever of 405n and #4523 lands second.
 - 2026-12-23 rules 405n part 1: AGREE moves to 4a787d0e35 (second test, all three members). 405k, 405i/405t and 405f land together on one complete run at 820c620fc5.
 - 2026-12-23 rules #4525: AGREE at 528f621c4e (fix diff read; equals a clean merge with master 27419ebfea). They merge when CI is finished and clean; build 98.
+- 2026-12-23 provisioning #4519 (H9b) merged: 4f5ee86141. Nothing deployed; control plane and ACME steps wait for the owner.
