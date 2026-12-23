@@ -98,7 +98,10 @@ internal static class RenewalCheckCodes
     /// <summary>Another period is expected than last time, and IP's trusted history does not record the earlier one as paid or decided.</summary>
     internal const string PeriodMoved = "period_moved";
 
-    /// <summary>Open Tasks of a period that is settled or no longer expected, those with no seal of a settled period among them.</summary>
+    /// <summary>
+    /// Open Tasks of a period that is settled or no longer expected, those with no seal of a settled period among them; and every open engine Task, with
+    /// a seal or without, of a right that is closed or whose planning is off. Said until they are closed.
+    /// </summary>
     internal const string OpenTasksLeft = "open_tasks_left";
 
     /// <summary>The expected period could not be worked out. The reason is an <see cref="ExpectedRenewalCodes"/> code.</summary>
@@ -106,8 +109,8 @@ internal static class RenewalCheckCodes
 
     /// <summary>
     /// IP's row and the outcome the period's due or grace Task was closed with say opposite things: paid, and the Task was closed as not applicable,
-    /// extended, waived or abandoned; or abandoned, not payable, cancelled or lapsed, and the Task was closed as completed. One result for the
-    /// period. Nothing is started or changed.
+    /// extended, waived or abandoned; or abandoned, not payable, cancelled or lapsed, and the Task was closed as completed or completed with no engine
+    /// outcome, which may mean that the fee was paid. One result for the period. Nothing is started or changed.
     /// </summary>
     internal const string ContradictsPayment = "contradicts_payment";
 
@@ -117,7 +120,10 @@ internal static class RenewalCheckCodes
     /// </summary>
     internal const string HistoryUnreadable = "history_unreadable";
 
-    /// <summary>The right was closed or its renewal planning turned off since a period was last expected. Returned once.</summary>
+    /// <summary>
+    /// The right was closed or its renewal planning turned off since a period was last expected. Returned once, with its open Tasks; from the next
+    /// pass on those are <see cref="OpenTasksLeft"/>.
+    /// </summary>
     internal const string RightNotPlanned = "right_not_planned";
 
     /// <summary>What the caller does with each code. Every code is here.</summary>
@@ -389,7 +395,8 @@ internal sealed record RenewalComparisonOutcome(IReadOnlyList<RenewalCheckResult
 /// <para><b>Trust.</b> Only a Task this application created counts, and with a verified seal where the seal can be asked. The others are
 /// returned with their own codes. A Task with a seal that does not match is left out and the rest of its period is compared without it. For a Task
 /// with no seal, made before sealing or not, that code is the only one of its period. In each case nothing is started or called deleted for the
-/// period: the Task is still there, at the id a new one would need. A look-alike holds nothing back. A closed Task never means the period was
+/// period: the Task is still there, at the id a new one would need. For a right that is closed or whose planning is off, a Task with no seal is one
+/// of its open Tasks, and one with a seal that does not match has its own code. A look-alike holds nothing back. A closed Task never means the period was
 /// paid: only IP's row and history settle a period.</para>
 /// <para><b>A Task that is gone.</b> A person may delete a Task. In a period that is open it is a result of its own
 /// (<see cref="RenewalCheckCodes.Deleted"/> by the run's record, else <see cref="RenewalCheckCodes.TaskMissing"/>): never agreement, never a closed
@@ -424,13 +431,13 @@ internal static class RenewalComparison
         ArgumentNullException.ThrowIfNull(input);
         if (input.RightClosed)
         {
-            return NotPlanned(input, RightClosedReason);
+            return new Slot(input, now).NotPlanned(RightClosedReason);
         }
 
         var expected = input.Expected;
         if (expected.Code == ExpectedRenewalCodes.ScopeOff)
         {
-            return NotPlanned(input, ExpectedRenewalCodes.ScopeOff);
+            return new Slot(input, now).NotPlanned(ExpectedRenewalCodes.ScopeOff);
         }
 
         // The only result for the right: nothing is compared, whatever is stored. The parent's history matters only to a plan that needs it.
@@ -462,22 +469,6 @@ internal static class RenewalComparison
         }
     }
 
-    /// <summary>A closed right, or one whose planning is off: said once when a period was remembered, with the Tasks still open; else nothing.</summary>
-    private static RenewalComparisonOutcome NotPlanned(RenewalComparisonInput input, string reason)
-    {
-        var result = input.Remembered.ExpectedPeriod is { } period
-            ? new RenewalCheckResult(RenewalCheckCodes.RightNotPlanned)
-            {
-                Period = period,
-                Reason = reason,
-                RowIds = input.Tasks
-                    .Where(t => t.Counts && t.State == RenewalTaskState.Open && InSlot(input, t))
-                    .Select(t => t.Id).ToList(),
-            }
-            : new RenewalCheckResult(RenewalCheckCodes.NothingDue) { Reason = reason };
-        return new RenewalComparisonOutcome([result], RenewalMemory.None);
-    }
-
     /// <summary>The Task is of the slot that is compared; with no slot, every Task is.</summary>
     private static bool InSlot(RenewalComparisonInput input, RenewalTaskRow task) =>
         input.Expected.Slot is not { } slot || string.Equals(task.Slot, slot, StringComparison.Ordinal);
@@ -499,6 +490,29 @@ internal static class RenewalComparison
 
         internal RenewalComparisonOutcome Outcome(RenewalCheckResult whenNone, int? period) =>
             new(_results.Count > 0 ? _results : [whenNone], new RenewalMemory { ExpectedPeriod = period, ShownDates = _accepted });
+
+        /// <summary>
+        /// A closed right, or one whose planning is off: said once when a period was remembered, with the Tasks still open. After that, and with nothing
+        /// remembered, those Tasks are said on every pass until they are closed. A changed Task has its own code and is not among them.
+        /// </summary>
+        internal RenewalComparisonOutcome NotPlanned(string reason)
+        {
+            foreach (var task in _tasks.Where(t => t.AppCreated && t.Seal == RenewalTaskSeal.Mismatch))
+            {
+                Add(Of(RenewalCheckCodes.TaskChangedOutside, task));
+            }
+
+            if (input.Remembered.ExpectedPeriod is { } period)
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.RightNotPlanned) { Period = period, Reason = reason, RowIds = _tasks.Where(IsOpenEngine).Select(t => t.Id).ToList() });
+            }
+            else
+            {
+                OpenTasksLeft(_tasks.Where(IsOpenEngine));
+            }
+
+            return new(_results.Count > 0 ? _results : [new RenewalCheckResult(RenewalCheckCodes.NothingDue) { Reason = reason }], RenewalMemory.None);
+        }
 
         internal RenewalCheckResult Agrees(int period) =>
             new(RenewalCheckCodes.Equal) { Period = period, Reason = Settled(period) ? PeriodDecidedReason : null };
@@ -525,6 +539,10 @@ internal static class RenewalComparison
         /// <summary>The period was planned again and the Task is not the newest attempt's.</summary>
         private static bool IsEarlier(RenewalComparisonInput input, RenewalTaskRow task) =>
             task.AppCreated && input.NewestAttempts.TryGetValue(task.Period, out var newest) && !newest.TaskIds.Contains(task.Id);
+
+        /// <summary>An open engine Task, with a seal or without; one that was changed has its own code.</summary>
+        private static bool IsOpenEngine(RenewalTaskRow task) =>
+            task.AppCreated && task.Seal is not RenewalTaskSeal.Mismatch && task.State == RenewalTaskState.Open;
 
         private static bool IsWork(RenewalTaskRow task) => task.Member is RenewalMembers.Due or RenewalMembers.Grace;
 
@@ -599,7 +617,8 @@ internal static class RenewalComparison
 
         /// <summary>
         /// The closed Tasks that contradict the row's outcome. Paid: those closed as not applicable, extended, waived or abandoned, unless another one was
-        /// completed, which explains the payment. Abandoned, not payable, cancelled or lapsed: those closed as completed. An open Task claims nothing.
+        /// completed, which explains the payment. Abandoned, not payable, cancelled or lapsed: those closed as completed, and those completed with no
+        /// engine outcome, because the fee may have been paid. An open Task claims nothing.
         /// </summary>
         private static IEnumerable<RenewalTaskRow> Against(RenewalPeriodOutcome outcome, List<RenewalTaskRow> work)
         {
@@ -614,7 +633,7 @@ internal static class RenewalComparison
 
             return outcome is RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.NotPayable
                 or RenewalPeriodOutcome.Cancelled or RenewalPeriodOutcome.Lapsed
-                    ? closed.Where(t => t.Outcome == ContentCompletionOutcome.Completed)
+                    ? work.Where(t => t.State == RenewalTaskState.CompletedNatively || (t.State == RenewalTaskState.Closed && t.Outcome == ContentCompletionOutcome.Completed))
                     : [];
         }
 
@@ -625,10 +644,13 @@ internal static class RenewalComparison
         internal void LeftOver()
         {
             var decided = input.Expected.Status != ExpectedRenewalStatus.CouldNotPlan;
-            foreach (var period in _tasks
-                .Where(t => t.AppCreated && t.Seal is not RenewalTaskSeal.Mismatch && t.State == RenewalTaskState.Open && !OnlySeal(t)
-                    && (Settled(t.Period) || (decided && t.Period != input.Expected.Period)))
-                .GroupBy(t => (t.Slot, t.Period)))
+            OpenTasksLeft(_tasks.Where(t => IsOpenEngine(t) && !OnlySeal(t) && (Settled(t.Period) || (decided && t.Period != input.Expected.Period))));
+        }
+
+        /// <summary>One result for each slot and period.</summary>
+        private void OpenTasksLeft(IEnumerable<RenewalTaskRow> open)
+        {
+            foreach (var period in open.GroupBy(t => (t.Slot, t.Period)))
             {
                 Add(new RenewalCheckResult(RenewalCheckCodes.OpenTasksLeft) { Period = period.Key.Period, RowIds = period.Select(t => t.Id).ToList() });
             }

@@ -42,12 +42,12 @@ Branch `work/spaarke-rules-engine-r1-t405k`. Brief: `tasks/405k-renewal-check-pl
 | 14 | `task_has_no_seal` | Show, CountAsFault |
 | 15 | `completed_natively` (with `needs_confirming` for a due or grace Task) | Show |
 | moved | `period_moved`, on every pass until the period has an outcome | Show |
-| settled, abandoned or no period, open Tasks | `open_tasks_left` | Show |
+| settled, abandoned or no period, or a right closed or turned off with no period remembered: open Tasks | `open_tasks_left`, by slot and period | Show |
 | could not plan | `could_not_plan` (reason: an `ExpectedRenewalCodes` code) | Show |
 | 16 | `history_unreadable` (the right's, or the parent's where the plan needs it), with the row ids the contract names; the only result for the right | Show |
-| 17 | `contradicts_payment` (with `TaskOutcomes`): IP's trusted row is paid and the period's due or grace Task was closed as NotApplicable, Extended, Waived or Abandoned, with none completed; or the row is Abandoned, NotPayable, Cancelled or Lapsed and one was closed as Completed | Show |
-| closed or turned off | `right_not_planned` (reason `right_closed` or `scope_off`), once | Show |
-| none expected | `nothing_due` (reason) | nothing |
+| 17 | `contradicts_payment` (with `TaskOutcomes`): IP's trusted row is paid and the period's due or grace Task was closed as NotApplicable, Extended, Waived or Abandoned, with none completed; or the row is Abandoned, NotPayable, Cancelled or Lapsed and one was closed as Completed or completed with no engine outcome (null in `TaskOutcomes`) | Show |
+| closed or turned off, a period remembered | `right_not_planned` (reason `right_closed` or `scope_off`), once, with the open Tasks; after that `open_tasks_left` | Show |
+| none expected, and no open Task | `nothing_due` (reason) | nothing |
 
 The key is right + slot + period, never the rule. The caller stores `RenewalComparisonOutcome.Remember` only after it has recorded the results; until then "moved", "right not planned" and a person's date come back.
 
@@ -59,7 +59,7 @@ The key is right + slot + period, never the rule. The caller stores `RenewalComp
 
 **A period planned again** (405s). The reader passes the newest attempt per period in `NewestAttempts` (its Task ids, its run, whether a close of it was refused); empty until 405s connects the seam. That attempt alone judges the period. An earlier open Task is `duplicate_task`; earlier closed Tasks, runs and closures give nothing. The attempt's Action is not passed, because no result depends on it. A read that faults is the caller's "could not check".
 
-**Seals.** The reader passes one of four values: `Verified`, `Mismatch`, `MadeBeforeSeal`, `HasNoSeal`; null means the seal cannot be asked yet, and then the creator check alone decides. Only a verified Task counts. A mismatch is left out and the rest of its period is compared. For the two values with no seal, that code is the only result of the period, until the period has an outcome. In all three cases nothing is started and nothing is called deleted. **Many "has no seal" results are raised as one alert by the caller, not one Task per row.**
+**Seals.** The reader passes one of four values: `Verified`, `Mismatch`, `MadeBeforeSeal`, `HasNoSeal`; null means the seal cannot be asked yet, and then the creator check alone decides. Only a verified Task counts. A mismatch is left out and the rest of its period is compared. For the two values with no seal, that code is the only result of the period, until the period has an outcome. In all three cases nothing is started and nothing is called deleted. For a right that is closed or turned off, an open Task with no seal is one of its open Tasks and its seal code is not said; a mismatch keeps its code. **Many "has no seal" results are raised as one alert by the caller, not one Task per row.**
 
 ## The fingerprint: signature and what the caller passes
 
@@ -177,7 +177,7 @@ Each was put in, the tests run, and the file restored byte for byte.
 - **Calendar.** The USPTO calendar covers 2015 to 2037, so a period due later gives `outside_calendar_coverage` and is shown as could not plan.
 - **Rule window.** In an ordinary run a rule whose version window does not contain the date is `RuleNotMatched` even when a fact is missing too. `ExpectedRenewal` asks again without the window, so the check names the missing fact.
 - **A cycle counted from the Action's own date** has no stand-in. No content rule does this, and the pinning test fails if one starts to.
-- **A closed or turned-off right** gets one result at most, so a Task of it that is not verified is not returned by this function; 405l counts those rows itself.
+- **A closed or turned-off right** gets only `right_not_planned`, `open_tasks_left`, `task_changed_outside` and `nothing_due`. A look-alike and a closed Task of it are not returned by this function.
 - **A period IP decided as not payable or cancelled** while the planner still expects it is `equal` with reason `period_decided`: the brief's set has no result for it.
 - **A paid block** is compared with the Tasks of its first period only: a later period it covers has no row of its own, so `contradicts_payment` is not said for it.
 - **A payment made in grace.** `contradicts_payment` is not said when another due or grace Task of the period was completed: that one explains the payment.
@@ -217,15 +217,18 @@ What `RenewalComparison` answers for the expected period N, and for the right:
 | The same, due date passed | `equal` | nothing |
 | Due Task Missed, grace Task open | `equal` | nothing |
 | Row paid; Task closed as NotApplicable, Extended, Waived or Abandoned, none completed | `contradicts_payment`, one for the period | Show |
-| Row abandoned (either way), not payable, cancelled or lapsed; Task closed as Completed | `contradicts_payment`, one for the period | Show |
+| Row abandoned (either way), not payable, cancelled or lapsed; Task closed as Completed, or completed with no engine outcome | `contradicts_payment`, one for the period (null in `TaskOutcomes` for the second) | Show |
+| Row paid; Task completed with no engine outcome | `equal` (`period_decided`): it explains the payment | nothing |
 | Settled period (abandoned too) with an open engine Task, with a seal or without | `open_tasks_left` | Show |
 | Open engine Task with no seal, period not settled | `task_made_before_seal` or `task_has_no_seal`, the only result of the period | Show (the second a fault too) |
 | Engine Task with a seal that does not match, any period | `task_changed_outside` | Show |
 | Another application's or a person's row at the id, a refused close or not | `row_id_taken` | Show |
 | No rule covers the right (no slot), Tasks of any slot open | `open_tasks_left`, by slot and period | Show |
 | No rule covers the right, no open or closed Task to show | `nothing_due` (`no_rule`) | nothing |
-| Scope off, whatever facts are missing, no period remembered | `nothing_due` (`scope_off`) | nothing |
-| Scope off, a period remembered | `right_not_planned` (`scope_off`), once | Show |
+| Right closed, or scope off whatever facts are missing; a period remembered | `right_not_planned` (`right_closed`, `scope_off`), once, with its open engine Tasks, with a seal or without | Show |
+| The same, no period remembered, engine Tasks open, with a seal or without | `open_tasks_left`, by slot and period, on every pass until they are closed | Show |
+| The same, no period remembered, no engine Task open | `nothing_due` (`right_closed`, `scope_off`) | nothing |
+| The same, an engine Task with a seal that does not match | `task_changed_outside`, beside the code for the other open Tasks and not among them | Show |
 | Scope with a code that is not OFF, MONITOR_ONLY or ENGINE_MANAGED | `could_not_plan` (`scope_not_known`) | Show |
 | An earlier period is expected again | `period_moved` for the later one, once | Show |
 
@@ -252,8 +255,8 @@ The lowest open period of the other rows (no outcome or on hold) counts: the pla
 
 - "The due date has passed" is judged on the UTC date of `now`.
 - A period held by `row_id_taken` or `task_changed_outside` does not list its deleted Tasks as well.
-- A native completion (no engine outcome) in a period IP records as abandoned, not payable, cancelled or lapsed is no contradiction: the ruling names Tasks closed as Completed.
-- A scope that is off, or a closed right, gives one result at most, as before.
+- A native completion (no engine outcome) in a period IP records as abandoned, not payable, cancelled or lapsed is a contradiction, because it can mean that the fee was paid (two rulings, below).
+- For a closed right, or a scope that is off, only the open Tasks and those with a seal that does not match are said (two rulings, below).
 
 ### Tests
 
@@ -306,3 +309,33 @@ Seeded faults, each in a copy or restored and compared by hash, each with a time
 | ArchTests classes of the area (purity, rules, renewals, engine writers, IP actions) | 180 passed |
 | `dotnet format whitespace` on the changed files | clean |
 | Full ArchTests, publish size | run by the coordinator |
+
+## Two rulings after fix round 1 (2026-12-23)
+
+**(a) A native completion under a decided row.** A due or grace Task completed with no engine outcome can mean that the fee was paid. Under a trusted row that says Abandoned (either way), Not payable, Cancelled or Lapsed it is `contradicts_payment`, with null for it in `TaskOutcomes`, and still one result for the period. Under a paid row it explains the payment.
+
+**(c) A right that is closed or whose scope is off.** `right_not_planned` is said once when a period is remembered. With nothing remembered its open engine Tasks are said on every pass as `open_tasks_left`, by slot and period, and `nothing_due` only when there are none. An open Task with no seal counts in both. A Task with a seal that does not match has `task_changed_outside` and is not among them.
+
+No code, setting, column or endpoint is new. The tables above are up to date with both.
+
+| Point | Test |
+|---|---|
+| (a) each of the five outcomes | `NativeCompletion_ContradictsTheOutcome` |
+| (a) paid, no outcome in IP, the instruction Task, a Task that is not trusted | `NativeCompletion_IsNoContradiction` |
+| (c) every pass until closed | `NotPlanned_OpenTasksLeft`, `NotPlanned_Once` |
+| (c) by slot and period | `NotPlanned_BySlotAndPeriod` |
+| (c) no seal, a period remembered and not | `NotPlanned_WithNoSeal` |
+| (c) a seal that does not match | `NotPlanned_ChangedOutside` |
+| (c) nothing open, look-alikes, another slot | `NotPlanned_NothingLeft` |
+
+Seeded faults, each in a copy outside the repository; unseeded all 86 comparison tests pass.
+
+| Fault | Tests that fail |
+|---|---|
+| a native completion is not looked for under a decided row; does not explain a payment | 5; 5 |
+| the open Tasks of a right that is not planned are not said | 11 |
+| a Task with no seal is left out of `open_tasks_left`; of `right_not_planned`; of both | 4; 4; 6 |
+| a changed Task is silent; is among the open Tasks; a changed look-alike is said | 2; 5; 2 |
+| a look-alike counts as an open Task | 5 |
+| the open Tasks are grouped by period only | 3 |
+| the remembered period is kept | 1 |
