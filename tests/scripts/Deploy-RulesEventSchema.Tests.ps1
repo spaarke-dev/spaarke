@@ -117,7 +117,8 @@ BeforeAll {
             $f.Writes.Add("value $text solution=$($Headers['MSCRM.SolutionUniqueName'])")
         }
         elseif ($path -match '^environmentvariablevalues\?.*_environmentvariabledefinitionid_value eq (?<id>\S+)$') {
-            $rows = @($f.Values | Where-Object { $_.DefinitionId -eq $Matches.id } | ForEach-Object { @{ environmentvariablevalueid = $_.Id; value = $_.Value; createdon = $_.CreatedOn; modifiedon = $_.ModifiedOn } })
+            $rows = @($f.Values | Where-Object { $_.DefinitionId -eq $Matches.id } | ForEach-Object { @{ environmentvariablevalueid = $_.Id; value = $_.Value; createdon = $_.CreatedOn; modifiedon = $_.ModifiedOn; overriddencreatedon = $_.OverriddenCreatedOn } })
+            if ($path -notmatch 'select=[^&]*overriddencreatedon' -or $f.HideOverriddenCreatedOn) { $rows | ForEach-Object { $_.Remove('overriddencreatedon') } }
             $answer = @{ value = $rows } | ConvertTo-Json -Depth 5
         }
         elseif ($path -ne 'WhoAmI') { throw "fake: unexpected web request $path" }
@@ -148,12 +149,12 @@ BeforeAll {
             UserMembers = @($script:BffApps | ForEach-Object { [pscustomobject]@{ systemuserid = "user-$_"; fullname = "BFF app $_"; applicationid = $_ } }); TeamMembers = @()
             Permissions = [System.Collections.Generic.List[object]]::new(); GrantRefusals = 0; GrantRefusal = ''; CreatesUnsecured = $false
             Definitions = [System.Collections.Generic.List[object]]::new(); Values = [System.Collections.Generic.List[object]]::new(); OtherRunRecords = $null; AllowToken = $false
-            Shares = [System.Collections.Generic.List[object]]::new(); NoMetadataId = $false; Date = 'Wed, 06 Jan 2027 12:00:00 GMT'; RowCreatedOn = '2027-01-05T09:30:16Z'
+            Shares = [System.Collections.Generic.List[object]]::new(); NoMetadataId = $false; HideOverriddenCreatedOn = $false; Date = 'Wed, 06 Jan 2027 12:00:00 GMT'; RowCreatedOn = '2027-01-05T09:30:16Z'
             Attrs = @{ 'sprk_event.sprk_source' = @{ Type = 'Picklist'; Options = @($SourceOptions.Keys | ForEach-Object { @{ Value = [int]$_; Label = $SourceOptions[$_] } }) } }
         }
         if (-not $NoStart) {
             $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; schemaname = 'sprk_RulesSealStartedOn'; type = 100000000; defaultvalue = $null })
-            $global:Fake.Values.Add([pscustomobject]@{ Id = $script:SealStartValueId; DefinitionId = 'def-1'; Value = $script:FirstStart; CreatedOn = '2027-01-05T09:30:16Z'; ModifiedOn = '2027-01-05T09:30:16Z' })
+            $global:Fake.Values.Add([pscustomobject]@{ Id = $script:SealStartValueId; DefinitionId = 'def-1'; Value = $script:FirstStart; CreatedOn = '2027-01-05T09:30:16Z'; ModifiedOn = '2027-01-05T09:30:16Z'; OverriddenCreatedOn = $null })
         }
     }
 
@@ -758,6 +759,8 @@ Describe '-Verify part 2, the start of sealing (task 405h)' {
         @{ Case = 'a row modified after it was created'; Change = { $global:Fake.Values[0].ModifiedOn = '2027-01-05T09:30:17Z' }; Says = 'was modified after it was created' }
         @{ Case = 'a row without createdon'; Change = { $global:Fake.Values[0].CreatedOn = $null }; Says = 'has no readable createdon' }
         @{ Case = 'a row without modifiedon'; Change = { $global:Fake.Values[0].ModifiedOn = $null }; Says = 'has no readable modifiedon' }
+        @{ Case = 'a row with an overriddencreatedon'; Change = { $global:Fake.Values[0].OverriddenCreatedOn = '2027-01-05T09:30:16Z' }; Says = 'has an overriddencreatedon, expected none' }
+        @{ Case = 'an overriddencreatedon that is not in the answer'; Change = { $global:Fake.HideOverriddenCreatedOn = $true }; Says = 'the overriddencreatedon of the value row' }
         @{ Case = 'a start one second in the future'; Change = { $global:Fake.Date = 'Tue, 05 Jan 2027 09:30:14 GMT' }; Says = 'is in the future' }
         @{ Case = 'a start 61 seconds before its row'; Change = { $global:Fake.Values[0].Value = '2027-01-05T09:29:15Z' }; Says = 'is more than one minute from the time its row was created' }
         @{ Case = 'a start 61 seconds after its row'; Change = { $global:Fake.Values[0].Value = '2027-01-05T09:31:17Z' }; Says = 'is more than one minute from the time its row was created' }
