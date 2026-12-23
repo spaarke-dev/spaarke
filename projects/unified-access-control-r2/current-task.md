@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 96 677b7e8079** (started 2026-12-23T06:20:57Z; gate running). Rollback = 95 (e78fd50b83, `C:/wtdep95`).
+> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 96 677b7e8079** (started 2026-12-23T06:20:57Z; **GATE PASS**, all notices sent). Rollback = 95 (e78fd50b83, `C:/wtdep95`).
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. The PC is at 100% CPU: pushes can time out, run them in the background.
 
@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
 | **Owner go, given 2026-12-23** | "1. yes update permissions 2. yes deploy build 96 when ready". Both DONE. |
-| **NEXT ACTION** | Build 96 is LIVE, LIVE notices sent. Gate runs in the background, result in `S/gate96.log` at about 06:55Z. Then: compare with the baseline and Dataverse p95, GATE notices (also provisioning and rules 414), record. `Rules:IpRenewals` settings: none present, checked after the start. |
+| **NEXT ACTION** | Build 97: worktree `C:/wtdep97`, branch deploy/build97 = 677b7e8079 + master b52043428c; compile running in the background (`S/b97-unit.log`, `S/b97-arch.log`). Then ArchTests and the full unit suite in parts (the branch carries contracts-r2 work that is not on master, so master CI does not cover it), push the branch, ask the owner for the go with the exact SHA, BEFORE notices. |
 | **Owner questions OPEN (repeat both in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
@@ -55,7 +55,7 @@ Rate card role (after build 97 is live); `sprk_stageid` security (after a build 
 ## Deploy procedure
 BEFORE notices → t0 file → background from the build worktree, node on PATH: `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev` → "Application started" after t0 in App Insights (appId 6a76b012-46d9-412f-b4ab-4905658a9559) → LIVE notices → background sleep 1700, then `projects/unified-access-control-r2/notes/gate-bff-dev.ps1 -Start <ISO>` → compare with the baseline; check by name that `Rules:IpRenewals:Enabled` is absent (it was before the deploy); compare Dataverse p95 (430 ms peak seen earlier) → GATE notices → record. Never use the `deploy-bff-api.yml` workflow for dev.
 
-**Gate baseline noise:** SECURE-CENSUS warnings 24–48 per 30 min; start-up Redis timeout; Organization.svc 500 (~1); incoming-webhook 401 ~2/day; anonymous GET / and robots 401; #2197 403 by-analysis; #3005 triggerphrases fault; sprk_externalrecordaccesses 400 (~20/day); RetrievePrincipalAccess 404. A restart overlaps old and new process ~20 s.
+**Gate baseline noise:** SECURE-CENSUS warnings 24–48 per 30 min; start-up Redis timeout; HttpClient 15 s timeout a few times a day; Organization.svc 500 (~1); incoming-webhook 401 ~2/day; anonymous GET / and robots 401; #2197 403 by-analysis; #3005 triggerphrases fault; sprk_externalrecordaccesses 400 (~20/day); RetrievePrincipalAccess 404. A restart overlaps old and new process ~20 s.
 
 ## Notice list
 **BEFORE / LIVE / GATE:** ebilling local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6; contracts-r2 local_4b9e6f54-af11-4f41-854e-60f66968649b; field-mapping local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b; word-add-in local_d857e298-8a0c-4815-ae17-ca7e087eafa3; intake local_2df7a54d-6642-484c-b142-188761c4df4e; ai-consolidation local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f; rules-engine local_4d54f7e0-1205-4439-b10a-98168ef2752f; messaging-r4 local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca; ontology local_b4304758-3423-4111-9df5-9f6286f31743; ip-module local_81160a7a-39e8-4363-82bb-3c1491cfb17d; onboarding local_88c89de6-2882-460f-aa55-f624cc20a6fd; rules 414 local_40bb426b-9bac-41c2-a50a-b7093d6ec210. **GATE only:** provisioning local_c07833dc-a83d-4b31-af51-ec9ad3fd594f. **Task sessions:** rules 412 local_52bf83b9-7ac4-4740-9c89-e8672c8ec736; rules 409c/408b local_864c1c8b-d082-4476-ab70-226d6b6a85c0.
