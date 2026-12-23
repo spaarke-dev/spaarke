@@ -71,8 +71,12 @@ public sealed class StandingInstructionTests
 
             // What the plan says and does. A row with no due date is the one state no plan can show, because the engine dates every period it raises:
             // there the planner's rule is asked directly.
-            Check("StandingDecision", expected.Code == "ASK" ? "NONE" : expected.Code, raise.StandingDecision);
-            Check("the diagnostics", 0, plan.Diagnostics.Count);
+            // UNKNOWN (fact contract 1.7.0) decides nothing: planned as for ASK, with one finding that names the fact and the code.
+            var unknown = expected.Code == "UNKNOWN";
+            Check("StandingDecision", expected.Code == "ASK" || unknown ? "NONE" : expected.Code, raise.StandingDecision);
+            Check("the diagnostics", unknown ? 1 : 0, plan.Diagnostics.Count);
+            Check("the finding of an unknown code", unknown, plan.Diagnostics.Any(d => d.Kind == PlanDiagnosticKind.ContentDefect && d.MemberKey == "period:" + period.Number
+                && d.Message.Contains("'UNKNOWN' (" + probe.LevelCodeFact + ")", StringComparison.Ordinal)));
             var decided = expected.Standing != InstructionLevelCases.Undecided;
             if (period.DueDate is null)
             {
