@@ -31,7 +31,7 @@ public static class RuleValidator
     /// <summary>
     /// The one check behind <see cref="DiagnosticCodes.CycleServiceStartRefused"/> (task 405i): why <paramref name="cycle"/> is refused, or null.
     /// A cycle that sets <c>paidOtherChannelBeforeServiceStart</c> is refused until the conditions in the 405i brief are met. This validator asks
-    /// it (save and publish), the release importer asks it before anything is stored, and the planner asks it for a rule that is already stored.
+    /// it (save, publish and release import), and the planner asks it for a rule that is already stored.
     /// </summary>
     public static string? ServiceStartRefusal(ParametersCycleSchedule? cycle) =>
         cycle is { PaidOtherChannelBeforeServiceStart: true }

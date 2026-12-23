@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Tests.Model;
 using Spaarke.Rules.Validation;
 using Xunit;
 
@@ -36,6 +37,38 @@ public class ContentReleaseValidatorTests
         var map = JsonNode.Parse(File.ReadAllText(DraftUsMapPath()))!;
         var catalog = ReleaseCases.CatalogFor(map);
         return ContentReleaseValidator.CheckSignalMap(catalog, ReleaseCases.LoadMap(map), "US.json");
+    }
+
+    [Fact(DisplayName = "405t: CheckRelease asks the rule validator for each rule, then the catalog and signal-map checks, and names the file of each finding")]
+    public void CheckReleaseIsEveryCheck()
+    {
+        var good = ValidatorTestSupport.Example("rule.valid.watch.json");
+        var references = ReferenceFixtures.For(good, []);
+        var uncited = good.DeepClone().AsObject();
+        uncited["sources"] = new JsonArray();
+        var map = JsonNode.Parse(File.ReadAllText(RuleTestContent.ExamplePath("signal-map.valid.us-pat.json")))!;
+        CatalogSource[] rules = [new("a.json", good.ToJsonString()), new("b.json", uncited.ToJsonString()), new("c.json", "{}")];
+
+        var report = ContentReleaseValidator.CheckRelease(rules, references.Context(RuleValidationStage.Publish), [new("map.json", ReleaseCases.LoadMap(map))]);
+
+        Assert.Equal([DiagnosticCodes.SourcesMissing], report.Diagnostics.Where(d => d.Source == "b.json").Select(d => d.Code));
+        Assert.Equal([DiagnosticCodes.SchemaViolation], report.Diagnostics.Where(d => d.Source == "c.json").Select(d => d.Code));
+        Assert.Contains(report.Diagnostics, d => d.Source == "map.json" && d.Code == DiagnosticCodes.SignalMapUnknownActionType);
+        Assert.DoesNotContain(report.Diagnostics, d => d.Source == "a.json");
+        var sameCode = ReleaseCases.LoadCatalog(ReleaseCases.CatalogJson("PAT.SAME.CODE", "PAT.SAME.CODE"));
+        Assert.Equal(
+            [DiagnosticCodes.CodeUsedAsActionAndTask],
+            ContentReleaseValidator.CheckRelease([], new RuleValidationContext { Catalog = sameCode }, []).Diagnostics.Select(d => d.Code));
+    }
+
+    [Fact(DisplayName = "405t: the draft and citation findings are RV026 on a migrated or Helios draft, and no other code or tier")]
+    public void DraftCitationFindings()
+    {
+        var found = DiagnosticCodes.All
+            .SelectMany(c => new ContentAssurance?[] { null, ContentAssurance.MigratedDraft, ContentAssurance.HeliosDraft, ContentAssurance.AuthoredDraft }, (c, tier) => (c.Code, Tier: tier))
+            .Where(x => DiagnosticCodes.IsDraftCitationFinding(x.Code, x.Tier));
+
+        Assert.Equal([("RV026", ContentAssurance.MigratedDraft), ("RV026", ContentAssurance.HeliosDraft)], found.Select(x => (x.Code, x.Tier!.Value)));
     }
 
     [Fact(DisplayName = "The draft US signal map: exactly the ten duplicate signals of task 115 are flagged, and nothing else is a conflict")]

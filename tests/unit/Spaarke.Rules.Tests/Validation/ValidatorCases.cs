@@ -25,8 +25,10 @@ internal enum CaseRefs
 /// One must-fire or must-not-fire case of one diagnostic code. A must-fire case edits a valid 001 example (or uses an invalid one)
 /// so that exactly the rule of the code is broken, and expects that code at the pointer. A must-not-fire case is the neighbour on
 /// the other side of the boundary and expects the code absent. <see cref="Pointer"/> <c>*</c> means "any pointer".
+/// <see cref="Files"/> gives the same case as the content files of a release (the edited rule or map, and the reference data that fits the
+/// unedited one), which the release import's tests post (spaarke-rules-engine-r1 task 405t; linked into Sprk.Bff.Api.Tests).
 /// </summary>
-internal sealed record ValidatorCase(string Code, bool Fires, string Name, string Pointer, Func<RuleValidationReport> Run)
+internal sealed record ValidatorCase(string Code, bool Fires, string Name, string Pointer, Func<RuleValidationReport> Run, Func<IReadOnlyList<ReleaseFile>> Files)
 {
     internal string Id => Code + (Fires ? " fires: " : " quiet: ") + Name;
 }
@@ -54,10 +56,10 @@ internal static class ValidatorCases
     internal static IEnumerable<object[]> QuietRows() => All.Where(c => !c.Fires).Select(c => new object[] { c.Id });
 
     private static ValidatorCase Fire(string code, string name, string example, Action<JsonObject>? edit, string pointer = "*", CaseRefs refs = CaseRefs.None, (string Action, string Name, string Type)[]? facts = null, string[]? integerParams = null) =>
-        new(code, true, name, pointer, () => Run(example, edit, refs, facts, integerParams));
+        new(code, true, name, pointer, () => Run(example, edit, refs, facts, integerParams), () => FilesOf(example, edit, refs, facts, integerParams));
 
     private static ValidatorCase Quiet(string code, string name, string example, Action<JsonObject>? edit = null, CaseRefs refs = CaseRefs.None, (string Action, string Name, string Type)[]? facts = null, string[]? integerParams = null) =>
-        new(code, false, name, "*", () => Run(example, edit, refs, facts, integerParams));
+        new(code, false, name, "*", () => Run(example, edit, refs, facts, integerParams), () => FilesOf(example, edit, refs, facts, integerParams));
 
     private static RuleValidationReport Run(string example, Action<JsonObject>? edit, CaseRefs refs, (string Action, string Name, string Type)[]? facts, string[]? integerParams)
     {
@@ -71,6 +73,14 @@ internal static class ValidatorCases
         };
         edit?.Invoke(rule);
         return ValidatorTestSupport.Validate(rule, context);
+    }
+
+    private static IReadOnlyList<ReleaseFile> FilesOf(string example, Action<JsonObject>? edit, CaseRefs refs, (string Action, string Name, string Type)[]? facts, string[]? integerParams)
+    {
+        var rule = ValidatorTestSupport.Example(example);
+        var references = refs == CaseRefs.PublishBare ? [] : ReferenceFixtures.For(rule, facts ?? [], integerParams).Files;
+        edit?.Invoke(rule);
+        return [new ReleaseFile(ReleaseArtifactKinds.Rule, rule.ToJsonString()), .. references];
     }
 
     private static Action<JsonObject> Set(string pointer, JsonNode? value) => r => JsonEdit.Set(r, pointer, value?.DeepClone());

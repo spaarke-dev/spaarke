@@ -293,6 +293,18 @@ public static class DiagnosticCodes
         Info(SignalMapDuplicate, nameof(SignalMapDuplicate), ContentSeverity.Warning, "Two signal-map entries overlap and the resolver settles them (interchangeable, or deliberate precedence)."),
     ];
 
+    /// <summary>
+    /// The draft and citation findings: <see cref="SourcesMissing"/> on a <c>migrated-draft</c> or <c>helios-draft</c> rule, which carries no
+    /// citation until counsel adds one. The one statement of which findings these are (spaarke-rules-engine-r1 tasks 213 and 405t):
+    /// <c>build-bundle --allow-uncited-drafts</c> makes them warnings, and a release import reports them and does not refuse the release. An
+    /// <c>authored-draft</c> rule needs a citation at every stage, so the same code on one is not a draft finding.
+    /// </summary>
+    /// <param name="code">The finding's code.</param>
+    /// <param name="assurance">The tier of the rule the finding is about; null when the rule did not load or the finding is about no rule.</param>
+    public static bool IsDraftCitationFinding(string code, ContentAssurance? assurance) =>
+        string.Equals(code, SourcesMissing, StringComparison.Ordinal)
+        && assurance is ContentAssurance.MigratedDraft or ContentAssurance.HeliosDraft;
+
     /// <summary>The catalog entry of <paramref name="code"/>, or null.</summary>
     public static DiagnosticCodeInfo? Find(string code) => All.FirstOrDefault(c => string.Equals(c.Code, code, StringComparison.Ordinal));
 
