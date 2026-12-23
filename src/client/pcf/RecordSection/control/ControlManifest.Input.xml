@@ -3,7 +3,7 @@
   <!-- NOTE: no attribute VALUE in this file may contain an apostrophe.
        `pac solution import` rejects the solution with noAposStringType.
        Apostrophes inside XML comments are fine. -->
-  <control namespace="Spaarke.Records" constructor="RecordSection" version="1.0.3"
+  <control namespace="Spaarke.Records" constructor="RecordSection" version="1.0.4"
            display-name-key="Spaarke Record Section"
            description-key="Read-only titled section of stored values for any Dataverse form, laid out by the layoutJson property. Optional collapse, Refresh button and toolbar slots. Entity and record are self-detected from the form context."
            control-type="virtual">

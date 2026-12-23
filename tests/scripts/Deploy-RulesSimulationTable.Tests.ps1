@@ -462,7 +462,17 @@ Describe 'conflicts stop with exit 2 and write nothing further (must fire)' {
         $global:Fake.Profiles['w-1'].members += @{ systemuserid = 'u2'; fullname = 'A Person'; applicationid = $null }
         $r = Invoke-Script @{ Apply = $true; IncludeStoredFile = $true }
         $r.Exit | Should -Be 2
-        $r.Out | Should -Match "HUMAN member 'A Person'"
+        $r.Out | Should -Match "HUMAN member 'u2'"
+        $r.Out | Should -Not -MatchExactly 'A Person' -Because 'a member is named by its id only'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+    It 'a team in the writer profile' {
+        New-Fake
+        $global:Fake.Profiles['w-1'].teams += @{ teamid = 't2'; name = 'A Team' }
+        $r = Invoke-Script @{ Apply = $true; IncludeStoredFile = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match "has TEAM 't2' as a member"
+        $r.Out | Should -Not -MatchExactly 'A Team' -Because 'a member is named by its id only'
         $global:Fake.Writes.Count | Should -Be 0
     }
     It 'a missing reader profile' {

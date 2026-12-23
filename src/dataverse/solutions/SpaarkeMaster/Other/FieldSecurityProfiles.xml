@@ -1186,6 +1186,46 @@
         <CanCreate>0</CanCreate>
         <CanReadUnmasked>0</CanReadUnmasked>
       </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_createdbyperson</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_releasedby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_rolledbackby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_stagedby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_triggerpolicyrequestedby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
     </FieldPermissions>
   </FieldSecurityProfile>
   <FieldSecurityProfile name="Spaarke BFF-Managed Field Writers" description="Read/Create/Update on columns ONLY the BFF writes (sprk_createdbyperson; task 150 adds sprk_issecure). Members: the BFF application user(s) ONLY. unified-access-control-r2 task 133." fieldsecurityprofileid="{917b64c5-47bf-f111-a05b-3833c5e9614d}">
@@ -2438,6 +2478,46 @@
         <CanCreate>4</CanCreate>
         <CanReadUnmasked>0</CanReadUnmasked>
       </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_createdbyperson</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_releasedby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_rolledbackby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_stagedby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_importbatch</EntityName>
+        <AttributeName>sprk_triggerpolicyrequestedby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
     </FieldPermissions>
   </FieldSecurityProfile>
   <FieldSecurityProfile name="Spaarke Identity Link Readers" description="Read on contact.sprk_externalobjectid, the identity plane and identity collision columns, and systemuser.sprk_primarycontact for every user (associated with every business unit default team). Without Read a secured column is HIDDEN. Task 141." fieldsecurityprofileid="{5d02ed7f-89be-f111-aaaf-0022482913fc}">
@@ -2624,6 +2704,58 @@
       </FieldPermission>
     </FieldPermissions>
   </FieldSecurityProfile>
+  <FieldSecurityProfile name="Spaarke IP Inventor Personal Data" description="Read, create and update on the inventor personal-data columns of sprk_ipinventor and sprk_ipinventorlink (nationality, residence, mailing address, employee or HR id, as-filed address and nationality). Members: IP role holders and the BFF application users that write these columns (the owner decides who). spaarke-ip-module-r1 task 014, NFR-04, ADR-015." fieldsecurityprofileid="{ab28458b-2b8d-4662-bc08-81ba96f62389}">
+    <FieldPermissions>
+      <FieldPermission>
+        <EntityName>sprk_ipinventor</EntityName>
+        <AttributeName>sprk_residence</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipinventorlink</EntityName>
+        <AttributeName>sprk_asfiledaddress</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipinventor</EntityName>
+        <AttributeName>sprk_mailingaddress</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipinventor</EntityName>
+        <AttributeName>sprk_employeeid</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipinventor</EntityName>
+        <AttributeName>sprk_nationality</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ipinventorlink</EntityName>
+        <AttributeName>sprk_asfilednationality</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+    </FieldPermissions>
+  </FieldSecurityProfile>
   <FieldSecurityProfile name="Spaarke Ontology Writer Field Writers" description="Read/Create/Update on sprk_createdbyperson for sprk_budgetrevision, sprk_decisionrecord, sprk_signal ONLY. Members: the ontology writer application user ONLY. ontology-platform-r1 D-136 (task 147)." fieldsecurityprofileid="{b710d90c-0f27-4d6a-a146-2769c8aa921f}">
     <FieldPermissions>
       <FieldPermission>
@@ -2757,6 +2889,14 @@
       <FieldPermission>
         <EntityName>sprk_ruleset</EntityName>
         <AttributeName>sprk_appliedon</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_event</EntityName>
+        <AttributeName>sprk_engineseal</AttributeName>
         <CanRead>4</CanRead>
         <CanUpdate>4</CanUpdate>
         <CanCreate>4</CanCreate>

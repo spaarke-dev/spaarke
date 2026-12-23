@@ -1,3 +1,4 @@
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 
 namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;

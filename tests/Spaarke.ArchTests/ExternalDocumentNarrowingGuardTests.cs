@@ -1386,6 +1386,8 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::ResumeAsync"] = "Writes sprk_processingjob only (RunEntity): puts a failed rules run back to InProgress (spaarke-rules-engine-r1 task 401); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Store.ReleaseImporter::ImportAsync"] =
             "Writes sprk_ruleset only: the conditional Draft -> Published publish of a rules release (statecode, statuscode, applied-on, applied-by, effective-from; literal keys built in the method; PR #3971 review P2); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore::MovePointerAsync"] =
+            "Writes sprk_policy only (PolicyTable): the conditional move of the docketing settings policy's sprk_currentversion pointer (one literal key built in the method; spaarke-rules-engine-r1 task 418); no document column.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the run state plus run columns its handler passes (status, stage, dates, codes, harness key, output-document lookup).",
@@ -1466,6 +1468,9 @@ public class ExternalDocumentNarrowingGuardTests
             "Writes only sprk_billingexport (BatchLookup, an EntityReference to the batch) on sprk_invoice, a literal key (the claim, conditional on the row version read).",
         ["Sprk.Bff.Api.Services.Finance.ApExportService::ReleaseClaimAsync"] =
             "Clears only sprk_billingexport (BatchLookup, DBNull) on sprk_invoice, a literal key, under the version just read.",
+        ["Sprk.Bff.Api.Services.Finance.RateCardImportService::PublishAsync"] =
+            "ISS-084: literal table sprk_ratecard, literal columns statecode and statuscode (Draft to Published), conditional on the row version "
+            + "just read (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 151c-1a: Email to AP / Mark Sent to AP set the batch's Sent to AP Date once, conditional on the row version read.
         ["Sprk.Bff.Api.Services.Finance.ApExportDeliveryService::SetSentToApDateIfEmptyAsync"] =
             "Writes only sprk_senttoapdate on sprk_billingexport (a literal key, never a document), only when the date was empty, under the version just read.",

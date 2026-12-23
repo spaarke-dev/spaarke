@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using SearchIndexColumns = Sprk.Bff.Api.Services.Ai.SearchIndexNameResolver;
@@ -53,12 +54,10 @@ internal static partial class RecordTableRules
     /// never honoured. (Was <c>OwnedChildWrite.ServerOwnedColumns</c>, which is now a view over this set.) The creator
     /// person (<see cref="RecordCreatorPerson.Column"/>) is refused alongside these by
     /// <see cref="RecordCreatorPerson.NamesColumn"/>, on the tables that carry it.
+    /// <para>Data-onboarding task 015 step 3b: the members live in <see cref="RecordColumnSets.CommonServerOwnedColumns"/>,
+    /// which the onboarding bulk checks read too. This is that set, not a copy.</para>
     /// </summary>
-    internal static readonly IReadOnlySet<string> CommonServerOwnedColumns = Columns(
-        "ownerid", "owninguser", "owningteam", "owningbusinessunit",
-        "createdby", "createdon", "createdonbehalfby",
-        "modifiedby", "modifiedon", "modifiedonbehalfby",
-        "overriddencreatedon", "importsequencenumber");
+    internal static readonly IReadOnlySet<string> CommonServerOwnedColumns = RecordColumnSets.CommonServerOwnedColumns;
 
     /// <summary>
     /// The invoice family's core-record lookups on <paramref name="table"/>: a family row names exactly ONE core record, so
@@ -78,9 +77,11 @@ internal static partial class RecordTableRules
     /// own SPE container, the secure business unit it is isolated in, and its Access Permission. Was the child-records
     /// route's own list for a work assignment (ontology task 046, D-113 / task 175); now the ONE set, refused at step 2 of
     /// every create path, on a matter, a project and a work assignment alike.
+    /// <para>Data-onboarding task 015 step 3b: the members live in <see cref="RecordColumnSets.RootServerOwnedColumns"/>;
+    /// <c>RecordColumnSetsTests</c> pins them equal to <see cref="SecurableEntityRegistry.SecurityBusinessUnitAttribute"/> and
+    /// <see cref="InheritedAccessPermission.Column"/>.</para>
     /// </summary>
-    private static readonly IReadOnlySet<string> RootServerOwnedColumns = Columns(
-        "sprk_containerid", SecurableEntityRegistry.SecurityBusinessUnitAttribute, InheritedAccessPermission.Column);
+    private static readonly IReadOnlySet<string> RootServerOwnedColumns = RecordColumnSets.RootServerOwnedColumns;
 
     /// <summary>
     /// ebilling-r1 FR-05 (ISS-010, #1973; #1911, merged): the invoice-family core-record rule — an invoice-family row names
@@ -161,13 +162,17 @@ internal static partial class RecordTableRules
     /// declaring them here cannot create a static-initialisation cycle. Declared before <see cref="All"/>.
     /// <c>internal</c> (#2251): the update side reads the same set (<c>InheritedAccessPermission.SecureRootColumns</c>,
     /// refused to the app-only generic writers on every root), so create and update cannot drift.
+    /// <para>Data-onboarding task 015 slice 4b (uac-r2, 2026-12-20): derived from the one definition,
+    /// <see cref="RecordColumnSets.SecureRootColumns"/> without the container (<c>RecordContainerResolver.ContainerColumn</c>), in
+    /// ordinal order. <c>RecordColumnSetsTests</c> pins it equal to the secure flag, the Access Permission, the access record and the
+    /// secure business unit (<see cref="SecurableEntityRegistry"/>, <see cref="InheritedAccessPermission.Column"/>,
+    /// <c>AccessInheritance.Column</c>).</para>
     /// </summary>
     internal static readonly IReadOnlyList<string> SecureRootAccessColumns =
     [
-        SecurableEntityRegistry.SecureFlagAttribute,
-        InheritedAccessPermission.Column,
-        Sprk.Bff.Api.Services.Access.AccessInheritance.Column,
-        SecurableEntityRegistry.SecurityBusinessUnitAttribute,
+        .. RecordColumnSets.SecureRootColumns
+            .Where(column => !string.Equals(column, Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ContainerColumn, StringComparison.OrdinalIgnoreCase))
+            .Order(StringComparer.Ordinal),
     ];
 
     /// <summary>
@@ -196,9 +201,9 @@ internal static partial class RecordTableRules
             // #2220: and the secure flag and access columns (SecureRootAccessColumns): the BFF's own on a matter, as on a
             // project and a work assignment.
             MappingProtectedColumns = Columns(
-                ["sprk_matternumber", "ownerid", "sprk_containerid", RecordCreatorPerson.Column, .. SecureRootAccessColumns]),
+                [RecordColumnSets.MatterNumberColumn, "ownerid", "sprk_containerid", RecordCreatorPerson.Column, .. SecureRootAccessColumns]),
             // scripts/Set-RecordNumberingSchema.ps1: MAT-{SEQNUM:6}, alternate key sprk_MatterNumber.
-            AutonumberColumn = "sprk_matternumber",
+            AutonumberColumn = RecordColumnSets.MatterNumberColumn,
             ForPerson = new ForPersonLookup("sprk_assignedtointernal", "contact"),
             ServerDefaults =
             [
@@ -229,9 +234,9 @@ internal static partial class RecordTableRules
             // #2220: and the access columns (SecureRootAccessColumns), so the Office path and the unified create protect the
             // same four as a matter and a work assignment.
             MappingProtectedColumns = Columns(
-                ["sprk_projectnumber", "ownerid", "sprk_containerid", RecordCreatorPerson.Column, .. SecureRootAccessColumns]),
+                [RecordColumnSets.ProjectNumberColumn, "ownerid", "sprk_containerid", RecordCreatorPerson.Column, .. SecureRootAccessColumns]),
             // scripts/Set-RecordNumberingSchema.ps1: PRJ-{SEQNUM:6}, alternate key sprk_ProjectNumber.
-            AutonumberColumn = "sprk_projectnumber",
+            AutonumberColumn = RecordColumnSets.ProjectNumberColumn,
             ForPerson = new ForPersonLookup("sprk_assignedtointernal", "contact"),
             ServerDefaults =
             [
@@ -302,15 +307,17 @@ internal static partial class RecordTableRules
             // budget's (task 167, D-193). The platform fills it; no code sets it, and a field-mapping rule may not either.
             // spaarke-rules-engine-r1 task 305 (FR-14): nor the origin, nor the engine's stamps (below).
             MappingProtectedColumns = Columns([
-                "sprk_eventnumber",
+                RecordColumnSets.EventNumberColumn,
                 Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.Source,
                 .. Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly]),
-            AutonumberColumn = "sprk_eventnumber",
+            AutonumberColumn = RecordColumnSets.EventNumberColumn,
             // spaarke-rules-engine-r1 task 305 (FR-14; uac-r2 U1-U2 mechanism, the sprk_invoice precedent): the rule key, version, release,
             // content hash, run, block, claim, intake and outcome stamps are written only by the engine route (EngineEventWriter), so every
             // generic writer is refused a payload naming one, whoever it writes as. A person may still edit every other column of an
             // engine-created Task; its stamps stay as the engine wrote them.
-            WriterOnlyColumns = Columns([.. Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly]),
+            // Data-onboarding task 015 step 4a: the shared set (RecordColumnSets.EventWriterOnlyColumns), pinned equal to
+            // EngineEventColumns.WriterOnly, so the bulk path's row-1 check reads the same columns.
+            WriterOnlyColumns = RecordColumnSets.EventWriterOnlyColumns,
             // Task 305: the origin (sprk_source; Engine = 5 is the engine route's) is set at create and fixed after it on every BFF update
             // path, so no update makes a person's Task an engine one or the reverse.
             FixedAfterCreateColumns = Columns(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.Source),
@@ -372,7 +379,7 @@ internal static partial class RecordTableRules
             // Task 017 (owner decision 2b): and refused in a caller's payload — the access record is never a caller's to
             // name, for any principal (a system principal is refused it at step 2 too, with every other column an app-only
             // write is refused: InheritedAccessPermission.RefuseAppOnlyWrite). sprk_accesspermission stays the caller's.
-            TableServerOwnedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
+            TableServerOwnedColumns = Columns(RecordColumnSets.DocumentAccessRecordColumn),
         },
         new RecordTableRule
         {
@@ -400,8 +407,9 @@ internal static partial class RecordTableRules
         // ebilling-r1 DEF-061 (owner-approved schema change, 2026-11-09): the Procedure Version's publish stamp. Only ProcedureService.PublishVersionAsync
         // writes it, and the resolver reads "this version opened a window" from it, so no generic writer that asks InheritedAccessPermission.RefuseAppOnlyWrite
         // (a field-mapping rule, an AI output mapping, the Update Record node, the record-creation mapping) sets, moves or clears it: a user-set stamp
-        // would make a never-published Draft hold work as a gap, and a cleared one would hide a published version's window. Registered for those two
-        // columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
+        // would make a never-published Draft hold work as a gap, and a cleared one would hide a published version's window. ISS-082 (uac-r2 review of
+        // PR #4460) adds the version's Procedure lookup: the column is set by its own writer (ProcedureService.CreateVersionAsync), once, at create.
+        // Registered for those two columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
         // create is refused (GenericCreateOnlyRefused): RecordCreationService answers record_creation.table_unsupported, the same as for an unregistered
         // table, and the chat create tool answers in its own words (DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage). Repair
         // skips the table (RecordCreationService.AppendOnlyTables) because it has no generic owner to repair.
@@ -409,8 +417,12 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_procedureversion",
             Kind = RecordTableKind.Child,
-            MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
-            WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
+            MappingProtectedColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
             GenericCreateOnlyRefused = true,
         },
         // spaarke-ai-platform-consolidation-r1 task 062, uac-r2 review (2026-12-10): the columns the run row's read decision reads
@@ -488,6 +500,19 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_communication",
             Kind = RecordTableKind.Child,
+            // #4311: a communication records its own narrowing (InheritedAccessPermission.RecordTables), so its access record is the
+            // BFF's alone, as a document's is: never written by a field-mapping rule, and refused in a caller's payload. The BFF
+            // binds it into the app-only create itself (RecordCreationService.BindInCreateAccessPermission). The column is
+            // field-secured to the BFF's writer profile (scripts/Set-AccessInheritanceSchema.ps1).
+            MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
+            // Data-onboarding task 015 step 4a: the shared name (RecordColumnSets.CommunicationAccessRecordColumn), pinned equal to
+            // AccessInheritance.Column, so the bulk path's row-1 check reads the same column.
+            TableServerOwnedColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn),
+            // And refused in every UPDATE payload, the writers that write AS the person included (the child-records update and
+            // re-file cores, the chat update tool, the persister): the column is field-secured, so without this a caller's
+            // PATCH naming it failed in Dataverse instead of with the BFF's refusal. sprk_accesspermission is NOT here: a
+            // person sets it by hand, and that is the narrowing the record keeps (as on a document).
+            WriterOnlyColumns = Columns(RecordColumnSets.CommunicationAccessRecordColumn),
             ForPerson = new ForPersonLookup("sprk_sentby", "systemuser"),
             ServerDefaults = [ChatCallerIsTheForPerson("sprk_sentby")],
             OwnershipException = new NamedRule(
@@ -572,6 +597,92 @@ internal static partial class RecordTableRules
             CreatedOnlyByItsWriter = true,
         },
 
+        // ── The rules engine's simulation and recalculation runs: written only by its typed writers (spaarke-rules-engine-r1 task 413a-2, D4) ──
+        // A sprk_rulesimulation row is an impact report (task 414) or a recalculation change set (Services/Rules/Recalculation/ChangeSetStore):
+        // its counts, status and report-file lookup are what an approver approves and what rollback reads, and no person ever writes the table
+        // (docs/data-model/sprk_rulesimulation.md: Create, Write and Delete for the BFF application user only). The generic paths run app-only
+        // as that same user, so a playbook's Update Record node, an output mapping or the field-mapping push could otherwise re-point the report
+        // or change the counts of a change set, and a generic delete would remove a rollback record. So, as for sprk_processingjob (the uac-r2
+        // follow-up of task 401), every generic create, update and delete is refused for every identity (CreatedOnlyByItsWriter). That covers,
+        // and is stricter than, the uac-r2 review 10.2 condition (generic create refused, every column but sprk_name writer-only): sprk_name is
+        // refused too, because a writer-only table needs no generic writer at all. Nothing else is declared: the table is not mapped, owned or
+        // repaired here (the repair pass skips a writer-only table), it is not a child of any record (no census, lineage or secure-role entry,
+        // uac-r2 review 10.2), and its owner is resolved by its writer with no parents.
+        new RecordTableRule
+        {
+            Table = "sprk_rulesimulation",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
+
+        // ── The rules engine's reminder rows: written only by its typed writer (spaarke-rules-engine-r1 task 412) ──
+        // A sprk_docketreminder row silences, moves or records a Task's reminder (docs/data-model/sprk_docketreminder.md). The generic writers run
+        // app-only as the user the sweep trusts, so a playbook or a field-mapping push could otherwise suppress a deadline's reminder. Every generic
+        // create, update and delete is refused for every identity, as for sprk_rulesimulation; Services/Rules/Sweeps/Reminder/ReminderStore writes it.
+        new RecordTableRule
+        {
+            Table = "sprk_docketreminder",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
+
+        // ── Policies and policy versions: the columns that decide which rule is in force (uac-r2 pass 1 on spaarke-rules-engine-r1 task 418, item 2) ──
+        // uac-r2 ruling on the fix round: every column that changes what is in force, not only the body. The policy: its current-version pointer,
+        // code, domain, enabled switch, rule set and record (sprk_matter: a record rule's record), and its state and status. The version: its body,
+        // in-force dates, number, rule type, policy, publish state (only Published versions load), proposal status, Procedure Version and base
+        // version, and its state and status (deactivating a version must not go through a generic path). There is no Mandatory column: Mandatory
+        // is a member's class inside sprk_rulebody. A generic delete of either table is refused too (GenericDeleteOnlyRefused).
+        // A sprk_policy row's current-version pointer, code and domain decide which rule body is in force and for whom (the docketing
+        // settings DK-SETTINGS, a billing rule, an ontology policy); a sprk_policyversion row's body, dates, number, type and policy ARE the
+        // rule. The generic writers run app-only, so a playbook's Update Record node, an output mapping or the field-mapping push could
+        // otherwise put settings or a rule in force that no administrator applied. Every generic writer that asks
+        // InheritedAccessPermission.RefuseAppOnlyWrite (and the chat update tool, the child routes and the persister, which ask
+        // RefuseWriterOnlyColumns) is refused a payload naming any of these columns, for every identity. Columns, not the whole table
+        // (CreatedOnlyByItsWriter): the Billing and Ontology Administrator roles write both tables natively, as the person, through
+        // RuleSetService, ProcedureAssignmentService and the ontology admin services, and a writer-only table admits no person-role write
+        // (FeatureRolePrivilegeGuardTests, "native write hardening"). The typed writers ask no refusal (IGenericEntityService or their own
+        // run-as-user client), so they are unaffected. Both tables are created only by those writers, so the generic create stays refused
+        // (GenericCreateOnlyRefused; before the entries it was record_creation.table_unsupported, an unregistered table), and Repair and the
+        // repair pass do not touch them (RecordCreationService.NotCreatedHereTables). Grep proof: task-418-admin-settings.md, "uac-r2 pass 1 fixes".
+        new RecordTableRule
+        {
+            Table = "sprk_policy",
+            Kind = RecordTableKind.Child,
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.CurrentVersionColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.PolicyCodeColumn,
+                Sprk.Bff.Api.Services.Signals.RuleDomains.PolicyDomainColumn,
+                "sprk_enabled",
+                "sprk_ruleset",
+                "sprk_matter",
+                "statecode",
+                "statuscode"),
+            GenericCreateOnlyRefused = true,
+            GenericDeleteOnlyRefused = true,
+        },
+        new RecordTableRule
+        {
+            Table = "sprk_policyversion",
+            Kind = RecordTableKind.Child,
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.RuleBodyColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.InForceFromColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.InForceToColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.VersionNumberColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.RuleTypeColumn,
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.VersionPolicyColumn,
+                Sprk.Bff.Api.Services.Finance.RuleSetService.PublishStateColumn,
+                Sprk.Bff.Api.Services.Finance.RuleSetService.ProcedureVersionColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureAssignmentService.BasedOnVersionColumn,
+                "sprk_proposalstatus",
+                // uac-r2 pass 2 F4-1: who authored a version (the settings-versions route and the ontology history show it).
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.AuthoredByColumn,
+                "statecode",
+                "statuscode"),
+            GenericCreateOnlyRefused = true,
+            GenericDeleteOnlyRefused = true,
+        },
+
         // ── The notification outbox: written only by OutboxService (see #4168) ──────────────────────────────────────────
         // A sprk_notificationoutbox row is a pending notice the delivery drain pushes to its owner. Its one writer is OutboxService, which
         // creates (WriteAsync) and dismisses (DismissAsync) through IGenericEntityService, the BFF's app-only connection, and asks no generic
@@ -628,13 +739,16 @@ internal static partial class RecordTableRules
     {
         ArgumentNullException.ThrowIfNull(keys);
         var keyList = keys as IReadOnlyCollection<string> ?? keys.ToList();
-        if (Find(table) is not { FixedAfterCreateColumns.Count: > 0 } rule)
+        if (Find(table) is not { } rule || (rule.FixedAfterCreateColumns.Count == 0 && rule.AutonumberColumn is null))
             return InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList);
 
         // Trimmed after the normalization too, so a space before the '@' of a bind key ("sprk_corerecordtype @odata.bind")
-        // still names its column.
+        // still names its column. The table's autonumber column (RecordTableRule.AutonumberColumn: the record number the
+        // platform fills at create) is fixed after create too: no generic update path renumbers a record, as no create path
+        // may set the number.
         var named = keyList.Select(k => Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(k).Trim())
-            .FirstOrDefault(rule.FixedAfterCreateColumns.Contains);
+            .FirstOrDefault(c => rule.FixedAfterCreateColumns.Contains(c)
+                                 || string.Equals(c, rule.AutonumberColumn, StringComparison.OrdinalIgnoreCase));
         return named is null
             ? InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList)
             : RecordOwnerResolution.Refused(FixedAfterCreateReasonCode,
@@ -710,10 +824,12 @@ internal static partial class RecordTableRules
     /// only: it reads nothing, so it answers the same for any record, identity and approval. The table is matched trimmed and in any
     /// case. The only generic delete whose table a caller chooses is the chat delete tool (<c>DataverseDeleteRecordHandler</c>, validate
     /// and execute); every other delete names a fixed table (<c>WriterOnlyTablesUpdateGuardTests</c> lists them).
+    /// Task 418 (uac-r2): it reads <see cref="RecordTableRule.GenericDeleteRefused"/>, so a table registered for its columns with
+    /// <see cref="RecordTableRule.GenericDeleteOnlyRefused"/> (the policy pair) is refused too.
     /// </summary>
     /// <param name="table">The table the delete names.</param>
     internal static RecordOwnerResolution? RefuseWriterOnlyTableDelete(string? table) =>
-        Find(table) is { CreatedOnlyByItsWriter: true } rule
+        Find(table) is { GenericDeleteRefused: true } rule
             ? RecordOwnerResolution.Refused(RemovedOnlyByItsWriterReasonCode, ChangedOnlyByItsWriterDeleteMessage(rule.Table))
             : null;
 
@@ -803,8 +919,6 @@ internal static partial class RecordTableRules
     /// <summary>Where a dropped search-index value came from: an adapter's post-mapping default (step 3½).</summary>
     internal const string SearchIndexOriginDefault = "default";
 
-    private const string BindSuffix = "@odata.bind";
-
     /// <summary>
     /// FR-38: whether <paramref name="table"/> has a SERVER-OWNED search index, i.e. its registry entry is
     /// <see cref="RecordTableRule.SearchIndexed"/>. The one question every create and update path asks before it drops.
@@ -813,23 +927,22 @@ internal static partial class RecordTableRules
 
     /// <summary>
     /// FR-38: the index column a payload key names, or <c>null</c> for any other key. Matches the lookup
-    /// (<c>sprk_ai_search_index</c>, its navigation property <c>sprk_AI_Search_Index</c> and either one's
-    /// <c>@odata.bind</c>, in any case) and the legacy text column (<c>sprk_searchindexname</c>). The canonical logical
-    /// name is returned.
+    /// (<c>sprk_ai_search_index</c>, its navigation property <c>sprk_AI_Search_Index</c>) and the legacy text column
+    /// (<c>sprk_searchindexname</c>) in every form row 1's normaliser (<see cref="ServerOwnedColumnRule.NormalizeColumn"/>) reads:
+    /// any case or padding, any suffix after an ASCII <c>@</c> (<c>@odata.bind</c> among them; a fullwidth <c>＠</c> is not split here, and 4b refuses such a key as malformed on the app-only paths) and the read form <c>_{column}_value</c>. The
+    /// canonical logical name is returned. The columns are the shared <see cref="RecordColumnSets.SearchIndexColumns"/>
+    /// (data-onboarding task 015 slice 4c), the set the bulk path's row 9 refuses with the same normaliser, so the drop here and
+    /// the refusal there cannot name different columns or read a key differently. (Slice 4c made the drop stricter: before it,
+    /// a <c>_{column}_value</c> key and an <c>@</c> suffix other than <c>@odata.bind</c> were not dropped.)
     /// </summary>
     internal static string? SearchIndexColumnOf(string? key)
     {
         if (string.IsNullOrWhiteSpace(key))
             return null;
 
-        var name = key.Trim();
-        if (name.EndsWith(BindSuffix, StringComparison.OrdinalIgnoreCase))
-            name = name[..^BindSuffix.Length].TrimEnd();
-
-        if (string.Equals(name, SearchIndexColumns.LookupColumn, StringComparison.OrdinalIgnoreCase))
-            return SearchIndexColumns.LookupColumn;
-        return string.Equals(name, SearchIndexColumns.LegacyTextColumn, StringComparison.OrdinalIgnoreCase)
-            ? SearchIndexColumns.LegacyTextColumn
+        // The set's own member (lower case): the canonical logical name.
+        return RecordColumnSets.SearchIndexColumns.TryGetValue(ServerOwnedColumnRule.NormalizeColumn(key).Trim(), out var column)
+            ? column
             : null;
     }
 
@@ -1410,4 +1523,20 @@ internal sealed record RecordTableRule
     /// create-only table is still updated and deleted as before.
     /// </summary>
     public bool GenericCreateRefused => CreatedOnlyByItsWriter || GenericCreateOnlyRefused;
+
+    /// <summary>
+    /// Whether a GENERIC delete of the table is refused although the table is not <see cref="CreatedOnlyByItsWriter"/>
+    /// (spaarke-rules-engine-r1 task 418, uac-r2 ruling on pass 1 item 2): a table registered for its writer-only columns, whose person
+    /// roles write it natively, but whose rows no generic path may remove. Today <c>sprk_policy</c> and <c>sprk_policyversion</c>: removing
+    /// a version or its policy changes which rule is in force as surely as rewriting its columns. Read only through
+    /// <see cref="GenericDeleteRefused"/>.
+    /// </summary>
+    public bool GenericDeleteOnlyRefused { get; init; }
+
+    /// <summary>
+    /// Whether a GENERIC delete of the table is refused: <see cref="CreatedOnlyByItsWriter"/> or <see cref="GenericDeleteOnlyRefused"/>.
+    /// <see cref="RecordTableRules.RefuseWriterOnlyTableDelete"/> reads this; the update refusal still reads
+    /// <see cref="CreatedOnlyByItsWriter"/> alone.
+    /// </summary>
+    public bool GenericDeleteRefused => CreatedOnlyByItsWriter || GenericDeleteOnlyRefused;
 }

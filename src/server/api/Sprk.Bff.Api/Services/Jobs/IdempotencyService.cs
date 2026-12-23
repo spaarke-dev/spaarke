@@ -173,6 +173,22 @@ public class IdempotencyService : IIdempotencyService
     }
 
     /// <inheritdoc />
+    /// <remarks>One read of the lock's key; nothing is written. A fault answers <see langword="null"/> (fail closed: the caller decides).</remarks>
+    public async Task<bool?> IsProcessingLockHeldAsync(string eventId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // SYSTEM-LEVEL EXCEPTION (NFR-08): job-processing lock key is system-level; the read mirrors the acquire path.
+            return await _cache.GetAsync(GetLockKey(eventId), cancellationToken) is not null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Failed to read the processing lock for event {EventId}", eventId);
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
     /// <remarks>
     /// Reads the lock and rewrites it (with a fresh timestamp and <paramref name="lockDuration"/>) only when it is this
     /// owner's. Unlike the acquire, which fails OPEN on a cache fault (#984), a renewal fails CLOSED: a fault answers

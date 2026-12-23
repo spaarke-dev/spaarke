@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Membership.Events;
@@ -1069,6 +1070,11 @@ public sealed partial class RecordRepairModeTests
     [Fact]
     public async Task AMappingRuleTargetingTheSearchIndex_IsNeverApplied_AndRepairWritesNoIndex()
     {
+        // Data-onboarding task 015 slice 4c: Repair protects the shared set (RecordColumnSets.SearchIndexColumns), and this test
+        // maps a rule onto every member of it.
+        Spaarke.Dataverse.Invariants.RecordColumnSets.SearchIndexColumns
+            .Should().BeEquivalentTo(["sprk_searchindexname", "sprk_ai_search_index"], "the rules below target every shared index column");
+
         var matter = _world.Directory.Row("sprk_matter", RepairWorld.Matter);
         matter["sprk_searchindexname"] = RepairWorld.GeneralIndexName;
         matter["sprk_ai_search_index"] = new EntityReference("sprk_aisearchindex", RepairWorld.GeneralIndex);
@@ -1883,6 +1889,7 @@ internal sealed partial class RepairWorld
                 ?? CascadeChildAnswer(query) // task 052f: a per-row Assign-cascade child read
                 ?? SecureUnitAnswer(query) // task 052g: the guard's read of the Secure Record unit, when a test faults it
                 ?? PrivateMessageReadAnswer(query) // fm task 056: the private-message guard's read, when a test faults it
+                ?? EngineEventLockReadAnswer(query) // rules-engine task 408b: the engine-event lock's origin read, when a test faults it
                 ?? (ThreadReadFault is { } threadFault && query.EntityName == RecordThreadFiling.ThreadTable
                     ? Task.FromException<EntityCollection>(threadFault)
                     : Task.FromResult(Directory.Answer(query))));

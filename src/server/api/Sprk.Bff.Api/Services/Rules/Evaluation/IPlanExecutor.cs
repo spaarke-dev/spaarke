@@ -1,3 +1,4 @@
+using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Plans;
 
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -30,6 +31,18 @@ public interface IPlanExecutor
 /// <param name="SettingsVersion">The version of the docketing settings the run evaluated under.</param>
 /// <param name="CorrelationId">The job's correlation id (ADR-004), for the executor's own logs and writes.</param>
 /// <param name="Plan">The evaluator's plan, with its diagnostics.</param>
+/// <param name="FinalDelivery">
+/// True when this is the job's last delivery (<c>JobContract.IsFinalDelivery</c>: no retry follows). The executor's retry budget is the
+/// job's, so only the job knows it. A handler that would otherwise throw to have the run retried (a transient fault) ends its intent as a
+/// coded, counted drop instead, so the run completes with that recipient dropped rather than failing without a trace (task 407a, uac-r2
+/// rulings 2026-12-13). False for a caller that has no retry (the interactive commit): a fault fails the call and the person tries again.
+/// </param>
+/// <param name="OfficeZones">
+/// Task 411-pre: the IANA zone of each calendar of the release the plan was evaluated under, by calendar id (<see cref="OfficeZonesOf"/>), from
+/// which the executor stamps a rule Task's office zone (<c>PlanExecutor.OfficeZoneOf</c>). Built from that release's own calendars: by the job's
+/// evaluation, by the interactive commit, and by the job's resume after reading the release BY ITS ID (never the current release in its place).
+/// Null when those calendars could not be read: Tasks are then created with no zone, and the executor counts why.
+/// </param>
 public sealed record PlanExecutionRequest(
     Guid RunId,
     Guid ActionEventId,
@@ -38,7 +51,17 @@ public sealed record PlanExecutionRequest(
     string ReleaseId,
     string SettingsVersion,
     string CorrelationId,
-    OutcomePlan Plan);
+    OutcomePlan Plan,
+    bool FinalDelivery = false,
+    IReadOnlyDictionary<string, string>? OfficeZones = null)
+{
+    /// <summary>
+    /// Task 411-pre: calendar id to IANA zone id for every calendar of a release (<see cref="OfficeCalendar.TimeZone"/>, which the content loader
+    /// took from the calendar data, never from the server: FR-02). A release with no calendars gives an empty map, not null.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> OfficeZonesOf(CalendarSet? calendars) =>
+        (calendars?.Calendars ?? []).ToDictionary(c => c.CalendarId, c => c.TimeZone.Id, StringComparer.Ordinal);
+}
 
 /// <summary>How an execution ended. Closed.</summary>
 public enum PlanExecutionState

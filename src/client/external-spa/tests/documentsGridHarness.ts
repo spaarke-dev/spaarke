@@ -19,6 +19,7 @@ import * as path from 'node:path';
 import type { ComponentType } from 'react';
 import { vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
+import { hostGridMetadataFor } from '../src/api/hostGridMetadata';
 
 /** The grid configuration id of the Documents list (the same value `DocumentLibrary` names; a test pins the two together). */
 export const DOCUMENTS_GRID_ID = '286be8b4-f96f-4d5a-b1d5-82fd83ca9693';
@@ -28,15 +29,41 @@ export const DOCUMENTS_GRID_FILE = JSON.parse(
   readFileSync(path.resolve(__dirname, '../../../../config/external-record-documents.gridconfiguration.json'), 'utf8')
 ) as { id: string; entity: string; configJson: Record<string, unknown> };
 
+/**
+ * The grid configuration id of the record Invoices list (D-25, #2960; the same value `InvoicesSection` names, a test pins the
+ * two together) and its committed file. The record Invoices list is a host-row-source grid like the Documents list, so this
+ * harness serves it the same way (the name of the file stays: the Documents list came first).
+ */
+export const INVOICES_GRID_ID = '5697ed77-9be7-431d-b786-ee03d2040e7d';
+export const INVOICES_GRID_FILE = JSON.parse(
+  readFileSync(path.resolve(__dirname, '../../../../config/external-record-invoices.gridconfiguration.json'), 'utf8')
+) as { id: string; entity: string; configJson: Record<string, unknown> };
+
+/**
+ * The record Events list's and the invoice Files list's grid configurations (D-25, #2960; the same values `EventsCalendar` and
+ * `InvoiceFilesList` name, a test pins them together) and their committed files. Their column metadata is the host's, so this
+ * harness answers it from the REAL `hostGridMetadataFor` (what `gridDataverseClient` answers in the app).
+ */
+export const EVENTS_GRID_ID = '2783b41c-d54c-43e2-82f4-52d2d18ca5fa';
+export const EVENTS_GRID_FILE = JSON.parse(
+  readFileSync(path.resolve(__dirname, '../../../../config/external-record-events.gridconfiguration.json'), 'utf8')
+) as { id: string; entity: string; configJson: Record<string, unknown> };
+export const FILES_GRID_ID = '885658af-2ab9-4bd2-be7b-df002ca214b8';
+export const FILES_GRID_FILE = JSON.parse(
+  readFileSync(path.resolve(__dirname, '../../../../config/external-invoice-files.gridconfiguration.json'), 'utf8')
+) as { id: string; entity: string; configJson: Record<string, unknown> };
+
 /** FetchXML queries the grid ran: none on a host-row-source grid. */
 export const gridQueries: string[] = [];
+
+/** Every configuration this harness serves, by id. */
+const GRID_FILES = [DOCUMENTS_GRID_FILE, INVOICES_GRID_FILE, EVENTS_GRID_FILE, FILES_GRID_FILE];
 
 /** A stand-in for the Dataverse client behind the grid: configuration + metadata, and no row query. */
 export const documentsGridClient = {
   async retrieveRecord(entity: string, id: string): Promise<Record<string, unknown>> {
-    if (entity === 'sprk_gridconfiguration' && id === DOCUMENTS_GRID_FILE.id) {
-      return { sprk_configjson: JSON.stringify(DOCUMENTS_GRID_FILE.configJson) };
-    }
+    const file = entity === 'sprk_gridconfiguration' ? GRID_FILES.find(f => f.id === id) : undefined;
+    if (file) return { sprk_configjson: JSON.stringify(file.configJson) };
     throw new Error(`unexpected retrieveRecord ${entity} ${id}`);
   },
   async retrieveSavedQuery(): Promise<never> {
@@ -46,6 +73,25 @@ export const documentsGridClient = {
     return [];
   },
   async retrieveEntityMetadata(entity: string) {
+    const hosted = hostGridMetadataFor(entity);
+    if (hosted) return hosted;
+    if (entity === 'sprk_invoice') {
+      // The primary name is `sprk_name`, as live; the list's first layout cell is `sprk_invoicenumber`, which the grid draws as
+      // the name link whatever the metadata says (the host sets it to the number, or the name when the number is blank).
+      return {
+        primaryIdAttribute: 'sprk_invoiceid',
+        primaryNameAttribute: 'sprk_name',
+        attributes: {
+          sprk_invoiceid: { attributeType: 'Uniqueidentifier', isPrimaryId: true },
+          sprk_name: { attributeType: 'String', isPrimaryName: true, displayName: 'Name' },
+          sprk_invoicenumber: { attributeType: 'String', displayName: 'Invoice Number' },
+          sprk_invoicedate: { attributeType: 'DateTime', displayName: 'Invoice Date' },
+          statuscode: { attributeType: 'Status', displayName: 'Status Reason' },
+          sprk_reviewdetail: { attributeType: 'Picklist', displayName: 'Review Detail' },
+          sprk_totalamount: { attributeType: 'Money', displayName: 'Total Amount' },
+        },
+      };
+    }
     if (entity !== 'sprk_document') throw new Error(`unexpected entity metadata ${entity}`);
     return {
       primaryIdAttribute: 'sprk_documentid',
@@ -90,13 +136,19 @@ export async function documentsGridOr<P extends { configId: string }>(
   const Real = await realExternalDataGrid();
   const R = await import('react');
   const Grid = (props: P) =>
-    props.configId === DOCUMENTS_GRID_ID
+    props.configId === DOCUMENTS_GRID_ID ||
+    props.configId === INVOICES_GRID_ID ||
+    props.configId === EVENTS_GRID_ID ||
+    props.configId === FILES_GRID_ID
       ? R.createElement(Real, props as unknown as Record<string, unknown>)
       : R.createElement(Standin, props);
   return Grid;
 }
 
-/** The grid body row of a document, by the name shown in its Name cell (waits for the grid to load and the row to draw). */
+/**
+ * The grid body row of a document, by the name shown in its Name cell (waits for the grid to load and the row to draw). The
+ * same lookup finds an invoice by the label in its Invoice cell (its number, or its name when it has no number).
+ */
 export async function documentRow(name: string): Promise<HTMLElement> {
   const link = await screen.findByRole('button', { name }, { timeout: 15000 });
   const row = link.closest('[role="row"]');
@@ -117,3 +169,12 @@ const ROW_ACTION_NAME: Record<string, RegExp> = {
 /** A row action by its short label: `Download`, `Version history`, `Delete` (matched by its per-row accessible name). */
 export const rowAction = (row: HTMLElement, label: string): HTMLElement | null =>
   within(row).queryByRole('button', { name: ROW_ACTION_NAME[label] ?? label });
+
+/**
+ * jsdom has no layout: makes `el` report content wider than its box, so the grid's truncated cell (`TruncatedCellText`) counts it
+ * as cut off and shows its tooltip. A cell that is not given this fits, and shows none.
+ */
+export function reportCutOff(el: HTMLElement): void {
+  Object.defineProperty(el, 'scrollWidth', { configurable: true, value: 500 });
+  Object.defineProperty(el, 'clientWidth', { configurable: true, value: 100 });
+}

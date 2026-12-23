@@ -610,25 +610,148 @@ public sealed class SecureChildReconciler
     /// (cancellation included, so the caller's next step runs): a fault is logged and the two-minute share job re-decides the same rows. Nothing when the engine is
     /// not composed or its writes are off.
     /// </summary>
-    private async Task SyncExternalTeamFamilyAsync(string table, Guid id, string trigger, CancellationToken ct)
+    private Task SyncExternalTeamFamilyAsync(
+        string table, Guid id, string trigger, CancellationToken ct, RecordOwnerLookupCache? ownerLookups = null,
+        bool parallelFamilyProbes = false) =>
+        SyncInOneWalkAsync([(table, id)], trigger, ct, ownerLookups, parallelFamilyProbes);
+
+    /// <summary>
+    /// Task 166: <see cref="SyncExternalTeamFamilyAsync"/> for a re-filed communication (<paramref name="moved"/>; null: the walk in
+    /// the handler's <c>finally</c>) and the documents that waited for it, in one walk. One walk reads several rows of a table in one
+    /// question, so a row that faults takes the others with it; and one walk has one cap on the rows it finds, so a large family
+    /// under one row can keep it from what is filed under another. After either, each row is walked on its own.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>The bound after a fault</b> (uac-r2): no further walk after a prerequisite could not be read, which is no single
+    /// row's fault; else none after the second waiting document that faults. The two-minute share job takes the rest.</para>
+    /// <para><b>Without a fault, walking the documents together leaves no removal waiting: each row gets at least the walk it had on
+    /// its own. After a fault, a removal under a waiting document can wait.</b> The document itself is shared
+    /// with nobody, so only a grant waits on it. But the re-stamp that found nothing under it does not read every table (a file
+    /// version is one it does not), so a row under it can hold a share that must come off. When the walks fault, the share job
+    /// removes it. That limit is accepted; the Warning of the walk names the row it started from.</para>
+    /// <para><b>The communication is not bounded by its documents.</b> It can hold shares to remove, so it comes first, and its own
+    /// fault does not count: its walk reads the same documents, so one bad document faults both.</para>
+    /// </remarks>
+    private async Task SyncWithWaitingDocumentsAsync(
+        (string Table, Guid Id)? moved, IReadOnlyList<(string Table, Guid Id)> waiting, string trigger, CancellationToken ct,
+        RecordOwnerLookupCache? ownerLookups, bool parallelFamilyProbes)
     {
+        (string Table, Guid Id)[] all = moved is { } first ? [first, .. waiting] : [.. waiting];
+        if (all.Length == 0)
+            return;
+
+        var outcome = await SyncInOneWalkAsync(all, trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+        if (outcome == FamilyWalk.Done || all.Length == 1)
+            return;
+        if (outcome != FamilyWalk.PrerequisiteUnread && moved is { } row)
+            outcome = await SyncInOneWalkAsync([row], trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+
+        var walked = 0;
+        for (var faults = 0; outcome != FamilyWalk.PrerequisiteUnread && faults < MaxFaultingWaitingDocuments && walked < waiting.Count; walked++)
+        {
+            outcome = await SyncInOneWalkAsync([waiting[walked]], trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+            if (outcome == FamilyWalk.RowFaulted)
+                faults++;
+        }
+
+        if (walked < waiting.Count)
+        {
+            _logger.LogWarning("[SECURE-CHILD-RECONCILE] ({Trigger}): {Count} document(s) were not walked on their own after {Outcome}; " +
+                "the two-minute share job finishes them, removals under them included: {Documents}.", trigger, waiting.Count - walked,
+                outcome, string.Join(",", waiting.Skip(walked).Take(MaxDocumentsNamed).Select(d => d.Id.ToString("D"))));
+        }
+    }
+
+    /// <summary>The waiting documents that may fault on their own before the rest are left to the two-minute share job.</summary>
+    private const int MaxFaultingWaitingDocuments = 2;
+
+    /// <summary>The most documents one log line names.</summary>
+    private const int MaxDocumentsNamed = 20;
+
+    /// <summary>How one walk ended, for <see cref="SyncWithWaitingDocumentsAsync"/>.</summary>
+    private enum FamilyWalk
+    {
+        /// <summary>No fault and no cap. A row may still be carried to the share job for another reason: its decision is undecided (its
+        /// shares come off meanwhile), its flagged-user revoke is withheld, or its re-own is refused.</summary>
+        Done,
+
+        /// <summary>No fault, but the walk stopped at its row cap, so rows filed under its starting rows were not looked at. For one
+        /// starting row that is as before task 166: the share job walks the rest.</summary>
+        Capped,
+
+        /// <summary>A read or write of some row faulted (<see cref="ExternalTeamShareResult.Faults"/>), whether or not the walk was
+        /// also capped.</summary>
+        RowFaulted,
+
+        /// <summary>A team every row's decision needs could not be read, so nothing was decided.</summary>
+        PrerequisiteUnread,
+    }
+
+    /// <summary>One walk from <paramref name="rows"/> (never empty); the first names it in the log. Never throws.</summary>
+    private async Task<FamilyWalk> SyncInOneWalkAsync(
+        IReadOnlyCollection<(string Table, Guid Id)> rows, string trigger, CancellationToken ct, RecordOwnerLookupCache? ownerLookups,
+        bool parallelFamilyProbes)
+    {
+        var (table, id) = rows.First();
         var engine = _shares.ExternalTeam;
         if (engine is null || !engine.WritesEnabled)
-            return;
+            return FamilyWalk.Done;
 
         try
         {
-            var result = await engine.SyncFamilyAsync(table, id, trigger, ct, ExternalTeamShareSynchronizer.MaxInlineFamilyRows).ConfigureAwait(false);
+            var result = await engine.SyncFamiliesAsync(
+                rows, trigger, ct, ExternalTeamShareSynchronizer.MaxInlineFamilyRows, parallelFamilyProbes, ownerLookups)
+                .ConfigureAwait(false);
             if (result.Status is ExternalTeamShareStatus.Failed or ExternalTeamShareStatus.Incomplete)
             {
                 _logger.LogWarning("[SECURE-CHILD-RECONCILE] {Table} {Id} ({Trigger}): the External Collaborators team's shares are " +
                     "{Status} ({Detail}); the two-minute share job finishes them.", table, id, trigger, result.Status, result.Detail);
             }
+
+            return result.Status == ExternalTeamShareStatus.Failed ? FamilyWalk.PrerequisiteUnread
+                : result.Faults > 0 ? FamilyWalk.RowFaulted
+                : result.WalkAgain.Count > 0 ? FamilyWalk.Capped
+                : FamilyWalk.Done;
         }
         catch (Exception ex) // never throws, not even for cancellation: the caller's next step (the gate) must run (F4)
         {
             _logger.LogWarning(ex, "[SECURE-CHILD-RECONCILE] {Table} {Id} ({Trigger}): the External Collaborators team's shares could " +
                 "not be updated; the two-minute share job finishes them.", table, id, trigger);
+            return FamilyWalk.RowFaulted;
+        }
+    }
+
+    /// <summary>
+    /// Task 166: walks every document of <paramref name="deferred"/> that no walk has taken yet. The communication filing route
+    /// calls it in its <c>finally</c>. Never throws; nothing when there is none.
+    /// </summary>
+    internal async Task WalkDeferredFamiliesAsync(
+        DeferredFamilyWalks? deferred, RecordOwnerLookupCache? ownerLookups, bool parallelFamilyProbes)
+    {
+        if (deferred is not null)
+        {
+            await SyncWithWaitingDocumentsAsync(
+                moved: null, deferred.TakeAll(), "refile", CancellationToken.None, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Task 166: whether <paramref name="table"/> <paramref name="id"/> is shared with nobody, by the strict read the external-team
+    /// step itself decides from. Any doubt (a fault, a row missing from the answer) is <c>false</c>: the row is walked now.
+    /// </summary>
+    private async Task<bool> IsSharedWithNobodyAsync(string table, Guid id, CancellationToken ct)
+    {
+        if (_shares.ExternalTeam is not { WritesEnabled: true } engine)
+            return false; // no walk runs, so there is none to save
+        try
+        {
+            return await engine.IsSharedWithNobodyAsync(table, id, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[SECURE-CHILD-RECONCILE] {Table} {Id}: its shares could not be read, so what is filed under it is " +
+                "walked now.", table, id);
+            return false;
         }
     }
 
@@ -778,6 +901,15 @@ public sealed class SecureChildReconciler
     /// <summary>Task 147 r1c: whether <paramref name="teamId"/> is the Secure Record owner team (a writer that read the row's
     /// owning team before its write). See <see cref="SecureChildShareSynchronizer.IsSecureOwnerTeamAsync"/>.</summary>
     public Task<bool> IsSecureOwnerTeamAsync(Guid teamId, CancellationToken ct) => _shares.IsSecureOwnerTeamAsync(teamId, ct);
+
+    /// <summary><see cref="SecureChildShareSynchronizer.IsFoundSecureOwnerTeamAsync"/> (task 166: a change of a communication's filing).</summary>
+    internal Task<bool> IsFoundSecureOwnerTeamAsync(Guid teamId, RecordOwnerLookupCache? found, CancellationToken ct) =>
+        _shares.IsFoundSecureOwnerTeamAsync(teamId, found, ct);
+
+    /// <summary><see cref="SecureChildShareSynchronizer.IsOwnedByFoundSecureTeamAsync"/> (task 166: a change of a communication's filing).</summary>
+    internal Task<bool> IsOwnedByFoundSecureTeamAsync(
+        string childLogicalName, Guid childId, RecordOwnerLookupCache? found, CancellationToken ct) =>
+        _shares.IsOwnedByFoundSecureTeamAsync(childLogicalName, childId, found, ct);
 
     /// <summary>The two tables <see cref="ReownOrdinaryRowAsync"/> re-owns (UAC task 183, owner round 96).</summary>
     internal static readonly IReadOnlySet<string> OrdinaryReownTables =
@@ -1346,9 +1478,34 @@ public sealed class SecureChildReconciler
         SecureRemovalCaller? secureExitCaller, RecordOwnerResolution? reparent, CancellationToken ct) =>
         AfterRefileCoreAsync(childLogicalName, childId, wasIsolated, thread, secureExitCaller, reparent, ct);
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 166: the overload above for <c>PATCH /api/communications/{id}/filing</c> (its communication,
+    /// and each document its mirror re-files). The same steps in the same order. <paramref name="ownerLookups"/>, that request's
+    /// configuration cache, answers only which team is the Secure Record owner team for the share steps, and the owner questions of
+    /// the thread step: a thread it creates or anchors, and the email's own owner when it moves the email to another
+    /// thread; every owner, share and filing is read each time, and the owner is compared with a Secure owner team that request
+    /// already found (<see cref="IsOwnedByFoundSecureTeamAsync"/>). The pass over what is filed under the
+    /// row (<see cref="ReconcileBelowAsync"/>, <see cref="Pass"/>) is never given it. <paramref name="parallelFamilyProbes"/> is
+    /// the external-team family walk's opt-in (<see cref="ExternalTeamShareSynchronizer.DescendantsAsync"/>).
+    /// <see langword="null"/> and <see langword="false"/> are exactly the overload above.
+    /// <para><paramref name="deferredWalks"/>: that change's documents walked with the communication's own family. A document joins
+    /// them instead of being walked here only when <paramref name="nothingFiledUnder"/> (the re-stamp just before looked and found
+    /// nothing) and, read here, it is shared with nobody: a share on the document that must come off never waits for the later walk.</para>
+    /// </summary>
+    internal Task<SecureChildReconcileReport?> AfterRefileAsync(
+        string childLogicalName, Guid childId, Func<Task<bool>> wasIsolated, RefileThreadStep thread,
+        SecureRemovalCaller? secureExitCaller, RecordOwnerResolution? reparent, CancellationToken ct,
+        RecordOwnerLookupCache? ownerLookups, bool parallelFamilyProbes, DeferredFamilyWalks? deferredWalks = null,
+        bool nothingFiledUnder = false) =>
+        AfterRefileCoreAsync(
+            childLogicalName, childId, wasIsolated, thread, secureExitCaller, reparent, ct,
+            RecordOwnerLookupCache.RequireRequestScoped(ownerLookups), parallelFamilyProbes, deferredWalks, nothingFiledUnder);
+
     private async Task<SecureChildReconcileReport?> AfterRefileCoreAsync(
         string childLogicalName, Guid childId, Func<Task<bool>> wasIsolated, RefileThreadStep thread,
-        SecureRemovalCaller? secureExitCaller, RecordOwnerResolution? reparent, CancellationToken ct)
+        SecureRemovalCaller? secureExitCaller, RecordOwnerResolution? reparent, CancellationToken ct,
+        RecordOwnerLookupCache? ownerLookups = null, bool parallelFamilyProbes = false, DeferredFamilyWalks? deferredWalks = null,
+        bool nothingFiledUnder = false)
     {
         var permit = reparent?.SecureExitPermitted is { RootsLeft.Count: > 0 } given ? given : null;
         if (permit is not null && string.Equals(childLogicalName.Trim(), DocumentTable, StringComparison.OrdinalIgnoreCase))
@@ -1356,7 +1513,7 @@ public sealed class SecureChildReconciler
             await RecordFileReleaseAsync(childId, permit, "re-filed", ct).ConfigureAwait(false);
         }
 
-        var report = await RefileStepsAsync(childLogicalName, childId, wasIsolated, thread, secureExitCaller, ct)
+        var report = await RefileStepsAsync(childLogicalName, childId, wasIsolated, thread, secureExitCaller, ct, ownerLookups)
             .ConfigureAwait(false);
 
         // #2159 slice 2c: the documents filed under the re-filed row followed it out of S1 under the same F3 act (owner round
@@ -1375,7 +1532,19 @@ public sealed class SecureChildReconciler
         // Task 191c (L1): the re-filed row and everything filed under it get the External Collaborators team's shares the
         // predicate answers for their new place, now. Before the communication steps (whose gate step stays last); what they
         // change afterwards (a Direct-message owner) the two-minute share job re-decides. Never thrown.
-        await SyncExternalTeamFamilyAsync(childLogicalName.Trim().ToLowerInvariant(), childId, "refile", ct).ConfigureAwait(false);
+        // Task 166: on the communication filing route a document shared with nobody, with nothing filed under it, joins the
+        // communication's walk below instead of its own; that walk takes every document that joined.
+        var row = (Table: childLogicalName.Trim().ToLowerInvariant(), Id: childId);
+        if (deferredWalks is not null && row.Table == DocumentTable && nothingFiledUnder
+            && await IsSharedWithNobodyAsync(row.Table, row.Id, ct).ConfigureAwait(false))
+        {
+            deferredWalks.Add(row.Table, row.Id);
+        }
+        else
+        {
+            IReadOnlyList<(string Table, Guid Id)> joined = deferredWalks is not null && row.Table == CommunicationTable ? deferredWalks.TakeAll() : [];
+            await SyncWithWaitingDocumentsAsync(row, joined, "refile", ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+        }
 
         if (string.Equals(childLogicalName.Trim(), CommunicationTable, StringComparison.OrdinalIgnoreCase))
         {
@@ -1561,7 +1730,7 @@ public sealed class SecureChildReconciler
 
     private async Task<SecureChildReconcileReport?> RefileStepsAsync(
         string childLogicalName, Guid childId, Func<Task<bool>> wasIsolated, RefileThreadStep thread,
-        SecureRemovalCaller? secureExitCaller, CancellationToken ct)
+        SecureRemovalCaller? secureExitCaller, CancellationToken ct, RecordOwnerLookupCache? ownerLookups)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(childLogicalName);
         ArgumentNullException.ThrowIfNull(wasIsolated);
@@ -1600,10 +1769,11 @@ public sealed class SecureChildReconciler
         // or a removal that did not finish leaves it open, so the next chance (the hook, then the last step) tries again.
         async Task TakeTheMirrorOffIfItLeftIsolationAsync()
         {
-            if (mirrorTakenOff || before != true || !await LeftIsolationAsync(table, childId, ct).ConfigureAwait(false))
+            if (mirrorTakenOff || before != true || !await LeftIsolationAsync(table, childId, ownerLookups, ct).ConfigureAwait(false))
                 return;
             // #2143 round 11 (F2-1): not the last try — the last step below retries — so an exhausted removal is a Warning here.
-            mirrorTakenOff = await _shares.AfterRefileAsync(table, childId, isolatedBefore, LogLevel.Warning, ct).ConfigureAwait(false);
+            mirrorTakenOff = await _shares.AfterRefileAsync(table, childId, isolatedBefore, LogLevel.Warning, ct, ownerLookups)
+                .ConfigureAwait(false);
         }
 
         if (reconcilesThread)
@@ -1614,14 +1784,17 @@ public sealed class SecureChildReconciler
             // must not skip them. The resolver is best-effort and does not throw today; a fault leaves the thread for the sweep.
             try
             {
-                await _threads!.ReconcileThreadForFilingAsync(
-                    childId, Sprk.Bff.Api.Services.Communication.FilingReconcileHost.AfterRefileStep, secureExitCaller,
-                    _ =>
-                    {
-                        aGrantFollowedTheHook = true;
-                        return TakeTheMirrorOffIfItLeftIsolationAsync();
-                    },
-                    CancellationToken.None).ConfigureAwait(false);
+                Func<CancellationToken, Task> beforeGrant = _ =>
+                {
+                    aGrantFollowedTheHook = true;
+                    return TakeTheMirrorOffIfItLeftIsolationAsync();
+                };
+                const Sprk.Bff.Api.Services.Communication.FilingReconcileHost host =
+                    Sprk.Bff.Api.Services.Communication.FilingReconcileHost.AfterRefileStep;
+                await (ownerLookups is null
+                    ? _threads!.ReconcileThreadForFilingAsync(childId, host, secureExitCaller, beforeGrant, CancellationToken.None)
+                    : _threads!.ReconcileThreadForFilingAsync(
+                        childId, host, secureExitCaller, beforeGrant, ownerLookups, CancellationToken.None)).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -1633,7 +1806,8 @@ public sealed class SecureChildReconciler
         // (1) The row's own mirror, on the owner and thread the reconcile left — one implementation (task 149's synchronizer);
         // it logs a fault reading `before`. After the removal above it only mirrors a row a join took back into isolation.
         var removedNow = await _shares.AfterRefileAsync(
-            table, childId, mirrorTakenOff ? static () => Task.FromResult(false) : isolatedBefore, ct).ConfigureAwait(false);
+            table, childId, mirrorTakenOff ? static () => Task.FromResult(false) : isolatedBefore, LogLevel.Error, ct, ownerLookups)
+            .ConfigureAwait(false);
         if (removedNow && aGrantFollowedTheHook)
         {
             // #2143 round 9 (F2): the removal could not be made before the thread move's #1629 grant, so it came off here —
@@ -1651,7 +1825,7 @@ public sealed class SecureChildReconciler
         bool now;
         try
         {
-            now = await _shares.IsSecureTeamOwnedAsync(table, childId, ct).ConfigureAwait(false);
+            now = await _shares.IsOwnedByFoundSecureTeamAsync(table, childId, ownerLookups, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -1699,11 +1873,11 @@ public sealed class SecureChildReconciler
     /// its mirror comes off before the thread reconcile (<see cref="RefileStepsAsync"/>). <c>true</c> when that cannot be read:
     /// the mirror step then runs first, as it always did, and decides on its own read.
     /// </summary>
-    private async Task<bool> LeftIsolationAsync(string table, Guid childId, CancellationToken ct)
+    private async Task<bool> LeftIsolationAsync(string table, Guid childId, RecordOwnerLookupCache? ownerLookups, CancellationToken ct)
     {
         try
         {
-            return !await _shares.IsSecureTeamOwnedAsync(table, childId, ct).ConfigureAwait(false);
+            return !await _shares.IsOwnedByFoundSecureTeamAsync(table, childId, ownerLookups, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

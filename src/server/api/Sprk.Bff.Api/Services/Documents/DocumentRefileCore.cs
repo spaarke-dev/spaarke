@@ -4,6 +4,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Dataverse;
 
@@ -43,9 +44,7 @@ public sealed class DocumentRefileCore
 
     private const string DocumentTable = "sprk_document";
     private const string CommunicationTable = "sprk_communication";
-    private const string RelatedCommunicationColumn = "sprk_relatedcommunication";
     private const string ParentDocumentColumn = "sprk_parentdocument";
-    private const string EmailArchiveColumn = "sprk_isemailarchive";
 
     private readonly IRecordOwnershipResolver _ownership;
     private readonly CoreAncestorRestamper _restamper;
@@ -133,7 +132,7 @@ public sealed class DocumentRefileCore
             var isolatedBefore = false;
             try
             {
-                isolatedBefore = await _children.IsSecureTeamOwnedAsync(DocumentTable, documentId, ct);
+                isolatedBefore = await _children.IsOwnedByFoundSecureTeamAsync(DocumentTable, documentId, request.LookupCache, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -155,6 +154,7 @@ public sealed class DocumentRefileCore
                     ExpectParentsUnchanged = request.ExpectParentsUnchanged,
                     // Task 154: what a change that leaves the document filed under nothing does (DocumentRefileCaller.WhenUnfiled).
                     WhenUnfiled = request.Caller.WhenUnfiled,
+                    LookupCache = request.LookupCache, // task 166
                 },
                 request.WriteAsync,
                 ct);
@@ -177,7 +177,7 @@ public sealed class DocumentRefileCore
         // Task 156 (owner round 4 item 5, option b): a document re-filed to another matter / project / work assignment
         // re-stamps every to-do and analysis filed under it, in this same operation. Never thrown: a child that fails is
         // logged and the reconciliation job repairs it; the document's own update stands.
-        await _restamper.AfterWriteAsync(DocumentTable, documentId, request.RestampColumns, CancellationToken.None);
+        var restamp = await _restamper.AfterWriteAsync(DocumentTable, documentId, request.RestampColumns, CancellationToken.None);
 
         // Task 147 r1c (round 36), AFTER the re-stamp (the stamps on the analyses and to-dos under it are lookups the
         // ownership rule reads): the document's mirror and task 148's pass over everything filed under it.
@@ -187,10 +187,26 @@ public sealed class DocumentRefileCore
             // move from S1 to S2 records its file's release.
             await _children.AfterRefileAsync(
                 DocumentTable, documentId, refiledFromIsolation, RefileThreadStep.Reconcile, secureExitCaller, refiledBy,
-                CancellationToken.None);
+                CancellationToken.None, request.LookupCache, request.ParallelFamilyProbes, request.DeferredWalks,
+                nothingFiledUnder: restamp.FoundNothingUnder(DocumentTable, documentId));
         }
 
         return DocumentRefileOutcome.Written(refiledBy);
+    }
+
+    /// <summary>
+    /// Task 156 (uac-r2 G1): THE AppendTo question this core asks before a document's own re-file, asked for a re-file that is
+    /// delegated to the document's communication (PUT on an email document): the same check, the same deny reason codes, so the
+    /// delegated re-file's 403 cannot be told from the document's own. <c>null</c> when allowed; otherwise the deny reason code.
+    /// Only a person's caller (<see cref="DocumentRefileCallerKind.Request"/> or <see cref="DocumentRefileCallerKind.ImpersonatedUser"/>)
+    /// is asked; with no caller every target is denied (no stored filing is read here).
+    /// </summary>
+    internal Task<string?> AuthorizeTargetsAsync(
+        DocumentRefileCaller caller, Guid documentId, IReadOnlyDictionary<string, EntityReference?> targets, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        ArgumentNullException.ThrowIfNull(targets);
+        return AuthorizeRefileTargetsAsync(caller, Array.Empty<EntityReference>(), null, documentId, targets, ct);
     }
 
     /// <summary>
@@ -337,14 +353,15 @@ public sealed class DocumentRefileCore
         var dataverse = caller.AppOnlyDataverse!;
         try
         {
+            // Task 156: THE reading of a document's communication, shared with the email-document write gate.
             var document = await dataverse.RetrieveAsync(
-                DocumentTable, documentId, [RelatedCommunicationColumn, ParentDocumentColumn], ct);
-            var belongs = LinksTo(document, communicationId);
-            if (!belongs && document.GetAttributeValue<EntityReference>(ParentDocumentColumn) is { } parent && parent.Id != Guid.Empty)
+                DocumentTable, documentId, EmailDocumentCommunicationLink.DocumentColumns, ct);
+            var belongs = EmailDocumentCommunicationLink.LinksTo(document, communicationId);
+            if (!belongs && EmailDocumentCommunicationLink.ParentDocumentOf(document) is { } parentId)
             {
                 var eml = await dataverse.RetrieveAsync(
-                    DocumentTable, parent.Id, [RelatedCommunicationColumn, EmailArchiveColumn], ct);
-                belongs = eml.GetAttributeValue<bool?>(EmailArchiveColumn) == true && LinksTo(eml, communicationId);
+                    DocumentTable, parentId, EmailDocumentCommunicationLink.ArchiveColumns, ct);
+                belongs = EmailDocumentCommunicationLink.ArchiveCommunicationOf(eml) == communicationId;
             }
 
             if (!belongs)
@@ -370,9 +387,6 @@ public sealed class DocumentRefileCore
             return (Array.Empty<EntityReference>(), null, FinanceAuthorizationFilter.SystemFailureReasonCode);
         }
     }
-
-    private static bool LinksTo(Entity document, Guid communicationId) =>
-        document.GetAttributeValue<EntityReference>(RelatedCommunicationColumn)?.Id == communicationId;
 
     /// <summary>
     /// K1 (uac-r2 review of #3708, binding on task 154): the first change <paramref name="caller"/> may not make, or
@@ -474,6 +488,25 @@ public sealed class DocumentRefileRequest
     /// <c>false</c>: an ordinary re-file.
     /// </summary>
     public bool ExpectParentsUnchanged { get; init; }
+
+    /// <summary>
+    /// Task 166: the configuration cache of the <c>PATCH /api/communications/{id}/filing</c> request whose mirror re-files this
+    /// document (<see cref="RecordReparent.LookupCache"/>). <see langword="null"/> (the document PUT, the marker retry, the
+    /// backfill, every other writer): every read is asked, as before.
+    /// </summary>
+    /// <remarks>A pass's cache is refused (<see cref="RecordOwnerLookupCache.RequireRequestScoped"/>).</remarks>
+    internal RecordOwnerLookupCache? LookupCache
+    {
+        get;
+        init => field = RecordOwnerLookupCache.RequireRequestScoped(value);
+    }
+
+    /// <summary>Task 166: <see cref="RecordReparent.ParallelFamilyProbes"/> for this document's own step after its re-file.</summary>
+    internal bool ParallelFamilyProbes { get; init; }
+
+    /// <summary>Task 166: <see cref="RecordReparent.DeferredWalks"/> of the same request. <see langword="null"/> (every other
+    /// writer): the document's family is walked here, as before.</summary>
+    internal DeferredFamilyWalks? DeferredWalks { get; init; }
 }
 
 /// <summary>Which of the three callers a re-file acts for (uac-r2 review R2-M1c).</summary>

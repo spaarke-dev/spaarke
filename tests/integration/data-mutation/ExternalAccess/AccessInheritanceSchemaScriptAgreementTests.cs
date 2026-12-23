@@ -11,7 +11,8 @@ namespace Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 /// reads and writes (<see cref="AccessInheritance.Column"/>) on exactly the tables that follow a parent, with task 133's
 /// writer profile (the one the <c>sprk_issecure</c> lock reuses, never a second one), and checks the same three
 /// maker-authored write channels task 150 checks. Read as text (no PowerShell host, no network); the parser is exercised on
-/// seeded drifts.
+/// seeded drifts. #4311: and on <c>sprk_communication</c>, which records its own narrowing in the same column
+/// (<see cref="Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.RecordTables"/>), with the same profile.
 /// </summary>
 [Trait("Category", "Security")]
 [Trait("status", "task-175-uac-r2")]
@@ -23,7 +24,7 @@ public class AccessInheritanceSchemaScriptAgreementTests
         var script = File.ReadAllText(Path.Combine(RepoRoot(), "scripts", "Set-AccessInheritanceSchema.ps1"));
 
         Agrees(Analyse(script)).Should().BeTrue(
-            $"the script must field-secure {AccessInheritance.Column} on the work assignment and project with the BFF writer profile");
+            $"the script must field-secure {AccessInheritance.Column} on the work assignment, project and communication with the BFF writer profile");
         Analyse(script).Channels.Should().BeEquivalentTo(
             SecureFlagFieldSecurityAssertion.ConfiguredWriterChannels.Select(c => $"{c.Table}.{c.TargetColumn}"),
             "(p6) checks the same configured write channels task 150 checks for sprk_issecure");
@@ -33,7 +34,7 @@ public class AccessInheritanceSchemaScriptAgreementTests
 
     private const string Seed = """
         $Column = 'sprk_accessinheritance'
-        $Tables = @('sprk_workassignment', 'sprk_project')
+        $Tables = @('sprk_workassignment', 'sprk_project', 'sprk_communication')
         $WriterProfileName = 'Spaarke BFF-Managed Field Writers'
         $Secured = $true
         """;
@@ -41,6 +42,8 @@ public class AccessInheritanceSchemaScriptAgreementTests
     [Theory]
     [InlineData("$Secured = $true", "$Secured = $false")]
     [InlineData(", 'sprk_project'", "")]
+    [InlineData(", 'sprk_communication'", "")] // #4311: the communication's record left unlocked
+    [InlineData("'sprk_communication'", "'sprk_document'")] // #4311: a table the cascade does not own swapped in
     [InlineData("'sprk_workassignment', ", "'sprk_workassignment', 'sprk_matter', ")]
     [InlineData("$Column = 'sprk_accessinheritance'", "$Column = 'sprk_accesspermission'")]
     [InlineData("Field Writers'", "Field Readers'")]
@@ -54,9 +57,10 @@ public class AccessInheritanceSchemaScriptAgreementTests
 
     private static bool Agrees(ScriptShape s) =>
         s.Column == AccessInheritance.Column
-        && s.Tables.Count == 2
-        && s.Tables.All(SecureRootInheritance.Inherits)
-        && s.Tables.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 2
+        && s.Tables.Count == 3
+        && s.Tables.Count(SecureRootInheritance.Inherits) == 2
+        && s.Tables.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3
+        && s.Tables.Contains("sprk_communication", StringComparer.OrdinalIgnoreCase)
         && s.Writer == SecureFlagFieldSecurityAssertion.WriterProfileName
         && s.Secured;
 

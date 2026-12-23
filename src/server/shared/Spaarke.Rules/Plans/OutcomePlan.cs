@@ -17,8 +17,9 @@ public sealed record PlanSource
 
 /// <summary>What a <see cref="PlanDiagnostic"/> reports. Closed.</summary>
 /// <remarks>
-/// Every kind but <see cref="NotStarted"/> means "no intent, review this": a host shows it for review. <see cref="NotStarted"/> is
-/// informational: a host must not treat it as a review item or as blocking (review R4c-7).
+/// <see cref="MissingFact"/>, <see cref="HitPolicyConflict"/>, <see cref="OutsideCalendarCoverage"/> and <see cref="ContentDefect"/> mean "could
+/// not plan, review this": a host shows them for review. Every other kind means "decided, nothing is planned" and is informational: a host
+/// must not treat it as a review item or as blocking (review R4c-7, tasks 405c and 405k).
 /// </remarks>
 public enum PlanDiagnosticKind
 {
@@ -49,11 +50,42 @@ public enum PlanDiagnosticKind
     /// <see cref="PlanDiagnostic.StartStageCodes"/>), so a reader can see why. Used only for a start refused by its stage gate.
     /// </summary>
     NotStarted,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the right's renewal scope (<c>asset.renewalScope.code</c>) is off, or a code the engine
+    /// does not know (treated as off, and named in the message), so a CycleSchedule rule plans nothing for it (task 405c). Carries the rule.
+    /// </summary>
+    ScopeOff,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the latest renewal period of the right was abandoned (or the Action reports the
+    /// abandonment), so a CycleSchedule rule plans no next period (contract 1.3.0 section 3.4 step 7; task 405k). Carries the rule.
+    /// </summary>
+    Abandoned,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: a CycleSchedule rule has no period left to plan, because every period of its series is
+    /// recorded or past (task 405k). Carries the rule.
+    /// </summary>
+    SeriesComplete,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the period a CycleSchedule rule would plan is due outside the range of cycle dates the
+    /// rule covers (<c>appliesWhenCycleDate</c>), so another rule covers it (task 405k). Carries the rule.
+    /// </summary>
+    OutsideRuleRange,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the Action triggers a CycleSchedule rule that does not apply to the right (its scope, a
+    /// test, or no version in force), and no other CycleSchedule rule it triggers applies either (task 405k). Carries the rule. Not reported
+    /// while another one applies: that rule's result is the answer.
+    /// </summary>
+    RuleNotMatched,
 }
 
 /// <summary>
-/// A reason the run produced no intent, or fewer than expected. Reported in the plan, never thrown (FR-03). Hosts treat every kind as
-/// an item to review except <see cref="PlanDiagnosticKind.NotStarted"/>, which is information only and never blocks.
+/// A reason the run produced no intent, or fewer than expected. Reported in the plan, never thrown (FR-03). Which kinds a host shows for
+/// review and which are information only is stated on <see cref="PlanDiagnosticKind"/>.
 /// </summary>
 public sealed record PlanDiagnostic
 {
@@ -122,7 +154,8 @@ public sealed record OutcomePlan
 
     /// <summary>
     /// Why the run decided nothing, or less, where it could not; and, information only, where a cycle did not start
-    /// (<see cref="PlanDiagnosticKind.NotStarted"/>, never for review). In evaluation order, so the same inputs give the same list.
+    /// or has nothing to plan (the informational kinds of <see cref="PlanDiagnosticKind"/>, never for review). In evaluation order, so the same
+    /// inputs give the same list.
     /// </summary>
     public required IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; }
 
@@ -174,6 +207,15 @@ public sealed record OutcomePlan
 
             RequireEach(diagnostic.MissingFacts, pointer + "/missingFacts");
             ValidateNotStarted(diagnostic, pointer);
+            if (diagnostic.Kind is PlanDiagnosticKind.ScopeOff or PlanDiagnosticKind.Abandoned or PlanDiagnosticKind.SeriesComplete
+                or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched)
+            {
+                RequireText(diagnostic.RuleKey, pointer + "/ruleKey");
+                if (diagnostic.MissingFacts.Count > 0)
+                {
+                    throw new PlanModelException(pointer + "/missingFacts", "A " + diagnostic.Kind.ToString() + " diagnostic names no missing fact.");
+                }
+            }
         }
 
         // Each element, not only the count: a null or blank entry would pass here and be refused by PlanJson.Parse, or render as an
@@ -254,6 +296,31 @@ public sealed record OutcomePlan
                 if (task.EventKind == PlanEventKind.SystemAction && task.BaseDate is null)
                 {
                     throw new PlanModelException(pointer + "/baseDate", "A system Action has a base date.");
+                }
+
+                if (task.EventKind != PlanEventKind.Task && task.Assignees is not null)
+                {
+                    throw new PlanModelException(pointer + "/assignees", "Only a Task maps assignee roles; a system Action is never assigned.");
+                }
+
+                if (task.ClosedOutcome is { } closed)
+                {
+                    if (task.EventKind != PlanEventKind.Task || closed != ContentCompletionOutcome.Abandoned)
+                    {
+                        throw new PlanModelException(pointer + "/closedOutcome", "Only a Task is created closed, and only as Abandoned: any other outcome closes a Task that was open.");
+                    }
+
+                    if (task.Reminders is not null)
+                    {
+                        throw new PlanModelException(pointer + "/reminders", "A Task created closed has no reminders.");
+                    }
+                }
+
+                // Task 405c. A closed Task with no mark still loads: the executor, which must choose a side, refuses such a plan.
+                if (task.Alternative is { } alternative
+                    && (task.EventKind != PlanEventKind.Task || (alternative == PlanAlternative.DoNotPayRecord) != (task.ClosedOutcome is not null)))
+                {
+                    throw new PlanModelException(pointer + "/alternative", "The do-not-pay record is a Task created closed, and its alternative is open Tasks.");
                 }
 
                 break;
@@ -352,6 +419,12 @@ public sealed record OutcomePlan
                 }
 
                 RequireOptionalText(renewal.BasisDateKind, pointer + "/basisDateKind");
+
+                // Task 405f. Absent is a plan stored before the field: it loads as it is, and the evaluator always writes one of the four.
+                if (renewal.StandingDecision is { } standing && !RenewalStandingDecision.IsKnown(standing))
+                {
+                    throw new PlanModelException(pointer + "/standingDecision", "standingDecision is PAY_AUTO, DO_NOT_RENEW, PAID_OTHER_CHANNEL or NONE.");
+                }
 
                 break;
 

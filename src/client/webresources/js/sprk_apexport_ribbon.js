@@ -17,6 +17,8 @@
  *
  *   - "Rule Review" (Rule Set form, an existing record; DEF-069, #3112) opens the Rule Review code page (web resource
  *     sprk_rulereviewpage) in a dialog on the open rule set (openRuleReview), so an administrator need not find it in the list again.
+ *   - "Manage in Procedures page" (Procedure form, an existing record; ebilling-r1 task 196) opens the Procedures code page (web resource
+ *     sprk_procedurespage) in a dialog on the open procedure (openProceduresPage).
  *
  * DISPLAY ONLY: the enable rules below only decide when a button is offered. The server decides every export, payment and
  * download (FR-41, FR-42): a selection that slips past a rule is refused by the server, per invoice, in the dialog.
@@ -39,7 +41,7 @@ Spaarke.ApExport = Spaarke.ApExport || {};
 Spaarke.ApExport.Ribbon = Spaarke.ApExport.Ribbon || {};
 
 (function (ns) {
-    ns.VERSION = "1.2.0";
+    ns.VERSION = "1.3.0";
 
     var LOG = "[ApExport.Ribbon v" + ns.VERSION + "]";
 
@@ -66,6 +68,10 @@ Spaarke.ApExport.Ribbon = Spaarke.ApExport.Ribbon || {};
     ns.RULE_REVIEW_TITLE = "Rule Review";
     ns.RULE_REVIEW_DIALOG_OPTIONS = { target: 2, position: 1, width: { value: 90, unit: "%" }, height: { value: 90, unit: "%" } };
 
+    /** The Procedures code page (src/solutions/ProceduresPage, built to sprk_procedurespage.html); it opens in the same size of dialog as Rule Review. */
+    ns.PROCEDURES_PAGE = "sprk_procedurespage";
+    ns.PROCEDURES_TITLE = "Procedures";
+
     /** A record id without braces, lower case. */
     ns.cleanId = function (id) {
         return String(id || "").replace(/[{}]/g, "").toLowerCase();
@@ -79,6 +85,11 @@ Spaarke.ApExport.Ribbon = Spaarke.ApExport.Ribbon || {};
     /** The navigateTo `data` string the Rule Review page reads (parseDataParams): the rule set id. */
     ns.ruleReviewLaunchData = function (ruleSetId) {
         return "ruleSetId=" + encodeURIComponent(ns.cleanId(ruleSetId));
+    };
+
+    /** The navigateTo `data` string the Procedures page reads (parseDataParams, ProceduresPage `services/launch.ts`): the procedure id. */
+    ns.proceduresLaunchData = function (procedureId) {
+        return "procedureId=" + encodeURIComponent(ns.cleanId(procedureId));
     };
 
     /** The navigateTo `data` string for a mode opened on one batch: mode and batch id. */
@@ -350,6 +361,39 @@ Spaarke.ApExport.Ribbon = Spaarke.ApExport.Ribbon || {};
             ).then(onClose, onClose);
         } catch (error) {
             console.error(LOG, "openRuleReview failed:", error);
+            return Promise.resolve();
+        }
+    };
+
+    /**
+     * Command on the Procedure form (ebilling-r1 task 196): open the Procedures code page (web resource sprk_procedurespage) in a dialog on the
+     * open procedure, then refresh the form (the page edits, retires and versions the procedure). The id goes in the navigateTo `data` as
+     * `procedureId`, which the page reads (ProceduresPage `services/launch.ts`); the page and the BFF decide access, so this command only
+     * launches it. Same shape as openRuleReview, same dialog size.
+     */
+    ns.openProceduresPage = function (primaryControl) {
+        try {
+            var id = recordIdOf(primaryControl);
+            if (!id) {
+                alert(ns.PROCEDURES_TITLE, "Save this procedure first.");
+                return Promise.resolve();
+            }
+            var onClose = function () {
+                try {
+                    var refreshed = primaryControl.data && primaryControl.data.refresh ? primaryControl.data.refresh(false) : null;
+                    Promise.resolve(refreshed).then(function () {
+                        if (primaryControl.ui && primaryControl.ui.refreshRibbon) primaryControl.ui.refreshRibbon();
+                    });
+                } catch (error) {
+                    console.warn(LOG, "The form could not be refreshed:", error);
+                }
+            };
+            return Xrm.Navigation.navigateTo(
+                { pageType: "webresource", webresourceName: ns.PROCEDURES_PAGE, data: ns.proceduresLaunchData(id) },
+                Object.assign({}, ns.RULE_REVIEW_DIALOG_OPTIONS, { title: ns.PROCEDURES_TITLE })
+            ).then(onClose, onClose);
+        } catch (error) {
+            console.error(LOG, "openProceduresPage failed:", error);
             return Promise.resolve();
         }
     };

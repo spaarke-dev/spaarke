@@ -62,7 +62,7 @@
 | Component | Location | Purpose |
 |-----------|----------|---------|
 | **Skills** | `.claude/skills/` | Detailed procedures for AI to follow |
-| **Commands** | `.claude/commands/` | Slash command definitions |
+| **Commands** | `.claude/commands/` | Only `/project-status`. Every other slash command is a skill: a skill with the same name as a command file replaces it |
 | **Root Config** | `CLAUDE.md` | Repository-wide AI instructions |
 | **Skill Index** | `.claude/skills/INDEX.md` | Master list of all skills |
 

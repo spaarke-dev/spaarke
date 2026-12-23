@@ -20,6 +20,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Notify;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Fields;
@@ -30,16 +31,22 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Fields;
 /// an in-memory <c>sprk_event</c> table and an in-memory intent-key claim. Owner decisions U-05 / D-DK-12 (2026-12-10): Human &gt; Feed &gt;
 /// Engine &gt; System default; administrators may set Never or Auto; Auto never overrides a person's value.
 /// </summary>
-public sealed class UpdateFieldHandlerTests
+public sealed partial class UpdateFieldHandlerTests
 {
     private const string RuleKey = "US-TM-RENEWAL";
     private const string Hash = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     private static readonly Guid TaskId = Guid.Parse("40400000-0000-4000-8000-0000000f0001");
     private static readonly Guid Action = Guid.Parse("40400000-0000-4000-8000-0000000f00a1");
+
+    /// <summary>Task 411c R3: the held Task's own engine right, which its held change is stamped with.</summary>
+    private static readonly Guid TaskRight = Guid.Parse("40400000-0000-4000-8000-0000000f0e11");
     private static readonly Guid Run = Guid.Parse("40400000-0000-4000-8000-0000000f0e71");
     private static readonly Guid EarlierRun = Guid.Parse("40400000-0000-4000-8000-0000000f0e70");
     private static readonly Guid Person = Guid.Parse("40400000-0000-4000-8000-0000000f05e1");
+
+    /// <summary>The BFF application's own systemuser (<c>GetCurrentIdentityIdAsync</c>): the creator and last modifier of every row the engine writes.</summary>
+    private static readonly Guid App = Guid.Parse("40400000-0000-4000-8000-0000000f0a99");
 
     private static readonly EngineRunRoute Route = new(EngineRunKind.Recalculation, Run);
     private static readonly EngineEventStamp Stamp = new(RuleKey, "4", "docketing/us/2027.Q1.2", Hash);
@@ -114,6 +121,22 @@ public sealed class UpdateFieldHandlerTests
         world.Creator.Creates.Single().Confirmation.Should().Be(EngineConfirmationState.Pending);
         world.Creator.Creates.Single().SourceActionId.Should().Be(Action);
         world.Creator.Creates.Single().IsTask.Should().BeTrue("task 404: a HeldFieldChange Task follows Assigned To (owner 2026-12-10)");
+        world.Creator.Creates.Single().AssigneeRoles.Should().BeNull("task 421 K4: a HeldFieldChange keeps task 404's Assigned To only, no role map");
+        world.Creator.Creates.Single().EngineRightId.Should().Be(TaskRight, "task 411c: the held change is about the held Task's own right");
+    }
+
+    [Fact(DisplayName = "411c condition 6 must-fire: a held write with no engine right raises no held change and is refused no_engine_right; nothing written")]
+    public async Task AHeldWrite_WithNoEngineRight_RaisesNothing_AndIsRefused()
+    {
+        var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human));
+
+        var result = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed) with { EngineRightId = Guid.Empty }, CancellationToken.None);
+
+        result.Outcome.Should().Be(FieldWriteOutcome.Refused);
+        result.Code.Should().Be(UpdateFieldHandler.NoEngineRightCode);
+        world.Creator.Creates.Should().BeEmpty();
+        world.Updates.Should().BeEmpty();
+        world.Value(EngineEventColumns.FinalDueDate).Should().Be(Stored);
     }
 
     [Fact]
@@ -194,8 +217,9 @@ public sealed class UpdateFieldHandlerTests
 
     // ── Acceptance 3: a field not on the allow-list is refused, with a diagnostic ──
 
+    // sprk_duedate left this list in task 413a-1: it is an engine-only field the WRITE path takes (FieldAllowList.FindForWrite); a rule naming
+    // it is still refused (AnUpdateFieldIntent_IsRefused_FailClosed_UntilTheIpWritePathExists, TheDueDate_IsEngineOnly_RulesCannotNameIt).
     [Theory]
-    [InlineData("sprk_duedate")]
     [InlineData("sprk_description")]
     [InlineData("sprk_assignedto")]
     [InlineData("SPRK_FinalDueDate")]
@@ -217,6 +241,7 @@ public sealed class UpdateFieldHandlerTests
     [InlineData("asset.dates.expiry", UpdateFieldHandler.TargetNotWritableCode)]
     [InlineData("asset.status.stageCode", UpdateFieldHandler.TargetNotWritableCode)]
     [InlineData("sprk_finalduedate", UpdateFieldHandler.NoTargetCode)]
+    [InlineData("sprk_duedate", UpdateFieldHandler.NotAllowListedCode)] // task 413a-1: engine-only, a rule cannot name it
     public async Task AnUpdateFieldIntent_IsRefused_FailClosed_UntilTheIpWritePathExists(string field, string code)
     {
         var world = new World(Row());
@@ -331,6 +356,36 @@ public sealed class UpdateFieldHandlerTests
         var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, authorized, Person, CancellationToken.None);
 
         result.Should().Be(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeTargetMismatchCode, EngineEventColumns.FinalDueDate));
+        world.Updates.Should().BeEmpty();
+        world.Value(EngineEventColumns.FinalDueDate).Should().Be(Stored);
+    }
+
+    [Theory]
+    [InlineData("created by a person")]
+    [InlineData("modified by a person")]
+    [InlineData("created on a person's behalf")]
+    [InlineData("modified on a person's behalf")]
+    [InlineData("no creator")]
+    [InlineData("no app identity")]
+    public async Task Accepting_AHeldChangeNotWrittenByTheAppAlone_IsRefused_AndWritesNothing(string kind)
+    {
+        // uac-r2 (task 422 second pass): a person can create a row that looks like a held change, or edit the app's one (no field security on the
+        // engine columns). Only a row the app created and last modified, never on anyone's behalf, is accepted (RunRecorder.IntegrityOf).
+        var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human)) { AppIdentity = kind == "no app identity" ? Guid.Empty : App };
+        var held = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
+        var row = world.Creator.Rows.Single();
+        switch (kind)
+        {
+            case "created by a person": row[RunRecorder.CreatedByColumn] = new EntityReference("systemuser", Person); break;
+            case "modified by a person": row[RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", Person); break;
+            case "created on a person's behalf": row[RunRecorder.CreatedOnBehalfByColumn] = new EntityReference("systemuser", Person); break;
+            case "modified on a person's behalf": row[RunRecorder.ModifiedOnBehalfByColumn] = new EntityReference("systemuser", Person); break;
+            case "no creator": row.Attributes.Remove(RunRecorder.CreatedByColumn); break;
+        }
+
+        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+
+        result.Should().Be(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeNotIntactCode, string.Empty));
         world.Updates.Should().BeEmpty();
         world.Value(EngineEventColumns.FinalDueDate).Should().Be(Stored);
     }
@@ -528,21 +583,25 @@ public sealed class UpdateFieldHandlerTests
     [Fact]
     public void TheEngineEventEntriesOfTheAllowList_AreExactlyTheWritersFieldMembers()
     {
-        var members = new EngineEventUpdate(TaskId, Stamp) { FinalDueDate = Proposed, BaseDate = Proposed }.Fields().Select(f => f.Column);
+        var members = new EngineEventUpdate(TaskId, Stamp) { FinalDueDate = Proposed, BaseDate = Proposed, DueDate = Proposed }.Fields().Select(f => f.Column);
 
-        FieldAllowList.Fields.Where(f => f.Target == FieldTarget.EngineEvent).Select(f => f.Key).Should().Equal(members);
+        // Task 413a-1: the writer's members are the rule-nameable event fields plus the engine-only ones (the working due date).
+        FieldAllowList.Fields.Concat(FieldAllowList.EngineOnlyFields).Where(f => f.Target == FieldTarget.EngineEvent).Select(f => f.Key).Should().Equal(members);
+        members.Should().OnlyContain(m => FieldAllowList.FindForWrite(m) != null);
         FieldAllowList.Find(EngineEventColumns.FinalDueDate)!.Ladder.Should().NotContain(FieldValueSource.Feed, "no feed reports the statutory bar");
         FieldAllowList.Find("asset.dates.expiry")!.Target.Should().Be(FieldTarget.IpRight, "owner Q-213-2; written once task 405 names the IP writer");
         UpdateFieldHandler.Codes.Concat([
                 AcceptHeldChangeService.NotAHeldChangeCode, AcceptHeldChangeService.HeldChangeClosedCode,
-                AcceptHeldChangeService.HeldChangeStaleCode, AcceptHeldChangeService.HeldChangeTargetMismatchCode])
+                AcceptHeldChangeService.HeldChangeStaleCode, AcceptHeldChangeService.HeldChangeTargetMismatchCode,
+                EngineEventWriter.ChangedSinceCode, EngineEventWriter.ExpectedOnAcceptCode,
+                AcceptHeldChangeService.HeldChangeNotIntactCode])
             .Should().OnlyContain(c => c.Length <= 50);
     }
 
     [Fact]
     public void AnEngineCreate_RecordsItsAllowListedDates_AsTheEngines()
     {
-        var body = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        var body = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, Guid.NewGuid(), "intent-1", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "t", [EngineEventColumns.FinalDueDate] = "2027-06-30" },
         });
@@ -550,7 +609,7 @@ public sealed class UpdateFieldHandlerTests
         var row = new Entity(EngineEventColumns.Table, TaskId) { [EngineEventColumns.FieldProvenance] = body[EngineEventColumns.FieldProvenance] };
         FieldProvenance.Of(row, EngineEventColumns.FinalDueDate, Proposed).Should().Be(new StoredProvenance(StoredProvenanceKind.Known, FieldValueSource.Engine));
 
-        var bare = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, "intent-2", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
+        var bare = EngineEventCreator.BodyOf(Route, new EngineEventCreate(Action, Guid.NewGuid(), "intent-2", Stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?> { ["sprk_eventname"] = "t" },
         });
@@ -561,6 +620,7 @@ public sealed class UpdateFieldHandlerTests
     public async Task TheRulesModule_HoldsUpdateFieldIntentsWithNoHandler_UntilAWritableTargetExists_AndWiresTheTrustOrderAndTheAcceptance()
     {
         var services = new ServiceCollection().AddLogging().AddSingleton<IConfiguration>(new ConfigurationBuilder().Build()).AddRulesModule();
+        services.AddNotifyHandlerStandIns(); // task 407a: the registry builds the Notify handler too
         services.AddSingleton(Mock.Of<IGenericEntityService>(MockBehavior.Strict));
         services.Replace(ServiceDescriptor.Scoped(_ => Mock.Of<IEngineEventCreator>(MockBehavior.Strict)));
         // uac-r2 K3: the field-write path asks the secure-child synchronizer (ExternalAccessModule's scoped registration in the host).
@@ -575,7 +635,6 @@ public sealed class UpdateFieldHandlerTests
         // item nobody can act on. Unregistered, the executor holds the intent (HeldNoHandler) and creates no row.
         registry.Resolve(IntentKind.UpdateField).Status.Should().Be(OutcomeHandlerStatus.NotAvailable);
         scope.ServiceProvider.GetRequiredService<IEngineManualValueGuard>().Should().BeOfType<TrustOrderManualValueGuard>();
-
         // The acceptance resolves with its field-write path and refuses what is not a held change, reading nothing (strict stand-ins).
         var refused = await scope.ServiceProvider.GetRequiredService<AcceptHeldChangeService>()
             .AcceptAsync(Guid.Empty, TaskId, Person, CancellationToken.None);
@@ -603,7 +662,7 @@ public sealed class UpdateFieldHandlerTests
     // ── World ──
 
     private static FieldWriteRequest Write(string field, DateOnly value) =>
-        new(Route, TaskId, field, Stamp) { Date = value, SourceActionId = Action, Derivation = "expiry = filing + 20 years" };
+        new(Route, TaskId, field, Stamp) { Date = value, SourceActionId = Action, EngineRightId = TaskRight, Derivation = "expiry = filing + 20 years" };
 
     /// <summary>A stored engine Task (origin Engine, the four stamps, a row version), optionally with one field and its provenance.</summary>
     private static Entity Row(string? column = null, DateOnly? value = null, FieldValueSource? source = null, DateOnly? stampedValue = null)
@@ -702,6 +761,7 @@ public sealed class UpdateFieldHandlerTests
                     var row = id == Target.Id ? (check && TargetGoneAfterTheWrite ? null : Target) : Creator.Rows.SingleOrDefault(r => r.Id == id);
                     return Task.FromResult(row is null ? new EntityCollection() : new EntityCollection([row]));
                 });
+            _dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).Returns(() => Task.FromResult(AppIdentity));
             _dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>((_, id, _, fields, _) =>
                 {
@@ -718,6 +778,9 @@ public sealed class UpdateFieldHandlerTests
         public HeldStore Creator { get; }
 
         public int Reads { get; private set; }
+
+        /// <summary>What <c>GetCurrentIdentityIdAsync</c> answers: the application's own systemuser (empty: it could not be read).</summary>
+        public Guid AppIdentity { get; init; } = App;
 
         /// <summary>The environment has a Secure Record business unit (with <see cref="SecureTeams"/> owner teams of the configured name).</summary>
         public bool SecureSetup { get; init; } = true;
@@ -788,7 +851,13 @@ public sealed class UpdateFieldHandlerTests
                 return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, holder.Id));
 
             Creates.Add(create);
-            var row = new Entity(EngineEventColumns.Table, Guid.NewGuid()) { [EventStateColumns.StateCode] = new OptionSetValue(0) };
+            // Created (and so last modified) by the application's own systemuser, as the engine's app-only create is.
+            var row = new Entity(EngineEventColumns.Table, Guid.NewGuid())
+            {
+                [EventStateColumns.StateCode] = new OptionSetValue(0),
+                [RunRecorder.CreatedByColumn] = new EntityReference("systemuser", App),
+                [RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", App),
+            };
             foreach (var (column, value) in body.Where(b => !b.Key.Contains('@', StringComparison.Ordinal)))
                 row[column] = column == EngineEventColumns.Source ? new OptionSetValue((int)value!) : value;
             Rows.Add(row);

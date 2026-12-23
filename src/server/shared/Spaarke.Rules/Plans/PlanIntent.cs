@@ -102,6 +102,27 @@ public sealed record CreateTaskIntent : PlanIntent
     /// <summary>The reminder template profile of the member.</summary>
     public string? Reminders { get; init; }
 
+    /// <summary>
+    /// Task 421: the rule's slot-to-role map for this Task (a member's, a watch's or a cycle's <see cref="RuleTaskAssignees"/>), or null when
+    /// the rule maps no slot. A Task only (<see cref="OutcomePlan.Validate"/>). Role codes, never a person: the engine creator applies the
+    /// customer's settings override and reads each role's contact from the record the Task is about.
+    /// </summary>
+    public RuleTaskAssignees? Assignees { get; init; }
+
+    /// <summary>
+    /// Task 405c: the outcome of a Task that is created already closed, as the record of a decision nobody has to act on (a renewal period's
+    /// do-not-pay record); null for every Task that is work, which is created open. Only <see cref="ContentCompletionOutcome.Abandoned"/>, on a
+    /// Task with no reminders (<see cref="OutcomePlan.Validate"/>): any other outcome belongs to a Task that was open and somebody closed.
+    /// The executor must create it closed in one write, never open first. A plan stored before this field reads as null.
+    /// </summary>
+    public ContentCompletionOutcome? ClosedOutcome { get; init; }
+
+    /// <summary>
+    /// Task 405c: the side this Task is on when the plan carries two alternatives for its renewal period (<see cref="PlanAlternative"/>); null
+    /// for every other Task, which is created whenever the plan is executed. A plan stored before this field reads as null.
+    /// </summary>
+    public PlanAlternative? Alternative { get; init; }
+
     // The synthesized PrintMembers would call LocalDate.ToString(), which depends on the thread culture (RulesPurityTests).
     protected override bool PrintMembers(StringBuilder builder)
     {
@@ -117,7 +138,10 @@ public sealed record CreateTaskIntent : PlanIntent
             .Append(", RollReason = ").Append(RollReason)
             .Append(", FinalDueDate = ").Append(RuleDateText.Iso(FinalDueDate))
             .Append(", BaseDate = ").Append(RuleDateText.Iso(BaseDate))
-            .Append(", Reminders = ").Append(Reminders);
+            .Append(", Reminders = ").Append(Reminders)
+            .Append(", Assignees = ").Append(Assignees)
+            .Append(", ClosedOutcome = ").Append(ClosedOutcome)
+            .Append(", Alternative = ").Append(Alternative);
         return true;
     }
 }
@@ -246,6 +270,28 @@ public sealed record EmailDraftIntent : PlanIntent
 }
 
 /// <summary>
+/// The values of <see cref="RaiseRenewalIntent.StandingDecision"/>. Stored in plans and compared by the IP module: a value never changes its text or its meaning.
+/// A fifth value needs its own reader one build before it is written.
+/// </summary>
+public static class RenewalStandingDecision
+{
+    /// <summary>The instruction for the period is to pay automatically.</summary>
+    public const string PayAuto = "PAY_AUTO";
+
+    /// <summary>The instruction for the period is not to renew.</summary>
+    public const string DoNotRenew = "DO_NOT_RENEW";
+
+    /// <summary>The instruction for the period is that another channel pays.</summary>
+    public const string PaidOtherChannel = "PAID_OTHER_CHANNEL";
+
+    /// <summary>No standing instruction for the period: ASK, no level that covers it, a code the engine does not know, or a right whose provider decides (Monitor only).</summary>
+    public const string None = "NONE";
+
+    /// <summary>True for one of the four values, spelled exactly.</summary>
+    public static bool IsKnown(string? value) => value is PayAuto or DoNotRenew or PaidOtherChannel or None;
+}
+
+/// <summary>
 /// Raises the next renewal period for the IP module (W3, <c>POST /api/ip/engine/renewals</c>; IP fact contract 1.2.0). The engine-only
 /// fields of <c>WriteIpRenewalPeriod</c>: the period, its basis date, its due date, its grace end, its instruction deadline and the
 /// next renewal date. Task 109 fills it; task 405 maps it onto the gateway.
@@ -293,6 +339,14 @@ public sealed record RaiseRenewalIntent : PlanIntent
     /// <summary>True when the period is due before the renewal service start date and W3 records it as paid by another channel (contract 1.2.0); absent otherwise.</summary>
     public bool? PaidOtherChannel { get; init; }
 
+    /// <summary>
+    /// Task 405f: the client's standing instruction the planner resolved for <see cref="PeriodNumber"/> (contract 1.6.0 section 1.12), one of
+    /// <see cref="RenewalStandingDecision"/>. It is the instruction code, not what became of it: PAY_AUTO for a period due before the service start
+    /// is still PAY_AUTO. The evaluator always sets it. Null only in a plan stored before this field: it stays null when read, and is not guessed.
+    /// Not part of the intent id or the member key.
+    /// </summary>
+    public string? StandingDecision { get; init; }
+
     // The synthesized PrintMembers would call LocalDate.ToString(), which depends on the thread culture (RulesPurityTests).
     protected override bool PrintMembers(StringBuilder builder)
     {
@@ -302,6 +356,7 @@ public sealed record RaiseRenewalIntent : PlanIntent
             .Append(", PeriodKind = ").Append(PeriodKind)
             .Append(", BasisDateKind = ").Append(BasisDateKind)
             .Append(", PaidOtherChannel = ").Append(PaidOtherChannel)
+            .Append(", StandingDecision = ").Append(StandingDecision)
             .Append(", DesignItem = ").Append(DesignItem)
             .Append(", BasisDate = ").Append(RuleDateText.Iso(BasisDate))
             .Append(", DueDate = ").Append(RuleDateText.Iso(DueDate))

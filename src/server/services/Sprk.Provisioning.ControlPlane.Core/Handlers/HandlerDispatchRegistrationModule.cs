@@ -22,7 +22,8 @@
 //   of a heavy dependency graph. .NET 10 keyed DI is native; no package.
 //   The concrete-type registrations themselves are UNCHANGED and continue
 //   to live wherever they already do (mostly
-//   Sprk.Provisioning.ControlPlane.Worker/Program.cs; H12b/H12c/H13/H14
+//   HandlerFleetRegistrationModule.cs, which the Worker's Program.cs calls --
+//   those lines were inline in Program.cs until #2866; H12b/H12c/H13/H14
 //   via their own per-handler *Module.cs files under Handlers/**).
 //
 // WHY CONSOLIDATED HERE (one file) RATHER THAN DISTRIBUTED PER-HANDLER:
@@ -52,6 +53,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole;
+using Sprk.Provisioning.ControlPlane.Handlers.DocumentPointerSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.ConsentCapture;
 using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
@@ -142,6 +144,9 @@ public static class HandlerDispatchRegistrationModule
         // P3: H11c — the Billing Administrator role step (BillingAdminRoleModule registers the concrete type).
         services.AddKeyedScoped<IProvisioningHandler>(
             HandlerIds.H11c, (sp, _) => sp.GetRequiredService<H11cBillingAdminRoleHandler>());
+        // #4203: H9b — the document-pointer settings (DocumentPointerSettingsModule registers the concrete type).
+        services.AddKeyedScoped<IProvisioningHandler>(
+            HandlerIds.H9b, (sp, _) => sp.GetRequiredService<H9bDocumentPointerSettingsHandler>());
         services.AddKeyedScoped<IProvisioningHandler>(
             HandlerIds.H12a, (sp, _) => sp.GetRequiredService<H12aAiSeedChainHandler>());
         services.AddKeyedScoped<IProvisioningHandler>(

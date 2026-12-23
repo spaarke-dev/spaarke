@@ -134,33 +134,36 @@ public class SignalRDeliveryService
     {
         RequireWrittenRow(outboxRowId);
 
-        // Resolve systemuserid → oid (the SignalR user identity negotiate registered). Producers key by the
-        // durable outbox OwnerId (systemuserid); SignalR connections are keyed by the JWT oid.
-        var oid = await _identityResolver!.ResolveOidAsync(recipientSystemUserId, ct).ConfigureAwait(false);
-        if (string.IsNullOrEmpty(oid))
-        {
-            // No AAD mapping (unmapped/disabled user, or empty recipient) — quiet no-op. The outbox row is
-            // the durable truth and task 022's poll fallback delivers it; a missing live signal is not
-            // caller-visible error state (NFR-04).
-            _logger.LogInformation(
-                "SignalR user-ping skipped: recipient systemuserid {RecipientSystemUserId} has no Azure AD oid mapping " +
-                "(quiet no-op; outbox row {OutboxRowId} + poll fallback carry the durable truth).",
-                recipientSystemUserId, outboxRowId);
-            return;
-        }
-
-        var signal = new NotificationSignal(outboxRowId, kind);
+        // Everything past the written-row check is best-effort (NFR-04), the oid read included: it is a live Dataverse read, and a transient
+        // fault on it must not escape to the producer, whose catch-all would end the emit for every recipient after this one (#4177).
         try
         {
+            // Resolve systemuserid → oid (the SignalR user identity negotiate registered). Producers key by the
+            // durable outbox OwnerId (systemuserid); SignalR connections are keyed by the JWT oid.
+            var oid = await _identityResolver!.ResolveOidAsync(recipientSystemUserId, ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(oid))
+            {
+                // No AAD mapping (unmapped/disabled user, or empty recipient) — quiet no-op. The outbox row is
+                // the durable truth and task 022's poll fallback delivers it; a missing live signal is not
+                // caller-visible error state (NFR-04).
+                _logger.LogInformation(
+                    "SignalR user-ping skipped: recipient systemuserid {RecipientSystemUserId} has no Azure AD oid mapping " +
+                    "(quiet no-op; outbox row {OutboxRowId} + poll fallback carry the durable truth).",
+                    recipientSystemUserId, outboxRowId);
+                return;
+            }
+
+            var signal = new NotificationSignal(outboxRowId, kind);
             var hub = await GetHubContextAsync(ct).ConfigureAwait(false);
             await hub.Clients.User(oid).SendAsync(SignalMethod, signal, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Best-effort at-most-once (NFR-04): a live-signal failure is NOT caller-visible error state.
-            _logger.LogWarning(ex,
-                "Best-effort SignalR user-ping failed (non-fatal; outbox row {OutboxRowId} + poll fallback carry the durable truth).",
-                outboxRowId);
+            // Best-effort at-most-once (NFR-04): a live-signal failure (the oid read or the send) is NOT caller-visible error state.
+            // The exception TYPE only: a Dataverse fault's message can carry what it names.
+            _logger.LogWarning(
+                "Best-effort SignalR user-ping failed ({ExceptionType}; non-fatal; outbox row {OutboxRowId} + poll fallback carry the durable truth).",
+                ex.GetType().Name, outboxRowId);
         }
     }
 

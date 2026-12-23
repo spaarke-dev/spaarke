@@ -400,7 +400,6 @@ public class AnalysisAuthorizationFilterTests
     [Theory(DisplayName = "162: an anchor whose type has no entity set REJECTS the whole analysis even when a readable document anchor sits beside it — it is never skipped")]
     [InlineData("sprk_regardingbudget", "sprk_budget")]
     [InlineData("sprk_regardingcommunication", "sprk_communication")]
-    [InlineData("sprk_regardingservicerequest", "sprk_servicerequest")]
     public void BuildAnchorTargets_UnmappedAnchorBesideADocument_Rejects(string column, string target)
     {
         var row = new Microsoft.Xrm.Sdk.Entity("sprk_analysis", Guid.NewGuid())
@@ -413,6 +412,41 @@ public class AnalysisAuthorizationFilterTests
 
         targets.Rejection.Should().NotBeNull("a skipped unmapped anchor would leave only the document check, which a document reader passes");
         targets.Checks.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#3498: a service-request anchor is a caller Read on sprk_servicerequests (record path), beside the document check")]
+    public void BuildAnchorTargets_ServiceRequestAnchor_IsARecordReadOnTheRequest()
+    {
+        var documentId = Guid.NewGuid();
+        var requestId = Guid.NewGuid();
+        var row = new Microsoft.Xrm.Sdk.Entity("sprk_analysis", Guid.NewGuid())
+        {
+            ["sprk_documentid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_document", documentId),
+            ["sprk_regardingservicerequest"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_servicerequest", requestId),
+        };
+
+        var targets = AnalysisAuthorizationFilter.BuildAnchorTargets(row, new DefaultHttpContext(), logger: null);
+
+        targets.Rejection.Should().BeNull();
+        targets.Checks.Should().HaveCount(2);
+        var request = targets.Checks.Single(c => c.RecordId == requestId);
+        request.Path.Should().Be(FinanceCheckPath.Record);
+        request.EntitySetName.Should().Be("sprk_servicerequests");
+        request.Operation.Should().Be("read");
+        request.Source.Should().Be("anchor.sprk_regardingservicerequest");
+    }
+
+    [Fact(DisplayName = "#3498: the service-request entity set is the analysis rule's own, not an EntityAccessFilter entry (that map is lockstep with the document association map)")]
+    public void ServiceRequest_IsNotInTheEntityAccessFilterMap()
+    {
+        EntityAccessFilter.TryResolveEntitySet("sprk_servicerequest", out _).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "#3498: the withholding read selects the document links and the service-request anchor, nothing else")]
+    public void WithholdingColumns_AreTheDocumentLinksPlusTheServiceRequest()
+    {
+        AnalysisAuthorizationFilter.AnalysisWithholdingColumns.Should().Equal(
+            "sprk_documentid", "sprk_outputfileid", "sprk_regardingdocument", "sprk_regardingservicerequest");
     }
 
     /// <summary>

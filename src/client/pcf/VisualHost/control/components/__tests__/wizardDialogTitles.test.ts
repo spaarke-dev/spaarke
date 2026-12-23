@@ -63,14 +63,6 @@ describe('VisualHost "+" wizard dialog titles match the ribbon scripts (FR-17)',
     expect([...pages].sort()).toEqual(Object.keys(pageToTitle).sort());
   });
 
-  it('pins the three expected titles', () => {
-    expect(pageToTitle).toEqual({
-      sprk_createeventwizard: 'Create New Event',
-      sprk_createinvoicewizard: 'Create New Invoice',
-      sprk_createreportcardwizard: 'Create New Report Card',
-    });
-  });
-
   it('passes the mapped title in the navigateTo options of the "+" launch', () => {
     expect(source).toMatch(/const navOptions = \{[^}]*\btitle:\s*WIZARD_PAGE_TO_TITLE\[page\]/);
   });

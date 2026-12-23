@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
@@ -68,6 +69,9 @@ internal sealed partial class RecordCreationService
 {
     /// <summary>Creates attempted per record on an autonumber table before the number is reported unavailable.</summary>
     internal const int MaxNumberAttempts = 3;
+
+    /// <summary>Task 407b: a create-only id (<see cref="RecordCreationRequest.CreateOnlyId"/>) is already held by a row; nothing was written.</summary>
+    internal const string RecordIdTakenCode = "record_creation.record_id_taken";
 
     /// <summary>
     /// ebilling-r1 correction (b), verbatim: what the chat create shows when a pre-write rule finds a record the row names
@@ -169,7 +173,8 @@ internal sealed partial class RecordCreationService
 
         // ── Step 11: ONE app-only create (alternate-key retry on an autonumber table only) ─────────────────────────────
         trace.Begin(RecordCreationStep.Create);
-        var id = request.PreChosenId?.Value ?? Guid.NewGuid(); // DI-183: a caller that must name a faulted create chooses the id first
+        // DI-183: a caller that must name a faulted create chooses the id first. Task 407b: a create-only id is sent with If-None-Match: *.
+        var id = request.CreateOnlyId?.Value ?? request.PreChosenId?.Value ?? Guid.NewGuid();
         // Task 018b-1s (G1): the keys of the body this create sends, exactly as sent (a copy: the create may keep the instance).
         var writtenColumns = decision.Fields!.Keys.ToArray();
         // Only the platform's own number is retried: a row that names its number (a server writer's mapped item; a caller's
@@ -179,8 +184,17 @@ internal sealed partial class RecordCreationService
         {
             try
             {
-                await _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
+                if (request.CreateOnlyId is not null)
+                    await _appOnly.CreateRecordFieldsOnlyAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
+                else
+                    await _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
                 break;
+            }
+            catch (Spaarke.Dataverse.RecordIdTakenException) when (request.CreateOnlyId is not null)
+            {
+                // Task 407b: the id is held. The typed answer only: no read of that row, no judgement of it, no update, no retry.
+                return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, RecordIdTakenCode,
+                    $"The {noun} was not created: a record already holds its id."));
             }
             catch (Exception ex) when ((retriesTheNumber || request.EngineRoute is { IsKnown: true }) && IsAlternateKeyDuplicate(ex))
             {
@@ -303,6 +317,9 @@ internal sealed partial class RecordCreationService
                 "A system create passes a mapped item: a Web API payload is mapped as the caller, and a system principal has none.",
                 nameof(request));
         }
+
+        if (request.CreateOnlyId is not null && request.PreChosenId is not null)
+            throw new ArgumentException("A create names one id: a create-only id or a fresh one, never both.", nameof(request));
 
         if (principal is RecordCreationPrincipal.SystemPrincipal && request.Mapping is not null)
         {
@@ -553,7 +570,7 @@ internal sealed partial class RecordCreationService
             if (EngineOriginRefusal(table, request, item, noun) is { } systemEngineOrigin)
                 return Decision.Refuse(systemEngineOrigin);
 
-            if (InheritedAccessPermission.RefuseAppOnlyWrite(table, item.Columns) is
+            if (InheritedAccessPermission.RefuseAppOnlyWrite(table, item.Columns, logger: _logger) is
                 { RefusalCode: InheritedAccessPermission.AppOnlyDocumentWriteReasonCode } appOnlyRefusal)
             {
                 return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
@@ -660,6 +677,9 @@ internal sealed partial class RecordCreationService
 
         // Task 064: the mapped values came from the record the caller's row is filed under (step 5 may copy an ordinary one).
         var mappedFromFilingParent = false;
+
+        // #4315: the columns Copy rules filled from that filing record (MappingStep.CopiedFromFilingParent).
+        IReadOnlySet<string> copiedFromFilingParent = NoDefaultColumns;
         if (rule.MappingExclusion is { } exclusion)
         {
             trace.Record(RecordCreationStep.FieldMapping, RecordCreationStepState.Skipped, $"not mapped ({exclusion.Name})");
@@ -698,6 +718,7 @@ internal sealed partial class RecordCreationService
             mappedValues = mapped.Values;
             stepThreeMappedColumns = mapped.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
             mappedFromFilingParent = mapped.Values.Count > 0 && mapped.FromFilingParent;
+            copiedFromFilingParent = mapped.CopiedFromFilingParent;
             // A mapped value with no gate read is checked as "not told" (fail closed), never skipped. Task 022b (review K2): its
             // source is unknown, never taken to be the target table.
             mappingGate = mapped.Values.Count > 0 ? mapped.Gate ?? new MappedSourceGate(null, null) : null;
@@ -1035,7 +1056,8 @@ internal sealed partial class RecordCreationService
         {
             var restricted = await EnforceMappingSourceRestrictedAsync(
                     table, rule, user, restrictedGate, callerItem, item, mappedValues, defaultColumns, copiedDefaults,
-                    stepThreeMappedColumns, displacedDefaults!, planned.Plan, rootFloor, mappingWarnings, noun, ct)
+                    stepThreeMappedColumns, displacedDefaults!, planned.Plan, rootFloor,
+                    OwnAccessPermissionMapped(item, mappedValues, defaultColumns, copiedFromFilingParent), mappingWarnings, noun, ct)
                 .ConfigureAwait(false);
             if (restricted.Refusal is { } restrictedRefusal)
                 return Decision.Refuse(restrictedRefusal);
@@ -1057,7 +1079,8 @@ internal sealed partial class RecordCreationService
         // ── Step 10: the I-1 stamp step 6½ derived, bound into the payload, and I-16 (owner decision 2a; FR-41; see remarks) ──
         trace.Begin(RecordCreationStep.StampAndInheritance);
         var stamped = await StampBeforeCreateAsync(
-                table, user, item, fields, missingStamp, planned.Plan, decidedAccess, rootFloor, noun, ct)
+                table, user, item, fields, missingStamp, planned.Plan, decidedAccess, rootFloor,
+                OwnAccessPermissionMapped(item, mappedValues, defaultColumns, copiedFromFilingParent), noun, ct)
             .ConfigureAwait(false);
         if (stamped.Refusal is { } stampRefusal)
             return Decision.Refuse(stampRefusal);
@@ -1093,10 +1116,18 @@ internal sealed partial class RecordCreationService
     /// (<see cref="CoreAncestorRestamper.MissingOf"/>) to step 10 (the bind and I-16) — never derived a second time. Its answers
     /// are read app-only and reach the caller only through step 7's owner and step 10's bind, both after step 5's AppendTo on
     /// the record the row is filed under (ADR-008 path A); the derived root is never asked as the caller.</remarks>
+    /// <summary>
+    /// #2169: a document is stamped after the create only. #4311: this is not "records its own narrowing"
+    /// (<c>InheritedAccessPermission.RecordsOwnNarrowing</c>), which a communication does too and which decides only its
+    /// Access Permission (<see cref="InCreateAccessPermissionAsync"/>); a communication keeps its I-1 stamp before the create.
+    /// </summary>
+    private static bool StampedAfterCreateOnly(string table) =>
+        string.Equals(table, "sprk_document", StringComparison.OrdinalIgnoreCase);
+
     private async Task<(RecordCreationRefusal? Refusal, Dictionary<string, object>? Plan)> PlanStampBeforeOwnerAsync(
         string table, DataverseWriteItemMapper.MappedItem item, string noun, CancellationToken ct)
     {
-        if (InheritedAccessPermission.RecordsOwnNarrowing(table) || !CoreAncestorResolver.IsStampedChildEntity(table))
+        if (StampedAfterCreateOnly(table) || !CoreAncestorResolver.IsStampedChildEntity(table))
             return (null, null);
 
         try
@@ -1175,10 +1206,10 @@ internal sealed partial class RecordCreationService
     private async Task<(RecordCreationRefusal? Refusal, RecordCreationStepState State, string? Note)> StampBeforeCreateAsync(
         string table, IDataverseUserClient? user, DataverseWriteItemMapper.MappedItem item, Dictionary<string, object?> fields,
         IReadOnlyDictionary<string, object>? missing, IReadOnlyDictionary<string, object>? stampPlan,
-        InCreateAccessPermission? decidedAccess, AccessPermissionFloor? rootFloor, string noun, CancellationToken ct)
+        InCreateAccessPermission? decidedAccess, AccessPermissionFloor? rootFloor, bool ownMapped, string noun, CancellationToken ct)
     {
         // A document is stamped after the create only (#2169); its Access Permission is decided IN the create (task 022b).
-        var document = InheritedAccessPermission.RecordsOwnNarrowing(table);
+        var document = StampedAfterCreateOnly(table);
         var stampsI1 = !document && CoreAncestorResolver.IsStampedChildEntity(table);
         var takesI16 = InheritedAccessPermission.AppliesTo(table);
         if (!stampsI1 && !takesI16)
@@ -1232,7 +1263,7 @@ internal sealed partial class RecordCreationService
             // here. Never throws (the resolver's contract): a value that cannot be decided is simply not set, and step 12
             // refreshes it after the create.
             var access = decidedAccess
-                ?? await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ct).ConfigureAwait(false);
+                ?? await InCreateAccessPermissionAsync(table, item, stampPlan, rootFloor, ownMapped, ct).ConfigureAwait(false);
             BindInCreateAccessPermission(fields, access);
             notes.Add(access.Note);
         }
@@ -1268,9 +1299,12 @@ internal sealed partial class RecordCreationService
     /// </list>
     /// Fail closed: an answer that cannot be told is never Restricted. Never throws (cancellation aside).
     /// </summary>
+    /// <param name="ownMapped">#4315: the row's own value is the one this request's field mapping filled, unchanged
+    /// (<see cref="OwnAccessPermissionMapped"/>). Only then is a document's own value inherited; any value the caller sent is its
+    /// own.</param>
     private async Task<InCreateAccessPermission> InCreateAccessPermissionAsync(
         string table, DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object>? stampPlan,
-        AccessPermissionFloor? rootFloor, CancellationToken ct)
+        AccessPermissionFloor? rootFloor, bool ownMapped, CancellationToken ct)
     {
         if (!InheritedAccessPermission.CarriesColumn(table))
             return new InCreateAccessPermission(null, null, false, false, "the table carries no Access Permission");
@@ -1286,13 +1320,33 @@ internal sealed partial class RecordCreationService
         if (InheritedAccessPermission.RecordsOwnNarrowing(table))
         {
             if (!ownReadable)
-                return new InCreateAccessPermission(null, null, false, true, "the document's own Access Permission cannot be read");
+                return new InCreateAccessPermission(null, null, false, true, "the row's own Access Permission cannot be read");
+
+            // #4315 (round 87): a Limited or Restricted the caller sent is the document's OWN narrowing, recorded as such even when
+            // it equals what the parents give, so it stays the floor when a parent later loosens. It is staged as the decision's
+            // stored record (the one path, CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync; #3880). A caller's own
+            // record is refused before this (TableServerOwnedColumns). A value this request's mapping filled is inherited. Only a
+            // row with a filing parent is staged: a parentless row's own value is already recorded as its own without a stored
+            // record (InheritedAccessPermission.DecideDocument), and staging there would make the decision write no record.
+            var hasParent = ParentLineage.ParentsIn(table, column =>
+                filed.TryGetValue(column, out var value) ? value as EntityReference : null).Count > 0;
+            if (hasParent && OwnNarrowingToStage(own, ownMapped) is { } staged)
+                filed[AccessInheritance.Column] = staged;
 
             var decided = await _restamper.DecideNewDocumentAccessPermissionAsync(table, filed, own, ct).ConfigureAwait(false);
-            return decided.Target is { } target
-                ? new InCreateAccessPermission(decided.Write, decided.Record, target == InheritedAccessPermission.Restricted, false,
-                    "the document's Access Permission decided in the create")
-                : new InCreateAccessPermission(null, null, false, true, "the document's Access Permission not decided before the create");
+            if (decided.Target is { } target)
+            {
+                return new InCreateAccessPermission(decided.Write, decided.Record, target == InheritedAccessPermission.Restricted, false,
+                    "the document's Access Permission decided in the create");
+            }
+
+            // #4315 (uac-r2 review F1): not decided (a parent that could not be read, say), so no value is written; the staged own
+            // narrowing's record still is (the resolver returns it only where the record column exists), so the refresh and the
+            // reconciler keep the caller's value as the row's own. Not Restricted for the rules that read it (fail closed).
+            return new InCreateAccessPermission(null, decided.Record, false, true,
+                decided.Record is null
+                    ? "the document's Access Permission not decided before the create"
+                    : "the document's Access Permission not decided before the create; its own narrowing recorded");
         }
 
         var answer = await _restamper.ResolveInheritedAccessPermissionAsync(table, filed, ct).ConfigureAwait(false);
@@ -1359,6 +1413,48 @@ internal sealed partial class RecordCreationService
         }
 
         return filed;
+    }
+
+    /// <summary>
+    /// #4315: the own-narrowing record a new document's create stages for its decision
+    /// (<see cref="AccessInheritance.OwnNarrowing"/>, serialized): for a Limited or Restricted the caller sent. <see langword="null"/>
+    /// for no value, Standard, a level that is not known (the decision fails closed on it), or a value this request's field
+    /// mapping filled (<paramref name="ownMapped"/>: inherited). Pure.
+    /// </summary>
+    internal static string? OwnNarrowingToStage(int? own, bool ownMapped) =>
+        !ownMapped && own is { } level && SecureRootInheritance.RankOf(level) > 0
+            ? AccessInheritance.OwnNarrowing(level).Serialize()
+            : null;
+
+    /// <summary>
+    /// #4315 (uac-r2's ruling): whether the row's own <see cref="InheritedAccessPermission.Column"/> is INHERITED: a Copy rule
+    /// from the record the row is filed under filled it in this request (<paramref name="copiedFromFilingParent"/>), it is still
+    /// one <paramref name="mappedValues"/> holds and not an adapter default (<paramref name="defaultColumns"/>), and the item
+    /// carries exactly that value. Mapping is fill-only, so a value the caller sent is never there. Anything else is the row's
+    /// own: a caller's value, a Default (constant) rule, a Copy from any other source, an adapter default, a value that differs.
+    /// When the server cannot tell, it errs toward the stricter reading. Pure.
+    /// </summary>
+    internal static bool OwnAccessPermissionMapped(
+        DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, JsonElement> mappedValues, IReadOnlySet<string> defaultColumns,
+        IReadOnlySet<string> copiedFromFilingParent)
+    {
+        if (!copiedFromFilingParent.Contains(InheritedAccessPermission.Column))
+            return false;
+
+        foreach (var (column, value) in mappedValues)
+        {
+            var name = column.Trim();
+            if (!string.Equals(name, InheritedAccessPermission.Column, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (defaultColumns.Contains(column) || defaultColumns.Contains(name))
+                return false;
+
+            var (readable, own) = OwnAccessPermissionOf(item);
+            return readable && own is { } level
+                   && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var mapped) && mapped == level;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -2417,36 +2513,42 @@ internal sealed partial class RecordCreationService
     internal static RecordCreationRefusal? CallerBlockedColumnRefusal(
         RecordTableRule rule, string noun, IEnumerable<string> columns, IReadOnlySet<string>? serverSet = null)
     {
+        // Data-onboarding task 015 step 4a: the decision is contract row 1's one pure function, which the onboarding bulk path
+        // asks too (ServerOwnedColumnsCheck); this path refuses the autonumber column (numberAllowed: false). Each reason keeps
+        // its words and code.
         var named = columns as IReadOnlyCollection<string> ?? columns.ToList();
-        if (named.FirstOrDefault(c => rule.TableServerOwnedColumns.Contains(c) || IsNumberColumn(rule, c)) is { } tableColumn)
+        var hit = ServerOwnedColumnRule.FirstServerOwnedColumn(rule.Table, ColumnPolicyOf(rule), named, numberAllowed: false, serverSet);
+        return hit switch
         {
-            return new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
-                RecordCreationRefusal.BlockedColumnCode, $"Column '{tableColumn}' of a {noun} is set by Spaarke — omit it.");
-        }
-
-        if (named.FirstOrDefault(c => RecordTableRules.CommonServerOwnedColumns.Contains(c) || RecordCreatorPerson.NamesColumn(c))
-            is { } serverColumn)
-        {
-            return new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+            // field-mapping-r1 review F1: the registry's writer-only check is asked whatever rule was passed (as before the move), so
+            // an injected rule that leaves those columns out still refuses them.
+            null => RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnlyOfTheTable
+                ? WriterOnlyColumnRefusal(noun, writerOnlyOfTheTable)
+                : null,
+            { Reason: ServerOwnedColumnReason.TableOwned or ServerOwnedColumnReason.Number } =>
+                new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+                    RecordCreationRefusal.BlockedColumnCode, $"Column '{hit.Column}' of a {noun} is set by Spaarke — omit it."),
+            // ebilling-r1 task 165d fix round (EB-D-207): a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
+            // the invoice's AP export claim): a create naming it would make an invoice that is already claimed. The refusal's code and
+            // reason are RecordTableRules.RefuseWriterOnlyColumns', asked over the same payload.
+            // Fail closed (K4): the shared rule found a writer-only column but this rule's own check did not (only an injected rule
+            // whose WriterOnlyColumns differ from the registry's): refuse with the shared code, never accept the row.
+            { Reason: ServerOwnedColumnReason.WriterOnly } =>
+                RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnly
+                    ? WriterOnlyColumnRefusal(noun, writerOnly)
+                    : new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
+                        ServerOwnedColumnRule.WriterOnlyColumnCode,
+                        $"The {noun} was not created: {hit.Column} of a {rule.Table} is changed only by Spaarke itself and can't be changed by this write"),
+            // The common set and the creator person, and (fm task 054b) a BFF-owned column of a communication or its thread.
+            _ => new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
                 RecordCreationRefusal.BlockedColumnCode,
-                $"Column '{serverColumn}' is set by the server on a record the application creates for you — omit it.");
-        }
-
-        if (InheritedAccessPermission.BffOwnedCommunicationColumnIn(
-                rule.Table, named.Where(c => serverSet?.Contains(SecureRootInheritance.NormalizeColumn(c).Trim()) != true))
-            is { } bffColumn)
-        {
-            return new RecordCreationRefusal(RecordCreationRefusalKind.BlockedColumn,
-                RecordCreationRefusal.BlockedColumnCode,
-                $"Column '{bffColumn}' is set by the server on a record the application creates for you — omit it.");
-        }
-
-        // ebilling-r1 task 165d fix round (EB-D-207): and a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
-        // the invoice's AP export claim): a create naming it would make an invoice that is already claimed.
-        return RecordTableRules.RefuseWriterOnlyColumns(rule.Table, named) is { } writerOnly
-            ? WriterOnlyColumnRefusal(noun, writerOnly)
-            : null;
+                $"Column '{hit.Column}' is set by the server on a record the application creates for you — omit it."),
+        };
     }
+
+    /// <summary>Contract row 1's view of <paramref name="rule"/> (<see cref="TableColumnPolicy"/>).</summary>
+    private static TableColumnPolicy ColumnPolicyOf(RecordTableRule rule) =>
+        new(rule.TableServerOwnedColumns, rule.AutonumberColumn, rule.WriterOnlyColumns);
 
     /// <summary>The create-side refusal of a <see cref="RecordTableRule.WriterOnlyColumns"/> column: blocked (403 / access denied), with the
     /// column refusal's own code (it extends the <c>changed_only_by_its_writer</c> marker) and its reason.</summary>
@@ -2455,7 +2557,7 @@ internal sealed partial class RecordCreationService
 
     /// <summary>The table's autonumber column (<see cref="RecordTableRule.AutonumberColumn"/>), which the platform fills.</summary>
     private static bool IsNumberColumn(RecordTableRule rule, string column) =>
-        rule.AutonumberColumn is { } number && string.Equals(column, number, StringComparison.OrdinalIgnoreCase);
+        ServerOwnedColumnRule.NamesAutonumberColumn(rule.AutonumberColumn, column);
 
     /// <summary>
     /// Whether the row names a record it is filed under — the plan's own test before it reads anything
@@ -2947,6 +3049,38 @@ internal sealed class FreshRecordId
     public static FreshRecordId Create() => new(Guid.NewGuid());
 }
 
+/// <summary>
+/// spaarke-rules-engine-r1 task 407b (uac-r2 option A, 2026-12-13): a FIXED id the create sends ONLY as create-only
+/// (<c>If-None-Match: *</c>, <see cref="Spaarke.Dataverse.IFieldMappingDataverseService.CreateRecordFieldsOnlyAsync"/>): a row that already
+/// holds it is refused (412, <see cref="RecordCreationService.RecordIdTakenCode"/>) and never updated, so a retry cannot duplicate and a
+/// planted row is never overwritten. Unlike <see cref="FreshRecordId"/> (DI-183, an upsert by a fresh id), it is deterministic.
+/// </summary>
+/// <remarks>A sealed class with a private constructor and ONE factory, <see cref="ForEngineDraft"/>, whose only caller is the rules engine's
+/// email-draft handler (ArchTest <c>CreateOnlyRecordIdCallerGuardTests</c>).</remarks>
+internal sealed class CreateOnlyRecordId
+{
+    private CreateOnlyRecordId(Guid value) => Value = value;
+
+    /// <summary>The id.</summary>
+    public Guid Value { get; }
+
+    /// <summary>
+    /// The id of one engine email draft: a name-based Guid (SHA-256, version 5 bits, RFC 4122 variant) over the intent key AND the recipient
+    /// (built like <c>NotifyHandler.OutboxRowIdFor</c>, with its own prefix). The only way to make one.
+    /// </summary>
+    public static CreateOnlyRecordId ForEngineDraft(string intentKey, Guid recipientSystemUserId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(intentKey);
+        if (recipientSystemUserId == Guid.Empty)
+            throw new ArgumentException("The recipient is required.", nameof(recipientSystemUserId));
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"rules-email-draft|{intentKey}|{recipientSystemUserId:N}"));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x50);
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+        return new CreateOnlyRecordId(new Guid(bytes));
+    }
+}
+
 /// <summary>What to create: the table and the payload, and the request's facts the pipeline needs.</summary>
 internal sealed record RecordCreationRequest(string Table, RecordCreationPayload Payload)
 {
@@ -3030,6 +3164,14 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// id instead of a second create path; no other call site changes. Cost of doing nothing: a budget inquiry whose create
     /// timed out after the row landed cannot name the service request, so the failure claims nothing was created.</remarks>
     public FreshRecordId? PreChosenId { get; init; }
+
+    /// <summary>
+    /// Task 407b (uac-r2 option A): the fixed id this create is sent with, CREATE-ONLY (<c>If-None-Match: *</c>). The whole pipeline runs
+    /// unchanged before the write; only step 11's write differs. A row that already holds the id ends the create as the refusal
+    /// <see cref="RecordCreationService.RecordIdTakenCode"/>: nothing written, the row untouched, never retried as an update, and the
+    /// service does not read or judge that row (its caller does). Not with <see cref="PreChosenId"/>.
+    /// </summary>
+    public CreateOnlyRecordId? CreateOnlyId { get; init; }
 
     /// <summary>
     /// spaarke-rules-engine-r1 task 402 (uac-r2 C2/C3): the engine run this create belongs to, set ONLY by <c>EngineEventWriter</c>

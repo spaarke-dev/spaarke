@@ -198,7 +198,7 @@ public sealed class CodeRegistry
             new JsonObject
             {
                 ["code"] = MissedAction,
-                ["label"] = "Task missed",
+                ["label"] = "Task date passed", // owner decision 2026-12-14: no user text says "missed" (the code stays)
                 ["kind"] = "system",
                 ["scope"] = Scope(["ANY"], LegacyRead.IpTypeOrder),
             },

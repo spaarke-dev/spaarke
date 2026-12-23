@@ -6,6 +6,7 @@
   "title": "File Statement of Inventorship (Form 7) (migrated legacy rule 54)",
   "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
   "ruleType": "DeadlineFamily",
+  "stage": "FILING",
   "assurance": "migrated-draft",
   "migratedFrom": [54],
   "migrationConfidence": "low",

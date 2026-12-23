@@ -1,0 +1,358 @@
+using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
+using System.Text;
+using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Store;
+
+namespace Sprk.Bff.Api.Services.Rules.Closures;
+
+/// <summary>The closure routes' settings (task 409a). Section <c>Rules:Closures</c>; an empty section is the default.</summary>
+public sealed class ClosureOptions
+{
+    /// <summary>The configuration section.</summary>
+    public const string SectionName = "Rules:Closures";
+
+    /// <summary>The default bulk cap (POML: "capped by a setting (default 200)").</summary>
+    public const int DefaultBulkCap = 200;
+
+    /// <summary>The most Tasks one bulk close may name; a request over it is a 400. Validated at start (1 to 1000).</summary>
+    [Range(1, 1000)]
+    public int BulkCap { get; set; } = DefaultBulkCap;
+}
+
+/// <summary>The stable codes of the closure routes (ADR-019 <c>errorCode</c>; ADR-015: codes and ids only).</summary>
+internal static class ClosureCodes
+{
+    internal const string InvalidRequest = "rules.closure.invalid_request";
+    internal const string InvalidOutcome = "rules.closure.invalid_outcome";
+    internal const string FutureCompletion = "rules.closure.future_completion";
+    internal const string CompletionBeforeTask = "rules.closure.completion_before_task";
+    internal const string CompletedDateMismatch = "rules.closure.completed_date_mismatch";
+    internal const string BulkOverCap = "rules.closure.bulk_over_cap";
+    internal const string DecisionMember = "rules.closure.decision_member";
+    internal const string NeedsConfirm = "rules.closure.needs_confirm";
+
+    /// <summary>Decision B2 (409a, 2026-12-11): the server cannot confirm the right the close names is the Task's own (no right source yet).</summary>
+    internal const string Unavailable = "rules.closure.unavailable";
+
+    /// <summary>Decision 2: the close was written but its completion Action was not enqueued. Closing the same Task with the same outcome again retries it.</summary>
+    internal const string CompletionNotEnqueued = "rules.closure.completion_not_enqueued";
+
+    /// <summary>
+    /// Task 409c (uac-r2): the close was written but its completion Action was refused for good (the reasonCode says why, <c>rules.completion.*</c>),
+    /// so closing again does not help.
+    /// </summary>
+    internal const string CompletionRefused = "rules.closure.completion_refused";
+
+    /// <summary>Decision 2: the Task is already closed with another outcome.</summary>
+    internal const string AlreadyClosed = "rules.closure.already_closed";
+
+    /// <summary>Decision 3: the caller may not write a sibling the close would close by block (no sibling id is named).</summary>
+    internal const string SiblingNotWritable = "rules.closure.sibling_not_writable";
+
+    /// <summary>
+    /// Task 409c (uac-r2 route pass K1): a close or a confirm whose source Action the caller may not read or write, that does not exist (#4436), or
+    /// whose check could not answer. One answer for all; the Action is not named. Nothing is written or enqueued.
+    /// </summary>
+    internal const string SourceActionNotWritable = "rules.closure.source_action_not_writable";
+
+    internal const string NotEngineTask = "rules.closure.not_engine_task";
+    internal const string NoSourceAction = "rules.closure.no_source_action";
+    internal const string NoTaskType = "rules.closure.no_task_type";
+    internal const string ReleaseUnavailable = "rules.closure.release_unavailable";
+    internal const string MemberUnknown = "rules.closure.member_unknown";
+    internal const string BlockMismatch = "rules.closure.block_mismatch";
+    internal const string RowChanged = "rules.closure.row_changed";
+    internal const string WriteRefused = "rules.closure.write_refused";
+    internal const string NotConfigured = "rules.closure.not_configured";
+    internal const string NotFound = "rules.closure.not_found";
+
+    /// <summary>
+    /// uac-r2 409a K3: the Task's link to its source Action is not the engine's (<c>EngineTaskOrigin</c>): the Task was not created by this
+    /// application, its intent key is not a CreateTask intent of that Action, or the Action does not exist. Nothing is written.
+    /// </summary>
+    internal const string StampMismatch = "rules.closure.stamp_mismatch";
+
+    /// <summary>uac-r2 409a K3: the run row holding the block's plan is not this application's work, not this Action's and right's run, or its plan does not match its hash. Nothing is written.</summary>
+    internal const string BlockPlanUntrusted = "rules.closure.block_plan_untrusted";
+
+    /// <summary>uac-r2 409a K3 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): the block's plan is not stored on the Task's run (or the run does not plan this Task), so only the Task was closed.</summary>
+    internal const string BlockPlanUnavailable = "rules.closure.block_plan_unavailable";
+
+    /// <summary>uac-r2 409a K3 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): a row marked as a sibling is not a member the stored plan names, so it was not closed.</summary>
+    internal const string SiblingNotInPlan = "rules.closure.sibling_not_in_plan";
+
+    /// <summary>Task 409b: the row is not a held item awaiting a confirmation (it is not Pending, or it changed while it was confirmed). Nothing is written.</summary>
+    internal const string NotPending = "rules.closure.not_pending";
+
+    /// <summary>Task 409b: the row is awaiting a person's review (a Manual gate), not a confirmation: a person does it, so the confirm route does not apply. Nothing is written.</summary>
+    internal const string NotConfirmable = "rules.closure.not_confirmable";
+
+    /// <summary>Task 409b (design D2): the run that held the item did not store its plan (or has none), so there is nothing to confirm from. Fails closed; nothing is written.</summary>
+    internal const string PlanNotStored = "rules.closure.plan_not_stored";
+
+    /// <summary>Task 409b: the run row holding the plan is not this application's work for this Action and right, or its plan does not match its hash. Nothing is written.</summary>
+    internal const string PlanUntrusted = "rules.closure.plan_untrusted";
+
+    /// <summary>Task 409b: the stored plan holds no CreateTask intent that is this item's (its intent key, rule, member, block and group). Nothing is written.</summary>
+    internal const string IntentNotInPlan = "rules.closure.intent_not_in_plan";
+
+    /// <summary>
+    /// uac-r2 pre-master ruling (2026-12-13): the run that held the item recorded its fact source as <c>Synthetic</c> (the development-only synthetic
+    /// portfolio), so the item is never confirmed into a Task. Nothing is written.
+    /// </summary>
+    internal const string SyntheticFacts = "rules.closure.synthetic_facts";
+
+    /// <summary>uac-r2 pre-master ruling (2026-12-13): the run that held the item recorded no fact source this build knows, so it fails closed. Nothing is written.</summary>
+    internal const string FactSourceUnknown = "rules.closure.fact_source_unknown";
+}
+
+/// <summary>A confirmation of one held Task (<c>POST /api/rules/tasks/{id}/confirm</c>, task 409b).</summary>
+/// <param name="RightId">The right the item is about; the server must confirm it is the item's source Action's own (decision B2, as the close).</param>
+public sealed record TaskConfirmRequest(Guid? RightId);
+
+/// <summary>A confirmation as recorded: ids and the state (no content, ADR-015).</summary>
+/// <param name="TaskId">The item confirmed.</param>
+/// <param name="ConfirmationState">Always <c>Confirmed</c> in a 200.</param>
+/// <param name="Repeated">True when the item was already confirmed: nothing was written (design D2: a repeat is a 200 no-op, so confirming twice creates nothing twice).</param>
+/// <param name="AssigneesNotFilled">
+/// Task 421 K3 (uac-r2 pass 1 F2, 2026-12-13): set, with a code, when the Task was confirmed but blank assignee slots were NOT filled because of a
+/// fault: <c>settings_unreadable</c> or <c>settings_version_missing</c> (the settings version its run recorded could not be read; no slot is filled),
+/// <c>role_read_failed</c> (the record the Task is about could not be read) or <c>contact_state_read_failed</c> (the active-contact query failed).
+/// Omitted when the decision ran (a slot may still be blank for a per-slot reason, which is logged). Never a value or a person.
+/// </param>
+public sealed record TaskConfirmResponse(
+    Guid TaskId,
+    string ConfirmationState,
+    bool Repeated,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? AssigneesNotFilled = null);
+
+/// <summary>Event ids of the closure area (spaarke-rules-engine-r1 tasks 409a/409b; the rules closure range is 50520-50529).</summary>
+public static class RulesClosureEvents
+{
+    /// <summary>
+    /// Warning (counted): a held item was confirmed into its Task but no assignee slot was filled, because the settings version its run recorded
+    /// could not be read (task 421 K3, uac-r2 ruling 2026-12-13). The code says why; ids only.
+    /// </summary>
+    public static readonly EventId ConfirmAssigneesNotFilled = new(50520, nameof(ConfirmAssigneesNotFilled));
+}
+
+/// <summary>
+/// The run id of a person's confirmation (task 409b): deterministic over ("confirmation", item), in <see cref="ClosureRunId"/>'s style, so a repeat
+/// names the same run. It is the route's run id and the run recorded in the confirmed values' provenance; the item keeps its creating run's
+/// <c>sprk_runid</c> (a later close reads its block plan by it), so no run row is recorded for this id (the same side effect as a close's, 409a Q3).
+/// </summary>
+internal static class ConfirmationRunId
+{
+    internal static Guid For(Guid itemId)
+    {
+        if (itemId == Guid.Empty)
+            throw new ArgumentException("The item is required.", nameof(itemId));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"rules-confirmation|{itemId:N}"));
+        return new Guid(hash.AsSpan(0, 16));
+    }
+}
+
+/// <summary>A quick close of one Task (<c>POST /api/rules/tasks/{id}/close</c>).</summary>
+/// <param name="Outcome">The catalog outcome name (<see cref="ContentCompletionOutcome"/>: Completed, Extended, Waived, Abandoned, Missed, NotApplicable).</param>
+/// <param name="RightId">The right the Task is about; the server must confirm it is the Task's source Action's own (decision B2).</param>
+/// <param name="CompletedDate">The completion date; today in the caller's time zone when absent. Never after that day (design 8.7).</param>
+public sealed record TaskCloseRequest(string? Outcome, Guid? RightId, DateOnly? CompletedDate);
+
+/// <summary>A bulk quick close (<c>POST /api/rules/tasks/close-bulk</c>).</summary>
+public sealed record TaskBulkCloseRequest(IReadOnlyList<TaskBulkCloseItem>? Items);
+
+/// <summary>One Task of a bulk quick close.</summary>
+public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? RightId, DateOnly? CompletedDate);
+
+/// <summary>A close as recorded: ids, the outcome and status names, counts and the completion state (no content, ADR-015).</summary>
+/// <param name="TaskId">The Task closed.</param>
+/// <param name="Outcome">The outcome recorded.</param>
+/// <param name="Status">The status the Task is in (Completed or Closed).</param>
+/// <param name="SiblingsClosed">The <c>firstCompletes</c> siblings closed by block in the same write.</param>
+/// <param name="SiblingsAwaitingConfirmation">Siblings left open because their group's close gate is not Auto (ADR-041; task 409b).</param>
+/// <param name="Completion">The completion Action's state (<c>Enqueued</c>, <c>AlreadyRecorded</c>, <c>NothingToRecord</c>).</param>
+/// <param name="CompletionActionId">The completion Action's row, when one is recorded or holds the key.</param>
+/// <param name="Repeated">True when the Task was already closed with this outcome: nothing was written, the enqueue ran again.</param>
+/// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available.</param>
+/// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/> or <see cref="ClosureCodes.SiblingNotInPlan"/>); null when none was left open.</param>
+public sealed record TaskCloseResponse(
+    Guid TaskId, string Outcome, string Status, int SiblingsClosed, int SiblingsAwaitingConfirmation, string Completion, Guid? CompletionActionId, bool Repeated,
+    int SiblingsNotClosed = 0, string? SiblingsNotClosedCode = null);
+
+/// <summary>One item's answer in a bulk close.</summary>
+/// <param name="TaskId">The Task the item named.</param>
+/// <param name="Result"><c>succeeded</c>, <c>forbidden</c>, <c>notFound</c> or <c>failed</c>.</param>
+/// <param name="Status">The HTTP status the single close would have answered.</param>
+/// <param name="ErrorCode">The stable code of a refusal.</param>
+/// <param name="Close">The close, when it succeeded.</param>
+public sealed record TaskBulkCloseItemResult(Guid? TaskId, string Result, int Status, string? ErrorCode, TaskCloseResponse? Close);
+
+/// <summary>A bulk close's answer: one result per item, in request order (no all-or-nothing).</summary>
+public sealed record TaskBulkCloseResponse(IReadOnlyList<TaskBulkCloseItemResult> Items, int Succeeded, int Failed);
+
+/// <summary>Why a close ended without a close (ADR-019): status, stable code, a fixed detail, and whether it is the uniform not-found.</summary>
+internal sealed record ClosureRefusal(int Status, string ErrorCode, string Detail, string? ReasonCode = null, bool UniformNotFound = false)
+{
+    /// <summary>The uniform not-found: an absent Task, one the caller cannot read and a right that is not the Task's are one answer.</summary>
+    public static ClosureRefusal NotFound { get; } =
+        new(StatusCodes.Status404NotFound, ClosureCodes.NotFound, "The requested record was not found.", UniformNotFound: true);
+}
+
+/// <summary>A close's answer: the close, or the refusal. Exactly one is set.</summary>
+internal sealed record ClosureResult(TaskCloseResponse? Value, ClosureRefusal? Refusal)
+{
+    public static ClosureResult Ok(TaskCloseResponse value) => new(value, null);
+
+    public static ClosureResult Refused(ClosureRefusal refusal) => new(null, refusal);
+
+    public static ClosureResult Refused(int status, string code, string detail, string? reason = null) => new(null, new ClosureRefusal(status, code, detail, reason));
+}
+
+/// <summary>
+/// The person closing: their system user id (the closer recorded in provenance), today in their time zone (the default completion date and the
+/// future-date bound), and their own Write check on another row (the Task's source Action, task 409c, and the siblings a close would close by
+/// block, decision 3), asked AS THE CALLER.
+/// </summary>
+internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Guid, CancellationToken, Task<bool>> CanWrite)
+{
+    /// <summary>
+    /// The source Actions this request was already refused on (task 409c). Refusals only, never an allow: a refusal repeated within one request
+    /// fails closed. One caller is built per request, so it never outlives it.
+    /// </summary>
+    internal HashSet<Guid> RefusedActions { get; } = [];
+}
+
+/// <summary>What a close needs to know about a rule member: its close mode, its class, and its closure group's policy and close gate.</summary>
+internal sealed record ClosureMemberRule(ContentCloseMode CloseMode, ContentTaskClass Class, RuleClosurePolicy Policy, ContentGate CloseGate);
+
+/// <summary>What the applied release says about a member key of a rule (<see cref="ClosureRelease.BlockMembership"/>).</summary>
+internal enum ReleaseMembership
+{
+    /// <summary>The release does not hold the rule at that version, so it says nothing (a close fails closed).</summary>
+    RuleUnknown,
+
+    /// <summary>The key is a block member of the rule (at any version the release holds), whether or not its group is declared.</summary>
+    BlockMember,
+
+    /// <summary>The release holds the rule at that version and no version of it the release holds lists the key as a block member.</summary>
+    NotBlockMember,
+}
+
+/// <summary>What a close needs to know about a lone member (a CycleSchedule Task): its close mode and its class.</summary>
+internal sealed record ClosureLoneRule(ContentCloseMode CloseMode, ContentTaskClass Class);
+
+/// <summary>The applied release as a close reads it: the catalog (outcomes per Task type) and the rule members.</summary>
+internal sealed class ClosureRelease
+{
+    private readonly Func<string, int, string, ClosureMemberRule?> _member;
+    private readonly Func<string, int, string, ReleaseMembership> _membership;
+    private readonly Func<string, int, string, ClosureLoneRule?> _lone;
+
+    /// <param name="catalog">The release's catalog.</param>
+    /// <param name="member">The member rule of (rule key, version, member key), or null.</param>
+    /// <param name="membership">
+    /// The release's block membership of (rule key, version, member key). When omitted, a key <paramref name="member"/> resolves is a block
+    /// member and anything else is <see cref="ReleaseMembership.RuleUnknown"/>: it never answers "not a block member" (fail closed).
+    /// </param>
+    /// <param name="lone">The lone-member rule of (rule key, version, member key), or null. When omitted, there is never one (fail closed).</param>
+    public ClosureRelease(
+        CatalogSet catalog, Func<string, int, string, ClosureMemberRule?> member, Func<string, int, string, ReleaseMembership>? membership = null,
+        Func<string, int, string, ClosureLoneRule?>? lone = null)
+    {
+        Catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        _member = member ?? throw new ArgumentNullException(nameof(member));
+        _membership = membership ?? ((ruleKey, version, memberKey) =>
+            _member(ruleKey, version, memberKey) is null ? ReleaseMembership.RuleUnknown : ReleaseMembership.BlockMember);
+        _lone = lone ?? ((_, _, _) => null);
+    }
+
+    /// <summary>
+    /// uac-r2 ruling on lone members' close mode (409a): the close mode and class of lone member <paramref name="memberKey"/> of the CycleSchedule
+    /// rule <paramref name="ruleKey"/> at exactly <paramref name="version"/> (the Task's OWN version, the one its intent key binds; held versions
+    /// may disagree, so no other version answers). Null when the release does not hold that version, the rule is not a CycleSchedule, or the
+    /// key is not one of its Tasks (a close fails closed).
+    /// </summary>
+    public ClosureLoneRule? FindLoneMember(string ruleKey, int version, string memberKey) => _lone(ruleKey, version, memberKey);
+
+    /// <summary>The release's catalog.</summary>
+    public CatalogSet Catalog { get; }
+
+    /// <summary>The member <paramref name="memberKey"/> of rule <paramref name="ruleKey"/> version <paramref name="version"/>, or null when the release has no such member, or its group is not declared.</summary>
+    public ClosureMemberRule? FindMember(string ruleKey, int version, string memberKey) => _member(ruleKey, version, memberKey);
+
+    /// <summary>
+    /// uac-r2 ruling on lone members (409a): whether <paramref name="memberKey"/> is a block member of rule <paramref name="ruleKey"/> by the
+    /// release's own definition (the rule's <c>members</c>), never by a row's block column. A Task with a member key and no block id closes alone
+    /// only on <see cref="ReleaseMembership.NotBlockMember"/>, so blanking a real member's block id natively does not escape its block's rules.
+    /// </summary>
+    public ReleaseMembership BlockMembership(string ruleKey, int version, string memberKey) => _membership(ruleKey, version, memberKey);
+
+    /// <summary>The close's view of a compiled release.</summary>
+    internal static ClosureRelease From(ReleaseBundleContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        var rules = content.Rules.Select(r => r.Document).ToList();
+        return new ClosureRelease(content.Catalog, (ruleKey, version, memberKey) =>
+        {
+            var rule = rules.FirstOrDefault(r => string.Equals(r.RuleKey, ruleKey, StringComparison.Ordinal) && r.Version == version);
+            var member = rule?.Members?.FirstOrDefault(m => string.Equals(m.Key, memberKey, StringComparison.Ordinal));
+            var group = member is null ? null : rule!.ClosureGroups?.FirstOrDefault(g => string.Equals(g.Code, member.ClosureGroup, StringComparison.Ordinal));
+            return member is null || group is null ? null : new ClosureMemberRule(member.CloseMode, member.Class, group.Policy, group.CloseGate);
+        },
+        (ruleKey, version, memberKey) =>
+        {
+            var versions = rules.Where(r => string.Equals(r.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
+            if (versions.Any(r => r.Members?.Any(m => string.Equals(m.Key, memberKey, StringComparison.Ordinal)) == true))
+                return ReleaseMembership.BlockMember;
+            return versions.Any(r => r.Version == version) ? ReleaseMembership.NotBlockMember : ReleaseMembership.RuleUnknown;
+        },
+        (ruleKey, version, memberKey) =>
+        {
+            var rule = rules.FirstOrDefault(r => string.Equals(r.RuleKey, ruleKey, StringComparison.Ordinal) && r.Version == version);
+            return rule?.Cycle is { } cycle ? CycleLoneRule(cycle, memberKey) : null;
+        });
+    }
+
+    /// <summary>
+    /// The close mode and class a CycleSchedule gives its Task <paramref name="memberKey"/>, as <c>CycleScheduleEvaluator</c> plans it:
+    /// <c>period:{n}/due</c> and <c>period:{n}/grace</c> (only when grace is a tier) take <c>closeMode</c>; <c>period:{n}/instruction</c>
+    /// (only when the rule declares an instruction Task) takes <c>instructionCloseMode</c>; every Task takes the rule's <c>class</c>. Anything
+    /// else is null.
+    /// </summary>
+    internal static ClosureLoneRule? CycleLoneRule(ParametersCycleSchedule cycle, string memberKey)
+    {
+        ArgumentNullException.ThrowIfNull(cycle);
+        const string Prefix = "period:";
+        var slash = memberKey.IndexOf('/', StringComparison.Ordinal);
+        if (!memberKey.StartsWith(Prefix, StringComparison.Ordinal) || slash <= Prefix.Length
+            || !int.TryParse(memberKey.AsSpan(Prefix.Length, slash - Prefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _))
+        {
+            return null;
+        }
+
+        ContentCloseMode? mode = memberKey[(slash + 1)..] switch
+        {
+            "due" => cycle.CloseMode,
+            "grace" when cycle.Grace is { AsTier: true } => cycle.CloseMode,
+            "instruction" when cycle.InstructionTaskType is not null => cycle.InstructionCloseMode,
+            _ => null,
+        };
+        return mode is { } closeMode ? new ClosureLoneRule(closeMode, cycle.Class) : null;
+    }
+}
+
+/// <summary>
+/// The run id of a person's close (decision 4): deterministic over ("closure", Task, outcome choice), in <c>RunRecorder.RunIdFor</c>'s style, so
+/// a repeat of the same close names the same run and another outcome names another.
+/// </summary>
+internal static class ClosureRunId
+{
+    internal static Guid For(Guid taskId, int completionOutcomeChoice)
+    {
+        if (taskId == Guid.Empty)
+            throw new ArgumentException("The Task is required.", nameof(taskId));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"rules-closure|{taskId:N}|{completionOutcomeChoice.ToString(System.Globalization.CultureInfo.InvariantCulture)}"));
+        return new Guid(hash.AsSpan(0, 16));
+    }
+}

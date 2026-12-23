@@ -216,7 +216,20 @@ Describe 'rules engine policy store schema (task 302)' {
         $global:Fake.TeamMembers['p-w'] = @()
         $r = Invoke-Script @{ Apply = $true }
         $r.Exit | Should -Be 2
-        $r.Out | Should -Match "has member 'A Person'"
+        $r.Out | Should -Match "has member 'dddddddd-0000-0000-0000-000000000001'"
+        $r.Out | Should -Not -MatchExactly 'A Person' -Because 'a member is named by its id only'
+        $global:Fake.Writes.Count | Should -Be 0
+    }
+
+    It 'stops (exit 2, nothing written) when the writer profile exists with a team member (must fire)' {
+        New-Fake
+        $global:Fake.Profiles.Add([pscustomobject]@{ fieldsecurityprofileid = 'p-w'; name = 'Spaarke Rules Engine Field Writers' })
+        $global:Fake.UserMembers['p-w'] = @($global:Fake.Users[0])
+        $global:Fake.TeamMembers['p-w'] = @([pscustomobject]@{ teamid = 'eeeeeeee-0000-0000-0000-000000000001'; name = 'A Team' })
+        $r = Invoke-Script @{ Apply = $true }
+        $r.Exit | Should -Be 2
+        $r.Out | Should -Match "has TEAM 'eeeeeeee-0000-0000-0000-000000000001' as a member"
+        $r.Out | Should -Not -MatchExactly 'A Team' -Because 'a member is named by its id only'
         $global:Fake.Writes.Count | Should -Be 0
     }
 }

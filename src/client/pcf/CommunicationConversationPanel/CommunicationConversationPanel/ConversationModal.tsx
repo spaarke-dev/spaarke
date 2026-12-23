@@ -150,8 +150,12 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
 
   // Open (FR-10): ALWAYS wired, never gated — a recipient can open a received attachment whatever the BFF flag says.
   const attachmentApiService = React.useMemo(() => new AttachmentApiService(hostBffBaseUrl), [hostBffBaseUrl]);
-  const [openError, setOpenError] = React.useState<string | null>(null);
-  const { onOpenAttachment: openAttachment, dialogProps: attachmentDialogProps } = useConversationAttachmentOpen({
+  const {
+    onOpenAttachment,
+    dialogProps: attachmentDialogProps,
+    openError,
+    dismissOpenError,
+  } = useConversationAttachmentOpen({
     apiService: attachmentApiService,
     apiBaseUrl: hostBffBaseUrl,
     openInDesktopApp,
@@ -159,19 +163,7 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
     logTag: 'CommunicationConversationPanel',
     // The host closes this modal (and with it the preview dialog) before it opens the OOB record form.
     onOpenRecord: documentId => onOpenRecord('sprk_document', documentId),
-    onOpenDesktopError: setOpenError,
-    onOpenError: setOpenError,
-    // The error bar renders in the modal body; close the preview so the message is not hidden behind it.
-    closeOnOpenDesktopError: true,
   });
-  // A new open starts clean: the previous failure's bar is cleared before the next attempt.
-  const onOpenAttachment = React.useCallback(
-    (...args: Parameters<typeof openAttachment>): void => {
-      setOpenError(null);
-      openAttachment(...args);
-    },
-    [openAttachment]
-  );
 
   // Attach (FR-11): the SAME upload and document-picker handlers the email composer gets in PCFs
   // (`createXrmEmailComposeHandlers`), passed ONLY once the BFF reports `messageAttachments: true` on its anonymous
@@ -181,6 +173,24 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
     [authenticatedFetch, hostBffBaseUrl]
   );
   const attachmentsEnabled = usePublicFeatureFlag(hostBffBaseUrl, MESSAGE_ATTACHMENTS_FEATURE_FLAG);
+
+  // #4423: the document lookup (`Xrm.Utility.lookupObjects`) opens a side pane OUTSIDE this modal. With `dismiss="light"`
+  // a click in that pane was an outside click and closed the modal, losing the draft. While a lookup is pending the modal
+  // yields to the pane (SprkModal `yieldToSidePane`: non-modal, inert, layered under or docked left of the pane) — the
+  // same mechanism the wizards and SemanticSearchControl use. A counter, so overlapping lookups clear it only at the end.
+  const [pendingLookups, setPendingLookups] = React.useState(0);
+  const baseLookupRecord = composeHandlers.onLookupRecord;
+  const onLookupRecord = React.useCallback(
+    async (entityType: string) => {
+      setPendingLookups(n => n + 1);
+      try {
+        return await baseLookupRecord(entityType);
+      } finally {
+        setPendingLookups(n => Math.max(0, n - 1));
+      }
+    },
+    [baseLookupRecord]
+  );
 
   const renderConversation = React.useCallback(
     (props: IConversationRendererProps) => (
@@ -207,7 +217,7 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
         onOpenAttachment={onOpenAttachment}
         // Attach menu (FR-11): both handlers only when the BFF flag is on; with neither, no attach control renders.
         onUploadLocalAttachment={attachmentsEnabled ? composeHandlers.onUploadLocalAttachment : undefined}
-        onLookupRecord={attachmentsEnabled ? composeHandlers.onLookupRecord : undefined}
+        onLookupRecord={attachmentsEnabled ? onLookupRecord : undefined}
       />
     ),
     [
@@ -219,6 +229,7 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
       onOpenAttachment,
       attachmentsEnabled,
       composeHandlers,
+      onLookupRecord,
     ]
     // Cast bridges the React-16-vs-newer `ReactNode` seam between this control's
     // React 16 types and the shared lib's emitted .d.ts (same rationale as the
@@ -231,13 +242,21 @@ export const ConversationModal: React.FC<IConversationModalProps> = ({
   // portal mounts above it (FR-08). `padded={false}` → the workspace fills the
   // body edge-to-edge and manages its own scrolling.
   return (
-    <SprkModalR16 open={open} onClose={onClose} title="Messages" size="md" dismiss="light" padded={false}>
+    <SprkModalR16
+      open={open}
+      onClose={onClose}
+      title="Messages"
+      size="md"
+      dismiss="light"
+      padded={false}
+      yieldToSidePane={pendingLookups > 0}
+    >
       <div className={s.modalBody}>
         {openError && (
           <MessageBar intent="error" data-testid="attachment-open-error">
             <MessageBarBody>{openError}</MessageBarBody>
             <MessageBarActions>
-              <Button size="small" appearance="transparent" aria-label="Dismiss" onClick={() => setOpenError(null)}>
+              <Button size="small" appearance="transparent" aria-label="Dismiss" onClick={dismissOpenError}>
                 Dismiss
               </Button>
             </MessageBarActions>

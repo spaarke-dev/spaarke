@@ -28,13 +28,22 @@ using Sprk.Bff.Api.Services.Workspace;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 
 public class TodoOwnershipParityTests
+    : SharedHostTest<TodoRegardingSharedHost>, IClassFixture<TodoRegardingSharedHost>
 {
+    // bff-test-host-sharing-r1 task 034: one host for the class (TodoRegardingSharedHost); the fixture starts every test from the
+    // defaults a new factory had (fresh record-creation host and capture, fresh ownership double, empty caches and logs).
+    public TodoOwnershipParityTests(TodoRegardingSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     /// <summary><paramref name="row"/> with its attributes in the reverse order (the order Dataverse returns them is not fixed).</summary>
     private static Entity Reversed(Entity row)
     {
@@ -71,7 +80,7 @@ public class TodoOwnershipParityTests
     [MemberData(nameof(OfficeShapes))]
     public async Task AnOfficeToDo_IsAskedExactlyAsTheOfficeWriterAsks(string? record, bool document, bool email)
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
         var (recordId, documentId, communicationId) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
 

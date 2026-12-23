@@ -15,6 +15,9 @@ using System.Text.Json;
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole;
 
+/// <summary>One <c>{ table, schemaName, verb, depth }</c> grant of the file's <c>rateCardGrants</c>.</summary>
+public sealed record BillingAdminRateCardGrant(string Table, string SchemaName, string Verb, string Depth);
+
 /// <summary>One <c>{ table, verb, depth }</c> grant of the file.</summary>
 public sealed record BillingAdminTableGrant(string Table, string Verb, string Depth);
 
@@ -52,6 +55,9 @@ public sealed class BillingAdminRoleGrants
 
     /// <summary>procedureGrants: the Billing Administrator's whole list on the Procedure tables.</summary>
     public IReadOnlyList<BillingAdminTableGrant> ProcedureGrants { get; private init; } = [];
+
+    /// <summary>rateCardGrants: the Billing Administrator's whole list on the rate card tables (ISS-084).</summary>
+    public IReadOnlyList<BillingAdminRateCardGrant> RateCardGrants { get; private init; } = [];
 
     /// <summary>coreUser.roleName.</summary>
     public string CoreUserRoleName { get; private init; } = string.Empty;
@@ -135,6 +141,10 @@ public sealed class BillingAdminRoleGrants
                 AdminTables = adminTables,
                 AdminVerbs = adminVerbs,
                 ProcedureGrants = Grants(Array(root, "procedureGrants"), "procedureGrants"),
+                RateCardGrants = Array(root, "rateCardGrants")
+                    .Select(r => new BillingAdminRateCardGrant(
+                        Text(r, "table"), Text(r, "schemaName"), Verb(Text(r, "verb"), "rateCardGrants"), Depth(Text(r, "depth"), "rateCardGrants")))
+                    .ToList(),
                 CoreUserRoleName = Text(core, "roleName"),
                 CoreUserGrants = Grants(Array(core, "grants"), "coreUser.grants"),
                 StripRoleNames = Array(strip, "roles").Select(r => Scalar(r, "ruleSetReadStrip.roles")).ToList(),

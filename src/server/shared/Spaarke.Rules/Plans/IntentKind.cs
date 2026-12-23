@@ -45,6 +45,23 @@ public enum PlanEventKind
     SystemAction,
 }
 
+/// <summary>
+/// The side a Task belongs to when a plan carries two alternatives for one renewal period (task 405c, uac-r2 2026-12-22). A period the client
+/// said not to renew has both: which one is created depends on what IP answers when the plan is executed, never on the plan. The two sides have
+/// different member keys, so different intent ids, and one execution creates one side at most.
+/// </summary>
+public enum PlanAlternative
+{
+    /// <summary>The closed do-not-pay record (<see cref="CreateTaskIntent.ClosedOutcome"/>): created when IP confirms that the period stands abandoned.</summary>
+    DoNotPayRecord,
+
+    /// <summary>
+    /// The period's ordinary open due and grace Tasks, under their ordinary member keys: created when IP does not confirm it. When IP says the
+    /// period is already finished, neither side is created.
+    /// </summary>
+    OpenTasks,
+}
+
 /// <summary>Whether a <see cref="CloseTaskIntent"/> closes Tasks with an outcome or supersedes them.</summary>
 public enum CloseDisposition
 {

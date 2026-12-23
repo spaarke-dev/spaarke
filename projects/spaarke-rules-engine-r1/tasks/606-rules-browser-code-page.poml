@@ -4,7 +4,7 @@
     <title>Rules browser code page</title>
     <phase>1 Official-rule spine</phase>
     <gate>startable after deps</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New user-facing code page; production code, so FULL.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -118,7 +118,7 @@
     <criterion testable="true">The build and tests pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Brief section 606.</notes>
+  <notes>Brief section 606. Completed on branch work/spaarke-rules-engine-r1-t606ui: src/solutions/RulesBrowser/ (filters, lazy-scroll list, rule view, per-version counts, Navigator side pane), reads from task 606a and the 419 report. RuleReview reuse decision (separate page), the stage filter that appears with 606b's facet, deviations and known limits: notes/task-606-rules-browser-code-page.md. The three live UI tests were not run (no deploy; task 703). rework: none task 606</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

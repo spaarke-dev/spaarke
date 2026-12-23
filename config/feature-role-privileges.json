@@ -91,6 +91,33 @@
       "feature": "Billing: Procedure version read (ebilling-r1 084f added it at Deep; task 121 raised it to Global, D-76, uac-r2 agreement e876f5b6ff)"
     },
     {
+      "gap": "ISS-084",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_ratecard",
+      "privilege": "prvCreatesprk_ratecard",
+      "depth": "Basic",
+      "from": "None",
+      "feature": "Billing: rate card template, import and publish (marker; ebilling-r1 ISS-084, #4466, uac-r2 ruling 2026-12-22)"
+    },
+    {
+      "gap": "ISS-084",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_ratecardrate",
+      "privilege": "prvCreatesprk_ratecardrate",
+      "depth": "Basic",
+      "from": "None",
+      "feature": "Billing: rate card import (marker; ebilling-r1 ISS-084, #4466, uac-r2 ruling 2026-12-22)"
+    },
+    {
+      "gap": "ISS-084",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_timekeeper",
+      "privilege": "prvCreatesprk_Timekeeper",
+      "depth": "Basic",
+      "from": "None",
+      "feature": "Billing: rate card import and publish (marker; ebilling-r1 ISS-084, #4466, uac-r2 ruling 2026-12-22)"
+    },
+    {
       "gap": "G6",
       "role": "Spaarke Office Add In User",
       "table": "sprk_document",
@@ -161,6 +188,15 @@
       "depth": "Global",
       "from": "Deep",
       "feature": "Event types readable on stamps (provisioning seeds them in the root unit; ISS-039). Office Add In User only: Core and Basic User get the same Read from config/product-configuration-read-role.json"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4177",
+      "role": "Spaarke Basic User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvReadsprk_notificationoutbox",
+      "depth": "Basic",
+      "from": "None",
+      "feature": "Notices to a Basic User (#4177, uac-r2 ruling 1): each outbox row is owned by its recipient, and Dataverse refuses an owner with no Read on the table (0x80040299), so every role that receives notices holds Read on the table (Basic is enough for the recipient to own the row). Basic User receives them from all three producers: the Daily Briefing suggestion (DailyBriefingSuggestionProducer, the briefing's caller), communication-arrived (CommunicationArrivedProducer, each internal participant the fan-out returns) and the comms RI action (CommunicationRiActionService, the communication's owner). Spaarke Core User holds Read at Deep by the owner's decision of 2026-12-17 (NOTIFICATIONOUTBOX-4168): core users read their unit's notices. Basic User stays at Basic: it reads only its own notices, and stays read-only on Spaarke tables."
     }
   ],
   "removals": [
@@ -1274,7 +1310,7 @@
       "table": "sprk_notificationoutbox",
       "privilege": "prvAppendsprk_notificationoutbox",
       "expectedDepth": "Deep",
-      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Deep (owner decision 2026-12-17: core users read their unit's notices; replies are sprk_communication rows, and only the BFF writes the outbox), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Only a managed stage-and-upgrade import removes the six privileges from a stamp; on DEV (unmanaged) they are removed by hand with the owner's go, then -Verify runs. Read is already Deep on DEV."
     },
     {
       "gap": "NOTIFICATIONOUTBOX-4168",
@@ -1282,7 +1318,7 @@
       "table": "sprk_notificationoutbox",
       "privilege": "prvAppendTosprk_notificationoutbox",
       "expectedDepth": "Deep",
-      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Deep (owner decision 2026-12-17: core users read their unit's notices; replies are sprk_communication rows, and only the BFF writes the outbox), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Only a managed stage-and-upgrade import removes the six privileges from a stamp; on DEV (unmanaged) they are removed by hand with the owner's go, then -Verify runs. Read is already Deep on DEV."
     },
     {
       "gap": "NOTIFICATIONOUTBOX-4168",
@@ -1290,7 +1326,7 @@
       "table": "sprk_notificationoutbox",
       "privilege": "prvCreatesprk_notificationoutbox",
       "expectedDepth": "Deep",
-      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Deep (owner decision 2026-12-17: core users read their unit's notices; replies are sprk_communication rows, and only the BFF writes the outbox), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Only a managed stage-and-upgrade import removes the six privileges from a stamp; on DEV (unmanaged) they are removed by hand with the owner's go, then -Verify runs. Read is already Deep on DEV."
     },
     {
       "gap": "NOTIFICATIONOUTBOX-4168",
@@ -1298,7 +1334,7 @@
       "table": "sprk_notificationoutbox",
       "privilege": "prvDeletesprk_notificationoutbox",
       "expectedDepth": "Deep",
-      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Deep (owner decision 2026-12-17: core users read their unit's notices; replies are sprk_communication rows, and only the BFF writes the outbox), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Only a managed stage-and-upgrade import removes the six privileges from a stamp; on DEV (unmanaged) they are removed by hand with the owner's go, then -Verify runs. Read is already Deep on DEV."
     },
     {
       "gap": "NOTIFICATIONOUTBOX-4168",
@@ -1306,7 +1342,7 @@
       "table": "sprk_notificationoutbox",
       "privilege": "prvSharesprk_notificationoutbox",
       "expectedDepth": "Deep",
-      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Deep (owner decision 2026-12-17: core users read their unit's notices; replies are sprk_communication rows, and only the BFF writes the outbox), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Only a managed stage-and-upgrade import removes the six privileges from a stamp; on DEV (unmanaged) they are removed by hand with the owner's go, then -Verify runs. Read is already Deep on DEV."
     },
     {
       "gap": "NOTIFICATIONOUTBOX-4168",
@@ -1314,7 +1350,7 @@
       "table": "sprk_notificationoutbox",
       "privilege": "prvWritesprk_notificationoutbox",
       "expectedDepth": "Deep",
-      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Deep (owner decision 2026-12-17: core users read their unit's notices; replies are sprk_communication rows, and only the BFF writes the outbox), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Only a managed stage-and-upgrade import removes the six privileges from a stamp; on DEV (unmanaged) they are removed by hand with the owner's go, then -Verify runs. Read is already Deep on DEV."
     }
   ]
 }

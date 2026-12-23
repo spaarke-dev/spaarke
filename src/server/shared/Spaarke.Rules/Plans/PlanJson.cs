@@ -19,6 +19,9 @@ namespace Spaarke.Rules.Plans;
 /// duplicate property, an explicit <c>null</c> (omit the property instead), an unknown property, a missing required property, a
 /// value of the wrong JSON type, an unknown closed-set value (case-sensitive, never an integer), and an unknown intent <c>kind</c>
 /// (ADR-039). A plan that parses is then checked by <see cref="OutcomePlan.Validate"/>.</para>
+/// <para><b>The reader ships first.</b> Runs keep their plans, and any build in service may read one, also after a rollback. So a new
+/// diagnostic kind, intent kind, closed-set value or stored member needs a fixture (<c>tests/fixtures/rules-plans</c>), and its reader ships one
+/// build before its writer. Enforced by: <c>PlanReaderBeforeWriterTests</c> (Spaarke.Rules.Tests).</para>
 /// </remarks>
 public static class PlanJson
 {

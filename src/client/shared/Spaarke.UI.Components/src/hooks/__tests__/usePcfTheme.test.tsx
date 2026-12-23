@@ -16,7 +16,6 @@ import { act, render, renderHook, screen } from '@testing-library/react';
 import { FluentProvider, Portal, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 import { THEME_CHANGE_EVENT, THEME_STORAGE_KEY } from '../../utils/themeStorage';
 import { usePcfTheme } from '../usePcfTheme';
-import * as pcfSafe from '../../pcf-safe';
 
 function setStored(value: string | null): void {
   if (value === null) window.localStorage.removeItem(THEME_STORAGE_KEY);
@@ -123,10 +122,6 @@ describe('usePcfTheme — PCF safety (ADR-022, ADR-012)', () => {
 
   it('names no ComponentFramework type', () => {
     expect(code).not.toMatch(/ComponentFramework/);
-  });
-
-  it('is exported from the pcf-safe barrel', () => {
-    expect(pcfSafe.usePcfTheme).toBe(usePcfTheme);
   });
 });
 

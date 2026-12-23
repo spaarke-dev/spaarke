@@ -73,15 +73,38 @@ internal sealed partial class RuleChecker
 
             case NotifyOutcome notify:
                 Matches(notify.Template, ContentPatterns.HyphenCode, Child(pointer, "template"), "template");
-                Matches(notify.RecipientRole, ContentPatterns.Code, Child(pointer, "recipientRole"), "recipientRole");
+                NoticeRecipientRole(notify.RecipientRole, Child(pointer, "recipientRole"), teamAllowed: true);
                 break;
 
             case EmailOutcome email:
                 RequireGate(email, ContentGate.Draft, pointer, "Email");
                 Matches(email.Template, ContentPatterns.HyphenCode, Child(pointer, "template"), "template");
-                Matches(email.RecipientRole, ContentPatterns.Code, Child(pointer, "recipientRole"), "recipientRole");
+                NoticeRecipientRole(email.RecipientRole, Child(pointer, "recipientRole"), teamAllowed: false);
                 break;
         }
+    }
+
+    /// <summary>
+    /// A notice recipient is one of task 421's six assignee role codes (<see cref="RuleAssigneeRole"/>), spelled exactly (ordinal): content names a role
+    /// the engine reads from the record, never a label (RESPONSIBLE_ATTORNEY) or a person (owner decision 2026-12-13, no translation table). A Notify
+    /// (<paramref name="teamAllowed"/>) may also name one of the closed notice team role codes (<see cref="RuleNoticeTeamRole"/>, task 407c: the settings
+    /// map it to a notice group); an Email draft may not (no team resolver drafts an email).
+    /// </summary>
+    private void NoticeRecipientRole(string value, string pointer, bool teamAllowed)
+    {
+        if (ContentEnumNames.TryParse<RuleAssigneeRole>(value, out _) || (teamAllowed && ContentEnumNames.TryParse<RuleNoticeTeamRole>(value, out _)))
+        {
+            return;
+        }
+
+        var allowed = teamAllowed
+            ? ContentEnumNames.AllNames<RuleAssigneeRole>().Concat(ContentEnumNames.AllNames<RuleNoticeTeamRole>())
+            : ContentEnumNames.AllNames<RuleAssigneeRole>();
+        Error(
+            DiagnosticCodes.NoticeRecipientRoleInvalid,
+            pointer,
+            "recipientRole '" + value + "' is not a task assignee role code" + (teamAllowed ? " or a notice team role code" : string.Empty) + "; use one of: " + string.Join(", ", allowed),
+            value);
     }
 
     private void RequireGate(RuleGatedOutcome outcome, ContentGate required, string pointer, string type)

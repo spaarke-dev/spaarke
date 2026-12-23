@@ -194,7 +194,6 @@ public sealed class ComposeWebhookReceiverFixture : WebApplicationFactory<Progra
                 ["DocumentIntelligence:AiSearchEndpoint"] = "https://test.search.windows.net",
                 ["DocumentIntelligence:AiSearchKey"] = "test-search-key",
                 ["Analysis:Enabled"] = "true",
-                ["Analysis:UseStubResolver"] = "true",
                 ["SpeAdmin:KeyVaultUri"] = "https://test.vault.azure.net/",
                 ["ManagedIdentity:ClientId"] = "test-managed-identity-client-id",
                 ["DocumentIntelligence:RecordMatchingEnabled"] = "true",

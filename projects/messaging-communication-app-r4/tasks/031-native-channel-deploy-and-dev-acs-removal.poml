@@ -4,7 +4,7 @@
     <title>Native channel: deploy request, then dev ACS resource and Event Grid subscription deletion with the owner's go (FR-17)</title>
     <phase>4 Deploy and UAT</phase>
     <gate>after 023 and 024 merged; deletion only with the owner's go given in this project's session</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Phase 4 deployment and a live, irreversible Azure deletion gated on the owner; no code change.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -90,7 +90,10 @@
     <criterion testable="true">Negative: no other Azure resource was changed (before/after listing of the resource group differs only by the two deleted items).</criterion>
   </acceptance-criteria>
 
-  <notes>No PCF or code page changes in the transport phase; only the BFF is redeployed.</notes>
+  <notes>No PCF or code page changes in the transport phase; only the BFF is redeployed.
+
+Completed 2026-12-13: spaarke-acs-dev deleted 04:26:30Z with the owner's go and verified gone (rg-spaarke-dev 13 to 12, only ACS removed); no Event Grid subscription remained to delete. Owner confirmed Message sends on dev before and after the deletion. Out of scope: #4236 (SPA threads); uac-r2 removes Communication__Acs__Endpoint with candidate 82. Notes: notes/task-031-notes.md.
+rework: none task 031</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -104,21 +104,36 @@ public class DailyBriefingNarrator : ICodedWorkflow
         PropertyNameCaseInsensitive = true
     };
 
+    /// <summary>
+    /// How long one TL;DR attempt may wait for the model before it is abandoned and tried again (#4063). The call answers in
+    /// 0.8–1.9 s on dev; without its own limit a stalled response waits for the SDK's network timeout, which is raised to
+    /// minutes for the reasoning tier, and so used up the whole briefing (an MCP render hit its 27 s budget this way).
+    /// </summary>
+    internal static readonly TimeSpan TldrAttemptTimeout = TimeSpan.FromSeconds(6);
+
+    /// <summary>Attempts at the TL;DR call: the first, and one more when the first timed out (#4063).</summary>
+    internal const int TldrMaxAttempts = 2;
+
     private readonly AnalysisActionService _actions;
     private readonly IOpenAiClient _llm;
     private readonly IEntityNameScrubber _scrubber;
     private readonly ILogger<DailyBriefingNarrator> _logger;
+    private readonly TimeProvider _time;
 
     public DailyBriefingNarrator(
         AnalysisActionService actions,
         IOpenAiClient llm,
         IEntityNameScrubber scrubber,
-        ILogger<DailyBriefingNarrator> logger)
+        ILogger<DailyBriefingNarrator> logger,
+        // Optional trailing dependency (#4063): the clock the TL;DR attempt limit runs on. DI supplies the registered
+        // TimeProvider; existing constructions keep compiling and get the system clock.
+        TimeProvider? time = null)
     {
         _actions = actions ?? throw new ArgumentNullException(nameof(actions));
         _llm = llm ?? throw new ArgumentNullException(nameof(llm));
         _scrubber = scrubber ?? throw new ArgumentNullException(nameof(scrubber));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = time ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -135,6 +150,7 @@ public class DailyBriefingNarrator : ICodedWorkflow
         _llm = null!;
         _scrubber = null!;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = TimeProvider.System;
     }
 
     /// <inheritdoc />
@@ -321,14 +337,40 @@ public class DailyBriefingNarrator : ICodedWorkflow
             "DailyBriefingNarrator calling LLM: action={ActionCode}, promptLen={PromptLen}, schemaLen={SchemaLen}",
             actionCode, fullPrompt.Length, outputSchemaJson.Length);
 
-        var raw = await _llm.GetStructuredCompletionRawAsync(
-            prompt: fullPrompt,
-            jsonSchema: BinaryData.FromString(outputSchemaJson),
-            schemaName: actionCode.Replace('-', '_'),  // schema names cannot contain hyphens
-            model: null,                          // use configured default
-            maxOutputTokens: null,
-            temperature: temperature.HasValue ? (float)temperature.Value : (float?)null,
-            cancellationToken: ct).ConfigureAwait(false);
+        // #4063: each attempt has its own limit (TldrAttemptTimeout) on top of the caller's token, and an attempt that
+        // timed out is tried once more. Only the attempt's own limit is retried: a cancellation by the caller propagates
+        // at once, unchanged. When every attempt timed out the failure is a TimeoutException, not a cancellation, so the
+        // route answers its existing 500 instead of treating it as an aborted request (DailyBriefingEndpoints.RenderCoreAsync
+        // lets only the caller's cancellation through).
+        string raw;
+        for (var attempt = 1; ; attempt++)
+        {
+            using var attemptLimit = new CancellationTokenSource(TldrAttemptTimeout, _time);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, attemptLimit.Token);
+            try
+            {
+                raw = await _llm.GetStructuredCompletionRawAsync(
+                    prompt: fullPrompt,
+                    jsonSchema: BinaryData.FromString(outputSchemaJson),
+                    schemaName: actionCode.Replace('-', '_'),  // schema names cannot contain hyphens
+                    model: null,                          // use configured default
+                    maxOutputTokens: null,
+                    temperature: temperature.HasValue ? (float)temperature.Value : (float?)null,
+                    cancellationToken: linked.Token).ConfigureAwait(false);
+                break;
+            }
+            catch (OperationCanceledException) when (attemptLimit.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    "DailyBriefingNarrator: {ActionCode} gave no answer within {TimeoutMs} ms (attempt {Attempt} of {MaxAttempts})",
+                    actionCode, (long)TldrAttemptTimeout.TotalMilliseconds, attempt, TldrMaxAttempts);
+                if (attempt >= TldrMaxAttempts)
+                {
+                    throw new TimeoutException(
+                        $"DailyBriefingNarrator: {actionCode} gave no answer within {TldrAttemptTimeout.TotalSeconds:0} s in {TldrMaxAttempts} attempts.");
+                }
+            }
+        }
 
         _logger.LogDebug(
             "DailyBriefingNarrator LLM returned: action={ActionCode}, rawLen={RawLen}",

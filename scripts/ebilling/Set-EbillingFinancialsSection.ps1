@@ -151,6 +151,9 @@ $RollupLibrary = 'sprk_subgrid_parent_rollup.js'
 # Task 206 (EB-D-280): Pending Invoice Count, Accrued Spend and Total Incurred Spend (a formula column: total + pending + accrued) follow
 # Pending Spend; then the earlier budget and other fields in their old relative order, then the timeline. Remaining Budget and Utilization
 # stay on approved spend (no change). Also display only: none of these four columns has a legacy field control in the section.
+# Task 207 (EB-D-280): the timeline stacks approved (the stored 'spend'), pending (the stored 'pending', written by FinanceRollupService)
+# and accrued (read from the record at render time: Accrued Spend in the month of Accrued Reporting Date), with a legend; with nothing to
+# plot it shows the empty text. RecordSection 1.0.4 or later reads these keys; an older control draws approved spend alone.
 $LayoutJson = '{"_version":"1.0","title":"Financials","columns":3,"fields":[' +
     '{"name":"sprk_totalspendtodate","renderer":"currency"},{"name":"sprk_pendingspend","renderer":"currency"},' +
     '{"name":"sprk_pendinginvoicecount","renderer":"number"},' +
@@ -159,7 +162,10 @@ $LayoutJson = '{"_version":"1.0","title":"Financials","columns":3,"fields":[' +
     '{"name":"sprk_totalbudget","renderer":"currency"},{"name":"sprk_remainingbudget","renderer":"currency"},' +
     '{"name":"sprk_budgetutilizationpercent","renderer":"percent"},{"name":"sprk_averageinvoiceamount","renderer":"currency"},' +
     '{"name":"sprk_monthovermonthvelocity","renderer":"percent"},' +
-    '{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3}]}'
+    '{"name":"sprk_monthlyspendtimeline","renderer":"timeline","span":3,"timeline":{' +
+    '"series":[{"key":"spend","label":"Approved"},{"key":"pending","label":"Pending"}],' +
+    '"fieldSeries":[{"label":"Accrued","valueField":"sprk_accruedspend","dateField":"sprk_accruedreportingdate"}],' +
+    '"emptyText":"No spend in the last 12 months"}}]}'
 
 # Task 206 (EB-D-280): the two manual accrual fields are ordinary EDITABLE controls in their own section, directly after the Financials
 # section in the same tab. Control classids are the platform's standard ones, as the plain field cells of the same forms use them

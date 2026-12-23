@@ -69,7 +69,7 @@ public partial class SignalReevaluationJobTests
         var faulted = await h.Closure.PoliciesNotInForceWithStoredDetailAsync(policies, default);
 
         faulted.IsComplete.Should().BeFalse();
-        h.Log.Should().Contain(e => e.Level == LogLevel.Warning && e.Exception is TimeoutException);
+        h.Log.Should().Contain(e => e.Level == LogLevel.Warning && e.Exception == null && e.Message.Contains(nameof(TimeoutException)) && !e.Message.Contains("Dataverse timed out"));
     }
 
     [Fact]
