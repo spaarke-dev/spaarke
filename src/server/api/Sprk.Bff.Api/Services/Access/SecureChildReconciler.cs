@@ -615,15 +615,28 @@ public sealed class SecureChildReconciler
         bool parallelFamilyProbes = false) =>
         SyncExternalTeamFamiliesAsync([(table, id)], trigger, ct, ownerLookups, parallelFamilyProbes);
 
-    /// <summary><see cref="SyncExternalTeamFamilyAsync"/> from several rows in one walk (task 166); the first names it in the log.</summary>
+    /// <summary><see cref="SyncExternalTeamFamilyAsync"/> from several rows in one walk (task 166). One walk reads several rows in
+    /// one question, so a row that faults takes the others with it: when it ends with a fault, each row is walked on its own.</summary>
     private async Task SyncExternalTeamFamiliesAsync(
+        IReadOnlyCollection<(string Table, Guid Id)> rows, string trigger, CancellationToken ct, RecordOwnerLookupCache? ownerLookups,
+        bool parallelFamilyProbes)
+    {
+        if (await SyncInOneWalkAsync(rows, trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false) || rows.Count == 1)
+            return;
+        foreach (var row in rows)
+            await SyncInOneWalkAsync([row], trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+    }
+
+    /// <summary>One walk from <paramref name="rows"/>; the first names it in the log. <c>false</c> when a fault left a row undone
+    /// (not when the walk only stopped at its row cap). Never throws.</summary>
+    private async Task<bool> SyncInOneWalkAsync(
         IReadOnlyCollection<(string Table, Guid Id)> rows, string trigger, CancellationToken ct, RecordOwnerLookupCache? ownerLookups,
         bool parallelFamilyProbes)
     {
         var (table, id) = rows.First();
         var engine = _shares.ExternalTeam;
         if (engine is null || !engine.WritesEnabled)
-            return;
+            return true;
 
         try
         {
@@ -635,11 +648,14 @@ public sealed class SecureChildReconciler
                 _logger.LogWarning("[SECURE-CHILD-RECONCILE] {Table} {Id} ({Trigger}): the External Collaborators team's shares are " +
                     "{Status} ({Detail}); the two-minute share job finishes them.", table, id, trigger, result.Status, result.Detail);
             }
+
+            return result.Status != ExternalTeamShareStatus.Failed && result.Failures == 0;
         }
         catch (Exception ex) // never throws, not even for cancellation: the caller's next step (the gate) must run (F4)
         {
             _logger.LogWarning(ex, "[SECURE-CHILD-RECONCILE] {Table} {Id} ({Trigger}): the External Collaborators team's shares could " +
                 "not be updated; the two-minute share job finishes them.", table, id, trigger);
+            return false;
         }
     }
 

@@ -436,6 +436,53 @@ public sealed class FilingRouteOwnerLookupCacheTests
         filing.Writes.Should().ContainSingle(w => Filing.IsExternalGrantOnTheDocument(w));
     }
 
+    /// <summary>The request is cancelled after the document was left for the later walk: it is walked all the same.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("[CHILD-RECORD] updated")]
+    public async Task ACancelledRequest_StillWalksTheWaitingDocument(string? alsoFailsAt)
+    {
+        using var request = new CancellationTokenSource();
+        var filing = new Filing(OldMatter) { LogFault = alsoFailsAt, Aborted = request.Token };
+        filing.OnShareRead = () =>
+        {
+            request.Cancel(); // the first share read is the document's: the re-stamp before it is done, every walk is still to come
+            if (alsoFailsAt is not null)
+                filing.World.Stamps.FailingQueriesOf("sprk_todo");
+        };
+
+        var asked = await Record.ExceptionAsync(() => filing.ChangeToAsync(NewMatter, asTheRoute: true));
+
+        request.IsCancellationRequested.Should().BeTrue();
+        (asked is null or TimeoutException or OperationCanceledException).Should().BeTrue("the failure, if any, is the request's own: {0}", asked);
+        filing.Writes.Should().ContainSingle(w => Filing.IsExternalGrantOnTheDocument(w));
+    }
+
+    /// <summary>Two documents wait, the change fails, and then one document's shares cannot be read: the caller still gets the
+    /// first failure, the log names the document, and the other document is walked.</summary>
+    [Fact]
+    public async Task ADocumentThatCannotBeRead_DoesNotHoldBackTheOthers()
+    {
+        var second = Guid.Parse("16616616-0000-4000-8000-000000000071");
+        var filing = new Filing(OldMatter) { LogFault = "[CHILD-RECORD] updated" };
+        filing.World.Document(second,
+            ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
+            ("sprk_sourcetype", new OptionSetValue(659490004)),
+            ("sprk_matter", new EntityReference("sprk_matter", OldMatter)));
+        filing.OnShareRead = () => filing.World.Stamps.FailingQueriesOf("sprk_event");
+        filing.OnLogFault = () => filing.SharesThatCannotBeRead = second;
+
+        (await FluentActions.Awaiting(() => filing.ChangeToAsync(NewMatter, asTheRoute: true))
+            .Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Be(FaultingLogger.Fault, "the first failure is the caller's");
+
+        filing.Writes.Should().ContainSingle(w => Filing.IsExternalGrantOnTheDocument(w), "the other document is walked");
+        filing.Writes.Should().NotContain(w => w.StartsWith($"GrantAccessAsync sprk_documents {second}", StringComparison.Ordinal));
+        filing.ReconcilerLog.Should().Contain(l => l.Contains(second.ToString(), StringComparison.Ordinal) && l.Contains("Incomplete", StringComparison.Ordinal));
+        filing.ReconcilerLog.Should().NotContain(l => l.Contains(SharesFault, StringComparison.Ordinal), "never the fault's own text");
+    }
+
+    private const string SharesFault = "Test: this document's shares could not be read.";
+
     /// <summary>A confirm alone moves no parent of the email, so no walk of the email's family follows: the document it files is
     /// walked at the end of the change.</summary>
     [Fact]
@@ -662,6 +709,18 @@ public sealed class FilingRouteOwnerLookupCacheTests
         /// <summary>Run when the re-file reads shares strictly.</summary>
         public Action? OnShareRead { get; set; }
 
+        /// <summary>Run just before that logger throws.</summary>
+        public Action? OnLogFault { get; set; }
+
+        /// <summary>The request's own token.</summary>
+        public CancellationToken Aborted { get; init; }
+
+        /// <summary>A share question that includes this record faults.</summary>
+        public Guid? SharesThatCannotBeRead { get; set; }
+
+        /// <summary>What the reconciler logged, without the exceptions it attached.</summary>
+        public List<string> ReconcilerLog { get; } = new();
+
         /// <summary>A warning with this text faults the route's logger: a step that throws there.</summary>
         public string? LogFault { get; init; }
 
@@ -840,7 +899,7 @@ public sealed class FilingRouteOwnerLookupCacheTests
             };
             children = SecureChildShareWorld.ReconcilerOver(
                 () => World.Shares, shareStore, null!, threads: _threads = Threads(shareStore), externalTeam: external, configuration: configuration,
-                noAccessGuard: KnownColleagues());
+                noAccessGuard: KnownColleagues(), logger: new ListLogger(ReconcilerLog));
             _children = children;
         }
 
@@ -875,7 +934,7 @@ public sealed class FilingRouteOwnerLookupCacheTests
             var context = CallerContext(_scopes);
             return CommunicationEndpoints.RefileCommunicationAsync(
                 CommunicationId, JsonSerializer.SerializeToElement(payload), _user, _resolver, World.Restamper, _children, _appOnly,
-                signalTrigger: null, context, LogFault is { } fault ? new FaultingLogger(fault) : NullLogger<Program>.Instance, CancellationToken.None,
+                signalTrigger: null, context, LogFault is { } fault ? new FaultingLogger(fault, () => OnLogFault?.Invoke()) : NullLogger<Program>.Instance, Aborted,
                 ownerLookups: asTheRoute ? cache ?? RecordOwnerLookupCache.ForRequest(context) : null,
                 parallelFamilyProbes: asTheRoute);
         }
@@ -1144,6 +1203,11 @@ public sealed class FilingRouteOwnerLookupCacheTests
                 OnShareRead?.Invoke();
             (method.Name.StartsWith("Get", StringComparison.Ordinal) ? ShareReads : Writes)
                 .Add(method.Name + " " + string.Join(" ", arguments.Where(a => a is not CancellationToken).Select(Render)));
+            // As the real client: a call made with a cancelled token does nothing.
+            foreach (var token in arguments.OfType<CancellationToken>())
+                token.ThrowIfCancellationRequested();
+            if (SharesThatCannotBeRead is { } unread && arguments.OfType<IReadOnlyCollection<Guid>>().Any(ids => ids.Contains(unread)))
+                throw new InvalidOperationException(SharesFault);
         }
 
         /// <summary>A query as the question it asks: the table and its conditions.</summary>
@@ -1176,16 +1240,30 @@ public sealed class FilingRouteOwnerLookupCacheTests
         };
     }
 
-    private sealed class FaultingLogger(string text) : ILogger
+    private sealed class ListLogger(List<string> lines) : ILogger<SecureChildReconciler>
     {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Add(formatter(state, exception));
+    }
+
+    private sealed class FaultingLogger(string text, Action before) : ILogger
+    {
+        public const string Fault = "Test: a step after the re-file failed.";
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (formatter(state, exception).StartsWith(text, StringComparison.Ordinal))
-                throw new TimeoutException("Test: a step after the re-file failed.");
+            if (!formatter(state, exception).StartsWith(text, StringComparison.Ordinal))
+                return;
+            before();
+            throw new TimeoutException(Fault);
         }
     }
 
