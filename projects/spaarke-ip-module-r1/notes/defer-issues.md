@@ -685,6 +685,14 @@ Asked by rules-engine-r1, 2026-12-22; it reports that uac-r2 agrees IP owns it. 
 
 Also covers a period whose record no longer exists (rules-engine-r1, same day): the correction puts the record or its result back. Until then the engine's 405s refuses to plan that period again if the record may have held a result.
 
+**Who sees an unreadable renewal history, and what they do (uac-r2's question, 2026-12-22).** W3 and W5 answer `ip_renewal.history_unreadable` and log one warning. The daily check shows it for the right as "Renewal history can't be read", with the rows; its fingerprint includes that state, so a corrected right gets a new attempt. Proposed: the paralegal is told, and an administrator corrects (owner question, open). A row whose right, design item or period number was changed is corrected by restoring that value. A row of another application needs the route of this item. Automatic renewals stay off until the daily check is live.
+
+## Live checks before automatic renewals are switched on
+
+Read only, on DEV, in uac-r2's session, on the owner's go (uac-r2, 2026-12-22). Ask uac-r2 for the run after renewal history slice 2 is merged.
+1. The one renewal query of `IpRenewalHistorySource.ReadRowsAsync` with 200 and with 400 ids answers, in one page.
+2. How Dataverse fills `createdby` and `createdonbehalfby` for each kind of impersonation. DEV must already hold such rows; creating one is a write and a separate go.
+
 ## DEF-47: record a period as Not payable or Cancelled (https://github.com/spaarke-dev/spaarke/issues/4475)
 
 Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` and close the period, but no route sets them. Paid by another channel comes with engine 405b part 2. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after DEF-46's or together with it.
