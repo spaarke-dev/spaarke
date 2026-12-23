@@ -109,9 +109,14 @@ public sealed record ExternalTeamShareResult(ExternalTeamShareStatus Status, str
     /// <summary>Changed rows whose family walk stopped short (too many rows, or a read fault): walked again next run (F2).</summary>
     public IReadOnlyList<(string Table, Guid Id)> WalkAgain { get; init; } = [];
 
-    /// <summary>Rows carried for a FAULT (a read, write or read-back failed, a flagged-user revoke was withheld, a re-own was
+    /// <summary>Rows carried for a failure (a read, write or read-back failed, a flagged-user revoke was withheld, a re-own was
     /// refused) rather than for an Undecided answer: the job is not successful while any remain (pass-2 F2).</summary>
     public int Failures { get; init; }
+
+    /// <summary>The part of <see cref="Failures"/> that is a read, write or read-back that failed. The rest is a stored condition (a
+    /// withheld flagged-user revoke, a refused re-own), which another walk of the same rows meets again. Task 166: a filing change
+    /// stops walking its documents after two that fault, and a condition is no reason to stop.</summary>
+    public int Faults { get; init; }
 
     /// <summary>Set when the pass ran revokes only (the unit is ambiguous; defence in depth; fail closed): the reason. The job
     /// reports such a pass as incomplete with this reason.</summary>
@@ -144,6 +149,7 @@ public sealed record ExternalTeamShareResult(ExternalTeamShareStatus Status, str
             FlaggedRevokesWithheld = parts.Sum(p => p.FlaggedRevokesWithheld),
             DirectOwnedFlaggedShares = parts.Sum(p => p.DirectOwnedFlaggedShares),
             Failures = parts.Sum(p => p.Failures),
+            Faults = parts.Sum(p => p.Faults),
             RevokesOnly = parts.Select(p => p.RevokesOnly).FirstOrDefault(r => r is not null),
             Tables = parts.SelectMany(p => p.Tables)
                 .GroupBy(t => t.Table, StringComparer.Ordinal)
@@ -472,6 +478,7 @@ public sealed class ExternalTeamShareSynchronizer
                 Detail = result.Detail is null ? detail : $"{result.Detail}; {detail}",
                 WalkAgain = result.WalkAgain.Concat(walkAgain).Distinct().ToList(),
                 Failures = result.Failures + (fault ? walkAgain.Count : 0),
+                Faults = result.Faults + (fault ? walkAgain.Count : 0),
             };
 
     /// <summary>
@@ -782,13 +789,23 @@ public sealed class ExternalTeamShareSynchronizer
         ExternalTeamShareSynchronizer owner, string trigger, CancellationToken ct, RecordOwnerLookupCache? ownerLookups)
     {
         private readonly HashSet<(string Table, Guid Id)> _carried = new();
+        private readonly HashSet<(string Table, Guid Id)> _failures = new();
         private readonly HashSet<(string Table, Guid Id)> _faults = new();
 
-        /// <summary>Carries a row for a FAULT (counted in <see cref="ExternalTeamShareResult.Failures"/>).</summary>
+        /// <summary>Carries a row for a read, write or read-back that failed (counted in <see cref="ExternalTeamShareResult.Failures"/>
+        /// and <see cref="ExternalTeamShareResult.Faults"/>).</summary>
         private void Carry((string Table, Guid Id) row)
         {
-            _carried.Add(row);
+            CarryForACondition(row);
             _faults.Add(row);
+        }
+
+        /// <summary>Carries a row whose revoke was withheld or whose re-own was refused: nothing faulted (counted in
+        /// <see cref="ExternalTeamShareResult.Failures"/> only).</summary>
+        private void CarryForACondition((string Table, Guid Id) row)
+        {
+            _carried.Add(row);
+            _failures.Add(row);
         }
         private Guid? _secureTeam;
         private Guid? _externalTeam;
@@ -797,6 +814,7 @@ public sealed class ExternalTeamShareSynchronizer
         private string? _revokesOnly;
         private Guid? _directTeam;
         private bool _directUnknown;
+        private bool _directUnreadable;
         private int _externalTeamOwned;
         private int _withheld;
         private int _directOwnedFlagged;
@@ -830,7 +848,10 @@ public sealed class ExternalTeamShareSynchronizer
             if (identity.IsIdentified)
                 _directTeam = identity.TeamId;
             else if (!identity.IsNotConfigured)
+            {
                 _directUnknown = true;
+                _directUnreadable = identity.Fault is not null;
+            }
             return null;
         }
 
@@ -950,7 +971,10 @@ public sealed class ExternalTeamShareSynchronizer
                         else if (_directUnknown)
                         {
                             _withheld += flaggedHolders.Count;
-                            Carry(row);
+                            if (_directUnreadable)
+                                Carry(row);
+                            else
+                                CarryForACondition(row);
                         }
                         else
                         {
@@ -1263,7 +1287,7 @@ public sealed class ExternalTeamShareSynchronizer
                 Log.LogWarning("{Tag} {Count} row(s) owned by a flagged user were not re-owned: no ownership resolver in this " +
                     "composition; they are carried.", LogTag, plans.Count);
                 foreach (var plan in plans)
-                    Carry(plan.Row);
+                    CarryForACondition(plan.Row);
                 return;
             }
 
@@ -1286,7 +1310,7 @@ public sealed class ExternalTeamShareSynchronizer
                     {
                         Log.LogWarning("{Tag} {Table} {Id} is owned by a flagged user, but its ownership question cannot be asked " +
                             "({Reason}); it is carried.", LogTag, table, id, question.Undetermined ?? question.NoCoreOwnerRule);
-                        Carry(plan.Row);
+                        CarryForACondition(plan.Row);
                         continue;
                     }
 
@@ -1313,7 +1337,7 @@ public sealed class ExternalTeamShareSynchronizer
                             resolution.OwningTeamId == _externalTeam ? "the answer is the External Collaborators team"
                             : resolution.IsSecureOwner || resolution.OwningTeamId == _secureTeam ? "the answer is the Secure Record owner team (the secure reconciler's)"
                             : resolution.Reason);
-                        Carry(plan.Row);
+                        CarryForACondition(plan.Row);
                         continue;
                     }
 
@@ -1326,7 +1350,7 @@ public sealed class ExternalTeamShareSynchronizer
                     {
                         Log.LogWarning("{Tag} {Table} {Id} carries no row version, so its owner is not written; it is carried.",
                             LogTag, table, id);
-                        Carry(plan.Row);
+                        CarryForACondition(plan.Row);
                         continue;
                     }
 
@@ -1419,7 +1443,8 @@ public sealed class ExternalTeamShareSynchronizer
                 DirectOwnedFlaggedShares = _directOwnedFlagged,
                 Tables = tables,
                 Carried = carried,
-                Failures = _faults.Count,
+                Failures = _failures.Count,
+                Faults = _faults.Count,
                 RevokesOnly = _revokesOnly,
             };
         }

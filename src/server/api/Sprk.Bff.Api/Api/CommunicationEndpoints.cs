@@ -69,7 +69,8 @@ public static class CommunicationEndpoints
     /// Task 166: the route passes <paramref name="ownerLookups"/> (its request's business-unit and team configuration cache) and
     /// <paramref name="parallelFamilyProbes"/>, both handed down the re-file explicitly. The in-process callers (the document PUT,
     /// the invoice submission) pass neither: every read is asked, one at a time, as before. With
-    /// <paramref name="parallelFamilyProbes"/> the change also walks its families once, at its end: a document shared with nobody
+    /// <paramref name="parallelFamilyProbes"/> the change also walks its families together at its end
+    /// (one by one after a row cap or a fault): a document shared with nobody
     /// and with nothing filed under it joins the communication's own walk (<see cref="Sprk.Bff.Api.Services.Access.DeferredFamilyWalks"/>).
     /// </summary>
     internal static async Task<IResult> RefileCommunicationAsync(

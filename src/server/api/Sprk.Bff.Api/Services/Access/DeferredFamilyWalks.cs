@@ -7,8 +7,8 @@ namespace Sprk.Bff.Api.Services.Access;
 /// <c>CommunicationEndpoints.RefileCommunicationAsync</c>, handed down the re-file explicitly; never kept past it.
 /// </summary>
 /// <remarks>
-/// <para><b>Without a fault no removal waits past this change.</b> A document is added only when it is shared with nobody and the
-/// re-stamp just before listed what is filed under it and found nothing (<see cref="SecureChildReconciler"/>), so on the document
+/// <para><b>Without a fault, waiting here leaves no removal behind this change.</b> A document is added only when it is
+/// shared with nobody and the re-stamp just before listed what is filed under it and found nothing (<see cref="SecureChildReconciler"/>), so on the document
 /// itself only a grant waits. The re-stamp does not read every table (file versions, for one), so a row under it can hold a share
 /// that must come off; the later walk removes it, and walks each document on its own when the shared walk stopped at its row cap.
 /// After a fault such a removal can wait for the two-minute share job.</para>

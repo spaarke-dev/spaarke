@@ -624,7 +624,8 @@ public sealed class SecureChildReconciler
     /// <remarks>
     /// <para><b>The bound after a fault</b> (uac-r2): no further walk after a prerequisite could not be read, which is no single
     /// row's fault; else none after the second waiting document that faults. The two-minute share job takes the rest.</para>
-    /// <para><b>Without a fault no removal waits; after a fault, one under a waiting document can.</b> The document itself is shared
+    /// <para><b>Without a fault, walking the documents together leaves no removal waiting: each row gets at least the walk it had on
+    /// its own. After a fault, a removal under a waiting document can wait.</b> The document itself is shared
     /// with nobody, so only a grant waits on it. But the re-stamp that found nothing under it does not read every table (a file
     /// version is one it does not), so a row under it can hold a share that must come off. When the walks fault, the share job
     /// removes it. That limit is accepted; the Warning of the walk names the row it started from.</para>
@@ -670,14 +671,16 @@ public sealed class SecureChildReconciler
     /// <summary>How one walk ended, for <see cref="SyncWithWaitingDocumentsAsync"/>.</summary>
     private enum FamilyWalk
     {
-        /// <summary>Every row found was brought into line.</summary>
+        /// <summary>No fault and no cap. A row may still be carried to the share job for another reason: its decision is undecided (its
+        /// shares come off meanwhile), its flagged-user revoke is withheld, or its re-own is refused.</summary>
         Done,
 
         /// <summary>No fault, but the walk stopped at its row cap, so rows filed under its starting rows were not looked at. For one
         /// starting row that is as before task 166: the share job walks the rest.</summary>
         Capped,
 
-        /// <summary>A read or write of some row faulted.</summary>
+        /// <summary>A read or write of some row faulted (<see cref="ExternalTeamShareResult.Faults"/>), whether or not the walk was
+        /// also capped.</summary>
         RowFaulted,
 
         /// <summary>A team every row's decision needs could not be read, so nothing was decided.</summary>
@@ -706,7 +709,7 @@ public sealed class SecureChildReconciler
             }
 
             return result.Status == ExternalTeamShareStatus.Failed ? FamilyWalk.PrerequisiteUnread
-                : result.Failures > 0 ? FamilyWalk.RowFaulted
+                : result.Faults > 0 ? FamilyWalk.RowFaulted
                 : result.WalkAgain.Count > 0 ? FamilyWalk.Capped
                 : FamilyWalk.Done;
         }
