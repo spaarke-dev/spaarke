@@ -15,8 +15,9 @@
 | **NEXT ACTION** | Wait for the #4501 pass, check its findings, send one result to messaging (I read the server diff too, nothing found by reading); then the review queue. Mine meanwhile: the Delete helper's check as an ordinary user, #4530. Build 98 needs a new owner go for an exact SHA. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (1 of 2; don't duplicate)
+## Agents running (2 of 2; don't duplicate)
 - Messaging #4501 at 01ef302b72: one Opus pass (export `pr4501`, copy `pr4501-p1`); result to local_200a8a1d.
+- Rules #4535 (414a) at ec9c35c483: one Opus pass (`pr4535`, `pr4535-p1`); result to local_40bb426b.
 
 ## Review queue, in order
 - IP last changed by, slice 1: AGREED 938fbb05d3; compare its landing merge; DEV step needs the owner's go and the full dry run first (local_81160a7a). Next from IP: the renewal landing head.
