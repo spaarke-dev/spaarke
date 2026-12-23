@@ -20,10 +20,11 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
-namespace Sprk.Bff.Api.Tests.Services.Communication;
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Communication;
 
 /// <summary>
 /// Characterization (messaging-communication-app-r4 task 001): pins what the email send's attachment read
