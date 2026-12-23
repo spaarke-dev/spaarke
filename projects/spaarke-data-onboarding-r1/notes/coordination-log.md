@@ -735,3 +735,4 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - `RefusedColumnAdvice` used `PrivateContextReference.All`; `PrivateContextColumnGuardTests` allows that only in listed files. It now asks `IsPrivate(row)`, an allowed call; the guard is unchanged.
 - Effect: a private message is told to stay out of the file whichever of its columns is refused first. uac-r2 was sent the diff.
 - **Lesson:** run the full ArchTests, not a related subset, before asking a reviewer to agree.
+- uac-r2 then found that `IsPrivate` read a reference with an empty id and an alternate key as none, so the advice said "omit". Fixed in 30c41a42a0: only null, or an empty id without a key, is no reference. The never-filed check now refuses such a filed row as filed, not undecided.
