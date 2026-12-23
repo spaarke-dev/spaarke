@@ -122,6 +122,10 @@ public class WriterOnlyTablesDeleteGuardTests
         (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "DeleteDraftAsync",
             "Removes ONE Draft sprk_ratecard (RateCardEntity) a billing administrator no longer needs, on the row version it was read as a Draft with "
             + "(owner decision 2026-12-23; uac-r2 agreed 2026-12-23). A Published card is refused; the only rows that go with it are its rates."),
+        (typeof(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureAssignmentService), "RemoveAsync",
+            "Removes one sprk_procedureassignment row (AssignmentTable): the override taken off a record, in the transaction that records the decision."),
+        (typeof(Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate), "CompensateAsync",
+            "Undoes a failed commit: the stored file rows (StoredFileSchema.Entity) and the sprk_invoice (InvoiceEntity) this submission created."),
     };
 
     private static readonly IReadOnlyList<(Type Type, string Method)> DeleteTools = new[]

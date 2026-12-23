@@ -151,6 +151,22 @@ public sealed class BillingAdministratorProcedureFlowTests
         host.Store.Rows["sprk_ratecard"].Should().ContainSingle().Which.Id.Should().Be(card);
     }
 
+    [Theory(DisplayName = "ISS-083 must-fire (uac-r2): only a card that says Draft is deleted; a Published one and one without a status are 409 ratecard.not_draft and kept")]
+    [InlineData(RateCardImportService.CardPublished)]
+    [InlineData(null)]
+    public async Task DeleteDraft_NotADraft_IsKept(int? status)
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var card = (await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        host.Store.ConcurrentWrite("sprk_ratecard", card, new() { ["statuscode"] = status is { } s ? new OptionSetValue(s) : null! });
+
+        var refused = await host.SendAsync("DELETE", $"/api/finance/ratecards/{card}", null, HttpStatusCode.Conflict);
+
+        refused["errorCode"]!.GetValue<string>().Should().Be("ratecard.not_draft");
+        host.Store.Rows["sprk_ratecard"].Should().ContainSingle();
+    }
+
     [Fact(DisplayName = "ISS-083 must-fire: a draft that changed after it was read (published meanwhile) is refused 409 ratecard.changed and kept")]
     public async Task DeleteDraft_ChangedMeanwhile_IsKept()
     {
