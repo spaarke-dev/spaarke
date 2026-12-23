@@ -2,9 +2,9 @@
 
 > **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§4/§6. Previous state: git history of this file (last full version at `b6933e3133`), `notes/handoff-history/`.
 
-> **Last Updated**: 2026-12-22 (after the PC restart; nothing was running, git clean at `7b507a1303`, pushed).
+> **Last Updated**: 2026-12-23 (pushed to `62f90c179f`; #4203 item 2 design sent to uac-r2; owed messages sent).
 >
-> **NEXT ACTION:** no ACME step is in progress. Send uac-r2 the #4203 item 2 design, tell rules-engine-r1 the ACME `sprk_event.sprk_duedate` result (DateOnly/DateOnly), and tell ip-module-r1 once every H7b stamp has 1.4.x. An ACME BFF move starts only when the owner asks.
+> **NEXT ACTION:** no ACME step is in progress. Wait for uac-r2's rulings on the #4203 item 2 design, then build it (new step H9b). An ACME BFF move or a SpaarkeMaster release starts only when the owner asks.
 
 ## 🎯 Quick Recovery
 
@@ -25,14 +25,14 @@
 ## ACME next steps (each a separate owner go)
 
 1. **BFF move** (when the owner asks). First: `Set-AccessInheritanceSchema.ps1 -Apply` on ACME (#4311); uac-r2's check against the A9 home sign-in condition (project `CLAUDE.md` §3); a stamp publish of a uac-r2-gated master SHA; the #3722 unknown-access count; the import-batch hold check. Dev baseline per uac-r2: build 95 `e78fd50b83`, rollback 94. **If the BFF carries #4443 (master `6dac9a3139`), in this order:** (a) deploy a control plane that also carries it (it embeds `config/restricted-content-owner-role.json`; an older one removes the two new Reads at its next H7c run; the Worker grant rule below applies); (b) `Set-CustomerOwnerTeams.ps1 -Apply` then `-Verify` on ACME for each customer unit; (c) the BFF. Otherwise creating a Procedure fails there.
-2. **Next SpaarkeMaster release:** #4228 (package carries the lock; the ordering change is the owner's decision). If #4470 (ebilling, open 2026-12-22) has merged: deploy a control plane with it BEFORE importing the release (an H11c without it refuses the role's three new rate card Creates, `BillingRoleExtraPrivilege`), and list those Creates in the release's role expectations.
+2. **Next SpaarkeMaster release:** #4228 (package carries the lock; the ordering change is the owner's decision). #4470 (ebilling) merged 2026-12-23 (`ca078b4984`), so: deploy a control plane with it BEFORE importing the release (an H11c without it refuses the role's three new rate card Creates, `BillingRoleExtraPrivilege`), and list those Creates in the release's role expectations.
 
 ## Coordination (live)
 
-- **uac-r2** (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`): owns dev BFF deploys and access reviews. Owed by us: the #4203 design.
-- **#4203 item 2 (ours):** make both `DocumentPointer__*` settings H4b-managed, gated on a backfill check (lean: L2 counts empty/differing `sprk_graphitemidbound` itself). uac-r2 conditions: (1) full paged per-row compare, empty AND differing (ordinal), pass only at 0/0; (2) refusal says "cannot read the bound copy" when the Worker cannot read the field-secured column; (3) StrictDerivedContainer only after ItemIdBoundBackfillComplete, both slots, slot-sticky, re-asserted every H4b run; (4) legacy rows: refuse and point to the backfill runbook, L2 never writes the backfill. H4b keeps unmanaged settings but never re-checks them. ACME: both absent, 18 docs, 0 empty bound copies. **Design still owed to uac-r2.**
-- **ip-module-r1** (`local_81160a7a-39e8-4363-82bb-3c1491cfb17d`): reviewed 038a (`0c1c088ad2`): F1 = 9 `sprk_ip*` entries in `config/secure-record-owner-role.json` (from the IP work branch) make H7b S5 refuse on any stamp lacking those tables. **Owner decided: hold the whole IP branch off master until a published SpaarkeMaster carries all 10 IP tables** (their decisions.md `2c2bdcdc5f`); K1 stated deliberate in the PR body; K2 comment fix later. Route I gave them: DEV schema applies + add tables to the dev SpaarkeMaster solution → source-only PR (Entity.xml etc.; uac-r2 reviews role/FLS) → release cut by us on the owner's go (template #3966/#4173; cumulative expectations incl. #4168) → import on every stamp → IP branch merges. Their DEV-only 038b owner-team run: dry run → plan to us + uac-r2 → owner go; never on stamps.
-- **rules-engine-r1**: #4168 is live on ACME with 1.4.0.1. Owed: the duedate result. #4176 on DEV by hand only with the owner's go.
+- **uac-r2** (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`): owns dev BFF deploys and access reviews. Has the #4203 item 2 design and the note about the ids already in git history (2026-12-23); awaiting its answers.
+- **#4203 item 2 (ours):** design written 2026-12-23, kept outside git: `provisioning-4203-item2-design-2026-12-23.md` in the shared side-session notes folder. Nothing is built. Three questions are with uac-r2: a new step after H9 instead of H4b; when L2 may turn the second setting on by itself; finish or stop at a gate on an existing stamp.
+- **ip-module-r1** (`local_81160a7a-39e8-4363-82bb-3c1491cfb17d`): the owner's hold on the IP branch (no merge until a published SpaarkeMaster carries the IP tables and every stamp has it) is met on the table side: ACME, the only registered stamp, has 1.4.0.1 and all 9 `sprk_ip*` tables of their `config/secure-record-owner-role.json` at `58ff32b4f3` (checked 2026-12-23; they were told). Recheck if they add a table. The merge itself needs the owner's go and their other conditions. Their DEV-only 038b owner-team run: dry run → plan to us + uac-r2 → owner go; never on stamps.
+- **rules-engine-r1**: #4168 is live on ACME with 1.4.0.1; the duedate result was sent 2026-12-23. #4176 on DEV by hand only with the owner's go.
 
 ## Ordering rules (live)
 
