@@ -134,6 +134,18 @@ mcp-r2 reviews the MCP part. Owner's call whether to do it now or later.
 
 ---
 
+### ISS-004: Web search tool calls the retired Bing Search v7 API
+
+| Field | Value |
+|---|---|
+| **Filed** | 2026-12-23 |
+| **Source** | Prior-art search research; `WebSearchHandler.cs:489` read on master |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4544 |
+
+**Description**: Microsoft retired the service on 2025-08-11, so chat web search cannot return results. Replace it or remove the tool (owner decision).
+
+---
+
 ## In Progress
 
 *None.*

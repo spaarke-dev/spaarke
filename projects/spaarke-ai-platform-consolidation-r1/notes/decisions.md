@@ -15,6 +15,15 @@
 - **2026-12-06, owner (first answer)**: "Azure Durable Tasks will be in the rules engine project but it has not been spec'ed yet." *Superseded the same day in part (no BFF kernel) by the refinement below.*
 - **2026-12-06, owner (refinement)**: two hosts, one contract. The BFF keeps multi-step work where it is most efficient; Durable Task takes high-volume and complex work. Conditions: one contract, one run record and status API, a written routing rule, BFF runner features frozen at the contract, no third host. Design §5.6.
 - **2026-12-06, spec interview**: routing by shape (sequential, no fan-out, no durable timers, under a volume cap; waits of any length); runner extraction in r1 with intake-r1 after its Phase 1, scheduled runs first.
+- **2026-12-23, owner**: "Durable Task service has been discussed--where does this live and where does it stand? let's get this project defined and ensure coordinated with the rules-engine-r1 project". The 2026-12-06 assignment of the host to the rules engine no longer holds: the owner chose a Container Apps Job for that project's heavy work the same day (its `notes/volume-sizing.md` §3). Draft definition: `projects/spaarke-durable-workflow-host-r1/design.md`; the owner has not approved building it.
+
+## agent-architecture
+**2026-12-23, owner** (this session):
+- The shared runner (063): "yes let's get this completed ... otherwise proceed to get this done". A go for the work. It does not waive intake's or uac-r2's agreed conditions, or deploy approvals.
+- Long drafting: "yes let's update this so it is consistent". The server produces the first complete draft; Word and Cowork refine it. Replaces the 2026-11-25 rule (OD-4 of specialist-legal-agents-r1).
+- One agent: "if we are using copilot as primarily the orchestrator then we shouldn't need more than one agent because the multi agent aspects of the process are going to be in our server/environment, correct?" Recorded as direction for one Spaarke agent in one plugin; replaces "one agent per practice area" (D-A12). Final when the owner approves the platform model text.
+- Patents is "our second specialty" and follows the same pattern. Prior art: recommendation in `notes/patent-prior-art-integration.md`.
+- Binding text: `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §0 and §6.1.
 
 ## merge-rule
 **2026-12-23, owner** ("yes, the merge rule applies here too", confirming here the rule given in the uac-r2 session): this project merges its own PRs without a go per PR when all of these hold. Replaces the per-PR go of 2026-12-04.

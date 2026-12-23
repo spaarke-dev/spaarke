@@ -7,9 +7,9 @@
 
 | Field | Value |
 |---|---|
-| **Task** | none active. 055 done: PR #4341 merged (010ff3754e), on dev since BFF build 90; dev data change run 2026-12-15 (notes/055-dev-data-change.md). Dev runs build 97 (edd015abb0), gate PASS 2026-12-23. |
-| **Status** | architecture discussion with the owner (no code task). Survey of how mcp-r2, mcp-r3, specialist-legal-agents-r1/contracts-r2 and intake-r1 split Copilot and server work; patent drafting is the example. |
-| **Next action** | (1) Answer the owner's survey question: designs read 2026-12-23, code checks on master last. (2) Open owner decisions: packaging (core Spaarke package plus one per practice area; would replace the 'one Spaarke plugin' part of D-A12, because a package holds at most one declarative agent); server-side patent drafting (would revise OD-4, 2026-11-25). (3) Register row C3: update once, register-only PR: agent listed as "Spaarke", sign-in and search work, review and redline tools untested. |
+| **Task** | 063 (shared runner), 063c part 1: tests only that pin nine intake runner behaviours, on branch `work/consolidation-r1-063c-pins` (own worktree, agent running 2026-12-23). 063a, b, f are on master. |
+| **Status** | Owner's go of 2026-12-23 to finish 063. Architecture text drafted for approval: platform model §0 and §6.1, surfaces doc, ADR-039 host ownership line, `projects/spaarke-durable-workflow-host-r1/design.md`, `notes/patent-prior-art-integration.md`. |
+| **Next action** | (1) Owner approves the architecture text, then PR to master (no PR opened yet). (2) Read replies from intake-r1 (what blocks Phase 1 close; agree pin tests first) and rules-engine-r1 (host ownership). (3) Review the pin tests, get intake's agreement on the diff, merge; then 063c code. (4) After approval, tell specialist-legal-agents, mcp-r2/r3, ip-module-r1. (5) Register row C3: one register-only PR. |
 | **Also open** | Owner decisions: #4233 (chat messages over 2,000 characters); should a search tab take focus from Compose. contracts-r2 PR #4397 was open and clean when last checked; 063l follows its merge. Leftover folder C:\tmp\wt-c3-v140 (partial worktree removal) and local branch docs/register-c3-v140-live. To file: tab widgetData restored without a fresh access check. Filed 2026-12-23: #4528 (PromptShield time-out), #4529 (read query 400). Other open tasks: 015, 026, 027, 034, 044, 063-068, 070, 090 (gated, see TASK-INDEX). |
 
 ## Session notes (2026-12-12)

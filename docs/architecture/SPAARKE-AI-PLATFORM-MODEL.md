@@ -1,8 +1,79 @@
 # Spaarke AI Platform Model — one platform, several orchestrators
 
-> **Status**: Owner-directed principles, 2026-12-04. Companion to the canonical design, [`SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md`](SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md). That document defines the components; this one says how surfaces, orchestrators and projects must use them.
+> **Status**: The binding reference for how Spaarke AI capabilities are structured. Owner-directed principles, 2026-12-04; §0 and §6 revised on the owner's direction of 2026-12-23. Every AI project, current or future, follows this page; a project that needs to differ says so in its `design.md` ("ADR Tensions") and asks the owner. Companion to the canonical design, [`SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md`](SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md). That document defines the components; this one says how surfaces, orchestrators and projects must use them.
 > **Source**: the owner's points in the specialist-legal-agents-r1 session, 2026-12-04, recorded in `projects/specialist-legal-agents-r1/notes/decisions.md`, and the four-part code review of origin/master `b222fcc4e3` in `projects/specialist-legal-agents-r1/notes/ai-component-assessment-2026-12-04/` (on branch `work/specialist-legal-agents-r1`).
 > **Code wins.** Where this page and the code disagree, the code is right and this page is fixed (root `CLAUDE.md` §2). Terms are the ontology's (`projects/spaarke-ontology-platform-r1/notes/ontology-component-model.md` §3); this page adds none.
+
+## 0. The architecture on one page (read this first)
+
+**Copilot runs the conversation. Spaarke does the work.**
+
+| Layer | Owns | Does not own | Built as |
+|---|---|---|---|
+| **1. Conversation** | Understanding the request, picking a tool, collecting inputs, showing results, refining text with the attorney | Rules, positions, prompts, steps that must happen, any claim that something ran | One Spaarke plugin: one agent, plus skills for Chat and Cowork (§6) |
+| **2. Tools** | A thin, authorized door to each capability, run as the signed-in user | Business logic | MCP tools on the one Spaarke server. Work over 30 seconds starts a run and returns a run number |
+| **3. Workflow** | The order of steps, waits, attorney decisions, resuming, the result | Prompts and standards | A coded workflow on one of the hosts in §0.2 |
+| **4. AI steps** | One bounded task each: read, compare, draft, review | Deciding what happens next | A prompted Action, run by `ActionRunner`, with a declared output |
+| **5. Shared services** | Search, profiles and positions, templates, engines, external sources, the run record | — | One implementation each, behind a facade |
+
+**The test for any step.** If it must always happen, must follow the attorney's rules, or must be provable later, it belongs in layers 3 to 5. Evidence: in the 2026-12 pilot Copilot skipped the tool but presented the answer as Spaarke's in 42 of 127 sends (§2).
+
+### 0.1 "Multi-agent" in Spaarke
+
+The specialists are **server-side roles inside a workflow**, not separate Copilot agents. A patent draft, for example, uses a disclosure analyst, a prior-art analyst, a drafter and an independent reviewer. Each is one or more Actions with its own instructions, knowledge, model tier and output contract.
+- The workflow, in code, decides the order. Specialists never call each other and never choose the next step.
+- A reviewer step gets the draft and the standard, not the drafter's reasoning, so that its review is independent.
+- Every step's result is stored by reference on the run, so a run can stop, wait and resume without repeating an AI step.
+
+### 0.2 Where the work runs
+
+| Shape of the work | Host | State on 2026-12-23 |
+|---|---|---|
+| Finishes inside the request | The BFF, in the request | Live |
+| Steps one after another, with waits of any length (approval, engine job) | The **BFF durable runner** | Live for intake only; made general by consolidation-r1 task 063 |
+| Many AI steps in parallel, then joined; durable timers; volume above the runner's cap | **Durable Task**, in its own host | Not built. Defined in `projects/spaarke-durable-workflow-host-r1/design.md` |
+| One heavy, checkpointed batch, or a custom runtime such as the Python document engines | A **Container Apps Job** | Live for the redline engines on dev; chosen for the rules engine's docket build and impact preview (owner, 2026-12-23) |
+
+ADR-052 states the placement rule in full. A new workflow starts on the BFF runner unless its shape rules that out.
+
+### 0.3 What is configured in Dataverse
+
+Spaarke's agents are configured as data. The Copilot agent's own file holds only its short instructions and conversation starters.
+
+| Question | Table | State |
+|---|---|---|
+| Whose rules apply (firm, role, person, matter), and which tools may this person see? | `sprk_agentprofile` + `sprk_agentprofileversion` (versioned, written only by the server) | On dev; in contracts-r2's PR, not on master |
+| What does one AI step do? | `sprk_analysisaction` | Live |
+| How is a capability invoked and gated? | `sprk_playbookconsumer` (a Binding) | Live |
+| Which tools, skills and knowledge can a step use? | `sprk_analysistool`, `sprk_analysisskill`, `sprk_analysisknowledge` | Live |
+| What voice does the Console assistant open with? | `sprk_aipersona` | Live |
+| What ran, for whom, under which profile version? | `sprk_playbookrun` | Live; profile columns arrive with contracts-r2 |
+| Where is a waiting workflow up to? | `sprk_processingjob` | Live for intake |
+| Which technical specialty is this (for example semiconductors)? | `sprk_technologyarea` | On dev only: empty, not in source control |
+
+**Not in Dataverse:** the order of a workflow's steps. That is code. Orchestration declared in data was tried and did not work (§4).
+
+### 0.4 Adding a specialty (contracts first, patents second)
+
+1. **Content first:** standards, positions, output contracts and test cases, reviewed by an attorney in that field.
+2. **Profile:** a practice key and positions in the profile tables. No new tables.
+3. **Steps:** Actions with Bindings. Reuse an existing one before adding one.
+4. **Workflow:** a coded workflow under the durable contract, with its host declared.
+5. **Tools:** a start tool where the shared start pattern does not fit, reusing the shared status and result pattern. Tell the MCP server's owner first.
+6. **Conversation:** a conversation starter on the one Spaarke agent, and a skill for Cowork.
+7. **Proof:** the test cases pass for two attorney profiles, and routing is measured with the new functions present.
+
+A specialty never adds its own agent, plugin, connector, run table, workflow host or copy of a shared service.
+
+**Example: a patent application.** The attorney asks in Copilot → a tool starts the run and returns its number → the server reads the disclosure and compares it with the firm's own documents → **the attorney approves the search terms** → prior-art search → analysis → drafting into the customer's template → independent review → **attorney decision** → saved to the matter → the attorney refines it in Word or Cowork. This replaces the 2026-11-25 rule that long drafting runs in Cowork: the server now produces the complete first draft, and Cowork and Word are where it is refined.
+
+### 0.5 External sources (prior art, case law, registries)
+
+- One facade per kind of source, with the provider behind it, so that a provider can be replaced without touching a workflow.
+- The server calls the provider directly. An MCP server is for a model that picks its own tools; a fixed workflow step does not need one.
+- **A query is a disclosure.** Search terms for an unfiled invention are confidential. The attorney approves them, they never carry client or matter names, and logs hold only their length and the result count (ADR-015).
+- Use official sources and their terms. No scraping of search sites. Patent sources: `projects/spaarke-ai-platform-consolidation-r1/notes/patent-prior-art-integration.md`.
+- Every result keeps its source, its identifier and the retrieval date. A source that is unavailable is reported as unavailable, never filled in by the model.
 
 ## 1. The rule in one paragraph
 
@@ -115,7 +186,16 @@ A specialist agent is **the same capability layer with a layered profile**, not 
 | Matter | Overrides for one matter | A client-specific concession |
 
 - A personal override may not weaken a firm floor (the G1 "ratchet"). The server enforces it (§2).
-- In Copilot, role agents are skills inside the **one** Spaarke plugin, and personal agents are data chosen by identity. There is no package per agent (owner decision 2026-11-25).
+- Role and personal agents are **data chosen by identity**, never separate Copilot agents.
+
+### 6.1 One Spaarke agent, one plugin (owner direction, 2026-12-23)
+
+Copilot is the conversation layer and the specialists run on the server, so users get **one agent, named "Spaarke"**, in the one Spaarke plugin. Contracts, patents and later specialties are functions of that agent.
+- The person's profile decides which functions they see. Tools they are not entitled to are not listed, so one agent still looks different to a contracts attorney and a patent attorney.
+- This replaces "one agent per practice area" (2026-11-23, and D-A12 of 2026-12-05). It also fits a platform limit: a package can hold only one declarative agent.
+- The agent's instructions stay short (the limit is 8,000 characters). They say how to choose a function and how to report results, never how to do the legal work.
+- **A second agent needs the owner's decision and one of these reasons:** measured routing misses its target because of the number of functions, and grouping tools did not fix it; or a separately sold product must be installed without the rest of Spaarke.
+- Still to prove: routing was measured with three functions (NDA, agreement, legal hold), not with contracts and patents together. The patents project measures it before release.
 - *Stated* knowledge (positions the person writes down) comes first. *Learned* knowledge (inferred from their edits) comes later, behind the person's approval, on the memory layer.
 
 ## 7. Decisions in force (2026-12-04)
@@ -129,6 +209,10 @@ A specialist agent is **the same capability layer with a layered profile**, not 
 | D5 | Email-triggered work may retrieve precedent and documents without a signed-in user; the design needs an ADR-028 review before code |
 | D6 | One owner builds the similar-documents seam, party data on the files index and a filled records index (now the consolidation project) |
 | D7 | The Legal AI Accelerator is a sanctioned standalone edition that single-sources the standard, engines, positions schema, review rules and package rules with the connected edition (§5.1) |
+
+| D8 (2026-12-23) | One Spaarke agent in one plugin; specialties are functions of it, filtered by the profile (§6.1) |
+| D9 (2026-12-23) | Long drafting: the server produces the first complete draft as a workflow; Word and Cowork refine it (§0.4) |
+| D10 (2026-12-23) | Patents is the second specialty and follows §0.4 |
 
 ## 8. Known divergences
 
@@ -144,6 +228,8 @@ The 2026-12-04 review found these gaps between this model and the code. Each is 
 | Profiling | #3651, #3652, #3653, #3654 |
 | Console | #3650 |
 | Docs | #3662, #2740 |
+| The live agent is named "Spaarke Contracts" and covers contracts only | To change with contracts-r2 (§6.1) |
+| The web search tool works only in chat, and calls the Bing service that Microsoft retired on 2025-08-11 | Patents project (§0.5) |
 
 ## 9. Enforcement
 
@@ -161,3 +247,4 @@ The 2026-12-04 review found these gaps between this model and the code. Each is 
 | 2026-12-04 | §5.1 added: the accelerator is a sanctioned standalone edition (owner "Yes, sanction it"); D7 |
 | 2026-12-04 | §5.1: no on-output disclaimer in the standalone edition (owner, relayed by the acclerator-r1 session) |
 | 2026-12-04 | §5.1: the standalone edition covers all four accelerator tiers, including team and IT installs (owner "Yes, all tiers", relayed by the acclerator-r1 session) |
+| 2026-12-23 | §0 added (layers, server-side specialists, hosts, Dataverse configuration, adding a specialty, external sources); §6.1 one Spaarke agent; D8–D10. Owner direction of 2026-12-23 |
