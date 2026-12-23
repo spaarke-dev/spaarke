@@ -716,3 +716,10 @@ Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` an
 ## DEF-48: consistent answers when a change could not be confirmed (https://github.com/spaarke-dev/spaarke/issues/4491)
 
 Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, section 6). The issue lists each write and read. Required before the first customer; not for DEV.
+
+## DEF-49: say so when the scan of an office email for numbers stops early (https://github.com/spaarke-dev/spaarke/issues/4527)
+
+- **Requirement:** a scan that reaches its time limit gives a warning with ids and codes only (no email text), so somebody can see why an email was not linked to its right. The limit stays, and the numbers found so far are still used.
+- **Shape:** `IpOfficeNumberExtractor.Extract` carries "stopped early" in its result; `IpOfficeNumberRung` logs it.
+- **Seen:** `IpOfficeNumberRungTests.AnEmailNamingUs17123456…` failed once on a heavily loaded PC and passed alone (reported by rules-engine-r1, 2026-12-23). That the limit caused it is likely, not proven.
+- **When:** before the first customer uses email capture for IP.
