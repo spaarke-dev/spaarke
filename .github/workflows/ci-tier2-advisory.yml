@@ -3,7 +3,9 @@ name: CI Tier 2 (Advisory)
 # Tier 2 advisory CI per spec FR-A03 / NFR-02 (ci-cd-unit-test-remediation-r1).
 #
 # CONTRACT (binding):
-#   - ADVISORY ONLY. NEVER blocking. NEVER referenced by branch protection.
+#   - ADVISORY, with one exception since 2026-12-23: the unit-test verdict. This workflow
+#     never fails a check itself; ci-router.yml reads the `unit-tests-result` output and
+#     fails `CI / Router` on `fail`. NEVER referenced by branch protection directly.
 #   - Aggregates 7 advisory jobs + a single deduplicated PR comment.
 #   - Total p95 budget: <= 8 min (spec NFR-02).
 #   - Invoked by ci-router.yml (FR-A01) via workflow_call OR runs standalone
@@ -21,6 +23,12 @@ name: CI Tier 2 (Advisory)
 
 on:
   workflow_call:
+    # The one Tier 2 result the Router adjudicates (ci-router.yml `router-result`):
+    # pass | fail | no-verdict | cancelled, or empty when the unit tests did not run.
+    outputs:
+      unit-tests-result:
+        description: 'Full Unit Tests (Debug) verdict'
+        value: ${{ jobs.full-unit-tests.outputs.result }}
     # All run-* inputs are `type: string` with default 'true' per CICD-086 (2026-06-26).
     # Rationale: when `ci-router.yml` passes a `${{ expression }}` value, GitHub Actions
     # string-coerces the result across the workflow_call boundary. Strict `type: boolean`
@@ -275,8 +283,8 @@ jobs:
   # in these shards so the nightly mirror keeps running them (TestShardFilterSyncGuardTests).
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
-  # so the PR comment keeps one line and a cancelled or crashed shard reads as a
-  # failure, never as green.
+  # so the PR comment keeps one line. A crashed shard reads as a failure; a cancelled
+  # or timed-out one as `no-verdict`; neither as green.
   # ============================================================================
   # RUNNER: ubuntu-latest since 2026-12-09 (was windows-latest). Actions minutes are billed
   # since the repo went private, and a Windows minute costs roughly twice a Linux one; these
@@ -408,89 +416,42 @@ jobs:
         if: steps.classify.outputs.retry_needed == 'true'
         continue-on-error: true
         shell: pwsh
+        env:
+          # Through env, never pasted into the script: a name is data, not PowerShell.
+          RETRY_FILTER: ${{ steps.classify.outputs.retry_filter }}
         run: |
           dotnet test -c ${{ matrix.configuration }} --no-build `
-            --filter "${{ steps.classify.outputs.retry_filter }}" `
+            --filter "$env:RETRY_FILTER" `
             --logger "trx;LogFilePrefix=tier2-pass2" `
             --results-directory ./TestResults/tier2/pass2
 
-      - name: Test verdict (advisory — reported, never blocking)
+      - name: Test verdict (fail blocks the Router; see `router-result` in ci-router.yml)
         id: verdict
+        # Runs after a failed earlier step too, so a restore or build that fails writes
+        # `fail`. The script writes `fail` first and `pass` only at the end of the success
+        # path, so only a shard that is cancelled or times out before this step leaves no
+        # verdict file. Logic and controls: scripts/ci/unit-test-verdict.ps1,
+        # tests/scripts/Unit-Test-Verdict.Tests.ps1.
+        if: ${{ !cancelled() }}
         shell: pwsh
+        env:
+          PASS1_OUTCOME: ${{ steps.tests.outcome }}
+          RETRY_NEEDED: ${{ steps.classify.outputs.retry_needed }}
+          VERDICT_FILE: ./TestResults/verdict/verdict-${{ matrix.configuration }}-${{ matrix.shard }}.txt
         run: |
-          # The shard verdict: pass = pass 1 clean, or every pass-1 failure passed on
-          # retry. A failure in both passes, a test that was not re-run, a crash,
-          # or a red pass 1 with no failed test to retry (build/host crash) = fail.
-          function Write-Verdict([string]$v) {
-            "verdict=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if (-not (Test-Path ./scripts/ci/unit-test-verdict.ps1)) {
+            # Checkout itself failed: there is no script to run. Not a pass.
             New-Item -ItemType Directory -Force -Path ./TestResults/verdict | Out-Null
-            Set-Content -Path "./TestResults/verdict/verdict-${{ matrix.configuration }}-${{ matrix.shard }}.txt" -Value $v -NoNewline
-          }
-          # Pass 1 must itself be sound, whatever the retry says: a test host that
-          # crashed or aborted (no test marked Failed) and a shard whose filter matched
-          # no test at all (a namespace typo exits 0) are both failures, never green.
-          $nsUri = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"
-          $p1 = @(Get-ChildItem -Path ./TestResults/tier2/pass1 -Filter "*.trx" -Recurse -ErrorAction SilentlyContinue)
-          $p1Count = 0; $p1Aborted = @()
-          foreach ($t in $p1) {
-            $x = [xml](Get-Content $t.FullName -Raw)
-            $n = New-Object System.Xml.XmlNamespaceManager $x.NameTable; $n.AddNamespace("x", $nsUri)
-            $p1Count += $x.SelectNodes("//x:UnitTestResult", $n).Count
-            $summaryOutcome = $x.SelectSingleNode("//x:ResultSummary", $n).GetAttribute("outcome")
-            $runErrors = @($x.SelectNodes("//x:RunInfos/x:RunInfo[@outcome='Error']/x:Text", $n) | Where-Object { $_.InnerText -match 'abort|crash' })
-            if ($summaryOutcome -in @('Error', 'Aborted', 'Timeout') -or $runErrors.Count -gt 0) { $p1Aborted += $t.Name }
-          }
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Shard **${{ matrix.shard }}**: $p1Count test result(s) in pass 1."
-          if ($p1Count -eq 0) {
-            Write-Host "::warning::Pass 1 ran no test at all — the shard filter matched nothing (namespace typo?) or dotnet test crashed"
-            Write-Verdict "fail"
+            Set-Content -Path $env:VERDICT_FILE -Value 'fail' -NoNewline
+            Write-Host "::error::Unit-test verdict: fail — the repository was not checked out"
             exit 0
           }
-          if ($p1Aborted.Count -gt 0) {
-            Write-Host "::warning::Pass 1 test run aborted or crashed in: $($p1Aborted -join ', ')"
-            Write-Verdict "fail"
-            exit 0
-          }
-          if ("${{ steps.classify.outputs.retry_needed }}" -ne "true") {
-            if ("${{ steps.tests.outcome }}" -eq "success") {
-              Write-Host "Pass 1 clean — shard green"
-              Write-Verdict "pass"
-            } else {
-              Write-Host "::warning::Pass 1 failed with no failed test to retry — dotnet test likely crashed"
-              Write-Verdict "fail"
-            }
-            exit 0
-          }
-          $trx = @(Get-ChildItem -Path ./TestResults/tier2/pass2 -Filter "*.trx" -Recurse -ErrorAction SilentlyContinue)
-          if ($trx.Count -eq 0) {
-            Write-Host "::warning::Pass 2 produced no TRX — dotnet test likely crashed"
-            Write-Verdict "fail"
-            exit 0
-          }
-          $stillFailing = @()
-          $executed = New-Object System.Collections.Generic.List[string]
-          foreach ($t in $trx) {
-            $xml = [xml](Get-Content $t.FullName -Raw)
-            $nsm = New-Object System.Xml.XmlNamespaceManager $xml.NameTable
-            $nsm.AddNamespace("x", $nsUri)
-            $stillFailing += @($xml.SelectNodes("//x:UnitTestResult[@outcome='Failed']", $nsm))
-            foreach ($r in $xml.SelectNodes("//x:UnitTestResult", $nsm)) { $executed.Add($r.GetAttribute("testName")) | Out-Null }
-          }
-          # Same coverage guard as the blocking path: a filter term that matched
-          # nothing must not read as success, even in an advisory report.
-          $expected = "${{ steps.classify.outputs.retry_methods }}" -split ';' | Where-Object { $_ }
-          $notReRun = @($expected | Where-Object { $m = $_; -not ($executed | Where-Object { $_ -eq $m -or $_.StartsWith("$m(") }) })
-          if ($notReRun.Count -gt 0) {
-            Write-Host "::warning::INCONCLUSIVE — $($notReRun.Count) method(s) failed pass 1 but did not execute in pass 2:"
-            $notReRun | ForEach-Object { Write-Host "  - $_" }
-          }
-          if ($stillFailing.Count -gt 0) {
-            Write-Host "::warning::$($stillFailing.Count) test(s) failed BOTH passes — real failures:"
-            $stillFailing | ForEach-Object { Write-Host "  - $($_.GetAttribute('testName'))" }
-          } else {
-            Write-Host "All pass-1 failures passed on retry — no real failures"
-          }
-          if ($stillFailing.Count -gt 0 -or $notReRun.Count -gt 0) { Write-Verdict "fail" } else { Write-Verdict "pass" }
+          ./scripts/ci/unit-test-verdict.ps1 `
+            -Pass1Directory ./TestResults/tier2/pass1 `
+            -Pass2Directory ./TestResults/tier2/pass2 `
+            -VerdictFile $env:VERDICT_FILE `
+            -Pass1Outcome $env:PASS1_OUTCOME `
+            -RetryNeeded $env:RETRY_NEEDED
 
       - name: Upload test results
         if: always()
@@ -510,8 +471,12 @@ jobs:
 
   # ============================================================================
   # Job 3b — full-unit-tests: aggregates the shard verdicts into the ONE result
-  # the PR comment reads. A shard with no verdict (cancelled at its timeout, or
-  # crashed before the verdict step) counts as a failure.
+  # the PR comment and the Router read: pass | fail | no-verdict | cancelled.
+  # `fail` fails the required `CI / Router` check: a shard reported fail, or a verdict
+  # file is missing although no shard was cancelled. A verdict missing because a shard
+  # was cancelled or hit its timeout is `no-verdict`: it does not fail the Router and
+  # is not a pass. Every file is read first, so one timed-out shard cannot hide a
+  # `fail` from another.
   # ============================================================================
   full-unit-tests:
     name: Full Unit Tests (Debug)
@@ -523,6 +488,12 @@ jobs:
     outputs:
       result: ${{ steps.report.outputs.result }}
     steps:
+      - name: Checkout (verdict script only; BEFORE the download — checkout empties the workspace)
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            scripts/ci
+
       - name: Download shard verdicts
         continue-on-error: true
         uses: actions/download-artifact@v7
@@ -533,43 +504,18 @@ jobs:
 
       - name: Report result
         id: report
-        shell: bash
+        shell: pwsh
+        env:
+          SHARD_JOB_RESULT: ${{ needs.full-unit-tests-shard.result }}
         run: |
           # KEEP IN SYNC with the `shard` list in full-unit-tests-shard's matrix.
-          if [ "${{ needs.full-unit-tests-shard.result }}" = "cancelled" ]; then
-            echo "::warning::the shard job was cancelled — no verdict"
-            echo "result=cancelled" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Expected = every configuration x shard of the matrix. A verdict file outside
-          # this set means the matrix gained a shard this list lacks: fail, never skip it.
-          expected=""
-          for config in Debug; do
-            for shard in api-office api-insights-integration office-version-save api-ai-finance-external api-seam rest; do
-              expected="$expected verdict-$config-$shard.txt"
-            done
-          done
-          result=pass
-          for name in $expected; do
-            f="./verdicts/$name"
-            if [ ! -f "$f" ]; then
-              echo "::warning::$name missing (shard cancelled or crashed)"
-              result=fail
-            elif [ "$(cat "$f")" != "pass" ]; then
-              echo "::warning::$name: $(cat "$f")"
-              result=fail
-            else
-              echo "$name: pass"
-            fi
-          done
-          for f in ./verdicts/verdict-*.txt; do
-            [ -e "$f" ] || continue
-            case " $expected " in
-              *" $(basename "$f") "*) ;;
-              *) echo "::warning::$(basename "$f") is not in this job's shard list — update it to match the matrix"; result=fail ;;
-            esac
-          done
-          echo "result=$result" >> "$GITHUB_OUTPUT"
+          # Logic and controls: scripts/ci/aggregate-unit-test-verdicts.ps1,
+          # tests/scripts/Unit-Test-Verdict.Tests.ps1.
+          ./scripts/ci/aggregate-unit-test-verdicts.ps1 `
+            -VerdictDirectory ./verdicts `
+            -ExpectedShard api-office, api-insights-integration, office-version-save, api-ai-finance-external, api-seam, rest `
+            -Configuration Debug `
+            -ShardJobResult $env:SHARD_JOB_RESULT
 
   # ============================================================================
   # Job 4 — adr-compliance (NetArchTest full suite). Budget: <60s.
@@ -937,6 +883,11 @@ jobs:
             // `Report result` step ran (in which case the output is empty — treated as a
             // failure, not a pass, so an infrastructure fault is never read as green).
             function fmt(name, result, outputResult) {
+              if (name.startsWith('Full Unit Tests')) {
+                if (outputResult === 'fail') return `- ❌ **${name}**: fail — **blocking** (fails \`CI / Router\`)`;
+                if (outputResult === 'no-verdict') return `- ⚪ **${name}**: no verdict (a shard was cancelled or timed out) — re-run the failed jobs before merge`;
+                if (!outputResult && result !== 'skipped' && result !== 'cancelled') return `- ❌ **${name}**: no result reported — **blocking** (fails \`CI / Router\`)`;
+              }
               if (outputResult === 'skip') return `- ⏭️ **${name}**: pending (CICD-044 follow-up)`;
               if (outputResult === 'cancelled') return `- ⚪ **${name}**: cancelled`;
               if (result === 'skipped') return `- ⏭️ **${name}**: skipped`;
@@ -952,7 +903,7 @@ jobs:
             }
 
             let comment = '## 🛈 Tier 2 Advisory Report\n\n';
-            comment += '_Advisory checks only — none of these block merge. See ';
+            comment += '_Advisory checks — they do not block merge, except a **Full Unit Tests** result of `fail`, which fails `CI / Router`. See ';
             comment += '[spec FR-A03](../blob/master/projects/ci-cd-unit-test-remediation-r1/spec.md) ';
             comment += 'for the binding contract._\n\n';
 

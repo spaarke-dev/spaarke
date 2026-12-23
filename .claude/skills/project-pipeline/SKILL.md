@@ -285,7 +285,7 @@ Report: "✅ Registered on GitHub: Project Issue #{N} under Epic #{E} · Board #
 
 ### Step 5: Execute Tasks (Auto-Start with Parallel Execution)
 
-Start task execution after Step 4.2 passes. Follow the parallel groups in TASK-INDEX.md until all tasks are complete, an escalation is raised, or a compaction notice appears (then checkpoint, compact and resume from TASK-INDEX.md). Interactive mode runs one task at a time (`references/interactive-mode.md`).
+Start task execution after Step 4.2 passes. Follow the parallel groups in TASK-INDEX.md until every task is complete or blocked on an owner answer (an escalation blocks its task and the tasks that depend on it, not the run), or a compaction notice appears (then checkpoint, compact and resume from TASK-INDEX.md). Interactive mode runs one task at a time (`references/interactive-mode.md`).
 
 ```
 FOR each wave (a parallel group whose dependencies are all satisfied):
@@ -311,7 +311,7 @@ Serial tasks (no group, or <parallel-safe>false</parallel-safe>) → task-execut
 - One agent failing does not abort the wave. Collect every outcome (success / failure / timeout) and report "Wave X: {N} succeeded, {M} failed".
 - Each task sub-agent ends with a machine-readable result:
   `{ "taskId": "0NN", "status": "success|failed|blocked", "filesChanged": ["…"], "gatesRun": { "codeReview": true, "adrCheck": true }, "escalation": null|"reason", "note": "…" }`
-- `blocked` with an `escalation` reason (a fired `<escalation>` trigger → BLOCKED.md) is a legitimate outcome, not a failure. Do not retry it; surface it for the human (root CLAUDE.md §6/§6.5).
+- `blocked` with an `escalation` reason (a fired `<escalation>` trigger → BLOCKED.md) is a legitimate outcome, not a failure. Do not retry it; put the question to the owner (root CLAUDE.md §6/§6.5) and keep running the tasks that do not depend on it.
 - Mark failed tasks 🔄 (needs retry), not ❌. The main session decides whether to retry sequentially or report and stop.
 - **Retry rule**: retry only after the failure's cause is named and addressed (a fix, missing context supplied, or a switch to sequential execution). A failure whose cause cannot be named is escalated (a report or BLOCKED.md), not retried. Retrying an unexplained failure is a loop, not progress.
 

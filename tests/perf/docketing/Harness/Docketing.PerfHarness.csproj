@@ -1,0 +1,43 @@
+<!--
+  Docketing perf harness (spaarke-rules-engine-r1 task 016: M2, M3, M6, M8; also the data loader task 017 M4/M5/M7 reuses; task 017 adds the m4, m4-verify, m5, m7 and dry-eval prototype commands).
+  A measurement tool, NOT a KEEP-path test (ADR-038) and NOT part of Spaarke.sln. Nothing under src/ references it.
+  Build and run standalone: dotnet build -c Release, then dotnet run -c Release with the command and its arguments (see Program.cs for the list).
+  Patterns (Retry-After handling with MaxRetryCount = 0, AzureCliCredential, bulkdelete cleanup, results CSV) are copied from the
+  spaarke-data-onboarding-r1 task 003 throughput spike. Package pins match src/server/shared/Spaarke.Dataverse/Spaarke.Dataverse.csproj.
+  The repository Directory.Build.props applies (warnings are errors).
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Spaarke.Docketing.PerfHarness</RootNamespace>
+    <AssemblyName>Docketing.PerfHarness</AssemblyName>
+    <!-- Keep bin/obj/results out of any repository-wide glob. -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <None Include="*.ps1" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Task 017 (M4, M7): the real pure core, and the BFF's own bundle reader and index linked in as source (as tests/perf/docketing/Benchmarks does),
+         so the prototype evaluates with production code and does not reference the whole Sprk.Bff.Api project. NodaTime arrives with Spaarke.Rules. -->
+    <ProjectReference Include="..\..\..\..\src\server\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
+    <Compile Include="..\..\..\..\src\server\api\Sprk.Bff.Api\Services\Rules\Store\CompiledRuleIndex.cs" Link="Linked\CompiledRuleIndex.cs" />
+    <Compile Include="..\..\..\..\src\server\api\Sprk.Bff.Api\Services\Rules\Store\ReleaseBundleContent.cs" Link="Linked\ReleaseBundleContent.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Azure.Core" Version="1.50.0" />
+    <!-- ADR-028: Azure.Identity token (AzureCliCredential) only. No client secret, no secret connection string. -->
+    <PackageReference Include="Azure.Identity" Version="1.17.1" />
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.90.1" />
+    <PackageReference Include="Microsoft.PowerPlatform.Dataverse.Client" Version="1.2.26" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
+    <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.13" />
+  </ItemGroup>
+</Project>

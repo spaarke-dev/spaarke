@@ -2462,7 +2462,8 @@ internal static class OwnedChildWrite
         ILogger? logger = null,
         string? traceId = null,
         RecordOwnerLookupCache? ownerLookups = null,
-        bool parallelFamilyProbes = false)
+        bool parallelFamilyProbes = false,
+        Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? deferredWalks = null)
     {
         RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
 
@@ -2628,6 +2629,7 @@ internal static class OwnedChildWrite
                     SecureExitCaller = secureExitCaller,
                     LookupCache = ownerLookups,
                     ParallelFamilyProbes = parallelFamilyProbes,
+                    DeferredWalks = deferredWalks,
                 },
                 async token =>
                 {
@@ -2726,7 +2728,8 @@ internal static class OwnedChildWrite
         Func<CancellationToken, Task<InvoiceFamilyLockedWrite.CallerPatch>> patch,
         CancellationToken ct,
         RecordOwnerLookupCache? ownerLookups = null,
-        bool parallelFamilyProbes = false)
+        bool parallelFamilyProbes = false,
+        Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? deferredWalks = null)
     {
         RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         ArgumentNullException.ThrowIfNull(item);
@@ -2763,6 +2766,7 @@ internal static class OwnedChildWrite
                     SecureExitCaller = PersonCaller(user, me.SystemUserId),
                     LookupCache = ownerLookups,
                     ParallelFamilyProbes = parallelFamilyProbes,
+                    DeferredWalks = deferredWalks,
                 },
                 current: null,
                 async token =>

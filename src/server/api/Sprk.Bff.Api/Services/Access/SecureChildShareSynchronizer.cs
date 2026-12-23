@@ -419,11 +419,36 @@ public sealed class SecureChildShareSynchronizer
     /// go, owner round 22) from a row that was never isolated (a share on it is its user's own intent and is kept). A row
     /// that does not exist, an absent Secure team and an ambiguous one answer no; a Dataverse fault propagates.
     /// </summary>
-    public async Task<bool> IsSecureTeamOwnedAsync(string childLogicalName, Guid childId, CancellationToken ct)
+    public async Task<bool> IsSecureTeamOwnedAsync(string childLogicalName, Guid childId, CancellationToken ct) =>
+        await ReadOwningTeamAsync(childLogicalName, childId, ct).ConfigureAwait(false) is { } teamId
+        && await IsSecureOwnerTeamAsync(teamId, ct).ConfigureAwait(false);
+
+    /// <summary>
+    /// Task 166 (uac-r2 B4): <see cref="IsSecureOwnerTeamAsync(Guid, CancellationToken)"/> for a change of a communication's
+    /// filing: the id is compared with the Secure Record owner team that request has already FOUND
+    /// (<see cref="RecordOwnerLookupCache.FoundSecureOwnerTeam"/>). When it has found none, or there is no
+    /// <paramref name="found"/>, it is that reader, unchanged. No answer is kept here, "is not the Secure team" included.
+    /// </summary>
+    internal async Task<bool> IsFoundSecureOwnerTeamAsync(Guid teamId, RecordOwnerLookupCache? found, CancellationToken ct) =>
+        RecordOwnerLookupCache.RequireRequestScoped(found)?.FoundSecureOwnerTeam(
+            SecureRecordOwnerTeam.BusinessUnitName(_configuration), SecureRecordOwnerTeam.OwnerTeamName(_configuration)) is { } secureTeam
+            ? teamId == secureTeam
+            : await IsSecureOwnerTeamAsync(teamId, ct).ConfigureAwait(false);
+
+    /// <summary>Task 166: <see cref="IsSecureTeamOwnedAsync"/> with the team compared by
+    /// <see cref="IsFoundSecureOwnerTeamAsync"/>. The row's owner is read each time.</summary>
+    internal async Task<bool> IsOwnedByFoundSecureTeamAsync(
+        string childLogicalName, Guid childId, RecordOwnerLookupCache? found, CancellationToken ct) =>
+        await ReadOwningTeamAsync(childLogicalName, childId, ct).ConfigureAwait(false) is { } teamId
+        && await IsFoundSecureOwnerTeamAsync(teamId, found, ct).ConfigureAwait(false);
+
+    /// <summary>The team that owns the child row now; <see langword="null"/> for a user-owned or missing row, or a table that is
+    /// no secure child.</summary>
+    private async Task<Guid?> ReadOwningTeamAsync(string childLogicalName, Guid childId, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(childLogicalName);
         if (!SecureChildLineage.Children.TryGetValue(childLogicalName.Trim(), out var table))
-            return false;
+            return null;
 
         var query = new QueryExpression(table.LogicalName)
         {
@@ -433,8 +458,7 @@ public sealed class SecureChildShareSynchronizer
         };
         query.Criteria.AddCondition(table.IdColumn, ConditionOperator.Equal, childId);
         var row = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
-        var owningTeam = row?.GetAttributeValue<EntityReference>(OwningTeamColumn)?.Id;
-        return owningTeam is { } teamId && await IsSecureOwnerTeamAsync(teamId, ct).ConfigureAwait(false);
+        return row?.GetAttributeValue<EntityReference>(OwningTeamColumn)?.Id;
     }
 
     /// <summary>How many times a re-file out of a secure record tries to take the mirrored shares off before it reports.</summary>
