@@ -155,6 +155,41 @@ class MasterCurrencyTests(unittest.TestCase):
         self.assertEqual(run_tool(self.repo, "PreToolUse", "git commit -m 'then gh pr create later'"), (0, ""))
         self.assertEqual(run_tool(self.repo, "PostToolUse", 'echo "git push"'), (0, ""))
 
+    def second_worktree_current_with_master(self):
+        """A second worktree of the same repository on a branch cut from the advanced origin/master."""
+        fresh = os.path.join(self.tmp, "fresh")
+        git(self.repo, "fetch", "-q", "origin")
+        git(self.repo, "worktree", "add", "-q", "-b", "work/fresh", fresh, "origin/master")
+        return fresh
+
+    def test_cd_into_a_current_worktree_is_not_denied_for_the_stale_starting_one(self):
+        self.advance_master(40, age_seconds=600)
+        fresh = self.second_worktree_current_with_master()
+        for command in (f'cd "{fresh}" && gh pr create --fill',
+                        f"cd {fresh.replace(os.sep, '/')} && gh pr create --fill",
+                        f'Set-Location -Path "{fresh}"; gh pr create --fill'):
+            self.assertEqual(run_tool(self.repo, "PreToolUse", command), (0, ""), command)
+
+    def test_cd_into_a_stale_worktree_is_denied_from_a_current_starting_one(self):
+        self.advance_master(40, age_seconds=600)
+        fresh = self.second_worktree_current_with_master()
+        code, out = run_tool(fresh, "PreToolUse", f'cd "{self.repo}" && gh pr create --fill')
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_git_dash_c_push_reports_on_the_named_worktree(self):
+        self.advance_master(2, age_seconds=600)
+        fresh = self.second_worktree_current_with_master()
+        self.assertEqual(run_tool(self.repo, "PostToolUse", f'git -C "{fresh}" push'), (0, ""))
+        code, out = run_tool(fresh, "PostToolUse", f'git -C "{self.repo}" push')
+        self.assertIn("merges behind origin/master", context(out))
+
+    def test_cd_to_a_missing_or_variable_directory_keeps_the_starting_one(self):
+        self.advance_master(40, age_seconds=600)
+        for command in ('cd "$SOMEWHERE" && gh pr create --fill', "cd /no/such/dir/anywhere && gh pr create --fill"):
+            code, out = run_tool(self.repo, "PreToolUse", command)
+            self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny", command)
+
     def test_not_a_repository_exits_zero_silently(self):
         code, out = run_hook(self.tmp)
         self.assertEqual((code, out), (0, ""))

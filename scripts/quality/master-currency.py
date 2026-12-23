@@ -141,6 +141,36 @@ def is_urgent(behind: int, oldest: float) -> bool:
     return behind >= URGENT_COMMITS or oldest >= URGENT_AGE_SECONDS
 
 
+CHANGE_DIR = re.compile(r"""(?:^|[;&|\n({]\s*)(?:cd|pushd|chdir|Set-Location|sl)\s+(?:-(?:Literal)?Path\s+)?"""
+                        r"""(?:"([^"]+)"|'([^']+)'|([^\s;&|)}]+))""", re.IGNORECASE)
+GIT_DASH_C = re.compile(r"""\bgit(?:\.exe)?\s+-C\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+push\b""")
+
+
+def to_native(path: str) -> str:
+    """Git Bash spells C:\\x as /c/x; git itself needs the drive form on Windows."""
+    m = re.match(r"^/([a-zA-Z])(/.*)?$", path) if os.name == "nt" else None
+    return f"{m.group(1).upper()}:{m.group(2) or '/'}" if m else path
+
+
+def effective_dir(cwd: str, command: str) -> str:
+    """The directory the pull-request or push command runs in: the hook payload's cwd is where the shell
+    starts, and `cd <worktree> && gh pr create` acts on another worktree. Follows each cd / pushd /
+    Set-Location before the command, then `git -C <dir> push`. A target that is not an existing directory
+    (a variable, a typo) is ignored, so the answer is never worse than the starting directory."""
+    here = cwd
+    hit = PR_CREATE.search(command) or PR_MERGE.search(command) or GIT_PUSH.search(command)
+    before = command[:hit.start()] if hit else command
+    targets = [next(g for g in m.groups() if g) for m in CHANGE_DIR.finditer(before)]
+    dash_c = GIT_DASH_C.search(command)
+    if dash_c:
+        targets.append(next(g for g in dash_c.groups() if g))
+    for target in targets:
+        candidate = os.path.normpath(os.path.join(here, os.path.expanduser(to_native(target))))
+        if os.path.isdir(candidate):
+            here = candidate
+    return here
+
+
 def tool_event(repo: str, event: str, command: str, no_fetch: bool):
     """PreToolUse / PostToolUse on a shell command. Returns the JSON to print, or None."""
     if not (PR_CREATE.search(command) or PR_MERGE.search(command) or GIT_PUSH.search(command)):
@@ -151,6 +181,7 @@ def tool_event(repo: str, event: str, command: str, no_fetch: bool):
         return None
     if event == "PreToolUse" and not create:
         return None
+    repo = effective_dir(repo, command)
     if not no_fetch:
         fetch_now(repo)
     found = assess(repo, time.time())
