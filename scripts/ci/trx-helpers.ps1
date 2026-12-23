@@ -42,7 +42,10 @@ function Read-TrxResults {
     }
 }
 
-# True when the run itself aborted or crashed, whatever the individual results say.
+# True when the run itself aborted or crashed, or a test host never started, whatever the
+# individual results say. A host that fails to start (bad runtimeconfig, missing dependency)
+# leaves a TRX with no results, ResultSummary outcome="Failed" and a RunInfo "Testhost process
+# for source(s) ... exited with error": a summary that failed with no failed test is that case.
 function Test-TrxAborted {
     param([Parameter(Mandatory)][string]$Path)
     $xml = [xml](Get-Content -LiteralPath $Path -Raw)
@@ -50,6 +53,7 @@ function Test-TrxAborted {
     $nsm.AddNamespace("x", $script:TrxNs)
     $summary = $xml.SelectSingleNode("//x:ResultSummary", $nsm)
     $outcome = if ($summary) { $summary.GetAttribute("outcome") } else { '' }
-    $runErrors = @($xml.SelectNodes("//x:RunInfos/x:RunInfo[@outcome='Error']/x:Text", $nsm) | Where-Object { $_.InnerText -match 'abort|crash' })
-    ($outcome -in @('Error', 'Aborted', 'Timeout')) -or ($runErrors.Count -gt 0)
+    $runErrors = @($xml.SelectNodes("//x:RunInfos/x:RunInfo[@outcome='Error']/x:Text", $nsm) | Where-Object { $_.InnerText -match 'abort|crash|Testhost process .* exited with error' })
+    $failedResults = $xml.SelectNodes("//x:UnitTestResult[@outcome='Failed']", $nsm).Count
+    ($outcome -in @('Error', 'Aborted', 'Timeout')) -or ($runErrors.Count -gt 0) -or ($outcome -eq 'Failed' -and $failedResults -eq 0)
 }

@@ -27,7 +27,9 @@ param(
     [string]$Pass1Outcome = '',
     # steps.classify.outputs.retry_needed
     [string]$RetryNeeded = '',
-    # steps.classify.outputs.retry_methods (';'-separated method names)
+    # Optional extra methods that must have re-run (';'-separated). The workflows do not pass
+    # it: pass 1's own failures are the expected set, and a long list would exceed the 128 KiB
+    # limit on one environment string, stopping this script before it could write `fail`.
     [string]$RetryMethods = '',
     [string]$KnownFailuresPath = "tests/.known-unit-test-failures.json"
 )
@@ -70,8 +72,15 @@ try {
     # ---- Pass 2
     $p2Files = Get-TrxFiles $Pass2Directory
     if ($p2Files.Count -eq 0) { Stop-Fail "pass 2 produced no TRX — dotnet test likely crashed" }
-    $p2 = @(); foreach ($f in $p2Files) { $p2 += @(Read-TrxResults $f.FullName) }
-    $p2Ran = @($p2 | ForEach-Object Method | Sort-Object -Unique)
+    $p2 = @(); $p2Aborted = @()
+    foreach ($f in $p2Files) {
+        $p2 += @(Read-TrxResults $f.FullName)
+        if (Test-TrxAborted $f.FullName) { $p2Aborted += $f.Name }
+    }
+    # A host that dies in pass 2 leaves rows unrun; the rows that did run would read as "passed on retry".
+    if ($p2Aborted.Count -gt 0) { Stop-Fail "pass 2 test run aborted or crashed in: $($p2Aborted -join ', ')" }
+    # Skipped in pass 2 is not "ran again and passed".
+    $p2Ran = @($p2 | Where-Object Outcome -ne 'NotExecuted' | ForEach-Object Method | Sort-Object -Unique)
     $p2Failed = @($p2 | Where-Object Outcome -eq 'Failed' | ForEach-Object Method | Sort-Object -Unique)
 
     # Every pass-1 failure must have executed again: "did not re-run" is never "passed".

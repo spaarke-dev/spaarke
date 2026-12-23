@@ -133,6 +133,23 @@ Describe 'unit-test-verdict (one shard)' {
         $c = New-Case; New-Trx $c.P1 @((T Save Failed))
         Get-Verdict $c | Should -Be 'fail'
     }
+    It 'FAILS when the host aborts in pass 2 after some rows passed' {
+        $c = New-Case; New-Trx $c.P1 @((T Save Failed)); New-Trx $c.P2 @((T Save Passed)) -SummaryOutcome Aborted
+        Get-Verdict $c | Should -Be 'fail'
+    }
+    It 'FAILS when a test host never started, even beside a flaky failure that passed on retry' {
+        $c = New-Case; New-Trx $c.P1 @((T Save Failed)); New-Trx $c.P2 @((T Save Passed))
+        New-Trx $c.P1 @() -SummaryOutcome Failed -Name 'hostless.trx'
+        Get-Verdict $c | Should -Be 'fail'
+    }
+    It 'FAILS when the failed test is skipped in pass 2' {
+        $c = New-Case; New-Trx $c.P1 @((T Save Failed)); New-Trx $c.P2 @((T Save NotExecuted))
+        Get-Verdict $c | Should -Be 'fail'
+    }
+    It 'does not read a normal failing run as an aborted host' {
+        $c = New-Case; New-Trx $c.P1 @($Ok, (T Save Failed)) -SummaryOutcome Failed; New-Trx $c.P2 @((T Save Passed))
+        Get-Verdict $c | Should -Be 'pass'
+    }
     It 'FAILS when failures exist but no retry was requested' {
         $c = New-Case; New-Trx $c.P1 @((T Save Failed))
         Get-Verdict $c -RetryNeeded '' | Should -Be 'fail'

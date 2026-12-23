@@ -537,7 +537,11 @@ jobs:
                 echo "::error::Full Unit Tests (Debug) were due for this change but reported no result (the 'Full Unit Tests (Debug)' job did not finish). Re-run all jobs."
                 exit 1
               fi
-              echo "Full Unit Tests (Debug): not run for this change" ;;
+              if [ "$TESTS_EXPECTED" = "true" ] && [ "$TIER2_RESULT" = "cancelled" ]; then
+                echo "::warning::Full Unit Tests (Debug) were due but Tier 2 was cancelled and reported no result. Not a pass: re-run the failed jobs before merge."
+              else
+                echo "Full Unit Tests (Debug): not run for this change"
+              fi ;;
             *)
               echo "::error::Unknown unit-test verdict '$UNIT_TESTS' — ci-tier2-advisory.yml and this step are out of sync"
               exit 1 ;;

@@ -437,7 +437,6 @@ jobs:
         env:
           PASS1_OUTCOME: ${{ steps.tests.outcome }}
           RETRY_NEEDED: ${{ steps.classify.outputs.retry_needed }}
-          RETRY_METHODS: ${{ steps.classify.outputs.retry_methods }}
           VERDICT_FILE: ./TestResults/verdict/verdict-${{ matrix.configuration }}-${{ matrix.shard }}.txt
         run: |
           if (-not (Test-Path ./scripts/ci/unit-test-verdict.ps1)) {
@@ -452,8 +451,7 @@ jobs:
             -Pass2Directory ./TestResults/tier2/pass2 `
             -VerdictFile $env:VERDICT_FILE `
             -Pass1Outcome $env:PASS1_OUTCOME `
-            -RetryNeeded $env:RETRY_NEEDED `
-            -RetryMethods $env:RETRY_METHODS
+            -RetryNeeded $env:RETRY_NEEDED
 
       - name: Upload test results
         if: always()
