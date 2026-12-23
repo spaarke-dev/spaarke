@@ -1,0 +1,117 @@
+# One renewal history (slice 2)
+
+Every BFF reader of `sprk_iprenewal` rows gets a right's history from one judge, `IpRenewalHistory`. It answers one of two things: these rows, or it cannot be read, because of these rows. Contract: 1.7.0 (`ip-fact-contract-v1.md` §1.12, §1.14a, §3.3, §3.6). Agreed by rules-engine-r1 and uac-r2, 2026-12-22.
+
+`Ip/` is `src/server/api/Sprk.Bff.Api/Services/Ip/`.
+
+## What was built
+
+| Part | Where | What it does |
+|---|---|---|
+| The judge | `Ip/Renewals/IpRenewalHistory.cs` | Pure. `Judge(rows, right, us, creator kinds)` gives `Readable` or `Unreadable`. `LastRecordedPeriod`, `LastPaid` and `OpenPeriod` take only `Readable`, so a caller has to say what it does with the other answer |
+| Its reads | `Ip/Renewals/IpRenewalHistorySource.cs` (new, static) | The rows of a set of rights in one query, the creators' kinds, the shared column list, the one warning |
+| Fact document | `Ip/IpFactSource.cs`, `Ip/IpFactReadModel.cs` | Judges the right and the parent the document shows |
+| W3 | `Ip/Renewals/IpRenewalPeriodWriter.cs` (`JudgeAsync`), `IpRenewalPeriodRules.Decide` | The write and `WouldCreateAsync` give one answer |
+| W5 and the period standing | `Ip/Renewals/IpRenewalDecisionWriter.cs`, `IpRenewalDecisionRules.cs` | The judge's per-row check on W5's one row |
+
+No registration, package, column, endpoint or setting.
+
+**Reuse (CLAUDE.md §11).** Existing: the two readers' own queries, which `IpRenewalHistorySource` replaces, and `ApplicationUserCheck`, which it calls. Extension: the judge stays pure, so its reads need a second place. Cost of doing nothing: two queries that must agree could differ, and the engine would plan from another history than W3 enforces.
+
+## Which rows count
+
+| Row | `IpRenewalRowKind` | Effect |
+|---|---|---|
+| This application's, on no one's behalf, at the computed id of its stored right, design item and period | `Counts` | Counts, at its stored period |
+| A person's, at a computed id or not | `Person` | Ignored |
+| A person's, with an application in `createdonbehalfby` | `PersonWithApplication` | Ignored, and its id is carried in the answer for the daily check |
+| Any application's, on behalf of someone | `ApplicationOnBehalfOf` | Unreadable |
+| Another application's | `OtherApplication` | Unreadable |
+| This application's, but its id is not the computed one | `IdMismatch` | Unreadable |
+
+- Judged for a right: the rows that name it, and the rows at one of its 200 computed right-level ids, whatever right they name. A row moved from one right to another makes both unreadable.
+- All design items are judged together: one unreadable row makes every series of the right unreadable. Readable rows are then split (`Readable.Series`).
+- **Not an answer, but a failed read, which is retried:** this application's identity is unknown; a creator is not read; a row has no creator; the rows do not fit in one page. Nothing about a creator is kept between calls.
+
+## What each reader does
+
+| Reader | Unreadable history |
+|---|---|
+| Fact document, the right | `renewal` is absent, not null, and named in `unavailableFacts` |
+| Fact document, the parent | `parent.lastPaidPeriod` and `parent.lastPaidOn` are absent and named; the rest of `parent` stays |
+| W3 and `WouldCreateAsync` | Refused, final, `ip_renewal.history_unreadable`. Nothing is written, the right's next renewal date included. No row's right, design item or period number is corrected |
+| W5, its own row | Refused, final, `ip_renewal.history_unreadable`; standing Open. A person's row, no row and an inactive right stay `ip_renewal.not_found` |
+| W5, another row of the right | Nothing changes: a decision on a sound row is recorded. W5 derives nothing else from the right's other renewal rows; the standing facts come from the right, its parent and its family |
+| Log | One warning per right and read: right id, code, row ids and kinds |
+
+**W3's order.** Shape, identity, right, scope, one read of all rows, the state the caller read, the history, the row at the id (`id_foreign` for a person's), recorded and open periods. The state comes before the history because a row that moved after the caller read it is retryable: the retry judges the row as it stands. The other order would make a final refusal of a row the caller has not seen.
+
+W3 still restores dates and other engine values on an open row whose identity is intact.
+
+## Dataverse reads
+
+| Path | Before | Now |
+|---|---|---|
+| Fact document | identity, one renewal query | the same |
+| W3, no row at the id | the row at the id, then the right's rows | one renewal query |
+| W3, a row at the id | the row at the id | one renewal query (it now holds the right's rows too) |
+| W5 | its row twice, identity | the same; one more identity read only for a row that names no right |
+| All | | one `systemuser` read for each creator that is not this application, each user once; none when every row is this application's |
+
+The design described two reads merged by id. It is one query with an `Or` (the right's rows, or the computed ids in chunks of 200): each row comes once, in one version, from one pass.
+
+## Tests
+
+- One table of cases, `IpRenewalHistoryCases`, is run through the fact source and W3 over the same stored rows, and both must give the verdict the case states (`IpRenewalHistoryReadersTests`). It also covers the parent, a moved row on both rights and not a third, a changed identity, an unknown creator and its retry, the lookups made, and the shared columns in all three readers.
+- The judge alone: `IpRenewalHistoryTests`. The document and the engine's own planner over real 1.7.0 documents: `IpFactReadModelTests` (absent: no renewal is planned and the diagnostics name the missing facts; `null`: the current period is planned). W3: `IpRenewalPeriodWriterTests.History.cs`, its refusal table and its row-state table. W5: `IpRenewalDecisionWriterTests`, `IpRenewalPeriodStandingRulesTests`.
+- Guard, in `IpRenewalPeriodWriterCallerGuardTests`: only listed files name the renewal table, and only the judge makes an answer. With must-fire and must-not-fire controls. It cannot see a query whose table name arrives in a variable.
+
+Results (2026-12-22, with the instruction code commit on top):
+
+- Unit, contract, data-mutation, auth and seam tests filtered by `Ip`, `Renewal`, `RulesFact`, `DoNotRenewExecution`, `FactResolver` and `SyntheticPortfolio`: 12,602 passed, 0 failed, 10 skipped.
+- ArchTests for IP, rules and renewals and the test-host rule (FR-12): 445 passed, 0 failed. One full ArchTests run before the last two guard edits: 3,947 passed, 2 failed. The two were the new guard's own list (the registry of the row id check names the table) and the Settled column guard (the classification's gates now read the period number). Both are in the 445.
+
+### Mutants
+
+Each change was made to the code, the IP renewal, fact, instruction and `DoNotRenewExecution` tests were run (1,338), and the file was restored. All are caught.
+
+| Mutant | Failed | Tests that fail, first of them |
+|---|---|---|
+| `renewal: null` instead of leaving it out | 19 | `TheDocumentAndW3_JudgeTheSameRowsAlike`, `History_ThatCannotBeRead_LeavesRenewalOut_...`, `Planner_WhenTheRenewalHistoryCannotBeRead_...` |
+| An unknown creator is taken as a person | 4 | `ACreatorThatCannotBeRead_...` in the readers, W3 and W5; `AFaultAtAnyRead_IsUnavailable_...` |
+| No query by computed id | 6 | `AMovedRow_MakesBothRightsUnreadable_...`, `ARowMovedToAnotherRight_StopsBothRights_...` |
+| The id compared without the design item | 11 | `AnEmptyHistory_AndTheApplicationsIntactRows_AreReadable`, `TheHistoryQuestions_AnswerForOneSeriesOnly` |
+| An unreadable row skipped, not reported | 64 | `ARowThatCannotBePlaced_MakesTheHistoryUnreadable_...`, `TheDocumentAndW3_JudgeTheSameRowsAlike` |
+| A person with an application's on-behalf-of is unreadable | 5 | `ARowAPersonCreated_IsIgnored_...`, `ARowAtTheIdThatAPersonCreated_IsRefusedAsForeign_...` |
+| The parent is not judged | 12 | `AnUnreadableHistoryOfTheParent_LeavesOutItsTwoFactsAlone`, the insider case of `IpRenewalReadAccessTests` |
+| `WouldCreateAsync` skips the history | 20 | `ARefusal_IsTheSameCode_FromTheReadAndFromTheWrite`, `TheDocumentAndW3_JudgeTheSameRowsAlike` |
+| W3's repair put back | 13 | `ARowWhosePeriodNumberChanged_IsNeverCorrected_...`, `ARowMovedToAnotherRight_StopsBothRights_...` |
+| The history judged before the state | 4 | `ARowWhoseVersionMoved_IsChanged_WhateverItHolds`, `ARowThatAppeared_IsChanged_WhateverItHolds` |
+| W5 answers `not_found` for an unreadable row (extra) | 6 | `ARowThatDoesNotCount_IsRefused_ByWhatItIs` |
+
+## Limits
+
+- **Design items.** A design item's row that was moved off its right is found only from the right it names now, because its id holds the design item. No writer makes such rows. The slice that lets W3 write them adds those ids to the query.
+- A deleted row cannot be seen here. The daily check covers it through the engine's Tasks.
+- Imported rows are another application's, so a right that holds one is unreadable until slice 4. No renewal row may be loaded before then.
+- A person who creates a row through a flow looks like a person, and the row is ignored.
+- `sprk_outcome`, `sprk_paidon` and `sprk_periodscovered` of a row that counts are taken as stored (#4395).
+- Changing this application's Dataverse identity makes every right with renewal rows unreadable. The procedure for that is still to be written, before a customer relies on renewals.
+- Not verified against a live Dataverse: the one query with about 200 to 400 ids under an `Or`, and how `createdonbehalfby` is set for each kind of impersonation.
+
+## Draft PR text
+
+> **feat(ip): one renewal history, read the same way by the facts, W3 and W5 (fact contract 1.7.0)**
+>
+> A right's renewal history now has one judge with two answers: these rows, or it cannot be read, because of these rows. The fact document, W3 and W5 use it.
+>
+> - Fact contract 1.7.0 (MINOR, agreed with rules-engine-r1): when the history cannot be read, `renewal` is absent and named in `unavailableFacts`; for the parent, its two last-paid facts are. `renewal: null` means only that no row counts.
+> - W3 refuses with the final `ip_renewal.history_unreadable` and writes nothing. It corrects no row's right, design item or period number; it still restores dates and other engine values.
+> - W5 gives the same code for its own row. A person's row stays `not_found`.
+> - Rows a person created are ignored, as before.
+>
+> No registration, package, column, endpoint or setting. Rollback: the BFF alone; no stored data changes.
+>
+> Tests: one shared table of cases through both readers, the engine's planner over real documents, and an ArchTest that keeps the read and the judgement in one place. Notes: `projects/spaarke-ip-module-r1/notes/renewal-history.md`.
+>
+> 🤖 Generated with [Claude Code](https://claude.com/claude-code)
