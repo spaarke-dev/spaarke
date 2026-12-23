@@ -11,6 +11,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
@@ -449,24 +450,23 @@ public sealed class RenewalExecutorGuardTests
 
     [Theory(DisplayName = "405n G1: a row that looks like the period's Task and is not the engine's own for it suppresses nothing; the Task is created and the row's id is in its outcome")]
     [InlineData("a person made it")]
-    [InlineData("its member was edited")]
-    [InlineData("its right was edited")]
+    [InlineData("its Action is about another right")]
     public async Task ALookalike_DoesNotSuppressTheTask(string kind)
     {
         var from = _world.Make(version: 3);
-        await _world.RunAsync(from.Only(kind == "its member was edited" ? Grace : Due), Run);
-        var row = _world.TaskRow(kind == "its member was edited" ? Grace : Due);
+        await _world.RunAsync(from.Only(Due), Run);
+        var row = _world.TaskRow(Due);
         switch (kind)
         {
             case "a person made it": row["createdby"] = new EntityReference("systemuser", RenewalWorld.Person); break;
-            case "its member was edited": _world.Write(row, EngineEventColumns.MemberKey, Due, RenewalWorld.Person); break;
-            case "its right was edited": // made for another right's Action, then its right column was changed to this one
+            case "its Action is about another right": // a verified row
                 var other = Guid.NewGuid();
                 _world.Events[other] = Copy(_world.Events[RenewalWorld.ActionId], other);
                 _world.Events[other][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", RenewalWorld.OtherRight);
                 var rule = from.Plan.Intents[0].Rule;
                 _world.Write(row, EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, other), RenewalWorld.Person);
                 row[EngineEventColumns.IntentKey] = IntentId.Compute(other.ToString("D"), rule, IntentKind.CreateTask, Due);
+                row.Sealed();
                 break;
         }
 
@@ -478,22 +478,65 @@ public sealed class RenewalExecutorGuardTests
         _world.Events.Should().ContainKey(outcome.EventId!.Value);
     }
 
-    [Theory(DisplayName = "405n G1 must-fire (uac-r2 2026-12-23): a Task whose source Action is empty and whose key proves the member under the run's own Action is the period's Task")]
-    [InlineData("due")]
-    [InlineData("a person changed its member name")]
-    public async Task ATaskWithNoSource_ProvenByItsKey_IsThePeriodsTask(string kind)
+    [Theory(DisplayName = "405h with 405n G1 must-fire: a row this application created that is not verified is never the period's Task and gives no second one: a code and its id, no retry; the rest of the plan runs")]
+    [InlineData("its member was changed")]
+    [InlineData("its member was changed to another's")]
+    [InlineData("its Task type was changed")]
+    [InlineData("its Task type and its member were changed")]
+    [InlineData("its key was changed")]
+    [InlineData("its source Action was changed")]
+    [InlineData("its source Action is empty")]
+    [InlineData("its source Action is empty and its member was changed")]
+    [InlineData("its release was changed")]
+    [InlineData("its rule was emptied")]
+    [InlineData("its origin was changed")]
+    [InlineData("it has no seal")]
+    public async Task ATaskThatIsNotVerified_IsShownToAPerson_AndGivesNoSecond(string kind)
     {
-        await _world.RunAsync(_world.Make(version: 3).Only(Due), Run);
-        var row = _world.TaskRow(Due);
-        _world.Write(row, EngineEventColumns.SourceAction, null, RenewalWorld.Person);
-        if (kind != "due")
-            _world.Write(row, EngineEventColumns.MemberKey, Grace, RenewalWorld.Person);
+        var made = kind == "its member was changed" ? Grace : Due;
+        await _world.RunAsync(_world.Make(version: 3).Only(made), Run);
+        var row = _world.TaskRow(made);
+        void Set(string column, object? value) => _world.Write(row, column, value, RenewalWorld.Person);
+        switch (kind)
+        {
+            case "its member was changed": Set(EngineEventColumns.MemberKey, Due); break;
+            case "its member was changed to another's": Set(EngineEventColumns.MemberKey, "period:5/due"); break;
+            case "its Task type was changed": Set(CreateTaskHandler.TypeCodeColumn, "PAT.OTHER"); break;
+            case "its Task type and its member were changed":
+                Set(CreateTaskHandler.TypeCodeColumn, "PAT.OTHER");
+                Set(EngineEventColumns.MemberKey, "period:5/due");
+                break;
+            case "its key was changed": Set(EngineEventColumns.IntentKey, "another key"); break;
+            case "its source Action was changed": Set(EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, RenewalWorld.OtherAction)); break;
+            case "its source Action is empty": Set(EngineEventColumns.SourceAction, null); break;
+            case "its source Action is empty and its member was changed":
+                Set(EngineEventColumns.SourceAction, null);
+                Set(EngineEventColumns.MemberKey, "period:5/due");
+                break;
+            case "its release was changed": Set(EngineEventColumns.ReleaseId, "another-release"); break;
+            case "its rule was emptied": Set(EngineEventColumns.RuleKey, null); break;
+            case "its origin was changed": Set(EngineEventColumns.Source, new OptionSetValue(0)); break;
+            case "it has no seal": Set(EngineEventColumns.EngineSeal, null); break;
+        }
+
+        var result = await _world.RunAsync(_world.Make(version: 4, other: true).Only(Due, Reminder), NewRun);
+
+        result.State.Should().Be(PlanExecutionState.Executed, "another read would say the same");
+        result.Intents![0].Should().Match<IntentOutcome>(i =>
+            i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodTaskUnproven && i.LookalikeEventId == row.Id && i.EventId == null);
+        result.Intents![1].State.Should().Be(nameof(IntentState.Applied));
+        _world.Events.Values.Count(r => r.Contains(EngineEventColumns.MemberKey)).Should().Be(2, "the row and the other rule's Task");
+    }
+
+    [Fact(DisplayName = "405h with 405n G1 must-not-fire: a Task of another period that is not verified keeps nothing of this period from being created")]
+    public async Task AnotherPeriodsTaskThatIsNotVerified_DoesNotSuppress()
+    {
+        await _world.RunAsync(_world.Make(version: 3, period: 5).Only("period:5/due"), Run);
+        _world.Write(_world.TaskRow("period:5/due"), EngineEventColumns.ReleaseId, "another-release", RenewalWorld.Person);
 
         var result = await _world.RunAsync(_world.Make(version: 4).Only(Due), NewRun);
 
-        result.Intents!.Single().Should().Match<IntentOutcome>(i =>
-            i.State == nameof(IntentState.AlreadyApplied) && i.Code == ExecutorCodes.PeriodTaskExists && i.EventId == row.Id && i.LookalikeEventId == null);
-        _world.Members.Should().ContainSingle();
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Applied) && i.Code == null && i.LookalikeEventId == null);
     }
 
     [Theory(DisplayName = "405n G1 must-fire (uac-r2 2026-12-23): a Task whose source Action is empty and whose key proves nothing here answers 'cannot tell': no second Task, a code and its id, no retry; the period's other members are created")]
@@ -565,6 +608,7 @@ public sealed class RenewalExecutorGuardTests
             row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, RenewalWorld.OtherRight);
         if (other == "type")
             row[CreateTaskHandler.TypeCodeColumn] = "PAT.OTHER";
+        row.Sealed();
 
         var result = await _world.RunAsync(_world.Make(version: 4).Only(Due), NewRun);
 

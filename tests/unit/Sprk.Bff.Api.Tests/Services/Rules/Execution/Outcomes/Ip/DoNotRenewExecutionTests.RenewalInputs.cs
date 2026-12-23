@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
@@ -293,18 +294,17 @@ public sealed partial class DoNotRenewExecutionTests
         (_world.Rows.Count, _world.Renewal.RowVersion).Should().Be((rows, version));
     }
 
-    [Theory(DisplayName = "405n with 405b: the completion Action of a paid period plans and writes the next one, whether the source Action of the completed Task is still there or was deleted; when the completion Action itself is gone, nothing of the period is written")]
+    [Theory(DisplayName = "405n with 405b: the completion Action of a paid period plans and writes the next one, when the completion Action itself is gone, nothing of the period is written")]
     [InlineData("the source Action is there")]
-    [InlineData("the source Action was deleted")]
     [InlineData("the completion Action was deleted after the facts were read")]
-    public async Task ACompletionAction_WritesTheNextPeriod_WithoutItsSourceAction(string kind)
+    public async Task ACompletionAction_WritesTheNextPeriod(string kind)
     {
         var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
         await RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
         Finish("paid");
         var action = PaidAction(path);
-        if (kind == "the source Action is there") // Dataverse empties the lookup when the row it names is deleted
-            action[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.NewGuid());
+        action[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.NewGuid());
+        action.Sealed();
         path.ChangeFacts = (read, facts) =>
         {
             facts.Remove("asset.renewal");
@@ -325,6 +325,24 @@ public sealed partial class DoNotRenewExecutionTests
         OtherTasks().Should().Be(1);
         path.State.Status.Should().Be(gone ? RulesRunStatus.CompletedWithDiagnostics : RulesRunStatus.Completed);
         (path.State.Diagnostics ?? []).Any(d => d.Kind == RunDiagnostics.RenewalSupersededKind).Should().Be(gone);
+    }
+
+    [Fact(DisplayName = "405h with 405b: a completion Action whose source Action was deleted is not verified: its evaluation is refused, and nothing of the next period is written")]
+    public async Task ACompletionAction_WhoseSourceActionWasDeleted_IsRefused()
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
+        await RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
+        Finish("paid");
+        var action = PaidAction(path);
+        action[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.NewGuid());
+        action.Sealed();
+        action[EngineEventColumns.SourceAction] = null; // Dataverse empties the lookup when the row it names is deleted
+
+        var outcome = (await path.DeliverAsync(1)).Outcome;
+
+        (outcome.Status, outcome.ErrorMessage).Should().Be((JobStatus.Poisoned, ExecutorCodes.SealRefused));
+        path.Executed.Should().BeNull();
+        _world.Renewals.Should().Be(1);
     }
 
     /// <summary>The rig's Action as the engine's record that period 1 was paid.</summary>
@@ -351,7 +369,9 @@ public sealed partial class DoNotRenewExecutionTests
         var due = _world.Rows.Values.Single(r => MemberOf(r) == DueMember);
         due[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
         var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: false);
-        PaidAction(path)[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Action);
+        var completion = PaidAction(path);
+        completion[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Action);
+        completion.Sealed();
         Action.Should().NotBe(EvaluationRig.ActionId, "the test's premise: another Action made the Task");
         _world.Entities.Setup(e => e.RetrieveAsync(EngineEventColumns.Table, Action, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity(EngineEventColumns.Table, Action) { [EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, Right) });

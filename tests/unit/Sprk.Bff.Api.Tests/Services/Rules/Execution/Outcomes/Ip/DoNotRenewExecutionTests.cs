@@ -921,6 +921,8 @@ public sealed partial class DoNotRenewExecutionTests
             };
             foreach (var (column, value) in body.Where(b => !b.Key.Contains('@', StringComparison.Ordinal)))
                 row[column] = Choices.Contains(column) && value is int choice ? new OptionSetValue(choice) : value;
+            if (row.GetAttributeValue<object>(EngineEventColumns.BaseDate) is string day) // Dataverse gives a date back, whatever form it was sent in
+                row[EngineEventColumns.BaseDate] = DateTime.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
             Rows[row.Id] = row.Sealed();
             Creates++;
             return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, row.Id));

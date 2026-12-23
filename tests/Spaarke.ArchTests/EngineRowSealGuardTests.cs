@@ -105,6 +105,9 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Store.ReleaseRow.From"] = "another table: a release row",
         [Rules + "Store.RuleStore..cctor"] = "another table: a release row",
         [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader.ReadAsync"] = "another table: IP's renewal row",
+        [Rules + "Execution.Outcomes.Ip.IpRenewalRowReader..cctor"] = "another table: IP's renewal row",
+        [Rules + "Execution.Core.RenewalPeriodTaskGuard.MayConcern"] = "refuses only: a row the check refused keeps a second Task from being created, and is never the period's Task",
+        [Rules + "Execution.Core.RenewalPeriodTaskGuard.Names"] = "display only: the id of a row the check refused is shown as a look-alike; the Task is created",
         [Bff + "Services.Dataverse.RecordOwnershipResolver..cctor"] = "schema: which lookups file nothing (EngineRightStampGuardTests pins it)",
         [Rules + "Execution.EngineRowSeal.ForCreate"] = "the check itself: seals a row that does not exist yet",
         [Rules + "Execution.EngineRowSeal.HasSeal"] = "the check itself",
@@ -180,6 +183,7 @@ public sealed class EngineRowSealGuardTests
         [
             Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.EngineRowSeal.MissingSealKind",
             Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync", Rules + "Evaluation.EvaluateActionJobHandler.ClaimsEngine",
+            Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync",
         ],
 
         // The column's own name.
@@ -220,6 +224,7 @@ public sealed class EngineRowSealGuardTests
         [
             Rules + "Evaluation.ActionPlanEvaluator..cctor",
             Rules + "Evaluation.EvaluateActionJobHandler..cctor",
+            Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync",
             Rules + "Execution.EngineEventColumns.EngineRightReadColumns",
             Rules + "Execution.EngineRowSeal..cctor",
             Rules + "Execution.EngineRowSeal.With",

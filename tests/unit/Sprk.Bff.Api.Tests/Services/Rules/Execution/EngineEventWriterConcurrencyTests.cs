@@ -81,6 +81,7 @@ public sealed class EngineEventWriterConcurrencyTests
         var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);
         dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection([EngineRow()]));
+        dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
         dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, Row, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns((string _, Guid _, string version, Dictionary<string, object> _, CancellationToken _) =>
             {
@@ -95,6 +96,39 @@ public sealed class EngineEventWriterConcurrencyTests
         writes.Should().Equal(written ? ["42"] : Array.Empty<string>());
         (result.Outcome, result.ReasonCode).Should().Be(written
             ? (EngineEventWriteOutcome.Written, null) : (EngineEventWriteOutcome.Conflict, EngineEventWriter.RowChangedCode));
+    }
+
+    [Theory(DisplayName = "405h with 405n must-fire: a write that names its version checks the old seal first, and stores the new seal with the date in the one conditional write")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnExpectedVersion_IsWrittenWithTheNewSeal_OrNotAtAll(bool verified)
+    {
+        var row = EngineRow();
+        if (!verified)
+            row[EngineEventColumns.ReleaseId] = "another-release";
+        Dictionary<string, object>? written = null;
+        var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
+        dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection([row]));
+        dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, Row, "42", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, Guid _, string _, Dictionary<string, object> fields, CancellationToken _) => written = fields).Returns(Task.CompletedTask);
+        var writer = new EngineEventWriter(dataverse.Object, FailClosedManualValueGuard.Instance, NullLogger<EngineEventWriter>.Instance);
+
+        var result = await writer.UpdateAsync(Route,
+            new EngineEventUpdate(Row, Stamp) { BaseDate = new DateOnly(2027, 6, 30), ExpectedRowVersion = "42" }, CancellationToken.None);
+
+        if (!verified)
+        {
+            (result.Outcome, result.ReasonCode).Should().Be((EngineEventWriteOutcome.Refused, Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused));
+            written.Should().BeNull();
+            return;
+        }
+
+        result.Outcome.Should().Be(EngineEventWriteOutcome.Written);
+        written.Should().ContainKeys(EngineEventColumns.BaseDate, EngineEventColumns.EngineSeal);
+        foreach (var (column, value) in written!)
+            row[column] = value;
+        EngineRowSeal.Verify(row, App).Verified.Should().NotBeNull("the stored seal is the one of the stored values");
     }
 
     private static async Task<EngineEventWriteResult> WriteWhenTheUpdateThrows(Exception failure)

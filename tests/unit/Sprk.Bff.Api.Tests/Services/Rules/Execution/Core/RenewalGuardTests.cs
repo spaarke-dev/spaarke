@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
@@ -112,6 +113,7 @@ public sealed class RenewalGuardTests
         task.RowVersion.Should().Be(before, "nothing was written and nothing was tried again");
 
         (await WriteDateAsync(await PassAsync(session, task.Id), task.Id, new DateOnly(2026, 9, 1))).Outcome.Should().Be(EngineEventWriteOutcome.Written);
+        EngineRowSeal.Verify(task, RenewalWorld.App).Verified!.BaseDate.Should().Be(new DateOnly(2026, 9, 1), "task 405h: the new seal is in the same write");
         (await WriteDateAsync(await PassAsync(session, task.Id), task.Id, new DateOnly(2026, 9, 1), final: true)).Outcome.Should().Be(EngineEventWriteOutcome.Written);
 
         var other = await PassAsync(session);
@@ -221,13 +223,31 @@ public sealed class RenewalGuardTests
 
             foreach (var asked in parts)
             {
-                var found = await new RenewalPeriodTaskGuard(_world.Entities.Object).FindAsync(request, TaskOf(asked, version: 4), CancellationToken.None);
+                var found = await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance).FindAsync(request, TaskOf(asked, version: 4), CancellationToken.None);
                 found.Should().Be(new PeriodTaskLookup(asked == part ? existing : null, null), $"{state} {part}, asked for {asked}");
             }
 
-            (await new RenewalPeriodTaskGuard(_world.Entities.Object).FindAsync(request, TaskOf(part, version: 3), CancellationToken.None))
+            (await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance).FindAsync(request, TaskOf(part, version: 3), CancellationToken.None))
                 .Should().Be(default(PeriodTaskLookup), "the same key is the claim's to answer");
         }
+    }
+
+    [Fact(DisplayName = "405h with 405n G1: a row that is not verified is logged once with its id and the reason, never with a stamp; another member's look-up logs nothing")]
+    public async Task ARowThatIsNotVerified_IsLoggedByIdAndReason()
+    {
+        var existing = await SeedAsync(TaskOf("due", version: 3), "open");
+        _world.Events[existing][EngineEventColumns.ReleaseId] = "another-release";
+        var logger = new Mock<ILogger<RenewalPeriodTaskGuard>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var guard = new RenewalPeriodTaskGuard(_world.Entities.Object, logger.Object);
+        var request = _world.RequestOf(_world.Make(), NewRun);
+
+        (await guard.FindAsync(request, TaskOf("grace", version: 4), CancellationToken.None)).Should().Be(default(PeriodTaskLookup));
+        logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Should().BeEmpty();
+
+        (await guard.FindAsync(request, TaskOf("due", version: 4), CancellationToken.None)).Should().Be(new PeriodTaskLookup(null, null, existing));
+        var line = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Should().ContainSingle().Subject.Arguments[2].ToString();
+        line.Should().Contain(existing.ToString()).And.Contain(EngineRowSeal.SealMismatch).And.NotContain("another-release");
     }
 
     [Fact(DisplayName = "405n G1: an answer that is not whole is a fault, never 'none'")]
@@ -237,7 +257,7 @@ public sealed class RenewalGuardTests
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection { MoreRecords = true });
 
-        await FluentActions.Awaiting(() => new RenewalPeriodTaskGuard(entities.Object).FindAsync(_world.RequestOf(_world.Make(), Run), TaskOf("due", 3), CancellationToken.None))
+        await FluentActions.Awaiting(() => new RenewalPeriodTaskGuard(entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance).FindAsync(_world.RequestOf(_world.Make(), Run), TaskOf("due", 3), CancellationToken.None))
             .Should().ThrowAsync<InvalidOperationException>();
     }
 

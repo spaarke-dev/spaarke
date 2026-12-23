@@ -124,8 +124,9 @@ internal static class ExecutorCodes
     internal const string PeriodOutcomeUnknown = "rules.exec.period_outcome_unknown";
 
     /// <summary>
-    /// Task 405n (uac-r2 2026-12-23): the engine has a Task of this right and type that names this member, and its link to the source Action is empty, so nobody
-    /// can say whether it is the period's Task: no second one is created, and its id is in the outcome. What to do: open that Task. If it is the period's,
+    /// Tasks 405n and 405h (uac-r2 2026-12-23): this application created a Task of this right for this member, and it is not verified
+    /// (<see cref="EngineRowSeal.Verify"/>) or its link to the source Action is empty, so nobody can say whether it is the period's Task: no second one is
+    /// created, and its id is in the outcome. What to do: open that Task. If it is the period's,
     /// nothing more is needed; if it is not, remove it, and the next evaluation creates the period's Task.
     /// </summary>
     internal const string PeriodTaskUnproven = "rules.exec.period_task_unproven";
@@ -756,7 +757,7 @@ internal sealed class PlanExecutor : IPlanExecutor
         if (found.UnprovenId is not null)
         {
             _logger.LogWarning(
-                "[RULES-EXEC] run {RunId}: intent {IntentId}: Task {EventId} names the same member and has no source Action to prove it ({Code}); nothing created.",
+                "[RULES-EXEC] run {RunId}: intent {IntentId}: Task {EventId} is of the same member and cannot be confirmed as the period's ({Code}); nothing created.",
                 request.RunId, task.IntentId, found.UnprovenId, ExecutorCodes.PeriodTaskUnproven);
             return (null, null, found);
         }
