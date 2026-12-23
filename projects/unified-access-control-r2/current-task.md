@@ -30,7 +30,7 @@
 ## Merge heads AGREED, to land on the IP branch in this order
 405c LANDED f61650477c; 405k 57fb0ffe1e; 405i/405t ffd88405dc; 405f 820c620fc5; joint head 4740e7a55a. All subject to ArchTests, size and clean full suites (one run on 4740e7a55a is enough if they land together). Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
-**On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
+**Build 98 = master plus contracts-r2's branch** (#4397, AGREED 5a3cf7733d; dev has carried it since 89; from master alone once it is merged). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
 **CI rule:** since #4518 (e36ae2fda5) read the unit-test verdict in Router; "no verdict" is not a pass. For older CI runs read each "Full Unit Tests" job LOG for "Failed!". PRs on the IP branch have no CI.
 
@@ -60,7 +60,7 @@ BEFORE notices → t0 file → background from the build worktree, node on PATH:
 **BEFORE / LIVE / GATE:** ebilling local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6; contracts-r2 local_4b9e6f54-af11-4f41-854e-60f66968649b; field-mapping local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b; word-add-in local_d857e298-8a0c-4815-ae17-ca7e087eafa3; intake local_2df7a54d-6642-484c-b142-188761c4df4e; ai-consolidation local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f; rules-engine local_4d54f7e0-1205-4439-b10a-98168ef2752f; messaging-r4 local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca; ontology local_b4304758-3423-4111-9df5-9f6286f31743; ip-module local_81160a7a-39e8-4363-82bb-3c1491cfb17d; onboarding local_88c89de6-2882-460f-aa55-f624cc20a6fd; rules 414 local_40bb426b-9bac-41c2-a50a-b7093d6ec210. **GATE only:** provisioning local_c07833dc-a83d-4b31-af51-ec9ad3fd594f. **Task sessions:** rules 412 local_52bf83b9-7ac4-4740-9c89-e8672c8ec736; rules 409c/408b local_864c1c8b-d082-4476-ab70-226d6b6a85c0.
 
 ## Older items
-ACME B consent; #4183; #4187; Console deploy for #4271; Miss sweep off until rules 700/702; `ContractAgents__EngineOperations__Enabled` needs the owner's go; the temporary DEV test role (ebilling) stays until the Procedure test is done.
+ACME B consent; #4183; #4187; Console deploy for #4271; Miss sweep off until rules 700/702; `ContractAgents__EngineOperations__Enabled` needs the owner's go; the temporary DEV test role: checklist AT passed, ebilling asked whether it is still needed; removal on the owner's go.
 
 ## Worktrees and leave alone
 `C:/wtdep97` (live), `C:/wtdep96` (rollback), `C:/wtdep95`, `C:/wtdep94`. `C:/wt405h`, `C:/wtflk`: removable with the safe script. Older wtdep50-77 hold commits only on this PC: ask before removing. Leave: untracked 0-byte DirectMessageParticipantSharesTests.cs; stash e7cf90513a; `C:\wtD\scripts\logs\`; C:/wtrib RibbonDiff.xml; uncommitted `.claude/agent-memory/researcher/*`; peers' worktrees.
