@@ -9,19 +9,16 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
-| **Status** | PR #4460 merged as 603949dc89, not live (build 97). PR #4470: both reviewers agree; CI job logs not read yet. One owner answer (#4465) |
-| **Next Action** | When CI on #4470 (87172339e7) ends, read the job logs for "Failed!", then ask the owner to merge. Do not poll CI |
+| **Status** | PRs #4460 (603949dc89) and #4470 (ca078b4984) merged 2026-12-23, NOT live (build 97). One owner answer (#4465) |
+| **Next Action** | On the owner's #4465 answer, build ISS-083 in `C:\wt083` from a fresh master. After uac-r2's LIVE notice, the owner's retest below |
 
 **Uncommitted:** nothing.
 
 ## Open work
 
 - **PR #4460 (ISS-082, #4452)** MERGED as 603949dc896408e9b42c3c72fe55aa2b076eb0b8 on the owner's go; uac-r2 has the SHA (build 97). NOT live. #4452 stays open until it is checked on DEV.
-- **PR #4470 (ISS-084, #4466)** rate card rights for billing administrators. Worktree `C:\wt084`; head **87172339e7d2ac830f0a331e08a95a6879b8a1e7, hold it** (master with #4460 is in).
-  - uac-r2: **AGREE at this head** (2026-12-23), on condition that its server test job logs show no "Failed!" (a known wall-clock test that passes on the retry is fine; name it). ontology-r1: AGREE.
-  - Publish: Draft, Active and Superseded versions allowed (the last two stay in force for their window; refusing would leave a version published with a Draft card without rates); Retired or unknown refused; last write conditional on the card's row version.
-  - Told on 2026-12-23: uac-r2, ontology-r1 (AGREE holds at this head), provisioning-r1. Local tests: 0 failed (ArchTests subset only; CI runs all). Then the owner's go to merge.
-  - Order (uac-r2, 2026-12-23): job logs read, the owner's go here, merge, SHA to uac-r2 (build 97); then the live role step in uac-r2's session, on the owner's go there, once build 97 runs on dev. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
+- **PR #4470 (ISS-084, #4466)** MERGED as ca078b4984db2016b05ecf451d63fc56c8705fd5 by ontology-r1, on the owner's go given in its session; uac-r2 has the SHA (build 97). NOT live. #4466 stays open until it is checked on DEV.
+  - Then the live role step in uac-r2's session (dry run, `-Apply` on the owner's go there, `-Verify`), once build 97 runs on dev. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
 - **ISS-083 (#4465)** version publish ignores rate cards. Nothing coded; `C:\wt083` is clean. Build after #4460 merges, own PR, one uac-r2 pass plus ontology-r1. #4460 is merged; waits for the owner question below.
 - **ISS-080 (#4432)** PR #4443 merged as 6dac9a3139, NOT live. uac-r2 runs the owner-team script and the build on the owner's gos in its session. Do not test Procedure create before its LIVE notice. #4432 stays open for the page title shown on a definite failure.
 - **Filed 2026-12-22:** ISS-085 (#4482, who published is not recorded; before a customer), ISS-086 (#4483, Read on the version for dates, publish and retire), and the same timeout filter in `StoredFileService.TryReadRowAsync` (issue number in `notes/defer-issues.md`, ISS-087). ISS-088 (#4489): a no-answer on the first rights question reads as a missing right; own PR, with #4351. ISS-089 (#4496): wrong text on a refused rate card publish.
