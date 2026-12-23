@@ -21,13 +21,13 @@
 - IP scope + zone + lease, one pass (f5f37046ba, copy `rlease2-p1`, `rlease2.diff`). Result to local_81160a7a; suites accepted.
 
 ## Review queue, in order
+0. Word-add-in 166 step 2, pass 2 of 2 (behaviour, tests; fix diff included) on a390ca3ebc (export `r166b2`, diff `r166b2.diff` from master b52043428c). Result to local_d857e298.
 1. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
 2. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
 ## Waiting for a peer (I check only the fix diff)
-- Word-add-in 166 step 2 (e35269b9a9): pass 1 CHANGES (capped shared walk; two test gaps); one new head, then pass 2 (behaviour, tests) on it, with the fix diff.
 - Rules: `RuleMatcher.cs` as resolved in the merge of 405i/405t with 405k.
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
 - Rules 405n: rulings given; two passes on the pushed head.
