@@ -1,6 +1,6 @@
 # Golden fact fixtures (IP fact contract 1.3.0)
 
-Synthetic `IpRightFacts` documents for the rules engine. They let the evaluator (107-109), the fact resolver's fixture reader (400) and the executor be tested before the IP module ships its fact read model (IP task 061). Task 011 wrote them at contract 1.2.0; they were moved to 1.3.0 after the review of wave 3b (hand-offs from tasks 109 and 400). Every file carries `contractVersion: "1.3.0"`.
+Synthetic `IpRightFacts` documents for the rules engine. They let the evaluator (107-109), the fact resolver's fixture reader (400) and the executor be tested before the IP module ships its fact read model (IP task 061). Task 011 wrote them at contract 1.2.0; they were moved to 1.3.0 after the review of wave 3b (hand-offs from tasks 109 and 400). Every file carries `contractVersion: "1.3.0"`. Task 405c added the 1.5.0 `renewalScope` block (an additive, optional fact) to every file, `ENGINE_MANAGED` from `DEFAULT`, because a cycle with no scope plans nothing.
 
 **Source of truth**: the IP fact contract, `C:\code_files\spaarke-wt-spaarke-ip-module-r1\projects\spaarke-ip-module-r1\notes\ip-fact-contract-v1.md` (1.3.0; sections 1.1-1.12 give the shape, section 0.1 the conventions). The alignment note is `projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md` (section 10 for 1.3.0). 1.3.0 adds to the read model the right's own renewal state (`renewal.*`, G-2) and the procedural ancestors (`parentChain`, G-3), and says rules read the right's own `dates.earliestPriority` while `family.earliestPriorityDate` is only a list summary (G-6). Its write W5 (`RecordIpRenewalDecision`) is not a fact and is not modelled here.
 
@@ -52,6 +52,7 @@ Task 011 step 1 maps contract paths to engine fact names. The rule is mechanical
 | `renewal.lastRecordedPeriod`, `.lastPaidPeriod`, `.lastPaidOn`, `.openPeriodNumber` (1.3.0; `renewal` is null when the right has no renewal row, which means no renewal history, not a missing fact) | `asset.renewal.*` |
 | `parties.annuityProviderId`; `family.*`; `numbers.*`; `planning.*` | `asset.parties.annuityProviderId`; `asset.family.*`; `asset.numbers.*`; `asset.planning.*` |
 | `renewalInstruction.code`, `.source`, `.fromPeriod`, `.serviceStartDate` | `asset.renewalInstruction.*` |
+| `renewalScope.code`, `.source` (1.5.0) | `asset.renewalScope.*` |
 | `contractVersion`, `asOf`, `referenceRelease`, `rightId` | not rule facts; snapshot metadata (`asOf` is the evaluation as-of input) |
 
 Two things are **engine-side, not contract facts**: `priorityElseFiling` (= `asset.dates.earliestPriority`, or `asset.dates.filing` when that is null; the contract forbids the fallback, so the engine owns it and rules must name it), and the Action facts (`action.typeCode`, `action.baseDate`), which come from the triggering Action. Tasks 107 and 400 confirm or change this naming; if they change it, change this table and the alignment note in the same PR.

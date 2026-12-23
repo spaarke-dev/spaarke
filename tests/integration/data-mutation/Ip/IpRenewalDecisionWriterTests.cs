@@ -56,7 +56,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
         _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((QueryExpression q, CancellationToken _) => Query(q));
+            .ReturnsAsync((QueryExpression q, CancellationToken _) => Shared.Ip.QueriedColumns.Of(q, Query(q)));
         _entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
             {
@@ -133,7 +133,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         var result = await Decide(IpRenewalDecisionKey.Pay);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, Renewal, IpRenewalDecisionRules.WrittenCode, IpRenewalPeriodStanding.Open));
         Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
         Option(Row, "sprk_decisionactor").Should().Be(IpRenewalDecisionRules.ActorUser);
         Row.GetAttributeValue<EntityReference>("sprk_decidedbyid").Id.Should().Be(Decider, "the decider is the record's confirmed-by");
@@ -197,7 +197,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         await Decide(IpRenewalDecisionKey.Pay);
 
         (await Decide(IpRenewalDecisionKey.Pay)).Should()
-            .Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode));
+            .Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().ContainSingle();
     }
 
@@ -241,7 +241,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Decide(IpRenewalDecisionKey.Pay, recordId: recordId);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionRecordInvalidCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.DecisionRecordInvalidCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalDecisionRules.DecisionRecordInvalidCode));
     }
@@ -271,7 +271,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Decide(IpRenewalDecisionKey.Pay);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.NotFoundCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.NotFoundCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
     }
 
@@ -292,7 +292,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var first = await Decide(IpRenewalDecisionKey.Pay);
 
-        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode));
+        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode, IpRenewalPeriodStanding.Open));
         Row.Contains("sprk_decision").Should().BeFalse("nothing was written");
         (await Decide(IpRenewalDecisionKey.Pay)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         Row.GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 7, 1), "W3's dates stand");
@@ -384,6 +384,13 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     private EntityCollection Query(QueryExpression q)
     {
+        // The re-send's record search (task 064) is the one query with several conditions.
+        if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Count > 1)
+        {
+            _recordSearches.Add(q);
+            return _recordSearchFault is { } fault ? throw fault : Matching(_records.Values.Select(Copy), q);
+        }
+
         var condition = q.Criteria.Conditions.Single();
         var value = (Guid)condition.Values.Single();
         var table = q.EntityName switch

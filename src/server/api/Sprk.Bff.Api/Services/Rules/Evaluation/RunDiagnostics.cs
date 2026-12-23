@@ -36,6 +36,9 @@ internal static class RunDiagnostics
 
             // Informational: a cycle did not start because the right was at a stage outside its start stages. Never a review item, never blocking.
             [PlanDiagnosticKind.NotStarted] = RunDiagnosticSeverity.Info,
+
+            // Informational (task 405c): the right's renewal scope is off, so nothing is planned for it. A setting somebody chose, not a problem.
+            [PlanDiagnosticKind.ScopeOff] = RunDiagnosticSeverity.Info,
         };
 
     /// <summary>The severity of <paramref name="kind"/>: its table entry, or Review for a kind nobody classified yet (visible, never silent).</summary>

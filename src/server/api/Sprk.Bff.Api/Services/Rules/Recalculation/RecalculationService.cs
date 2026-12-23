@@ -705,14 +705,14 @@ internal sealed class RecalculationService
 
             if (!byKey.Remove(key, out var intent))
             {
-                if (IsMovable(row))
+                if (IsMovable(row, input.ActionId))
                     diff.Items.Add(ChangeSetItem.Superseded(row.Id, matchKey));
                 continue;
             }
 
             // D12: a closed, completed or Pending Task is never moved, but its new-version intent id is still claimed, so a rule version change
             // never brings back an obligation already completed, closed or awaiting confirmation.
-            var changes = IsMovable(row) ? Changes(row, intent, matchKey, engineVersion, calendarVersion, input.ActionRightId) : [];
+            var changes = IsMovable(row, input.ActionId) ? Changes(row, intent, matchKey, engineVersion, calendarVersion, input.ActionRightId) : [];
             if (changes is null)
             {
                 diff.ErrorTasks.Add([row.Id]);
@@ -739,6 +739,15 @@ internal sealed class RecalculationService
 
         foreach (var ((ruleKey, memberKey), intent) in byKey)
         {
+            // Task 405c: a do-not-renew period plans two alternatives and a run creates one. Once a Task of one side exists, the other side is not
+            // a Task that is missing. With neither, both possibilities are listed (apply creates none of them).
+            if (intent.Alternative is { } side && planned.Any(o => o.Alternative is { } other && other != side
+                    && string.Equals(o.Rule.RuleKey, ruleKey, StringComparison.Ordinal) && PlanExecutor.SamePeriod(o.MemberKey, memberKey)
+                    && matched.ContainsKey((ruleKey, o.MemberKey))))
+            {
+                continue;
+            }
+
             var key = new ChangeSetMatchKey(input.ActionId, ruleKey, memberKey);
             if (key.Problem() is not null || !Spaarke.Rules.Canonical.ContentHash.IsWellFormed(intent.IntentId))
             {
@@ -797,8 +806,13 @@ internal sealed class RecalculationService
     /// <see cref="EventStatusCode.IsOpenWork"/> (THE definition: Draft, Open, On Hold, Reassigned); Completed and Closed are Active but
     /// finished, so they are never moved (D12: they are only claimed). A status that was not read is not open work (fail closed).
     /// </summary>
-    /// <remarks>One rule with apply's and rollback's write-time re-check (<see cref="EngineEventUpdate.RequireOpenWork"/>, uac-r2 pass 1 F1-1).</remarks>
-    private static bool IsMovable(Entity row) => EngineTaskRow.IsOpenWork(row);
+    /// <remarks>
+    /// One rule with apply's and rollback's write-time re-check (<see cref="EngineEventUpdate.RequireOpenWork"/>, uac-r2 pass 1 F1-1). Task 405c: a
+    /// do-not-pay record Task (<see cref="EngineTaskRow.IsDoNotPayRecord"/>) is treated as closed even when a person reopened it: it is a record,
+    /// not a deadline, so it is never moved or superseded (narrower than the write-time check, which never sees an item for it).
+    /// </remarks>
+    private static bool IsMovable(Entity row, Guid actionId) =>
+        EngineTaskRow.IsOpenWork(row) && !EngineTaskRow.IsDoNotPayRecord(row, actionId);
 
     private static DateOnly? DateOf(Entity row, string column) =>
         row.GetAttributeValue<DateTime?>(column) is { } stored ? DateOnly.FromDateTime(stored) : null;

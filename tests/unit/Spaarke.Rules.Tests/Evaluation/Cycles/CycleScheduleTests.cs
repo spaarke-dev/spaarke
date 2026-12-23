@@ -58,6 +58,9 @@ public sealed class CycleScheduleTests
             ["asset.renewal.lastPaidOn"] = FactValue.Null,
             ["asset.renewal.openPeriodNumber"] = Int(open),
             ["asset.parent"] = FactValue.Null,
+            ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
+            ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
+            ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
         };
         foreach (var (name, value) in extra)
         {
@@ -181,6 +184,9 @@ public sealed class CycleScheduleTests
         ("asset.filingType.routeCode", FactValue.OfText("NATIONAL")),
         ("asset.dates.registration", FactValue.OfDate(registration)),
         ("asset.renewal", FactValue.Null),
+        ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
+        ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
+        ("asset.renewalInstruction.fromPeriod", FactValue.Null),
     ]);
 
     [Fact(DisplayName = "AC-2: a US trademark gets its Section 8/15 declaration Task and its Section 8/9 renewal Task")]
@@ -606,6 +612,9 @@ public sealed class CycleScheduleTests
         ("asset.renewal.lastPaidPeriod", FactValue.OfInteger(2)),
         ("asset.renewal.lastPaidOn", FactValue.Null),
         ("asset.renewal.openPeriodNumber", FactValue.Null),
+        ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
+        ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
+        ("asset.renewalInstruction.fromPeriod", FactValue.Null),
     ]);
 
     public static TheoryData<string?, string> TrademarkOrigins() => new()
@@ -918,6 +927,227 @@ public sealed class CycleScheduleTests
 
         // renewal: null (no renewal row) is "no history".
         Assert.Single(Run(Maintenance(), With(facts, ("asset.renewal", FactValue.Null))).Intents.OfType<RaiseRenewalIntent>());
+    }
+
+    // ── task 405c: renewal scope, do not renew, and the period's latest decision ─────────────────────────────────────
+
+    private const string ScopeCode = "asset.renewalScope.code";
+    private const string InstructionCode = "asset.renewalInstruction.code";
+    private const string InstructionFrom = "asset.renewalInstruction.fromPeriod";
+
+    /// <summary>The maintenance rule with an instruction Task type, reminders and assignee roles: everything a closed record must not carry over.</summary>
+    private static JsonObject Instructed() => Maintenance(c =>
+    {
+        c["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+        c["instructionLead"] = "P1M";
+        c["instructionCloseMode"] = "quick";
+        c["reminders"] = "STANDARD";
+        c["assignees"] = JsonNode.Parse("{\"assignedTo1\":\"assignedAttorney2\"}");
+    });
+
+    private static FactSnapshot Scoped(string scope, string instruction = "ASK", long? from = null, long? lastRecorded = null, long? lastPaid = null, long? open = null) =>
+        Patent(Date("2023-08-15"), lastRecorded, lastPaid, open,
+            [(ScopeCode, FactValue.OfText(scope)), (InstructionCode, FactValue.OfText(instruction)), (InstructionFrom, Int(from))]);
+
+    private static IEnumerable<string> Members(OutcomePlan plan) => plan.Intents.Select(i => i.MemberKey);
+
+    [Theory(DisplayName = "405c must-fire: scope Off, or a scope the engine does not know, plans no intent and says so once, for information")]
+    [InlineData("OFF", "Renewal planning is off for the right (renewal scope OFF).")]
+    [InlineData("PROVIDER_X", "The right's renewal scope PROVIDER_X is not one the engine knows, so it is treated as off.")]
+    [InlineData("monitor_only", "The right's renewal scope monitor_only is not one the engine knows, so it is treated as off.")]
+    public void Scope_Off_PlansNothingAndSaysSo(string scope, string message)
+    {
+        foreach (var rule in new[] { Maintenance(), Instructed() })
+        {
+            var plan = Run(rule, Scoped(scope, "DO_NOT_RENEW"));
+
+            Assert.Empty(plan.Intents);
+            var diagnostic = Assert.Single(plan.Diagnostics);
+            Assert.Equal(PlanDiagnosticKind.ScopeOff, diagnostic.Kind);
+            Assert.Equal("US-PAT-MAINTENANCE", diagnostic.RuleKey);
+            Assert.StartsWith(message, diagnostic.Message, StringComparison.Ordinal);
+            Assert.Empty(diagnostic.MissingFacts);
+        }
+    }
+
+    [Fact(DisplayName = "405c: scope Off is decided before anything else, so a right with missing facts reports Off, not the missing facts")]
+    public void Scope_Off_BeforeMissingFacts()
+    {
+        var facts = Without(Scoped("OFF"), "asset.renewal.lastRecordedPeriod", "asset.renewal.lastPaidPeriod", "asset.renewal.openPeriodNumber", "asset.status.stageCode", InstructionCode);
+        Assert.Equal(PlanDiagnosticKind.ScopeOff, Assert.Single(Run(Maintenance(), facts).Diagnostics).Kind);
+    }
+
+    [Theory(DisplayName = "405c must-fire: Monitor only plans the period, /due and /grace and no /instruction, whatever the standing instruction says")]
+    [InlineData("ASK")]
+    [InlineData("PAY_AUTO")]
+    [InlineData("DO_NOT_RENEW")]
+    [InlineData("PAID_OTHER_CHANNEL")]
+    public void Scope_MonitorOnly_NoInstructionTask(string instruction)
+    {
+        var plan = Run(Instructed(), Scoped("MONITOR_ONLY", instruction));
+
+        Assert.Empty(plan.Diagnostics);
+        Assert.Equal(["period:1", "period:1/due", "period:1/grace"], Members(plan));
+        Assert.All(plan.Intents.OfType<CreateTaskIntent>(), t => Assert.Null(t.ClosedOutcome));
+
+        // The trace names the scope that changed the plan, and not the instruction, which was not read.
+        Assert.All(plan.Intents, i => Assert.Equal("MONITOR_ONLY", TraceFact(i, ScopeCode)));
+        Assert.All(plan.Intents, i => Assert.DoesNotContain(i.Trace.Facts, f => f.Name == InstructionCode));
+
+        // Without the instruction facts at all: the same period, because the provider decides.
+        Assert.Equal(Members(plan), Members(Run(Instructed(), Without(Scoped("MONITOR_ONLY"), InstructionCode, InstructionFrom))));
+    }
+
+    [Theory(DisplayName = "405c must-fire: a Monitor only plan of a rule with no instruction Task type is the plan made before task 405c, byte for byte (the pinned plan), whatever the instruction says")]
+    [InlineData("ASK")]
+    [InlineData("PAY_AUTO")]
+    [InlineData("DO_NOT_RENEW")]
+    [InlineData("PAID_OTHER_CHANNEL")]
+    public void Scope_MonitorOnly_NoInstructionTaskType_PlansTheSameBytes(string instruction)
+    {
+        var plan = Run(Maintenance(), Scoped("MONITOR_ONLY", instruction));
+
+        Assert.Equal(PlanJson.Canonical(Run(Maintenance(), Scoped("ENGINE_MANAGED"))), PlanJson.Canonical(plan));
+        Assert.Equal(EligiblePlanHash, PlanJson.Hash(plan));
+    }
+
+    [Theory(DisplayName = "405c must-fire: a missing renewal scope (absent or null) plans nothing and names the fact")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Scope_Missing_PlansNothing(bool absent)
+    {
+        var facts = absent ? Without(Scoped("OFF"), ScopeCode) : With(Scoped("OFF"), (ScopeCode, FactValue.Null));
+        foreach (var rule in new[] { Maintenance(), Instructed() })
+        {
+            var plan = Run(rule, facts);
+            Assert.Empty(plan.Intents);
+            var diagnostic = Assert.Single(plan.Diagnostics);
+            Assert.Equal(PlanDiagnosticKind.MissingFact, diagnostic.Kind);
+            Assert.Equal([ScopeCode], diagnostic.MissingFacts);
+        }
+    }
+
+    [Fact(DisplayName = "405c: a missing standing instruction of an Engine-managed right is a missing fact, also for a rule with no instruction Task type")]
+    public void Instruction_Missing_PlansNothing()
+    {
+        var plan = Run(Maintenance(), Without(Scoped("ENGINE_MANAGED"), InstructionCode, InstructionFrom));
+        Assert.Empty(plan.Intents);
+        Assert.Equal([InstructionCode, InstructionFrom], Assert.Single(plan.Diagnostics).MissingFacts);
+    }
+
+    [Theory(DisplayName = "405c must-fire: Do not renew plans the period, ONE Task created closed as Abandoned and, as the marked other alternative, the ordinary open due and grace Tasks; never an instruction Task")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DoNotRenew_CarriesBothAlternatives(bool declaresInstructionTask)
+    {
+        var rule = declaresInstructionTask ? Instructed() : Maintenance(c => c["reminders"] = "STANDARD");
+        var asked = Run(rule, Scoped("ENGINE_MANAGED"));
+        var plan = Run(rule, Scoped("ENGINE_MANAGED", "DO_NOT_RENEW"));
+
+        Assert.Empty(plan.Diagnostics);
+        Assert.Equal(["period:1", "period:1/do-not-pay", "period:1/due", "period:1/grace"], Members(plan));
+        var record = Tasks(plan)["period:1/do-not-pay"];
+        var due = Tasks(asked)["period:1/due"];
+        Assert.Equal(PlanAlternative.DoNotPayRecord, record.Alternative);
+
+        // uac-r2 2026-12-22: the other side is the period's ordinary Tasks, their ids included (so an earlier plan's Tasks are the same claims),
+        // open, with their reminders and assignees; only the mark and the trace differ.
+        foreach (var member in new[] { "period:1/due", "period:1/grace" })
+        {
+            var (open, ordinary) = (Tasks(plan)[member], Tasks(asked)[member]);
+            Assert.Equal(ordinary.IntentId, open.IntentId);
+            Assert.Equal(PlanAlternative.OpenTasks, open.Alternative);
+            Assert.Null(open.ClosedOutcome);
+            Assert.Equal(ordinary with { Alternative = PlanAlternative.OpenTasks, Trace = open.Trace }, open);
+        }
+
+        Assert.Equal(4, plan.Intents.Select(i => i.IntentId).Distinct().Count());
+        Assert.Equal(ContentCompletionOutcome.Abandoned, record.ClosedOutcome);
+        Assert.Equal(PlanEventKind.Task, record.EventKind);
+        Assert.Equal(due.TypeCode, record.TypeCode);
+        Assert.Equal(due.DueDate, record.DueDate);
+        Assert.Equal(due.ComputedDate, record.ComputedDate);
+        Assert.Null(record.Reminders);
+        Assert.Null(record.Assignees);
+        Assert.NotEqual(due.IntentId, record.IntentId);
+
+        // The renewal itself is the period's as usual, and the trace says why there is no open Task.
+        Assert.Equal(Raise(asked) with { Trace = Raise(plan).Trace }, Raise(plan));
+        Assert.All(plan.Intents, i => Assert.Equal("DO_NOT_RENEW", TraceFact(i, InstructionCode)));
+
+        // Every other Task is open work.
+        Assert.All(asked.Intents.OfType<CreateTaskIntent>(), t => Assert.Null(t.ClosedOutcome));
+        Assert.All(asked.Intents.OfType<CreateTaskIntent>(), t => Assert.Null(t.Alternative));
+
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
+        Assert.Contains("\"closedOutcome\":\"Abandoned\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"alternative\":\"DoNotPayRecord\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"alternative\":\"OpenTasks\"", json, StringComparison.Ordinal);
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(json)));
+    }
+
+    [Fact(DisplayName = "405c must-not-fire: a rule with no instruction Task type and ASK or PAY_AUTO plans exactly what it did before (the pinned plan)")]
+    public void Ask_PlansTheSameBytes()
+    {
+        foreach (var instruction in new[] { "ASK", "PAY_AUTO" })
+        {
+            var plan = Run(Maintenance(), Scoped("ENGINE_MANAGED", instruction));
+            Assert.Equal(EligiblePlanHash, PlanJson.Hash(plan));
+            Assert.DoesNotContain("closedOutcome", System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan)), StringComparison.Ordinal);
+            Assert.DoesNotContain("alternative", System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan)), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Theory(DisplayName = "405c: Do not renew decides from its first period on: a period below it is planned as before, byte for byte")]
+    [InlineData(1L, true)]
+    [InlineData(2L, true)]
+    [InlineData(3L, false)]
+    public void DoNotRenew_FromPeriod(long from, bool decides)
+    {
+        var plan = Run(Maintenance(), Scoped("ENGINE_MANAGED", "DO_NOT_RENEW", from, lastRecorded: 1, lastPaid: 1));
+        if (decides)
+        {
+            Assert.Equal(["period:2", "period:2/do-not-pay", "period:2/due", "period:2/grace"], Members(plan));
+            return;
+        }
+
+        Assert.Equal(["period:2", "period:2/due", "period:2/grace"], Members(plan));
+        Assert.Equal(PlanJson.Hash(Run(Maintenance(), Scoped("ENGINE_MANAGED", lastRecorded: 1, lastPaid: 1))), PlanJson.Hash(plan));
+    }
+
+    [Fact(DisplayName = "405c: a period paid by another channel (parameter 14b) stays the row alone, also under Do not renew: there is nothing to decide")]
+    public void DoNotRenew_PaidOtherChannel_RowOnly()
+    {
+        var rule = Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true);
+        var facts = Patent(Date("2024-09-18"), 3, 3, extra:
+            [(InstructionCode, FactValue.OfText("DO_NOT_RENEW")), ("asset.renewalInstruction.serviceStartDate", FactValue.OfDate(Date("2025-01-01")))]);
+        var plan = Run(rule, facts, baseDate: Date("2024-09-18"));
+        Assert.Equal(["period:4"], Members(plan));
+        Assert.True(Raise(plan).PaidOtherChannel);
+    }
+
+    [Fact(DisplayName = "405c (D2): the plan follows the period's latest decision through IP's renewal state: abandoned plans nothing; reversed plans it again; paid plans the next; on hold plans the same")]
+    public void LatestDecision_FollowsTheRenewalState()
+    {
+        // Annuities of a right filed 2020-05-20, periods 1 and 2 paid; period 3 is the one decided.
+        OutcomePlan Plan(long? recorded, long? paid, long? open) => Run(Annuity(), Patent(Date("2024-09-18"), recorded, paid, open), baseDate: Date("2024-09-18"));
+
+        var first = Plan(2, 2, 3);
+        Assert.Equal(["period:3", "period:3/due"], Members(first));
+
+        Nothing(Plan(3, 2, null)); // abandoned: recorded, not paid
+
+        // Reversed: IP opens the row again, and the period is planned again with the same ids (the claims find the same rows).
+        var reversed = Plan(2, 2, 3);
+        Assert.Equal(PlanJson.Canonical(first), PlanJson.Canonical(reversed));
+
+        Assert.Equal(["period:4", "period:4/due"], Members(Plan(3, 3, null))); // then paid
+
+        // On hold: the row stays open (a hold records nothing), so the same period is planned.
+        Assert.Equal(["period:3", "period:3/due"], Members(Plan(2, 2, 3)));
+
+        // A do-not-renew period that IP recorded as abandoned plans nothing more: the record Task is not planned twice.
+        Nothing(Run(Annuity(), Patent(Date("2024-09-18"), 3, 2, extra: [(InstructionCode, FactValue.OfText("DO_NOT_RENEW"))]), baseDate: Date("2024-09-18")));
     }
 
     // ── re-entry through the completion Action (task 108) ───────────────────────────────────────────────────────────

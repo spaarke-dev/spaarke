@@ -46,6 +46,9 @@ internal sealed class ComputeDeadlinesTool : McpToolDefinition
         + "Not for: creating, changing, confirming or closing docket items or Tasks; explaining an existing Task (use spaarke_explain_deadline); "
         + "only the list of rules that apply (use spaarke_list_applicable_rules).";
 
+    /// <summary>Said on the line of each side of a renewal period the client does not renew: both are listed, one execution creates one side at most, and a later one may create the other.</summary>
+    internal const string AlternativeText = "one of two possibilities for this period (one execution creates at most one; a later one may create the other)";
+
     private static readonly JsonElement InputSchema = RulesToolSupport.ActionInputSchema();
 
     public override McpServerTool Create(IServiceProvider services)
@@ -120,7 +123,7 @@ internal sealed class ComputeDeadlinesTool : McpToolDefinition
                 RulesToolSupport.Short(intent.RuleKey)!, intent.RuleVersion,
                 RulesToolSupport.Short(intent.TypeCode), RulesToolSupport.Short(intent.MemberKey), intent.DueDate, intent.FinalDueDate,
                 WorklistItemSummary.Clip(intent.Explanation, RulesToolSupport.IntentExplanationBytes) ?? string.Empty);
-            var line = LineOf(row);
+            var line = LineOf(row, intent.Alternative is not null);
             var cost = RulesToolSupport.CostOf(row) + RulesToolSupport.TextCostOf(line);
             if (spent + cost > RulesToolSupport.RowBudgetBytes)
             {
@@ -160,8 +163,11 @@ internal sealed class ComputeDeadlinesTool : McpToolDefinition
         return DecisionToolCall.Success(string.Join("\n", text), body);
     }
 
-    /// <summary>One planned item on one line: kind, type, due dates, rule and gate. Codes, keys and dates only (single-lined).</summary>
-    internal static string LineOf(IntentRow row)
+    /// <summary>
+    /// One planned item on one line: kind, type, due dates, rule and gate, and for a side of a period the client does not renew that it is one of
+    /// two possibilities (task 405c). Codes, keys, dates and that fixed text only (single-lined).
+    /// </summary>
+    internal static string LineOf(IntentRow row, bool alternative)
     {
         var parts = new List<string> { McpText.SingleLine(row.Kind) };
         if (row.TypeCode is not null)
@@ -181,6 +187,11 @@ internal sealed class ComputeDeadlinesTool : McpToolDefinition
 
         parts.Add($"rule {McpText.SingleLine(row.RuleKey)} v{row.RuleVersion.ToString(CultureInfo.InvariantCulture)}");
         parts.Add($"gate {McpText.SingleLine(row.Gate)}");
+        if (alternative)
+        {
+            parts.Add(AlternativeText);
+        }
+
         return string.Join(", ", parts);
     }
 

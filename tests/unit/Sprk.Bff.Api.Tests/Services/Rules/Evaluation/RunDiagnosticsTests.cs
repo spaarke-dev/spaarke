@@ -18,10 +18,11 @@ public class RunDiagnosticsTests
     }
 
     [Fact]
-    public void NotStarted_is_informational_and_the_other_kinds_ask_for_review()
+    public void NotStarted_and_ScopeOff_are_informational_and_the_other_kinds_ask_for_review()
     {
         RunDiagnostics.SeverityOf(PlanDiagnosticKind.NotStarted).Should().Be(RunDiagnosticSeverity.Info);
-        foreach (var kind in Enum.GetValues<PlanDiagnosticKind>().Where(k => k != PlanDiagnosticKind.NotStarted))
+        RunDiagnostics.SeverityOf(PlanDiagnosticKind.ScopeOff).Should().Be(RunDiagnosticSeverity.Info, "task 405c: a scope somebody set is not a problem to review");
+        foreach (var kind in Enum.GetValues<PlanDiagnosticKind>().Where(k => k is not (PlanDiagnosticKind.NotStarted or PlanDiagnosticKind.ScopeOff)))
         {
             RunDiagnostics.SeverityOf(kind).Should().Be(RunDiagnosticSeverity.Review, kind.ToString());
         }

@@ -139,6 +139,22 @@ internal static class EngineTaskRow
         }
     }
 
+    /// <summary>
+    /// Task 405c (uac-r2 ruling): whether <paramref name="row"/> is a renewal period's do-not-pay record Task, whatever its status says now. It is
+    /// created closed; a person can reopen it natively, and an open one is still a record, never a live renewal deadline, so the miss sweep and
+    /// recalculation leave it alone. Asked of the member key its intent key binds (<see cref="CreatingVersionOf(Entity, Guid)"/> under
+    /// <paramref name="actionId"/>, its source Action), never of <c>sprk_memberkey</c> alone: a <c>/due</c> Task given this member key natively no
+    /// longer matches its intent key, so it is not excused. No Action, or a column that was not read, answers <see langword="false"/> (the row is
+    /// treated as a live Task).
+    /// </summary>
+    internal static bool IsDoNotPayRecord(Entity row, Guid? actionId)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return Spaarke.Rules.Evaluation.Cycles.CycleMemberKeys.IsDoNotPayRecord(row.GetAttributeValue<string>(EngineEventColumns.MemberKey))
+               && actionId is { } action && action != Guid.Empty
+               && CreatingVersionOf(row, action) is not null;
+    }
+
     /// <summary>The highest stamped rule version <see cref="CreatingVersionOf(string, Guid, string, int, string)"/> walks back from (a bound on the per-row hashing, never reached by real content).</summary>
     internal const int MaxRuleVersion = 1000;
 }

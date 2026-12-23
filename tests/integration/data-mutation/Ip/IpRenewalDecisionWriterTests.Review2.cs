@@ -67,7 +67,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Decide(IpRenewalDecisionKey.Pay, recordId: staleId, at: At.AddDays(1));
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode),
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode, IpRenewalPeriodStanding.Open),
             "retryable: the engine re-reads the row and keys the Pay on the Hold it follows");
         Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionHold);
 
@@ -178,7 +178,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var retry = await Decide(IpRenewalDecisionKey.Pay, recordId: id, at: at);
 
-        retry.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode));
+        retry.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, Renewal, IpRenewalDecisionRules.AlreadyWrittenCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().ContainSingle();
     }
 
@@ -234,7 +234,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         Instruct(_rights[Right], DoNotRenew);
         _lease.LoseOnRenew = 1;
 
-        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.LeaseLostCode));
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.LeaseLostCode, IpRenewalPeriodStanding.Open));
         _standingRecords.Requests.Should().BeEmpty();
         _transactions.Should().BeEmpty();
     }
@@ -245,7 +245,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         Instruct(_rights[Right], DoNotRenew);
         _lease.LoseOnRenew = 2;
 
-        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.LeaseLostCode));
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.LeaseLostCode, IpRenewalPeriodStanding.Open));
         _records.Should().ContainKey(StandingRecordOf(IpRenewalDecisionKey.DoNotRenew));
         _transactions.Should().BeEmpty();
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalDecisionRules.StandingRecordUnappliedCode)
@@ -279,7 +279,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Standing();
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.UnavailableCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.UnavailableCode, IpRenewalPeriodStanding.Open));
         var recordId = StandingRecordOf(IpRenewalDecisionKey.DoNotRenew);
         _records.Should().ContainKey(recordId);
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalDecisionRules.StandingRecordUnappliedCode)
