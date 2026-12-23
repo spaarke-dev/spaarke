@@ -463,6 +463,8 @@ public sealed class RateCardImportEndpointsTests
         var unknown = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={unknownVersion}&name=Card", content: Upload(new byte[] { 1 })));
 
         host.Files.HideVersion(VersionId, ProcedureId); // Write on its Procedure is held
+        host.VersionBelongsTo(VersionId, ProcedureId);
+        host.Entities.Invocations.Clear();
         var hidden = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={VersionId}&name=Card", content: Upload(new byte[] { 1 })));
 
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -472,6 +474,7 @@ public sealed class RateCardImportEndpointsTests
         host.Files.Probe.Calls.Select(c => (c.Set, c.Id)).Should().Contain(
             new[] { (StoredFileSchema.ProcedureVersionEntitySet, unknownVersion), (StoredFileSchema.ProcedureVersionEntitySet, VersionId) },
             "the version rights are asked for an unknown id too");
+        host.Entities.Invocations.Should().BeEmpty("the no-Read answer is returned before the version is read");
         host.Access.Calls.Should().NotContain(c => c.Set == "sprk_procedures");
         host.Service.VerifyNoOtherCalls();
     }

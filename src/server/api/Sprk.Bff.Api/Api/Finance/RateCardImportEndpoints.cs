@@ -138,7 +138,7 @@ public static class RateCardImportEndpoints
     /// from "no answer"). The Procedure is read server-side from the stored version. Added AFTER the route's <c>AddFinanceAuthorizationFilter</c>
     /// (step 0 and the table privileges run first). Task 116 fix round 2: before that, the caller's own rights on the VERSION are asked as the
     /// user for every id (<see cref="ProcedureEndpoints.CallerVersionRightsAsync"/>): an unknown version, one with no Procedure and one the caller
-    /// cannot read are the same 404 <c>procedure.version_not_found</c>; no answer is 403 <c>system_failure</c> for every id; Read without Write
+    /// cannot read are the same 404 <c>procedure.version_not_found</c>; no answer to that question is 403 <c>system_failure</c> for every id; Read without Write
     /// is 403. Only then the Procedure check and the handler
     /// (whose 400 <c>ratecard.procedure_version_invalid</c> covers a readable version that is not a Draft of a rate card Procedure). A fault
     /// reading the version is a 403 <c>system_failure</c> (fail closed).
@@ -157,8 +157,9 @@ public static class RateCardImportEndpoints
             }
 
             // 116 fix round 2: the caller's own rights on the VERSION, asked as the user, before any answer that depends on the version, for
-            // every id (an unknown one too): a missing or unreadable version is the same 404, no answer the same 403, both before the version is
-            // read (ISS-082: a fault cannot tell a known id from an unknown one); Read without Write 403. Then the Procedure check.
+            // every id (an unknown one too): a missing or unreadable version is the same 404, no answer to the version question the same 403, both
+            // before the version is read (ISS-082). The Write question comes only for a version the caller can read, after its Procedure is read:
+            // no answer there is that 403 too, Read without Write is 403. Then the Procedure check.
             var (denied, answerNow) = await ProcedureEndpoints.CallerVersionRightsAsync(
                 http.RequestServices.GetRequiredService<StoredFileService>(), versionId, ProcedureEndpoints.VersionNotFoundForDraft, http,
                 http.RequestServices.GetService<ILogger<FinanceAuthorizationFilter>>() ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,

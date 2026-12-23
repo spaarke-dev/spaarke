@@ -854,7 +854,8 @@ public static class ProcedureEndpoints
 
     /// <summary>
     /// In this order: the caller's Read on the version (no Read is the unknown-id 404, no answer 403 <c>system_failure</c>, for every id alike),
-    /// the version under this Procedure (that same 404), the caller's Write on its Procedure (403; ISS-082), the version's state (409), then the size (Content-Length before the body is buffered, the server's cap while it
+    /// the version under this Procedure (that same 404), the caller's Write on its Procedure (403; ISS-082; asked only for a version the caller
+    /// can read, whose Procedure is read first, so its no answer, also 403 <c>system_failure</c>, comes only for such a version), the version's state (409), then the size (Content-Length before the body is buffered, the server's cap while it
     /// is read, the file's own length after). A drafted version's drafted state is reset before anything is staged (owner ruling 2026-11-10:
     /// a new file makes the version draftable again); if that fails, nothing is stored. The bytes go through
     /// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's right to change the version again, owner, stage, row, flip, the
