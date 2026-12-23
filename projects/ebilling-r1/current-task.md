@@ -20,7 +20,7 @@
 - **PR #4470 (ISS-084, #4466)** rate card rights for billing administrators. Worktree `C:\wt084`; head **87172339e7d2ac830f0a331e08a95a6879b8a1e7, hold it** (master with #4460 is in).
   - uac-r2's pass (2026-12-22): CHANGES. Item 1 (Write on the version) is #4460's change, uac-r2 agrees. Items 2 to 6 and the publish check are written.
   - Publish: Draft, Active and Superseded versions allowed (the last two stay in force for their window; refusing would leave a version published with a Draft card without rates); Retired or unknown refused; last write conditional on the card's row version.
-  - Told on 2026-12-23: uac-r2, ontology-r1 (asked whether its AGREE holds), provisioning-r1. Local tests: 0 failed (ArchTests subset only; CI runs all). Then the owner's go to merge.
+  - Told on 2026-12-23: uac-r2, ontology-r1 (AGREE holds at this head), provisioning-r1. Local tests: 0 failed (ArchTests subset only; CI runs all). Then the owner's go to merge.
   - Dev order: role script, then BFF build, each on the owner's go in uac-r2's session. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
 - **ISS-083 (#4465)** version publish ignores rate cards. Nothing coded; `C:\wt083` is clean. Build after #4460 merges, own PR, one uac-r2 pass plus ontology-r1. #4460 is merged; waits for the owner question below.
 - **ISS-080 (#4432)** PR #4443 merged as 6dac9a3139, NOT live. uac-r2 runs the owner-team script and the build on the owner's gos in its session. Do not test Procedure create before its LIVE notice. #4432 stays open for the page title shown on a definite failure.
