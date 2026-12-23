@@ -696,6 +696,16 @@ Also covers a period whose record no longer exists (rules-engine-r1, same day): 
 Read only, on DEV, in uac-r2's session, on the owner's go (uac-r2, 2026-12-22). Ask uac-r2 for the run after renewal history slice 2 is merged.
 1. The one renewal query of `IpRenewalHistorySource.ReadRowsAsync` with 200 and with 400 ids answers, in one page.
 2. How Dataverse fills `createdby` and `createdonbehalfby` for each kind of impersonation. DEV must already hold such rows; creating one is a write and a separate go.
+3. A read of one column answers the row version (`versionnumber`), and which fault each case gives: a version mismatch, an id that is taken, a row that is not there, a time-out.
+
+**Before the switch (uac-r2, 2026-12-23).** W3 renews the right's lease just before each transaction: built on ip-r1/renewal-lease-confirm, in review.
+
+**Later, each before the code that needs it (uac-r2, 2026-12-23).**
+- With engine 405s: the test with a read that times out as a cancellation, for the would-create path.
+- Before the first update-race test on it: the fake Dataverse of `RaiseRenewalHandlerTests` enforces row versions.
+- Before the first production caller of `IpFactSource.ReadManyAsync`: one right whose creators cannot be read does not fail the whole batch.
+- 064c-2: the closure route checks the caller's access before it shows any answer of W5.
+- At the switch: a run that ended Failed with `ip_renewal.changed` is started again by the daily check (engine 405o), at most once a day and three times, and shown to a person from the first repeat.
 
 ## DEF-47: record a period as Not payable or Cancelled (https://github.com/spaarke-dev/spaarke/issues/4475)
 
