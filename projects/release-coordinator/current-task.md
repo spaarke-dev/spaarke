@@ -7,14 +7,9 @@
 
 | Field | Value |
 |---|---|
-| **Active** | PCF deploy for messaging-r4 (#4502), from master `b6e96807ac` (#4556), worktree `C:\wtpcf-b6e96807` |
-| **Status** | CommunicationMessageActions 1.0.14: imported 22:01Z and again 22:05Z, **registry row still 1.0.13**. CommunicationConversationPanel 1.18.18: building, not imported |
-| **Next action** | Find why the registry row does not update (below); then import the panel, verify, log, notify messaging, remove the worktree |
-
-### Open problem: control registry row stays at 1.0.13
-Solution version (1.0.14), import jobs (100%, no failure) and live `bundle.js` (sha256 `41b1c6a7…4aef826` = the build) are right, but `customcontrols` still holds version and manifest 1.0.13, modified 2026-12-10. The ZIP's manifest says 1.0.14. The panel's row did update on its 2026-12-22 import. Browsers may keep serving the old control. Do not tell messaging it is live until the row says 1.0.14 or the cause is known.
-
-Rollback bytes: `C:\code_files\spaarke-restore-points\dev\webresources\cc_Spaarke.Controls.Communication*`. Previous versions: 1.0.13 and 1.18.17 (source: the parent of `b6e96807ac`).
+| **Active** | Nothing is deploying. Waiting for #4397 to merge |
+| **Last done** | Both messaging PCF controls live and verified on dev (`notes/deploy-log.md`) |
+| **Next action** | When contracts-r2 sends the merge SHA of #4397: release the held PRs, then "Then: the BFF deploy" below |
 
 ## Pull request
 
@@ -29,12 +24,12 @@ Rollback bytes: `C:\code_files\spaarke-restore-points\dev\webresources\cc_Spaark
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 97 `edd015abb0` (`deploy/build97` = master `b52043428c` + unmerged #4397; not on master), since 2026-12-23 13:13:26Z, 245 settings | Build 96 `677b7e8079` from `C:\wtdep96`; no snapshot of 97 yet |
+| BFF | Build 97 `edd015abb0` (`deploy/build97` = master `b52043428c` + unmerged #4397; not on master), since 2026-12-23 13:13:26Z, 245 settings | Build 96 `677b7e8079` from `C:\wtdep96`; no snapshot of 97 yet. OpenAI key rotated 22:05Z: two settings are now Key Vault references; never restore them from an older snapshot |
 | Console `sprk_spaarkeai` | `095fe54491` (merge workflow, 19:58Z; read it back again if a later merge redeployed it) | Restore points |
 | `sprk_communicationconversationpage.html` | `095fe54491` (20:07Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
-| PCF | 24 controls, own versions; the two above in progress | Previous solution version |
+| PCF | 24 controls, own versions; newest CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 (`b6e96807ac`) | Previous solution version |
 
 ## Waiting for the first master BFF build
 
@@ -51,7 +46,7 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 
 1. Read uac-r2's records and copy its gate query (paths in `notes/lessons.md`).
 2. Fix the SHA on master; check Router on it; send it to uac-r2 (access review) and intake; collect OKs from every project in the waiting list.
-3. Snapshot build 97; run the gates; check by name that `Rules:IpRenewals:Enabled`, `Rules:MissSweep:Enabled` and `ContractAgents__EngineOperations__Enabled` are off.
+3. Snapshot build 97 (fresh, after the 22:05Z key rotation); run the gates; check by name that `Rules:IpRenewals:Enabled`, `Rules:MissSweep:Enabled` and `ContractAgents__EngineOperations__Enabled` are off.
 4. Deploy, read back, watch 30 minutes, log, then notices.
 
 **Notices owed after it:** contracts-r2 (dev is free for its read-only check of profile routes and the MCP tool list; the build first brings `7b8aa47543`); intake (non-internal reader view, and #4550); messaging (#4501); word-add-in (timing comparison); rules engine including rre-414; uac-r2 (#4530 refused-share code).

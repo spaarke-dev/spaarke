@@ -53,3 +53,8 @@ Next time: after every BFF read-back, run the ancestor check against `origin/mas
 ## 2026-12-23 — Three branch-only web resources are live
 
 `sprk_wizard_commands`, `sprk_ipadministration`, `sprk_ipright_form.js` (written 2026-12-10) match no master content. `master-deploy` Step 0.5 treats this as a hard stop: find the owner (probably the IP module project) before any unified web-resource deploy.
+
+## 2026-12-23 — The PCF registry row is not evidence of a deploy
+
+After a good import, `customcontrols.version` stayed at the old value for both messaging controls. I re-imported the first one before finding that this is known: `scripts/lib/Publish-SolutionComponents.ps1` (type 66 comment) and `projects/bff-performance-r1/notes/lessons-learned.md` both say so. A scoped publish does not refresh that row.
+**Next time:** verify a PCF deploy by the solution version, the import job, and the sha256 of the live `cc_<namespace>.<control>/bundle.js` against the local build. Ignore the row, and do not read a control's live version from it either (the read-back method above lists `customcontrols`: use the bundle). Candidate: add the bundle check to `pcf-deploy` Step 6.

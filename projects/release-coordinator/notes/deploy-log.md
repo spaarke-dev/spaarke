@@ -2,6 +2,22 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-23 — Dev BFF OpenAI key rotation (settings only; done by claude-code-autonomy-r1, not by this session)
+
+- **What:** `Ai__OpenAiKey` and `DocumentIntelligence__OpenAiKey` on `spaarke-bff-dev` changed from plain values to Key Vault references. Restart 22:05Z, old key revoked 22:07Z (times and the owner's request as reported by that session). No code change: still build 97.
+- **Read back from here ~22:15Z:** both settings are Key Vault references with status Resolved; 245 settings; healthz 200, healthz/dataverse 200, anonymous /api/me 401.
+- **Not checked by anyone yet:** a real AI call through the BFF. If AI fails on dev after 22:05Z, look here first.
+- **Rollback warning:** any settings snapshot taken before 22:05Z holds the revoked key. Never restore these two settings from one. Take the build 97 snapshot fresh.
+
+## 2026-12-23 — PCF CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 at master `b6e96807ac` (#4556, for #4502)
+
+- **Asked by:** messaging-communication-app-r4.
+- **Build:** detached worktree `C:\wtpcf-b6e96807`, `Invoke-PcfBuildProd.ps1`. Both bundles equal the committed ones apart from line endings.
+- **Import:** `Import-SolutionScoped.ps1`, scoped publish. MessageActions 22:01Z and again 22:05Z (same ZIP; the repeat was not needed, see `lessons.md`); ConversationPanel 22:10Z. Jobs 100%, no failures.
+- **Read-back:** solutions 1.0.14 and 1.18.18. Live `bundle.js` = the build: MessageActions 713,453 bytes, sha256 `41b1c6a7…4aef826`, modified 22:06:33Z; ConversationPanel 803,133 bytes, sha256 `d3108f55…93b408b1e`, modified 22:11:09Z. The `customcontrols` rows still read 1.0.13 and 1.18.17: expected, not evidence.
+- **Check after deploy:** messaging's, in its own session, after a hard reload.
+- **Rollback target:** solutions 1.0.13 and 1.18.17, rebuilt from the parent of `b6e96807ac`. Previous live bytes: `C:\code_files\spaarke-restore-points\dev\webresources\cc_Spaarke.Controls.Communication*`.
+
 ## 2026-12-23 — `sprk_communicationconversationpage.html` and `sprk_spaarkeai` at master `095fe54491` (#4549)
 
 - **Asked by:** messaging-communication-app-r4 (no order required against the BFF; uac-r2 agreed the access change at the merged head, per messaging).
@@ -9,7 +25,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **`sprk_spaarkeai` (merge workflow):** run succeeded 19:58Z. Read-back: modified 2026-12-23 19:58:18Z, 6,686,321 bytes, sha256 `57d3a82f…904ee0`, marker present.
 - **Check after deploy:** messaging's, in its own session.
 - **Rollback target:** `C:\code_files\spaarke-restore-points\dev\webresources\sprk_communicationconversationpage-20261215T202339Z.html` (sha256 `1d20b209…cb1610`). `sprk_spaarkeai`: previous live sha256 `7f913522…3e3701` (the `28fa3ef6a6` build); rebuild from that commit.
-- **Still open for this request:** PCF CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 (bump PR #4556, not merged); the BFF part (#4501) with the first master build.
+- **Still open for this request:** the PCF part is done (entry above); the BFF part (#4501) with the first master build.
 
 ## 2026-12-23 — `sprk_recorddecisions` and `sprk_spaarkeai` at master `28fa3ef6a6` (#4534)
 
