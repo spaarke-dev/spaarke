@@ -729,3 +729,9 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - `sprk_issecure` with "leave this row out": right. Document type Email as a mark: accepted for now; the email document shape gets priority, because filed emails are common in exports of document systems.
 - `.msg` and `.eml` with no mark: uac-r2 checked the server side too; no server code treats these names differently for access.
 - **4d-4 is next (two passes).** Its design opens with the 4e conditions: parents before children; level and stamps from one read; every filing Update conditional on the row version; a person's later move is never undone; id plus key refused on every owner or access lookup.
+
+## 2026-12-23: full run on slice 4d-3, one guard failure fixed in 017471878f
+
+- `RefusedColumnAdvice` used `PrivateContextReference.All`; `PrivateContextColumnGuardTests` allows that only in listed files. It now asks `IsPrivate(row)`, an allowed call; the guard is unchanged.
+- Effect: a private message is told to stay out of the file whichever of its columns is refused first. uac-r2 was sent the diff.
+- **Lesson:** run the full ArchTests, not a related subset, before asking a reviewer to agree.
