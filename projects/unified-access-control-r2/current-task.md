@@ -15,8 +15,8 @@
 | **NEXT ACTION** | No open owner question; the DEV import test is done (decisions.md). Heads as they arrive: IP field security: script AGREED c2b8f89fab, next their complete run and CI job, then the DEV dry run counts, then I ask the owner per target, IP reinstatement R1a (final head, two passes; ip-r1/reinstatement-route), rules 405h slices 2-4 with the second seal answer (two passes), 405d design note, merge commits of #4397, #4555 (AGREED c1db2b1570), #4506, #4525; #4397 AGREED 47b2ac7756 (they merge on clean CI); onboarding 4e-1 head (one pass), 4e-2 (two); word-add-in 167 when built (one); #4228 before the next SpaarkeMaster release; #4559 AGREED a32e6cd958, on hold until the SpaarkeMaster release with the profile. The coordinator sends me the build 98 SHA for the access review. Mine: the Delete helper's check as an ordinary user; #4530. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (0 of 2)
-- None.
+## Agents running (2 of 2)
+- mcp-r3 PR #4566 (Copilot record tools), code head 2ae95ce0c3, reply to local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f: two Opus passes, (A) update/view/save, port, proposal cache; (B) create/commit/files. Exports S/pr4566, S/pr4566-p1. Then answer AGREE or changes, and say explicitly whether the 4 h proposal cache is accepted.
 
 ## Review queue, in order
 - Rules #4535 (414a) MERGED b98af7b13f; 414b = #4555: AGREED c1db2b1570, they merge on clean CI (local_40bb426b).
