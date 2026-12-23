@@ -15,13 +15,12 @@
 | **NEXT ACTION** | Handle the review queue below. Build 98 needs a new owner go for an exact SHA. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (0 of 2)
-- None.
+## Agents running (1 of 2; don't duplicate)
+- Messaging #4501 at 01ef302b72: one Opus pass (export `pr4501`, copy `pr4501-p1`); result to local_200a8a1d.
 
 ## Review queue, in order
 - IP last changed by, slice 1: CHANGES sent at ff27cade44 (F1 audit flags of four lookups, F2/F3 tests); read only the fix diff (local_81160a7a).
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
-- Messaging #4501: gap closed locally at 4ac97f8781; one Opus pass when the pushed head comes (local_200a8a1d).
 - Rules #4523 (408b B1) at ed61ce8528: compared, AGREE once their complete ArchTests are clean (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed (its switch-off test exists) plus the same case through the real close route.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
 - Intake #4478: two passes when the head comes (local_2df7a54d).

@@ -3071,3 +3071,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 ebilling checklist AT passed on DEV, build 97; two TEST AT Procedures stay, assigned to nothing. Asked whether the temporary DEV test role is still needed; removal needs the owner's go.
 - 2026-12-23 contracts-r2 #4397: the earlier merge d41f9f777f checked as well (it was in the agreed head); role files differ from master only by the four agent profile Read entries at Basic. AGREE stands at 5a3cf7733d.
 - 2026-12-23 ebilling: the temporary DEV test role stays until import, publish and delete of rates are checked on the new Procedures page (after build 98 and the page deploy).
+- 2026-12-23 messaging #4501 at 01ef302b72 (base 27419ebfea): one Opus pass started; result to local_200a8a1d.
