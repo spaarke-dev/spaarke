@@ -13,3 +13,36 @@ Two adversarial reviews (client, server) over the project's code, 2026-12-23.
 - Observation: `sendFailureDialog.test.tsx` "network TypeError" failed once under heavy load, 11/11 alone (older test, not ours).
 
 **ADR check:** no violation in project code.
+
+## Fixes for D16 (#4501) and D17 (#4502)
+
+One adversarial review of the access change: no way found to see a file one should not. **Fixed after it:** the respond control dropped Cc, Bcc and Subject; a fault before the row grants was not retried; three bars had no test. **Filed:** D21 #4522.
+
+**Placement:** in the BFF, inside the existing `DirectThreadAccessService` (it owns every Direct grant). No endpoint, registration or package added.
+
+**Known limits**
+- K2: messages already sent are not repaired; the grant runs on send only.
+- K2: a share removed by hand from a message is not mirrored to its files.
+- K2: a message's readers are read once per send. Someone whose share on the message is removed between that read and the file grant (moments later in the same send) keeps the file until the message moves to the Direct team or an administrator removes it. Reading them again after the grant would only shorten that window.
+
+**uac-r2's review (2026-12-23):** approach agreed; one gap, now closed. When a message moves to the Direct team, `DirectMessageParticipantShares` also removes non-participants' shares on its attachment rows and its Message Attachment documents; before, only on the message. A linked document of another type keeps its shares.
+
+**Send paths.** `SendMessageAsync` is the only path that reaches the grant, and only for a join to a Direct thread. A message that carries a private record context passed `PrivateMessageSendGate` before the send. A message filed under a record by a normal lookup has not; its files follow its message's readers, no wider.
+
+**If a file grant fails twice** it is logged as an Error naming the message and row, and no job repeats it. An administrator shares the attachment row and its document (Read) with the message's readers, or the sender sends the file again.
+
+## Checks on dfc4176f5b (branch with master 27419ebfea merged), 2026-12-23
+
+| Check | Result |
+|---|---|
+| ArchTests | 3,638 passed, 0 failed |
+| Full BFF suite | 68,789 passed, 47 skipped, 1 failed: `SendMessage_ModelThrowsAfterTwoTokens…`, the known load flake #1633; its class passed 3 of 3 alone |
+| UI.Components jest (deca377cb1; its code is unchanged since) | 9,604 of 9,605; `InAppWizardHost` failed once, passes alone |
+| Communication.Components jest (same) | 694 of 696; two load timeouts in email and reconciliation tests, 37 of 37 alone |
+| CommunicationMessageActions | jest 15 of 15; `build:prod` succeeded |
+| Publish size | base 43.574 MB, branch 43.583 MB, +0.009 MB; 185 files each |
+| Vulnerable packages | none |
+
+Size method: `dotnet publish -c Release`, framework-dependent linux-x64, `Compress-Archive -CompressionLevel Optimal`, PDBs included, fresh worktrees; the base is the master commit merged here. BFF hygiene: root CLAUDE.md §10.
+
+An earlier full run failed 1,087 Compose tests: this worktree held Git LFS pointers instead of the sample documents. `git lfs pull` and a rebuild fixed it.

@@ -234,14 +234,14 @@ ADR-045 (one send path, channel seams) applies without exception.
 
 ## Success Criteria
 
-1. [ ] A user attaches a local file and an existing document to a message in each of the three hosts, and a recipient opens both - Verify by: UAT on dev after uac-r2's deploy
-2. [ ] #3881 closed: a Message send never drops a named attachment without saying so - Verify by: FR-05/FR-07 seam tests; issue closed with the PR
-3. [ ] A non-participant of a Direct thread and a contact cannot open a message attachment; a record-thread reader can - Verify by: access tests (FR-09, NFR-01) and uac-r2 review
-4. [ ] Message attachments are filed like their message (with word-add-in-r1's #3880 change) - Verify by: a Resolved message's attachment appears on its record's document list on dev
-5. [ ] png, jpeg, gif, xlsx and pptx attach in email and message compose; SprkChat unchanged - Verify by: gate tests + the list-equality test
-6. [ ] Messages send with no ACS configured, and no `Azure.Communication` reference remains - Verify by: FR-15/16 tests, grep, publish-size report
-7. [ ] The dev ACS resource is deleted and Messages still work on dev - Verify by: owner-approved removal + smoke send
-8. [ ] ADR-046 amended - Verify by: merged amendment in `.claude/adr/` and `docs/adr/`
+1. [x] A user attaches a local file and an existing document to a message in each of the three hosts, and a recipient opens both - Verify by: UAT on dev after uac-r2's deploy
+2. [x] #3881 closed: a Message send never drops a named attachment without saying so - Verify by: FR-05/FR-07 seam tests; issue closed with the PR
+3. [x] A non-participant of a Direct thread and a contact cannot open a message attachment; a record-thread reader can - Verify by: access tests (FR-09, NFR-01) and uac-r2 review
+4. [x] Message attachments are filed like their message (with word-add-in-r1's #3880 change) - Verify by: a Resolved message's attachment appears on its record's document list on dev
+5. [x] png, jpeg, gif, xlsx and pptx attach in email and message compose; SprkChat unchanged - Verify by: gate tests + the list-equality test
+6. [x] Messages send with no ACS configured, and no `Azure.Communication` reference remains - Verify by: FR-15/16 tests, grep, publish-size report
+7. [x] The dev ACS resource is deleted and Messages still work on dev - Verify by: owner-approved removal + smoke send
+8. [x] ADR-046 amended - Verify by: merged amendment in `.claude/adr/` and `docs/adr/`
 
 ## Dependencies
 
