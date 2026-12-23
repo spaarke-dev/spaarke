@@ -266,7 +266,7 @@ Describe "Source-level regression guards (A38c no-regress obligations)" {
             @{ Name = 'Seed-ProductionKeyVault.ps1'; Source = $seedKeyVaultSource },
             @{ Name = 'Provision-Customer.ps1';      Source = $provisionCustomerSrc }
         )) {
-        It "$($fileEntry.Name): Dataverse-ClientSecret is never written (protected under §6.5 Path A through 2026-11-23)" {
+        It "$($fileEntry.Name): Dataverse-ClientSecret is never written (protected under §6.5 Path A through 2027-03-23)" {
             $fileEntry.Source | Should Not Match 'az keyvault secret set[^\n]*Dataverse-ClientSecret'
             $fileEntry.Source | Should Not Match 'Set-VaultSecret -Name "Dataverse-ClientSecret"'
             $fileEntry.Source | Should Not Match '"Dataverse-ClientSecret"\s*=\s*'
