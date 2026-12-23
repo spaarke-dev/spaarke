@@ -41,7 +41,8 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 - **Rules 405b part 1** (b5a10e2ea5): both passes done, combined list of 13 and three rulings sent; one new head coming.
 - **ebilling #4460: AGREE at 95efdac473** once its server test job logs show no "Failed!" (they send a line); owner go in their session; build 97.
 - **Rules reader builds: AGREE #4487 at 7f1789af87, then #4490 at 7893315c85** (all conditions met); owner go in their session; both in build 97; they send the SHAs.
-- **IP DEF-40 (c): AGREE at 2a809ac574** once its full unit run, ArchTests and size are in. Securing `sprk_stageid` only after a build with it runs on dev, on the owner go here.
+- **IP DEF-40 (c): AGREE at 2a809ac574, all conditions met**; merge on the owner go in the IP session. Securing `sprk_stageid` only after a build with it runs on dev, on the owner go here.
+- **IP test fix b87c2d4af2** (52ed27911a..): AGREE; to be merged into the 405c fix head. NEW HEADS coming for the row state and history slice 2 (tests only): start neither pass before.
 - **Word-add-in 166 step 1:** AGREE at 3b43d6dbfd; PR, then merge on the owner go in their session (build 97; compare the filing route times at that gate). Step 2 (two passes) and the task 165 guard line to come.
 - **MERGED for build 97:** onboarding 4d-1 8cfee13198 and 4d-2 1ac46faa10 (#4486).
 
