@@ -266,6 +266,50 @@ public sealed partial class DecisionCommitServiceTests
         JsonNode.Parse(stored)!["outcome"]!["followOns"]!.AsArray().Single()!["writer"]!.GetValue<int>().Should().Be((int)DecisionRefWriter.Application);
     }
 
+    public static TheoryData<string, string, bool> FailedLookupsOnBothSurfaces
+    {
+        get
+        {
+            var data = new TheoryData<string, string, bool>();
+            foreach (var caller in CallerDouble.Faults)
+                foreach (var surface in new[] { "rest", "mcp" })
+                    foreach (var stepFails in new[] { false, true })
+                        data.Add(caller, surface, stepFails);
+            return data;
+        }
+    }
+
+    [Theory(DisplayName = "4478: a caller lookup that fails after the writes narrows this answer only: the full outcome is stored, and a repeat once it answers internal is the full first answer")]
+    [MemberData(nameof(FailedLookupsOnBothSurfaces))]
+    public async Task Answer_TheLookupFailsAfterTheWrites_ThenAnswersInternal_TheRepeatIsTheFullFirstAnswer(string caller, string surface, bool stepFails)
+    {
+        var review = PathBReview();
+        var full = await AnswerAsync(surface, NewRig("internal"), review);
+        var rig = NewRig(caller);
+        var writesAtTheLookup = -1;
+        rig.Reader.OnLookup = () => writesAtTheLookup = rig.Writes.Count();
+
+        var first = await AnswerAsync(surface, rig, review);
+        var writes = rig.Writes.ToList();
+
+        writesAtTheLookup.Should().Be(writes.Count).And.BePositive("the lookup failed after every write");
+        first.Status.Should().Be(full.Status, "what happened is still answered");
+        AssertNarrowed(first.Body);
+        var stored = (await StoredAsync(rig, review)).ToJsonString();
+        foreach (var id in new[] { RevisionId, Budget, TodoId, ServiceRequestId })
+            stored.Should().Contain(id.ToString("D"));
+        stored.Should().NotContain(DecisionCommitAnswer.WithheldDetail);
+        if (stepFails) stored.Should().Contain(AnswerMarker, "the step's own text is stored");
+
+        rig.Reader.Caller = "internal";
+        var again = await AnswerAsync(surface, rig, review);
+
+        WithoutTheRepeatMark(again.Body).Should().Be(WithoutTheRepeatMark(full.Body));
+        rig.Writes.Should().Equal(writes, "a repeat writes nothing");
+
+        Rig NewRig(string who) => stepFails ? InquiryFailsAfterTheOthersLanded(who) : new Rig { Reader = new(who) };
+    }
+
     [Fact(DisplayName = "4478: an outcome stored without a writer mark is answered with no record named")]
     public async Task Ledger_AnEntryWithNoWriterMark_NamesNoRecord()
     {

@@ -631,12 +631,13 @@ internal sealed class PlanAndLookupHost : IAsyncDisposable
         var world = new DecisionLookupWorld(users);
         var stamps = new StampStore();
         var script = new PlanAndLookupScript();
+        var logs = new DecisionToolsTestHost.CapturingLoggerProvider();
         var real = Capability(access, plans, describer ?? Describer(), signalRead: signalRead, planReadStamp: stamps.Stamp,
-            parameterSources: parameterSources, claims: claims);
+            parameterSources: parameterSources, claims: claims,
+            suppressionLogger: new LoggerFactory([logs]).CreateLogger<SignalSuppressionService>());
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
-        var logs = new DecisionToolsTestHost.CapturingLoggerProvider();
         builder.Logging.ClearProviders();
         builder.Logging.AddProvider(logs);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>

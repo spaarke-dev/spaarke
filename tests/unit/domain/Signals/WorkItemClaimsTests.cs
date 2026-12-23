@@ -163,7 +163,7 @@ public sealed class WorkItemClaimsTests
 
         handlers.Where(ReadsRefusedEdits).Should().Contain(typeof(IntakeWorkItemClaimHandler), "the scan must see the handler that reads them");
         handlers.Where(ReadsRefusedEditsWithoutSayingSo).Should().BeEmpty(
-            "the plan tells a narrowed caller that such edits are not listed only when CanHaveRefusedEdits is true");
+            "the plan reads such edits, or says that they are not listed, only when CanHaveRefusedEdits is true");
     }
 
     [Theory]

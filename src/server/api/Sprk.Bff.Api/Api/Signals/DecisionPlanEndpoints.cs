@@ -119,9 +119,9 @@ public static class DecisionPlanEndpoints
 /// Null, and not serialized, when there is none, so every other plan serializes exactly as before.</param>
 /// <param name="RefusedEdits">spaarke-intake-pipeline-r1 task 015b (FR-09f): the edits left for the attorney to make by hand on an intake
 /// approval item (count, how many are listed, then index, reason code and topic id of each). Null, and not serialized, when there are none.</param>
-/// <param name="RefusedEditsNote">#4478: in place of <paramref name="RefusedEdits"/> for a caller who is not a resolved internal systemuser,
-/// the constant <see cref="RefusedEditsNotListed"/> on every item of a kind that can have such edits, whether or not this one has any. Null,
-/// and not serialized, otherwise.</param>
+/// <param name="RefusedEditsNote">#4478: in place of <paramref name="RefusedEdits"/> for an external or unresolved caller, the constant
+/// <see cref="RefusedEditsNotListed"/> on every item of a kind that can have such edits, whether or not this one has any. Null, and not
+/// serialized, otherwise. When who the caller is cannot be read, such an item has no plan (503).</param>
 public sealed record DecisionPlanResponse(
     Guid SignalId,
     string Lane,

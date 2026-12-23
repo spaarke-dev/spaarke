@@ -167,13 +167,15 @@ internal sealed class CallerDouble
 
     public CallerDouble(string caller = "internal")
     {
+        Caller = caller;
         var resolver = new Mock<ICallerSystemUserResolver>();
         resolver.Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
             .Returns((ClaimsPrincipal? _, CancellationToken ct) =>
             {
                 Interlocked.Increment(ref _lookups);
+                OnLookup?.Invoke();
                 ct.ThrowIfCancellationRequested();
-                return caller switch
+                return Caller switch
                 {
                     "resolver-throws" => throw new TimeoutException("scripted"),
                     "unresolved" => Task.FromResult(CallerSystemUserResolution.Unresolved("no-matching-systemuser")),
@@ -183,13 +185,22 @@ internal sealed class CallerDouble
             });
         var users = new Mock<ISystemUserIdentityResolver>();
         users.Setup(u => u.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .Returns(() => caller == "flag-read-throws" ? throw new TimeoutException("scripted") : Task.FromResult(caller == "external"));
+            .Returns(() => Caller == "flag-read-throws" ? throw new TimeoutException("scripted") : Task.FromResult(Caller == "external"));
         Resolver = resolver.Object;
         SystemUsers = users.Object;
     }
 
+    /// <summary>The lookups that fail: who the caller is stays unknown.</summary>
+    public static readonly string[] Faults = ["resolver-throws", "flag-read-throws", "lookup-failed"];
+
     /// <summary>Every caller that is not a resolved internal systemuser, a failed lookup included.</summary>
-    public static readonly string[] Narrowed = ["external", "unresolved", "resolver-throws", "flag-read-throws", "lookup-failed"];
+    public static readonly string[] Narrowed = ["external", "unresolved", .. Faults];
+
+    /// <summary>What the next lookup answers; set it to script a lookup that answers differently later.</summary>
+    public string Caller { get; set; }
+
+    /// <summary>Runs inside each lookup, before it answers.</summary>
+    public Action? OnLookup { get; set; }
 
     public ICallerSystemUserResolver Resolver { get; }
 

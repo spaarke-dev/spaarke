@@ -51,7 +51,8 @@ public sealed partial class DecisionCapability : IDecisionCapability
     private readonly DecisionParameterSources? _parameterSources;
     private readonly IReadOnlyList<IWorkItemClaimHandler> _claimHandlers;
 
-    /// <param name="suppressionLogger">The suppression route's logger, kept so its log category is unchanged by the move.</param>
+    /// <param name="suppressionLogger">The suppression route's logger, kept so its log category is unchanged by the move. Also carries the
+    /// one line of a plan that is unavailable because the caller lookup failed (#4478).</param>
     /// <param name="commits">The single owner of completion (task 014); <see cref="CommitAsync"/> delegates to it unchanged.</param>
     /// <param name="privilege">FR-04's derivation (task 018): the Decide-lane page's privilege flags, read as the caller.</param>
     /// <param name="planReadStamp">Optional exactly as it was on the plan route: without it no stamp is written.</param>
@@ -213,7 +214,8 @@ public sealed partial class DecisionCapability : IDecisionCapability
         }
 
         // #4478: whether this caller is a resolved internal systemuser, asked at most once for the whole plan and only by a part of it that
-        // depends on the answer: the refused edits, the currency default, the rule description and an unfinished review.
+        // depends on the answer: the refused edits, the currency default, the rule description and an unfinished review. A lookup that
+        // fails narrows the last three; it makes the plan unavailable only where the refused edits need the answer.
         var reader = _signalRead.CallerOf(http.User, ct);
 
         // spaarke-intake-pipeline-r1 task 025: the claim prerequisite, from the SAME fact as the worklist row's claim (the core table's
@@ -238,21 +240,33 @@ public sealed partial class DecisionCapability : IDecisionCapability
                 // the same record the caller was just authorized to read, so it does not wait for a claim. Only for an item the handler
                 // described (an item that needs a claim is an intake item); a read that cannot be answered offers nothing (503), because
                 // a plan that hides refused edits would let the attorney approve a copy that lacks them without knowing it.
-                // #4478: for a narrowed caller they are not read; the plan says they are not listed, on every item of a kind that can
-                // have them (the same line whether or not this one does).
-                if (await reader.Narrowed.Value)
+                // #4478: for an external or unresolved caller they are not read; the plan says they are not listed, on every item of a
+                // kind that can have them (the same line whether or not this one does). A caller lookup that FAILS is no answer: the
+                // plan is unavailable (503), as when the edits cannot be read, so an internal attorney is never told only that they are
+                // not listed because of a fault. A kind that cannot have them has nothing to read and asks nothing about the caller.
+                if (claims.CanHaveRefusedEdits)
                 {
-                    refusedEditsNotListed = claims.CanHaveRefusedEdits;
-                }
-                else
-                {
-                    var refused = await claims.ReadRefusedEditsAsync(claimedCore, ct);
-                    if (!refused.Answered)
+                    try
                     {
+                        refusedEditsNotListed = await reader.ExternalOrUnknown.Value;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        _suppressionLogger.LogWarning(
+                            "Decision plan: whether the caller is internal could not be read ({ExceptionType}); answering 503.", ex.GetType().Name);
                         return DecisionPlanReadResult.AccessUnavailable;
                     }
 
-                    refusedEdits = refused.Edits;
+                    if (!refusedEditsNotListed)
+                    {
+                        var refused = await claims.ReadRefusedEditsAsync(claimedCore, ct);
+                        if (!refused.Answered)
+                        {
+                            return DecisionPlanReadResult.AccessUnavailable;
+                        }
+
+                        refusedEdits = refused.Edits;
+                    }
                 }
             }
         }

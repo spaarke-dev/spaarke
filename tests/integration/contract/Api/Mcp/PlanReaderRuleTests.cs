@@ -24,8 +24,9 @@ namespace Sprk.Bff.Api.Tests.Api.Mcp;
 /// <summary>
 /// #4478: the values in a decision plan that follow the reader rule, through the REST route and the MCP plan tool alike. For a caller who is
 /// not a resolved internal systemuser the budget's currency default is empty and is not worked out, and the changes that were not accepted
-/// are not read: one constant line stands for them, on every item of a kind that can have them. The plan itself is for a caller who can read
-/// the matter; the matter's budgets are not asked for anyone else.
+/// are not read: one constant line stands for them, on every item of a kind that can have them. When who the caller is cannot be read, an
+/// item of such a kind has no plan (503). The plan itself is for a caller who can read the matter; the matter's budgets are not asked for
+/// anyone else.
 /// </summary>
 public sealed class PlanReaderRuleTests
 {
@@ -36,6 +37,8 @@ public sealed class PlanReaderRuleTests
     private static readonly Guid CurrencyId = Guid.Parse("44780000-0000-4000-8000-0000000000c1");
 
     public static TheoryData<string> NarrowedCallers => new(CallerDouble.Narrowed);
+
+    public static TheoryData<string> FailedLookups => new(CallerDouble.Faults);
 
     // ── the changes that were not accepted ───────────────────────────────────────────────────────────────────
 
@@ -49,9 +52,10 @@ public sealed class PlanReaderRuleTests
                 : WorkItemRefusedEditsRead.None,
         };
 
-    [Theory(DisplayName = "4478: a narrowed caller reads the one constant line, the same with and without such changes, and nothing is read")]
-    [MemberData(nameof(NarrowedCallers))]
-    public async Task ANarrowedCaller_IsGivenTheConstantLine_OnBothSurfaces(string caller)
+    [Theory(DisplayName = "4478: an external or unresolved caller reads the one constant line, the same with and without such changes, and nothing is read")]
+    [InlineData("external")]
+    [InlineData("unresolved")]
+    public async Task AnExternalOrUnresolvedCaller_IsGivenTheConstantLine_OnBothSurfaces(string caller)
     {
         var some = await PlansAsync(caller, Claims(withEdits: true));
         var none = await PlansAsync(caller, Claims(withEdits: false));
@@ -67,9 +71,57 @@ public sealed class PlanReaderRuleTests
         some.Should().Be(none, "the answer does not depend on whether there are any");
     }
 
-    [Theory(DisplayName = "4478: a kind of item that cannot have such changes gets no line")]
+    [Theory(DisplayName = "4478: a lookup that fails makes the plan unavailable, with and without such changes, and nothing is read")]
+    [MemberData(nameof(FailedLookups))]
+    public async Task AFailedLookup_IsUnavailable_OnBothSurfaces(string caller)
+    {
+        foreach (var claims in new[] { Claims(withEdits: true), Claims(withEdits: false) })
+        {
+            await using var host = await PlanAndLookupHost.StartAsync(signalRead: SignalReadFor(new CallerDouble(caller)), claims: claims);
+
+            var rest = await host.RestProblemAsync(PlanRoute);
+            var tool = await host.CallAsync("spaarke_get_decision_plan", new { signalId = SignalId });
+
+            rest.Status.Should().Be(HttpStatusCode.ServiceUnavailable);
+            rest.Problem["reasonCode"]!.GetValue<string>().Should().Be(DecisionPlanEndpoints.AccessUnavailableReasonCode);
+            tool.GetProperty("isError").GetBoolean().Should().BeTrue();
+            tool.GetRawText().Should().Contain(DecisionPlanEndpoints.AccessUnavailableReasonCode);
+            foreach (var body in new[] { rest.Problem.ToJsonString(), tool.GetRawText() })
+                body.Should().NotContain(Marker).And.NotContain("refusedEdits").And.NotContain("not listed");
+            claims.RefusedAsked.Should().BeEmpty("they are not read for a caller nobody could name");
+
+            var lines = host.Logs.Entries.Where(e => e.Message.StartsWith("Decision plan:", StringComparison.Ordinal)).ToList();
+            lines.Should().HaveCount(2, "one per read");
+            var type = caller == "lookup-failed" ? nameof(InvalidOperationException) : nameof(TimeoutException);
+            lines.Should().OnlyContain(l => l.Message == $"Decision plan: whether the caller is internal could not be read ({type}); answering 503.");
+        }
+    }
+
+    [Fact(DisplayName = "4478: the caller's own cancellation passes through; a timeout nobody asked for makes the plan unavailable")]
+    public async Task ACancelledLookup_PassesThrough_OnlyWhenTheCallerCancelled()
+    {
+        using var cancelled = new CancellationTokenSource();
+        var claims = Claims(withEdits: true);
+
+        var byTheCaller = () => PlanAsync(cancelled.Cancel, cancelled.Token);
+        await byTheCaller.Should().ThrowAsync<OperationCanceledException>();
+
+        var timedOut = await PlanAsync(() => throw new TaskCanceledException("scripted"), CancellationToken.None);
+        timedOut.Outcome.Should().Be(DecisionPlanReadOutcome.AccessUnavailable);
+        claims.RefusedAsked.Should().BeEmpty();
+
+        Task<DecisionPlanReadResult> PlanAsync(Action onLookup, CancellationToken ct)
+        {
+            var (access, plans, users, _) = DecideSignalOnAMatter();
+            return Capability(access, plans, Describer(), caller: users.Object, signalRead: SignalReadFor(new CallerDouble { OnLookup = onLookup }), claims: claims)
+                .GetPlanAsync(SignedIn(), SignalId, ct);
+        }
+    }
+
+    [Theory(DisplayName = "4478: a kind of item that cannot have such changes gets no line, asks nothing about the caller and does not fail with the lookup")]
+    [InlineData("internal")]
     [MemberData(nameof(NarrowedCallers))]
-    public async Task ANarrowedCaller_OnAKindThatCannotHaveThem_IsGivenNoLine(string caller)
+    public async Task AKindThatCannotHaveThem_IsGivenThePlanWithNoLine(string caller)
     {
         var plans = await PlansAsync(caller, Claims(withEdits: true, kindCanHaveThem: false));
 
@@ -97,15 +149,19 @@ public sealed class PlanReaderRuleTests
         await using var host = await PlanAndLookupHost.StartAsync(signalRead: SignalReadFor(who), claims: claims);
 
         var rest = (await host.RestAsync(PlanRoute)).ToJsonString();
-        who.Lookups.Should().Be(1, "one lookup for one plan read");
+        who.Lookups.Should().Be(claims.CanHaveRefusedEdits ? 1 : 0, "one lookup for one plan read, and none when nothing depends on it");
         var tool = await host.CallAsync("spaarke_get_decision_plan", new { signalId = SignalId });
 
-        if (caller == "internal")
+        if (caller == "internal" && claims.CanHaveRefusedEdits)
+        {
             claims.RefusedAsked.Should().Equal(MatterId, MatterId);
+        }
         else
+        {
             tool.GetRawText().Should().NotContain(Marker);
-        if (caller != "internal")
-            claims.RefusedAsked.Should().BeEmpty("they are not read for this caller");
+            claims.RefusedAsked.Should().BeEmpty("they are not read for this caller, or for a kind that has none");
+        }
+
         return (rest, JsonNode.Parse(tool.GetProperty("structuredContent").GetProperty("plan").GetRawText())!.ToJsonString());
     }
 
