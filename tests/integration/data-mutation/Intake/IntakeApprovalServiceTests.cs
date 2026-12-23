@@ -470,7 +470,7 @@ public sealed class IntakeApprovalServiceTests
         var outcome = await executor.ExecuteAsync(ActionRequest(Alice, new Dictionary<string, string?> { ["reason"] = reason }), CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
-        outcome.Written.Should().Equal(new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId));
+        outcome.Written.Should().Equal(new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId) { Writer = DecisionRefWriter.Application });
         bed.Run.RunStatus(bed.RunId).Should().Be((int)ProcessingJobStatus.Cancelled);
         bed.Run.Logs.AllText().Should().NotContain(reason).And.NotContain(IntakeRunTestBed.SecretDocumentText);
     }
@@ -509,7 +509,7 @@ public sealed class IntakeApprovalServiceTests
         var outcome = await new ApproveIntakeExecutor(bed.Service()).ExecuteAsync(ActionRequest(Alice), CancellationToken.None);
 
         outcome.Status.Should().Be(DecisionActionStatus.Failed);
-        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId));
+        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId) { Writer = DecisionRefWriter.Application });
     }
 
     [Fact]
@@ -539,6 +539,6 @@ public sealed class IntakeApprovalServiceTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Failed);
         outcome.ReasonCode.Should().Be(DecisionActionReasons.WriteFailed);
-        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId));
+        outcome.PossiblyWritten.Should().Equal(new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId) { Writer = DecisionRefWriter.Application });
     }
 }

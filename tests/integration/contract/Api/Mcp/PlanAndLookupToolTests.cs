@@ -17,12 +17,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -40,6 +40,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Tests.Domain.Signals;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Domain.Signals.DecisionCapabilityFixtures;
@@ -616,19 +617,27 @@ internal sealed class PlanAndLookupHost : IAsyncDisposable
 
     public DecisionLookupWorld World { get; }
 
+    /// <summary>The application's own reader (strict: a read no test scripted fails).</summary>
+    public required Mock<IGenericEntityService> Entities { get; init; }
+
     public DecisionToolsTestHost.CapturingLoggerProvider Logs { get; }
 
-    public static async Task<PlanAndLookupHost> StartAsync(string plan = DecisionCapabilityFixtures.ApproveVariancePlan, bool matterReadable = true)
+    public static async Task<PlanAndLookupHost> StartAsync(
+        string plan = DecisionCapabilityFixtures.ApproveVariancePlan, bool matterReadable = true,
+        string? ruleBody = null, RuleBodyDescriber? describer = null, SignalReadService? signalRead = null,
+        IWorkItemClaimHandler? claims = null, DecisionParameterSources? parameterSources = null)
     {
-        var (access, plans, users, _) = DecideSignalOnAMatter(matterReadable, plan);
+        var (access, plans, users, entities) = DecideSignalOnAMatter(matterReadable, plan, ruleBody);
         var world = new DecisionLookupWorld(users);
         var stamps = new StampStore();
         var script = new PlanAndLookupScript();
-        var real = Capability(access, plans, Describer(), planReadStamp: stamps.Stamp);
+        var logs = new DecisionToolsTestHost.CapturingLoggerProvider();
+        var real = Capability(access, plans, describer ?? Describer(), signalRead: signalRead, planReadStamp: stamps.Stamp,
+            parameterSources: parameterSources, claims: claims,
+            suppressionLogger: new LoggerFactory([logs]).CreateLogger<SignalSuppressionService>());
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
-        var logs = new DecisionToolsTestHost.CapturingLoggerProvider();
         builder.Logging.ClearProviders();
         builder.Logging.AddProvider(logs);
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -683,7 +692,7 @@ internal sealed class PlanAndLookupHost : IAsyncDisposable
         await app.StartAsync();
 
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-        return new PlanAndLookupHost(app, new HttpClient { BaseAddress = new Uri(address) }, stamps, script, world, logs);
+        return new PlanAndLookupHost(app, new HttpClient { BaseAddress = new Uri(address) }, stamps, script, world, logs) { Entities = entities };
     }
 
     /// <summary>A Decide-lane row with the longest sentence and the heaviest evidence the row carries (NFR-02).</summary>

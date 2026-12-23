@@ -73,7 +73,8 @@ export function needsSendChoice(failure: DecisionCommitFailure | null | undefine
 
 /**
  * Task 191 fix round 2: the failure is resumable at a budget inquiry whose service request landed and whose email failed (sent or
- * not), so the person may record the decision without sending. Mirrors the commit route's own test (`ResumedInquiry`).
+ * not), so the person may record the decision without sending. Mirrors the commit route's own test (`ResumedInquiry`). A record the
+ * server does not name counts (#4478): the one record a resumable inquiry has written is its service request, and the route decides.
  */
 export function canRecordWithoutSending(failure: DecisionCommitFailure | null | undefined): boolean {
   if (!failure?.resumable) return false;
@@ -83,7 +84,7 @@ export function canRecordWithoutSending(failure: DecisionCommitFailure | null | 
       s.status === 'Failed' &&
       s.possiblyWritten.length === 0 &&
       s.written.length === 1 &&
-      s.written[0].entity.toLowerCase() === 'sprk_servicerequest'
+      (s.written[0].entity === undefined || s.written[0].entity.toLowerCase() === 'sprk_servicerequest')
   );
 }
 
@@ -97,9 +98,9 @@ export function reviewKey(review: DecisionReview): string {
 }
 
 /**
- * What a recorded-but-left-open item says, chosen by the action that was taken (spaarke-intake-pipeline-r1 task 019, B). The default
- * (no entry here) is the inquiry's: the status bar says "Inquiry sent, still open" and Confirm says the inquiry was sent. An action
- * that leaves its item open for another reason has its own words: a completed triage is not an inquiry.
+ * What a recorded-but-left-open item says, chosen by the action that was taken (spaarke-intake-pipeline-r1 task 019, B). An action
+ * that leaves its item open for its own reason has its own words. Without an entry here, `leftOpenDetail` and `leftOpenNote` name the
+ * inquiry only when one was sent.
  */
 const LEFT_OPEN_COPY: Readonly<Record<string, { note: string; detail: string }>> = {
   'complete-triage': {
@@ -108,7 +109,7 @@ const LEFT_OPEN_COPY: Readonly<Record<string, { note: string; detail: string }>>
   },
 };
 
-/** The left-open words of the first taken action that has its own, or null (the inquiry's words then apply). */
+/** The left-open words of the first taken action that has its own, or null. */
 export function leftOpenCopy(
   steps: ReadonlyArray<{ code: string; taken: boolean }> | null | undefined
 ): { note: string; detail: string } | null {
@@ -120,18 +121,46 @@ export function leftOpenCopy(
 }
 
 /**
- * The sentence a recorded-but-left-open item shows (the Confirm step's recorded view and the finish screen): the taken action's
- * own words, else the inquiry's.
+ * Whether the server gave this reader the record without its details (#4478: values, step statuses, Next steps, reason and decider).
+ * The record stores a status for every offered step, taken or skipped, so a read record with none on any step was given without them.
+ * A decision recorded in this session has no `status` on its steps (undefined, never null) and is not one.
  */
-export function leftOpenDetail(steps: ReadonlyArray<{ code: string; taken: boolean }> | null | undefined): string {
-  return (
-    leftOpenCopy(steps)?.detail ??
-    'The inquiry was sent and the decision recorded. This item stays open until the work is done.'
-  );
+export function detailsNotShown(steps: ReadonlyArray<{ status?: string | null }> | null | undefined): boolean {
+  return steps != null && steps.length > 0 && steps.every(s => s.status === null);
 }
 
 /** Task 191 (D-223): the step status of an inquiry the person recorded without sending. */
 const NOT_SENT_BY_CHOICE = 'NotSentByChoice';
+
+type LeftOpenSteps = ReadonlyArray<{ code: string; taken: boolean; status?: string | null }> | null | undefined;
+
+/** Whether an inquiry went out with this decision: its step was taken, not recorded without sending, and the details are shown. */
+function inquirySent(steps: LeftOpenSteps): boolean {
+  return (
+    !detailsNotShown(steps) &&
+    (steps ?? []).some(s => s.code === 'send-budget-inquiry' && s.taken && s.status !== NOT_SENT_BY_CHOICE)
+  );
+}
+
+/**
+ * The sentence a recorded-but-left-open item shows (the Confirm step's recorded view and the finish screen): the taken action's
+ * own words, the inquiry's when one was sent, else only that the item is still open.
+ */
+export function leftOpenDetail(steps: LeftOpenSteps): string {
+  return (
+    leftOpenCopy(steps)?.detail ??
+    (inquirySent(steps)
+      ? 'The inquiry was sent and the decision recorded. This item stays open until the work is done.'
+      : 'The decision was recorded. This item is still open.')
+  );
+}
+
+/** The status bar's words for a recorded-but-left-open item that carries no note of its own. */
+export function leftOpenNote(steps: LeftOpenSteps): string {
+  return (
+    leftOpenCopy(steps)?.note ?? (inquirySent(steps) ? 'Inquiry sent, still open' : 'Decision recorded, still open')
+  );
+}
 
 const RECORD_CLASSES: readonly RecordClass[] = ['Judgement', 'Routine', 'Dismissal'];
 
@@ -167,7 +196,15 @@ export function resolutionFromRecord(
     decidedOn: now.toISOString(),
     reason: reason ? [reason.label, review.dismissal?.detail].filter(Boolean).join(' - ') : null,
     outcome: dismissed ? 'Dismissed' : 'Authorized',
-    steps: review.actions.map(a => ({ code: a.code, taken: a.taken, values: a.values ?? null })),
+    steps: review.actions.map(a => ({
+      code: a.code,
+      taken: a.taken,
+      values: a.values ?? null,
+      // Kept so that no surface says an inquiry recorded without sending was sent.
+      ...(result.steps.some(s => s.code === a.code && s.status === NOT_SENT_BY_CHOICE)
+        ? { status: NOT_SENT_BY_CHOICE }
+        : {}),
+    })),
     followOns,
     // The evidence as it stood when the record was written is what this session just showed.
     factSnapshot: item.evidence,
