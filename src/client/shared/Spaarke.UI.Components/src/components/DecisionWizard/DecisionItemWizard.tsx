@@ -46,7 +46,7 @@ import {
 } from './decisionDraft';
 import type { Decision, ItemDraft, StepScope } from './decisionDraft';
 import { DecisionItemContext } from './decisionItemContext';
-import { canRecordWithoutSending, leftOpenDetail, needsSendChoice } from './decisionRecording';
+import { canRecordWithoutSending, leftOpenDetail, leftOpenNote, needsSendChoice } from './decisionRecording';
 import { createdNextStepLabels, nextStepsNotShown, recordWarnings } from './decisionDisplay';
 import type {
   DecisionItemContextValue,
@@ -600,7 +600,7 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
     <StatusBar
       ref={statusBarRef}
       state={resolution.leftOpen ? 'Open' : resolveConsoleState(resolution.resolutionType, resolution.recordClass)}
-      note={resolution.leftOpen ? (resolution.note ?? 'Inquiry sent, still open') : undefined}
+      note={resolution.leftOpen ? (resolution.note ?? leftOpenNote(resolution.steps)) : undefined}
       recordId={resolution.recordNumber ?? undefined}
       recordClass={resolution.recordClass ?? undefined}
       decidedBy={resolution.decidedByName}

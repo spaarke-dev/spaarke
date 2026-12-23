@@ -10,6 +10,8 @@ import {
   failureKeepsReview,
   isFailedOutcome,
   leftOpenCopy,
+  leftOpenDetail,
+  leftOpenNote,
   needsSendChoice,
   resolutionFromRecord,
   reviewKey,
@@ -112,6 +114,8 @@ describe('task 191 fix round 1', () => {
     const resolution = resolutionFromRecord(pathBPlan, pathBItem, emptyDraft('r'), review, result, new Date());
     expect(resolution.leftOpen).toBe(true);
     expect(resolution.note).toBe('Decision recorded, inquiry not sent - this item is still open');
+    // The finish screen and Confirm read the steps, so they must not say it was sent either.
+    expect(leftOpenDetail(resolution.steps)).toBe('The decision was recorded. This item is still open.');
 
     const sent = commitResult({ signals: [{ signalId: PATH_B_ID, state: 'InquirySent' }] });
     expect(resolutionFromRecord(pathBPlan, pathBItem, emptyDraft('r'), review, sent, new Date()).note).toBeUndefined();
@@ -141,6 +145,19 @@ describe('task 191 fix round 1', () => {
     expect(leftOpenCopy(inquiry.actions)).toBeNull();
     // A skipped complete-triage is not taken, so its words do not apply.
     expect(leftOpenCopy([{ code: 'complete-triage', taken: false }])).toBeNull();
+  });
+
+  it('an item left open says an inquiry was sent only when one was (#4478)', () => {
+    const inquiry = (status?: string | null, taken = true) => [{ code: 'send-budget-inquiry', taken, status }];
+    for (const sent of [inquiry(), inquiry('Done')]) {
+      expect(leftOpenDetail(sent)).toMatch(/^The inquiry was sent/);
+      expect(leftOpenNote(sent)).toBe('Inquiry sent, still open');
+    }
+    const nextStepsOnly = inquiry('Skipped', false);
+    for (const notSent of [inquiry('NotSentByChoice'), inquiry(null), nextStepsOnly, [], undefined]) {
+      expect(leftOpenDetail(notSent)).toBe('The decision was recorded. This item is still open.');
+      expect(leftOpenNote(notSent)).toBe('Decision recorded, still open');
+    }
   });
 
   it('fix round 2: a resumable failure at a landed inquiry may be recorded without sending; others may not', () => {

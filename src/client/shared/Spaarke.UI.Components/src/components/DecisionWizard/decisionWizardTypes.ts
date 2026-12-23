@@ -400,12 +400,12 @@ export interface DecisionResolution {
   steps?: DecidedStep[];
   followOns?: DecidedFollowOn[];
   /**
-   * True when a record was written but the item stays open (an inquiry was sent: Acknowledged and linked to the record). Set
-   * only for an item recorded in this session; the status bar then says "Inquiry sent, still open".
+   * True when a record was written but the item stays open (for example an inquiry was sent: Acknowledged and linked to the
+   * record). Set only for an item recorded in this session.
    */
   leftOpen?: boolean;
   /**
-   * What the status bar says after the state when `leftOpen` is set. Defaults to "Inquiry sent, still open"; the worklist's
+   * What the status bar says after the state when `leftOpen` is set. Defaults to `leftOpenNote`'s words; the worklist's
    * Suppressed disclosure (task 059) sets "Not raised again until <date>".
    */
   note?: string | null;
