@@ -177,7 +177,7 @@ public class IntakeRunStarter
         ArgumentNullException.ThrowIfNull(pass);
         ArgumentNullException.ThrowIfNull(isSameSubmission);
 
-        if (existing.RequestId != requestId || existing.JobType != (int)ProcessingJobType.IntakeRun)
+        if (!IsThisRequestsRun(existing, requestId))
         {
             _logger.LogWarning("{Door} submit: run {RunId} exists but is not request {RequestId}'s intake run", pass.Label, runId, requestId);
             return IntakeRunStartResult.Unavailable(runId);
@@ -283,13 +283,16 @@ public class IntakeRunStarter
     /// failed (or of a delivery that died), and <see cref="IntakeRunStore.TryClaimAsync"/> takes such a claim over too.
     /// </summary>
     public bool AwaitsItsFirstSend(IntakeRunPass pass, IntakeRunSnapshot run, Guid requestId) =>
-        run.RequestId == requestId
-        && run.JobType == (int)ProcessingJobType.IntakeRun
+        IsThisRequestsRun(run, requestId)
         && run.Status == (int)ProcessingJobStatus.Pending
         && run.State.Completed.Count == 0
         && run.State.Held is null
         && (run.State.Claim is null || _time.GetUtcNow() - run.State.Claim.At >= IntakeRunStore.ClaimLease)
         && !run.State.Markers.ContainsKey(pass.EnqueuedMarker);
+
+    /// <summary>The row is an intake run, and this request's.</summary>
+    private static bool IsThisRequestsRun(IntakeRunSnapshot run, Guid requestId) =>
+        run.RequestId == requestId && run.JobType == (int)ProcessingJobType.IntakeRun;
 
     /// <summary>
     /// The hold of a run whose first send failed or is unknown: through the store's own claim and fenced write, as the orchestrator holds a
@@ -297,7 +300,7 @@ public class IntakeRunStarter
     /// </summary>
     /// <returns>
     /// True when the run is accounted for: held now, or no longer waiting for its first send (a delivery claimed it or worked on it). False
-    /// when there is no run, or the hold was not written; the run then stays Pending and unclaimed, and a repeated submit sends it.
+    /// when there is no run, the row is not this request's intake run (#4546), or the hold was not written; the run then stays Pending and unclaimed, and a repeated submit sends it.
     /// </returns>
     private async Task<bool> HoldUnsentRunAsync(IntakeRunPass pass, Guid requestId, Guid runId)
     {
@@ -308,6 +311,13 @@ public class IntakeRunStarter
             var run = await _store.ReadRunAsync(runId, budget.Token).ConfigureAwait(false);
             if (run is null)
             {
+                return false;
+            }
+
+            if (!IsThisRequestsRun(run, requestId))
+            {
+                // Not a run a delivery took: nothing of this submit exists, so it must not be answered as accepted (#4546).
+                _logger.LogWarning("{Door} submit: run {RunId} exists but is not request {RequestId}'s intake run", pass.Label, runId, requestId);
                 return false;
             }
 
