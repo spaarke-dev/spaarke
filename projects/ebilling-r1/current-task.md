@@ -1,6 +1,6 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-23 (context-handoff)
+> **Last Updated:** 2026-12-23, late (context-handoff)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -16,6 +16,12 @@
 
 ## Open work
 
+- **#4531 (ISS-090), in work 2026-12-23** (owner: "continue with next tasks while 4506 waits"). Own branch from master, worktree `C:/wt4531`, `src/solutions/RuleReview` ONLY (no server change: #4506 edits `RuleSetService.cs`, and the summary's `ProcedureId` is internal on purpose):
+  - New read-only service: one `Xrm.WebApi` read of `sprk_ruleset` with its Procedure expanded (name, `sprk_appliesto`, firm), as the signed-in user, through the page's `createReadOnlyDataService` (the way `firmLookup.ts` reads).
+  - `AssignmentPanel`: a Procedure's set shows the Procedure's name and its own "Applies to" as text; no list, no Save assignment, the "Visible to firms" switch disabled (the server refuses both with `ruleset.procedure_owned`). A failed read says so and offers no assignment. A set with no Procedure is unchanged.
+  - `RuleSetListView` "Applies to" column: the same text for a Procedure's set (`describeScope`).
+  - Tests: jest (service, panel, list, detail view), one deliberate break per rule. Then PR, reviews (ontology-r1; uac-r2 told: a new read as the user), page deploy through the release coordinator.
+- **After #4531:** #4533 (server, after #4506 merges), #4532 (Procedures page, after #4506 merges).
 - **PR #4460 (ISS-082, #4452)** MERGED as 603949dc896408e9b42c3c72fe55aa2b076eb0b8 on the owner's go; LIVE in build 97. #4452 closed 2026-12-23, checked on DEV.
 - **PR #4470 (ISS-084, #4466)** MERGED as ca078b4984db2016b05ecf451d63fc56c8705fd5 by ontology-r1, on the owner's go given in its session; LIVE in build 97. #4466 stays open until it is checked on DEV.
   - Then the live role step in uac-r2's session (`-WhatIf`, a plain run on the owner's go there, `-Verify`), once build 97 runs on dev. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
