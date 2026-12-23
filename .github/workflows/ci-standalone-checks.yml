@@ -257,6 +257,28 @@ jobs:
       - name: Publish BFF (Release)
         run: dotnet publish src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj -c Release -o ./publish/api --no-restore
 
+      # BFF package size (root CLAUDE.md section 10, .claude/rules/bff-hygiene.md item 4): 55 MB or more
+      # warns (architecture review), 60 MB or more fails. Measured as the zip of the publish
+      # folder, PDBs included, like scripts/Deploy-BffApi.ps1. Added 2026-12-23: until then the
+      # limit was prose only and nothing failed above it. The per-task delta against a fresh
+      # master build stays a task-execute duty; this is the absolute backstop.
+      - name: BFF package size (fail at 60 MB)
+        shell: bash
+        run: |
+          files=$(find ./publish/api -type f | wc -l)
+          (cd ./publish/api && zip -qr "$RUNNER_TEMP/bff-package.zip" .)
+          bytes=$(stat -c %s "$RUNNER_TEMP/bff-package.zip")
+          mb=$(awk "BEGIN { printf \"%.2f\", $bytes / 1048576 }")
+          echo "BFF package: $mb MB zipped, $files files" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$files" -lt 100 ]; then
+            echo "::error::BFF publish has only $files files: the publish is incomplete, so the size means nothing"; exit 1
+          fi
+          if [ "$bytes" -ge $((60 * 1048576)) ]; then
+            echo "::error::BFF package is $mb MB, at or above the 60 MB hard stop. Roll back or extract the addition, or get an ADR-029 amendment approved first (.claude/rules/bff-hygiene.md item 4)."; exit 1
+          elif [ "$bytes" -ge $((55 * 1048576)) ]; then
+            echo "::warning::BFF package is $mb MB, at or above 55 MB: architecture review required (.claude/rules/bff-hygiene.md item 4)."
+          fi
+
       # Master pushes only, so a pull request never carries a promotable build. sdap-ci.yml also
       # uploaded on PRs; deploy-promote.yml's blank `artifact_run_id` now searches master push runs
       # only (branch: master, event: push) and fails loudly when none carries the artifact.
