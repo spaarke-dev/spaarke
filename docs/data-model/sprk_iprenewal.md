@@ -137,7 +137,7 @@ Display names are the form labels. "Written by" is who sets the column in normal
 | Source Id | `sprk_sourceid` | Text (100) | Landing contract, URL-safe |
 | Source ETag | `sprk_sourceetag` | Text (100) | Landing contract |
 | Source As Of | `sprk_sourceasof` | Date and time | Landing contract |
-| Import Batch | `sprk_importbatchid` | Lookup to `sprk_importbatch` | Landing contract. Added because onboarding's table exists in dev. RemoveLink, hidden from the batch's Related menu |
+| Import Batch | `sprk_importbatchid` | Lookup to `sprk_importbatch` | Landing contract. Added because onboarding's table exists in dev. Delete behaviour Restrict, so an import batch that has rows cannot be deleted (`projects/spaarke-ip-module-r1/notes/import-batch-restrict.md`); hidden from the batch's Related menu |
 
 The four landing columns are optional; the BFF write path never requires them, and a user request never sets them (writer-only and mapping-protected in the create registry since task 063b; `IpLandingColumnGuardTests`). The choices are local to each column. The table has **no IP type, lifecycle or ST.27 column**, so it holds no copy of the `sprk_iptype`, `sprk_iplifecycle`, `sprk_ipst27state` or `sprk_ipst27stage` value sets (task 010).
 
@@ -150,7 +150,7 @@ The four landing columns are optional; the BFF write path never requires them, a
 | `sprk_ipfamily_iprenewal_regardingipfamily` | `sprk_iprenewal.sprk_regardingipfamily` | `sprk_ipfamily` | Restrict | Hidden |
 | `sprk_invoice_iprenewal_invoice` | `sprk_iprenewal.sprk_invoiceid` | `sprk_invoice` | RemoveLink | Hidden |
 | `sprk_systemuser_iprenewal_decidedby` | `sprk_iprenewal.sprk_decidedbyid` | `systemuser` | RemoveLink | Hidden |
-| `sprk_importbatch_sprk_iprenewal_importbatchid` | `sprk_iprenewal.sprk_importbatchid` | `sprk_importbatch` | RemoveLink | Hidden |
+| `sprk_importbatch_sprk_iprenewal_importbatchid` | `sprk_iprenewal.sprk_importbatchid` | `sprk_importbatch` | Restrict | Hidden |
 
 None is hierarchical. A right or design item with renewal rows cannot be deleted (Restrict): rights are closed, not deleted, and a wizard rollback deletes the right's renewal rows first.
 

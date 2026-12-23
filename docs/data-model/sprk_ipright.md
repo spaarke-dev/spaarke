@@ -164,7 +164,7 @@ No per-period instruction table exists.
 | Access Permission | `sprk_accesspermission` | Choice (global `sprk_accesspermission`, default Standard) | |
 | Security Business Unit | `sprk_securitybu` | Lookup to `businessunit` | |
 
-`sprk_importbatchid` (lookup to onboarding's `sprk_importbatch`, RemoveLink, hidden from the batch's Related menu) was added to dev on 2026-12-10 by the `-Apply` re-run of task 050, because onboarding's table now exists there (`projects/spaarke-ip-module-r1/notes/defer-issues.md` DEF-1).
+`sprk_importbatchid` (lookup to onboarding's `sprk_importbatch`, delete behaviour Restrict, so an import batch that has rows cannot be deleted (`projects/spaarke-ip-module-r1/notes/import-batch-restrict.md`), hidden from the batch's Related menu) was added to dev on 2026-12-10 by the `-Apply` re-run of task 050, because onboarding's table now exists there (`projects/spaarke-ip-module-r1/notes/defer-issues.md` DEF-1).
 
 ## Choices
 

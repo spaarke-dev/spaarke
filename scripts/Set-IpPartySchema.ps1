@@ -21,6 +21,8 @@
                            inherited-from-family flag.
       All three also carry the onboarding landing columns (source system / id / etag / as-of) and the alternate key on source
       system + source id, created while the table is empty. The sprk_importbatch lookup is added only when onboarding's table exists.
+      Its relationship is Delete = Restrict (a batch with rows cannot be deleted): -Apply also corrects an existing one and
+      publishes; -Verify fails on any other value.
 
     Column security (NFR-04, ADR-015). Secured columns: inventor nationality, residence, mailing address, employee or HR id; the
     as-filed address and as-filed nationality on the inventor link. They are secured to ONE new profile, "Spaarke IP Inventor
@@ -957,7 +959,13 @@ function Read-Checks {
     Write-Host '  -- onboarding lookup' -ForegroundColor White
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
     if (-not $ib) { Report 'DEFERRED' "$ImportBatchTable does not exist in this environment: sprk_importbatchid not added (notes/defer-issues.md; later column-only change)" }
-    else { foreach ($t in $Tables) { if (-not (Get-Attr $t.Name 'sprk_importbatchid')) { Report 'MISSING' "$($t.Name).sprk_importbatchid (onboarding's $ImportBatchTable exists)" } else { Report 'OK' "$($t.Name).sprk_importbatchid" } } }
+    else {
+        foreach ($t in $Tables) {
+            if (-not (Get-Attr $t.Name 'sprk_importbatchid')) { Report 'MISSING' "$($t.Name).sprk_importbatchid (onboarding's $ImportBatchTable exists)"; continue }
+            $gap = Get-LookupDeleteGap $t.Name 'sprk_importbatchid' 'Restrict'
+            if ($gap) { Report 'FAIL' $gap } else { Report 'OK' "$($t.Name).sprk_importbatchid (delete Restrict)" }
+        }
+    }
 
     Write-Host '  -- negative checks (no plugin)' -ForegroundColor White
     foreach ($t in $Tables) {
@@ -1146,7 +1154,7 @@ try {
             foreach ($c in $t.Columns) { Add-SpecColumn $t.Name $c }
             if (Test-TableKnown $ImportBatchTable) {
                 Add-Lookup -Column 'sprk_importbatchid' -SchemaName 'sprk_ImportBatchId' -RelSchema "sprk_importbatch_$($t.Name)_importbatchid" -Target $ImportBatchTable `
-                    -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay
+                    -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay -DeleteBehavior 'Restrict' -EnforceDelete
             }
             else { Write-Host "  DEFERRED $($t.Name).sprk_importbatchid: $ImportBatchTable does not exist yet (notes/defer-issues.md)" -ForegroundColor DarkYellow }
         }

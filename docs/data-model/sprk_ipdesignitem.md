@@ -52,7 +52,7 @@ Both key members of the first key are **SystemRequired** (the right and the item
 | Source As Of | `sprk_sourceasof` | Date and time | Landing contract |
 | Import Batch | `sprk_importbatchid` | Lookup to `sprk_importbatch` | Landing contract: the onboarding import batch that created the record. Optional |
 
-The four landing columns are optional; the BFF write path never requires them. The lookup `sprk_importbatchid` (to onboarding's `sprk_importbatch`, delete behaviour RemoveLink, hidden from the batch's Related menu) is also present: onboarding's table existed in dev when this table was created, so the script added it (acceptance criterion 5).
+The four landing columns are optional; the BFF write path never requires them. The lookup `sprk_importbatchid` (to onboarding's `sprk_importbatch`, delete behaviour Restrict, so an import batch that has rows cannot be deleted (`projects/spaarke-ip-module-r1/notes/import-batch-restrict.md`), hidden from the batch's Related menu) is also present: onboarding's table existed in dev when this table was created, so the script added it (acceptance criterion 5).
 
 The status option set is local to the column and its values start at 100000000 in the order shown. Editing an option needs an owner decision (the script stops with an escalation if an existing column's options differ).
 
@@ -63,7 +63,7 @@ The status option set is local to the column and its values start at 100000000 i
 | `sprk_ipright_ipdesignitem_right` | `sprk_ipdesignitem.sprk_rightid` | `sprk_ipright` | Restrict | Shown (collection name) |
 | `sprk_document_ipdesignitem_representation` | `sprk_ipdesignitem.sprk_representationdocumentid` | `sprk_document` | RemoveLink | Hidden |
 | `sprk_ipfamily_ipdesignitem_regardingipfamily` | `sprk_ipdesignitem.sprk_regardingipfamily` | `sprk_ipfamily` | Restrict | Hidden |
-| `sprk_importbatch_sprk_ipdesignitem_importbatchid` | `sprk_ipdesignitem.sprk_importbatchid` | `sprk_importbatch` | RemoveLink | Hidden |
+| `sprk_importbatch_sprk_ipdesignitem_importbatchid` | `sprk_ipdesignitem.sprk_importbatchid` | `sprk_importbatch` | Restrict | Hidden |
 
 None is hierarchical. `sprk_ipright` keeps exactly one hierarchical relationship, `sprk_ipright_parentright`; `-Verify` fails if that count changes. A right with design items cannot be deleted (Restrict): rights are closed, not deleted, and a wizard rollback deletes the right's items first.
 

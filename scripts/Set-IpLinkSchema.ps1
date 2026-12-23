@@ -29,6 +29,8 @@
 
     The onboarding lookup sprk_importbatchid (-> sprk_importbatch) is added to sprk_iprightlink only when onboarding's
     sprk_importbatch table exists in the environment; otherwise it is reported as DEFERRED (a later column-only change).
+    Its relationship is Delete = Restrict (a batch with rows cannot be deleted): -Apply also corrects an existing one and
+    publishes; -Verify fails on any other value.
 
     Solution (ADR-027): everything is created under the -SolutionUniqueName header (default SpaarkeMaster). The unpacked source
     sync and the solution version bump are task 046, not this script.
@@ -304,7 +306,10 @@ function Read-Checks {
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
     if (-not $ib) { Report 'DEFERRED' "$ImportBatchTable does not exist in this environment: $Link.sprk_importbatchid not added (record in notes/defer-issues.md; later column-only change)" }
     elseif (-not (Get-Attr $Link 'sprk_importbatchid')) { Report 'MISSING' "$Link.sprk_importbatchid (onboarding's $ImportBatchTable exists)" }
-    else { Report 'OK' "$Link.sprk_importbatchid" }
+    else {
+        $gap = Get-LookupDeleteGap $Link 'sprk_importbatchid' 'Restrict'
+        if ($gap) { Report 'FAIL' $gap } else { Report 'OK' "$Link.sprk_importbatchid (delete Restrict)" }
+    }
 
     Write-Host '  -- solution membership' -ForegroundColor White
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
@@ -457,7 +462,7 @@ try {
             if ($t.Name -eq $Link) {
                 if (Test-TableKnown $ImportBatchTable) {
                     Add-Lookup -Column 'sprk_importbatchid' -SchemaName 'sprk_ImportBatchId' -RelSchema "sprk_importbatch_${Link}_importbatchid" -Target $ImportBatchTable `
-                        -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay
+                        -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay -DeleteBehavior 'Restrict' -EnforceDelete
                 }
                 else { Write-Host "  DEFERRED $Link.sprk_importbatchid: $ImportBatchTable does not exist yet (record in notes/defer-issues.md)" -ForegroundColor DarkYellow }
             }

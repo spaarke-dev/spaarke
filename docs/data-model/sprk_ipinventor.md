@@ -48,7 +48,7 @@ Columns marked **Secured** are column-secured (see below). Required levels: only
 
 Names of the two privacy flags, the status labels and the legal-representative column are this task's choices: design 5.2 names the concepts ("status (active, left, deceased with legal representative)", "privacy flags") but gives no column names.
 
-Not present yet: `sprk_importbatchid` (lookup to onboarding's `sprk_importbatch`). That table does not exist in dev, so the column is a later column-only change recorded in `projects/spaarke-ip-module-r1/notes/defer-issues.md`; re-running `scripts/Set-IpPartySchema.ps1 -Apply` adds it once the table exists.
+`sprk_importbatchid` (lookup to onboarding's `sprk_importbatch`): Delete = Restrict, so a batch with rows here cannot be deleted. `scripts/Set-IpPartySchema.ps1` adds it only where that table exists.
 
 ## Column security (NFR-04, ADR-015)
 

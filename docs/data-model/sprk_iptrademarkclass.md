@@ -52,7 +52,7 @@ Both key members of the first key are **SystemRequired** (the right and the clas
 | Source As Of | `sprk_sourceasof` | Date and time | Landing contract |
 | Import Batch | `sprk_importbatchid` | Lookup to `sprk_importbatch` | Landing contract: the onboarding import batch that created the record. Optional |
 
-The four landing columns are optional; the BFF write path never requires them. The lookup `sprk_importbatchid` (to onboarding's `sprk_importbatch`, delete behaviour RemoveLink, hidden from the batch's Related menu) is also present: onboarding's table existed in dev when this table was created, so the script added it (acceptance criterion 5).
+The four landing columns are optional; the BFF write path never requires them. The lookup `sprk_importbatchid` (to onboarding's `sprk_importbatch`, delete behaviour Restrict, so an import batch that has rows cannot be deleted (`projects/spaarke-ip-module-r1/notes/import-batch-restrict.md`), hidden from the batch's Related menu) is also present: onboarding's table existed in dev when this table was created, so the script added it (acceptance criterion 5).
 
 ### Filing basis choice
 
@@ -74,7 +74,7 @@ The option sets (basis and status) are local to the column. Editing an option ne
 |---|---|---|---|---|
 | `sprk_ipright_iptrademarkclass_right` | `sprk_iptrademarkclass.sprk_rightid` | `sprk_ipright` | Restrict | Shown (collection name) |
 | `sprk_ipfamily_iptrademarkclass_regardingipfamily` | `sprk_iptrademarkclass.sprk_regardingipfamily` | `sprk_ipfamily` | Restrict | Hidden |
-| `sprk_importbatch_sprk_iptrademarkclass_importbatchid` | `sprk_iptrademarkclass.sprk_importbatchid` | `sprk_importbatch` | RemoveLink | Hidden |
+| `sprk_importbatch_sprk_iptrademarkclass_importbatchid` | `sprk_iptrademarkclass.sprk_importbatchid` | `sprk_importbatch` | Restrict | Hidden |
 
 Neither is hierarchical. `sprk_ipright` keeps exactly one hierarchical relationship, `sprk_ipright_parentright`; `-Verify` fails if that count changes. A right with class rows cannot be deleted (Restrict): rights are closed, not deleted, and a wizard rollback deletes the right's class rows first.
 
