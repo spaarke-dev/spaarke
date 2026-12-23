@@ -412,6 +412,35 @@ public sealed class ReleaseContentImportTests
         rig.StoredFileRows().Should().NotBeEmpty();
     }
 
+    [Theory(DisplayName = "405i (must-fire): the applied release's id posted with a second version of a cycle rule that it was not applied with is no repair: refused, nothing is written")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARepair_DoesNotBringInASecondVersion(bool storedFilesLost)
+    {
+        var files = TwoVersionsOf("rule.valid.cycle-schedule.json");
+        var applied = RulesReleaseFiles.Of(files.Where((_, i) => i != 1));
+        var withSecond = RulesReleaseFiles.Of(files);
+        var rig = new RulesStoreRig();
+        if (storedFilesLost)
+        {
+            await StoreAsAppliedAsync(rig, applied);
+        }
+        else
+        {
+            (await rig.ImportAsync(applied.Bundle, applied.Manifest)).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        }
+
+        var hash = rig.RuleSets.Only()[ReleaseManifestRow.ContentHashColumn];
+        var (writes, stored) = (rig.RuleSets.Writes, rig.StoredFileRows().Count());
+
+        var result = await rig.ImportAsync(withSecond.Bundle, withSecond.Manifest);
+
+        result.ErrorCode.Should().Be(ReleaseImportErrors.CycleRuleVersions, result.Detail);
+        rig.RuleSets.Writes.Should().Be(writes);
+        rig.StoredFileRows().Count().Should().Be(stored);
+        rig.RuleSets.Only()[ReleaseManifestRow.ContentHashColumn].Should().Be(hash);
+    }
+
     /// <summary>The example as versions 1 and 2, in force one after the other, and reference data that fits it.</summary>
     private static List<ReleaseFile> TwoVersionsOf(string example)
     {
