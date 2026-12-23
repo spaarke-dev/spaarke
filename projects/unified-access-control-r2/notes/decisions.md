@@ -3023,3 +3023,7 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 build 97 edd015abb0 LIVE on dev since 13:13:26Z (go in this session). Event column step (405h slice 1) started after it.
 - 2026-12-23 merged for build 98: intake #4463 (f3f8a2ed35, agreed head 5d6fabbd80) and #4450 (03cb7fefc6).
 - 2026-12-23 405h slice 1 LIVE on DEV from 38f39b3e4f on the owner go here: created 3, second run 0, verify as the run sheet says (start of sealing not recorded, a later request).
+- 2026-12-23 IP closing role, order guard: AGREE at 06f775b04f (read only). Live order unchanged: DEF-40, then roles, each on the owner's go here.
+- 2026-12-23 intake #4439: agreed to close; a later PR for an external consumer needs its own two passes.
+- 2026-12-23 provisioning #4519: points 2 and 3 agreed as built (evidence names both slots, and says when an explicit false was replaced); one pass running at ee02173398.
+- 2026-12-23 ebilling rate card role step: dry run from edd015abb0 shows exactly the three expected Creates; owner asked; apply = the same command without -WhatIf, after the gate of build 97, then -Verify.
