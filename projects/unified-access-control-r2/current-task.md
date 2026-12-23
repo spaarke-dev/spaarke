@@ -16,7 +16,7 @@
 | **Uncommitted, not mine to touch** | See "Leave alone". |
 
 ## Agents running (2 of 2; don't duplicate)
-- IP W3 row state one pass: RUNNING (copy `rrow-p1`). Result to local_81160a7a.
+- IP renewal history slice 2, pass 1 of 2: RUNNING (copy `rhist2-p1`). Result to local_81160a7a; pass 2 (behaviour and tests) next.
 
 - Rules 405i with 405t, one pass: RUNNING (copy `r405t-p1`). Result to local_4d54f7e0.
 
@@ -26,7 +26,7 @@ When a slot is free: next queue item below.
 1. Rules 412 #4480: both passes done, see below.
 2. ebilling #4470: pass done, see below.
 3. Rules 405k: pass done, see below.
-4. **IP W3 row state** (37fcbddfa0..c7362e2698, `rrowstate.diff`, export `rrow`): one pass; source read, no objection.
+4. IP W3 row state: **AGREE at c7362e2698**; two small fixes before the merge (texts of `ip_renewal.changed`, cancellation test), I check the diff.
 5. **Rules 405f** (0d43e5b195..54c519af22, `r405f.diff`): one pass after 405k and 405i.
 6. **IP renewal history slice 2** (c9e480adf9..92e7dceba8, `rhist2.diff`, export `rhist2`): two passes, after the row state. W3 order; W5 judging only its own row (nothing from an unreadable row); the one Or query. Full suites and size to come. Known: `sprk_periodscovered` stays in the W5 read, a pinning test follows.
 7. **Rules 405b part 2**: two passes, only on the NEW head on top of the corrected part 1 (ignore f6fcbe6037). Also: `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule (decisions.md).
