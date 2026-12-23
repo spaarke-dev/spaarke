@@ -22,7 +22,19 @@
  * posts to the BFF.
  */
 import * as React from 'react';
-import { Field, Input, MessageBar, MessageBarBody, Radio, RadioGroup, Select, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
+import {
+  Field,
+  Input,
+  MessageBar,
+  MessageBarBody,
+  Radio,
+  RadioGroup,
+  Select,
+  Spinner,
+  Text,
+  makeStyles,
+  tokens,
+} from '@fluentui/react-components';
 
 import { WizardStepHeader } from '../Wizard/WizardStepHeader';
 import { DataverseLookupField } from '../LookupField/DataverseLookupField';
@@ -113,7 +125,12 @@ const useStyles = makeStyles({
     paddingLeft: tokens.spacingHorizontalS,
   },
   row: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: tokens.spacingHorizontalM },
-  loading: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, color: tokens.colorNeutralForeground3 },
+  loading: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: tokens.spacingHorizontalS,
+    color: tokens.colorNeutralForeground3,
+  },
   hint: { color: tokens.colorNeutralForeground3 },
 });
 
@@ -141,7 +158,12 @@ function messageOf(err: unknown, what: string): string {
  * current is dropped, so a slow answer for the old office never lands on the new one.
  */
 function useKeyedList<T>(key: string | null, load: () => Promise<T[]>, what: string): IListState<T> {
-  const [state, setState] = React.useState<IListState<T>>({ forKey: null, items: NO_ITEMS, loading: key !== null, error: null });
+  const [state, setState] = React.useState<IListState<T>>({
+    forKey: null,
+    items: NO_ITEMS,
+    loading: key !== null,
+    error: null,
+  });
   const loadRef = React.useRef(load);
   loadRef.current = load;
 
@@ -246,7 +268,8 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
   const actionCodeValue = actionCode.items[0] ?? null;
   // Memoised: the snapshot effect below depends on it, and a new object every render would report a snapshot every render.
   const baseDateNeed = React.useMemo(
-    () => ipBaseDateNeed(stage, filingType, { loading: actionCodeLoading, error: actionCodeError, code: actionCodeValue }),
+    () =>
+      ipBaseDateNeed(stage, filingType, { loading: actionCodeLoading, error: actionCodeError, code: actionCodeValue }),
     [stage, filingType, actionCodeLoading, actionCodeError, actionCodeValue]
   );
 
@@ -272,7 +295,7 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
     },
     [filingTypes.items]
   );
-  const onFamilyModeChange = React.useCallback((_e: React.FormEvent<HTMLDivElement>, data: { value: string }) => {
+  const onFamilyModeChange = React.useCallback((_e: React.SyntheticEvent<HTMLDivElement>, data: { value: string }) => {
     const mode = data.value as IpFamilyMode;
     setForm(f => clearAfterFamilyChange(f, mode, mode === 'existing' ? f.family : null));
   }, []);
@@ -474,7 +497,12 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
           </Text>
           <div className={styles.sectionFields}>
             <Field label="Title" required>
-              <Input value={form.name} onChange={onNameChange} placeholder="Enter the title of the right" autoComplete="off" />
+              <Input
+                value={form.name}
+                onChange={onNameChange}
+                placeholder="Enter the title of the right"
+                autoComplete="off"
+              />
             </Field>
             <div className={styles.row}>
               <Field label="Application number">
@@ -500,8 +528,12 @@ export const CreateIpRightStep: React.FC<ICreateIpRightStepProps> = ({
               <Field
                 label={baseDateNeed.date.label}
                 required
-                validationState={form.baseDate && ipBaseDateProblem(form.baseDate, baseDateNeed.date) ? 'error' : undefined}
-                validationMessage={form.baseDate ? (ipBaseDateProblem(form.baseDate, baseDateNeed.date) ?? undefined) : undefined}
+                validationState={
+                  form.baseDate && ipBaseDateProblem(form.baseDate, baseDateNeed.date) ? 'error' : undefined
+                }
+                validationMessage={
+                  form.baseDate ? (ipBaseDateProblem(form.baseDate, baseDateNeed.date) ?? undefined) : undefined
+                }
               >
                 <Input type="date" value={form.baseDate} onChange={onBaseDateChange} />
               </Field>

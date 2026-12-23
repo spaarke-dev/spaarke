@@ -13,18 +13,23 @@
  * ADR-038 class: MAINTAIN - the user-visible create flow of the IP module.
  */
 import * as React from 'react';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import { createMockNavigationService } from '../../../__mocks__/mockNavigationService';
-import { CreateIpRightWizard } from '../CreateIpRightWizard';
+import { CreateIpRightWizard, OPEN_REFUSAL_WAIT_MS } from '../CreateIpRightWizard';
 import type { IDataService } from '../../../types/serviceInterfaces';
 
 const G = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const PATENT = 659490000;
 
 const response = (body: unknown, status = 200): Response =>
-  ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) }) as unknown as Response;
+  ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  }) as unknown as Response;
 
 const OFFICES = [{ id: G(1), code: 'US', name: 'United States' }];
 const FILING_TYPES = [
@@ -58,7 +63,17 @@ function fakeDataService() {
   const dataService = {
     retrieveMultipleRecords: jest.fn(async (entity: string) =>
       entity === 'sprk_ipstage_ref'
-        ? { entities: [{ sprk_ipstage_refid: G(20), sprk_code: 'DRAFT', sprk_name: 'Draft', sprk_lifecycle: 659490000, sprk_order: 10 }] }
+        ? {
+            entities: [
+              {
+                sprk_ipstage_refid: G(20),
+                sprk_code: 'DRAFT',
+                sprk_name: 'Draft',
+                sprk_lifecycle: 659490000,
+                sprk_order: 10,
+              },
+            ],
+          }
         : { entities: [] }
     ),
     retrieveRecord: jest.fn(async () => ({ sprk_referencenumber: 'PAT-0001' })),
@@ -87,7 +102,13 @@ describe('CreateIpRightWizard', () => {
     const bff = fakeBff();
     const { dataService } = fakeDataService();
     renderWithProviders(
-      <CreateIpRightWizard open onClose={jest.fn()} dataService={dataService} authenticatedFetch={bff.fetch} bffBaseUrl="https://bff.test" />
+      <CreateIpRightWizard
+        open
+        onClose={jest.fn()}
+        dataService={dataService}
+        authenticatedFetch={bff.fetch}
+        bffBaseUrl="https://bff.test"
+      />
     );
     await screen.findByRole('combobox', { name: /^Type/ });
     expect(screen.queryByRole('combobox', { name: /^Office/ })).not.toBeInTheDocument();
@@ -126,7 +147,9 @@ describe('CreateIpRightWizard', () => {
     fireEvent.click(screen.getByRole('button', { name: /Select Family/ }));
     await screen.findByRole('combobox', { name: /^Parent right/ });
     await screen.findByRole('option', { name: /P-0001 · 16\/100 \(UTILITY\)/ });
-    expect(bff.calls.some(c => c.url.includes(`/api/ip/lookups/allowed-parents?filingType=DIV&familyId=${G(5)}&office=US`))).toBe(true);
+    expect(
+      bff.calls.some(c => c.url.includes(`/api/ip/lookups/allowed-parents?filingType=DIV&familyId=${G(5)}&office=US`))
+    ).toBe(true);
   });
 
   test('a new family and no matter: ONE post with neither key, then the success screen; nothing goes to the data service', async () => {
@@ -203,7 +226,13 @@ describe('CreateIpRightWizard', () => {
     const { dataService, write } = fakeDataService();
     const onClose = jest.fn();
     renderWithProviders(
-      <CreateIpRightWizard open onClose={onClose} dataService={dataService} authenticatedFetch={bff.fetch} bffBaseUrl="https://bff.test" />
+      <CreateIpRightWizard
+        open
+        onClose={onClose}
+        dataService={dataService}
+        authenticatedFetch={bff.fetch}
+        bffBaseUrl="https://bff.test"
+      />
     );
     await fillToFilingType('UTILITY');
     await screen.findByRole('textbox', { name: /^Title/ });
@@ -241,6 +270,72 @@ describe('CreateIpRightWizard', () => {
     expect(screen.getByText('Family F')).toBeInTheDocument();
   });
 
+  describe('View IP Right on the success screen', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    async function createThenSuccess(nav: ReturnType<typeof createMockNavigationService>) {
+      const bff = fakeBff();
+      const { dataService } = fakeDataService();
+      const onClose = jest.fn();
+      renderWithProviders(
+        <CreateIpRightWizard
+          open
+          onClose={onClose}
+          dataService={dataService}
+          navigationService={nav}
+          authenticatedFetch={bff.fetch}
+          bffBaseUrl="https://bff.test"
+        />
+      );
+      await fillToFilingType('UTILITY');
+      await screen.findByRole('textbox', { name: /^Title/ });
+      fireEvent.change(screen.getByRole('textbox', { name: /^Title/ }), { target: { value: 'Widget' } });
+      await waitFor(() => expect(screen.getByRole('button', { name: /Finish|Create/ })).toBeEnabled());
+      fireEvent.click(screen.getByRole('button', { name: /Finish|Create/ }));
+      await screen.findByText('IP right created!');
+      return { onClose };
+    }
+    const view = () => screen.getByRole('button', { name: 'View the new IP right' });
+    const NOT_OPENED = /it could not be opened/;
+
+    test('an open that succeeds closes the wizard and reports nothing', async () => {
+      const nav = createMockNavigationService();
+      const { onClose } = await createThenSuccess(nav);
+      fireEvent.click(view());
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(nav.openRecord).toHaveBeenCalledWith('sprk_ipright', G(40));
+      expect(screen.queryByText(NOT_OPENED)).not.toBeInTheDocument();
+    });
+
+    test('an open that fails keeps the wizard up and says the right was created but not opened', async () => {
+      const nav = createMockNavigationService();
+      nav.openRecord.mockRejectedValue(new Error('refused'));
+      const { onClose } = await createThenSuccess(nav);
+      fireEvent.click(view());
+      expect(await screen.findByText(NOT_OPENED)).toHaveTextContent('The IP right was created');
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByText('IP right created!')).toBeInTheDocument();
+    });
+
+    test('a host that never answers the open still closes the wizard, after the wait', async () => {
+      const nav = createMockNavigationService();
+      nav.openRecord.mockReturnValue(new Promise<void>(() => undefined));
+      const { onClose } = await createThenSuccess(nav);
+      jest.useFakeTimers();
+      fireEvent.click(view());
+      act(() => {
+        jest.advanceTimersByTime(OPEN_REFUSAL_WAIT_MS - 1);
+      });
+      expect(onClose).not.toHaveBeenCalled();
+      act(() => {
+        jest.advanceTimersByTime(1);
+      });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('the base date of a create into an active stage (owner decision 2026-12-20)', () => {
     const FILING = 'ASSET.FILING.RECORDED';
     const NPE = 'ASSET.NATIONAL_PHASE_ENTRY.RECORDED';
@@ -252,22 +347,42 @@ describe('CreateIpRightWizard', () => {
         entity === 'sprk_ipstage_ref'
           ? {
               entities: [
-                { sprk_ipstage_refid: G(20), sprk_code: 'DRAFT', sprk_name: 'Draft', sprk_lifecycle: 659490000, sprk_order: 10 },
-                { sprk_ipstage_refid: G(21), sprk_code: 'FILED', sprk_name: 'Filed', sprk_lifecycle: 659490001, sprk_order: 20 },
+                {
+                  sprk_ipstage_refid: G(20),
+                  sprk_code: 'DRAFT',
+                  sprk_name: 'Draft',
+                  sprk_lifecycle: 659490000,
+                  sprk_order: 10,
+                },
+                {
+                  sprk_ipstage_refid: G(21),
+                  sprk_code: 'FILED',
+                  sprk_name: 'Filed',
+                  sprk_lifecycle: 659490001,
+                  sprk_order: 20,
+                },
               ],
             }
           : { entities: [] }
       );
       const retrieveRecord = dataService.retrieveRecord as jest.Mock;
       retrieveRecord.mockImplementation(async (entity: string) =>
-        entity === 'sprk_ipfilingtype_ref' ? { sprk_creatingactioncode: actionCode } : { sprk_referencenumber: 'PAT-0001' }
+        entity === 'sprk_ipfilingtype_ref'
+          ? { sprk_creatingactioncode: actionCode }
+          : { sprk_referencenumber: 'PAT-0001' }
       );
       return { dataService, write, retrieveRecord };
     }
 
     async function openAndTitle(bff: IFakeBff, dataService: IDataService) {
       renderWithProviders(
-        <CreateIpRightWizard open onClose={jest.fn()} dataService={dataService} authenticatedFetch={bff.fetch} bffBaseUrl="https://bff.test" />
+        <CreateIpRightWizard
+          open
+          onClose={jest.fn()}
+          dataService={dataService}
+          authenticatedFetch={bff.fetch}
+          bffBaseUrl="https://bff.test"
+        />
       );
       await fillToFilingType('UTILITY');
       await screen.findByRole('textbox', { name: /^Title/ });
@@ -279,31 +394,37 @@ describe('CreateIpRightWizard', () => {
     test.each([
       [FILING, 'Filing Date', 'sprk_filingdate', 'sprk_nationalphaseentrydate'],
       [NPE, 'National Phase Entry Date', 'sprk_nationalphaseentrydate', 'sprk_filingdate'],
-    ])('an active stage and %s: the %s field appears, is required, and the post carries it as %s', async (code, label, column, other) => {
-      const bff = fakeBff();
-      const { dataService } = dataServiceWith(code);
-      await openAndTitle(bff, dataService);
-      // Planned (Draft): no date field.
-      expect(screen.queryByLabelText(new RegExp(label))).not.toBeInTheDocument();
+    ])(
+      'an active stage and %s: the %s field appears, is required, and the post carries it as %s',
+      async (code, label, column, other) => {
+        const bff = fakeBff();
+        const { dataService } = dataServiceWith(code);
+        await openAndTitle(bff, dataService);
+        // Planned (Draft): no date field.
+        expect(screen.queryByLabelText(new RegExp(label))).not.toBeInTheDocument();
 
-      choose(/^Stage/, G(21));
-      const field = await screen.findByLabelText(new RegExp(`^${label}`));
-      expect(field).toBeRequired();
-      // Only that one date.
-      expect(screen.queryAllByLabelText(/Date/)).toHaveLength(1);
-      // Required: Create stays disabled until it is filled.
-      expect(createButton()).toBeDisabled();
+        choose(/^Stage/, G(21));
+        const field = await screen.findByLabelText(new RegExp(`^${label}`));
+        expect(field).toBeRequired();
+        // Only that one date.
+        expect(screen.queryAllByLabelText(/Date/)).toHaveLength(1);
+        // Required: Create stays disabled until it is filled.
+        expect(createButton()).toBeDisabled();
 
-      fireEvent.change(field, { target: { value: '2026-03-04' } });
-      await waitFor(() => expect(createButton()).toBeEnabled());
-      fireEvent.click(createButton());
+        fireEvent.change(field, { target: { value: '2026-03-04' } });
+        await waitFor(() => expect(createButton()).toBeEnabled());
+        fireEvent.click(createButton());
 
-      await screen.findByText('IP right created!');
-      const posts = bff.calls.filter(c => c.method === 'POST');
-      expect(posts).toHaveLength(1);
-      expect(posts[0].body).toMatchObject({ [column]: '2026-03-04', 'sprk_StageId@odata.bind': `/sprk_ipstage_refs(${G(21)})` });
-      expect(posts[0].body).not.toHaveProperty(other);
-    });
+        await screen.findByText('IP right created!');
+        const posts = bff.calls.filter(c => c.method === 'POST');
+        expect(posts).toHaveLength(1);
+        expect(posts[0].body).toMatchObject({
+          [column]: '2026-03-04',
+          'sprk_StageId@odata.bind': `/sprk_ipstage_refs(${G(21)})`,
+        });
+        expect(posts[0].body).not.toHaveProperty(other);
+      }
+    );
 
     test('a date before 1753-01-01 keeps Create blocked and says why; 1753-01-01 is accepted', async () => {
       const bff = fakeBff();

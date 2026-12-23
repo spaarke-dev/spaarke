@@ -723,3 +723,9 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - **Shape:** `IpOfficeNumberExtractor.Extract` carries "stopped early" in its result; `IpOfficeNumberRung` logs it.
 - **Seen:** `IpOfficeNumberRungTests.AnEmailNamingUs17123456…` failed once on a heavily loaded PC and passed alone (reported by rules-engine-r1, 2026-12-23). That the limit caused it is likely, not proven.
 - **When:** before the first customer uses email capture for IP.
+
+## DEF-50: create wizards say so when a record or a wizard cannot be opened (https://github.com/spaarke-dev/spaarke/issues/4539)
+
+- **Requirement:** a "View" or "New" button that cannot open what it names shows a message; the created record is named as created.
+- **Shape:** make `IpRightSuccessActions` (`CreateIpRightWizard.tsx`) a shared component and use it in the event, matter, project, report card, work assignment and summarize-files wizards; `WorkspaceGrid.openCreateWizard` reports a failed open as `ip.registration.ts` does.
+- **When:** not an IP piece; next change to the shared wizards.

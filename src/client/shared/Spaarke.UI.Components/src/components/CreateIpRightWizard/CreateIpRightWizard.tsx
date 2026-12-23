@@ -17,7 +17,7 @@
  * @see ipRightService.ts, ipRightRules.ts, CreateIpRightStep.tsx
  */
 import * as React from 'react';
-import { Button, Text, tokens } from '@fluentui/react-components';
+import { Button, MessageBar, MessageBarBody, Text, tokens } from '@fluentui/react-components';
 import { CheckmarkCircleFilled } from '@fluentui/react-icons';
 
 import { CreateRecordWizard, type ICreateRecordWizardConfig } from '../CreateRecordWizard';
@@ -56,6 +56,75 @@ export interface ICreateIpRightWizardProps {
   /** Called with the new right's id once it is created, before the success screen (hosts use it to refresh a grid). */
   onCreated?: (rightId: string) => void;
 }
+
+// ---------------------------------------------------------------------------
+// Success screen actions
+// ---------------------------------------------------------------------------
+
+/**
+ * How long "View IP Right" waits for the host to refuse before closing. The platform documents no success callback for
+ * opening an existing record's form, so silence has to close too.
+ */
+export const OPEN_REFUSAL_WAIT_MS = 3000;
+
+interface IIpRightSuccessActionsProps {
+  rightId: string;
+  navigationService?: INavigationService;
+  onClose: () => void;
+}
+
+/** View / Close. An open that fails keeps the wizard up and says so: the right exists either way. */
+const IpRightSuccessActions: React.FC<IIpRightSuccessActionsProps> = ({ rightId, navigationService, onClose }) => {
+  const [openFailed, setOpenFailed] = React.useState(false);
+  // The View click still waiting to close; dropped when this screen goes away, so a late answer closes nothing.
+  const pending = React.useRef<{ timer: number } | null>(null);
+  const cancelPending = React.useCallback(() => {
+    if (pending.current) window.clearTimeout(pending.current.timer);
+    pending.current = null;
+  }, []);
+  React.useEffect(() => cancelPending, [cancelPending]);
+
+  const viewRight = () => {
+    if (!navigationService) {
+      onClose();
+      return;
+    }
+    cancelPending();
+    setOpenFailed(false);
+    const attempt = { timer: 0 };
+    pending.current = attempt;
+    const close = () => {
+      if (pending.current !== attempt) return;
+      cancelPending();
+      onClose();
+    };
+    attempt.timer = window.setTimeout(close, OPEN_REFUSAL_WAIT_MS);
+    // The refusal is shown, not logged: this file logs nothing (NFR-04, pinned by ipRightService.test.ts).
+    navigationService.openRecord('sprk_ipright', rightId).then(close, () => {
+      if (pending.current !== attempt) return;
+      cancelPending();
+      setOpenFailed(true);
+    });
+  };
+
+  return (
+    <>
+      {openFailed && (
+        <MessageBar intent="error" layout="multiline">
+          <MessageBarBody>
+            The IP right was created, but it could not be opened. Open it from the IP list.
+          </MessageBarBody>
+        </MessageBar>
+      )}
+      <Button appearance="primary" onClick={viewRight} aria-label="View the new IP right">
+        View IP Right
+      </Button>
+      <Button appearance="secondary" onClick={onClose}>
+        Close
+      </Button>
+    </>
+  );
+};
 
 // ---------------------------------------------------------------------------
 // Component
@@ -135,18 +204,13 @@ const CreateIpRightWizard: React.FC<ICreateIpRightWizardProps> = ({
         const joinedFamily = current.form.familyMode === 'existing';
         const warnings = result.warnings;
 
-        const viewRight = () => {
-          if (navigationService) navigationService.openRecord('sprk_ipright', rightId);
-          onClose();
-        };
-
         return {
           icon: <CheckmarkCircleFilled fontSize={64} style={{ color: tokens.colorPaletteGreenForeground1 }} />,
           title: warnings.length > 0 ? 'IP right created with warnings' : 'IP right created!',
           body: (
             <Text size={300} style={{ color: tokens.colorNeutralForeground2 }}>
-              <span style={{ color: tokens.colorBrandForeground1, fontWeight: 600 }}>&ldquo;{title}&rdquo;</span> has been
-              created
+              <span style={{ color: tokens.colorBrandForeground1, fontWeight: 600 }}>&ldquo;{title}&rdquo;</span> has
+              been created
               {summary.referenceNumber ? ` as ${summary.referenceNumber}` : ''}
               {joinedFamily
                 ? ' in the family you chose.'
@@ -155,16 +219,7 @@ const CreateIpRightWizard: React.FC<ICreateIpRightWizardProps> = ({
                   : ', with a new family.'}
             </Text>
           ),
-          actions: (
-            <>
-              <Button appearance="primary" onClick={viewRight} aria-label="View the new IP right">
-                View IP Right
-              </Button>
-              <Button appearance="secondary" onClick={onClose}>
-                Close
-              </Button>
-            </>
-          ),
+          actions: <IpRightSuccessActions rightId={rightId} navigationService={navigationService} onClose={onClose} />,
           warnings,
         };
       },

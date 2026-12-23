@@ -22,7 +22,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as React from 'react';
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 
 const widgetMock = jest.fn((_props: unknown) => null);
 jest.mock(
@@ -138,9 +138,12 @@ describe('IP section registration (task 041)', () => {
 
   test('the grid is refreshed when the wizard closes: refreshSignal starts at 0 and bumps once per closed wizard', async () => {
     let closeWizard: () => void = () => undefined;
-    navigateMock.mockImplementationOnce(() => new Promise<{ launched: boolean }>(resolve => {
-      closeWizard = () => resolve({ launched: true });
-    }));
+    navigateMock.mockImplementationOnce(
+      () =>
+        new Promise<{ launched: boolean }>(resolve => {
+          closeWizard = () => resolve({ launched: true });
+        })
+    );
     const { props } = mountSection();
     expect(props.data.refreshSignal).toBe(0);
     const handler = props.data.onCreateNew;
@@ -164,8 +167,55 @@ describe('IP section registration (task 041)', () => {
     bffMock.mockImplementation(() => {
       throw new Error('runtime config not initialised');
     });
-    await expect(openIpCreateWizard()).resolves.toBeUndefined();
+    jest.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+    await expect(openIpCreateWizard()).resolves.toBe(false);
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  /** Presses "New" and lets the launch settle. */
+  const pressNew = async () => {
+    await act(async () => {
+      (widgetMock.mock.calls.at(-1)?.[0] as WidgetProps).data.onCreateNew?.();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+  };
+  const NOT_OPENED = /New IP Right form could not be opened/;
+
+  test.each([
+    [
+      'the runtime config is not initialised',
+      () =>
+        bffMock.mockImplementationOnce(() => {
+          throw new Error('not initialised');
+        }),
+    ],
+    ['there is no host to open it in', () => navigateMock.mockResolvedValueOnce({ launched: false })],
+    ['the dialog fails', () => navigateMock.mockResolvedValueOnce({ launched: true, cancelled: true, failed: true })],
+    ['the launcher rejects', () => navigateMock.mockRejectedValueOnce(new Error('host opener failed'))],
+  ])('New says so when %s', async (_why, arrange) => {
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      mountSection();
+      expect(screen.queryByText(NOT_OPENED)).toBeNull();
+      arrange();
+      await pressNew();
+      expect(screen.queryByText(NOT_OPENED)).not.toBeNull();
+      // The next press that works takes the message away.
+      await pressNew();
+      expect(screen.queryByText(NOT_OPENED)).toBeNull();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  test.each([
+    ['closed or cancelled by the user', { launched: true, cancelled: true }],
+    ['not opened because a wizard is already open', { launched: false, busy: true }],
+  ])('New reports nothing when the wizard was %s', async (_why, outcome) => {
+    navigateMock.mockResolvedValueOnce(outcome);
+    mountSection();
+    await pressNew();
+    expect(screen.queryByText(NOT_OPENED)).toBeNull();
   });
 
   test('negative: no hard-coded colour and no Xrm / WebApi / record write in the shim (static)', () => {
