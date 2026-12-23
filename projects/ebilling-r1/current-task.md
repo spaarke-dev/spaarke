@@ -9,10 +9,10 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
-| **Status** | PRs #4460 (603949dc89) and #4470 (ca078b4984) merged 2026-12-23, NOT live (build 97). ISS-083 (#4465) is PR #4506, waiting for CI and reviews. Build 96 is live on dev without them (uac-r2, 2026-12-23 06:20 UTC) |
-| **Next Action** | PR #4506 (ISS-083, head 15fdecd24c30baef990f058f29554f9427429e93): when CI ends, read the job logs for 'Failed!', THEN send uac-r2 (one Opus pass; delete and overlapping publishes) and ontology-r1; then the owner's go to merge |
+| **Status** | PRs #4460 and #4470 merged, NOT live; uac-r2 started the build 97 deploy (edd015abb0) 2026-12-23. ISS-083 (#4465) is PR #4506: CI clean (logs read, 0 Failed), reviews asked of uac-r2 and ontology-r1 2026-12-23 |
+| **Next Action** | (1) PR #4506, head 15fdecd24c30baef990f058f29554f9427429e93: wait for both reviews, fix findings, then ask the owner's go to merge. (2) No live tests until uac-r2's LIVE notice for build 97; then the role step in uac-r2's session, then the owner's retest (checklist AT) |
 
-**Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews not yet asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
+**Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
 
 ## Open work
 
