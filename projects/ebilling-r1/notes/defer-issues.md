@@ -3633,3 +3633,11 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 ## ISS-089 — publishing a rate card says "retired" for a version that is gone or has no status
 
 - **GitHub:** #4496. `RateCardImportService.PublishAsync`, 409 `ratecard.version_retired`. The refusal is right, the text is not. Found by uac-r2 reviewing PR #4470; do it the next time that text is changed.
+
+## ISS-090 — Rule Review shows the old "Applies to" for a Procedure's rules
+
+- **GitHub:** #4531. Billing goes by the Procedure's own setting; Rule Review shows and offers to change the rule set's. Found on dev, checklist AT, 2026-12-23.
+
+## ISS-091 — the New Procedure form keeps a corrected field's message, and typing in the Firm box can land in Name
+
+- **GitHub:** #4532. Found on dev, checklist AT, 2026-12-23.

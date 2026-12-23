@@ -377,19 +377,21 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 
 
 
-## AT. Procedures page: create, version, file, draft, publish (task 196; ISS-080 PR #4443, ISS-082 PR #4460): READY, both fixes are live on dev in build 97 since 2026-12-23 13:13Z
+## AT. Procedures page: create, version, file, draft, publish (task 196; ISS-080 PR #4443, ISS-082 PR #4460): PASSED on dev 2026-12-23, build 97 (run by Claude in the owner's signed-in browser as Test User 1)
 
 Sign in as a billing administrator who is not homed in the root business unit (Test User 1). A user in the root unit is refused by design.
 
-- [ ] (needs #4443) Create a Guideline Procedure. It opens and shows in the list.
-- [ ] (needs #4443) Add a version to it.
-- [ ] (needs #4460) Upload a file to the version, then choose Draft. Proposed rules appear in Rule Review.
-- [ ] (needs #4460) Review the rules, then publish the version. It shows as Active.
-- [ ] On a Procedure's form, "Manage in Procedures page" opens that Procedure.
+- [x] (needs #4443) Create a Guideline Procedure. It opens and shows in the list.
+- [x] (needs #4443) Add a version to it.
+- [x] (needs #4460) Upload a file to the version, then choose Draft. Proposed rules appear in Rule Review.
+- [x] (needs #4460) Review the rules, then publish the version. It shows as Active.
+- [x] On a Procedure's form, "Manage in Procedures page" opens that Procedure.
 
-- [ ] (role step done 2026-12-23) Create a Rate card Procedure and add a version to it.
+- [x] (role step done 2026-12-23) Create a Rate card Procedure and add a version to it.
 
 Not a fault, for now: the page has no buttons yet to import or publish rates; they come with PR #4506.
+
+Run notes: the file was a small invented text file (PDF and Word not tried), given to the page's file field by script because the browser tool cannot reach it. Drafting took under 35 seconds; 2 rules were proposed (one accepted, one rejected) and 3 clauses listed as not converted. Test records left on dev, both "Assigned records only" with nothing assigned: "TEST AT Guideline 2026-12-23" (version 1 Active) and "TEST AT Rate card 2026-12-23" (version 1 Draft, no rates). Two small faults filed: ISS-090 (#4531), ISS-091 (#4532).
 
 ## AS. Stacked spend timeline (task 207): LIVE on dev 2026-12-13 (BFF candidate 81, RecordSection 1.0.4, layout re-applied from master 19:18Z). PASSED 2026-12-13 (owner: Pending stack shows for a recently dated In Review invoice)
 Hard-refresh the browser first (Ctrl+Shift+R). On a record, click Refresh in the Financials section once, so the timeline is rewritten with pending amounts.

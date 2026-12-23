@@ -10,13 +10,13 @@
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
 | **Status** | Build 97 (edd015abb0, holds #4460 and #4470) LIVE on dev, gate passed 2026-12-23. Rate card role step DONE on dev 2026-12-23 (uac-r2, owner's go; -Verify PASS). ISS-083 (#4465) is PR #4506: ontology-r1 AGREE at 15fdecd24c; uac-r2 CHANGES (F1 a card reachable during its import, F2 a refusal for other cards' conflict): both fixed and pushed at 2ebfab18fc3ea151eced7390401d9ec357d77538 (master merged); CI not read yet |
-| **Next Action** | (1) IN PROGRESS 2026-12-23: checklist AT run by Claude in the app's Browser pane, where the owner signed in as the test user (never sign out or enter passwords); record each result in the checklist. (2) PR #4506, head 2ebfab18fc3ea151eced7390401d9ec357d77538: read CI job logs for 'Failed!', then uac-r2 one scoped pass on the import's write order (the card names its version LAST), and tell ontology-r1 the commits after its AGREE (15fdecd24c) and `RateCardResolver.CheckVersion(ofCard)`; then the owner's go to merge |
+| **Next Action** | (1) PR #4506, head 2ebfab18fc3ea151eced7390401d9ec357d77538: CI job logs read, 0 'Failed!'; uac-r2's scoped pass and ontology-r1's second look asked 2026-12-23, no answer yet; then the owner's go to merge. (2) Checklist AT PASSED 2026-12-23; #4452 closed. Next for 196: read-only forms (design note section 5), then close the task. (3) After #4506 is live: check import, publish and delete of rates on dev as the test user |
 
 **Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
 
 ## Open work
 
-- **PR #4460 (ISS-082, #4452)** MERGED as 603949dc896408e9b42c3c72fe55aa2b076eb0b8 on the owner's go; LIVE in build 97. #4452 stays open until it is checked on DEV.
+- **PR #4460 (ISS-082, #4452)** MERGED as 603949dc896408e9b42c3c72fe55aa2b076eb0b8 on the owner's go; LIVE in build 97. #4452 closed 2026-12-23, checked on DEV.
 - **PR #4470 (ISS-084, #4466)** MERGED as ca078b4984db2016b05ecf451d63fc56c8705fd5 by ontology-r1, on the owner's go given in its session; LIVE in build 97. #4466 stays open until it is checked on DEV.
   - Then the live role step in uac-r2's session (`-WhatIf`, a plain run on the owner's go there, `-Verify`), once build 97 runs on dev. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
 - **ISS-083 (#4465)** OWNER DECISION 2026-12-23: "leave and warn", plus a billing administrator can delete an unused Draft card; the publish refusal is to be fixed in this session. One PR, server and page:
@@ -35,7 +35,7 @@
 
 ## After uac-r2's LIVE notice
 
-1. The owner retests as Test User 1: create a Procedure, "Manage in Procedures page". Upload, draft and publish need #4460 live too; rate cards need #4470.
+1. Checklist AT passed on dev 2026-12-23 (create, version, upload, draft, review, publish, form button, Rate card Procedure).
 2. Then the temporary dev test access is removed, on the owner's word, through uac-r2. Details are only in the shared session notes, file `ebilling-r1-temp-dev-access.md`; never write them in the repo.
 3. Step 6 (read-only forms), then close 196: POML, TASK-INDEX, checklist, portfolio sync.
 
