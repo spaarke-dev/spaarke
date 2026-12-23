@@ -19,7 +19,7 @@ This guide explains the complete code quality system in the Spaarke development 
 |-------|------|-------|-----------|
 | **Pre-commit** | Every `git commit` | Husky + lint-staged (Prettier, ESLint, dotnet format) | Yes |
 | **Task-level** | During Claude Code task execution | code-review, adr-check, lint (Step 9.5) | Yes |
-| **PR gates** | Every pull request (`CI / Router` + `Client lint`, required; `CI Standalone Checks`, advisory) | Compile, ArchTests, eval/tenant/Compose gates, format of changed C# files (Tier 1, blocking); whole-solution format, lint, full unit tests (Tier 2, advisory); dependency audit, Release build, Compose client gate, client typecheck, PCF ESLint (standalone, advisory) | Router + Client lint: Yes |
+| **PR gates** | Every pull request (`CI / Router` + `Client lint`, required; `CI Standalone Checks`, advisory) | Compile, ArchTests, eval/tenant/Compose gates, format of changed C# files (Tier 1, blocking); whole-solution format, lint (Tier 2, advisory); full unit tests (Tier 2; a new, repeated failure fails `Router`); dependency audit, Release build, Compose client gate, client typecheck, PCF ESLint (standalone, advisory) | Router + Client lint: Yes |
 | **Nightly** | Weeknights Mon-Fri 6 AM UTC | Full test suite, SonarCloud, Claude AI review, dependency audit | Advisory |
 | **Weekly** | Fridays 10 PM UTC | Trend aggregation from nightly runs | Advisory |
 | **Quarterly** | Manual trigger | Full audit runbook | Advisory |
@@ -731,13 +731,15 @@ The legacy `sdap-ci.yml` pipeline was **retired on 2026-10-14** (archived at `do
 | **Format (changed C# files)** | Tier 1 | `scripts/quality/check-changed-cs-format.sh`: `dotnet format whitespace --folder --verify-no-changes` over the PR's changed `*.cs` under `src/` and `tests/` (<1 min, parallel) | Yes |
 | **Client lint (type-aware ratchet)** | `client-lint.yml` | Typed ESLint ratchet over the client packages | Yes (required) |
 | **Format**, **Lint** | Tier 2 | `dotnet format whitespace --verify-no-changes` over the whole solution (a backstop for the Tier 1 changed-files check); Prettier + PCF ESLint | Advisory |
-| **Full Unit Tests (Debug)** | Tier 2 | Whole unit suite in 4 shards, two-pass retry classifier | Advisory |
+| **Full Unit Tests (Debug)** | Tier 2 | Whole unit suite in shards, two-pass retry classifier | **Blocking on `fail`** (see below) |
 | **ADR Compliance**, **Plugin Size**, **Markdown Link Validator**, **Last Reviewed Stamp** | Tier 2 | As named; one "Tier 2 Advisory Report" PR comment | Advisory |
 | **Dependencies audit** | `ci-standalone-checks.yml` | `dotnet list package --vulnerable --include-transitive` outside the accepted-risk list | Advisory (alert on master) |
 | **Release build + BFF publish** | `ci-standalone-checks.yml` | Release build of the solution (FR-B07); BFF publish + `deployment-packages` artifact | Advisory (alert on master) |
 | **Compose Client Gate** | `ci-standalone-checks.yml` | `@spaarke/compose-components` jest save-contract suite | Advisory (alert on master) |
 | **Client typecheck** | `ci-standalone-checks.yml` | Shared-lib `tsc` builds + `Spaarke.AI.Widgets` `tsc --noEmit` | Advisory (alert on master) |
 | **PCF ESLint** | `ci-standalone-checks.yml` | `eslint .` in `src/client/pcf` on every non-docs PR (Tier 2 `lint` runs only on SpaarkeAi/BFF changes) | Advisory (alert on master) |
+
+**Unit-test verdict (blocking since 2026-12-23).** `Router` fails when the verdict is `fail`: a test failed twice in the same run and is not in `tests/.known-unit-test-failures.json`, or the tests did not build or run. A test that fails once and passes on the retry does not count. A shard that was cancelled or timed out gives `no-verdict`: `Router` stays green, but it is not a pass, so re-run the failed jobs (`gh run rerun <run-id> --failed`) before merging. Fix a failing test or the code; delete a test when what it covers is gone. The known-failures list is only for a test that already fails on master at the merge base, with an issue number, and its entry is removed by the PR that fixes or deletes the test. Logic and controls: `scripts/ci/select-blocking-failures.ps1`, `tests/scripts/Select-BlockingFailures.Tests.ps1`.
 
 Advisory does not mean ignorable. On master every red check raises a **quality alert** assigned to the owner, and a red `Router` on master raises `router-master` (`master-ci-alert.yml`). See [CI/CD Workflow Guide — How CI problems are surfaced](ci-cd-workflow.md#how-ci-problems-are-surfaced).
 

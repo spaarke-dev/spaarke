@@ -3,7 +3,9 @@ name: CI Tier 2 (Advisory)
 # Tier 2 advisory CI per spec FR-A03 / NFR-02 (ci-cd-unit-test-remediation-r1).
 #
 # CONTRACT (binding):
-#   - ADVISORY ONLY. NEVER blocking. NEVER referenced by branch protection.
+#   - ADVISORY, with one exception since 2026-12-23: the unit-test verdict. This workflow
+#     never fails a check itself; ci-router.yml reads the `unit-tests-result` output and
+#     fails `CI / Router` on `fail`. NEVER referenced by branch protection directly.
 #   - Aggregates 7 advisory jobs + a single deduplicated PR comment.
 #   - Total p95 budget: <= 8 min (spec NFR-02).
 #   - Invoked by ci-router.yml (FR-A01) via workflow_call OR runs standalone
@@ -21,6 +23,12 @@ name: CI Tier 2 (Advisory)
 
 on:
   workflow_call:
+    # The one Tier 2 result the Router adjudicates (ci-router.yml `router-result`):
+    # pass | fail | no-verdict | cancelled, or empty when the unit tests did not run.
+    outputs:
+      unit-tests-result:
+        description: 'Full Unit Tests (Debug) verdict'
+        value: ${{ jobs.full-unit-tests.outputs.result }}
     # All run-* inputs are `type: string` with default 'true' per CICD-086 (2026-06-26).
     # Rationale: when `ci-router.yml` passes a `${{ expression }}` value, GitHub Actions
     # string-coerces the result across the workflow_call boundary. Strict `type: boolean`
@@ -414,13 +422,17 @@ jobs:
             --logger "trx;LogFilePrefix=tier2-pass2" `
             --results-directory ./TestResults/tier2/pass2
 
-      - name: Test verdict (advisory — reported, never blocking)
+      - name: Test verdict (fail blocks the Router; see `router-result` in ci-router.yml)
         id: verdict
+        # Runs after a failed earlier step too, so a restore or build that fails writes
+        # `fail` (no TRX below). Only a cancelled or timed-out shard leaves no verdict.
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           # The shard verdict: pass = pass 1 clean, or every pass-1 failure passed on
-          # retry. A failure in both passes, a test that was not re-run, a crash,
-          # or a red pass 1 with no failed test to retry (build/host crash) = fail.
+          # retry, or every test that failed both passes is in tests/.known-unit-test-failures.json
+          # (already failing on master, tracked by an issue). A new failure in both passes, a test
+          # that was not re-run, a crash, or a red pass 1 with no failed test to retry = fail.
           function Write-Verdict([string]$v) {
             "verdict=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
             New-Item -ItemType Directory -Force -Path ./TestResults/verdict | Out-Null
@@ -484,13 +496,30 @@ jobs:
             Write-Host "::warning::INCONCLUSIVE — $($notReRun.Count) method(s) failed pass 1 but did not execute in pass 2:"
             $notReRun | ForEach-Object { Write-Host "  - $_" }
           }
+          $blocking = @()
           if ($stillFailing.Count -gt 0) {
-            Write-Host "::warning::$($stillFailing.Count) test(s) failed BOTH passes — real failures:"
-            $stillFailing | ForEach-Object { Write-Host "  - $($_.GetAttribute('testName'))" }
+            $names = @($stillFailing | ForEach-Object { $_.GetAttribute('testName') })
+            try {
+              $split = ./scripts/ci/select-blocking-failures.ps1 -FailedTest $names
+            } catch {
+              # A broken list must not turn the gate off.
+              Write-Host "::error::tests/.known-unit-test-failures.json could not be used: $($_.Exception.Message)"
+              Write-Verdict "fail"
+              exit 0
+            }
+            $blocking = @($split.Blocking)
+            if ($split.Known.Count -gt 0) {
+              Write-Host "::warning::$($split.Known.Count) known failure(s), listed in tests/.known-unit-test-failures.json — reported, not blocking:"
+              $split.Known | ForEach-Object { Write-Host "  - $($_.Test) (#$($_.Issue))" }
+            }
+            if ($blocking.Count -gt 0) {
+              Write-Host "::error::$($blocking.Count) test(s) failed BOTH passes and are not known failures — fix the test or the code, or delete the test if what it covers is gone:"
+              $blocking | ForEach-Object { Write-Host "  - $_" }
+            }
           } else {
             Write-Host "All pass-1 failures passed on retry — no real failures"
           }
-          if ($stillFailing.Count -gt 0 -or $notReRun.Count -gt 0) { Write-Verdict "fail" } else { Write-Verdict "pass" }
+          if ($blocking.Count -gt 0 -or $notReRun.Count -gt 0) { Write-Verdict "fail" } else { Write-Verdict "pass" }
 
       - name: Upload test results
         if: always()
@@ -510,8 +539,11 @@ jobs:
 
   # ============================================================================
   # Job 3b — full-unit-tests: aggregates the shard verdicts into the ONE result
-  # the PR comment reads. A shard with no verdict (cancelled at its timeout, or
-  # crashed before the verdict step) counts as a failure.
+  # the PR comment and the Router read: pass | fail | no-verdict | cancelled.
+  # `fail` (a shard reported fail) fails the required `CI / Router` check. A shard with
+  # no verdict file was cancelled or hit its timeout (the verdict step runs after any
+  # failed step): that is `no-verdict`, which does not fail the Router and is not a pass.
+  # The run is re-run before merge (merge-to-master Path A).
   # ============================================================================
   full-unit-tests:
     name: Full Unit Tests (Debug)
@@ -550,11 +582,12 @@ jobs:
             done
           done
           result=pass
+          missing=0
           for name in $expected; do
             f="./verdicts/$name"
             if [ ! -f "$f" ]; then
-              echo "::warning::$name missing (shard cancelled or crashed)"
-              result=fail
+              echo "::warning::$name missing (shard cancelled or timed out) — no verdict, re-run the failed jobs"
+              missing=1
             elif [ "$(cat "$f")" != "pass" ]; then
               echo "::warning::$name: $(cat "$f")"
               result=fail
@@ -569,6 +602,8 @@ jobs:
               *) echo "::warning::$(basename "$f") is not in this job's shard list — update it to match the matrix"; result=fail ;;
             esac
           done
+          # A real failure outranks a missing verdict.
+          if [ "$result" = "pass" ] && [ "$missing" = "1" ]; then result=no-verdict; fi
           echo "result=$result" >> "$GITHUB_OUTPUT"
 
   # ============================================================================
@@ -937,6 +972,10 @@ jobs:
             // `Report result` step ran (in which case the output is empty — treated as a
             // failure, not a pass, so an infrastructure fault is never read as green).
             function fmt(name, result, outputResult) {
+              if (name.startsWith('Full Unit Tests')) {
+                if (outputResult === 'fail') return `- ❌ **${name}**: fail — **blocking** (fails \`CI / Router\`)`;
+                if (outputResult === 'no-verdict') return `- ⚪ **${name}**: no verdict (a shard was cancelled or timed out) — re-run the failed jobs before merge`;
+              }
               if (outputResult === 'skip') return `- ⏭️ **${name}**: pending (CICD-044 follow-up)`;
               if (outputResult === 'cancelled') return `- ⚪ **${name}**: cancelled`;
               if (result === 'skipped') return `- ⏭️ **${name}**: skipped`;
