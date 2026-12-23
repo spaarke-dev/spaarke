@@ -21,7 +21,7 @@
 - Rules 405f, one pass (54c519af22, copy `r405f-p1`). Result to local_4d54f7e0.
 
 ## Review queue, in order
-2a. Word-add-in 166 step 2 (fd930b2344, frozen, local branch, `r166b.diff` from master b52043428c, export to make): two passes. Look at: removals never wait; "nothing under it" versus "read nothing"; the metadata memo side effect; a process stop between the two points.
+2a. Word-add-in 166 step 2 (e35269b9a9, frozen, local branch, `r166b.diff` from master b52043428c, export to make): two passes. Look at: removals never wait; "nothing under it" versus "read nothing"; the metadata memo side effect; a process stop between the two points.
 3. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
 4. Rules 405h slice 1 (schema script; 55111128bc..050baccce7): one pass. Look at the single request without retry and the eight start conditions.
 5. IP unknown scope + office zone + lease renewal, head f5f37046ba (from c7362e2698; `rzone-lease.diff` from d40cc98243): one pass, waits for full suites and size on that head.
@@ -30,15 +30,14 @@
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
 ## Waiting for a peer (I check only the fix diff)
-- Rules 405k (c4406fc40d): CHANGES sent, new head on the corrected 405c.
+- Rules 405k (f179d53b73): fix round read, ten points met; one small commit to come (native completion under a decided row; open Tasks of a closed right or scope OFF), then AGREE.
 - Rules 405i + 405t (c487939c0b): 405t AGREE, 405i CHANGES (one finding), list sent; one new head.
 - Rules 405b part 1 (b5a10e2ea5): CHANGES sent, new head coming.
-- Rules 405c claim-holder commit, as its own diff.
 - Rules 405n: rulings given; two passes on the pushed head.
 - IP: full unit run on the four merges (4894fb7cd5, pushed on their branch, not on master).
 
 ## AGREED, waiting for their merge (owner's go in their session)
-rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1; IP row state at 023114ad53; intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; IP row state at 023114ad53; intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Build 97
 deploy/build96 + master from b52043428c. In it: onboarding 4d-1 8cfee13198, 4d-2 1ac46faa10; ebilling #4460 603949dc89, #4470 ca078b4984; rules #4487 c76d5cd3de, #4490 4e04483487 (live before the IP module), #4476 b52043428c; word-add-in #4488 1411adf3a6 (compare filing route times at the gate); #4480 if merged. Read the master job logs first, cut it when a slot is free, full suites, BEFORE notices (ontology asked for one).
