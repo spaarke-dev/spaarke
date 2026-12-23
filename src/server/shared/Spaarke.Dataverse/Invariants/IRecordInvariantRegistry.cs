@@ -327,7 +327,8 @@ public sealed record InvariantRowDecision
     /// <summary>
     /// For an accepted row, the derived values to fill (contract §2.3). Each names a column the row did NOT supply
     /// (<see cref="RowSupply.IsSupplied"/>); the writer refuses the row (its <c>DerivationConflict</c> code) rather than
-    /// overwrite a supplied value or a writer-owned landing column.
+    /// overwrite a supplied value or a writer-owned landing column. One exception replaces a stored value: a
+    /// <see cref="RaisedAccessPermission"/>, which gives its value only for the row version the update is conditional on.
     /// </summary>
     public IReadOnlyDictionary<string, object?> DerivedValues { get; }
 

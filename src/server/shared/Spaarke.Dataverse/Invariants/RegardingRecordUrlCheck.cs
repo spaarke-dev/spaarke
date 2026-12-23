@@ -70,7 +70,7 @@ public sealed class RegardingRecordUrlCheck : IRowCheck
     /// </summary>
     public static readonly ReferenceFactKind<Guid, string> RecordTypeTable = new("RecordTypeTable");
 
-    private const string AlternateKeyType = "its regarding type is bound by alternate key";
+    private const string AlternateKeyType = "its regarding type is not named by its id alone";
 
     private const string StoredNotRead = "the stored values it depends on were not read";
 

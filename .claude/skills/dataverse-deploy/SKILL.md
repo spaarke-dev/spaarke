@@ -22,7 +22,7 @@ last-reviewed: 2026-11-03
 
 ## Critical Rules
 
-**These rules are MANDATORY. See [PCF-DEPLOYMENT-GUIDE.md](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md) for full details.**
+Full details: [PCF-DEPLOYMENT-GUIDE.md](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md).
 
 ### MUST:
 - ✅ **MUST** use unmanaged solution unless explicitly told to use managed (ADR-022)
@@ -47,8 +47,8 @@ last-reviewed: 2026-11-03
 - ❌ **NEVER** skip copying files - stale bundles cause silent failures
 
 ### ⚠️ AVOID (but valid fallback):
-- ⚠️ **AVOID** `pac pcf push` for production - rebuilds in dev mode, larger bundles
-- ✅ **BUT** use `pac pcf push --publisher-prefix sprk` when solution imports empty (see Troubleshooting)
+- `pac pcf push` is not a deploy path: it rebuilds in development mode and bypasses the Solution folder. PCF controls deploy through `/pcf-deploy` (build:prod → pack → `Import-SolutionScoped.ps1`).
+- One exception, for diagnosis in dev only: a solution that imports empty (see Troubleshooting). Fix `Customizations.xml`, then redeploy through `/pcf-deploy` so the production build is what stays in the environment.
 
 ---
 
@@ -231,7 +231,7 @@ Deploy Dataverse components using PAC CLI following the [PCF-DEPLOYMENT-GUIDE.md
 ### Key Guidance
 
 - **Prefer pack.ps1 workflow** for production - build → copy files → pack.ps1 → import
-- **Use `pac pcf push` as fallback** when solution imports empty (Customizations.xml issue)
+- A solution that imports empty is a `Customizations.xml` problem (Troubleshooting). `pac pcf push` can confirm that in dev; it is not the deploy
 - **Version Locations:** Update ALL 5: (1) ControlManifest.Input.xml, (2) UI footer, (3) Solution.xml, (4) extracted ControlManifest.xml, (5) pack.ps1
 - **Full Guide:** See [`docs/guides/PCF-DEPLOYMENT-GUIDE.md`](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md) for complete workflow
 
@@ -604,7 +604,7 @@ The `Customizations.xml` file in your Solution folder has **empty component sect
 
 When you run `pac solution pack`, it packs exactly what's in `Customizations.xml`. If the component references are missing, you get an empty solution that imports but does nothing.
 
-**Solution - Use `pac pcf push` as Fallback:**
+**Diagnosis in dev - `pac pcf push` generates the component references the Solution folder lacks.** It leaves a development build in the environment, so copy the references into `Customizations.xml` and redeploy through `/pcf-deploy` afterwards:
 
 ```bash
 cd src/client/pcf/{ControlName}
@@ -771,7 +771,7 @@ When deploying PCF updates, the #1 cause of "deployment succeeded but nothing ch
 If `pac solution pack` + `pac solution import` succeeds but the solution is empty in the portal:
 
 1. **Root cause**: `Customizations.xml` has empty `<CustomControls />` section
-2. **Fix**: Use `pac pcf push --publisher-prefix sprk` as fallback
+2. **Fix**: add the control to `Customizations.xml`. To see the references it needs, run `pac pcf push --publisher-prefix sprk` in dev, then redeploy through `/pcf-deploy`
 3. **Why it works**: `pac pcf push` auto-generates proper component references
 4. **File lock error during cleanup is harmless** - solution is already packed, import it directly
 5. **CRITICAL**: After `pac pcf push`, **sync the Solution folder** - `pac pcf push` bypasses it entirely, leaving it stale:

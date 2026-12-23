@@ -358,7 +358,7 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
 
         // P3 review D2: every handler H13 depends on must have completed (a skip records a CompletedPhase as well). A resume
         // re-dispatches H13 without the DAG's readiness check, so a run that failed at H13 before a deploy added a
-        // dependency (H11c, H11b, H7c) would otherwise complete without it. Checked after the idempotency short-circuit,
+        // dependency (H9b, H11c, H11b, H7c) would otherwise complete without it. Checked after the idempotency short-circuit,
         // so a completed run stays a no-op.
         var completedPhases = run.CompletedPhases.Select(cp => cp.Phase).ToHashSet(StringComparer.Ordinal);
         var missingDependencies = DagAdvancer.HandlerDependencies[HandlerIdentifier]
@@ -1252,6 +1252,12 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             costReport?.Summary ?? "(none)",
             costReport?.ExceedsAdvisoryThreshold ?? false,
             registryStale);
+        if (run.InterStepState.OwedItems is { Count: > 0 } owed)
+        {
+            // #4203: the run completed, but not as a plain success — a person still has something to do.
+            _logger.LogWarning("H13 completed, {OwedCount} item(s) owed: runId={RunId} customerId={CustomerId} items={OwedItems}",
+                owed.Count, envelope.RunId, envelope.CustomerId, string.Join("; ", owed.Select(o => $"{o.Item}: {o.Next}")));
+        }
         return new HandlerResult.Success(idempotencyKey);
     }
 
