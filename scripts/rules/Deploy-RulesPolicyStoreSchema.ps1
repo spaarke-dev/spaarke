@@ -275,8 +275,8 @@ function Test-ProfilePreconditions {
         foreach ($m in $members | Where-Object { $_.systemuserid.ToString().ToLowerInvariant() -notin $allowed }) {
             $problems.Add("'$WriterProfileName' has member '$($m.systemuserid)', not a BFF application user - the membership IS the lock")
         }
-        foreach ($tm in @((Invoke-Dv "fieldsecurityprofiles($id)/teamprofiles_association?`$select=teamid,name").value)) {
-            $problems.Add("'$WriterProfileName' has TEAM '$($tm.name)' as a member - every member of it could write the release columns")
+        foreach ($tm in @((Invoke-Dv "fieldsecurityprofiles($id)/teamprofiles_association?`$select=teamid").value)) {
+            $problems.Add("'$WriterProfileName' has TEAM '$($tm.teamid)' as a member - every member of it could write the release columns")
         }
     }
     else { $script:ProfilesToCreate.Add($WriterProfileName); Write-Report 'WOULD' "create '$WriterProfileName' with BFF application user(s) $(($bffUsers | ForEach-Object { $_.fullname }) -join ', ')" }
