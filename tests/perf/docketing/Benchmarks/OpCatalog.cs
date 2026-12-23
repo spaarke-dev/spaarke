@@ -34,18 +34,18 @@ internal sealed class OpCatalog
 
     private Variant PickVariant(int i) => Key.Variants[(int)((uint)i % (uint)Key.Variants.Length)];
 
-    /// <summary>What the BFF does today: every rule of the release goes into the context, the evaluator groups and filters them itself. The Action type cycles over the key's triggers.</summary>
+    /// <summary>What the BFF did before issue #4435 was fixed: every rule of the release goes into the context, the evaluator groups and filters them itself. The Action type cycles over the key's triggers.</summary>
     internal int ProductionAllRules(int i)
     {
         var (v, trigger) = Pick(i);
         return Count(Evaluator.Evaluate(Fixture.Context(v, trigger, Fixture.Content.Rules)));
     }
 
-    /// <summary>The index path: only the rules the index returns for (trigger, office, IP type).</summary>
+    /// <summary>The index path, as the BFF evaluates: only the rules the Action type can reach.</summary>
     internal int IndexOneAction(int i)
     {
         var (v, trigger) = Pick(i);
-        var rules = Fixture.Index.RulesFor(trigger, Key.Office, Key.IpType);
+        var rules = Fixture.Index.RulesForAction(trigger, []);
         return Count(Evaluator.Evaluate(Fixture.Context(v, trigger, rules)));
     }
 
@@ -63,7 +63,7 @@ internal sealed class OpCatalog
         var total = 0;
         foreach (var (trigger, _) in Key.Triggers)
         {
-            var rules = Fixture.Index.RulesFor(trigger, Key.Office, Key.IpType);
+            var rules = Fixture.Index.RulesForAction(trigger, []);
             total += Count(Evaluator.Evaluate(Fixture.Context(v, trigger, rules)));
         }
 
@@ -84,7 +84,7 @@ internal sealed class OpCatalog
         {
             foreach (var (trigger, _) in Key.Triggers)
             {
-                var rules = allTriggers ? Fixture.Index.RulesFor(trigger, Key.Office, Key.IpType) : Key.Candidates;
+                var rules = allTriggers ? Fixture.Index.RulesForAction(trigger, []) : Key.Candidates;
                 var plan = Evaluator.Evaluate(Fixture.Context(v, trigger, rules));
                 evaluations++;
                 intents += plan.Intents.Count;

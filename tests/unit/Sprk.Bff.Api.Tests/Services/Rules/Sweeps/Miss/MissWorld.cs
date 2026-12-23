@@ -11,6 +11,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Azure.Messaging.ServiceBus;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Plans;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;

@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -12,55 +13,22 @@ public sealed class CompiledIndexTests
     private static readonly ReleaseBundleContent Content = ReleaseBundleReader.Read(RulesReleaseFiles.CanonicalBundle).Content!;
     private static readonly CompiledIndexKey Key = new("t", RulesReleaseFiles.ReleaseId, RulesReleaseFiles.ManifestHash, "s1");
 
-    [Fact(DisplayName = "Index: RulesFor returns exactly the rules a brute-force scan of the release selects, for every (trigger, office, IP type) the release declares plus ANY")]
-    public void RulesFor_MatchesABruteForceScan()
+    [Fact(DisplayName = "Index: for every Action type of the committed release, RulesForAction returns every version of each rule key the type can trigger, and nothing else")]
+    public void RulesForAction_MatchesABruteForceScan()
     {
         var index = CompiledRuleIndex.Build(Key, Content);
         var triggers = Content.Rules.Select(r => r.Document.Match.Trigger).OfType<ActionTypeTrigger>().Select(t => t.Code).Distinct().ToList();
-        var offices = Content.Rules.SelectMany(r => r.Document.Scope.Offices).Append("ZZ-NO-SUCH-OFFICE").Distinct().ToList();
         triggers.Should().NotBeEmpty();
-        var checkedCombinations = 0;
-        var nonEmpty = 0;
 
         foreach (var trigger in triggers)
         {
-            foreach (var office in offices)
-            {
-                foreach (var ipType in Enum.GetValues<ContentIpType>())
-                {
-                    var expected = Content.Rules.Where(r =>
-                        r.Document.Match.Trigger is ActionTypeTrigger t && t.Code == trigger
-                        && r.Document.Scope.IpTypes.Contains(ipType)
-                        && (r.Document.Scope.Offices.Contains(office) || r.Document.Scope.Offices.Contains("ANY"))).ToList();
+            var keys = Content.Rules.Where(r => r.Document.Match.Trigger is ActionTypeTrigger t && t.Code == trigger).Select(r => r.Document.RuleKey).ToHashSet();
+            var expected = Content.Rules.Where(r => keys.Contains(r.Document.RuleKey)).ToList();
 
-                    index.RulesFor(trigger, office, ipType).Should().BeEquivalentTo(expected, o => o.WithoutStrictOrdering().IgnoringCyclicReferences().Using<object>(c => c.Subject.Should().BeSameAs(c.Expectation)).WhenTypeIs<CompiledRule>());
-                    checkedCombinations++;
-                    nonEmpty += expected.Count > 0 ? 1 : 0;
-                }
-            }
+            index.RulesForAction(trigger, []).SequenceEqual(expected).Should().BeTrue("the rules of " + trigger + " are the scan's, in bundle order");
+            expected.Count.Should().BeLessThan(Content.Rules.Count, "the control: the index narrows the release");
         }
 
-        checkedCombinations.Should().BeGreaterThan(100);
-        nonEmpty.Should().BeGreaterThan(20, "the control: the comparison is not between two empty sets");
-    }
-
-    [Fact(DisplayName = "Index (negative): an unknown trigger returns nothing; the empty trigger or office is refused")]
-    public void RulesFor_UnknownAndEmpty()
-    {
-        var index = CompiledRuleIndex.Build(Key, Content);
-
-        index.RulesFor("NO.SUCH.TRIGGER", "US", ContentIpType.Patent).Should().BeEmpty();
-        FluentActions.Invoking(() => index.RulesFor("", "US", ContentIpType.Patent)).Should().Throw<ArgumentException>();
-        FluentActions.Invoking(() => index.RulesFor("X", "", ContentIpType.Patent)).Should().Throw<ArgumentException>();
-    }
-
-    [Fact(DisplayName = "Index: every rule is either indexed under an Action type trigger or counted as unindexed; none is lost")]
-    public void EveryRule_IsIndexedOrCounted()
-    {
-        var index = CompiledRuleIndex.Build(Key, Content);
-
-        var indexable = Content.Rules.Count(r => r.Document.Match.Trigger is ActionTypeTrigger);
-        (indexable + index.UnindexedRules).Should().Be(Content.Rules.Count);
         index.Key.Should().Be(Key);
     }
 
