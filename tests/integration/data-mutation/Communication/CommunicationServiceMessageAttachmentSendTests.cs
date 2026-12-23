@@ -25,11 +25,12 @@ using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Threads;
+using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using EA = Sprk.Bff.Api.Infrastructure.ExternalAccess;
 
-namespace Sprk.Bff.Api.Tests.Services.Communication;
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Communication;
 
 /// <summary>
 /// messaging-communication-app-r4 task 004 (#3881): a Message send honours <c>AttachmentDocumentIds</c>. Every named document is
@@ -131,6 +132,13 @@ public class CommunicationServiceMessageAttachmentSendTests
                 return Task.CompletedTask;
             });
         _entities
+            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_communicationparticipant" || q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new EntityCollection());
+            });
+        _entities
             .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "systemuser"), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) => SystemUsers(q));
 
@@ -152,14 +160,31 @@ public class CommunicationServiceMessageAttachmentSendTests
             });
         _directAccess
             .Setup(d => d.GrantMessageAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
-            .Callback(() => _events.Add("grant"))
-            .Returns(Task.CompletedTask);
+            .Returns((Guid _, ThreadAssignment _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                _events.Add("grant");
+                return Task.CompletedTask;
+            });
+
+        _directAccess
+            .Setup(d => d.GrantMessageAttachmentAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid _, ThreadAssignment _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                _events.Add("grant:files");
+                return Task.CompletedTask;
+            });
 
         _enrichment
             .Setup(e => e.EnrichAsync(
                 It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
-            .Callback(() => _events.Add("enrich"))
-            .Returns(Task.CompletedTask);
+            .Returns((Guid _, CommunicationDirection _, NormalizedMessage _, Guid? _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                _events.Add("enrich");
+                return Task.CompletedTask;
+            });
 
         // The materializer's upload: records the path and the bytes; answers a new drive item, or none for one named file.
         _uploads
@@ -340,6 +365,7 @@ public class CommunicationServiceMessageAttachmentSendTests
             "ownDirect",                            // OwnDirectAfterContentAsync (#4211: before enrichment)
             "enrich",
             "grant",                                // #4211: the join's grant again, after enrichment
+            "grant:files",                          // #4501: the files of a message the Direct team does not own, its owner settled
             "arrived");
     }
 
@@ -433,12 +459,14 @@ public class CommunicationServiceMessageAttachmentSendTests
 
     /// <summary>
     /// Review fix 2: once the transport has accepted the message, a client disconnect (the request's token cancelled) must not lose
-    /// the record or the attachments. The rig's Dataverse and SPE doubles honour a cancelled token, as the real calls do.
+    /// the record or the attachments, nor (task 090) any step after them: the Direct owner step, the enrichment, the grants or the
+    /// recipient's notification. The rig's doubles honour a cancelled token, as the real calls do.
     /// </summary>
     [Fact]
-    public async Task SendMessage_WhenTheRequestIsCancelledAfterTheSend_StillCreatesTheRecordAndStoresTheAttachments()
+    public async Task SendMessage_WhenTheRequestIsCancelledAfterTheSend_StillStoresTheMessageAndRunsEveryLaterStep()
     {
         var contract = await SeedAsync("Contract.pdf");
+        _indexAndOwnerStepRead = true; // both take the token into a Dataverse read
         using var disconnect = new CancellationTokenSource();
         _sender.AfterAccepted = disconnect.Cancel;
 
@@ -452,6 +480,27 @@ public class CommunicationServiceMessageAttachmentSendTests
         _created.Should().ContainSingle(e => e.LogicalName == "sprk_document");
         _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationattachment");
         _uploaded.Should().ContainSingle();
+        _events.SkipWhile(e => e != "file:thread").Should().Equal(
+            "file:thread", "grant", "create:sprk_communicationparticipant", "create:sprk_communicationparticipant", "ownDirect", "enrich",
+            "grant", "grant:files", "arrived");
+    }
+
+    /// <summary>
+    /// Task 090: the attach button accepts a file by the type the browser reports, and a browser reports an allowed type for these
+    /// extensions too. The pre-flight judges by extension, so it must know them, or the file uploads and every send is a 415.
+    /// </summary>
+    [Theory]
+    [InlineData("Photo.jfif")]
+    [InlineData("Notes.markdown")]
+    [InlineData("server.log")]
+    public async Task SendMessage_WithAnotherExtensionOfAnAllowedType_AttachesIt(string fileName)
+    {
+        var file = await SeedAsync(fileName);
+
+        var response = await Service().SendAsync(WithAttachments(file), Caller(), CancellationToken.None);
+
+        response.AttachmentCount.Should().Be(1);
+        response.AttachmentsNotAttached.Should().BeNull();
     }
 
     /// <summary>Review fix 3: the new 413 / 415 refusals name the sprk_document id under <c>failedDocumentId</c>, as the lookup refusals do.</summary>
@@ -582,6 +631,10 @@ public class CommunicationServiceMessageAttachmentSendTests
         return doc;
     }
 
+    /// <summary>The participant index is composed, and the owner step has a Direct team to look up; without it neither step reads
+    /// anything, so neither could show a cancelled token.</summary>
+    private bool _indexAndOwnerStepRead;
+
     private CommunicationService Service()
     {
         var options = new CommunicationOptions
@@ -620,7 +673,11 @@ public class CommunicationServiceMessageAttachmentSendTests
             NullLogger<MessageAttachmentMaterializer>.Instance, SpeScopeFactoryStub.NonSecureContainerResolver());
 
         var ownerStep = new DirectMessageOwnerStep(
-            _directAccess.Object, _entities.Object, DirectMessageOwnerTeamDouble.Unconfigured(), new OwnerStepLog(_events),
+            _directAccess.Object, _entities.Object,
+            _indexAndOwnerStepRead
+                ? new DirectMessageOwnerTeamDouble().WithDirectTeam(Guid.NewGuid()).Lookup()
+                : DirectMessageOwnerTeamDouble.Unconfigured(),
+            new OwnerStepLog(_events),
             recordShares: _shares.Object);
 
         return new CommunicationService(
@@ -641,6 +698,10 @@ public class CommunicationServiceMessageAttachmentSendTests
                 _spe.Object, SpeScopeFactoryStub.NonSecureContainerResolver(), SourceWorld(),
                 messageAttachmentMaterializer: materializer, documentNarrowing: NothingNarrowed),
             directThreadAccess: _directAccess.Object,
+            participantIndexer: _indexAndOwnerStepRead
+                ? new CommunicationParticipantIndexer(
+                    comm.Object, _entities.Object, new RecordOwnershipResolverDouble(), NullLogger<CommunicationParticipantIndexer>.Instance)
+                : null,
             arrivedProducer: ArrivedProducer(),
             recordShares: _shares.Object,
             contactIdentities: Directory(),
@@ -723,8 +784,9 @@ public class CommunicationServiceMessageAttachmentSendTests
     {
         var reads = new Mock<IGenericEntityService>();
         reads.Setup(r => r.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns((string _, Guid id, string[] _, CancellationToken _) =>
+            .Returns((string _, Guid id, string[] _, CancellationToken token) =>
             {
+                token.ThrowIfCancellationRequested();
                 _events.Add("arrived");
                 return Task.FromResult(new Entity("sprk_communication", id));
             });
@@ -767,7 +829,8 @@ public class CommunicationServiceMessageAttachmentSendTests
 
     /// <summary>
     /// Marks "ownDirect" when <c>OwnDirectAfterContentAsync</c> reaches its owner decision: with no Direct team configured it logs that
-    /// the message keeps its owner, a line only that step writes (as in the task 001 characterization rig).
+    /// the message keeps its owner, a line only that step writes (as in the task 001 characterization rig). With one configured it
+    /// first looks the team up, then logs that the message (which this rig does not serve to it) could not be read.
     /// </summary>
     private sealed class OwnerStepLog(List<string> events) : ILogger<DirectMessageOwnerStep>
     {
@@ -777,7 +840,9 @@ public class CommunicationServiceMessageAttachmentSendTests
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (formatter(state, exception).Contains("keeps its owner: no Direct message owner team is configured"))
+            var line = formatter(state, exception);
+            if (line.Contains("keeps its owner: no Direct message owner team is configured")
+                || line.Contains("keeps its owner: it could not be read before its Direct owner write"))
                 events.Add("ownDirect");
         }
     }
