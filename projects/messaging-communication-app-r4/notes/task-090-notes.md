@@ -60,3 +60,13 @@ An earlier full run failed 1,087 Compose tests: this worktree held Git LFS point
 | Vulnerable packages | none |
 
 No test failed in both runs, and this branch changes none of the failing code. Neither run is clean on its own; CI decides. Publish size was not measured again after dfc4176f5b.
+
+## Dev check of #4502, 2026-12-23
+
+CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 live from b6e96807ac (release coordinator, 22:06Z and 22:11Z).
+
+| Check | Result |
+|---|---|
+| Notice, send blocked in the browser and answered in the server's format | PASS: warning names the address and the reason, stays after the form refresh |
+| Real reply (owner's go) in the Direct conversation with Test User 1 | PASS: "Reply sent."; message 1bea60f0-1eff-f111-a2cf-002248359bb2, owner Direct team, Test User 1 has Read |
+| Notice from a real server answer | Not seen: needs a Message with no thread and no record; dev has none, and every other screen names a thread |

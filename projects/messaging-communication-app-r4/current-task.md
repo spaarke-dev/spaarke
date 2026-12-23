@@ -9,10 +9,10 @@
 |---|---|
 | **Active task** | **090 project wrap-up**, in-progress. FULL, opus/high, prescriptive steps. |
 | **Current step** | Steps 1 to 6 done and merged. Waiting for the dev deploy, then the dev check, then steps 7 and 8. |
-| **Next action** | On the release coordinator's message that CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 are on dev: check #4502 and close it. #4501 after the BFF deploy. Owner's go 2026-12-23: send one test message on dev for #4502 once the controls are live (test recipients only); any other send needs a new go. |
+| **Next action** | #4502 checked on dev and closed 2026-12-23. Wait for the release coordinator's BFF deploy (needs PR #4397 on master), then check #4501 and close it. The one approved test message is used; any other send needs a new go. |
 
 ## Left
-- Release coordinator (`docs/procedures/release-coordination.md`): Console and conversation page live on dev 2026-12-23 from 095fe54491; the two controls requested with b6e96807ac; BFF on hold until PR #4397 is on master.
+- Release coordinator (`docs/procedures/release-coordination.md`): Console, conversation page and both controls are live on dev; BFF on hold until PR #4397 is on master.
 - Step 8, ask the owner first: archive #3887 (board fields need `gh auth refresh -s project` by the owner); POML status, rework line, TASK-INDEX `[done]`.
 - #3885 closes with the archive (ACS removed); #3902 once ACME has a BFF deploy.
 - Checks and known limits: `notes/task-090-notes.md`.
