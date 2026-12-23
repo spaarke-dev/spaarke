@@ -440,7 +440,8 @@ to the Close button. The controls are not the cause, and nothing was changed.
   has one payment and one Action, whichever dates they gave. A row that cannot be read is 503 `renewal_not_recorded`, so the same close again finishes it. Any other row is 422 `renewal_refused`.
 - **Someone else changed the Task or its record in between.** A record that turns out Completed makes the close read the Task again; a Task that is no longer open is 409 `row_changed`. `closed_task_reopened` is only for a
   Task that is open now.
-- **The date IP gets is the record's.** When this call is not the one that completed the record, the record is read again and its date is used; a record of another outcome or member key is 409 `row_changed`.
+- **The date IP gets is the record's.** When this call is not the one that completed the record, the record is read again and its date is used; a record that is not a Completed one of this close is 409
+  `finish_changed` (see "Two answers of their own").
 - **IP's row has ended without a payment** (abandoned, not payable or cancelled): closing the Task as Completed is 409 `rules.closure.renewal_ended`, before anything is written. Another outcome closes. On hold is still open.
 - **A repeat reads the Completed record first.** The Task's own completion date can be edited or cleared by a person; it does not block the repeat, and IP and the Action get the record's date. A date in the request must be
   the record's.
@@ -461,10 +462,35 @@ to the Close button. The controls are not the cause, and nothing was changed.
 - **A claim whose holder is gone is a claim fault.** When a create answers that the claim is held and no row is found when the holder is read, the completion Action and the TaskMissed Action both answer
   `rules.exec.claim_fault` and are retried: the close as 503 `completion_not_enqueued`, a missed Task on the next sweep. Only a holder that is there is `AlreadyRecorded`.
 
+### Two answers of their own (coordinator review, 2026-12-23)
+
+| Code | Status | It says | What was written |
+|---|---|---|---|
+| `rules.closure.source_action_deleted` | 422 | The Action this Task belongs to was deleted, so the Task cannot be closed here | Nothing |
+| `rules.closure.no_source_action` | 422 | The Task names no source Action, and its row does not bear out a deletion | Nothing |
+| `rules.closure.stamp_mismatch` | 422 | The Task's rules marking does not match the Action it names, or the Task is not about the Action's right | Nothing |
+| `rules.closure.source_action_not_writable` | 403 | The caller may not change the Action. The same answer for an Action id the caller's check does not find (#4436) | Nothing |
+| `rules.closure.row_changed` | 409 | The Task, a task of its group or its closure record changed while the close ran | Nothing by this close |
+| `rules.closure.finish_changed` | 409 | The Task may be closed; its next steps are not confirmed; close it again with the same outcome | The Task may have been closed by an earlier call or another person; this call recorded nothing |
+
+**A deleted source Action.** The close needs the Action for the caller's access check, so it refuses before anything is written, for a Task of any rule. Two places decide it, both in `ClosureService.CloseCoreAsync` and both
+after the caller's check on the Task:
+
+- *The Task's row names no source Action.* Deleting an Action empties the lookup (RemoveLink), so this is what a deletion leaves. `EngineTaskOrigin.LostItsAction` asks the rest of the row: the engine's stamps, a rule
+  version, a member key and an intent key, created by this application for nobody. The intent key is a hash over the Action's id and cannot be checked without it, but it can disprove a deletion: a Task still filed
+  (`sprk_regardingevent`) under the very Action its key binds has an Action that exists, and keeps `no_source_action`. No other row is read, so nothing is told about one.
+- *The row names an Action that no longer exists.* Only when the caller's check has passed and the origin check then does not find the row (`EngineTaskOrigin.Reasons.ActionMissing`), so it was deleted in between. An id the
+  caller's check does not find stays the 403: the answer must not say whether a row the caller cannot read exists.
+
+A read that faults is 503 `rules.closure.unavailable`, never a deletion. A confirm keeps its codes.
+
+**A close that ends after its write.** Only a repeat reaches `finish_changed` (`FinishRenewalAsync`): it has read the Task as closed with its record open, and the record has changed since. The same close again reads what is stored
+then and either finishes it or says which other close stands (`already_closed`, `completed_date_mismatch`).
+
 ### The client
 
 `BulkQuickClose` says one of three things about each Task: Closed; Closed, not finished; Not closed. Each has its own count. Retry sends the unfinished Tasks that a retry can finish (`renewal_not_recorded`,
-`completion_not_enqueued`), with the outcome and the date they were sent with. The renewal Tasks that need a date get one date field and are sent again with that date. `QuickCloseButton` shows its date field on the same answer.
+`completion_not_enqueued`, `finish_changed`), with the outcome and the date they were sent with. The renewal Tasks that need a date get one date field and are sent again with that date. `QuickCloseButton` shows its date field on the same answer.
 
 ### Required before the switch is turned on: Spaarke's own clients
 

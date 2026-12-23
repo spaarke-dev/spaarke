@@ -162,6 +162,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.needs_confirm': 'This Task can be closed here only as Completed. Other outcomes need a confirmation.',
   'rules.closure.not_engine_task': "This item wasn't created by the rules engine, so it can't be closed here.",
   'rules.closure.no_source_action': "This item isn't linked to the record it came from, so it can't be closed here.",
+  'rules.closure.source_action_deleted':
+    "The Action this Task belongs to was deleted, so the Task can't be closed here.",
   'rules.closure.no_task_type': "This Task has no type, so it can't be closed here.",
   'rules.closure.member_unknown': "How this Task closes isn't known, so it can't be closed here.",
   'rules.closure.block_mismatch': "How this Task closes isn't known, so it can't be closed here.",
@@ -200,6 +202,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
     "The renewal of this Task's period has ended without a payment, so nothing was closed. Close the Task with another outcome, or ask an administrator to check the renewal.",
   'rules.closure.renewal_not_recorded':
     "The Task was closed, but the renewal isn't recorded as paid yet. Close it again with the same outcome to retry.",
+  'rules.closure.finish_changed':
+    "The Task may be closed, but its next steps aren't confirmed. Close it again with the same outcome to retry.",
   'rules.closure.renewal_refused':
     "The Task was closed, but the renewal wasn't recorded as paid. Ask an administrator to check the renewal.",
   'rules.closure.record_mismatch':
@@ -387,10 +391,14 @@ export function createDocketClosingService(options: {
   };
 }
 
-/** Codes that say the Task is closed although a step after the close is not done; `true` when closing it again retries that step. */
+/**
+ * Codes that say the Task is closed although a step after the close is not done; `true` when closing it again retries that step.
+ * `finish_changed` belongs here too: the Task may be closed and its next steps are not confirmed, so it is never said to be open.
+ */
 const CLOSED_NOT_FINISHED: Readonly<Record<string, boolean>> = {
   'rules.closure.renewal_not_recorded': true,
   'rules.closure.completion_not_enqueued': true,
+  'rules.closure.finish_changed': true,
   'rules.closure.renewal_refused': false,
   'rules.closure.completion_refused': false,
   'rules.closure.record_mismatch': false,
@@ -413,7 +421,7 @@ export function needsCompletionDate(errorCode: string | null | undefined): boole
 
 /**
  * What one item of a bulk close came to. `unfinished`: the Task is closed, and a step after it (recording the renewal as paid, the next
- * Action) is not done; `retry` says closing the same Task again with the same outcome and date can finish it.
+ * Action) is not done, or is not confirmed (`finish_changed`); `retry` says closing the same Task again with the same outcome and date can finish it.
  */
 export function bulkItemState(item: DocketBulkItemResult): { state: 'closed' | 'unfinished' | 'notClosed'; retry: boolean } {
   if (item.result === 'succeeded') return { state: 'closed', retry: false };

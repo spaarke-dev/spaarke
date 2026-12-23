@@ -219,6 +219,8 @@ describe('documented codes', () => {
     'record_untrusted',
     'closed_task_reopened',
     'closed_without_renewal_record',
+    'source_action_deleted',
+    'finish_changed',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = [
@@ -280,21 +282,40 @@ describe('documented codes', () => {
   });
 
   // Each code whose sentence says the Task is closed is shown as closed and not finished, and no other code is.
-  it.each(closureCodes)('%s: a bulk row says "closed, not finished" exactly when its sentence says the Task is closed', code => {
+  it.each(closureCodes)('%s: a bulk row says "closed, not finished" exactly when its sentence says the Task is, or may be, closed', code => {
     const item: DocketBulkItemResult = { taskId: 't', result: 'failed', status: 409, errorCode: code };
     const saysClosed =
-      /^The Task (was|is already) (closed|completed)|^This Task was closed without|^The record of this Task's close/.test(
+      /^The Task may be closed|^The Task (was|is already) (closed|completed)|^This Task was closed without|^The record of this Task's close/.test(
         messageForBulkItem(item)
       );
     expect(bulkItemState(item).state).toBe(saysClosed ? 'unfinished' : 'notClosed');
   });
 
-  it('only the two codes whose sentence offers a retry can be retried', () => {
+  it('only the three codes whose sentence offers a retry can be retried', () => {
     const retried = closureCodes.filter(
       code => bulkItemState({ taskId: 't', result: 'failed', status: 503, errorCode: code }).retry
     );
-    expect(retried).toEqual(['rules.closure.completion_not_enqueued', 'rules.closure.renewal_not_recorded']);
+    expect(retried).toEqual([
+      'rules.closure.completion_not_enqueued',
+      'rules.closure.renewal_not_recorded',
+      'rules.closure.finish_changed',
+    ]);
     for (const code of retried) expect(messageForFailure(503, code, null)).toMatch(/Close it again .* to retry/);
+  });
+
+  it('a change before the write is a plain refusal, and one after it says the Task may be closed', () => {
+    expect(messageForFailure(409, 'rules.closure.row_changed', null)).toBe(
+      'This item changed while you were working on it. Reload it and try again.'
+    );
+    expect(messageForFailure(409, 'rules.closure.finish_changed', null)).toBe(
+      "The Task may be closed, but its next steps aren't confirmed. Close it again with the same outcome to retry."
+    );
+  });
+
+  it('a deleted Action is named as the reason, for a Task of any rule', () => {
+    expect(messageForFailure(422, 'rules.closure.source_action_deleted', null)).toBe(
+      "The Action this Task belongs to was deleted, so the Task can't be closed here."
+    );
   });
 
   it('a paid period says so, and that the Task can only be closed as Completed', () => {

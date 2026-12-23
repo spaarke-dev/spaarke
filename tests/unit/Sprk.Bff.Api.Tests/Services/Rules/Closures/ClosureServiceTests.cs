@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Closures;
@@ -574,14 +575,120 @@ public sealed class ClosureServiceTests
         NothingWritten();
     }
 
-    [Fact(DisplayName = "409a K3 must-fire: a Task whose source Action does not exist (or cannot be read app-only) is 422 stamp_mismatch; nothing written")]
+    // ── Task 405b: the source Action was deleted ──
+
+    private void EmptyTheSourceAction() => _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(EngineEventColumns.SourceAction);
+
+    private void SourceActionDeleted(ClosureResult result)
+    {
+        (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((422, ClosureCodes.SourceActionDeleted));
+        result.Refusal.Detail.Should().Be("The Action this Task belongs to was deleted, so the Task cannot be closed here.");
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a K3, 405b must-fire: a Task whose source Action does not exist any more after the caller's check is 422 source_action_deleted; nothing written")]
     public async Task TaskWhoseSourceActionIsGone_Is422()
     {
         _rig.Rows.TryRemove(ClosureTestRig.SourceAction, out _);
 
-        var result = await CloseAsync(ClosureTestRig.TaskA);
+        SourceActionDeleted(await CloseAsync(ClosureTestRig.TaskA));
+    }
 
-        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+    [Theory(DisplayName = "405b must-fire: a Task whose source Action is empty and whose other stamps are the engine's is 422 source_action_deleted, from its own row alone; nothing written")]
+    [InlineData("open")]
+    [InlineData("filed under another Action since")]
+    [InlineData("already closed")]
+    public async Task EmptySourceAction_OnTheEnginesOwnTask_IsDeleted(string how)
+    {
+        if (how == "already closed")
+            (await CloseAsync(ClosureTestRig.TaskA)).Refusal.Should().BeNull();
+        if (how == "filed under another Action since")
+            _rig.Rows[ClosureTestRig.TaskA][EngineEventCreator.RegardingEventColumn] = new EntityReference(EngineEventColumns.Table, _rig.AddOtherAction());
+        EmptyTheSourceAction();
+        var (writes, submitted, asked) = (_rig.Writes.Count, _rig.Submitted.Count, 0);
+        _rig.WriteChecks.Clear();
+
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _) =>
+        {
+            asked++;
+            return Task.FromResult(ActionRightCheck.Matches);
+        }));
+
+        (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((422, ClosureCodes.SourceActionDeleted));
+        asked.Should().Be(0);
+        _rig.WriteChecks.Should().BeEmpty("no other row is asked about");
+        (_rig.Writes.Count, _rig.Submitted.Count).Should().Be((writes, submitted));
+    }
+
+    [Theory(DisplayName = "405b must-NOT-fire: an empty source Action on a row that does not carry the engine's other stamps keeps no_source_action; nothing written")]
+    [InlineData("person-created")]
+    [InlineData("created-for-a-person")]
+    [InlineData("on-behalf")]
+    [InlineData("no-member-key")]
+    [InlineData("no-intent-key")]
+    [InlineData("rule-version")]
+    [InlineData("no-application-identity")]
+    public async Task EmptySourceAction_OnAnotherRow_IsNotDeleted(string how)
+    {
+        EmptyTheSourceAction();
+        var row = _rig.Rows[ClosureTestRig.TaskA];
+        switch (how)
+        {
+            case "person-created":
+                row[ClosureService.CreatedByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "created-for-a-person":
+                row[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "on-behalf":
+                row[EngineTaskOrigin.CreatedOnBehalfByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "no-member-key":
+                row.Attributes.Remove(EngineEventColumns.MemberKey);
+                break;
+            case "no-intent-key":
+                row.Attributes.Remove(EngineEventColumns.IntentKey);
+                break;
+            case "rule-version":
+                row[EngineEventColumns.RuleVersion] = "v3";
+                break;
+            default:
+                _rig.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Guid.Empty);
+                break;
+        }
+
+        (await CloseAsync(ClosureTestRig.TaskA)).Refusal!.ErrorCode.Should().Be(ClosureCodes.NoSourceAction);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "405b must-NOT-fire: a wrong stamp keeps stamp_mismatch, also when the Action it names does not exist")]
+    public async Task WrongStamp_WithTheActionGone_StaysAMismatch()
+    {
+        _rig.Rows.TryRemove(ClosureTestRig.SourceAction, out _);
+        _rig.Rows[ClosureTestRig.TaskA][EngineEventColumns.MemberKey] = ClosureTestRig.MemberB;
+
+        (await CloseAsync(ClosureTestRig.TaskA)).Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "405b must-NOT-fire: a read that faults, of the Action or of the application's own identity, is the retryable 503, never source_action_deleted")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FaultedRead_IsRetryable(bool ofTheAction)
+    {
+        if (ofTheAction)
+        {
+            _rig.FaultingReads.Add(ClosureTestRig.SourceAction);
+        }
+        else
+        {
+            EmptyTheSourceAction();
+            _rig.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("the read timed out"));
+        }
+
+        var refusal = (await CloseAsync(ClosureTestRig.TaskA)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((503, ClosureCodes.Unavailable));
         NothingWritten();
     }
 
@@ -1018,7 +1125,7 @@ public sealed class ClosureServiceTests
 
     // ── uac-r2 pass 2, K2: the source Action is sprk_sourceaction only ──
 
-    [Fact(DisplayName = "409a pass 2 K2: a Task filed under an Action only by its regarding lookup is 422 no_source_action; nothing read past it, nothing written")]
+    [Fact(DisplayName = "409a pass 2 K2: a Task filed under its own Action only by its regarding lookup is 422 no_source_action (405b: that Action exists, so it is never source_action_deleted); nothing read past it, nothing written")]
     public async Task OnlyARegardingAction_Is422()
     {
         var row = _rig.Rows[ClosureTestRig.TaskA];

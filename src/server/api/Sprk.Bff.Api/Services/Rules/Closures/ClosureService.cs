@@ -37,6 +37,9 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// the Task's creator and its intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
 /// plan of the Task's run names it (a run that is not trusted: 422 <see cref="ClosureCodes.BlockPlanUntrusted"/>; no plan: the Task alone,
 /// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>).</para>
+/// <para><b>A deleted source Action (task 405b).</b> The check in (2) needs that Action, so a Task whose Action was deleted is refused before anything is
+/// written, with its own answer: 422 <see cref="ClosureCodes.SourceActionDeleted"/>. It is given to a caller who may write the Task (the route
+/// filters), from the Task's own row, or, for an Action deleted after the caller's check in (2) passed, from the origin check.</para>
 /// <para><b>Identity.</b> The caller's rights are asked as the caller (the route filter, and <see cref="ClosureCaller.CanWrite"/> for the source
 /// Action (task 409c) and per sibling).
 /// The rows are written app-only through the engine route, as the person (<see cref="EngineEventUpdate.ClosedBy"/>, in the outcome's
@@ -149,7 +152,12 @@ internal sealed partial class ClosureService
         // uac-r2 409a pass 2 K2: the engine's writer-only source Action, never the person-editable regarding lookup.
         var sourceAction = task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id;
         if (sourceAction is not { } action || action == Guid.Empty)
-            return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The Task names no source Action.");
+        {
+            // Task 405b: the row alone answers here, so nothing is told about any other row.
+            return EngineTaskOrigin.LostItsAction(task, await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false))
+                ? SourceActionDeleted(taskId)
+                : ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The Task names no source Action.");
+        }
 
         // Task 409c (uac-r2 route pass K1, the first RightSourceWiringGuardTests precondition): the caller must hold Read and Write on the
         // source Action, asked AS THE CALLER with the route filter's own decision, before anything can record the completion Action (step 8, and
@@ -168,6 +176,10 @@ internal sealed partial class ClosureService
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         if (await EngineTaskOrigin.RefusalAsync(_dataverse, task, action, app, ct).ConfigureAwait(false) is { } stampRefusal)
         {
+            // Task 405b: the Task is the engine's own and the caller's check has just found the Action, so it was deleted since. A read that faults throws.
+            if (stampRefusal == EngineTaskOrigin.Reasons.ActionMissing)
+                return SourceActionDeleted(taskId);
+
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its link to its source Action is not the engine's ({Reason}); nothing written.", taskId, stampRefusal);
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
                 "The Task's rules marking does not match the Action it names, so it cannot be closed here.");
@@ -475,6 +487,14 @@ internal sealed partial class ClosureService
             .ConfigureAwait(false);
     }
 
+    /// <summary>Task 405b: the refusal of a Task whose source Action was deleted, whatever rule made the Task. Nothing is written.</summary>
+    private ClosureResult SourceActionDeleted(Guid taskId)
+    {
+        _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its source Action was deleted ({Code}); nothing written.", taskId, ClosureCodes.SourceActionDeleted);
+        return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.SourceActionDeleted,
+            "The Action this Task belongs to was deleted, so the Task cannot be closed here.");
+    }
+
     /// <summary>
     /// Task 409c: whether the caller may change (Read and Write) the source Action <paramref name="action"/> of <paramref name="taskId"/>. The close
     /// and the confirm ask it. A refusal is remembered for the request (<see cref="ClosureCaller.RefusedActions"/>), so a bulk close of many Tasks
@@ -625,6 +645,7 @@ internal sealed partial class ClosureService
         EngineEventColumns.BlockId, EngineEventColumns.ClosureGroup, EngineEventColumns.RunId,
         EngineEventColumns.CompletionOutcome, CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode,
         CreatedOnColumn, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance,
+        EngineEventCreator.RegardingEventColumn, // task 405b: read by EngineTaskOrigin.LostItsAction only, never as the source Action
         .. EngineEventColumns.OwnerCheckColumns.Except(EngineTaskOrigin.TaskColumns, StringComparer.Ordinal), // task 405b: each column once
     ];
 

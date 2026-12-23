@@ -216,6 +216,25 @@ describe('BulkQuickClose: closed, not finished (task 405b)', () => {
     expect(onDone).toHaveBeenCalledTimes(2);
   });
 
+  it('finish_changed is closed and not finished with a retry; row_changed and a deleted Action are not closed', async () => {
+    const service = makeService({});
+    service.closeBulk
+      .mockResolvedValueOnce(answer(item(TASK, 'rules.closure.finish_changed', 409), item(TASK_B, 'rules.closure.row_changed', 409), item(TASK_C, 'rules.closure.source_action_deleted', 422)))
+      .mockResolvedValueOnce(answer(item(TASK, null)));
+    await closeAll(service);
+
+    expect(screen.getByText('0 closed as Completed, 1 closed, not finished, 2 not closed')).toBeInTheDocument();
+    expect(within(rowsOf()[0]).getByText('Closed, not finished')).toBeInTheDocument();
+    expect(within(rowsOf()[0]).getByText(/may be closed, but its next steps aren't confirmed/)).toBeInTheDocument();
+    expect(within(rowsOf()[1]).getByText('Not closed')).toBeInTheDocument();
+    expect(within(rowsOf()[2]).getByText('Not closed')).toBeInTheDocument();
+    expect(within(rowsOf()[2]).getByText(/was deleted/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry 1 unfinished task' }));
+    expect(await screen.findByText('1 closed as Completed, 2 not closed')).toBeInTheDocument();
+    expect(service.closeBulk).toHaveBeenLastCalledWith([{ taskId: TASK, outcome: 'Completed', rightId: RIGHT_A }]);
+  });
+
   it('a retry that fails as a whole says why, changes no row and can be repeated', async () => {
     const service = makeService({});
     service.closeBulk

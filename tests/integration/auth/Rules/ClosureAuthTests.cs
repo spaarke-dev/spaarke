@@ -439,6 +439,31 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Submitted.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "405b auth must-fire: source_action_deleted is told only to a caller who may write the Task, single and bulk; one who cannot read it gets the uniform 404 and one who can only read it the 403")]
+    public async Task DeletedSourceAction_IsToldOnlyToAWriterOfTheTask()
+    {
+        foreach (var id in new[] { E1, E2, E3 })
+            _rig.Rows[id].Attributes.Remove(EngineEventColumns.SourceAction);
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(E2, AccessRights.Read);
+
+        var writer = await CloseAsync(E1);
+        var reader = await CloseAsync(E2);
+        var hidden = await CloseAsync(E3);
+        var bulk = JsonNode.Parse(await (await BulkAsync(E1, E2, E3)).Content.ReadAsStringAsync())!["items"]!.AsArray();
+
+        writer.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCode(writer)).Should().Be(ClosureCodes.SourceActionDeleted);
+        reader.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        hidden.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Normalised(hidden)).Should().Be(await Normalised(await CloseAsync(Absent)));
+        bulk.Select(i => i!["result"]!.GetValue<string>()).Should().Equal("failed", "forbidden", "notFound");
+        bulk[0]!["errorCode"]!.GetValue<string>().Should().Be(ClosureCodes.SourceActionDeleted);
+        bulk.Skip(1).Select(i => i!["errorCode"]!.GetValue<string>()).Should().NotContain(ClosureCodes.SourceActionDeleted);
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "409c: a bulk close mixing Tasks under an Action the caller cannot change with one they can closes only that one, and asks about the refused Action once")]
     public async Task Bulk_RefusedAction_IsAskedOnce_AndTheOthersGoOn()
     {

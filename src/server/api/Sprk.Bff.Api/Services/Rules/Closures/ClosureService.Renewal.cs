@@ -328,7 +328,8 @@ internal sealed partial class ClosureService
     /// </summary>
     /// <remarks>
     /// <para>A record this call did not complete is read again: another close completed it first, so its date is the one that counts, never the date this call
-    /// came with.</para>
+    /// came with. When the record is not a Completed one of this close, the Task may be closed all the same, by an earlier call or by another person: that
+    /// is <see cref="ClosureCodes.FinishChanged"/>, never <see cref="ClosureCodes.RowChanged"/>, which says that nothing was written.</para>
     /// <para>IP refuses a period that has an outcome. When its row shows the period paid, by the close of the period's other Task or another channel, the
     /// payment is recorded and only the Action is left to do.</para>
     /// </remarks>
@@ -348,8 +349,9 @@ internal sealed partial class ClosureService
                 var stored = await _runs.ReadClosureAsync(action, close.RightId, taskId, afterWrite).ConfigureAwait(false);
                 if (stored is not { IsCompleted: true } || !IsSameClose(stored.Closure, close.Closure.MemberKey, close.Closure.Outcome))
                 {
-                    _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its closure record changed while it was finished ({Code}); nothing recorded.", taskId, ClosureCodes.RowChanged);
-                    return Conflict(ClosureCodes.RowChanged, "The Task changed while its close was finished. Try again.");
+                    _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its closure record changed while it was finished ({Code}); nothing recorded.", taskId, ClosureCodes.FinishChanged);
+                    return Conflict(ClosureCodes.FinishChanged,
+                        "The Task may be closed, but its next steps are not confirmed. Close it again with the same outcome.");
                 }
 
                 close = close with { Closure = stored.Closure };

@@ -377,12 +377,14 @@ public sealed class RenewalClosureTests
         BaseDateOfTheAction().Should().Be("2027-01-18");
     }
 
-    [Fact(DisplayName = "405b: the same, when the other close was as another outcome: 409 row_changed; IP is not told and no Action is recorded")]
-    public async Task TheRecordCompletedAsAnotherOutcome_IsRowChanged()
+    [Fact(DisplayName = "405b: the same, when the other close was as another outcome: 409 finish_changed, because the Task may be closed; IP is not told and no Action is recorded")]
+    public async Task TheRecordCompletedAsAnotherOutcome_IsFinishChanged()
     {
         var refusal = (await RepeatWhileAnotherCloses("Waived")).Refusal!;
 
-        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.RowChanged));
+        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.FinishChanged));
+        refusal.Detail.Should().Be("The Task may be closed, but its next steps are not confirmed. Close it again with the same outcome.");
+        _r.Rig.Status(DueTask).Should().NotBe(EventStatusCode.Open);
         (_r.WriterAsked, _r.IpWrites, _r.Rig.Claims.Rows.Count).Should().Be((0, 0, 0));
     }
 
@@ -429,6 +431,23 @@ public sealed class RenewalClosureTests
 
         NothingWritten();
         _r.StateReads.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b must-fire: a renewal Task whose Action was deleted is 422 source_action_deleted, whatever the outcome and the switch; IP is not read and nothing is written, not even the record")]
+    [InlineData("Completed", true)]
+    [InlineData("Abandoned", true)]
+    [InlineData("Completed", false)]
+    public async Task DeletedSourceAction_IsRefused(string outcome, bool switchOn)
+    {
+        _r.Enabled = switchOn;
+        _r.Rig.Rows[DueTask].Attributes.Remove(EngineEventColumns.SourceAction);
+
+        var refusal = (await _r.CloseAsync(DueTask, outcome)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((422, ClosureCodes.SourceActionDeleted));
+        _r.StateReads.Should().BeEmpty();
+        NothingWritten();
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
     }
 
     // ── IP's outcome entry cannot take it ──
