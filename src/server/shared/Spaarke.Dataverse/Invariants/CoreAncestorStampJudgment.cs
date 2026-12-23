@@ -182,7 +182,7 @@ internal sealed class CoreAncestorStampJudgment
             StampSourceKind.InconsistentPair => StampOutcome.Of(InconsistentPair()),
             StampSourceKind.DirectRootLink => StampOutcome.Accepted(derived),
             StampSourceKind.NotFiledUnderAnIntermediate => merged.Pair.Shape == RegardingPairShape.Undecided
-                ? StampOutcome.Of(Undecided(TypeColumn, $"its regarding type ('{TypeColumn}') is bound by alternate key"))
+                ? StampOutcome.Of(Undecided(TypeColumn, $"its regarding type ('{TypeColumn}') is not named by its id alone"))
                 : StampOutcome.Accepted(derived),
             StampSourceKind.Source => CompareWithSource(row, merged, decision.Source!, refs, derived),
             _ => StampOutcome.Of(Undecided(null, "which record it is filed under could not be told")),

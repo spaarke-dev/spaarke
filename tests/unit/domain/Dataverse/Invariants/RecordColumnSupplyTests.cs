@@ -183,15 +183,44 @@ public class RecordColumnSupplyTests
             (decision.Code, decision.Column).Should().Be((ColumnSupplyCheck.NotFromDerivationCode, column));
     }
 
-    internal static IEnumerable<string> SchemaColumns(string table)
+    /// <summary>What a source MAY supply, literally, so that a sound column is not closed unnoticed.</summary>
+    [Theory]
+    [InlineData("contact", "")]
+    [InlineData("sprk_matter", "ASSIGNED")]
+    [InlineData("sprk_project", "ASSIGNED PAIR")]
+    [InlineData("sprk_event", "ASSIGNED PAIR sprk_assignedto sprk_assignedto1 sprk_assignedto2 sprk_regardingagreement sprk_regardinganalysis "
+        + "sprk_regardingbudget sprk_regardingcommunication sprk_regardingevent sprk_regardinginvoice sprk_regardingmatter "
+        + "sprk_regardingproject sprk_regardingreportcard sprk_regardingservicerequest sprk_regardingworkassignment")]
+    [InlineData("sprk_communication", "PAIR sprk_assignedtoexternal sprk_assignedtointernal sprk_regardinganalysis sprk_regardingbudget "
+        + "sprk_regardingevent sprk_regardinginvoice sprk_regardingmatter sprk_regardingproject sprk_regardingreportcard "
+        + "sprk_regardingservicerequest sprk_regardingworkassignment")]
+    [InlineData("sprk_document", "sprk_assignedtoexternal sprk_assignedtointernal sprk_canonicaldocument sprk_email sprk_invoice "
+        + "sprk_matter sprk_project sprk_relatedagreement sprk_relatedcontact sprk_relatedevent sprk_relatedinvoice sprk_relatedmatter "
+        + "sprk_relatedorganization sprk_relatedproject sprk_relatedservicerequest sprk_relatedtodo sprk_relatedvendororg "
+        + "sprk_relatedworkassignment sprk_workassignment")]
+    public void TheColumnsASourceMaySupply_AreThese(string table, string columns)
+    {
+        var expected = columns
+            .Replace("ASSIGNED", "sprk_assignedattorney1 sprk_assignedattorney2 sprk_assignedlawfirm1 sprk_assignedlawfirm2 "
+                + "sprk_assignedparalegal1 sprk_assignedparalegal2 sprk_assignedtoexternal sprk_assignedtointernal", StringComparison.Ordinal)
+            .Replace("PAIR", "sprk_regardingrecordid sprk_regardingrecordtype", StringComparison.Ordinal)
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+        RecordColumnSupply.ByTable[table].Where(c => c.Value.FromSource).Select(c => c.Key).Should().BeEquivalentTo(expected);
+    }
+
+    /// <summary>A file of the unpacked solution, as text.</summary>
+    internal static string SolutionFile(params string[] path)
     {
         var root = AppContext.BaseDirectory;
         while (root is not null && !Directory.Exists(Path.Combine(root, "src", "dataverse")))
             root = Path.GetDirectoryName(root);
-        var file = Path.Combine(root!, "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", Folders[table], "Entity.xml");
-        return Regex.Matches(File.ReadAllText(file), "<attribute PhysicalName=\"([^\"]+)\"")
-            .Select(m => m.Groups[1].Value.ToLowerInvariant()).Distinct();
+        return File.ReadAllText(Path.Combine([root!, "src", "dataverse", "solutions", "SpaarkeMaster", .. path]));
     }
+
+    internal static IEnumerable<string> SchemaColumns(string table) =>
+        Regex.Matches(SolutionFile("Entities", Folders[table], "Entity.xml"), "<attribute PhysicalName=\"([^\"]+)\"")
+            .Select(m => m.Groups[1].Value.ToLowerInvariant()).Distinct();
 
     private sealed class Declares(string name, string column) : IRowDerivation
     {

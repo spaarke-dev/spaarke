@@ -217,6 +217,11 @@ internal sealed class InheritedAccessPermissionJudgment
                 "the version of the stored row was not read, and its level is raised only on the version that was judged"));
         }
 
+        if (raise is null && WasNeverFiled(row.Operation) && row.Operation.ReadStored(RecordColumn).State == StoredValueState.Unread)
+        {
+            return InheritedOutcome.Of(Undecided(RecordColumn, $"the stored value of '{RecordColumn}' was not read"));
+        }
+
         if (raise is null && filed.Parents.All(p => row.Operation.ReadStored(p.Column).Value is EntityReference held && held.Id == p.Id))
         {
             return InheritedOutcome.Of(CheckResult.Reject(InheritedAccessPermissionCheck.DiffersCode, RecordColumnSets.AccessPermissionColumn,
@@ -242,18 +247,24 @@ internal sealed class InheritedAccessPermissionJudgment
     /// a communication, whose record is field-secured, and refuses a document.</summary>
     private bool MayRaise(InvariantOperation operation)
     {
+        var record = operation.ReadStored(RecordColumn).State;
+        return WasNeverFiled(operation)
+               && (!_recordsOwnNarrowing
+                   || record == StoredValueState.KnownEmpty
+                   || (record == StoredValueState.Unread && _table == "sprk_communication"));
+    }
+
+    /// <summary>Whether every filing lookup and the pair were read and are empty, and the level is Standard or empty.</summary>
+    private bool WasNeverFiled(InvariantOperation operation)
+    {
         bool Empty(string column) => operation.ReadStored(column).State == StoredValueState.KnownEmpty;
 
         var level = operation.ReadStored(RecordColumnSets.AccessPermissionColumn);
         var standard = level.State == StoredValueState.KnownEmpty
                        || level.Value is OptionSetValue { Value: AccessPermissionLevels.Standard };
-        var record = operation.ReadStored(RecordColumn).State;
         return standard
                && _filing.All(l => Empty(l.Column))
-               && (!_holdsPair || (Empty(TypeColumn) && Empty(IdColumn)))
-               && (!_recordsOwnNarrowing
-                   || record == StoredValueState.KnownEmpty
-                   || (record == StoredValueState.Unread && _table == "sprk_communication"));
+               && (!_holdsPair || (Empty(TypeColumn) && Empty(IdColumn)));
     }
 
     /// <summary>What was loaded for <paramref name="parent"/>, under its table and id or under the pair that names it.</summary>

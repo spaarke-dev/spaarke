@@ -10,10 +10,16 @@ namespace Spaarke.Dataverse.Invariants;
 /// step. So the row is refused, and a loader leaves the document out of the file.
 /// </summary>
 /// <remarks>
-/// <para><b>What marks one.</b> The row supplies one of <see cref="EmailColumns"/>, or a source type of
-/// <see cref="EmailSourceTypes"/>; a source type of any other kind than an option counts as one (fail closed).</para>
+/// <para><b>What marks one.</b> The row supplies one of <see cref="EmailColumns"/>, a related communication, any relationship type
+/// (its one option is Email Attachment), a source type of <see cref="EmailSourceTypes"/> or the document type Email. A type of any
+/// other kind than an option counts as a mark (fail closed).</para>
+/// <para><b>A document under another document</b> cannot be loaded yet either: that document may be an email. It has its own text,
+/// because no source row may name the parent document.</para>
+/// <para><b>Not a mark: a <c>.msg</c> or <c>.eml</c> file name</b> (uac-r2 ruling). Such a file with no mark is an ordinary document,
+/// as when a person uploads it: <c>DocumentRecordService.buildRecordPayload</c> (Spaarke.UI.Components) sends its name, size,
+/// description and parent for every kind of file.</para>
 /// <para><b>Update.</b> Judged only when the payload supplies a mark. A stored document that names its communication is accepted; one
-/// whose communication was not read is refused.</para>
+/// whose communication was not read is refused. A payload that names a parent document is refused whatever is stored.</para>
 /// <para><b>First.</b> It runs before row 1, which refuses some marks and the communication itself and says to omit them: a loader
 /// that did so would load the document as an ordinary one.</para>
 /// <para><b>To open it</b> (uac-r2): the communication gets its own supplier rule, it is already stored or in an earlier chunk, and
@@ -36,7 +42,16 @@ public sealed class EmailDocumentLinkCheck : IRowCheck
     /// <summary>Whether the stored document names a communication was not read.</summary>
     public const string UndecidedCode = "invariant.email_document.undecided";
 
+    /// <summary>The document is filed under another document.</summary>
+    public const string ParentDocumentCode = "invariant.email_document.parent_document";
+
+    private const string ParentDocumentColumn = "sprk_parentdocument";
+
     private const string SourceTypeColumn = "sprk_sourcetype";
+
+    private const string DocumentTypeColumn = "sprk_documenttype";
+
+    private const string RelationshipTypeColumn = "sprk_relationshiptype";
 
     private const string CommunicationColumn = "sprk_relatedcommunication";
 
@@ -48,9 +63,13 @@ public sealed class EmailDocumentLinkCheck : IRowCheck
         "sprk_emailtrackingtoken", "sprk_isemailarchive",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>The source types of a document that belongs to a communication: Email Archive, Email Attachment and Message
-    /// Attachment.</summary>
-    public static FrozenSet<int> EmailSourceTypes { get; } = new[] { 659490003, 659490004, 659490007 }.ToFrozenSet();
+    /// <summary>The source types of a document that belongs to a communication: Email Received, Email Sent, Email Archive, Email
+    /// Attachment and Message Attachment.</summary>
+    public static FrozenSet<int> EmailSourceTypes { get; } =
+        new[] { 659490001, 659490002, 659490003, 659490004, 659490007 }.ToFrozenSet();
+
+    /// <summary>The document type Email.</summary>
+    public const int EmailDocumentType = 100000006;
 
     /// <inheritdoc />
     public string Name => InvariantName;
@@ -59,15 +78,25 @@ public sealed class EmailDocumentLinkCheck : IRowCheck
     public CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs)
     {
         ArgumentNullException.ThrowIfNull(row);
-        if (row.Row.Attributes.Where(a => IsMark(a.Key, a.Value)).Select(a => a.Key).Order(StringComparer.Ordinal).FirstOrDefault()
-            is not { } mark)
+
+        // The registry has already refused a key that is not a canonical logical name, so names are compared as they are.
+        var supplied = row.Row.Attributes.Where(a => RowSupply.IsSupplied(a.Value)).ToList();
+        var filing = supplied.Any(a => a.Key == ParentDocumentColumn)
+            ? CheckResult.Reject(ParentDocumentCode, ParentDocumentColumn,
+                "Documents under another document cannot be loaded yet; leave this document out of the file.")
+            : CheckResult.Accept;
+        var marks = supplied.Where(a => IsMark(a.Key, a.Value)).Select(a => a.Key).Order(StringComparer.Ordinal).ToList();
+        if (marks.Count == 0)
         {
-            return CheckResult.Accept;
+            return filing;
         }
+
+        // The communication itself is named last: another mark says more about the row.
+        var mark = marks.FirstOrDefault(m => m != CommunicationColumn) ?? CommunicationColumn;
 
         return row.Operation.ReadStored(CommunicationColumn).State switch
         {
-            StoredValueState.Known => CheckResult.Accept,
+            StoredValueState.Known => filing,
             StoredValueState.Unread => CheckResult.Reject(UndecidedCode, CommunicationColumn,
                 $"The stored '{CommunicationColumn}' of a document that comes from an email was not read, so it is not written."),
             _ => CheckResult.Reject(NoCommunicationCode, mark,
@@ -76,10 +105,12 @@ public sealed class EmailDocumentLinkCheck : IRowCheck
         };
     }
 
-    private static bool IsMark(string column, object? value) =>
-        RowSupply.IsSupplied(value)
-        && (EmailColumns.Contains(column)
-            ? value is not false
-            : string.Equals(column, SourceTypeColumn, StringComparison.OrdinalIgnoreCase)
-              && (value is not OptionSetValue { Value: var type } || EmailSourceTypes.Contains(type)));
+    /// <summary>Whether a supplied <paramref name="value"/> marks an email.</summary>
+    private static bool IsMark(string column, object? value) => column switch
+    {
+        CommunicationColumn or RelationshipTypeColumn => true,
+        SourceTypeColumn => value is not OptionSetValue { Value: var type } || EmailSourceTypes.Contains(type),
+        DocumentTypeColumn => value is not OptionSetValue { Value: var type } || type == EmailDocumentType,
+        _ => EmailColumns.Contains(column) && value is not false,
+    };
 }

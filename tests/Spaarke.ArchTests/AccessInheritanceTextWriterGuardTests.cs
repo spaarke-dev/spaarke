@@ -62,6 +62,7 @@ public sealed class AccessInheritanceTextWriterGuardTests
     {
         Assert.Equal(1, UsesOutside("void M()\n{\n    var t = AccessInheritanceText.Write(new(p, false, f, false, o, true, false));\n}\n", null));
         Assert.Equal(1, UsesOutside("void M()\n{\n    var f = new Spaarke.Dataverse.Invariants.AccessInheritanceFacts(p, false, f, false, o, true, false);\n}\n", null));
+        Assert.Equal(1, UsesOutside("void M(AccessInheritanceFacts f)\n{\n}\nAccessInheritanceFacts N(AccessInheritanceFacts f) => f with { OwnProvisional = true };\n", null));
         Assert.Equal(1, UsesOutside("using static Spaarke.Dataverse.Invariants.AccessInheritanceText;\n", null));
         Assert.Equal(1, UsesOutside("using Text = Spaarke.Dataverse.Invariants.AccessInheritanceText;\n", null));
         Assert.Equal(0, UsesOutside("using Spaarke.Dataverse.Invariants;\n", null));

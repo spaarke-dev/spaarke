@@ -551,6 +551,9 @@ public class InheritedAccessPermissionTests
         }
 
         await RefusedRaise(world, Document, [standard], ReadAllBut(Document, Record));
+        var unread = await world.DecideRowSeven(
+            Document, Update(Document, [(Matter(Document), Ref("sprk_matter", MatterId))], [standard], ReadAllBut(Document, Record)));
+        (unread.Code, unread.Column).Should().Be((Undecided, Record));
 
         // Known limit: a communication's record is field-secured, so a load cannot see it.
         foreach (var table in new[] { Communication, Event })

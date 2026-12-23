@@ -232,6 +232,7 @@ public class CoreAncestorStampTests
         [
             new EntityReference("sprk_x", new KeyAttributeCollection { { "sprk_key", "k" } }),
             new EntityReference("sprk_x", Guid.Empty),
+            new EntityReference("sprk_x", SourceId) { KeyAttributes = new KeyAttributeCollection { { "sprk_key", "k" } } },
             SourceId,
             "/sprk_matters(" + SourceId.ToString("D") + ")",
         ];
