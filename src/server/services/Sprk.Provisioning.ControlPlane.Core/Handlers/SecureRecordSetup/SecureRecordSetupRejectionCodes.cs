@@ -396,8 +396,9 @@ public static class SecureRecordSetupRejectionCodes
     public const string OntologyWriterHoldsOtherRole = "secure_setup.ontology_writer_holds_other_role";
 
     /// <summary>
-    /// S24: an ontology-writer field-security profile is missing or ambiguous. Both ship in SpaarkeMaster; "Spaarke Ontology
-    /// Writer Firm Reason Writers" first in 1.3.0.0 (Resumable: upgrade SpaarkeMaster, H6).
+    /// S24: an ontology-writer field-security profile is missing or ambiguous. All ship in SpaarkeMaster; "Spaarke Ontology
+    /// Writer Firm Reason Writers" first in 1.3.0.0, "Spaarke Ontology Writer IP Right Writers" first in the release after
+    /// 1.4.0.1 (Resumable: upgrade SpaarkeMaster, H6).
     /// </summary>
     public const string OntologyWriterProfileUnresolved = "secure_setup.ontology_writer_profile_unresolved";
 
@@ -414,7 +415,7 @@ public static class SecureRecordSetupRejectionCodes
     public const string OntologyWriterTeamAccess = "secure_setup.ontology_writer_team_access";
 
     /// <summary>
-    /// S24: the ontology writer is a direct member of a field-security profile other than the two ontology-writer profiles,
+    /// S24: the ontology writer is a direct member of a field-security profile other than the three ontology-writer profiles,
     /// or (task 267) its unit's default team is a member of ANY field-security profile (QuarantineRequired: nothing is
     /// removed here).
     /// </summary>

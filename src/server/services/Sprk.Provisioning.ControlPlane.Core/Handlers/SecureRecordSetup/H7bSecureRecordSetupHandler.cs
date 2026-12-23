@@ -114,8 +114,11 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
     ///      and its "Product Content Owner" role in the ROOT unit from config/product-content-owner-role.json (only what is
     ///      missing; a wrong shape refuses; deferred, nothing written, where metadata lacks a declared table). The
     ///      definition's hash is part of the set hash.
+    /// 19 = S24: the ontology writer is also the only member of "Spaarke Ontology Writer IP Right Writers"
+    ///      (spaarke-ip-module-r1 DEF-40), which SpaarkeMaster ships first in the release after 1.4.0.1. Until an environment
+    ///      has that release, S24 refuses (Resumable, nothing written).
     /// </remarks>
-    internal const string ProcedureVersion = "secure-setup-procedure=18";
+    internal const string ProcedureVersion = "secure-setup-procedure=19";
 
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;

@@ -13,7 +13,7 @@
 // sprk_externalinvitedtenantid and sprk_externalaccessremovedon once they ship — plus S23: the BFF's runtime Dataverse identity (the managed identity's
 // application user) holds the "Spaarke Ontology Service" role, and no team or interactive user does — plus S24 (#2605): the
 // ontology writer's application user (its own managed identity, never a BFF identity) holds exactly that role and is the
-// only member of the two ontology-writer field-security profiles; since task 267 (#2618) it sits ALONE in its own business
+// only member of the three ontology-writer field-security profiles; since task 267 (#2618) it sits ALONE in its own business
 // unit "Spaarke Ontology Writer" (H10), whose default team holds no role and is in no field-security profile, and holds that
 // unit's copy of the role — plus S25 (task 267, #2618): the customer unit's default team holds the customer-unit copy of
 // "Spaarke Basic User", so it can own ordinary records (contacts included — Dataverse requires the owner to hold Read) —
@@ -408,20 +408,27 @@ public sealed class SecureRecordSetupProcedure
     public const string BasicUserRoleName = UserProvisioning.H11UserProvisioningOptions.DefaultGuestSecurityRoleName;
 
     /// <summary>
-    /// S24 (#2605): one of the two ontology-writer field-security profiles. Ships in SpaarkeMaster; its only member is the
+    /// S24 (#2605): one of the three ontology-writer field-security profiles. Ships in SpaarkeMaster; its only member is the
     /// ontology writer's application user.
     /// </summary>
     public const string OntologyWriterFieldWritersProfileName = "Spaarke Ontology Writer Field Writers";
 
     /// <summary>
-    /// S24 (#2605): the other ontology-writer field-security profile. Ships in SpaarkeMaster (first published in 1.3.0.0); its
+    /// S24 (#2605): the second ontology-writer field-security profile. Ships in SpaarkeMaster (first published in 1.3.0.0); its
     /// only member is the ontology writer's application user.
     /// </summary>
     public const string OntologyWriterFirmReasonProfileName = "Spaarke Ontology Writer Firm Reason Writers";
 
-    /// <summary>S24: the two ontology-writer profiles, in the order they are checked and written.</summary>
+    /// <summary>
+    /// S24: the ontology-writer field-security profile for four status columns of an IP right (spaarke-ip-module-r1 DEF-40).
+    /// Ships in SpaarkeMaster, first in the release after 1.4.0.1; its only member is the ontology writer's application user.
+    /// It may ship without permission rows: S24 checks membership, never the rows.
+    /// </summary>
+    public const string OntologyWriterIpRightProfileName = "Spaarke Ontology Writer IP Right Writers";
+
+    /// <summary>S24: the ontology-writer profiles, in the order they are checked and written.</summary>
     public static readonly IReadOnlyList<string> OntologyWriterProfileNames =
-        [OntologyWriterFieldWritersProfileName, OntologyWriterFirmReasonProfileName];
+        [OntologyWriterFieldWritersProfileName, OntologyWriterFirmReasonProfileName, OntologyWriterIpRightProfileName];
 
     /// <summary>S21: the table whose reads task 154 (owner decision O2) restricts to access administrators.</summary>
     public const string NoAccessEntryTable = "sprk_noaccessentry";
@@ -701,7 +708,7 @@ public sealed class SecureRecordSetupProcedure
         var runtimeUserRoles = await dv.ListUserRolesAsync(t, runtimeUser, ct).ConfigureAwait(false);
 
         // S24 (read half, #2605) — the ontology writer's application user (H10's ontologyWriterSystemUserId) holds exactly the
-        // copy of "Spaarke Ontology Service" in its OWN unit (task 267) and is the ONLY member of the two ontology-writer
+        // copy of "Spaarke Ontology Service" in its OWN unit (task 267) and is the ONLY member of the three ontology-writer
         // profiles. It is its own identity, never a BFF identity (those hold System Administrator — FR-21), so it may hold no
         // other role. Every refusal here is before any write; nothing is ever removed from the writer or from a profile.
         var writerUser = request.OntologyWriterApplicationUserId;
@@ -812,8 +819,9 @@ public sealed class SecureRecordSetupProcedure
             if (found.Count != 1)
             {
                 return Refuse(FailureClass.Resumable, SecureRecordSetupRejectionCodes.OntologyWriterProfileUnresolved,
-                    $"Field-security profile '{profileName}': found {found.Count} (expected exactly one). Both ontology-writer " +
-                    $"profiles ship in SpaarkeMaster; '{OntologyWriterFirmReasonProfileName}' first in 1.3.0.0. Upgrade SpaarkeMaster " +
+                    $"Field-security profile '{profileName}': found {found.Count} (expected exactly one). All ontology-writer " +
+                    $"profiles ship in SpaarkeMaster; '{OntologyWriterFirmReasonProfileName}' first in 1.3.0.0, " +
+                    $"'{OntologyWriterIpRightProfileName}' first in the release after 1.4.0.1. Upgrade SpaarkeMaster " +
                     "(H6), then resume. Nothing was written.");
             }
             var members = await dv.ListProfileUsersAsync(t, found[0], ct).ConfigureAwait(false);
@@ -842,7 +850,7 @@ public sealed class SecureRecordSetupProcedure
         if (writerOtherProfiles is not null)
         {
             return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.OntologyWriterHoldsOtherProfile,
-                $"The {writerOtherProfiles}. The writer belongs to the two ontology-writer profiles only (FR-21). Removing a " +
+                $"The {writerOtherProfiles}. The writer belongs to the three ontology-writer profiles only (FR-21). Removing a " +
                 "membership is an operator decision; nothing is removed here. Nothing was written.");
         }
 
@@ -1892,7 +1900,7 @@ public sealed class SecureRecordSetupProcedure
                 () => dv.AssociateUserRoleAsync(t, runtimeUser, ontologyRoleId, ct)).ConfigureAwait(false);
         }
 
-        // S24 - the ontology writer holds its own unit's copy of "Spaarke Ontology Service" and is in both writer profiles.
+        // S24 - the ontology writer holds its own unit's copy of "Spaarke Ontology Service" and is in all three writer profiles.
         if (writerRoles.All(r => r.Id != writerRoleId))
         {
             await Write($"give ontology writer user {writerUser} the role '{OntologyServiceRoleName}' (its unit's copy {writerRoleId})",
@@ -2025,7 +2033,7 @@ public sealed class SecureRecordSetupProcedure
         if (writerExtras.Count > 0)
         {
             return Refuse(FailureClass.QuarantineRequired, SecureRecordSetupRejectionCodes.OntologyWriterNotConfigured,
-                "The ontology writer holds more than its role and its two profiles after the writes: " +
+                "The ontology writer holds more than its role and its three profiles after the writes: " +
                 string.Join("; ", writerExtras.Concat(writerProblems).Concat(problems)) +
                 ". Something changed the writer between the read and the re-read; nothing is removed here - an operator decides.");
         }
