@@ -448,7 +448,7 @@ internal sealed class EmailFilingSaveHost : IDisposable
 
         host.Capture.Set(new OfficeVersionSaveCaptureHost.CaptureArrangement(
             new EmailUploadCaptureService(
-                dataverse.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), captureOwnership,
+                dataverse.Object, resolver, EmailCaptureEnrichmentQueue.Accepting(), EmailCaptureEnrichmentQueue.NoScope, captureOwnership,
                 NullLogger<EmailUploadCaptureService>.Instance),
             dataverse.Object,
             resolver,

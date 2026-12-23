@@ -132,7 +132,9 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     /// <c>ChildRecordEndpoints.CreateAsync</c> sets from its own request: the shared store applies to every create that goes
     /// through it, including the decision commit from the MCP complete-decision tool (via <c>DecisionRouteCores.CreateChildAsync</c>).
     /// Any create that does not go through <c>ChildRecordEndpoints.CreateAsync</c> (a job, any other off-route create) names none
-    /// and keeps the per-create memo. (2) bff-performance-r1 task 011 (FR-07): the <c>dataverse.*</c> chat tool handlers'
+    /// and keeps the per-create memo. The same file's <c>UpdateAsync</c> opens it for the filing route
+    /// <c>PATCH /api/communications/{id}/filing</c> (spaarkeai-word-add-in-r1 task 166): one request, one caller's client, whose
+    /// steps ask the same tables' entity sets. (2) bff-performance-r1 task 011 (FR-07): the <c>dataverse.*</c> chat tool handlers'
     /// table-metadata reads, through their one shared call (<c>ChatToolMetadataReads</c>, itself callable only from
     /// <c>Services/Ai/Handlers/</c>); they run inside the chat request, and their <see cref="DataverseUserClient"/> takes its
     /// bearer token from that same request. (3) spaarkeai-mcp-bff-api-r3 task 041 (FR-13): <c>RecordUpdateService</c> (the update

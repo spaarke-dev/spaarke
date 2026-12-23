@@ -1428,9 +1428,11 @@ jobs:
         if: steps.classify.outputs.retry_needed == 'true'
         continue-on-error: true
         shell: pwsh
+        env:
+          RETRY_FILTER: ${{ steps.classify.outputs.retry_filter }}
         run: |
           dotnet test $env:SEAM_PROJECT -c Debug --no-build `
-            --filter "${{ steps.classify.outputs.retry_filter }}" `
+            --filter "$env:RETRY_FILTER" `
             --logger "trx;LogFilePrefix=seam-pass2" `
             --results-directory ./TestResults/seam/pass2
 
@@ -1438,36 +1440,21 @@ jobs:
         shell: pwsh
         env:
           PASS1: ${{ steps.pass1.outcome }}
-          PASS2: ${{ steps.pass2.outcome }}
           RETRY: ${{ steps.classify.outputs.retry_needed }}
-          METHODS: ${{ steps.classify.outputs.retry_methods }}
         run: |
-          function Read-Results([string]$dir) {
-            foreach ($f in Get-ChildItem -Path $dir -Filter *.trx -Recurse -ErrorAction SilentlyContinue) {
-              ([xml](Get-Content $f.FullName -Raw)).TestRun.Results.UnitTestResult | Where-Object { $_ }
-            }
-          }
-          $p1 = @(Read-Results ./TestResults/seam/pass1)
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Seam tests: $($p1.Count) result(s) in pass 1."
-          if ($p1.Count -eq 0) { Write-Host "::error::No seam test ran (filter matched nothing, or dotnet test crashed)"; exit 1 }
-          # A crashed or aborted pass 1 left tests unrun: retrying only the recorded failures would
-          # turn the gate green over them (same check as the Tier 2 shard verdict).
-          $aborted = @(Get-ChildItem -Path ./TestResults/seam/pass1 -Filter *.trx -Recurse | Where-Object {
-              $summary = ([xml](Get-Content $_.FullName -Raw)).TestRun.ResultSummary
-              $summary.outcome -in @('Error', 'Aborted', 'Timeout') -or
-                @($summary.RunInfos.RunInfo | Where-Object { $_.outcome -eq 'Error' -and $_.Text -match 'abort|crash' }).Count -gt 0
-            })
-          if ($aborted.Count -gt 0) { Write-Host "::error::Pass 1 aborted or crashed: $($aborted.Name -join ', ')"; exit 1 }
-          if ($env:PASS1 -eq 'success') { exit 0 }
-          if ($env:RETRY -ne 'true') { Write-Host "::error::Pass 1 failed with no failed test to retry (crash or abort)"; exit 1 }
-          $p2 = @(Read-Results ./TestResults/seam/pass2)
-          $ran = @($p2 | ForEach-Object { $_.testName })
-          $notReRun = @($env:METHODS -split ';' | Where-Object { $_ } | Where-Object { $m = $_; -not ($ran | Where-Object { $_ -eq $m -or $_.StartsWith("$m(") }) })
-          $failed = @($p2 | Where-Object { $_.outcome -eq 'Failed' })
-          $failed | ForEach-Object { Write-Host "::error::Seam test failed both passes: $($_.testName)" }
-          $notReRun | ForEach-Object { Write-Host "::error::Failed in pass 1 and did not re-run: $_" }
-          if ($env:PASS2 -ne 'success' -or $failed.Count -gt 0 -or $notReRun.Count -gt 0) { exit 1 }
-          Write-Host "All pass-1 failures passed on retry"
+          # The same verdict as the Tier 2 unit-test shards (scripts/ci/unit-test-verdict.ps1,
+          # controls in tests/scripts/Unit-Test-Verdict.Tests.ps1): fail when a method fails both
+          # passes and is not a known failure, a pass-1 failure did not re-run, no test ran, or
+          # a test host aborted in either pass. Tests are identified by method name, not display
+          # name; the inline copy this replaces compared the two and so failed every retried
+          # test that has a DisplayName.
+          ./scripts/ci/unit-test-verdict.ps1 `
+            -Pass1Directory ./TestResults/seam/pass1 `
+            -Pass2Directory ./TestResults/seam/pass2 `
+            -VerdictFile ./TestResults/seam-verdict/verdict.txt `
+            -Pass1Outcome $env:PASS1 `
+            -RetryNeeded $env:RETRY
+          if ((Get-Content ./TestResults/seam-verdict/verdict.txt -Raw) -cne 'pass') { exit 1 }
 
       - name: Upload seam test results
         if: always()

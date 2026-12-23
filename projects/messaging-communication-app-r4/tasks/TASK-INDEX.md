@@ -23,9 +23,9 @@
 | 023 | Remove ACS from the BFF (FR-16 BFF) | 3 | ✅ [done] | 022 | Group D | FULL | sonnet / high |
 | 024 | Remove ACS from provisioning (FR-16 infra; provisioning-r1 reviews) | 3 | ✅ [done] | 022 | Group D | FULL | sonnet / high |
 | 025 | messages-enhancements-r1 cross-reference (FR-18) | 3 | ✅ [done] | 022 | Group D | MINIMAL | sonnet / low |
-| 030 | Attachments: deploy request to uac-r2 + UAT on dev | 4 | 🔲 [open] | 004 (merged), 005, 011, 012, 013 | — | STANDARD | sonnet / high |
+| 030 | Attachments: deploy request to uac-r2 + UAT on dev | 4 | ✅ [done] | 004 (merged), 005, 011, 012, 013 | — | STANDARD | sonnet / high |
 | 031 | Native channel deploy request + dev ACS resource deletion (owner's go) (FR-17) | 4 | ✅ [done] | 023, 024 | — | STANDARD | sonnet / high |
-| 090 | Project wrap-up (code-review, adr-check, test-diet, repo-cleanup, lessons, archive) | 4 | 🔲 [open] | all | — | FULL | opus / high |
+| 090 | Project wrap-up (code-review, adr-check, test-diet, repo-cleanup, lessons, archive) | 4 | 🔄 [wip] | all | — | FULL | opus / high |
 
 Rigor distribution: FULL 12 · STANDARD 5 · MINIMAL 1 (18 POMLs; the wrap-up is one of them).
 

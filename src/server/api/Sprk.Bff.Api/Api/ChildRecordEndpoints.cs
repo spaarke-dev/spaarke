@@ -982,6 +982,10 @@ public static class ChildRecordEndpoints
     /// <param name="appOnlyEntities">ebilling-r1 D-96: the app-only reader an invoice's lines are counted with when an update
     /// moves the invoice to another core record. Null on the event and communication filing routes, which write no invoice;
     /// an invoice core-lookup change without it fails closed.</param>
+    /// <param name="ownerLookups">Task 166: the request's configuration cache, handed down the re-file by
+    /// <c>PATCH /api/communications/{id}/filing</c> only. Null (every other route and in-process caller): each read is asked.</param>
+    /// <param name="parallelFamilyProbes">Task 166: the same route's opt-in to the family walk's parallel probes.</param>
+    /// <param name="deferredWalks">Task 166: the same request's documents whose family is walked with the record's own.</param>
     internal static async Task<IResult> UpdateAsync(
         string entity,
         Guid id,
@@ -994,8 +998,18 @@ public static class ChildRecordEndpoints
         ILogger logger,
         CancellationToken ct,
         bool filingOnly = false,
-        IGenericEntityService? appOnlyEntities = null)
+        IGenericEntityService? appOnlyEntities = null,
+        RecordOwnerLookupCache? ownerLookups = null,
+        bool parallelFamilyProbes = false,
+        DeferredFamilyWalks? deferredWalks = null)
     {
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
+
+        // Task 166 (uac-r2 B3): the filing change asks a table's schema (its entity set) in several steps, as the same caller;
+        // each EntityDefinitions read is made once for the request. Every row and access answer is read each time.
+        if (ownerLookups is not null)
+            user = CallerMetadataReadMemo.For(user, CallerMetadataReadMemo.RequestScope.Of(httpContext));
+
         // Task 158 part 3b: the communication's filing route also takes a status-only body (CommunicationFilingShapeProblem); the
         // event's stays filing-only.
         var statusOnly = filingOnly
@@ -1120,7 +1134,7 @@ public static class ChildRecordEndpoints
                 user, ownership, entity, id, entitySet, primaryId, mapped.Item!, CallerObjectId(httpContext), ct, appOnlyEntities,
                 // fm task 054 piece 3b: the step that returns an unfiled Direct message to the Direct team.
                 httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep>(),
-                lockedFields, logger, httpContext.TraceIdentifier)
+                lockedFields, logger, httpContext.TraceIdentifier, ownerLookups, parallelFamilyProbes, deferredWalks)
                 .ConfigureAwait(false);
 
             // Task 158 fix round 1 (finding 5): a plain update that moves a communication's regarding pair is routed through
@@ -1139,7 +1153,7 @@ public static class ChildRecordEndpoints
                         entity, id, item,
                         token => InvoiceFamilyLockedWrite.PatchAsCallerAsync(
                             user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token),
-                        ct)
+                        ct, ownerLookups, parallelFamilyProbes, deferredWalks)
                     .ConfigureAwait(false);
             }
         }
@@ -1184,8 +1198,8 @@ public static class ChildRecordEndpoints
         await RefileCompletionStep.AfterWriteAsync(
             entity, id, mapped.Item!.Columns, outcome,
             async () => GetString(row.Body, "_owningteam_value") is { } before && Guid.TryParse(before, out var beforeTeam)
-                        && await children.IsSecureOwnerTeamAsync(beforeTeam, CancellationToken.None).ConfigureAwait(false),
-            restamper, children, logger).ConfigureAwait(false);
+                        && await children.IsFoundSecureOwnerTeamAsync(beforeTeam, ownerLookups, CancellationToken.None).ConfigureAwait(false),
+            restamper, children, logger, ownerLookups, parallelFamilyProbes, deferredWalks).ConfigureAwait(false);
 
         // spaarkeai-word-add-in-r1 task 154 (review M3): a written re-file of an email communication whose email documents could not
         // all be re-filed with it is no success: 409 refile_unfinished, naming no record. The communication's change stands and it

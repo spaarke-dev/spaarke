@@ -7,7 +7,7 @@ name: Master CI Alert
 #
 #   router-master                   the Router (required check) or any Tier 1 job is red,
 #                                   cancelled or timed out on master
-#   tier2-master/full-unit-tests    Tier 2 unit tests (advisory, never blocking) did not pass
+#   tier2-master/full-unit-tests    Tier 2 unit tests did not pass
 #                                   on master: read from the per-shard verdict artifacts the
 #                                   run already uploaded, never by re-running tests.
 #                                   (Since 2026-12-09 a master push runs ONLY the unit tests

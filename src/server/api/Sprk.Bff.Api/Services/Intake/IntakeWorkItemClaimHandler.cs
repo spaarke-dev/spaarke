@@ -179,6 +179,8 @@ public sealed class IntakeWorkItemClaimHandler : IWorkItemClaimHandler
     public Task<WorkItemRefusedEditsRead> ReadRefusedEditsAsync(Guid coreId, CancellationToken ct) =>
         _approvals.ReadRefusedEditsAsync(coreId, ct);
 
+    public bool CanHaveRefusedEdits => true;
+
     public async Task<WorkItemClaimResult> ClaimAsync(HttpContext http, Guid coreId, CancellationToken ct)
     {
         IntakeApprovalResult result;

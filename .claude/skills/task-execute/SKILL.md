@@ -224,8 +224,9 @@ IF resuming work (new session, post-compaction, "where was I?"):
                Resuming: Step {N+1} - {description}."
 
   IF current-task.md shows a different task:
-    → WARN user: "current-task.md shows task {X}, you requested task {Y}"
-    → ASK: "Switch to task {Y}? This will update current-task.md"
+    → The requested task wins. If task {X} has uncommitted steps, checkpoint it first
+      (context-handoff), then switch.
+    → REPORT: "current-task.md showed task {X}; switched to the requested task {Y}"
 ```
 
 Full recovery procedure (multiple worktrees, missing state): `docs/procedures/context-recovery.md`; the `context-handoff` skill's "Post-Compaction Recovery" owns the checkpoint format.
@@ -278,9 +279,9 @@ IF this task will load a large file set (many knowledge files, big logs, a wide 
   → Checkpoint BEFORE loading it
 ```
 
-### Step 4: Load Knowledge Files (MANDATORY)
+### Step 4: Load Knowledge Files
 
-**This step is NOT optional. Do NOT skip to implementation.**
+**Load these at the depth the rigor table sets (Step 0.5), before implementing.**
 
 ```
 FOR each file in <knowledge><files>:
@@ -292,7 +293,7 @@ FOR each pattern in <knowledge><patterns>:
   UNDERSTAND the pattern to follow
 ```
 
-#### 4a. Load Constraints by Tag (MANDATORY)
+#### 4a. Load Constraints by Tag
 
 | Task Tags | Load Constraints File |
 |-----------|----------------------|
@@ -420,15 +421,15 @@ FOR each <step> in <steps>:
     UPDATE current-task.md → Completed Steps: [x] Step {N}: {description} ({timestamp})
     UPDATE Next Step to Step {N+1}
 
-    CHECKPOINT CHECK (MANDATORY after EVERY step): evaluate the Step 8.5 triggers.
+    CHECKPOINT CHECK (after every step): evaluate the Step 8.5 triggers that apply at this rigor level.
     IF one fires → run context-handoff, report "✅ Checkpoint saved. Continuing...", continue.
     IF a compaction notice has appeared, or the user asks to compact →
       STOP after the checkpoint and report "State saved. Ready for /compact."
 ```
 
-### Step 8.5: Proactive Checkpointing Rules (MANDATORY)
+### Step 8.5: Proactive Checkpointing Rules
 
-**Checkpoint at these triggers. They are NOT optional.** A checkpoint means invoking the `context-handoff` skill, which owns the `current-task.md` format and its "State, not history" rule (REWRITE the file; never prepend a new block). User phrases "save my progress", "/checkpoint", "/context-handoff", "I need to compact" also invoke it.
+**Checkpoint at these triggers, at the frequency the rigor table sets.** A checkpoint means invoking the `context-handoff` skill, which owns the `current-task.md` format and its "State, not history" rule (REWRITE the file; never prepend a new block). User phrases "save my progress", "/checkpoint", "/context-handoff", "I need to compact" also invoke it.
 
 | Condition | Action | Rationale |
 |-----------|--------|-----------|
@@ -460,7 +461,7 @@ FOR each <criterion> in <acceptance-criteria>:
 
 If the task's tags include `pcf`, `react`, `fluent-ui`, `bff-api`, `api`, `minimal-api` or `deploy`, open `references/surface-checklists.md` now (whether or not you read it at Step 4c) and tick every item in its section(s) for this task.
 
-### Step 9.5: Quality Gates (MANDATORY)
+### Step 9.5: Quality Gates
 
 Run code review and ADR validation after implementation, before marking the task complete.
 
@@ -477,7 +478,9 @@ AFTER all implementation steps and acceptance criteria verified:
        task's scope (pre-existing, another project's code, found in passing),
        file it AND report it to the operator. Never drop a real defect.
      → KNOWN-LIMIT classes (K1-K4): one line each in task notes + PR, no fix round
-     → A genuine product or policy choice: ask the user (batch the questions)
+     → A product or policy choice the spec leaves open: when it is cheap to reverse,
+       decide and record it (choice, alternative, reason) in the task notes and the PR;
+       ask (root §6) only when it is costly to reverse, and batch the questions
 
    AFTER fixing: RE-RUN code-review on the FIX SCOPE: the fix diff plus the code that
    directly calls or is called by the changed lines (not the whole task surface).
@@ -527,7 +530,7 @@ UPDATE current-task.md — "Quality Gates" section:
 
 **Why this exists.** `code-review` is coverage-first: it reports every finding, including low-confidence ones, and leaves filtering to this step. When this step had no filter, every re-run reviewed the whole surface again and surfaced new findings; in `unified-access-control-r2` tasks reached fix round `-r6`, owner decision rounds passed 50, and the project ran ~10× budget on "static-guard arms races and edge-case machinery … without real-world benefit". The classes below are the owner's rule from that project, made repo-wide.
 
-**🔴 Owner correction (BINDING).** The limits below cut CEREMONY: unnecessary review passes, re-reviews of untouched code, speculative findings and pseudo-fixes. They **never** limit FIXING. An earlier version capped work at "2 fix rounds", which let a confirmed security defect wait on a round count; that reading is wrong and withdrawn. Owner: *"we should never allow known broken code to not be fixed just because it takes more than 2 rounds."*
+**Limits apply to ceremony, never to fixing (BINDING).** The limits below cut unnecessary review passes, re-reviews of untouched code, speculative findings and pseudo-fixes. A round count is never a reason to leave a confirmed defect unfixed. Owner: *"we should never allow known broken code to not be fixed just because it takes more than 2 rounds."*
 
 **Every defect found is fixed or surfaced, whatever its origin (BINDING).** This holds whether the current work caused it directly or indirectly, or only uncovered it (pre-existing code, another project's code, configuration, data, the environment):
 - **In this task's scope:** fix it in this task.
@@ -557,17 +560,17 @@ A K class is for something that is **not a defect on a real path**. A confirmed 
 3. **Adversarial-verifier passes** (workflow scripts, verify-after-execute lanes) use the same classes. Launch `adversarial-reviewer` with the task POML path, plus the project `spec.md` path when one exists, so it reports a per-criterion requirements trace (an unmet criterion is F4). Allow **one** full verifier pass per task, or two for tasks tagged `auth`, `security` or `tenant-isolation`. Every later re-check is scoped to the fix diff (rule 2) and is not a new full pass. A further full pass is allowed when a fix changed the approach or entered a subsystem the scoped re-check would not cover — record the one-line reason in the task notes. This limit is on ceremony; it never stops a fix.
 4. **Escalate when fixes are not converging, not because of a count.** That means the same defect returns after a fix, a fix keeps exposing new F-class defects in the same area, or the right fix needs a decision only the owner can make (root §6). Escalate with the findings and a recommendation. Never stop fixing silently, and never ship the defect.
 5. **Flag diminishing returns proactively.** If a round produced only K-class findings, say so and stop. Don't continue rounds silently.
-6. **Fix the class, not the instance.** When a defect's cause is a repeatable pattern (a misused contract, a wrong field read, a missing guard, a copy-pasted shape), run one Grep for the pattern before closing the task and record the result in the task notes. Then: (a) fix the matches inside the task's own files; (b) list every other match by path for the operator — the Grep output is the list; do not open or verify each one; (c) name the guard that would catch it (type, lint rule or ArchTest — root §16) and build it only when the POML asks for it or an existing guard family makes it a few lines (then with must-fire/must-not-fire controls, and a ratchet baseline if old instances remain). Fixing outside the task's files, or building a new guard, is a scope change: ask (root §6), do not expand the task. *Why: issue #975 fixed 3 error responses with the wrong content type and missed 44 more; the dead `if (!res.ok)` branch after `authenticatedFetch` was found in ~30 files and was being written again the same week.*
+6. **Fix the class, not the instance.** When a defect's cause is a repeatable pattern (a misused contract, a wrong field read, a missing guard, a copy-pasted shape), run one Grep for the pattern before closing the task and record the result in the task notes. Then: (a) fix the matches inside the task's own files; (b) list every other match by path for the operator — the Grep output is the list; do not open or verify each one; (c) name the guard that would catch it (type, lint rule or ArchTest — root §16) and build it only when the POML asks for it or an existing guard family makes it a few lines (then with must-fire/must-not-fire controls, and a ratchet baseline if old instances remain). Fixing outside the task's files, or building a new guard, is outside the task: file it (`/project-defer-issue-tracking`) and report it; do not expand the task and do not stop to ask. *Why: issue #975 fixed 3 error responses with the wrong content type and missed 44 more; the dead `if (!res.ok)` branch after `authenticatedFetch` was found in ~30 files and was being written again the same week.*
 
 ### Step 9.6: Portfolio Sync
 
 After Step 9.5 and before Step 10, invoke `/devops-project-sync` to increment `Tasks Completed` on the project's GitHub Project Issue (each task completion = +1). It is silent per task. A failed increment degrades to a ⚠️ warning and does NOT block Step 10.
 
-If, after the sync, `Tasks Completed == Task Count` (all POMLs complete), prompt: `✅ All tasks complete. Promote Project Status to "Completed candidate"? [Y/n]`. On Y set `Project Status = Completed`; this does NOT archive — the user runs `/devops-project-archive` when ready. Detail: `.claude/skills/devops-project-sync/SKILL.md`.
+If, after the sync, `Tasks Completed == Task Count` (all POMLs complete), set `Project Status = Completed` and report it; this does NOT archive — the user runs `/devops-project-archive` when ready. Detail: `.claude/skills/devops-project-sync/SKILL.md`.
 
 ### Step 9.7: UI Testing (PCF/Frontend Tasks)
 
-Applies when the task's tags include `pcf`, `frontend`, `fluent-ui` or `e2e-test`, Chrome integration is connected (`--chrome`), a deployed or local environment is running, and the task has `<ui-tests>` or UI-related acceptance criteria. It runs only with the user's confirmation.
+Applies when the task's tags include `pcf`, `frontend`, `fluent-ui` or `e2e-test`, Chrome integration is connected (`--chrome`), a deployed or local environment is running, and the task has `<ui-tests>` or UI-related acceptance criteria. It runs without asking.
 
 **If the task's tags include `pcf`, `frontend`, `fluent-ui` or `e2e-test`, read `references/ui-testing.md` before continuing.** Otherwise go to Step 10.
 
@@ -615,11 +618,10 @@ IF running in a worktree (not main repo):
        COMPARE with current-task.md "Files Modified"
        IF overlap:
          ⚠️ WARN: "Master has changes to files you modified"
-         RECOMMEND rebasing before pushing:
-           git fetch origin master && git rebase origin/master
-           # resolve conflicts
-           git push --force-with-lease
-  4. IF no overlap OR the user chooses to continue: PROCEED with commit and push
+         Merge master in (git merge origin/master), resolve conflicts, re-run the
+         affected tests. Ask (root §6) only when a conflict forces a choice between
+         two projects' behaviour.
+  4. PROCEED with commit and push
 ```
 
 Detecting overlap at task end is cheaper than at merge time, and small rebases conflict less.
@@ -664,25 +666,12 @@ TRANSITION current-task.md:
      → Confirm: "✅ Test diet executed; report at notes/test-diet-report.md. {D} delete candidates /
        {B} ambiguous / {M} confirmed maintain."
 
-5. REPORT to user:
-   "✅ Task {completed_id} complete.
-    Next task: {next_id} - {next_title}
-    Ready to begin? [Y/N]"
+5. REPORT "✅ Task {completed_id} complete. Starting {next_id} - {next_title}." and begin
+   the next task. Do not wait for a reply (root §6). Stop only when the next task is
+   blocked on an owner decision; then start the next task that is not.
 ```
 
-**Final task merge prompt.** After the last task in the project (all tasks in TASK-INDEX.md ✅), prompt:
-
-```
-✅ All project tasks complete!
-📋 Next steps:
-  1. Run `/repo-cleanup` to validate structure
-  2. Run `/merge-to-master` to merge this branch into master
-⚠️  Branch work is NOT on master until explicitly merged.
-    Pushing to origin (push-to-github) ≠ merging to master.
-Merge now? [y/n]
-```
-
-On yes, invoke `merge-to-master` in Single Merge mode for the current branch.
+**After the last task.** When every task in TASK-INDEX.md is ✅, run `/repo-cleanup`, then invoke `merge-to-master` in Single Merge mode for the current branch (Path A: PR with auto-merge; the required checks decide). Report the PR link. Do not ask first (root §6). Branch work is not on master until that PR merges.
 
 **Why reset instead of accumulate?** `current-task.md` is for recovery, not history — history lives in `TASK-INDEX.md`, the POML status and notes, and git. Measured cost of not resetting (2026-10-06): three active projects had 150 / 445 / 483 KB files, read at Step 0 and Step 2 of every task (~120k tokens at the top end) before any work began.
 

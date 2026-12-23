@@ -161,6 +161,22 @@ public sealed class WorkItemPrivilege
     }
 
     /// <summary>
+    /// <see cref="SourcesOf"/> as the caller may be told them (#4155, #4478): for a narrowed caller an item about ANY communication (its
+    /// subject, or any stored line, with or without detail) is <see cref="WorkItemPrivilegeSources.Unknown"/>, so it is flagged without a
+    /// read, exactly as for a communication the caller's own read does not return. An item about no communication is unchanged and asks
+    /// nothing about the caller. The one function the worklist's extras and the Decision Record's stored flag both use.
+    /// </summary>
+    /// <param name="callerIsNarrowed">The operation's one answer (<see cref="NarrowedCaller.Narrowed"/>); asked only when the item names a communication.</param>
+    internal static async Task<WorkItemPrivilegeSources> SourcesForCallerAsync(
+        string? subjectTable, Guid? subjectId, string? storedEvidence, Lazy<Task<bool>> callerIsNarrowed)
+    {
+        var sources = SourcesOf(subjectTable, subjectId, storedEvidence);
+        return sources.CommunicationIds.Count > 0 && await callerIsNarrowed.Value.ConfigureAwait(false)
+            ? WorkItemPrivilegeSources.Unknown
+            : sources;
+    }
+
+    /// <summary>
     /// The keys of the <paramref name="items"/> that are privilege-flagged, judged with ONE batched read of their communications'
     /// classification as the caller (chunks of <see cref="ChunkSize"/> distinct ids). Never throws but for cancellation.
     /// </summary>

@@ -515,19 +515,23 @@ Describe 'Deploy-RulesProductContentOwnerTeam.ps1 (in-memory Dataverse, no netwo
         }
         It 'MUST FIRE: a user holds the root role' {
             $x = Use-CleanSetup
-            $global:PCO.RoleUsers[$x.RoleId].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'an admin' })
+            $user = [guid]::NewGuid()
+            $global:PCO.RoleUsers[$x.RoleId].Add([pscustomobject]@{ systemuserid = $user; fullname = 'an admin' })
             $r = Invoke-Script @{ Verify = $true }
             $r.Exit | Should -Be 1
-            $r.Out | Should -Match 'ROLE HELD BY USER.*an admin.*the root role'
+            $r.Out | Should -Match "ROLE HELD BY USER: $user holds the root role"
+            $r.Out | Should -Not -MatchExactly 'an admin' -Because 'a holder of the role is named by its id only'
             $r.Out | Should -Not -Match 'VERIFY PASS'
         }
         It 'MUST FIRE: a user holds a business-unit copy of the role' {
             $x = Use-CleanSetup
             $copy = Add-Role $global:PCO.ChildId -ParentRootRoleId $x.RoleId
-            $global:PCO.RoleUsers[$copy].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'a unit user' })
+            $user = [guid]::NewGuid()
+            $global:PCO.RoleUsers[$copy].Add([pscustomobject]@{ systemuserid = $user; fullname = 'a unit user' })
             $r = Invoke-Script @{ Verify = $true }
             $r.Exit | Should -Be 1
-            $r.Out | Should -Match 'ROLE HELD BY USER.*a unit user.*a copy in business unit'
+            $r.Out | Should -Match "ROLE HELD BY USER: $user holds a copy in business unit"
+            $r.Out | Should -Not -MatchExactly 'a unit user' -Because 'a holder of the role is named by its id only'
         }
         It 'MUST FIRE: a second team holds a business-unit copy of the role' {
             $x = Use-CleanSetup
@@ -536,7 +540,8 @@ Describe 'Deploy-RulesProductContentOwnerTeam.ps1 (in-memory Dataverse, no netwo
             $global:PCO.TeamRoles[$other].Add([pscustomobject]@{ roleid = $copy; name = $script:Cfg.roleName })
             $r = Invoke-Script @{ Verify = $true }
             $r.Exit | Should -Be 1
-            $r.Out | Should -Match "ROLE HELD BY OTHER TEAM.*Some Other Team"
+            $r.Out | Should -Match "ROLE HELD BY OTHER TEAM: team '$other' holds a copy in business unit"
+            $r.Out | Should -Not -MatchExactly 'Some Other Team' -Because 'a holder of the role is named by its id only'
         }
         It 'MUST FIRE: a second team holds the root role itself' {
             $x = Use-CleanSetup
@@ -544,7 +549,8 @@ Describe 'Deploy-RulesProductContentOwnerTeam.ps1 (in-memory Dataverse, no netwo
             $global:PCO.TeamRoles[$other].Add([pscustomobject]@{ roleid = $x.RoleId; name = $script:Cfg.roleName })
             $r = Invoke-Script @{ Verify = $true }
             $r.Exit | Should -Be 1
-            $r.Out | Should -Match 'ROLE HELD BY OTHER TEAM.*Some Other Team.*the root role'
+            $r.Out | Should -Match "ROLE HELD BY OTHER TEAM: team '$other' holds the root role"
+            $r.Out | Should -Not -MatchExactly 'Some Other Team' -Because 'a holder of the role is named by its id only'
         }
         It 'MUST FIRE: -Apply refuses (exit 2, no write) while a user holds the role, and does not remove the user' {
             $x = Use-CleanSetup
@@ -557,10 +563,12 @@ Describe 'Deploy-RulesProductContentOwnerTeam.ps1 (in-memory Dataverse, no netwo
             @($global:PCO.RoleUsers[$x.RoleId]).Count | Should -Be 1
         }
         It 'MUST FIRE: the read-back after -Apply catches a user who gains the role during the run' {
-            $global:PCO.AfterAssociate = { param($rid) $global:PCO.RoleUsers[$rid].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'a late admin' }) }
+            $global:PCO.LateUser = [guid]::NewGuid()
+            $global:PCO.AfterAssociate = { param($rid) $global:PCO.RoleUsers[$rid].Add([pscustomobject]@{ systemuserid = $global:PCO.LateUser; fullname = 'a late admin' }) }
             $r = Invoke-Script @{ Apply = $true }
             $r.Exit | Should -Be 1
-            $r.Out | Should -Match 'ROLE HELD BY USER.*a late admin'
+            $r.Out | Should -Match "ROLE HELD BY USER: $($global:PCO.LateUser) holds"
+            $r.Out | Should -Not -MatchExactly 'a late admin' -Because 'a holder of the role is named by its id only'
             $r.Out | Should -Match 'Read-back still shows'
         }
         It 'fails closed when an assignment read fails' {
@@ -577,10 +585,11 @@ Describe 'Deploy-RulesProductContentOwnerTeam.ps1 (in-memory Dataverse, no netwo
             $null = Add-Role $global:PCO.ChildId -ParentRootRoleId $x.RoleId
             $copy = Add-Role $global:PCO.ChildId -ParentRootRoleId $x.RoleId
             $global:PCO.RoleUsers[$copy].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'first' })
-            $global:PCO.RoleUsers[$copy].Add([pscustomobject]@{ systemuserid = [guid]::NewGuid(); fullname = 'second' })
+            $second = [guid]::NewGuid()
+            $global:PCO.RoleUsers[$copy].Add([pscustomobject]@{ systemuserid = $second; fullname = 'second' })
             $r = Invoke-Script @{ Verify = $true }
             $r.Exit | Should -Be 1
-            $r.Out | Should -Match 'ROLE HELD BY USER.*second'
+            $r.Out | Should -Match "ROLE HELD BY USER: $second holds"
         }
     }
 

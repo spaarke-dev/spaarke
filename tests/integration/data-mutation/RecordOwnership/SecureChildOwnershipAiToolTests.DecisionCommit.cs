@@ -78,7 +78,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         outcome.Status.Should().Be(DecisionActionStatus.Done, outcome.Detail);
         var (table, id, fields) = _appCreates.Should().ContainSingle().Subject;
         table.Should().Be("sprk_todo");
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_todo", id));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_todo", id) { Writer = DecisionRefWriter.Application });
         Bind(fields, "sprk_RegardingMatter@odata.bind").Should().Be($"/sprk_matters({OrdinaryMatter:D})");
         Bind(fields, "sprk_RegardingRecordType@odata.bind").Should().Be($"/sprk_recordtype_refs({DcRecordTypeMatter:D})",
             "the #1634 review: the typed pair, not an untyped id");
@@ -100,7 +100,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         outcome.Status.Should().Be(DecisionActionStatus.Done, outcome.Detail);
         var (table, id, fields) = _appCreates.Should().ContainSingle().Subject;
         table.Should().Be("sprk_workassignment");
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_workassignment", id));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_workassignment", id) { Writer = DecisionRefWriter.Application });
         Bind(fields, "sprk_RegardingMatter@odata.bind").Should().Be($"/sprk_matters({OrdinaryMatter:D})",
             "uac-r2's pair rule: a work assignment's pair counts only when its typed lookup repeats it");
         Bind(fields, "sprk_RegardingRecordType@odata.bind").Should().Be($"/sprk_recordtype_refs({DcRecordTypeMatter:D})");
@@ -148,7 +148,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         outcome.Status.Should().Be(DecisionActionStatus.Done, outcome.Detail);
         var (table, id, fields) = _appCreates.Should().ContainSingle().Subject;
         table.Should().Be("sprk_budget");
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budget", id));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_budget", id) { Writer = DecisionRefWriter.Application });
         Bind(fields, "sprk_Matter@odata.bind").Should().Be($"/sprk_matters({OrdinaryMatter:D})");
         Owner(fields).Should().Be(Directory.ChildTeam);
     }
@@ -167,7 +167,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         outcome.Status.Should().Be(DecisionActionStatus.Done, outcome.Detail);
         var (table, id, fields) = _appCreates.Should().ContainSingle().Subject;
         table.Should().Be("sprk_event");
-        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_event", id));
+        outcome.Written.Should().Equal(new DecisionRecordRef("sprk_event", id) { Writer = DecisionRefWriter.Application });
         Bind(fields, "sprk_RegardingMatter@odata.bind").Should().Be($"/sprk_matters({OrdinaryMatter:D})");
         Owner(fields).Should().Be(Directory.ChildTeam);
     }
@@ -212,7 +212,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
         var revision = writerCreates.Should().ContainSingle().Subject;
         revision.LogicalName.Should().Be("sprk_budgetrevision");
         outcome.Written.Should().Equal(
-            new DecisionRecordRef("sprk_budgetrevision", revision.Id), new DecisionRecordRef("sprk_budget", budget));
+            new DecisionRecordRef("sprk_budgetrevision", revision.Id) { Writer = DecisionRefWriter.Application },
+            new DecisionRecordRef("sprk_budget", budget) { Writer = DecisionRefWriter.Caller });
         _appCreates.Should().BeEmpty("the general create was never asked to create anything");
     }
 

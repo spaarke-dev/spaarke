@@ -111,21 +111,20 @@ Write-Host "Found $($trxFiles.Count) TRX file(s):"
 $trxFiles | ForEach-Object { Write-Host "  - $($_.FullName)" }
 
 # --- Parse each TRX, accumulate failures ------------------------------------
-$ns = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"
+# A failure is recorded by METHOD name (Namespace.Class.Method, from the TRX TestDefinitions),
+# not by display name: see trx-helpers.ps1. One entry per method covers every [Theory] row.
+. (Join-Path $PSScriptRoot 'trx-helpers.ps1')
 $failedTestNames = New-Object System.Collections.Generic.HashSet[string]
 foreach ($trx in $trxFiles) {
     try {
-        $xml = [xml](Get-Content $trx.FullName -Raw)
+        $results = @(Read-TrxResults $trx.FullName)
     } catch {
+        # unit-test-verdict.ps1 reads the same file and turns this into a failing verdict.
         Write-Warning "Failed to parse TRX file $($trx.FullName): $_"
         continue
     }
-    $nsm = New-Object System.Xml.XmlNamespaceManager $xml.NameTable
-    $nsm.AddNamespace("x", $ns)
-    $failedNodes = $xml.SelectNodes("//x:UnitTestResult[@outcome='Failed']", $nsm)
-    foreach ($r in $failedNodes) {
-        $name = $r.GetAttribute("testName")
-        if ($name) { [void]$failedTestNames.Add($name) }
+    foreach ($r in ($results | Where-Object Outcome -eq 'Failed')) {
+        if ($r.Method) { [void]$failedTestNames.Add($r.Method) }
     }
 }
 
@@ -178,17 +177,19 @@ if ($newlyObserved.Count -gt 0) {
 }
 
 # --- Build the pass-2 filter -------------------------------------------------
-# Theory parameter values are stripped: a TRX name like
-#   Namespace.Class.Method(endpoint: "/api/containers")
-# is not valid inside `dotnet test --filter` — the parentheses, quotes and comma
-# break filter parsing. Truncating at the first '(' yields the method FQN, which
-# re-runs every case of that Theory. That is the intended granularity for a retry
-# and it collapses sibling cases into one filter term.
+# One term per failed method. `~` (contains) so every [Theory] row of the method re-runs; it
+# also re-runs methods whose name merely contains this one, which unit-test-verdict.ps1
+# discounts (only a method that failed pass 1 can fail "both passes").
+# Characters that are operators in `dotnet test --filter` are escaped with a backslash.
 function Get-FilterableName {
     param([string]$TestName)
     $paren = $TestName.IndexOf('(')
     if ($paren -ge 0) { return $TestName.Substring(0, $paren) }
     return $TestName
+}
+function ConvertTo-FilterValue {
+    param([string]$Name)
+    [regex]::Replace($Name, '[\\()&|=!~]', { param($m) "\$($m.Value)" })
 }
 
 $filterNames = @(
@@ -198,17 +199,14 @@ $filterNames = @(
         Sort-Object -Unique
 )
 
-# dotnet test --filter syntax: FullyQualifiedName~A|FullyQualifiedName~B
-# Using `~` (contains) instead of `=` so Theory parameterizations match.
-$filter = ($filterNames | ForEach-Object { "FullyQualifiedName~$_" }) -join "|"
+$filter = ($filterNames | ForEach-Object { "FullyQualifiedName~$(ConvertTo-FilterValue $_)" }) -join "|"
 
 Emit-GithubOutput -Key "retry_needed" -Value "true"
 Emit-GithubOutput -Key "retry_filter" -Value $filter
 
 # The verdict step re-reads this list and asserts every one of these methods actually
 # EXECUTED in pass 2. A filter term can silently match nothing — the test was renamed,
-# deleted, or carries a [Theory] DisplayName that differs from its FullyQualifiedName —
-# and "did not re-run" must never be read as "passed". Without this, a vanished test
+# or deleted — and "did not re-run" must never be read as "passed". Without this, a vanished test
 # turns a red build green, which is a worse failure than the one this script was
 # rewritten to fix.
 Emit-GithubOutput -Key "retry_methods" -Value ($filterNames -join ";")

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Model;
@@ -177,6 +178,18 @@ public sealed class ReleaseRulesReader
         }
 
         return new ReleaseContentRead(ReleaseContentState.Found, content, release);
+    }
+
+    /// <summary>The content of the applied release: not found when none is applied, <see cref="ReleaseContentState.Broken"/> when it cannot be loaded now.</summary>
+    public async Task<ReleaseContentRead> ReadCurrentContentAsync(CancellationToken ct)
+    {
+        var load = await _store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, ct).ConfigureAwait(false);
+        return load.State switch
+        {
+            RuleStoreLoadState.NoRelease => new ReleaseContentRead(ReleaseContentState.NotFound),
+            RuleStoreLoadState.Loaded when load.Index is { } index => new ReleaseContentRead(ReleaseContentState.Found, index.Content, load.Release),
+            _ => new ReleaseContentRead(ReleaseContentState.Broken, Release: load.Release),
+        };
     }
 
     /// <summary>One page of the applied release's rules that match <paramref name="query"/>, with the release's facets.</summary>

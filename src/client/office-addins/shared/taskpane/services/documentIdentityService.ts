@@ -78,6 +78,11 @@ export type DocumentIdentityOutcome =
        */
       relatedRecordKnown?: boolean;
       /**
+       * Task 164: kept from an earlier answer because the latest re-check of this email failed. It is still the best the
+       * pane knows, but it is NOT a fresh read: nothing that waits for the server's current state may take it as one.
+       */
+      lastReadFailed?: true;
+      /**
        * Task 141: on the email route only, the names of the saved email's child documents (its saved attachments) the caller
        * may read. An attachment is saved when its file name is one of these, case-insensitive. Absent when nothing can be
        * said (the Word routes, an older server, or a failed read): the pane then shows no saved/unsaved marks.
@@ -427,6 +432,15 @@ export async function completeStampIdentity(outcome: DocumentIdentityOutcome): P
   }
 }
 
+/**
+ * Task 164: the saved-email lookup was not answered. NOT "not saved" (`null`): only a real `not_saved` answer says the
+ * email is not saved, so a caller must handle this case apart.
+ */
+export const EMAIL_LOOKUP_FAILED = 'failed';
+
+/** The saved email's identity, `null` when it is not saved, or {@link EMAIL_LOOKUP_FAILED}. */
+export type EmailLookupResult = DocumentIdentityOutcome | null | typeof EMAIL_LOOKUP_FAILED;
+
 /** Task 120: the saved-email lookup (`POST /api/documents/resolve-email-identity`). */
 const RESOLVE_EMAIL_IDENTITY_ENDPOINT = '/api/documents/resolve-email-identity';
 
@@ -436,10 +450,12 @@ const RESOLVE_EMAIL_IDENTITY_ENDPOINT = '/api/documents/resolve-email-identity';
  * saved `.eml` document's identity — the SAME resolved outcome resolve-identity produces, so the Save tab's green box,
  * the "Filed to" card and the filing picker (task 111) work on it unchanged.
  *
- * Returns `null` for EVERY other answer — not saved (200 `not_saved`), 403 (the newest saved copy is not the caller's
- * to read), 503, 400, network: the pane then shows its ordinary save form, exactly as before this lookup existed. An
- * email has no duplicate-row hazard to guard (saving it again is allowed), so unlike a Word document an undetermined
- * answer never blocks Save. Never throws. Keys are sent in the body, never in a URL.
+ * Returns `null` for a real "not saved" answer (200 `not_saved`, which is also how the server answers for a saved copy
+ * the caller may not read) and when there is no Message-ID to look up. Returns {@link EMAIL_LOOKUP_FAILED} when the
+ * question was not answered — 403, 503, 400, network, a malformed answer — which says nothing about whether the email is
+ * saved (task 164): the pane keeps what it already knows about that email. Knowing nothing yet, it shows the ordinary
+ * save form: unlike a Word document, an unanswered lookup does not block the first Save. Never throws. Keys are sent in
+ * the body, never in a URL.
  */
 export async function resolveEmailIdentity(
   keys: { internetMessageId: string; exchangeItemId: string | null } | null | undefined,
@@ -453,7 +469,7 @@ export async function resolveEmailIdentity(
     counts?: SavedAttachmentCounts,
     extras?: UnsavedEmailAnswerExtras
   ) => void
-): Promise<DocumentIdentityOutcome | null> {
+): Promise<EmailLookupResult> {
   const answer = await resolveEmailIdentityAnswer(keys);
   // Task 157c: the third argument carries what 157a added (sizes, the C-only answer); it is passed only when there is
   // any, so an older server's answer reaches the callback exactly as before. A C-only answer with no saved attachment
@@ -492,7 +508,7 @@ export interface UnsavedEmailAnswerExtras {
  * a read fault, a failed lookup): the pane then marks no attachment saved or unsaved (task 141's rule). Never throws.
  */
 export interface EmailIdentityAnswer {
-  identity: DocumentIdentityOutcome | null;
+  identity: EmailLookupResult;
   savedAttachmentNames?: string[];
   /** Task 145: the per-name counts of those attachments, when the server sent them with the names. */
   savedAttachmentCounts?: SavedAttachmentCounts;
@@ -542,11 +558,15 @@ export async function resolveEmailIdentityAnswer(
       internetMessageId,
       ...(keys?.exchangeItemId ? { exchangeItemId: keys.exchangeItemId } : {}),
     });
-    if (!response.resolved || !cleanGuid(response.documentId)) {
-      const names = response.resolved ? undefined : savedAttachmentNamesOf(response);
+    // A saved answer naming no document is no answer at all.
+    if (response.resolved && !cleanGuid(response.documentId)) {
+      return { identity: EMAIL_LOOKUP_FAILED };
+    }
+    if (!response.resolved) {
+      const names = savedAttachmentNamesOf(response);
       const counts = names ? savedAttachmentCountsOf(response) : undefined;
       const files = names ? savedAttachmentFilesOf(response) : undefined;
-      const communication = response.resolved ? undefined : communicationOnlyOf(response);
+      const communication = communicationOnlyOf(response);
       return {
         identity: null,
         ...(names ? { savedAttachmentNames: names } : {}),
@@ -557,8 +577,8 @@ export async function resolveEmailIdentityAnswer(
     }
     return { identity: toResolvedOutcome(response) };
   } catch (err) {
-    console.warn('[Spaarke] Email identity lookup failed; showing the save form', err);
-    return { identity: null };
+    console.warn('[Spaarke] Email identity lookup failed', err);
+    return { identity: EMAIL_LOOKUP_FAILED };
   }
 }
 

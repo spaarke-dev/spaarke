@@ -303,6 +303,277 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         }
     }
 
+    /// <summary>#4501: how often one read or grant of <see cref="GrantMessageAttachmentAccessAsync"/> is tried (no job repeats it).</summary>
+    private const int AttachmentGrantAttempts = 2;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para><b>The audience is the message's own readers, read back from its shares</b>, never the thread's list again: whoever the
+    /// message grant refused (barred, hidden, unread) holds no share on the message and gets none on its files.</para>
+    /// <para><b>The same bars as every Direct grant</b>: the Restricted bar and disabled users
+    /// (<see cref="RestrictedFilingShareBar.EligibilityForGrantAsync"/>), and for a user flagged external THE visibility predicate,
+    /// per row, with the no-root exemption only for a member of a recognized unfiled Direct message's stamped pair.</para>
+    /// <para><b>Only this message's own files</b>: rows with the message's owner, and documents typed Message Attachment, so a
+    /// document hand-linked to the message is never shared here. Each row is granted, then its owner is confirmed
+    /// (<see cref="DirectMessageParticipantShares.GrantContentRowAndConfirmAsync"/>): one re-filed meanwhile keeps no grant.</para>
+    /// </remarks>
+    public async Task GrantMessageAttachmentAccessAsync(Guid communicationId, ThreadAssignment assignment, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(assignment);
+        if (assignment.Audience != ThreadGrantAudience.DirectParticipants)
+            return;
+
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await GrantOrdinaryMessageAttachmentsAsync(communicationId, assignment.ThreadId, ct);
+                return;
+            }
+            catch (Exception ex) when (attempt < AttachmentGrantAttempts && !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    ex, "Message attachment grant faulted (attempt {Attempt}); trying again | CommunicationId={CommunicationId}, " +
+                    "ThreadId={ThreadId}", attempt, communicationId, assignment.ThreadId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Message attachment grant failed (non-fatal); its readers may be unable to open its files | " +
+                    "CommunicationId={CommunicationId}, ThreadId={ThreadId}", communicationId, assignment.ThreadId);
+                return;
+            }
+        }
+    }
+
+    /// <summary>One attempt of <see cref="GrantMessageAttachmentAccessAsync"/>. A fault before the row grants propagates (the caller
+    /// tries again: a user who already holds a share is not granted twice); each row grant settles its own faults.</summary>
+    private async Task GrantOrdinaryMessageAttachmentsAsync(Guid communicationId, Guid threadId, CancellationToken ct)
+    {
+        var (ordinary, owningTeam) = await ReadMessageOwnershipAsync(communicationId, threadId, ct);
+        if (!ordinary)
+            return;
+
+        // Direct-team owned: the message grant and the share job own its content rows.
+        if (owningTeam is { } team)
+        {
+            var direct = await IsDirectMessageOwnerTeamAsync(team, ct);
+            if (direct == true)
+                return;
+            if (direct is null)
+                throw new InvalidOperationException("Whether the Direct message owner team owns the message could not be read.");
+        }
+
+        var ownerColumn = owningTeam is null ? "owninguser" : "owningteam";
+        var ownerId = await ReadMessageOwnerAsync(communicationId, ownerColumn, ct);
+        var rows = ownerId == Guid.Empty ? [] : await ReadAttachmentRowsAsync(communicationId, ownerColumn, ownerId, ct);
+        var readers = (await _accessGrant.GetPrincipalAccessOrThrowAsync(MessageEntity, communicationId, ct))
+            .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser && (s.AccessRightsMask & ReadAccessMask) != 0)
+            .Select(s => s.Principal.Id)
+            .Distinct()
+            .ToList();
+        if (readers.Count == 0)
+            return; // the message is shared with nobody, so neither are its files
+
+        if (rows.Count == 0)
+        {
+            _logger.LogError(
+                "Message {CommunicationId} has attachments and {Readers} readers, but none of its attachment rows were found; its files " +
+                "are shared with nobody (ThreadId={ThreadId}).", communicationId, readers.Count, threadId);
+            return;
+        }
+
+        var granteesFor = await ClearAttachmentReadersAsync(communicationId, threadId, rows, readers, ct);
+
+        // The decisions above took reads of their own: a message re-owned meanwhile is its new owner's path to share.
+        if (await ReadMessageOwnerAsync(communicationId, ownerColumn, ct) != ownerId)
+        {
+            // The Direct team's rows are the share job's, and a secure message's the secure-child reconcile's. No job covers another owner's.
+            var (stillOrdinary, newTeam) = await ReadMessageOwnershipAsync(communicationId, threadId, ct);
+            var covered = !stillOrdinary || (newTeam is { } moved && await IsDirectMessageOwnerTeamAsync(moved, ct) == true);
+            _logger.Log(
+                covered ? LogLevel.Warning : LogLevel.Error,
+                "Message {CommunicationId} changed owner before its files were shared; they are not shared here (ThreadId={ThreadId}).",
+                communicationId, threadId);
+            return;
+        }
+
+        foreach (var (table, rowId) in rows)
+            await GrantAttachmentRowAsync(communicationId, threadId, table, rowId, ownerColumn, ownerId, granteesFor(table, rowId), ct);
+    }
+
+    /// <summary>#4501: the id in <paramref name="ownerColumn"/> of the message, or <see cref="Guid.Empty"/> when it holds none or the
+    /// message is not found. A fault propagates.</summary>
+    private async Task<Guid> ReadMessageOwnerAsync(Guid communicationId, string ownerColumn, CancellationToken ct)
+    {
+        var query = new QueryExpression(MessageEntity) { ColumnSet = new ColumnSet(ownerColumn), TopCount = 1, NoLock = true };
+        query.Criteria.AddCondition("sprk_communicationid", ConditionOperator.Equal, communicationId);
+        return (await _entityService.RetrieveMultipleAsync(query, ct))?.Entities.FirstOrDefault()
+            ?.GetAttributeValue<EntityReference>(ownerColumn)?.Id ?? Guid.Empty;
+    }
+
+    /// <summary>#4501: the message's attachment rows and their document copies that have the message's owner. A fault propagates.</summary>
+    private async Task<IReadOnlyList<(string Table, Guid Id)>> ReadAttachmentRowsAsync(
+        Guid communicationId, string ownerColumn, Guid ownerId, CancellationToken ct)
+    {
+        var found = new List<(string Table, Guid Id)>();
+        foreach (var (table, messageLookup) in DirectContentRows.Where(r => r.Table is "sprk_communicationattachment" or "sprk_document"))
+        {
+            var query = new QueryExpression(table) { ColumnSet = new ColumnSet(false), TopCount = MaxDirectContentRowsPerTable, NoLock = true };
+            query.Criteria.AddCondition(messageLookup, ConditionOperator.Equal, communicationId);
+            query.Criteria.AddCondition(ownerColumn, ConditionOperator.Equal, ownerId);
+            if (table == "sprk_document")
+            {
+                query.Criteria.AddCondition(
+                    EmailDocumentClassifier.SourceTypeColumn, ConditionOperator.Equal, EmailDocumentClassifier.SourceTypeMessageAttachment);
+            }
+
+            var ids = (await _entityService.RetrieveMultipleAsync(query, ct))?.Entities
+                .Select(e => e.Id).Where(id => id != Guid.Empty).Distinct().ToList() ?? [];
+            if (ids.Count >= MaxDirectContentRowsPerTable)
+            {
+                _logger.LogError(
+                    "Message attachment read reached its cap of {Cap}; files beyond it are not shared | " +
+                    "CommunicationId={CommunicationId}, Table={Table}", MaxDirectContentRowsPerTable, communicationId, table);
+            }
+
+            found.AddRange(ids.Select(id => (table, id)));
+        }
+
+        return found;
+    }
+
+    /// <summary>
+    /// #4501: which of the message's <paramref name="readers"/> may be granted each attachment row. Fail closed: a reader the user
+    /// read does not return, a barred or disabled one, and a flagged one the predicate does not allow, is not granted.
+    /// </summary>
+    private async Task<Func<string, Guid, IReadOnlyList<Guid>>> ClearAttachmentReadersAsync(
+        Guid communicationId, Guid threadId, IReadOnlyList<(string Table, Guid Id)> rows, IReadOnlyList<Guid> readers, CancellationToken ct)
+    {
+        var bar = new RestrictedFilingShareBar(
+            _entityService, _coreAncestors is { } resolver ? resolver.ProbeColumnsAsync : null, _accessGrant, _webApi, _logger);
+        var eligibility = await bar.EligibilityForGrantAsync(communicationId, readers, excludeDisabled: true, ct);
+        for (var attempt = 1; !eligibility.Complete && attempt < AttachmentGrantAttempts; attempt++)
+            eligibility = await bar.EligibilityForGrantAsync(communicationId, readers, excludeDisabled: true, ct);
+        if (!eligibility.Complete)
+        {
+            _logger.LogError(
+                "Message {CommunicationId}: {NotCleared} of its {Readers} reader(s) could not be cleared, so its files are NOT shared " +
+                "with them (ThreadId={ThreadId}).",
+                communicationId, readers.Count - eligibility.Eligible.Count, readers.Count, threadId);
+        }
+
+        var unflagged = eligibility.Eligible.Where(u => !eligibility.FlaggedExternal.Contains(u)).ToList();
+        var flagged = eligibility.Eligible.Where(eligibility.FlaggedExternal.Contains).ToList();
+        if (flagged.Count == 0)
+            return (_, _) => unflagged;
+
+        // No job repeats this grant, so an answer a later read may change is asked for once more, then logged as an Error. A row the
+        // predicate hides, or withholds for a structural reason, is settled and says nothing.
+        var (flaggedFor, undecided) = await DecideFlaggedReadersAsync(communicationId, rows, flagged, ct);
+        for (var attempt = 1; undecided > 0 && attempt < AttachmentGrantAttempts; attempt++)
+            (flaggedFor, undecided) = await DecideFlaggedReadersAsync(communicationId, rows, flagged, ct);
+        if (undecided > 0)
+        {
+            _logger.LogError(
+                "Message {CommunicationId}: whether {Undecided} of its reader(s) flagged external may read its files could not be " +
+                "decided, so not every file is shared with them (ThreadId={ThreadId}).", communicationId, undecided, threadId);
+        }
+
+        return (table, id) => unflagged.Concat(flaggedFor(table, id)).ToList();
+    }
+
+    /// <summary>
+    /// #4501: one decision of which <paramref name="flagged"/> readers may be granted each row, and how many of them it left
+    /// undecided on some row: the predicate deferred it, or whether the message is the unfiled Direct message its exemption needs
+    /// could not be read. A message found re-filed is decided, not undecided: its new filing's own grant covers it.
+    /// </summary>
+    private async Task<(Func<string, Guid, IReadOnlyList<Guid>> For, int Undecided)> DecideFlaggedReadersAsync(
+        Guid communicationId, IReadOnlyList<(string Table, Guid Id)> rows, IReadOnlyList<Guid> flagged, CancellationToken ct)
+    {
+        // 197b bounds (i') and (iii): the no-root exemption is asked only for members of a recognized Direct message's stamped pair.
+        var (recognition, recognitionFaulted) =
+            await DirectMessageParticipantShares.ReadRecognitionAsync(_entityService, communicationId, _logger, ct);
+        var inPair = flagged.Where(u => recognition?.Pair.Contains(u) == true).ToList();
+        var outsidePair = flagged.Except(inPair).ToList();
+        var asked = rows.Append((Table: MessageEntity, Id: communicationId)).ToList();
+        var pairAnswers = inPair.Count == 0 ? null
+            : await DecideForFlaggedParticipantsAsync(communicationId, asked, directPairRecognized: true, ct);
+        var otherAnswers = outsidePair.Count == 0 ? null
+            : await DecideForFlaggedParticipantsAsync(communicationId, asked, directPairRecognized: false, ct);
+
+        var undecided = 0;
+        if (pairAnswers is not null)
+        {
+            var (now, recheckFaulted) =
+                await DirectMessageParticipantShares.ReadRecognitionAsync(_entityService, communicationId, _logger, ct);
+            if (recheckFaulted || Defers(pairAnswers))
+                undecided += inPair.Count;
+            if (!recognition!.SameAs(now))
+            {
+                pairAnswers = null;
+                _logger.LogInformation(
+                    "Message {CommunicationId} is no longer read as the unfiled Direct message it was at the external visibility " +
+                    "decision; its pair is not granted its files on that decision.", communicationId);
+            }
+        }
+
+        // Without the recognition nobody was asked with the exemption, so a row not granted here may still be allowed.
+        if (otherAnswers is not null
+            && (Defers(otherAnswers) || (recognitionFaulted && rows.Any(r =>
+                otherAnswers[r] == DirectMessageParticipantShares.FlaggedAnswer.Withhold))))
+        {
+            undecided += outsidePair.Count;
+        }
+
+        return ((table, id) => (Allowed(pairAnswers, table, id) ? inPair : [])
+            .Concat(Allowed(otherAnswers, table, id) ? outsidePair : [])
+            .ToList(), undecided);
+
+        bool Defers(IReadOnlyDictionary<(string Table, Guid Id), DirectMessageParticipantShares.FlaggedAnswer> answers) =>
+            rows.Any(r => answers[r] == DirectMessageParticipantShares.FlaggedAnswer.Defer);
+
+        static bool Allowed(
+            IReadOnlyDictionary<(string Table, Guid Id), DirectMessageParticipantShares.FlaggedAnswer>? answers, string table, Guid id) =>
+            answers is not null && answers.TryGetValue((table, id), out var answer)
+            && answer == DirectMessageParticipantShares.FlaggedAnswer.Grant;
+    }
+
+    /// <summary>#4501: Read on one attachment row, retried once while the row keeps its owner; not settled is logged as an Error.</summary>
+    private async Task GrantAttachmentRowAsync(
+        Guid communicationId, Guid threadId, string table, Guid rowId, string ownerColumn, Guid ownerId, IReadOnlyList<Guid> grantees,
+        CancellationToken ct)
+    {
+        if (grantees.Count == 0)
+            return;
+
+        for (var attempt = 1; attempt <= AttachmentGrantAttempts; attempt++)
+        {
+            try
+            {
+                var existing = await _accessGrant.GetPrincipalAccessOrThrowAsync(table, rowId, ct);
+                var (_, complete) = await DirectMessageParticipantShares.GrantContentRowAndConfirmAsync(
+                    _entityService, _accessGrant, table, rowId, ownerId, grantees, existing, communicationId, _logger, ct, ownerColumn);
+                if (complete)
+                    return;
+                if (!await DirectMessageParticipantShares.RowOwnedByAsync(
+                        _entityService, table, rowId, ownerId, "attachment grant retry", _logger, ct, ownerColumn))
+                    break;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    ex, "Message attachment row could not be shared (attempt {Attempt}) | CommunicationId={CommunicationId}, Table={Table}, " +
+                    "RowId={RowId}", attempt, communicationId, table, rowId);
+            }
+        }
+
+        _logger.LogError(
+            "Message attachment row is not shared with every reader of its message | CommunicationId={CommunicationId}, " +
+            "ThreadId={ThreadId}, Table={Table}, RowId={RowId}", communicationId, threadId, table, rowId);
+    }
+
     /// <summary>
     /// THE one check that <paramref name="owningTeam"/> is the Direct-message owner team (fm 054a's lookup, the pattern of
     /// <see cref="ReadMessageOwnershipAsync"/>'s Secure check). <c>true</c>: it is; <c>false</c>: it is not; <c>null</c>: it

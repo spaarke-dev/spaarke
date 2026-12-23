@@ -260,6 +260,16 @@ public static class HandlerRunInputs
                 RunInput.Output(nameof(InterStepState.AppServiceName)),
                 RunInput.Output(nameof(InterStepState.AppServiceStagingSlotName), required: false),
             ],
+            [HandlerIds.H9b] =
+            [
+                Tenant, Subscription,
+                // The environment whose documents it reads, as the L2 Worker.
+                RunInput.Output(nameof(InterStepState.DataverseEnvUrl)),
+                // The stamp BFF whose two settings it reads and writes, and whose health it checks.
+                RunInput.Output(nameof(InterStepState.ResourceGroupName)),
+                RunInput.Output(nameof(InterStepState.AppServiceName)),
+                RunInput.Output(nameof(InterStepState.BffApiUrl)),
+            ],
             [HandlerIds.H10] =
             [
                 Tenant,
@@ -363,6 +373,7 @@ public static class HandlerRunInputs
                 RunInput.Intake(IntakeParameterCatalog.ContainerTypeId, required: false),
                 RunInput.Output(nameof(InterStepState.BffBuildId)),   // T245b: idempotency key + sprk_bffversion
                 RunInput.Output(nameof(InterStepState.BffApiUrl)),    // T245b: health / E2E target
+                RunInput.Output(nameof(InterStepState.OwedItems), required: false),   // #4203: reported with the completion
                 RunInput.Output(nameof(InterStepState.ImportedSolutions), required: false),   // T245b: sprk_solutionversion
                 RunInput.Output(nameof(InterStepState.ResourceGroupName)),
                 RunInput.Output(nameof(InterStepState.AppServiceName)),

@@ -1,7 +1,7 @@
 # Spaarke Customer Deployment Guide
 
 > **Version**: 1.0 (consolidation baseline)
-> **Last Updated**: 2026-12-08
+> **Last Updated**: 2026-12-23
 > **Status**: **Authoritative**. Supersedes the customer-provisioning content in `CUSTOMER-DEPLOYMENT-GUIDE.md`, `CUSTOMER-ONBOARDING-RUNBOOK.md`, `ENVIRONMENT-DEPLOYMENT-GUIDE.md`, `auth-deployment-setup.md`, `SPAARKE-DEPLOYMENT-GUIDE.md`, and `PRODUCTION-DEPLOYMENT-GUIDE.md`. Those files are retained as one-paragraph stubs pointing here.
 > **Audience**: Platform Operator (primary). Claude Code AI executes automated phases; a human operator holds accountability for gates, secrets, and customer communication.
 > **Applies To**: Every new Spaarke customer environment. **Model 1** = dedicated stamp in Spaarke's Azure tenant; **Model 2** = dedicated stamp in the customer's own Azure tenant (D-12, 2026-09-28).
@@ -65,9 +65,9 @@ Historically Spaarke has three generations of provisioning assets (Gen 1 manual 
    v
 [L2 Control Plane]  .NET 10 App Service  +  Cosmos DB state  +  Service Bus enqueue
    |
-   |  fires 23 idempotent handlers via IJobHandler (HandlerIds.Dispatchable)
+   |  fires 25 idempotent handlers via IJobHandler (HandlerIds.Dispatchable)
    v
-[L1 Handlers]  H0, H0.5, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H10, H11, H11b, H12a, H12b, H12c, H13, H14
+[L1 Handlers]  H0, H0.5, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H9b, H10, H11, H11b, H11c, H12a, H12b, H12c, H13, H14
    |
    v
 [sprk_dataverseenvironment.Setup Status = Ready]
@@ -424,7 +424,7 @@ resource in the per-customer subscription. I1 and I5 are unaffected.
 
 ### 4.1 L1 handlers — the deterministic layer
 
-21 idempotent handlers (H0–H14; H14 runs its one sub-step, H14a, in-process) implementing `IJobHandler` per **ADR-004**. Each is a self-contained coarse-grained operation (deploy infra, import solutions, deploy BFF) with:
+25 idempotent handlers (H0–H14; H14 runs its one sub-step, H14a, in-process) implementing `IJobHandler` per **ADR-004**. Each is a self-contained coarse-grained operation (deploy infra, import solutions, deploy BFF) with:
 
 - **3-level idempotency** (NFR-10): Service Bus MessageId dedup + Redis `IdempotencyService` check/lock + Dataverse alternate-key upsert
 - **Deterministic idempotency key** using content hashes / semantic versions (not run-attempt counters)
@@ -639,6 +639,7 @@ Every handler is idempotent, resumable, and has a verified post-condition. Full 
 | **H7c** | Customer owner teams (#2429) | Read-then-write, the procedure of `scripts/Set-CustomerOwnerTeams.ps1` (customer mode) from the same three role files (`restricted-content-owner-role.json`, `customer-configuration-owner-role.json`, `billing-rule-readers-role.json`). In the customer's top unit (H10): the memberless Owner teams `Spaarke Restricted Content Owners` and `Spaarke Customer Configuration Owners`, each with its role (Read at Basic on exactly its tables, platform-injected privileges stripped); the role `Billing Rule Reader` (isinherited 0, Read at Deep) is created but **never assigned** (the customer's billing admins get it later with the script's `-AssignBillingRuleReader`). Sets `EnableOwnershipAcrossBusinessUnits` as its own step; Dataverse's two companion settings (`OwnershipAcrossBusinessUnitNotInitialized=true`, `RecomputeOwnershipAcrossBusinessUnits=false`) are accepted, anything else fails closed (ISS-053). Refuses the root, `Secure Record`, the ontology writer's unit and the Direct-message unit as a customer unit. Records both team ids for H12b. After H7b, before H9 | The teams, roles and org setting read back as declared; H13 re-checks them | `customer-owner-teams-{customerId}-{setHash}` |
 | **H8** | SPE container | Creates ONE customer container in the pre-existing container type, then activates and verifies it, app-only as that type's **owning app** (signed in through the Worker UAMI's federated credential on the owning app named in `SpeContainerOptions:ContainerTypeOwners` — never the customer BFF app or the BFF's UAMI; **T6** trap — delegated 403s). **Binds the container to the new environment's ROOT business unit** (custom property `spaarkeBusinessUnitId`, read back, container removed if it did not land — unified-access-control-r2 task 165, owner round 35 item 1), so it needs **H5**. Before creating, grants the customer's BFF identities on the container-type registration (stamp UAMI application `full`, BFF app delegated `full` — task 227b). **Records what it created at once and RESUMES with it** (rounds 41 + 49): a recorded container is never created again, and one whose activation failed is re-activated. A create whose answer was lost is QuarantineRequired `spe-container-creation-in-doubt`: never repeated, never auto-adopted (§7.5). **A later run reuses the customer's existing container** — the one the environment records in `sprk_SharePointEmbeddedContainerId` — and never removes it; the run's record and the environment naming different containers stops the run naming both (task 227e). After the bind it writes the `spaarkeCustomerId` marker the BFF recognises its containers by (T227d) | Container GET succeeds; stamp reads back; container ID handed to H7 only once bound | `spe-{customerId}` |
 | **H9** | BFF deploy | CI-published artifact (`latest.json` manifest) → scheduled-jobs slot guard on the staging slot (`Scheduling__RunScheduledJobs=false`, slot-sticky — ADR-036 A1 rule 2) → Kudu zip-deploy to staging → slot swap; hardened `Deploy-Release.ps1` Phase 4 scanned for a `spaarkedev1` hardcode | `/health` = 200; slot-swap smoke test produces no cold-start KV-ref failures | `bff-{customerId}-{buildId}` |
+| **H9b** | Document-pointer settings (#4203) | Both models. Confirms the Worker can read the columns, then reads every document that has an item id (active and inactive, all pages) and compares it with its copy. All equal: turns on `DocumentPointer__ItemIdBoundBackfillComplete`. Turns on `DocumentPointer__StrictDerivedContainer` only when no document has an item id, or when one slot already has it on; otherwise the run completes with **1 item owed** and the next command. Any empty or different copy stops at the gate `h9b-document-copies-need-review`. Never writes a document, never turns a setting off, never overwrites an explicit value of the second setting | Both slots read back; `/healthz` = 200 | `document-pointer-settings-{customerId}` |
 | **H10** | Dataverse App User + Graph app-role parity | Runs right after H3 + H5 and **before H6** (T228 — H6 and H7 sign in as the BFF app registration it makes an application user). **T259 (ISS-010):** first finds or creates the customer's own business unit (intake `displayName`) **directly under the root**, a sibling of the `Secure Record` unit (another parent → QuarantineRequired `h10-customer-bu-wrong-parent`; two of that name → `h10-customer-bu-ambiguous`; the unit Dataverse finds for the name has the `Secure Record` unit's **id** → QuarantineRequired `h10-customer-bu-is-reserved`, no user placed — Dataverse matches names without case or accents, so H10 compares unit ids, never names; on a fresh stamp it re-checks right after creating the unit, so a colliding name leaves only an empty unit to remove), and records it as `customerBusinessUnitId`. Register 2 App Users (BFF app-reg + UAMI) **in that unit** as System Administrator (the unit's copy of the role); an App User already in another unit is QuarantineRequired `h10-app-user-in-foreign-business-unit` — never moved (a unit change strips its roles); reconcile the stamp identity's Graph app roles to `GraphAppRoles.cs` — grant `FileStorageContainer.Selected`, remove every other Graph role (**T3**, task 261) | `systemusers?$filter=applicationid eq {uami-app-id}` returns 1 (**T2**) | `appuser-{customerId}` |
 | **H11** | User provisioning | `B2BGuest` (every Model 1 run): checks the environment's security group (`sprk-{customerId}-users`) and guest access, invites each user (an existing guest is reused — no second email), then adds each redeemed guest to the group and makes it a Dataverse user **in the customer's business unit** (H10's `customerBusinessUnitId`; T259 — never the root, never `Secure Record`) with that unit's copy of the Spaarke role. `NativeAccount` (Model 2): creates + licenses users | B2B: consent-verification gate | `users-{customerId}` |
 | **H11b** | Guest external flag (Model 1; P2 B) | The step form of `scripts/Set-ExternalFlagForB2BGuests.ps1`. A Model 2 run skips it with a logged reason. Starts from the guests H11 invited (each found by its systemuser id, else its Entra object id) plus every `#EXT#` systemuser. For each guest it takes the domain of `internalemailaddress` and of the UPN's `#EXT#` address: **unresolved** when either is missing or holds a non-ASCII character, a domain is not a DNS name, Graph `findTenantInformationByDomainName` does not resolve it, or the two domains resolve to different directories (the tenant ids are compared, not the domain strings) — never written; **customer** when the directory is in intake `customerWorkforceTenantIds` (the BFF's `WorkforceIdentity:CustomerTenantIds`), or the systemuser is listed in the optional intake key `customerStaffSystemUserIds` (1–500 distinct GUIDs) — never written; a listed user who already holds `sprk_isexternal = true` stops the run at the review gate `h11b-customer-guest-flagged-external`; **other** otherwise — `sprk_isexternal = true` (If-Match the row read; the id is recorded for the run before the write), then read back. On a stamp not proven fresh (below), guests of a directory not yet approved stop the run at `h11b-other-tenant-guests-review` before the first write; its evidence lists the directory ids and guest counts only. If one of them is a customer directory, start a new run with it in `customerWorkforceTenantIds`; otherwise re-read the listed directories immediately before advancing, then advance: the advance approves the list as it stands at that moment, which a re-run can rewrite (a new directory gates again; ISS-082 #3978). Classification is by domain, not by the guest's home directory: a one-time-passcode or Microsoft-account guest with a customer-domain address is classed customer (it errs toward unflagged; the BFF's member sign-in check is the backstop). A stored true is never cleared. Refuses (Resumable, nothing written) an empty list (`external-flag-customer-tenants-empty`), the empty GUID (`-customer-tenants-empty-guid`), a malformed list (`-customer-tenants-invalid`), the stamp's own or Spaarke's directory in the list (`-customer-tenants-stamp-directory`), and a pass that would write with no guest resolved by domain to a customer directory (`-no-customer-match`; listed staff do not count, so a wrong `customerWorkforceTenantIds` cannot flag every staff guest). Graph 429, 408, 5xx, timeouts and unreadable answers → Resumable `external-flag-graph-transient`. Graph 403 → `external-flag-graph-permission-missing`: the Worker lacks `CrossTenantInformation.ReadBasic.All`, which the owner grants (`Grant-ControlPlaneIdentity.ps1`); L2 never grants it. Records `externalFlagCleanPass` (true only when no guest is unresolved, none is missing a systemuser and nothing was refused). **External-access switches (P2-C).** After a clean pass, and only then, H11b turns on `ExternalAccess__ExternalTeamShare__WritesEnabled`, `ExternalAccess__ExternalTeamShare__ReownWritesEnabled` and `ExternalAccess__FlaggedUserPlacement__WritesEnabled` (= `true`, merged into both slots through H4b's settings writer, then read back; names only in logs and evidence), when, checked in this order: (1) the stamp is **proven fresh**: intake has neither `provisionedOn` nor `upgradeOfProvisionedOn` AND no row exists (`$top=1` reads) in any table that metadata discovery finds carrying `sprk_accesspermission` (the eight known tables — matter, project, work assignment, document, communication, event, to-do, agreement — must be among them, else not fresh); a failed discovery or read is the Resumable refusal `external-flag-freshness-read-failed`, and a 400/404 on a discovered table outside the eight counts as not fresh; (2) the access markers (`sprk_accesspermission`, `sprk_isinternalonly`, `sprk_privacystate`) are field-secured on every table that carries them (a read-only port of `Set-AccessMarkerFieldSecurity.ps1 -Verify`; L2 writes no field-security metadata, ISS-079 / #3940). A slot that already holds them is not written (no restart). A read-back that is not `true` on both slots fails Resumable `external-flag-switch-readback-mismatch`; an ARM refusal is `external-flag-switch-write-failed`. `ExternalAccess__FlaggedOfficeEdit__Enabled` (§7.7 step 8) is never written by L2 (held until #3861; a test pins it). A Model 2 run writes no switch | Manual gates: `h11b-guest-home-directory-unresolved` (a person sets the flag on each outsider, then advances) and `h11b-guest-systemuser-missing` (an H11 guest with no systemuser); `h11b-customer-guest-flagged-external` (a listed customer staffer already flagged: correct the user, or start a new run with a corrected list); `h11b-other-tenant-guests-review` (stamp not proven fresh: approve the listed directories by advancing, or start a new run with a missing customer directory added); verified gate `h11b-guest-external-flag` carries the per-guest evidence (ids only). **Switch gates (no switch written):** `h11b-external-access-switches-owner-go` — not proven fresh: a person follows §7.7 (report-only heartbeats, then steps 6–8, each switch with the owner's go; step 8 is needed for an environment that existed before the checklist, and any later flag run on a stamp with secure records counts as existing until #3943); advancing re-checks the access-marker field security, then re-reads the settings and completes, writing nothing, once the three switches are on on both slots and — whenever any guest holds `sprk_isexternal = true`, whether flagged by this run, an earlier run or a person — `ExternalAccess__FlaggedOfficeEdit__Enabled` (step 8) too (#3943) (`external-flag-switch-settings-read-failed` if they cannot be read). L2 never writes `ExternalAccess__FlaggedOfficeEdit__Enabled` or `EmailDocumentFilingAlignment__WritesEnabled`; its settings writer refuses both. `h11b-access-marker-field-security-unverified` — a marker column is unsecured or the state cannot be read: run `Set-AccessMarkerFieldSecurity.ps1 -Apply` then `-Verify` (§7.7 step 5), then advance. Verified gate `h11b-external-access-switches` records the outcome (names, slots written) | `guest-external-flag-{customerId}` |
@@ -664,14 +665,15 @@ H4   <- H2a                H5   <- H2a                H3   <- H4
 H4b  <- H4, H3, H5, H8, H10 H6   <- H5, H3, H10        H8   <- H3, H5
 H7b  <- H6                 H7c  <- H7b                H7   <- H6, H8, H9
 H9   <- H3, H4b, H6, H7b, H7c
+H9b  <- H9
 H10  <- H3, H5             H11  <- H10, H7            H12a <- H11
-H11b <- H11
+H11b <- H11                H11c <- H9, H7b, H11b
 H12b <- H11, H7c           H12c <- H12a, H12b, H2a    H14  <- H12c
-H13  <- H14, H7b, H7c, H11b
+H13  <- H14, H7b, H7c, H9b, H11b, H11c
 ```
 
 P2 B: **H11b <- H11** (it classifies the guests H11 invited; through H11 it also follows H6/H7, so the column
-exists). H13 names H11b directly, as it does H7b and H7c, so a run already past H14 when H11b was deployed still runs it
+exists). H13 names H11b directly, as it does H7b, H7c, H9b and H11c, so a run already past H14 when H11b was deployed still runs it
 before acceptance.
 
 Every edge carries data: a handler that reads another's `InterStepState` output has it as an ancestor, and
@@ -695,7 +697,7 @@ Per FR-35 (BINDING, per r3 task 063):
 - **R4**: Dev exception `spaarke-spekvcert` **DO-NOT-RENAME** (codified in Bicep param)
 - **Reference syntax (single form)**: `@Microsoft.KeyVault(VaultName=sprk-{env}-kv;SecretName=<Canonical-Name>)`
 
-**BINDING pre-check** (BEFORE removing any alias / fallback spelling): verify LIVE App Service + KV + Dataverse-persisted config first. **KV credential-lifecycle rule** (§6.5 resolution 2026-08-25 per ADR-028 A4 + E-3 closure — the "OBO + shared-lib Dataverse still depend" rationale was empirically wrong and closed 2026-08-24): H4 **omits** `BFF-API-ClientSecret` in secret-free envs (no sentinel — §9.1 opaque `AADSTS7000215`); do not purge soft-deleted rollback copies or delete live `Dataverse-ClientSecret` before 2026-11-23; original never-delete survives only for unmigrated envs. Full rule: `.claude/constraints/provisioning.md` §KV credential lifecycle.
+**BINDING pre-check** (BEFORE removing any alias / fallback spelling): verify LIVE App Service + KV + Dataverse-persisted config first. **KV credential-lifecycle rule** (§6.5 resolution 2026-08-25 per ADR-028 A4 + E-3 closure — the "OBO + shared-lib Dataverse still depend" rationale was empirically wrong and closed 2026-08-24): H4 **omits** `BFF-API-ClientSecret` in secret-free envs (no sentinel — §9.1 opaque `AADSTS7000215`); do not purge soft-deleted rollback copies or delete live `Dataverse-ClientSecret` before 2027-03-23; original never-delete survives only for unmigrated envs. Full rule: `.claude/constraints/provisioning.md` §KV credential lifecycle.
 
 ### 6.2 Canonical secret-catalog manifest (Phase H)
 
@@ -752,15 +754,24 @@ Client startup validates no hardcoded URL fallbacks (per task 024).
   **system-assigned** managed identity with no client-id setting) cannot verify any BFF-created document, and every
   download of one is refused (409 `document_storage_unverified`, fail closed). Set the user-assigned identity's client id
   in `Graph__ManagedIdentity__ClientId` / `ManagedIdentity__ClientId` as above.
-- `DocumentPointer__StrictDerivedContainer` — **leave unset (false) at deployment.** It switches the download check to the
-  strict derived-container rule, and is set to `true` only after `scripts/Invoke-DocumentContainerMigration.ps1 -Verify`
-  passes on that environment (task 166 note §20). `DocumentContainerMigration__WritesEnabled` is set only by that
+- `DocumentPointer__StrictDerivedContainer` — **set by provisioning step H9b, or by a person after its check** (#4203). It
+  switches the download check to the strict derived-container rule. H9b turns it on by itself only when no document has an
+  item id. On a stamp with documents, run
+  `scripts/Invoke-DocumentContainerMigration.ps1 -BffBaseUrl <BFF address> -ApiScope api://<BFF app id>/.default -Verify`
+  (task 166 note §20);
+  when it passes, and with the owner's go, set it to `true` on **both** slots as a **slot setting**
+  (`az webapp config appsettings set ... --slot-settings`, once per slot). Until then every run reports it as owed.
+  H9b never overwrites an explicit value here and never turns it off.
+  `DocumentContainerMigration__WritesEnabled` is set only by that
   script's `-Apply`, for the run.
-- `DocumentPointer__ItemIdBoundBackfillComplete` — **leave unset (false) at deployment** (task 171, owner round 72
-  item 1). The BFF refuses any document whose `sprk_graphitemid` differs from its field-secured copy
+- `DocumentPointer__ItemIdBoundBackfillComplete` — **set by provisioning step H9b on every run** (#4203; task 171, owner
+  round 72 item 1). The BFF refuses any document whose `sprk_graphitemid` differs from its field-secured copy
   `sprk_graphitemidbound` (only the BFF writes the copy; `sprk_graphitemid` cannot be secured because it is in an
-  alternate key). While unset, a row with an EMPTY copy falls back to the rule in force; set it to `true` only after
-  `scripts/Invoke-DocumentItemIdBoundBackfill.ps1 -Verify` passes — from then on a row with no copy is refused.
+  alternate key). While unset, a row with an EMPTY copy falls back to the rule in force; once `true`, a row with no copy is refused.
+  H9b makes the same check as `scripts/Invoke-DocumentItemIdBoundBackfill.ps1 -Verify` before it sets it. For an
+  environment outside provisioning, set it by hand (both slots, as a slot setting) only after that `-Verify` passes.
+  Both names must be slot settings: a redeploy replaces the production site's settings, and H9 rebuilds staging from
+  production, so a value that is not one is lost on both slots. H9b marks both names.
   🔴 The column must exist and be field-secured (`Set-DocumentRelocationSchema.ps1 -Apply`, then
   `Set-DocumentPointerFieldSecurity.ps1 -Apply`) on an environment **before any BFF build containing it can reach that
   environment** — for the shared dev environment that means before the change merges to master (other projects deploy
@@ -1499,6 +1510,10 @@ a role import can reset it. The script first runs a placement pre-check and writ
 read (exit 2); outside dev a plain run also needs `-FlaggedUserPlacementConfirmed`, given only after confirming
 flagged-external user placement with unified-access-control-r2 (the script's help). On a managed SpaarkeMaster it leaves
 the role's creation and solution membership to the release. `-Verify` is read-only and reports the Read missing as drift.
+The same run gives Spaarke Billing Administrator its rate card markers (#4466): Create at Basic on `sprk_ratecard`,
+`sprk_ratecardrate` and `sprk_timekeeper`, and nothing else on those tables. If the role holds any other privilege on them
+(Write above all: a holder could publish or change a card past the BFF's checks), a plain run stops with exit 2 and
+`-Verify` reports drift.
 
 **Message-access columns: field security on every environment** (field-mapping-server-write-path-r1 task
 054b). Five columns decide who may read a message, and only the BFF writes them: `sprk_communicationthread.sprk_threadtype`
@@ -1831,6 +1846,15 @@ stamps that have no marker, and H9 deploys that BFF onto them: external callers 
 and the marker write fails CRITICAL (§7.4). Until steps 1 and 2 are done, publish only with `sha` set to a master commit that
 does not contain task 154. The same rule is at the top of `.github/workflows/publish-bff-artifact.yml`, and §7.11 states it
 for the Worker.
+
+**Release order for a BFF that contains #4478 (decision answers that may leave a written record unnamed).** The pages that
+bundle the Decision wizard, `sprk_spaarkeai` and `sprk_recorddecisions`, go first; the BFF second. The wizard from #4478 works
+with an earlier BFF, but an earlier wizard stops with an error on a written record without an entity.
+
+1. publish a SpaarkeMaster release whose two pages are built from a master that contains #4478; H6 imports it before H9 runs;
+2. only then publish a BFF artifact built from a master that contains #4478.
+
+On dev: deploy both pages, then the BFF. The Copilot decisions widget is embedded in the BFF and needs no step.
 
 r3-era gates (all must pass — run in CI and recorded in the manifest):
 - Analyzers-as-errors
@@ -2233,7 +2257,7 @@ Run intake no longer takes `communicationGraphResource` / `emailGraphResource`. 
 > creates (`customerBusinessUnitId`, a sibling of `Secure Record`), never in the root, which holds only Spaarke product data.
 > The BFF finds the team from the answer itself: it walks up from the answer's business unit to the root's direct child and
 > uses the team there. The team holds that unit's copy of the role `Restricted Content Owner` (created once in the root;
-> Read at Basic on exactly those five tables, `config/restricted-content-owner-role.json`). Every customer unit needs the team,
+> Read at Basic on exactly the tables listed in `config/restricted-content-owner-role.json`). Every customer unit needs the team,
 > set up **after H10** (which creates the unit). Until this step's `-Verify` exits 0, a BFF that carries the rule refuses every
 > ordinary write to those tables (`record_owner_restricted_content_team_unresolved`, also when the team has a member or
 > there are two, when the answer is in the root itself, or when it sits under `Secure Record`), and Dataverse refuses the
@@ -3024,10 +3048,10 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # §3-§5 (the unit, the named owner team, the role), and pass its name as -SecureBusinessUnitName when it is not
 # 'Secure Record'. The script refuses to run while no unit (or more than one) has that name.
 # The BFF deployed in Phase 6 carries the hard-deny rule: until this step's -Verify exits 0 it REFUSES every ordinary write
-# to the five hard-deny tables (record_owner_restricted_content_team_unresolved). One run sets up both declared teams.
+# to the hard-deny tables, Procedures and Procedure Versions (record_owner_restricted_content_team_unresolved). One run sets up both declared teams.
 # (1) The memberless 'Spaarke Restricted Content Owners' team in the CUSTOMER's business unit (H10's customerBusinessUnitId,
 # a direct child of the root; never the root, never 'Secure Record'), holding that unit's copy of the role 'Restricted
-# Content Owner' (created once in the root; Read at Basic on exactly the five tables in
+# Content Owner' (created once in the root; Read at Basic on exactly the tables listed in
 # config/restricted-content-owner-role.json) and no other role. Run once per customer business unit. The script refuses the
 # root, the Secure Record unit, a unit that is not a direct child of the root, and a -SecureBusinessUnitName (default
 # 'Secure Record'; pass SecureRecord:BusinessUnitName when it differs) that names no unit or two. -Apply never removes a
@@ -3222,7 +3246,7 @@ If PATCH landed but startup still fails: RBAC hasn't propagated — check that t
 **Recovery paths that MUST re-assert the property** (before starting or swapping the affected slot):
 
 - **H9 BFF deploy** — if it creates a new slot (rather than deploying into an existing one), re-run the PATCH recipe from §12.5 against the new slot immediately after create + before any warmup.
-- **Rollback ceremony** — per auth-v4 obligation 051-E (live to 2026-11-23), any rollback that resurrects an older slot MUST re-assert the property against the resurrected slot's current site-property state (which may be stale from a prior rollback point).
+- **Rollback ceremony** — per auth-v4 obligation 051-E (live to 2027-03-23), any rollback that resurrects an older slot MUST re-assert the property against the resurrected slot's current site-property state (which may be stale from a prior rollback point).
 - **Any operator-initiated slot manipulation** — `az webapp deployment slot create`, `az webapp deployment slot swap` (safe for the property because swap is metadata-preserving), or portal-driven slot operations.
 
 **Enforcement**: task 186 (Phase F E2E acceptance) asserts `keyVaultReferenceIdentity == {UAMI RID}` on BOTH slots AFTER H9 deploys — see `projects/customer-provisioning-orchestration-r1/tasks/186-real-phase-f-e2e-acceptance-rerun-task-089-for-real-this-time.poml` acceptance-criterion added 2026-08-25. If that criterion fails for a real customer run, it means either H9 (or a rollback since) created a slot without re-asserting the property — apply §12.5 recovery THEN escalate per Human Escalation Triggers to determine which downstream ceremony broke the invariant.
@@ -3549,6 +3573,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-08 | §7.7 "Flagged-external users inside Dataverse: the per-environment checklist" (unified-access-control-r2 task 191j, #2179): steps 0–9 for the External Collaborators unit and role, the External-team share, access-marker field security, placement, re-own, Office edit (held off until #3861) and the live gate; each write is an owner go. |
 | 2026-12-09 | §5 H11b row, after the P2 reviews: both domains compared by tenant id, non-ASCII refused; optional intake key `customerStaffSystemUserIds` and its review gate; the customer-match guard counts only domain-resolved guests; Graph transients Resumable; on a stamp not proven fresh (`provisionedOn` or `upgradeOfProvisionedOn`, or any discovered carrying table with a row), new directories stop at `h11b-other-tenant-guests-review` before the first write, and the owner-go gate needs step 8 whenever any guest holds the external flag; L2's settings writer refuses the two person-set settings. | `customer-provisioning-orchestration-r1` P2 (#3973) |
 | 2026-12-08 | §5 H11b row: after a clean Model 1 flag pass, H11b turns on the three external-access switches (share, re-own, placement) on a proven-fresh stamp (no `provisionedOn`, no business record) whose access markers are field-secured (uac-r2 condition: access-marker field security verified first), then reads them back. A stamp not proven fresh stops at `h11b-external-access-switches-owner-go` (§7.7 steps 6–8 by a person, #3943 known limit); an unverified marker lock at `h11b-access-marker-field-security-unverified` (§7.7 step 5). `ExternalAccess__FlaggedOfficeEdit__Enabled` is never written by L2. | `customer-provisioning-orchestration-r1` P2-C |
+| 2026-12-23 | §5 H9b row (new), §5.1 order (also adds H11c), §6.5 both `DocumentPointer__*` settings: provisioning step H9b checks the documents on every run, sets each setting when its check holds, and reports what is owed. | #4203 item 2 |
 
 ---
 

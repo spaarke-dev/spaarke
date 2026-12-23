@@ -35,6 +35,8 @@ public class AuthorizationGateTimingTests
     private static readonly Guid Denied = Guid.Parse("06406406-1111-4000-8000-000000000002");
     private static readonly Guid Visible = Guid.Parse("06406406-1111-4000-8000-000000000003");
     private static readonly Guid PrivilegeDenied = Guid.Parse("06406406-1111-4000-8000-000000000004");
+    private static readonly Guid Throttled = Guid.Parse("06406406-1111-4000-8000-000000000005");
+    private static readonly Guid Unavailable = Guid.Parse("06406406-1111-4000-8000-000000000006");
 
     private static readonly TimeSpan[] NotFoundSchedule = { TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(1200) };
 
@@ -111,6 +113,49 @@ public class AuthorizationGateTimingTests
 
         await act.Should().ThrowAsync<OperationCanceledException>("a cancelled request is not a denial or an allow");
         probe.Asks.Should().Be(1, "nothing is asked again after the request is cancelled");
+    }
+
+    // ── ebilling-r1 ISS-082: the gate variant that keeps "no answer" ──
+
+    [Fact]
+    public async Task OnTheGateOrUnknown_AnUnknownRecordAndADeniedOne_AreBothNone_AndTakeTheSameWork()
+    {
+        var unknown = new TimingProbe();
+        var denied = new TimingProbe();
+
+        (await unknown.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller", Set, Unknown)).Should().Be(AccessRights.None);
+        (await denied.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller", Set, Denied)).Should().Be(AccessRights.None);
+
+        denied.Asks.Should().Be(unknown.Asks).And.Be(3);
+        denied.Waits.Should().Equal(unknown.Waits).And.Equal(NotFoundSchedule);
+    }
+
+    [Fact]
+    public async Task OnTheGateOrUnknown_ThrottledUnavailableOrNoToken_IsNull_WhereTheGateSaysNone()
+    {
+        foreach (var id in new[] { Throttled, Unavailable })
+        {
+            (await new TimingProbe().GetCallerRightsForAuthorizationGateOrUnknownAsync("caller", Set, id)).Should().BeNull();
+            (await new TimingProbe().GetCallerRightsForAuthorizationGateAsync("caller", Set, id)).Should().Be(AccessRights.None);
+        }
+
+        (await new TimingProbe().GetCallerRightsForAuthorizationGateOrUnknownAsync(null, Set, Visible)).Should().BeNull();
+        (await new TimingProbe { ExchangeFails = true }.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller", Set, Visible)).Should().BeNull();
+        (await new TimingProbe { WhoAmIFails = true }.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller", Set, Visible)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task OnTheGateOrUnknown_ARecordTheCallerCanSee_IsAnsweredAtOnce_AndTheScheduleDoesNotLeak()
+    {
+        var probe = new TimingProbe();
+
+        (await probe.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller", Set, Visible)).Should().Be(AccessRights.Read);
+        probe.Asks.Should().Be(1);
+
+        await probe.GetCallerRightsForAuthorizationGateOrUnknownAsync("caller", Set, Denied);
+        probe.Reset();
+        await probe.GetCallerRightsAsync("caller", Set, Denied);
+        probe.Waits.Should().BeEmpty();
     }
 
     [Theory]
@@ -424,10 +469,14 @@ public class AuthorizationGateTimingTests
         }
 
         protected override Task<string?> ExchangeForDataverseTokenAsync(string callerBearerToken, string context, CancellationToken ct)
-            => Task.FromResult<string?>("dataverse-token");
+            => Task.FromResult(ExchangeFails ? null : "dataverse-token");
+
+        public bool ExchangeFails { get; init; }
+
+        public bool WhoAmIFails { get; init; }
 
         protected override Task<Guid?> ResolveCallerSystemUserIdAsync(string dataverseToken, CancellationToken ct)
-            => Task.FromResult<Guid?>(Guid.Parse("06406406-1111-4000-8000-0000000000ff"));
+            => Task.FromResult(WhoAmIFails ? (Guid?)null : Guid.Parse("06406406-1111-4000-8000-0000000000ff"));
 
         protected override Task<(HttpStatusCode Status, string Body)> SendPrincipalAccessRequestAsync(
             string url, string dataverseToken, CancellationToken ct)
@@ -440,6 +489,8 @@ public class AuthorizationGateTimingTests
                     ? (HttpStatusCode.Forbidden, """{"error":{"code":"0x80048306","message":"Principal user is missing access"}}""")
                 : url.Contains(PrivilegeDenied.ToString(), StringComparison.OrdinalIgnoreCase)
                     ? (HttpStatusCode.Forbidden, """{"error":{"code":"0x80040220","message":"missing prvReadsprk_project"}}""")
+                : url.Contains(Throttled.ToString(), StringComparison.OrdinalIgnoreCase) ? (HttpStatusCode.TooManyRequests, string.Empty)
+                : url.Contains(Unavailable.ToString(), StringComparison.OrdinalIgnoreCase) ? (HttpStatusCode.ServiceUnavailable, string.Empty)
                 : (HttpStatusCode.OK, """{"AccessRights":"ReadAccess"}""");
             return Task.FromResult(answer);
         }

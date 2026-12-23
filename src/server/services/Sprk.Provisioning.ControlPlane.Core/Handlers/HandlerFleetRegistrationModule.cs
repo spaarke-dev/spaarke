@@ -26,6 +26,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole;
+using Sprk.Provisioning.ControlPlane.Handlers.DocumentPointerSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.ConsentCapture;
 using Sprk.Provisioning.ControlPlane.Handlers.Credentials;
@@ -913,7 +914,7 @@ public static class HandlerFleetRegistrationModule
         // GitHub #987 (ADR-036 A1 rule 2): the scheduled-jobs slot guard H9 sets on the
         // staging slot before its zip-deploy — same ArmClient-from-shared-TokenCredential
         // path as the swapper above (ADR-028 MI-outbound, no stored key).
-        services.AddSingleton<ISlotStickyAppSettingWriter>(sp =>
+        services.AddSingleton(sp =>
         {
             var credential = sp.GetRequiredService<TokenCredential>();
             var armClient = new Azure.ResourceManager.ArmClient(credential);
@@ -921,9 +922,13 @@ public static class HandlerFleetRegistrationModule
             var logger = sp.GetRequiredService<ILogger<ArmSlotStickyAppSettingWriter>>();
             return new ArmSlotStickyAppSettingWriter(armClient, options, logger);
         });
+        services.AddSingleton<ISlotStickyAppSettingWriter>(sp => sp.GetRequiredService<ArmSlotStickyAppSettingWriter>());
+        services.AddSingleton<ISlotStickyNameWriter>(sp => sp.GetRequiredService<ArmSlotStickyAppSettingWriter>());   // H9b (#4203)
         services.AddHttpClient<IHealthProbe, HttpHealthProbe>();
         services.AddSingleton<IBffPublishSizeReporter, FileBffPublishSizeReporter>();
         services.AddScoped<H9BffDeployHandler>();
+        // #4203: H9b — the document-pointer settings (after H9; the L2 Worker's Dataverse identity, H4b's settings writer).
+        services.AddH9bDocumentPointerSettingsHandler();
 
         // Task 055 (Batch 4E): H13 E2E acceptance-gate handler + FIVE collaborator seams,
         // ALL NOW REAL as of Wave G-7 (task 185, 2026-08-20) — see

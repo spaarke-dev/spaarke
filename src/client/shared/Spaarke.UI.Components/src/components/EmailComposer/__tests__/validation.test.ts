@@ -147,6 +147,21 @@ describe('validateLocalAttachmentFile — Communication attachments allow-list (
     expect(validateLocalAttachmentFile({ size: 1024, type, name })).toBeNull();
   });
 
+  it.each([
+    ['notes.md', null],
+    ['BOOK.XLSX', null],
+    ['setup.exe', 'ATTACHMENT_BLOCKED_TYPE'],
+    ['README', 'ATTACHMENT_BLOCKED_TYPE'],
+  ])('judges %s by its extension when the browser reports no type', (name, code) => {
+    expect(validateLocalAttachmentFile({ size: 1024, type: '', name })?.code ?? null).toBe(code);
+  });
+
+  it('does not let an allowed extension override a disallowed type', () => {
+    expect(validateLocalAttachmentFile({ size: 1024, type: 'application/zip', name: 'x.pdf' })?.code).toBe(
+      'ATTACHMENT_BLOCKED_TYPE'
+    );
+  });
+
   it('still refuses a .zip with a visible ATTACHMENT_BLOCKED_TYPE message naming the allowed types', () => {
     const rejection = validateLocalAttachmentFile({ size: 1024, type: 'application/zip', name: 'bundle.zip' });
     expect(rejection?.code).toBe('ATTACHMENT_BLOCKED_TYPE');

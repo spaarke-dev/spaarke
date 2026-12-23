@@ -2,8 +2,8 @@
 # deploy-bff-api.yml — Build, Test & Deploy BFF API via Staging Slot Swap
 # ============================================================================
 #
-# Triggers on push to master when API code changes (FR-09).
-# Also supports manual dispatch for on-demand deployments.
+# Manual dispatch only (the push trigger was removed 2026-08-11). It deploys the
+# PRODUCTION platform BFF (spaarke-bff-prod). Dev is deployed with scripts/Deploy-BffApi.ps1.
 #
 # Pipeline: build → test → deploy staging → verify staging → swap →
 #           verify production → (rollback on failure)
@@ -28,11 +28,12 @@ on:
   workflow_dispatch:
     inputs:
       environment:
-        description: 'Target environment'
+        # 'dev' was removed 2026-12-23: every job targets spaarke-bff-prod, so a dev run
+        # deployed to production resources.
+        description: 'Target environment (production only)'
         required: true
         type: choice
         options:
-          - dev
           - production
         default: 'production'
 
