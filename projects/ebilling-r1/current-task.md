@@ -9,10 +9,10 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
-| **Status** | PRs #4460 (603949dc89) and #4470 (ca078b4984) merged 2026-12-23, NOT live (build 97). ISS-083 (#4465) being built in `C:\wt083` |
-| **Next Action** | `C:\wt083` (branch `fix/ebilling-iss083-version-publish-card`): deliberate breaks, ArchTests, page jest, format, commit, PR, then uac-r2 (one Opus pass) and ontology-r1 |
+| **Status** | PRs #4460 (603949dc89) and #4470 (ca078b4984) merged 2026-12-23, NOT live (build 97). ISS-083 (#4465) is PR #4506, waiting for CI and reviews. Build 96 is live on dev without them (uac-r2, 2026-12-23 06:20 UTC) |
+| **Next Action** | PR #4506 (ISS-083, head 15fdecd24c30baef990f058f29554f9427429e93): when CI ends, read the job logs for 'Failed!', THEN send uac-r2 (one Opus pass; delete and overlapping publishes) and ontology-r1; then the owner's go to merge |
 
-**Uncommitted:** all of ISS-083 in `C:\wt083` (server, tests, page).
+**Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews not yet asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
 
 ## Open work
 
