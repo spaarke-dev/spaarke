@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-22
+> **Last Updated**: 2026-12-23
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target <= 10 KB.
 
@@ -10,30 +10,38 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5) |
-| **Step** | All build tasks are done and pushed (001-003, 010-013, 020-030, 040-044; 043 = 93c2ca4d95). Nothing is deployed. |
-| **Status** | merged with master (481aec134f) as 7d1f79547d; owner's go given 2026-12-22 for that SHA (DEV only); superseded 2026-12-23, request lost |
-| **Next Action** | The deploy request to uac-r2 was lost and 7d1f79547d is superseded (DEV is on build 97). Ask the owner, then: merge master, repeat the gates and publish size, open a PR, get the reviews, join build 98 or later. See notes/deploy-dev-019.md, Correction 2026-12-23. |
+| **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5), through PR [#4566](https://github.com/spaarke-dev/spaarke/pull/4566) |
+| **Step** | All build tasks are done (001-003, 010-013, 020-030, 040-044). PR open; reviews requested 2026-12-23 (receipt confirmed in all four transcripts). Nothing is deployed. |
+| **Status** | Waiting for reviews and CI |
+| **Next Action** | Act on review answers and CI. Merge only on the owner's yes, and not before the release coordinator says #4397 is on master (the PR adds a row to projects/INDEX.md). After the merge, ask the release coordinator for the DEV deploy. |
 
-### Deploy facts (2026-12-22)
-- The 2026-12-14 deploy request never reached uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`): not in its transcript or notes.
-- The owner's go of 2026-12-14 names SHA 412bcb7c7b. DEV is on build 95 (e78fd50b83), so that SHA would regress DEV. Do not deploy it; a new SHA needs a new go.
-- uac-r2 builds each candidate from the previous live build plus master, so the branch probably needs a PR merged to master first (uac-r2 to confirm).
-- Rules-engine task 414 plans a large DEV data load after the build 95 gate; agree the window through uac-r2.
+### Reviews requested (answer: AGREE or changes, on the head read)
+
+| Session | Part | Message |
+|---|---|---|
+| uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a` | access control, ported gates, 4 h cached values | abfeb056 |
+| mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108` | AppOnlyTools, ledger, 48 MiB limit, widgets | 27162e5f |
+| ai-consolidation-r1 `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f` | pre-fill entry point and job | 7b194748 |
+| field-mapping-r1 `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b` | shared create wizards | b6c34445 |
+
+### Checks (2026-12-23)
+- 20c90e683d: ArchTests 3,673 passed; MCP/record/email-document/writer-only tests 16,590 passed, 8 skipped; conformance passed; widgets 202 + 108 passed; size 43.61 to 43.78 MB; no vulnerable packages.
+- ea2aef2ea2 fixes a Save whose Dataverse answer is lost (was "nothing was saved", now outcome unknown). On 2ae95ce0c3: 1,501 MCP/record tests and 312 guards passed; the full suites were not repeated.
+
+### Deploy route (changed 2026-12-23)
+- `docs/procedures/release-coordination.md`: only the release coordinator (`local_3e41986c-c4c9-45e5-8384-395a824ad1c3`) deploys DEV, and only from master. It does not need the owner's go for DEV. The older per-SHA goes for 412bcb7c7b and 7d1f79547d are superseded.
 
 ### After the deploys
-- Live checks per POML 019/039/049: tool list, Copilot Chat and Cowork end to end, routing eval by hand, NFR-01 30 s with a 30 MB 5-file commit (039), 20-page pre-fill timing, #4242 memory.
+- Live checks per POML 019/039/049: tool list, Copilot Chat and Cowork end to end, routing eval by hand, NFR-01 30 s with a 30 MB 5-file commit (039), 20-page pre-fill timing, #4242 memory. Ask whether DEV Redis is sized for drafts (up to ~42 MB each, 4 h).
 - 080 docs (main session, touches `.claude/`; include 043's reason codes), then 090 wrap-up (fix project CLAUDE.md section 2: the `Mcp.Records.cs` ledger is now split into partials).
 
 ### Open
-- Filed: #4258, #4270, #4272, #4273, #4274, #4275.
-- Reviews owed at PR: uac-r2 caller path (024/026/042/043; OperationAccessPolicy keys; RecordTableRules vs RecordFieldSets on commit; explicit acceptance of record values cached in proposals up to 4 h), mcp-r2 (AppOnlyTools and ledger rows), consolidation-r1 (pre-fill), shared-wizard owners (027/028/030). Cite ADR path A (D-003).
-- Redis capacity for drafts (up to ~42 MB each, 4 h) before 019. gh `project` scope for Board #2.
+- Issues: #4242, #4250, #4251, #4258, #4270, #4272 (pre-fill re-runs and overwrites edits), #4273, #4274, #4275. gh `project` scope for Board #2.
 - Gotcha: widgets compiling UIC sources must build in a clean checkout with only the widget's own npm install. Measure publish size in fresh worktrees with no widget pages built on either side.
 
 ## Blockers
 
-Deploys wait on the branch reaching master through a reviewed PR.
+Reviews, CI, and #4397 landing first.
 
 ---
 
