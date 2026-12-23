@@ -20,7 +20,7 @@
 
 ## Review queue, in order
 - Rules #4535 (414a) MERGED b98af7b13f; next 414b (one pass; local_40bb426b).
-- Messaging #4501 = PR #4549: AGREED 806e9b3f82; they merge when CI is clean (local_200a8a1d), then the build 98 list.
+- Messaging #4501 = PR #4549 MERGED 095fe54491; build 98 list.
 - IP renewal landing LANDED 34f916883f. Last changed by: the DEV column step needs the owner's go and the full dry run first (local_81160a7a).
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met. A build with this branch still needs IP's live steps and a master merge I read.
