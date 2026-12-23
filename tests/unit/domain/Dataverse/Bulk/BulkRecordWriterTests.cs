@@ -1218,6 +1218,109 @@ public class BulkRecordWriterTests
         fake.Calls.Should().BeEmpty();
     }
 
+    private const string AccessPermission = "sprk_accesspermission";
+    private const int Standard = 100000000;
+    private const int Limited = 100000001;
+
+    /// <summary>The registry's raise for an Update row: the stored level replaced by a stricter one (contract row 7).</summary>
+    private static IReadOnlyDictionary<string, object?> RaiseOf(InvariantRow row, string column = AccessPermission) =>
+        new Dictionary<string, object?>
+        {
+            [column] = RaisedAccessPermission.Of(row.Operation, Limited) ?? throw new InvalidOperationException("Not a raise."),
+        };
+
+    [Fact]
+    public async Task WriteAsync_RaisedAccessPermission_ReplacesTheStoredLevel_ConditionalOnTheJudgedVersion()
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00000", new Dictionary<string, object?> { [AccessPermission] = new OptionSetValue(Standard) });
+        fake.EditByUser("SRC-00000", "sprk_name", "edited before the read"); // version 2: not a default
+        var registry = new FakeRegistry(fake) { DeriveFor = row => RaiseOf(row) };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        result.Rows.Single().Status.Should().Be(BulkWriteRowStatus.Updated);
+        var sent = fake.Calls.Single().Targets.Single();
+        sent.RowVersion.Should().Be("2");
+        sent[AccessPermission].Should().BeOfType<OptionSetValue>().Which.Value.Should().Be(Limited);
+        ((OptionSetValue)fake.StoredValue("SRC-00000", AccessPermission)!).Value.Should().Be(Limited);
+    }
+
+    [Fact]
+    public async Task WriteAsync_RaisedAccessPermission_RowChangedAfterTheRead_NothingWritten()
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00000", new Dictionary<string, object?> { [AccessPermission] = new OptionSetValue(Standard) });
+        fake.AfterKeyedRead = () => fake.EditByUser("SRC-00000", AccessPermission, new OptionSetValue(100000002)); // a person restricts it
+        var registry = new FakeRegistry(fake) { DeriveFor = row => RaiseOf(row) };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        result.Rows.Single().Code.Should().Be(BulkWriteCodes.ConcurrentEdit);
+        fake.WriteCounts.Should().NotContainKey("SRC-00000");
+        ((OptionSetValue)fake.StoredValue("SRC-00000", AccessPermission)!).Value.Should().Be(100000002, "the person's level stays");
+    }
+
+    [Theory]
+    [InlineData("sprk_name")]        // the file supplies it
+    [InlineData("sprk_description")] // not the Access Permission column
+    public async Task WriteAsync_RaisedAccessPermission_OnAnyOtherColumn_RowRefused(string column)
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00000", new Dictionary<string, object?> { [AccessPermission] = new OptionSetValue(Standard) });
+        var registry = new FakeRegistry(fake) { DeriveFor = row => RaiseOf(row, column) };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        result.Rows.Single().Code.Should().Be(BulkWriteCodes.DerivationConflict);
+        result.Rows.Single().Column.Should().Be(column);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WriteAsync_RaisedAccessPermission_WhenTheFileSuppliesALevel_RowRefused()
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00000", new Dictionary<string, object?> { [AccessPermission] = new OptionSetValue(Standard) });
+        var registry = new FakeRegistry(fake) { DeriveFor = row => RaiseOf(row) };
+        var supplied = new Dictionary<string, object?>(Values("x")) { [AccessPermission] = new OptionSetValue(Standard) };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request([new BulkWriteRow("SRC-00000", supplied)]));
+
+        result.Rows.Single().Code.Should().Be(BulkWriteCodes.DerivationConflict);
+        result.Rows.Single().Column.Should().Be(AccessPermission);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WriteAsync_RaisedAccessPermission_ForARowBeingCreated_RowRefused()
+    {
+        var fake = new FakeDataverse();
+        var elsewhere = new Entity(Table, Guid.NewGuid()) { RowVersion = "1", [AccessPermission] = new OptionSetValue(Standard) };
+        var raise = RaisedAccessPermission.Of(InvariantOperation.Update(elsewhere, StoredColumns.All), Limited)!;
+        var registry = new FakeRegistry(fake) { Derive = new Dictionary<string, object?> { [AccessPermission] = raise } };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        result.Rows.Single().Code.Should().Be(BulkWriteCodes.DerivationConflict);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WriteAsync_RaisedAccessPermission_JudgedOnAnotherVersion_FailsBeforeAnySend()
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00000", new Dictionary<string, object?> { [AccessPermission] = new OptionSetValue(Standard) });
+        var older = new Entity(Table, Guid.NewGuid()) { RowVersion = "77", [AccessPermission] = new OptionSetValue(Standard) };
+        var raise = RaisedAccessPermission.Of(InvariantOperation.Update(older, StoredColumns.All), Limited)!;
+        var registry = new FakeRegistry(fake) { Derive = new Dictionary<string, object?> { [AccessPermission] = raise } };
+
+        var write = () => NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        await write.Should().ThrowAsync<InvalidOperationException>();
+        fake.Calls.Should().BeEmpty();
+    }
+
     // ---------------------------------------------------------------------------------------------------------------------------
     // Concurrency and throttling
     // ---------------------------------------------------------------------------------------------------------------------------
@@ -1968,6 +2071,9 @@ public class BulkRecordWriterTests
         public HashSet<string> RejectSourceIds { get; } = new(StringComparer.Ordinal);
         public IReadOnlyDictionary<string, object?>? Derive { get; init; }
 
+        /// <summary>The derived values of one row, when they depend on it (else <see cref="Derive"/>).</summary>
+        public Func<InvariantRow, IReadOnlyDictionary<string, object?>>? DeriveFor { get; init; }
+
         /// <summary>Runs on every row the registry is handed, before it decides (a stub that tampers with the target).</summary>
         public Action<InvariantRow>? OnEvaluate { get; init; }
 
@@ -1993,7 +2099,7 @@ public class BulkRecordWriterTests
             IReadOnlyList<InvariantRowDecision> decisions = rows
                 .Select(row => RejectSourceIds.Contains((string)row.Row[LandingColumns.SourceId])
                     ? InvariantRowDecision.Reject(RejectCode, "sprk_name", $"Name '{row.Row["sprk_name"]}' is not allowed")
-                    : InvariantRowDecision.Accept(Derive))
+                    : InvariantRowDecision.Accept(DeriveFor?.Invoke(row) ?? Derive))
                 .ToList();
             return Task.FromResult(decisions);
         }

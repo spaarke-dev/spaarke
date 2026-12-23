@@ -752,13 +752,20 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
     /// <summary>
     /// The Update target (contract §2.7, §2.8): the stored row by id, with the keyed read's row version for the optimistic-
-    /// concurrency check. It NEVER sets <c>ownerid</c> (a load never re-owns a record), whatever the row carries.
+    /// concurrency check. It NEVER sets <c>ownerid</c> (a load never re-owns a record), whatever the row carries. A raised Access
+    /// Permission the registry decided (<see cref="PreparedRow.Raise"/>) is added here, for that same row version.
     /// </summary>
     private static Entity BuildUpdateTarget(RunContext run, PreparedRow row)
     {
         var stored = row.Stored ?? throw new InvalidOperationException($"Row {row.Index} has no stored row; it is not an Update.");
         var target = new Entity(run.Request.Table, stored.Id) { RowVersion = stored.RowVersion };
         CopyPayload(run, row, target);
+        if (row.Raise is { } raise)
+        {
+            // Asked for by the version this very target is conditional on: a level judged on another version throws.
+            target[RecordColumnSets.AccessPermissionColumn] = raise.For(target.RowVersion);
+        }
+
         return target;
     }
 
@@ -886,7 +893,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// A registry decision onto its row: a rejection is the row's outcome; derived values fill only columns neither the row nor
     /// (on Update) the stored row supplies (contract §2.1, §2.3). A derived value for a supplied column, a writer-owned column or
     /// <c>ownerid</c> refuses the row instead of overwriting; one for an <see cref="OwnershipColumns"/> member refuses it
-    /// <see cref="BulkWriteCodes.OwnershipColumnRefused"/>.
+    /// <see cref="BulkWriteCodes.OwnershipColumnRefused"/>. The one value that may replace a stored one is a
+    /// <see cref="RaisedAccessPermission"/> on an Update's own column (contract row 7): it is kept as it is, and only
+    /// <see cref="BuildUpdateTarget"/> turns it into a value. A supplied or unread column still refuses the row.
     /// </summary>
     private static void ApplyDecision(RunContext run, ChunkPlan chunk, PreparedRow row, InvariantRowDecision? decision, int position)
     {
@@ -912,7 +921,8 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         }
 
         // The same value types a caller may supply (uac-r2 round 2): every one has a deep copy (CopyValue).
-        if (decision.DerivedValues.FirstOrDefault(d => RowSupply.IsSupplied(d.Value) && Canonical(d.Value) is null) is { Key: { } unsupported })
+        if (decision.DerivedValues.FirstOrDefault(d => RowSupply.IsSupplied(d.Value) && d.Value is not RaisedAccessPermission && Canonical(d.Value) is null)
+            is { Key: { } unsupported })
         {
             run.Outcomes[row.Index] = new BulkWriteRowResult(
                 row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.ValueUnsupported, Column: unsupported,
@@ -920,13 +930,20 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             return;
         }
 
+        bool IsRaise(string column) =>
+            decision.DerivedValues[column] is RaisedAccessPermission
+            && row.Stored is not null
+            && string.Equals(column, RecordColumnSets.AccessPermissionColumn, StringComparison.Ordinal);
+
         var conflict = decision.DerivedValues.Keys.FirstOrDefault(column =>
             LandingColumns.WriterOwned.Contains(column)
             || string.Equals(column, OwnerColumn, StringComparison.OrdinalIgnoreCase)
             || (row.Attributes.TryGetValue(column, out var supplied) && RowSupply.IsSupplied(supplied))
+            || (decision.DerivedValues[column] is RaisedAccessPermission && !IsRaise(column))
             || (row.Stored is { } stored
                 && (!run.Read.Includes(column) // the stored row may hold a value this identity cannot see
-                    || (stored.Row.Attributes.TryGetValue(column, out var storedValue) && RowSupply.IsSupplied(storedValue)))));
+                    || (!IsRaise(column)
+                        && stored.Row.Attributes.TryGetValue(column, out var storedValue) && RowSupply.IsSupplied(storedValue)))));
         if (conflict is not null)
         {
             run.Outcomes[row.Index] = new BulkWriteRowResult(
@@ -937,7 +954,12 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         foreach (var (column, value) in decision.DerivedValues)
         {
-            if (RowSupply.IsSupplied(value))
+            if (value is RaisedAccessPermission raise)
+            {
+                _ = raise.For(row.Stored!.RowVersion); // judged on another version: a defect, found before anything is sent
+                row.Raise = raise;
+            }
+            else if (RowSupply.IsSupplied(value))
             {
                 row.Attributes[column] = CopyValue(value); // own copy: a registry keeping the reference cannot change a later build (uac-r2 round 2 nit)
             }
@@ -1357,6 +1379,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         /// <summary>Set by the keyed read for a Create: the owner the row carried then, as a value (null: none bound).</summary>
         public CapturedOwner? Owner { get; set; }
+
+        /// <summary>Set by the registry's decision on an Update: the stricter Access Permission that replaces the stored one.</summary>
+        public RaisedAccessPermission? Raise { get; set; }
     }
 
     /// <summary>
