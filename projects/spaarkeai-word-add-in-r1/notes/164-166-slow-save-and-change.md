@@ -24,6 +24,7 @@ Server times. Client times are about 0.4 s more. Build 97 holds task 165 and tas
 - Enrichment left the request as designed. The save includes one GrantAccess call of 3.1 s; its median that day was 0.14 s, so a usual save is about 13.6 s (estimate, one sample).
 - The largest part left in the save is the AI classification in the association ladder: 3.0 s, plus 0.45 s to prepare it, run although the user had picked the matter. The rest is about 60 Dataverse calls one after another.
 - The two emails differ in size and content, so the save comparison is indicative only.
+- Move 1 had one GrantAccess answered 400 (cause unknown: the response body is not logged). The share was carried to the two-minute job and is in place now. Reported to uac-r2.
 - Left on dev: the test email (subject "TEST word-add-in timing 2026-12-23"), its document, its thread and one unassigned review item, all on MAT-000122.
 
 ## Causes
