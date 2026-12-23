@@ -84,7 +84,8 @@ public sealed class DataverseWebApiDocumentPointerReader : IDocumentPointerDatav
                 if (secured.ValueKind == JsonValueKind.False)
                 {
                     return new DocumentPointerAccessOutcome.NotConfirmed(
-                        $"sprk_document.{column} is not in its expected state (run scripts/Set-DocumentPointerFieldSecurity.ps1)");
+                        $"sprk_document.{column} is not in its expected state (run scripts/Set-DocumentPointerFieldSecurity.ps1 " +
+                        "-EnvironmentUrl <env> -BffApplicationIds <the BFF's application ids> -Verify)");
                 }
             }
 

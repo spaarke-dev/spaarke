@@ -10,8 +10,8 @@
 //
 // §11 justification — H9b. Existing: H4b (writes settings before the solution import, with no Dataverse client), H9 (a
 // failed check there would make a resume repeat the deploy) and H11b (guests; its gates would hold this step up).
-// Extension: none of them can run this check at the right time, so it is its own small step. Cost of doing nothing: every
-// redeploy of a stamp drops the settings, and nobody is told.
+// Extension: none of them can run this check at the right time, so it is its own small step. Cost of doing nothing: no
+// step would keep the settings in place on a stamp, or report what a person still has to do.
 // §11 justification — IDocumentPointerDataverseReader. Existing: H11b's IExternalAccessSwitchDataverseReader (metadata and
 // $top=1 probes). Extension: a full paged pass over documents has a different reason to change. Cost of doing nothing: the
 // settings could only be written without the check they stand for.

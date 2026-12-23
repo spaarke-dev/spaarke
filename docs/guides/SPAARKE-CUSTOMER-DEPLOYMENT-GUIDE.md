@@ -65,7 +65,7 @@ Historically Spaarke has three generations of provisioning assets (Gen 1 manual 
    v
 [L2 Control Plane]  .NET 10 App Service  +  Cosmos DB state  +  Service Bus enqueue
    |
-   |  fires 23 idempotent handlers via IJobHandler (HandlerIds.Dispatchable)
+   |  fires 25 idempotent handlers via IJobHandler (HandlerIds.Dispatchable)
    v
 [L1 Handlers]  H0, H0.5, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H9b, H10, H11, H11b, H11c, H12a, H12b, H12c, H13, H14
    |
@@ -424,7 +424,7 @@ resource in the per-customer subscription. I1 and I5 are unaffected.
 
 ### 4.1 L1 handlers — the deterministic layer
 
-21 idempotent handlers (H0–H14; H14 runs its one sub-step, H14a, in-process) implementing `IJobHandler` per **ADR-004**. Each is a self-contained coarse-grained operation (deploy infra, import solutions, deploy BFF) with:
+25 idempotent handlers (H0–H14; H14 runs its one sub-step, H14a, in-process) implementing `IJobHandler` per **ADR-004**. Each is a self-contained coarse-grained operation (deploy infra, import solutions, deploy BFF) with:
 
 - **3-level idempotency** (NFR-10): Service Bus MessageId dedup + Redis `IdempotencyService` check/lock + Dataverse alternate-key upsert
 - **Deterministic idempotency key** using content hashes / semantic versions (not run-attempt counters)
@@ -756,7 +756,9 @@ Client startup validates no hardcoded URL fallbacks (per task 024).
   in `Graph__ManagedIdentity__ClientId` / `ManagedIdentity__ClientId` as above.
 - `DocumentPointer__StrictDerivedContainer` — **set by provisioning step H9b, or by a person after its check** (#4203). It
   switches the download check to the strict derived-container rule. H9b turns it on by itself only when no document has an
-  item id. On a stamp with documents, run `scripts/Invoke-DocumentContainerMigration.ps1 -Verify` (task 166 note §20);
+  item id. On a stamp with documents, run
+  `scripts/Invoke-DocumentContainerMigration.ps1 -BffBaseUrl <BFF address> -ApiScope api://<BFF app id>/.default -Verify`
+  (task 166 note §20);
   when it passes, and with the owner's go, set it to `true` on **both** slots as a **slot setting**
   (`az webapp config appsettings set ... --slot-settings`, once per slot). Until then every run reports it as owed.
   H9b never overwrites an explicit value here and never turns it off.

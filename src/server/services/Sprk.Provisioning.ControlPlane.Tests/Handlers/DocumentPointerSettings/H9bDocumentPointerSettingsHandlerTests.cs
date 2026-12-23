@@ -67,7 +67,7 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
         Completion().GetProperty("outcome").GetString().Should().Be("completed, 1 item owed");
         var owed = _run.InterStepState.OwedItems.Should().ContainSingle().Subject;
         owed.Item.Should().Be(Strict);
-        owed.Next.Should().Contain("Invoke-DocumentContainerMigration.ps1 -Verify");
+        owed.Next.Should().Contain("Invoke-DocumentContainerMigration.ps1 -BffBaseUrl ").And.Contain("-ApiScope ").And.Contain("-Verify");
     }
 
     [Fact]
@@ -277,6 +277,7 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
     [InlineData("foreign-link")]
     [InlineData("loop")]
     [InlineData("missing-link")]
+    [InlineData("no-count")]
     public async Task AFailedOrCutOffPage_IsARefusal_NeverAPartialPass(string fault)
     {
         _dv.PageLength = 1;
@@ -286,6 +287,20 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
         var failure = await RefusesAsync(Codes.DataverseReadFailed);
 
         failure.Diagnostic.Should().NotContain("SECRET");
+        _settings.Log.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"IsSecured":null}""")]
+    [InlineData("""{"IsSecured":"true"}""")]
+    public async Task ColumnMetadataWithoutABoolean_IsARefusal_WithoutACount(string metadata)
+    {
+        _dv.AttributeBody = metadata;
+
+        await RefusesAsync(Codes.DataverseReadFailed);
+
+        _dv.DocumentReads.Should().Be(0);
         _settings.Log.Should().BeEmpty();
     }
 
@@ -347,11 +362,13 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
     }
 
     [Fact]
-    public async Task EveryReadIsStronglyConsistent_AndTheDocumentReadHasNoStateFilter()
+    public async Task EveryReadIsStronglyConsistent_AndTheDocumentReadFiltersOnTheItemIdOnly()
     {
         await SucceedsAsync();
         _dv.AllStrong.Should().BeTrue();
-        _dv.FirstDocumentQuery.Should().NotContain("statecode").And.Contain("$count=true");
+        _dv.FirstDocumentQuery.Should().Be(
+            "/api/data/v9.2/sprk_documents?$select=sprk_graphitemid,sprk_graphitemidbound" +
+            "&$filter=sprk_graphitemid ne null&$count=true");
     }
 
     // ---- helpers --------------------------------------------------------------------------------------------------
@@ -362,8 +379,11 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
             new HttpClient(_dv), Options.Create(new H11UserProvisioningOptions()), _ => new FakeCredential());
         var handler = new H9bDocumentPointerSettingsHandler(new FakeRepository(_run), reader, _settings, _settings, _settings, _probe,
             Options.Create(new BffDeployOptions()), TimeProvider.System, NullLogger<H9bDocumentPointerSettingsHandler>.Instance);
-        return await handler.HandleAsync(
+        var result = await handler.HandleAsync(
             new HandlerEnvelope { RunId = RunId, CustomerId = CustomerId, HandlerId = "H9b", EnqueuedAt = DateTimeOffset.UtcNow, ParametersJson = "{}" }, CancellationToken.None);
+        // Asserted here, not in the fake: the reader turns an exception from the fake into an ordinary refusal.
+        _dv.Sent.Should().BeSubsetOf([$"GET {new Uri(EnvUrl).Host}"], "only reads, and only the environment's own host");
+        return result;
     }
 
     private async Task SucceedsAsync()
@@ -426,6 +446,10 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
         public Guid? RoleTemplate { get; set; } = SecureRecordSetupProcedure.SystemAdministratorRoleTemplateId;
         public int PageLength { get; set; } = 500;
         public string? SecondPageFault { get; set; }
+        public string? AttributeBody { get; set; }
+
+        /// <summary>Method and host of every request.</summary>
+        public HashSet<string> Sent { get; } = new(StringComparer.Ordinal);
         public int Requests { get; private set; }
         public int DocumentReads { get; private set; }
         public bool AllStrong { get; private set; } = true;
@@ -434,8 +458,7 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests++;
-            request.Method.Should().Be(HttpMethod.Get, "H9b never writes to Dataverse");
-            request.RequestUri!.Host.Should().Be(new Uri(EnvUrl).Host);
+            Sent.Add($"{request.Method} {request.RequestUri!.Host}");
             AllStrong &= request.Headers.TryGetValues("Consistency", out var c) && c.Single() == "Strong";
             var url = Uri.UnescapeDataString(request.RequestUri.PathAndQuery);
             return Task.FromResult(url switch
@@ -453,6 +476,10 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
 
         private HttpResponseMessage Attribute(string url)
         {
+            if (AttributeBody is { } body)
+            {
+                return Json(body);
+            }
             var known = Secured.Where(s => url.Contains($"'{s.Key}'", StringComparison.Ordinal)).ToList();
             return known.Count == 0
                 ? Json("""{"error":{"code":"0x80060888","message":"no such column"}}""", HttpStatusCode.NotFound)
@@ -498,6 +525,10 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
                     [DocumentPointerColumns.BoundItemId] = r.Bound,
                 }),
             };
+            if (SecondPageFault == "no-count")
+            {
+                page.Remove("@odata.count");
+            }
             if (link is not null)
             {
                 page["@odata.nextLink"] = link;

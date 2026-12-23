@@ -4,8 +4,9 @@
 // #4203 item 2 (H9b) — the two document-pointer settings of the stamp BFF, the one value L2 writes to them, the column
 // names and compare rule the check uses, and the step's gate, refusal codes and operator texts.
 //
-// This is the ONLY L2 production file that names either setting (DocumentPointerSettingsGuardTests). L2 writes "true" or
-// nothing: no code path writes another value or removes either setting.
+// This is the ONLY L2 production file that names either setting, and only this folder uses these constants
+// (DocumentPointerSettingsGuardTests). L2 writes "true" or nothing: no code path writes another value or removes either
+// setting.
 // -----------------------------------------------------------------------------
 
 namespace Sprk.Provisioning.ControlPlane.Handlers.DocumentPointerSettings;
@@ -85,8 +86,8 @@ public static class DocumentPointerSettingsGates
 
     /// <summary>The next step while <see cref="DocumentPointerSettingNames.StrictContainer"/> is not set.</summary>
     public const string StrictOwedNext =
-        "Run scripts/Invoke-DocumentContainerMigration.ps1 -Verify for this environment (deployment guide §6.5). When it " +
-        "passes, and with the owner's go, set the setting to true on both BFF slots, as a slot setting.";
+        "Run scripts/Invoke-DocumentContainerMigration.ps1 -BffBaseUrl <this environment's BFF address> -ApiScope " +
+        "api://<its BFF app id>/.default -Verify (deployment guide §6.5). When it passes, and with the owner's go, set the setting to true on both BFF slots, as a slot setting.";
 
     /// <summary>The next step when a slot holds an explicit value other than true.</summary>
     public const string StrictExplicitNext =
