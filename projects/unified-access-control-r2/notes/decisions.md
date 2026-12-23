@@ -3045,3 +3045,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23: #4500 (test rule) and #4518 (unit-test verdict in Router) are on master (e36ae2fda5), #4521 too (03708304b9). Project sessions told. For a PR with a verdict from the new workflow, read the verdict; "no verdict" is not a pass. Older CI runs: read the job logs.
 - 2026-12-23 rules 405c landed on the IP branch: f61650477c equals the clean merge and differs from the agreed 5fa54496b1 only in four IP project notes: the AGREE carries. Two first-run failures explained (a load time-out, class passes alone; line endings, fixed by 405k).
 - 2026-12-23 word-add-in #4515 merged at the agreed a6c9f94434 (merge 27419ebfea). For build 98.
+- 2026-12-23 rules 405k merge: AGREE at 57fb0ffe1e (code equals a clean merge of d5108920de and f61650477c; one task file resolved to the agreed text), subject to ArchTests, size and the full suites.
