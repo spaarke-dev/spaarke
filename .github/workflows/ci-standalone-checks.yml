@@ -257,6 +257,28 @@ jobs:
       - name: Publish BFF (Release)
         run: dotnet publish src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj -c Release -o ./publish/api --no-restore
 
+      # BFF package size (root CLAUDE.md section 10, .claude/rules/bff-hygiene.md item 4): 55 MB or more
+      # warns (architecture review), 60 MB or more fails. Measured as the zip of the publish
+      # folder, PDBs included, like scripts/Deploy-BffApi.ps1. Added 2026-12-23: until then the
+      # limit was prose only and nothing failed above it. The per-task delta against a fresh
+      # master build stays a task-execute duty; this is the absolute backstop.
+      - name: BFF package size (fail at 60 MB)
+        shell: bash
+        run: |
+          files=$(find ./publish/api -type f | wc -l)
+          (cd ./publish/api && zip -qr "$RUNNER_TEMP/bff-package.zip" .)
+          bytes=$(stat -c %s "$RUNNER_TEMP/bff-package.zip")
+          mb=$(awk "BEGIN { printf \"%.2f\", $bytes / 1048576 }")
+          echo "BFF package: $mb MB zipped, $files files" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$files" -lt 100 ]; then
+            echo "::error::BFF publish has only $files files: the publish is incomplete, so the size means nothing"; exit 1
+          fi
+          if [ "$bytes" -ge $((60 * 1048576)) ]; then
+            echo "::error::BFF package is $mb MB, at or above the 60 MB hard stop. Roll back or extract the addition, or get an ADR-029 amendment approved first (.claude/rules/bff-hygiene.md item 4)."; exit 1
+          elif [ "$bytes" -ge $((55 * 1048576)) ]; then
+            echo "::warning::BFF package is $mb MB, at or above 55 MB: architecture review required (.claude/rules/bff-hygiene.md item 4)."
+          fi
+
       # Master pushes only, so a pull request never carries a promotable build. sdap-ci.yml also
       # uploaded on PRs; deploy-promote.yml's blank `artifact_run_id` now searches master push runs
       # only (branch: master, event: push) and fails loudly when none carries the artifact.
@@ -503,15 +525,20 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci
+            scripts/common
             tests/scripts
 
+      # Auth-V4-Operator-Script-Gates.Tests.ps1 (#4538): the secret-free gate in scripts/common and source guards
+      # on three operator scripts directly under scripts/ (cone mode includes a parent directory's files). `az` is
+      # replaced by a function; no Azure login, no network. A suite that does not load is counted in
+      # FailedContainersCount, not in FailedCount, so both are checked.
       - name: Pester
         shell: pwsh
         run: |
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -MinimumVersion 5.5.0
-          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1 -Output Detailed -PassThru
-          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
       # an unreadable diff fails closed (#1821). Temp git repos, no network. Also the fix-status column of the

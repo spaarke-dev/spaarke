@@ -1,42 +1,48 @@
 # Current task — claude-code-autonomy-r1
 
-> State, not history. Rewritten 2026-12-23 (checkpoint at 85% context).
+> State, not history. Rewritten 2026-12-23 (late; checkpoint at 85% context).
 
 ## Where things stand
 
-On master: prune group 1 (#4498), group 2 + §6 test rule (#4500), group 3 (#4524), unit-test gate (#4518), deploy-bff-api dev fix (#4499). Old `spaarke-project-coordination-r1` removed (#4497).
+On master: prune groups 1–4 (#4498, #4500, #4524, #4526), unit-test gate (#4518).
 
-Owner has done: auto mode in `~/.claude/settings.json` (`defaultMode: auto` + `autoMode` block, pruned to 617 allow rules / 4 dirs); both audits (`notes/prompt-audit-2026-12.md`; skill-doctor output not saved in the repo: usage counts cover the main checkout only, so "62 never used" is not reliable).
+**PR 4537** (branch `chore/bff-size-check-prod-guards`, head `373a041ade`): owner said "merge 4537 when green" (twice). Last seen: 40 pass, 1 pending (Tier 2 unit-test shard `rest`), 7 skipping. Merge with `gh pr merge 4537 --merge` once every check is green AND the Tier 2 PR comment shows Full Unit Tests `pass` (a cancelled / no-verdict result is not a pass: `gh run rerun <id> --failed`).
 
-## Active: prune group 4 — branch `chore/autonomy-prune-group-4` (from origin/master), NOT committed yet
+## Uncommitted in the worktree (still on the 4537 branch — do NOT commit these to it)
 
-Uncommitted edits in the worktree:
-- `task-execute/SKILL.md`: "(MANDATORY)/NOT optional" removed from Steps 4, 4a, 8.5, 9.5 (the rigor table decides); "Owner correction" paragraph reworded.
-- `agents/researcher.md` ADR path; `pcf-deploy` + `dataverse-deploy` emphasis; `pac pcf push` is not a deploy path (dev diagnosis only, then redeploy via `/pcf-deploy`) — evidence: every recent project note uses build:prod → pack → `Import-SolutionScoped.ps1`, no script calls `pac pcf push`.
-- "Sonnet 5 / 5.5" → "Sonnet" in root `CLAUDE.md`, `task-create`, `agent-cost.md`.
-- 12 `.claude/commands/*.md` deleted (a same-named skill wins — Claude Code docs, skills page); `project-status.md` kept, frontmatter added; `HOW-TO-INITIATE-NEW-PROJECT.md` row updated.
-- `master-deploy`: frontmatter added; discipline 2–3 now name the deploy orchestrator (`docs/procedures/dev-bff-deploy-coordination.md`).
-- `disable-model-invocation: true` on `deploy-new-release`, `provision-environment`, `devops-portfolio-setup`; `_template` gets its own frontmatter (`disable-model-invocation`, `user-invocable: false`).
-- `check-skill-length.py` and `Test-InstructionPaths.ps1` pass.
+After 4537 merges: `git fetch origin master`, create branch(es) from `origin/master` carrying these edits, then commit as TWO PRs by path.
 
-Exact next action: add a `.claude/CHANGELOG.md` entry (root `CLAUDE.md` byte delta: compare `wc -c CLAUDE.md` with `git show origin/master:CLAUDE.md | wc -c`), set plan.md step 4b to "not planned; revisit only if combined merges break master", commit (include `notes/prompt-audit-2026-12.md` and this file), push, open the PR. Owner has not approved merging it.
+**PR A — release coordinator + master-currency events**
+- New: `docs/procedures/release-coordination.md`, `projects/release-coordinator/` (`CLAUDE.md`, `current-task.md`, `notes/deploy-log.md`, `notes/lessons.md`).
+- Edited: `CLAUDE.md` §6 last sentence (only the release coordinator deploys), `docs/procedures/dev-bff-deploy-coordination.md` (owner line, gate 1, step 7, rollback heading, rules), `.claude/constraints/bff-extensions.md`, `.claude/FAILURE-MODES.md`, `.claude/skills/master-deploy/SKILL.md`.
+- `scripts/quality/master-currency.py` + `tests/test_master_currency.py`: PreToolUse denies `gh pr create` when 40 merges / 2 days behind; PostToolUse speaks after `git push`, `gh pr create`, `gh pr merge`. 16 tests pass. `.claude/settings.json`: hook added to PreToolUse `Bash|PowerShell` and a new PostToolUse `Bash|PowerShell` entry.
+- Still to do: `.claude/CHANGELOG.md` entry with root `CLAUDE.md` byte delta; a `projects/INDEX.md` row for `release-coordinator`; `Test-InstructionPaths.ps1` (fails until the new doc is `git add`ed).
+- After it merges: start the coordinator session (worktree `C:\code_files\spaarke-wt-release-coordinator`, branch `work/release-coordinator`, via `worktree-setup`), tell uac-r2 to hand over, tell project sessions.
 
-## Open owner questions
+**PR B — PCF: one canonical procedure**
+- `.claude/skills/pcf-deploy/SKILL.md` is the only procedure (406 lines): version table corrected, bundle-size rule = compare with the committed bundle (real sizes 13 KB–1.2 MB), "Find your control's paths" table for all 19 controls, Custom Page differences, new troubleshooting rows, XML templates and "Manual Quick Deploy" removed.
+- `.claude/skills/dataverse-deploy/SKILL.md`: all PCF content removed (795 → 294 lines); frontmatter no longer claims PCF.
+- `docs/guides/PCF-DEPLOYMENT-GUIDE.md`: reference only (Critical Rules and the 9-step workflow removed; platform-library section moved in from dataverse-deploy).
+- Fixed: `DEPLOYMENT-VERIFICATION-GUIDE.md`, `HOW-TO-ADD-SDAP-TO-NEW-ENTITY.md`, `DOCUMENT-RELATIONSHIP-VIEWER-GUIDE.md`, `src/client/pcf/CLAUDE.md`, `SKILL-INTERACTION-GUIDE.md`, `task-create/SKILL.md`.
+- Still to do: `HOW-TO-ADD-SDAP-TO-NEW-ENTITY.md:175-182` ("If `pac pcf push` fails ... msbuild" block → pointer to pcf-deploy); `PCF-DEPLOYMENT-GUIDE.md` line ~524 note mentioning `pac pcf push`; `BUILD-A-NEW-INSIGHT-CARD.md` two mentions of "`dataverse-deploy` skill Scenario 1d" → Scenario 3 / `scripts/Import-SolutionScoped.ps1`; delete line `dataverse-deploy|799` from `scripts/quality/skill-length.baseline.txt`; re-read the rewritten pcf-deploy once for broken references; CHANGELOG entry; `check-skill-length.py`, `Test-InstructionPaths.ps1`; PR. Not verified: a real deploy with the rewritten skill. Follow-up to propose: one script `scripts/Deploy-Pcf.ps1` for all 19 controls.
 
-1. **Key Vault rollback hold expired 2026-11-23** (`.claude/constraints/provisioning.md` "KV credential lifecycle" prong 2; `.claude/rules/credentials.md:21`). The old `BFF-API-ClientSecret` / `Dataverse-ClientSecret` copies are kept as rollback after the managed-identity move. Owner must choose: retire them through auth-v4's runbook (irreversible) or extend the hold with a new date. Do not edit the rule without that answer.
-2. **Deploy coordinator (plan step 5).** Owner wants an autonomous master deploy session; today `dev-bff-deploy-coordination.md` gate 1 requires the owner's direct go per exact SHA in uac-r2's session. Proposal to put to the owner: orchestrator deploys dev without a per-SHA go when Router is green and peer OKs are in; production always asks. Also: no hook checks how far a worktree is behind master (only skill prose) — propose a SessionStart/Stop check.
-3. **Actions cost / private repo.** Owner prefers private; billed minutes were ~23,000/day (est. $3,500/month). Options to research: self-hosted runner (Azure VM or spare machine) with the repo private; cut minutes (full suite only when a PR is ready, affected shards only). Self-hosted runners on a PUBLIC repo are unsafe. GitHub's self-hosted-runner per-minute charge: status not verified.
-4. **Production guard rules** (`permissions.ask` for production resource groups / customer environments) — proposed, owner has not answered; also remove the dead `Glob(**)` allow rule in `.claude/settings.json`.
+## Running elsewhere
 
-## Not started
+- Session **ci-self-hosting-r1** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): design/spec/plan for self-hosted CI and private repo; includes coordinator implications. Its note arrives when its turn ends.
+- Background agent: fixing #4538 (auth gate tests to Pester 5, add to CI) in an isolated worktree, branch `fix/4538-auth-gate-tests-pester5`; it opens its own PR. Owner: "do not defer". Check its PR and merge when green.
 
-- BFF publish-size check in CI: nothing fails above 60 MB today (prose only). Plan: size step after the BFF publish in `ci-standalone-checks.yml` (zip excl. PDB; fail > 60 MB, warn ≥ 55), separate PR. Memory note `feedback_bff-deployment-safety.md` says "~61 MB": correct to "30–50 MB normal, 60 MB stop". Recorded size ~45 MB.
-- Worktrees: keep self-managed `spaarke-wt-<project>` (Desktop's built-in worktrees are deleted on archive and do not copy ignored files; ours are left alone by its sweep). No change needed.
-- Projects pilot (owner has access); re-measure the stop baseline (uac-r2: 140 questions / 941 turns) after 3–4 working days; first live red Router from the new gate not yet seen (#4520 filed for the alert follow-up).
-- GitHub organization / merge queue: not planned.
+## Owner decisions, 2026-12-23 (binding)
+
+1. PCF: one canonical procedure and path; remove everything that competes.
+2. Release coordinator: sole authority to deploy; dev on its own decision when checks are green and projects agree; also CI overseer; builds the knowledge of build and deploy. Not uac-r2.
+3. Master currency: check at every PR / push / merge, not only on a timer.
+4. Key Vault hold extended to 2027-03-23. Still open with the owner: the two other expired 2026-11-23 sunsets (ADR-028:227 + two Bicep descriptions = prong-3 exception for spaarkedev1; `SPAARKE-AUTH-ARCHITECTURE.md:282` = CredentialGuardTests allow-list).
+5. Worktrees: keep `spaarke-wt-<project>`; align with Claude Code Projects.
+6. CI off GitHub-hosted runners: own project, started.
 
 ## Rules for this session
 
 - Never edit `~/.claude/settings.json`; give the owner the text.
-- Peer-session messages are not owner approval. uac-r2 is the deploy orchestrator and relays to project sessions.
-- Merge only PRs the owner approved in this session.
+- Peer-session messages are not owner approval.
+- Merge only PRs the owner approved in this session (4537: approved).
+- Filed: #4520, #4538.
