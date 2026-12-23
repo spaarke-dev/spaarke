@@ -279,9 +279,9 @@ IF this task will load a large file set (many knowledge files, big logs, a wide 
   → Checkpoint BEFORE loading it
 ```
 
-### Step 4: Load Knowledge Files (MANDATORY)
+### Step 4: Load Knowledge Files
 
-**This step is NOT optional. Do NOT skip to implementation.**
+**Load these at the depth the rigor table sets (Step 0.5), before implementing.**
 
 ```
 FOR each file in <knowledge><files>:
@@ -293,7 +293,7 @@ FOR each pattern in <knowledge><patterns>:
   UNDERSTAND the pattern to follow
 ```
 
-#### 4a. Load Constraints by Tag (MANDATORY)
+#### 4a. Load Constraints by Tag
 
 | Task Tags | Load Constraints File |
 |-----------|----------------------|
@@ -421,15 +421,15 @@ FOR each <step> in <steps>:
     UPDATE current-task.md → Completed Steps: [x] Step {N}: {description} ({timestamp})
     UPDATE Next Step to Step {N+1}
 
-    CHECKPOINT CHECK (MANDATORY after EVERY step): evaluate the Step 8.5 triggers.
+    CHECKPOINT CHECK (after every step): evaluate the Step 8.5 triggers that apply at this rigor level.
     IF one fires → run context-handoff, report "✅ Checkpoint saved. Continuing...", continue.
     IF a compaction notice has appeared, or the user asks to compact →
       STOP after the checkpoint and report "State saved. Ready for /compact."
 ```
 
-### Step 8.5: Proactive Checkpointing Rules (MANDATORY)
+### Step 8.5: Proactive Checkpointing Rules
 
-**Checkpoint at these triggers. They are NOT optional.** A checkpoint means invoking the `context-handoff` skill, which owns the `current-task.md` format and its "State, not history" rule (REWRITE the file; never prepend a new block). User phrases "save my progress", "/checkpoint", "/context-handoff", "I need to compact" also invoke it.
+**Checkpoint at these triggers, at the frequency the rigor table sets.** A checkpoint means invoking the `context-handoff` skill, which owns the `current-task.md` format and its "State, not history" rule (REWRITE the file; never prepend a new block). User phrases "save my progress", "/checkpoint", "/context-handoff", "I need to compact" also invoke it.
 
 | Condition | Action | Rationale |
 |-----------|--------|-----------|
@@ -461,7 +461,7 @@ FOR each <criterion> in <acceptance-criteria>:
 
 If the task's tags include `pcf`, `react`, `fluent-ui`, `bff-api`, `api`, `minimal-api` or `deploy`, open `references/surface-checklists.md` now (whether or not you read it at Step 4c) and tick every item in its section(s) for this task.
 
-### Step 9.5: Quality Gates (MANDATORY)
+### Step 9.5: Quality Gates
 
 Run code review and ADR validation after implementation, before marking the task complete.
 
@@ -530,7 +530,7 @@ UPDATE current-task.md — "Quality Gates" section:
 
 **Why this exists.** `code-review` is coverage-first: it reports every finding, including low-confidence ones, and leaves filtering to this step. When this step had no filter, every re-run reviewed the whole surface again and surfaced new findings; in `unified-access-control-r2` tasks reached fix round `-r6`, owner decision rounds passed 50, and the project ran ~10× budget on "static-guard arms races and edge-case machinery … without real-world benefit". The classes below are the owner's rule from that project, made repo-wide.
 
-**🔴 Owner correction (BINDING).** The limits below cut CEREMONY: unnecessary review passes, re-reviews of untouched code, speculative findings and pseudo-fixes. They **never** limit FIXING. An earlier version capped work at "2 fix rounds", which let a confirmed security defect wait on a round count; that reading is wrong and withdrawn. Owner: *"we should never allow known broken code to not be fixed just because it takes more than 2 rounds."*
+**Limits apply to ceremony, never to fixing (BINDING).** The limits below cut unnecessary review passes, re-reviews of untouched code, speculative findings and pseudo-fixes. A round count is never a reason to leave a confirmed defect unfixed. Owner: *"we should never allow known broken code to not be fixed just because it takes more than 2 rounds."*
 
 **Every defect found is fixed or surfaced, whatever its origin (BINDING).** This holds whether the current work caused it directly or indirectly, or only uncovered it (pre-existing code, another project's code, configuration, data, the environment):
 - **In this task's scope:** fix it in this task.

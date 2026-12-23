@@ -1,5 +1,5 @@
 ---
-description: Build, pack, and deploy PCF controls to Dataverse via solution ZIP import — uses npm run build:prod for production mode (AP-1 fix verified 2026-05-14)
+description: Build, pack, and deploy PCF controls to Dataverse via solution ZIP import — uses npm run build:prod for production mode
 tags: [deploy, pcf, dataverse, power-platform, solution]
 techStack: [pcf-framework, typescript, react, dataverse]
 appliesTo: ["**/pcf/**", "deploy pcf", "build and deploy pcf", "pcf solution import"]
@@ -14,7 +14,6 @@ last-reviewed: 2026-11-03
 > **Last Reviewed**: 2026-11-03
 > **Reviewed By**: ai-procedure-quality-r1 (Phase 2b Wave 2d — fixed 2 broken ADR file paths; added FAILURE-MODES.md#AP-1 cross-reference; `leave-alone-justified` on body length per dereferencing-reliability concern)
 > **Exemplar rationale**: `src/client/pcf/SemanticSearchControl/` is the canonical PCF control — named throughout this skill's body. Live, verifiable reference.
-> **AP-1 fix verified in skill** (2026-05-14): Wrong "NEVER use npm run build:prod" instruction was removed. The Bundle Size & Production Mode section now mandates the correct `pcf-scripts build --buildMode production`. See [FAILURE-MODES.md#AP-1](../../FAILURE-MODES.md#ap-1-skill-prescribes-x-but-x-is-wrong) for incident history.
 > **Primary Guide**: [`docs/guides/PCF-DEPLOYMENT-GUIDE.md`](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md)
 
 ---
@@ -42,7 +41,7 @@ Build, version-bump, pack, and deploy a PCF control to Dataverse via solution ZI
 
 ---
 
-## 🚨 Critical Rules (MEMORIZE THESE)
+## Critical Rules
 
 ### PCF Solution = PCF Control ONLY
 

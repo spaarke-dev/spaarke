@@ -7,6 +7,19 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-23 - Prompt-audit fixes (prune group 4)
+
+From `/doctor prompt-audit` (`projects/claude-code-autonomy-r1/notes/prompt-audit-2026-12.md`). Root `CLAUDE.md` -2 bytes ("Sonnet 5" is now "Sonnet"), no new lines.
+
+- **`task-execute`**: Steps 4, 4a, 8.5 and 9.5 no longer say MANDATORY / NOT optional; the Step 0.5 rigor table decides their depth, as it always claimed to.
+- **12 files deleted from `.claude/commands/`**: each had a skill of the same name, and the skill wins (Claude Code docs), so they were never loaded. `/project-status` stays and gets a description.
+- **`pac pcf push`** has one rule: not a deploy path; dev diagnosis of an empty solution import only, then redeploy through `/pcf-deploy` (`dataverse-deploy`).
+- **`master-deploy`** gets frontmatter and names the deploy orchestrator (`docs/procedures/dev-bff-deploy-coordination.md`) instead of "whoever lands the last PR".
+- **`disable-model-invocation: true`** on `deploy-new-release`, `provision-environment`, `devops-portfolio-setup`: the owner starts them with `/name`; a session cannot start them itself. `_template` no longer lists as a skill.
+- Stale references and emphasis markers removed (`researcher` ADR path, `pcf-deploy`, `dataverse-deploy`, one name for the Sonnet tier).
+- Not changed, owner decision pending: the Key Vault rollback hold that passed its 2026-11-23 sunset.
+- Enforced by: Claude Code itself for the invocation flags and command precedence; prose for the rest.
+
 ###### 2026-12-23 — A blocked task no longer ends the wave (prune group 3)
 
 - **`task-create`** (Step 3.5.5c, POML template, checklist): an `<escalation><trigger>` names an approval boundary from root `CLAUDE.md` §6 and is worded "ask for approval before X, because Y", not "STOP and escalate". A choice §6 leaves to the executor gets no trigger.

@@ -1,4 +1,5 @@
 ---
+disable-model-invocation: true
 description: Provision a new Spaarke customer environment end-to-end via L2 control-plane REST API — prereqs, interactive intake, preflight, confirmation gate, execute loop with poll + manual-gate handling, and handoff report
 tags: [provisioning, l3-skill, l2-controlplane, deploy, operations, customer-onboarding]
 techStack: [powershell, azure-cli, pac-cli, dataverse-mcp, curl, azure]
