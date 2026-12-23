@@ -142,8 +142,7 @@ Before committing, verify code quality:
 ```
 CHECK current branch:
   IF on main/master AND has changes:
-    → WARN: "You're on the main branch. Create a feature branch first?"
-    → SUGGEST: git checkout -b feature/{description}
+    → Create a feature branch and continue: git switch -c feature/{description}
 
 CHECK for uncommitted changes:
   git status --porcelain
@@ -151,16 +150,14 @@ CHECK for uncommitted changes:
     → "No changes to commit. Nothing to do."
     → STOP
 
-RUN quality checks (ask user first):
-  → "Should I run linting, code review, and ADR check before committing? (recommended)"
-  IF yes:
+RUN quality checks (skip only what task-execute Step 9.5 already ran on these files):
     → Execute linting on changed files:
       • TypeScript/PCF: cd src/client/pcf && npm run lint
       • C#: dotnet build --warnaserror (Roslyn analyzers)
     → Execute /code-review on changed files
     → Execute /adr-check on changed files
     → Report any issues found
-    → IF lint errors OR critical issues: STOP and ask user to fix first
+    → IF lint errors OR critical issues: fix them, re-run, then continue
 ```
 
 ### Step 1.5: Check for Untracked Source Files (MANDATORY)
@@ -597,13 +594,13 @@ When user requests "merge to master" or "merge and sync":
 
 | Situation | Response |
 |-----------|----------|
-| On main/master branch | Warn user, suggest creating feature branch |
+| On main/master branch | Create a feature branch and continue |
 | No changes to commit | Inform user, stop workflow |
-| Code review finds critical issues | Report issues, ask user to fix before continuing |
+| Code review finds critical issues | Fix them, re-run, continue |
 | Push rejected (behind remote) | Suggest `git pull --rebase origin {branch}` |
 | Push rejected (no upstream) | Use `git push -u origin HEAD` |
 | `gh` CLI not installed | Fall back to manual PR creation with URL |
-| Merge conflicts | Stop and guide user through resolution |
+| Merge conflicts | Resolve, re-run build and affected tests, continue |
 
 ---
 
