@@ -21,6 +21,7 @@
 - Not an agent: rules 405n part 1: both passes done, CHANGES sent (b673e8e57a); one fix commit comes, I read only its diff, then AGREE with full ArchTests, size and Linux hashes.
 
 ## Review queue, in order
+- On master for build 98: #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4521 (no server code).
 - Rules #4525 (reminder routes) at ad45e409ee: one Opus pass running (export `pr4525`), result to local_52bf83b9.
 - Messaging #4501: one pass when the pushed head comes (result to local_200a8a1d). Ebilling #4506: CHANGES sent, fix diff to come. 405n part 1 AGREED 20b3557fe7, 405c merge AGREED 5fa54496b1: compare the landed heads.
 - Provisioning #4519 (H9b): AGREED at 185f537e42; they merge.
@@ -34,7 +35,7 @@
 - Rules 405n: the conflict texts already in base 9fabe1bed0 are read when the final heads of 405b part 2, 405f and 405i are merged in (compare with a clean merge).
 
 ## AGREED, waiting for their merge (owner's go in their session)
-rules #4480 MERGED a1ffd8ee46 (build 98); rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405i/405t at aaaeea7b10; rules script id lines at 309a554240; rules 405k at d5108920de; rules 405b both parts MERGED into the IP branch (838ad402c7, code equals e8577eea95); rules 405h slice 1 MERGED on master 38f39b3e4f (LIVE on DEV 2026-12-23; solution export comes for review; start of sealing is a later request); rules 405f at a5cb698060 (complete); one merge of master on the IP branch as its own commit (11 conflicts, I read each); word-add-in 166 step 2 as #4515 at a6c9f94434 (complete; build 98, compare filing reads and times); onboarding #4507 at 30c41a42a0 (CI logs first); IP row state at 023114ad53; IP scope, zone and lease at bce6068888 (follow-up read); intake #4463 MERGED f3f8a2ed35 (build 98); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+rules #4480 MERGED a1ffd8ee46 (build 98); rules 405c LANDED on the IP branch f61650477c; rules 405i/405t at aaaeea7b10; rules script id lines at 309a554240; rules 405k at d5108920de; rules 405b both parts MERGED into the IP branch (838ad402c7, code equals e8577eea95); rules 405h slice 1 MERGED on master 38f39b3e4f (LIVE on DEV 2026-12-23; solution export comes for review; start of sealing is a later request); rules 405f at a5cb698060 (complete); one merge of master on the IP branch as its own commit (11 conflicts, I read each); word-add-in 166 step 2 as #4515 at a6c9f94434 (complete; build 98, compare filing reads and times); onboarding #4507 at 30c41a42a0 (CI logs first); IP row state at 023114ad53; IP scope, zone and lease at bce6068888 (follow-up read); intake #4463 MERGED f3f8a2ed35 (build 98); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Build 97
 Holds: onboarding 4d-1 8cfee13198, 4d-2 1ac46faa10; ebilling #4460 603949dc89, #4470 ca078b4984; rules #4487 c76d5cd3de, #4490 4e04483487 (live before the IP module), #4476 b52043428c; word-add-in #4488 1411adf3a6 (compare filing route times at the gate); Ontology asked for a BEFORE notice.
