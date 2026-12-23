@@ -29,6 +29,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         { "sprk_importbatch", "caller-webapi" }, { "sprk_importbatch", "caller-mapped" }, { "sprk_importbatch", "system" },
         { "sprk_processingjob", "caller-webapi" }, { "sprk_processingjob", "caller-mapped" }, { "sprk_processingjob", "system" },
         { "sprk_rulesimulation", "caller-webapi" }, { "sprk_rulesimulation", "caller-mapped" }, { "sprk_rulesimulation", "system" },
+        { "sprk_docketreminder", "caller-webapi" }, { "sprk_docketreminder", "caller-mapped" }, { "sprk_docketreminder", "system" },
         // spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): registered for their rule columns only (GenericCreateOnlyRefused); the create stays refused.
         { "sprk_policy", "caller-webapi" }, { "sprk_policy", "caller-mapped" }, { "sprk_policy", "system" },
         { "sprk_policyversion", "caller-webapi" }, { "sprk_policyversion", "caller-mapped" }, { "sprk_policyversion", "system" },
@@ -73,6 +74,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     [InlineData("sprk_importbatch")]
     [InlineData("sprk_processingjob")]
     [InlineData("sprk_rulesimulation")]
+    [InlineData("sprk_docketreminder")]
     [InlineData("sprk_notificationoutbox")]
     public async Task CreateAsync_ATableOnlyItsWriterCreates_IsRefusedAsAnUnregisteredTableIs(string table)
     {

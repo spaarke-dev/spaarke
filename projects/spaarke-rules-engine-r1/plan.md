@@ -28,7 +28,7 @@ The owner's priority is dev and demo as soon as possible. There are no counsel g
 - **Purity.** `Spaarke.Rules` has no Dataverse, HTTP, clock or `Sprk.Bff.Api` reference (spec MUST). Time is an input, and outputs are byte-identical for identical inputs (NFR-01).
 - **No AI judgment.** AI never computes a date, chooses rules, plans outcomes or detects misses. In R1 an AI result is never green (spec MUST NOT, FR-33).
 - **One write path.** Every Dataverse write goes through the BFF write path. Bulk writes use the validate-then-bulk-write entry in `Spaarke.Dataverse` (ADR-002 WP-7, Path B). No plugins, no flows.
-- **Placement.** Interactive preview and commit run in the BFF request. The evaluation job, executor, sweeps, pollers and MCP tools run in the BFF. Docket build and impact preview run as BFF chunked jobs unless Phase 0 (D-DK-19) proves otherwise; a separate host needs owner approval (ADR-052).
+- **Placement.** Interactive preview and commit run in the BFF request. The evaluation job, executor, sweeps, pollers and MCP tools run in the BFF. Docket build and impact preview run in a separate Container Apps Job, outside the BFF (D-DK-19, owner 2026-12-23).
 - **Identity by code.** Rules, triggers, blocks, closure groups and reporting use codes. Labels are display-only (FR-06, D-DK-28).
 - **BFF hygiene.** Every BFF-touching task records its publish-size delta against a fresh master build: ≥ +5 MB needs justification, and 60 MB total is the hard stop. It adds no new HIGH CVE and runs `/conflict-check` before its PR (root CLAUDE.md §10). NodaTime is the only new runtime package expected (NFR-11).
 
@@ -316,7 +316,7 @@ Spec success criteria 1–15 (README "Graduation Criteria"), verified as follows
 | Migrated content mistaken for verified | Medium | High | Assurance tier in the bundle and on every surface; never label migrated or Helios content verified |
 | IP module seam late | High | Medium | Fact fixtures and a fixture reader; integration tasks gated; IP stub engine contract followed |
 | WP-7 amendment not merged before docket build | Medium | Medium | 416 hard-gated on the merge; 415 builds the evaluation half first |
-| Docket build cannot meet ≤ 8 h inside the BFF | Low–Medium | Medium | D-DK-19 measured in 016–017; separate host only with owner approval |
+| Docket build or impact preview slows daily use or misses its target | Low–Medium | Medium | D-DK-19 (2026-12-23): both run in a separate Container Apps Job; Dataverse load is throttled, and both are re-measured on a customer-sized environment before go-live |
 | Policy-store coupling breaks Signals or Billing | Low | High | Reader isolation test with seeding proof; additive changes under ontology review |
 | AI interpreter misclassifies the trigger event | Medium | High | Deterministic rungs first; closed candidate set; quote verification; post-checks force red; never green; calibrated thresholds |
 | Hot-path collisions (Communication, MCP, Signals, `Spaarke.Dataverse`, SpaarkeAi) | High | Medium | `/conflict-check` before every PR; PR #3907 coordination for 505; per-area DI and endpoint files |

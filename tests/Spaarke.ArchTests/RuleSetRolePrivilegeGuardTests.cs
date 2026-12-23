@@ -16,7 +16,8 @@ namespace Spaarke.ArchTests;
 /// at Global (task 121, D-76, after uac-r2 task 191; uac-r2 e876f5b6ff; they replace the 089e and 084f Reads at Deep), and Read on
 /// <c>sprk_procedureassignment</c> at Deep (task 084f, EB-D-220: the record-level Procedure routes ask the caller's Read on every row they
 /// expose; 121 adds nothing there, uac-r2 ca894866e3). No Delete, Assign or Share; nothing else on the Procedure tables
-/// (<see cref="ProcedureRolePrivilegeGuardTests"/> pins the same grants). Basic, not
+/// (<see cref="ProcedureRolePrivilegeGuardTests"/> pins the same grants). On the rate card tables exactly Create at Basic (ISS-084, uac-r2 ruling
+/// 2026-12-22), the marker the rate card routes ask for, and never another verb (<see cref="RateCardNeverFindings"/>). Basic, not
 /// Global, on the rule tables (uac-r2 review of task 120): the BFF asks for Create / Write only as markers at any depth (D-108) and writes
 /// these tables app-only (D-173); at Global a billing admin could create or edit any rule set or policy natively, past RuleSetService (ADR-002).</item>
 /// </list>
@@ -35,7 +36,7 @@ public class RuleSetRolePrivilegeGuardTests
 
     /// <summary>
     /// D-76 / D-108 with uac-r2's depths: name (live privilege-name casing, as <c>BillingAdminAuthorization</c>) -> level, read from
-    /// <c>config/billing-admin-role-grants.json</c> (its <c>adminTables</c> x <c>adminVerbs</c> and its <c>procedureGrants</c>; the reasons
+    /// <c>config/billing-admin-role-grants.json</c> (its <c>adminTables</c> x <c>adminVerbs</c>, its <c>procedureGrants</c> and its <c>rateCardGrants</c>; the reasons
     /// are cited there). Read is Deep; the markers are Basic. Global Read (task 120, kept by EB-D-150) reached the Secure Record business
     /// unit under every layout, and with task 089 a Secure record's rule set and record rules live there; the owner lowered it to Deep
     /// (EB-D-162, 2026-10-27), which stops at the admin's business-unit subtree once UAC design section 5.2 makes Secure a sibling. The
@@ -75,9 +76,50 @@ public class RuleSetRolePrivilegeGuardTests
             $"{role.RelativePath} must hold exactly Read at Deep (EB-D-162) and Create, Write, Append and AppendTo at Basic on sprk_ruleset, sprk_Policy "
             + "and sprk_PolicyVersion (live name casing; uac-r2: Global markers would let a billing admin write past RuleSetService), plus only "
             + "the platform defaults, Create/Read/Write on sprk_procedure and Read on sprk_procedureversion at Global (121), and Read at Deep on "
-            + "sprk_procedureassignment (084f); no Delete, Assign or Share, and nothing else on the Procedure tables.\n  missing or at another "
+            + "sprk_procedureassignment (084f), and Create at Basic on sprk_ratecard, sprk_ratecardrate and sprk_Timekeeper (ISS-084); no Delete, "
+            + "Assign or Share, and nothing else on the Procedure or rate card tables.\n  missing or at another "
             + "depth: " + string.Join(", ", missing)
             + "\n  not allowed: " + string.Join(", ", extra));
+    }
+
+    /// <summary>The verbs the Billing Administrator never holds on a rate card table (uac-r2 ruling 2026-12-22), hard-coded so the rule does not
+    /// rest on the grants file.</summary>
+    private static readonly Regex RateCardNever = new(
+        $"^prv(Write|Append|AppendTo|Assign|Share|Delete)({string.Join('|', RateCardRolePrivilegeGuardTests.Tables)})$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static List<string> RateCardNeverFindings(string roleXml) =>
+        Privileges(roleXml).Where(p => RateCardNever.IsMatch(p.Name)).Select(p => $"{p.Name} ({p.Level})").ToList();
+
+    [Fact(DisplayName = "ISS-084: Spaarke Billing Administrator holds no Write, Append, AppendTo, Assign, Share or Delete on the rate card tables")]
+    public void BillingAdministratorHoldsNoWriteOnTheRateCardTables()
+    {
+        var role = Assert.Single(SourceRoles(), r => r.Name == BillingAdministrator);
+        // Non-vacuity: the role does hold the three Create markers, so the scan reads the privileges it judges.
+        foreach (var table in RateCardRolePrivilegeGuardTests.Tables)
+        {
+            Assert.Contains(Privileges(role.Xml), p => p.Level == "Basic" && string.Equals(p.Name, $"prvCreate{table}", StringComparison.OrdinalIgnoreCase));
+        }
+
+        var findings = RateCardNeverFindings(role.Xml);
+        Assert.True(findings.Count == 0,
+            $"{role.RelativePath}: at Basic these reach imported rows owned by the administrator's default team, so a card could be published or "
+            + "changed past the checks (ISS-084, uac-r2 ruling 2026-12-22). Remove them:\n  " + string.Join("\n  ", findings));
+    }
+
+    [Fact(DisplayName = "ISS-084 must-fire: each of those verbs on each rate card table is reported at any casing; Create, Read and look-alikes are not")]
+    public void RateCardNeverFindingsFireOnEveryVerbAndTable()
+    {
+        foreach (var table in RateCardRolePrivilegeGuardTests.Tables)
+        {
+            foreach (var verb in new[] { "Write", "Append", "AppendTo", "Assign", "Share", "Delete" })
+            {
+                Assert.Single(RateCardNeverFindings(BillingAdminRole([($"prv{verb}{table}", "Basic")])));
+                Assert.Single(RateCardNeverFindings(BillingAdminRole([($"prv{verb}{table}".ToUpperInvariant(), "Basic")])));
+            }
+
+            Assert.Empty(RateCardNeverFindings(BillingAdminRole([($"prvCreate{table}", "Basic"), ($"prvRead{table}", "Deep"), ($"prvWrite{table}x", "Basic")])));
+        }
     }
 
     [Fact(DisplayName = "120 must-fire: Core User holding Read on sprk_ruleset is reported; a look-alike name is not")]
@@ -117,11 +159,11 @@ public class RuleSetRolePrivilegeGuardTests
         Assert.Empty(extraPrivilege.Missing);
         Assert.Equal("prvDeletesprk_ruleset (Basic)", Assert.Single(extraPrivilege.Extra));
 
-        // Task 121: each Procedure grant (config/billing-admin-role-grants.json procedureGrants) is part of the set: missing, or at any
-        // other depth (the old Deep included), it is reported.
-        var procedureGrants = BillingAdminRoleGrants.Live.ProcedureGrants;
-        Assert.NotEmpty(procedureGrants);
-        foreach (var grant in procedureGrants)
+        // Task 121 and ISS-084: each Procedure and rate card grant (config/billing-admin-role-grants.json procedureGrants, rateCardGrants) is
+        // part of the set: missing, or at any other depth (the old Deep included), it is reported.
+        Assert.NotEmpty(BillingAdminRoleGrants.Live.ProcedureGrants);
+        Assert.NotEmpty(BillingAdminRoleGrants.Live.RateCardGrants);
+        foreach (var grant in BillingAdminRoleGrants.Live.ProcedureGrants.Concat(BillingAdminRoleGrants.Live.RateCardGrants))
         {
             var (privilege, depth) = (grant.Privilege, grant.Depth);
             var missingGrant = ExactSetFindings(BillingAdminRole(exact.Where(p => p.Item1 != privilege).ToList()));
@@ -134,8 +176,9 @@ public class RuleSetRolePrivilegeGuardTests
             }
         }
 
-        // ... and any other privilege on the Procedure tables is an extra (Delete on the Procedure; Write on the Version or the Assignment).
-        foreach (var privilege in new[] { "prvDeletesprk_procedure", "prvWritesprk_procedureversion", "prvWritesprk_procedureassignment", "prvCreatesprk_procedureassignment" })
+        // ... and any other privilege on the Procedure or rate card tables is an extra (Delete on the Procedure; Write on the Version or the
+        // Assignment; Write on a card or a timekeeper).
+        foreach (var privilege in new[] { "prvDeletesprk_procedure", "prvWritesprk_procedureversion", "prvWritesprk_procedureassignment", "prvCreatesprk_procedureassignment", "prvWritesprk_ratecard", "prvWritesprk_Timekeeper" })
         {
             var extra = ExactSetFindings(BillingAdminRole(exact.Append((privilege, "Basic")).ToList()));
             Assert.Equal($"{privilege} (Basic)", Assert.Single(extra.Extra));

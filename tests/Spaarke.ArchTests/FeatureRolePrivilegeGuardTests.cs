@@ -541,6 +541,10 @@ public class FeatureRolePrivilegeGuardTests
             Bff + "Api/Finance/BillingAdminAuthorization.cs:121,334", "prvWritesprk_procedure"),
         .. For("Billing: Procedure Version read (record lists)", [BillingAdmin], "Global",
             Bff + "Services/Finance/Procedures/RecordProcedureReadService.cs:568,783,1114", "prvReadsprk_procedureversion"),
+        // Billing (ebilling-r1 ISS-084, #4466, uac-r2 ruling 2026-12-22): the rate card routes ask Create on the three tables, as markers at
+        // any depth. The rows are written as the application; nobody holds Write (RateCardRolePrivilegeGuardTests).
+        .. For("Billing: rate card template, import and publish", [BillingAdmin], "Basic",
+            Bff + "Api/Finance/RateCardImportEndpoints.cs:54-56,94-97,130-134", "prvCreatesprk_ratecard", "prvCreatesprk_ratecardrate", "prvCreatesprk_Timekeeper"),
     ];
 
     internal enum RoleKind { Base, AddOn, AppUsers }
@@ -1808,16 +1812,6 @@ public class FeatureRolePrivilegeGuardTests
     internal static IReadOnlySet<string> WriterOnlyTables() =>
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Writer-only tables whose entity is not in the solution source yet: created on DEV by a schema script and waiting for the DEV
-    /// export (ontology D-242; <c>SolutionPlaceholderMarkerGuardTests</c> keeps the work branch's placeholder XML off master). Their
-    /// role privileges are still checked; only the entity-exists check skips them, and an entry fails once its entity appears.
-    /// </summary>
-    internal static readonly string[] WriterOnlyTablesAwaitingExport =
-    [
-        // Empty: sprk_importbatch (spaarke-data-onboarding-r1 task 036b) left the list when the DEV export brought its entity in.
-    ];
-
     /// <summary>The ratchet baseline: (role, privilege, depth). A finding not listed at exactly its depth fails; a listed entry not found at
     /// exactly its depth fails as stale.</summary>
     internal static readonly IReadOnlyList<(string Role, string Privilege, string Depth)> WriterOnlyNativeWriteBaseline =
@@ -1889,20 +1883,42 @@ public class FeatureRolePrivilegeGuardTests
         return (unlisted, stale);
     }
 
+    /// <summary>Writer-only tables that are scripted but not in the solution yet. An entry fails once its table is exported: remove it then.</summary>
+    private static readonly IReadOnlyDictionary<string, string> WriterOnlyTablesNotYetLive = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["sprk_docketreminder"] = "spaarke-rules-engine-r1: scripts/rules/Deploy-RulesReminderTable.ps1 creates it in task 700, with the owner's go.",
+    };
+
+    /// <summary>Writer-only tables in the solution whose owner team's Read is not declared. <paramref name="ownedByTeam"/>: the ones the restricted-content team owns.</summary>
+    internal static List<string> OwnerReadMissing(IEnumerable<string> ownedByTeam, ISet<string> entities, ISet<string> declared) =>
+        [.. ownedByTeam.Where(t => entities.Contains(t) && !declared.Contains(t))];
+
+    [Fact(DisplayName = "412: once the reminder table is in the solution source, its owner team's Read is declared (else no delivery can be logged)")]
+    public void TheReminderTablesOwnerTeam_MayReadItOnceItIsLive()
+    {
+        var table = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.RulesReminderTable;
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "config", "restricted-content-owner-role.json")));
+        var declared = doc.RootElement.GetProperty("tables").EnumerateArray().Select(t => t.GetProperty("logicalName").GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        Assert.Contains(table, WriterOnlyTables());
+        Assert.Empty(OwnerReadMissing([table], EntityNames(SolutionsDirectory), declared));
+
+        // Must fire once it is exported without the entry; must not fire with it.
+        var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_DocketReminder" };
+        Assert.Equal([table], OwnerReadMissing([table], live, declared.Where(t => t != table).ToHashSet(StringComparer.OrdinalIgnoreCase)));
+        Assert.Empty(OwnerReadMissing([table], live, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { table }));
+    }
+
     [Fact(DisplayName = "Correction rows, native write hardening: the role files and the ruled changes agree with the writer-only registry, outside the baseline")]
     public void WriterOnlyTablesHaveNoNativeWritesOutsideTheBaseline()
     {
         var tables = WriterOnlyTables();
         Assert.Contains("sprk_invoicecorrection", tables);
         var entities = EntityNames(SolutionsDirectory);
-        Assert.All(tables.Where(t => !WriterOnlyTablesAwaitingExport.Contains(t, StringComparer.OrdinalIgnoreCase)),
-            t => Assert.True(entities.Contains(t), $"Writer-only table '{t}' is not an entity under src/dataverse/solutions/**/Entities."));
-        // An entry awaiting its export must be a writer-only table, and must leave the list once the export brings its entity in.
-        Assert.All(WriterOnlyTablesAwaitingExport, t =>
-        {
-            Assert.True(tables.Contains(t), $"'{t}' is listed as awaiting its export but is not a writer-only table.");
-            Assert.False(entities.Contains(t), $"'{t}' is now an entity under src/dataverse/solutions/**/Entities; remove it from WriterOnlyTablesAwaitingExport.");
-        });
+        Assert.All(tables, t => Assert.True(entities.Contains(t) != WriterOnlyTablesNotYetLive.ContainsKey(t),
+            $"Writer-only table '{t}' must be an entity under src/dataverse/solutions/**/Entities, or listed in WriterOnlyTablesNotYetLive, never both."));
+        Assert.All(WriterOnlyTablesNotYetLive.Keys, t => Assert.Contains(t, tables));
 
         // The baseline is well formed: each entry is a person role, a forbidden verb on a writer-only table, and listed once.
         var personRoles = PersonRoles(SolutionsDirectory);
@@ -2527,12 +2543,14 @@ public class FeatureRolePrivilegeGuardTests
     /// G5 (the Billing Administrator's Procedure grants from ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff, raised against
     /// 1.3.7.0) is carried by 1.3.8.0 (Create, Read and Write on sprk_procedure and Read on sprk_procedureversion, all Global) and left the
     /// list. NOTIFICATIONOUTBOX-4177 (#4177: Basic User's Read on sprk_notificationoutbox at Basic), raised against 1.3.9.0, is carried by
-    /// 1.4.0.0 with NOTIFICATIONOUTBOX-4168 and left the list. None now. Core User's Read on the Procedure tables is NOT in the role source
+    /// 1.4.0.0 with NOTIFICATIONOUTBOX-4168 and left the list. ISS-084 (#4466: the Billing Administrator's Create on the three rate card
+    /// tables at Basic), raised against 1.4.0.1, waits for the next release. Core User's Read on the Procedure tables is NOT in the role source
     /// and not in the expectations (uac-r2 e0d6279d0a, option A): Deploy-EbillingBillingAdminRole.ps1 applies it per environment after every
     /// release import.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
+            ["ISS-084"] = new Version(1, 4, 0, 1),
         };
 
     /// <summary>One expectations file: its version and its roles.</summary>

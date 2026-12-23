@@ -2,6 +2,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -20,6 +21,8 @@ namespace Spaarke.ArchTests;
 /// <c>AskRulesChangeSetOwnerAsync</c>, the one method that asks the resolver the change-set question for a file.</item>
 /// <item><see cref="ChangeSetStore.OwnerQuestionOf"/> is called by <c>ChangeSetStore.CreateRowAsync</c> only, and the resolver's
 /// <c>RulesChangeSetOwnerAsync</c> is reached only from <c>ResolveOwnerOnlyAsync</c>, behind the <c>RulesChangeSet</c> flag.</item>
+/// <item>Task 412: <see cref="RecordOwnershipContext.ForRulesReminder"/>, the same team for a <c>sprk_docketreminder</c> row, is called by
+/// <see cref="ReminderStore.OwnerQuestionOf"/> only.</item>
 /// </list>
 /// Enforced by: this guard (Stop hook and CI). IL, so a call in a lambda or a state machine counts and a <c>nameof</c> does not
 /// (<see cref="IlCallScan"/>); a caller is pinned by its source method.
@@ -42,6 +45,8 @@ public class RulesChangeSetOwnerCallerGuardTests
         (typeof(StoredFileService), AskChangeSet, typeof(StoredFileService), "StageCreateFlipAsync"),
         (typeof(StoredFileService), nameof(StoredFileService.CreateRulesChangeSetReportFileAsync), typeof(ChangeSetStore), nameof(ChangeSetStore.SaveAsync)),
         (typeof(ChangeSetStore), nameof(ChangeSetStore.OwnerQuestionOf), typeof(ChangeSetStore), "CreateRowAsync"),
+        (typeof(RecordOwnershipContext), nameof(RecordOwnershipContext.ForRulesReminder), typeof(ReminderStore), nameof(ReminderStore.OwnerQuestionOf)),
+        (typeof(ReminderStore), nameof(ReminderStore.OwnerQuestionOf), typeof(ReminderStore), nameof(ReminderStore.LogDeliveredAsync)),
         (typeof(RecordOwnershipResolver), OwnerAnswer, typeof(RecordOwnershipResolver), "ResolveOwnerOnlyAsync"),
     };
 

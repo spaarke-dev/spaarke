@@ -162,6 +162,17 @@ public class AccessColumnsCheckTests
         result.Column.Should().Be("sprk_standinggrant");
     }
 
+    [Theory]
+    [InlineData("sprk_parentdocument")]
+    [InlineData("sprk_relatedcommunication")]
+    public void ADocumentsLinkColumn_IsRowTwosToo_ThoughTheEmailRuleAnswersFirst(string column)
+    {
+        var result = Check("sprk_document").Check(Create("sprk_document", "sprk_name", column), Context, ReferenceSnapshot.Empty);
+
+        (result.Code, result.Column).Should().Be((AppOnlyColumnRule.Codes.DocumentLink, column));
+        EmailDocumentLinkCheck.Order.Should().BeLessThan(AccessColumnsCheck.Order);
+    }
+
     // ── Through the registry over RecordInvariants.Entries ───────────────────────────────────────────────────────────────
 
     /// <summary>table, a column only row 2 refuses on it, the row-2 code.</summary>
@@ -181,8 +192,6 @@ public class AccessColumnsCheckTests
         { "sprk_communication", "sprk_accesspermission", AppOnlyColumnRule.Codes.Narrowing },
         { "sprk_document", "sprk_accesspermission", AppOnlyColumnRule.Codes.Narrowing },
         { "sprk_document", "sprk_restrictedbysubmission", AppOnlyColumnRule.Codes.Narrowing },
-        { "sprk_document", "sprk_parentdocument", AppOnlyColumnRule.Codes.DocumentLink },
-        { "sprk_document", "sprk_relatedcommunication", AppOnlyColumnRule.Codes.DocumentLink },
         { "sprk_document", "sprk_graphdriveid", AppOnlyColumnRule.Codes.DocumentBffColumn },
     };
 
@@ -279,10 +288,27 @@ public class AccessColumnsCheckTests
     [InlineData("sprk_event")]
     [InlineData("sprk_communication")]
     [InlineData("sprk_document")]
-    public async Task EverySetMember_OnCreateAndUpdate_GetsRowOnesAnswerElseRowTwosElseIsAccepted(string table)
+    public async Task EverySetMember_OnCreateAndUpdate_GetsRowOnesAnswerElseRowTwosElseTheSupplyTables(string table)
     {
+        // The email document rule runs before row 1: its marks get that rule's answer, never "omit it" (EmailDocumentLinkCheckTests).
+        string[] marks = table == "sprk_document" ? ["sprk_emailmessageid", "sprk_isemailarchive", "sprk_relatedcommunication"] : [];
+        marks.Should().BeSubsetOf(Candidates(table));
+        foreach (var column in marks)
+        {
+            var refused = await Registry.EvaluateAsync(
+                table, [WithOwnerBind(Create(table, "sprk_name", column)), Update(table, "sprk_name", column)], Context);
+            refused.Select(d => d.Code).Should().Equal(EmailDocumentLinkCheck.NoCommunicationCode, EmailDocumentLinkCheck.UndecidedCode);
+        }
+
+        if (table == "sprk_document")
+        {
+            marks = [.. marks, "sprk_parentdocument"];
+            (await Registry.EvaluateAsync(table, [WithOwnerBind(Create(table, marks[^1])), Update(table, marks[^1])], Context))
+                .Should().AllSatisfy(d => d.Code.Should().Be(EmailDocumentLinkCheck.ParentDocumentCode));
+        }
+
         var policy = RecordColumnSets.R1TableColumnPolicies[table];
-        foreach (var column in Candidates(table))
+        foreach (var column in Candidates(table).Except(marks))
         {
             var expected = ServerOwnedColumnRule.FirstServerOwnedColumn(table, policy, [column], numberAllowed: true) is { } rowOne
                 ? (rowOne.Code, rowOne.Column)
@@ -290,7 +316,9 @@ public class AccessColumnsCheckTests
                     RecordColumnSets.R1SecureRootTables.Contains(table), RecordColumnSets.R1TableAccessColumns[table],
                     policy.WriterOnlyColumns) is { } rowTwo
                     ? (rowTwo.Code, rowTwo.Column)
-                    : ((string?)null, (string?)null);
+                    : RecordColumnSupply.For(table, column) is { FromSource: false }
+                        ? (ColumnSupplyCheck.NotFromSourceCode, column)
+                        : ((string?)null, (string?)null);
 
             var decisions = await Registry.EvaluateAsync(
                 table, [WithOwnerBind(Create(table, "sprk_name", column)), Update(table, "sprk_name", column)], Context);
@@ -301,6 +329,75 @@ public class AccessColumnsCheckTests
                 d.Column.Should().Be(expected.Item2, "{0}.{1}", table, column);
             });
         }
+    }
+
+    /// <summary>A value that says fewer people may see the record is never answered with "omit it" (uac-r2 ruling, 2026-12-23).</summary>
+    [Theory]
+    [InlineData("sprk_communication", "sprk_isinternalonly", "internal")]
+    [InlineData("sprk_matter", "sprk_issecure", "Secure")]
+    [InlineData("sprk_project", "sprk_issecure", "Secure")]
+    public async Task ARowThatSaysItIsClosed_StaysOut_AndAnExplicitNoIsOmitted(string table, string column, string says)
+    {
+        async Task<string> Reason(object value)
+        {
+            var row = Create(table, "sprk_name", column);
+            row.Row[column] = value;
+            var decision = (await Registry.EvaluateAsync(table, [WithOwnerBind(row)], Context)).Single();
+            decision.Column.Should().Be(column);
+            return decision.Reason!;
+        }
+
+        (await Reason(true)).Should().Contain(says).And.Contain("leave this row out of the file").And.NotContain("omit");
+        (await Reason("x")).Should().Contain("leave this row out of the file");
+        (await Reason(false)).Should().Contain("omit it from the source row").And.NotContain("leave this row out");
+    }
+
+    /// <summary>
+    /// A private message stays out whichever of its columns is refused: "omit" for one of the others would drop the row's meaning
+    /// only on the next try.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_privatecontextmatter", null)]
+    [InlineData("sprk_privatecontextproject", null)]
+    [InlineData("sprk_privatecontextworkassignment", null)]
+    [InlineData("sprk_privatecontextmatter", "sprk_directrecipient")]
+    [InlineData("sprk_privatecontextmatter", "sprk_accesspermission")]
+    public async Task APrivateMessage_StaysOut_WhicheverColumnIsRefused(string reference, string? other)
+    {
+        async Task<string> Reason(object? value)
+        {
+            var row = Create("sprk_communication", other is null ? ["sprk_name", reference] : ["sprk_name", reference, other]);
+            row.Row[reference] = value;
+            return (await Registry.EvaluateAsync("sprk_communication", [WithOwnerBind(row)], Context)).Single().Reason!;
+        }
+
+        foreach (var value in new[]
+                 {
+                     new EntityReference("sprk_matter", Guid.NewGuid()),
+                     new EntityReference("sprk_matter", "sprk_matternumber", "M-1"),
+                 })
+        {
+            (await Reason(value)).Should()
+                .Contain("private message").And.Contain("leave this row out of the file").And.NotContain("omit");
+        }
+
+        if (other is not null)
+            (await Reason(null)).Should().Contain("omit").And.NotContain("private message");
+    }
+
+    [Theory]
+    [InlineData("sprk_event", "takes the level of the records it is filed under")]
+    [InlineData("sprk_communication", "takes the level of the records it is filed under")]
+    [InlineData("sprk_document", "takes the level of the records it is filed under")]
+    [InlineData("sprk_matter", "leave this row out of the file if it must be stricter")]
+    [InlineData("sprk_project", "leave this row out of the file if it must be stricter")]
+    public async Task ASuppliedAccessPermission_IsToldWhatTheRecordGetsWithoutIt(string table, string advice)
+    {
+        var decision = (await Registry.EvaluateAsync(
+            table, [WithOwnerBind(Create(table, "sprk_name", "sprk_accesspermission"))], Context)).Single();
+
+        (decision.Column, decision.IsAccepted).Should().Be(("sprk_accesspermission", false));
+        decision.Reason.Should().Contain(advice);
     }
 
     /// <summary>Every member of every set either row consults for <paramref name="table"/>, and a control column.</summary>

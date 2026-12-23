@@ -520,6 +520,10 @@ Describe 'native-create-surfaces.json against the secure-child script and the Sp
         $entities = Join-Path $repoRoot 'src/dataverse/solutions/SpaarkeMaster/Entities'
         foreach ($e in $cfg.tables) {
             $dir = Get-ChildItem $entities -Directory | Where-Object { $_.Name.ToLower() -eq $e.table } | Select-Object -First 1
+            if ($e.live -eq $false) {
+                $dir | Should -BeNullOrEmpty -Because "$($e.table) is in SpaarkeMaster now: remove its live flag"
+                continue
+            }
             $dir | Should -Not -BeNullOrEmpty -Because "$($e.table) has a SpaarkeMaster entity folder"
             [xml]$x = Get-Content -Raw (Join-Path $dir.FullName 'RibbonDiff.xml')
             $hides = @($x.SelectNodes('//*[local-name()="HideCustomAction"]') | ForEach-Object { $_.GetAttribute('Location') })

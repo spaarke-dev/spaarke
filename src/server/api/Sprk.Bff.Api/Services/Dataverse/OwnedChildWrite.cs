@@ -2443,6 +2443,8 @@ internal static class OwnedChildWrite
     /// so a root's lookups re-own nothing; any other table moved under a SECURE record is refused. An update that sets the
     /// ADR-024 pair, on ANY table, costs AppendTo on the record the pair will name (<see cref="CheckCallerMayRefileByPairAsync"/>)
     /// — the same uniform not-found as a lookup's — whether or not the update is otherwise a re-file.
+    /// Task 166: <paramref name="ownerLookups"/> and <paramref name="parallelFamilyProbes"/> are carried on the reparent
+    /// (<see cref="RecordReparent.LookupCache"/>) by the communication filing route only.
     /// </summary>
     internal static async Task<RefileOutcome> RefileAsync(
         IDataverseUserClient user,
@@ -2458,8 +2460,13 @@ internal static class OwnedChildWrite
         Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep? directOwner = null,
         IFieldMappingDataverseService? appOnlyFields = null,
         ILogger? logger = null,
-        string? traceId = null)
+        string? traceId = null,
+        RecordOwnerLookupCache? ownerLookups = null,
+        bool parallelFamilyProbes = false,
+        Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? deferredWalks = null)
     {
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
+
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // item's shape alone, before any read or write, so the re-file core holds it for any table a caller passes. Nothing written.
         if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseFixedAfterCreateColumns(table, item.Columns) is { } fixedRefusal)
@@ -2625,6 +2632,9 @@ internal static class OwnedChildWrite
                     AssociationStatusSet = AssociationStatusWrittenIn(table, item),
                     AssociationStatusCleared = AssociationStatusClearedIn(table, item),
                     SecureExitCaller = secureExitCaller,
+                    LookupCache = ownerLookups,
+                    ParallelFamilyProbes = parallelFamilyProbes,
+                    DeferredWalks = deferredWalks,
                 },
                 async token =>
                 {
@@ -2711,7 +2721,8 @@ internal static class OwnedChildWrite
     /// A refusal writes nothing and is answered through <see cref="RefusalOf"/>, as the re-file's is. Any other update, or a host
     /// without the mirror, is the caller's PATCH alone. Answers <see cref="RefileOutcome.NotARefile"/> when written (its
     /// <see cref="RefileOutcome.Resolution"/> carries <see cref="RecordOwnerResolution.DocumentFilingUnfinished"/>), else the
-    /// PATCH's own failure.
+    /// PATCH's own failure. Task 166: <paramref name="ownerLookups"/> and <paramref name="parallelFamilyProbes"/> as on
+    /// <see cref="RefileAsync"/>.
     /// </summary>
     internal static async Task<RefileOutcome> PlainUpdateAsync(
         IDataverseUserClient user,
@@ -2720,8 +2731,12 @@ internal static class OwnedChildWrite
         Guid recordId,
         DataverseWriteItemMapper.MappedItem item,
         Func<CancellationToken, Task<InvoiceFamilyLockedWrite.CallerPatch>> patch,
-        CancellationToken ct)
+        CancellationToken ct,
+        RecordOwnerLookupCache? ownerLookups = null,
+        bool parallelFamilyProbes = false,
+        Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? deferredWalks = null)
     {
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         ArgumentNullException.ThrowIfNull(item);
         ArgumentNullException.ThrowIfNull(patch);
 
@@ -2754,6 +2769,9 @@ internal static class OwnedChildWrite
                     AssociationStatusCleared = statusCleared,
                     RegardingPairWritten = pair,
                     SecureExitCaller = PersonCaller(user, me.SystemUserId),
+                    LookupCache = ownerLookups,
+                    ParallelFamilyProbes = parallelFamilyProbes,
+                    DeferredWalks = deferredWalks,
                 },
                 current: null,
                 async token =>

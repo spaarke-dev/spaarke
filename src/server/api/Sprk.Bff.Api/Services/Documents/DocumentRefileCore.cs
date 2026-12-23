@@ -132,7 +132,7 @@ public sealed class DocumentRefileCore
             var isolatedBefore = false;
             try
             {
-                isolatedBefore = await _children.IsSecureTeamOwnedAsync(DocumentTable, documentId, ct);
+                isolatedBefore = await _children.IsOwnedByFoundSecureTeamAsync(DocumentTable, documentId, request.LookupCache, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -154,6 +154,7 @@ public sealed class DocumentRefileCore
                     ExpectParentsUnchanged = request.ExpectParentsUnchanged,
                     // Task 154: what a change that leaves the document filed under nothing does (DocumentRefileCaller.WhenUnfiled).
                     WhenUnfiled = request.Caller.WhenUnfiled,
+                    LookupCache = request.LookupCache, // task 166
                 },
                 request.WriteAsync,
                 ct);
@@ -176,7 +177,7 @@ public sealed class DocumentRefileCore
         // Task 156 (owner round 4 item 5, option b): a document re-filed to another matter / project / work assignment
         // re-stamps every to-do and analysis filed under it, in this same operation. Never thrown: a child that fails is
         // logged and the reconciliation job repairs it; the document's own update stands.
-        await _restamper.AfterWriteAsync(DocumentTable, documentId, request.RestampColumns, CancellationToken.None);
+        var restamp = await _restamper.AfterWriteAsync(DocumentTable, documentId, request.RestampColumns, CancellationToken.None);
 
         // Task 147 r1c (round 36), AFTER the re-stamp (the stamps on the analyses and to-dos under it are lookups the
         // ownership rule reads): the document's mirror and task 148's pass over everything filed under it.
@@ -186,7 +187,8 @@ public sealed class DocumentRefileCore
             // move from S1 to S2 records its file's release.
             await _children.AfterRefileAsync(
                 DocumentTable, documentId, refiledFromIsolation, RefileThreadStep.Reconcile, secureExitCaller, refiledBy,
-                CancellationToken.None);
+                CancellationToken.None, request.LookupCache, request.ParallelFamilyProbes, request.DeferredWalks,
+                nothingFiledUnder: restamp.FoundNothingUnder(DocumentTable, documentId));
         }
 
         return DocumentRefileOutcome.Written(refiledBy);
@@ -486,6 +488,25 @@ public sealed class DocumentRefileRequest
     /// <c>false</c>: an ordinary re-file.
     /// </summary>
     public bool ExpectParentsUnchanged { get; init; }
+
+    /// <summary>
+    /// Task 166: the configuration cache of the <c>PATCH /api/communications/{id}/filing</c> request whose mirror re-files this
+    /// document (<see cref="RecordReparent.LookupCache"/>). <see langword="null"/> (the document PUT, the marker retry, the
+    /// backfill, every other writer): every read is asked, as before.
+    /// </summary>
+    /// <remarks>A pass's cache is refused (<see cref="RecordOwnerLookupCache.RequireRequestScoped"/>).</remarks>
+    internal RecordOwnerLookupCache? LookupCache
+    {
+        get;
+        init => field = RecordOwnerLookupCache.RequireRequestScoped(value);
+    }
+
+    /// <summary>Task 166: <see cref="RecordReparent.ParallelFamilyProbes"/> for this document's own step after its re-file.</summary>
+    internal bool ParallelFamilyProbes { get; init; }
+
+    /// <summary>Task 166: <see cref="RecordReparent.DeferredWalks"/> of the same request. <see langword="null"/> (every other
+    /// writer): the document's family is walked here, as before.</summary>
+    internal DeferredFamilyWalks? DeferredWalks { get; init; }
 }
 
 /// <summary>Which of the three callers a re-file acts for (uac-r2 review R2-M1c).</summary>

@@ -22,8 +22,9 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// <para><b>Admin-only, by Dataverse table privilege (D-76).</b> The "billing admin" is whoever holds the table privileges for what the
 /// route does, asked of Dataverse AS THE CALLER (<see cref="FinanceAuthorizationCheck.CallerPrivilege"/>, fail closed): the template needs
 /// Create on <c>sprk_ratecard</c>; the import (which the app then writes on the caller's behalf, owner decision G5) needs Create on the
-/// card, its rates and the timekeeper, and the caller's own Write on the Procedure the version belongs to (<see cref="RequireWriteOnTheVersionsProcedure"/>);
-/// the publish needs Write on the card and on the timekeeper, and the caller's own Write on the card's Procedure (<see cref="RequireWriteOnTheCardsProcedure"/>). No role-name check, no app role. Each route carries its OWN authorization filter, then the eBilling flag filter
+/// card, its rates and the timekeeper, the caller's own Read on the Procedure Version and Write on the Procedure it belongs to (<see cref="RequireWriteOnTheVersionsProcedure"/>; Write on the version is never asked);
+/// the publish needs Create on the card and on the timekeeper, Write on <c>sprk_ruleset</c> (the billing-admin marker), and the caller's own Write on the card's Procedure (<see cref="RequireWriteOnTheCardsProcedure"/>).
+/// Nobody is asked for Write on the card or the timekeeper: at Basic it would reach imported rows natively, past the checks here (ISS-084). No role-name check, no app role. Each route carries its OWN authorization filter, then the eBilling flag filter
 /// (<c>RequireEbillingEnabled</c>, ADR-018): the flag never replaces authorization.</para>
 /// <para><b>Import inputs (085, EB-D-148).</b> The workbook is the multipart <c>file</c> part. The card name and the Procedure Version are QUERY
 /// parameters (<c>name</c>, <c>procedureVersionId</c>), so the authorization filter and the handler read the same source (the Finance doctrine,
@@ -37,10 +38,8 @@ public static class RateCardImportEndpoints
 
     // Live privilege names (spaarkedev1 `privileges`, 2026-10-16). sprk_ratecard / sprk_ratecardrate are lower case; sprk_Timekeeper is not.
     internal const string CreateRateCardPrivilege = "prvCreatesprk_ratecard";
-    internal const string WriteRateCardPrivilege = "prvWritesprk_ratecard";
     internal const string CreateRatePrivilege = "prvCreatesprk_ratecardrate";
     internal const string CreateTimekeeperPrivilege = "prvCreatesprk_Timekeeper";
-    internal const string WriteTimekeeperPrivilege = "prvWritesprk_Timekeeper";
 
     internal const string XlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     internal const string CodeFileTooLarge = "ratecard.file_too_large";
@@ -94,15 +93,16 @@ public static class RateCardImportEndpoints
         // POST /api/finance/ratecards/{rateCardId}/publish — Draft to Published
         group.MapPost("/{rateCardId:guid}/publish", PublishRateCard)
             .AddFinanceAuthorizationFilter(_ => FinanceAuthorizationTargets.Authorize(
-                Privilege(WriteRateCardPrivilege, "sprk_ratecards"),
-                Privilege(WriteTimekeeperPrivilege, "sprk_timekeepers")))
+                Privilege(CreateRateCardPrivilege, "sprk_ratecards"),
+                Privilege(CreateTimekeeperPrivilege, "sprk_timekeepers"),
+                Privilege(BillingAdminAuthorization.WriteRuleSetPrivilege, "sprk_rulesets")))
             .RequireEbillingEnabled()
             .RequireWriteOnTheCardsProcedure() // publish also asks Write on the card's Procedure
             .WithName("PublishRateCard")
             .WithSummary("Publish a Draft rate card")
             .WithDescription(
-                "Re-checks that no effective-date ranges overlap, approves the card's Pending timekeepers and moves the card to Published. " +
-                "Also asks the caller's Write on the Procedure the card's version belongs to.")
+                "Refuses a card of a Retired Procedure Version, re-checks that no effective-date ranges overlap, approves the card's Pending timekeepers and moves the card to Published. " +
+                "Asks the caller's Create on rate cards and timekeepers, Write on rule sets, and Write on the Procedure the card's version belongs to.")
             .Produces<RateCardPublishResult>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -137,8 +137,9 @@ public static class RateCardImportEndpoints
     /// <c>sprk_procedures</c> the Procedure routes declare, asked of Dataverse as the caller (<see cref="CallerReadCheck"/>, which keeps "denied" apart
     /// from "no answer"). The Procedure is read server-side from the stored version. Added AFTER the route's <c>AddFinanceAuthorizationFilter</c>
     /// (step 0 and the table privileges run first). Task 116 fix round 2: before that, the caller's own rights on the VERSION are asked as the
-    /// user for every id (<see cref="ProcedureEndpoints.CallerVersionRefusalAsync"/>): an unknown version, one with no Procedure and one the caller
-    /// cannot read are the same 404 <c>procedure.version_not_found</c>; Read without Write is 403. Only then the Procedure check and the handler
+    /// user for every id (<see cref="ProcedureEndpoints.CallerVersionRightsAsync"/>): an unknown version, one with no Procedure and one the caller
+    /// cannot read are the same 404 <c>procedure.version_not_found</c>; no answer to that question is 403 <c>system_failure</c> for every id; Read without Write
+    /// is 403. Only then the Procedure check and the handler
     /// (whose 400 <c>ratecard.procedure_version_invalid</c> covers a readable version that is not a Draft of a rate card Procedure). A fault
     /// reading the version is a 403 <c>system_failure</c> (fail closed).
     /// </summary>
@@ -156,11 +157,18 @@ public static class RateCardImportEndpoints
             }
 
             // 116 fix round 2: the caller's own rights on the VERSION, asked as the user, before any answer that depends on the version, for
-            // every id (an unknown one too): a missing or unreadable version is the same 404, Read without Write 403. Then the Procedure check.
-            var denied = await ProcedureEndpoints.CallerVersionRefusalAsync(
+            // every id (an unknown one too): a missing or unreadable version is the same 404, no answer to the version question the same 403, both
+            // before the version is read (ISS-082). The Write question comes only for a version the caller can read, after its Procedure is read:
+            // no answer there is that 403 too, Read without Write is 403. Then the Procedure check.
+            var (denied, answerNow) = await ProcedureEndpoints.CallerVersionRightsAsync(
                 http.RequestServices.GetRequiredService<StoredFileService>(), versionId, ProcedureEndpoints.VersionNotFoundForDraft, http,
                 http.RequestServices.GetService<ILogger<FinanceAuthorizationFilter>>() ?? (ILogger)Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance,
                 http.RequestAborted);
+            if (answerNow)
+            {
+                return denied!;
+            }
+
             var read = await ReadVersionsProcedureAsync(http, versionId);
             if (read.Faulted)
             {
@@ -437,14 +445,14 @@ public static class RateCardImportEndpoints
 
     /// <summary>
     /// Task 116: the file store refused the workbook (the rows were removed). Mapped as <c>ProcedureEndpoints.PutVersionFile</c> maps a refused
-    /// caller write: step 0 is a 403 <c>system_failure</c>, no Write on the version a 403 <c>insufficient_rights</c>, no owner the 409 owner code,
+    /// caller write: step 0, and no Write on the version's Procedure (the filter found it moments earlier: it changed, or got no answer), are a
+    /// 403 <c>system_failure</c>, no owner the 409 owner code,
     /// a store that is not configured 503, a request the store does not accept 400, anything else 500 <c>ratecard.import_failed</c>.
     /// </summary>
     private static IResult FileRefused(StoredFileCreateResult refusal, HttpContext http) => refusal.RefusalCode switch
     {
-        StoredFileRefusal.CallerNotInternal => ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier),
-        StoredFileRefusal.NoWriteOnParent => ProblemDetailsHelper.Forbidden(
-            FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this Procedure Version.", traceId: http.TraceIdentifier),
+        StoredFileRefusal.CallerNotInternal or StoredFileRefusal.NoWriteOnParent =>
+            ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier),
         StoredFileRefusal.OwnerUnresolved => Results.Problem(
             statusCode: StatusCodes.Status409Conflict, detail: "The workbook could not be given an owner; nothing was imported.",
             extensions: new Dictionary<string, object?> { ["errorCode"] = refusal.OwnerRefusalCode ?? StoredFileRefusal.OwnerUnresolved }),

@@ -81,10 +81,10 @@ public sealed class ProcedureWritePermissionsContractTests
         new("billing admin without Create on sprk_policy", ProcedureType.Guideline,
             h => { h.GrantAdmin(); h.Probe.Release(BillingAdminAuthorization.CreatePolicyPrivilege); }, AllBut("CanDraft")),
         new("billing admin with only Read on the version", ProcedureType.Guideline,
-            h => { h.GrantAdmin(); h.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read); },
+            h => { h.GrantAdmin(); h.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read); },
             AllBut("CanUploadFile", "CanDraft")),
-        new("billing admin with no rights on the version", ProcedureType.Guideline,
-            h => { h.GrantAdmin(); h.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.None); },
+        new("billing admin with Write on the Procedure and no Read on the version", ProcedureType.Guideline,
+            h => { h.GrantAdmin(); h.Files.HideVersion(VersionId, ProcedureId); },
             AllBut("CanUploadFile", "CanDraft")),
         new("billing admin without Read on the Procedure's rule set", ProcedureType.Guideline,
             h => { h.GrantAdmin(); h.Access.Grant("sprk_rulesets", ProcedureEndpointsTests.SetId, AccessRights.None); }, AllBut("CanDraft")),
@@ -320,38 +320,38 @@ public sealed class ProcedureWritePermissionsContractTests
         (await RouteAllowsAsync(host, "CreateProcedure")).Should().BeFalse();
     }
 
-    [Fact(DisplayName = "196 must-fire (uac-r2 condition 2): a fault in the version's rights probe gives false for the version flags only; the GET still answers 200")]
-    public async Task AVersionRightsFault_GivesFalseForTheVersionFlags()
+    [Theory(DisplayName = "196 must-fire (uac-r2 condition 2): no answer to the version's rights question, or a timeout reading the version for it (ISS-082), gives false for the version flags only; the GET still answers 200")]
+    [InlineData("no answer")]
+    [InlineData("timeout")]
+    public async Task AVersionRightsFault_GivesFalseForTheVersionFlags(string fault)
     {
         await using var host = await StartAsync(ProcedureType.Guideline);
         host.GrantAdmin();
-        host.Files.Probe.Fault = new HttpRequestException("simulated Dataverse fault");
+        if (fault == "timeout")
+        {
+            host.Files.Dataverse.RetrieveFault = new TaskCanceledException("simulated Dataverse timeout");
+        }
+        else
+        {
+            host.Files.Probe.Fault = new HttpRequestException("simulated Dataverse fault");
+        }
 
         var flags = await FlagsAsync(host);
 
         flags.Where(f => f.Value == true).Select(f => f.Key).Should().BeEquivalentTo(AllBut("CanUploadFile", "CanDraft"));
     }
 
-    [Theory(DisplayName = "196 must-fire (uac-r2 condition 2): a timeout no one asked for (an OperationCanceledException with the request alive) in a seam the flags reach gives every Procedure flag false; the GET still answers 200")]
-    [InlineData("version rights")]
-    [InlineData("rule set read")]
-    public async Task AnUnaskedTimeout_GivesEveryFlagFalse_AndTheGetStillAnswers(string seam)
+    [Fact(DisplayName = "ISS-082: a timeout finding the Procedure's rule set is a refusal of the draft's rights: only CanDraft is false")]
+    public async Task ATimeoutFindingTheRuleSet_GivesFalseForCanDraftOnly()
     {
         await using var host = await StartAsync(ProcedureType.Guideline);
         host.GrantAdmin();
-        if (seam == "version rights")
-        {
-            host.Files.Probe.Fault = new TaskCanceledException("simulated HttpClient timeout");
-        }
-        else
-        {
-            host.RuleSets.Setup(r => r.ProcedureRuleSetIdAsync(ProcedureId, It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new TaskCanceledException("simulated HttpClient timeout"));
-        }
+        host.RuleSets.Setup(r => r.ProcedureRuleSetIdAsync(ProcedureId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException("simulated HttpClient timeout"));
 
         var flags = await FlagsAsync(host);
 
-        flags.Where(f => f.Value == true).Select(f => f.Key).Should().BeEquivalentTo(new[] { "CanCreate" }, "the GET's flags fail closed; create is its own route");
+        flags.Where(f => f.Value == true).Select(f => f.Key).Should().BeEquivalentTo(AllBut("CanDraft"));
     }
 
     [Theory(DisplayName = "196 must-fire (uac-r2 condition 3): a refused GET carries no flags (no Read is 403; an unknown Procedure is 404)")]

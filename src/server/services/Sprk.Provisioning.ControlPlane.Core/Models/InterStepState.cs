@@ -612,4 +612,15 @@ public sealed class InterStepState
     [Newtonsoft.Json.JsonConverter(typeof(NewtonsoftVerbatimKeysDictionaryConverter<BffRequiredAncestor>), false, true)] // names verbatim (task 165); null stays null
     [ProducedBy(HandlerIds.H9)]
     public IDictionary<string, BffRequiredAncestor>? BffRequiredAncestors { get; set; }
+
+    /// <summary>
+    /// #4203 (H9b): what this run leaves for a person to do, although it completes. A run with an entry here is reported as
+    /// "completed, N item(s) owed", never as a plain success: H13 logs it and the hand-off report lists it. Null when nothing
+    /// is owed; every later run works it out again.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (#4203, 2026-12-23).</remarks>
+    [JsonPropertyName("owedItems")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H9b)]
+    public IList<OwedItem>? OwedItems { get; set; }
 }

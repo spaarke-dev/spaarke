@@ -30,6 +30,8 @@
 
 ## Merge of master (2026-12-22)
 
+Master merged 2026-12-23: `ReminderSweepJob` and `ReminderDeliveryJobHandler` (rules engine task 412) are `not-a-consumer` for the same reason as `MissSweepJob`: both read through `ReminderQuery`, which returns only Tasks with the engine stamps and the BFF's own app as creator.
+
 PR #4263 is on master. `MissSweepJob` and `RecalculationJobHandler` are `not-a-consumer`: both select only Tasks the rules engine wrote (engine stamps, which contract row 1 refuses on a load, and the BFF's own app as creator); recalculation writes no landing row. **Owed:** `EvaluateActionJobHandler` is now editable here, so its `pending-coordination` line must become a verdict, agreed with spaarke-rules-engine-r1.
 
 ## Guarded consumers

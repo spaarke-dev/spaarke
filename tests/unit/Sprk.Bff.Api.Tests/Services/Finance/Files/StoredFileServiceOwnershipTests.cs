@@ -59,7 +59,15 @@ public sealed class StoredFileServiceOwnershipTests
         var purpose = PurposeOf(parent.Kind);
         if (path == CreatePath.Upload)
         {
-            rig.Probe.Grant(parent.EntitySet, parent.Id, Spaarke.Dataverse.AccessRights.Write);
+            if (parent.Kind == StoredFileParentKind.ProcedureVersion)
+            {
+                rig.GrantVersion(parent.Id, Guid.NewGuid());
+            }
+            else
+            {
+                rig.Probe.Grant(parent.EntitySet, parent.Id, Spaarke.Dataverse.AccessRights.Write);
+            }
+
             return await rig.Service.UploadForCallerAsync(
                 StoredFileRig.Caller(), "token", purpose, parent, "a.pdf", "application/pdf", new MemoryStream(Pdf), CancellationToken.None);
         }

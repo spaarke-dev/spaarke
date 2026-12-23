@@ -73,9 +73,13 @@ Independent tasks run in parallel as one message with several task-execute invoc
 - **`current-task.md` is state, not history.** Each checkpoint rewrites it to describe the present (target ≤ 10 KB); never prepend a new block above old ones. Standing directives and gotchas go to the project `CLAUDE.md`, decisions to notes, narrative to the commit message.
 - **When compacting, preserve:** the active task id and step, uncommitted files, open owner questions, and the exact next action. After compaction a `SessionStart` hook re-injects the project's `current-task.md` and its standing-directive and gotcha sections when it can identify the project (§16); otherwise re-read them yourself.
 
-## 6. Escalation
+## 6. Decision authority and escalation
 
-Ask the human for: ambiguous or conflicting requirements; security-sensitive code (auth, secrets, encryption); ADR conflicts (§6.5); breaking changes to API contracts or schema; scope beyond the task. Format: 🔔 **Human Input Required** — situation, options, recommendation.
+During task execution, decide and keep going. These steps need no approval: choosing between workable implementations; fixing a failing build, test, lint or review finding; committing; pushing the branch; opening or updating the PR; turning on auto-merge (`merge-to-master` Path A) for a PR with no open fix-now finding, once every check is green, the unit-test verdict is pass (a cancelled shard or `no-verdict` is not a pass: re-run the failed jobs), and any review another project owns for the touched paths (`projects/INDEX.md`; access, ownership, roles and BFF authorization go to uac-r2) is done at the head commit; starting the next task; filing an issue for a defect outside the task. A failing test is fixed in the same PR, or deleted there with a one-line reason when what it covers is gone; it is never skipped, weakened or deferred. Record a choice the owner would want to see (what was chosen, the alternative, why) in the task notes and the PR description instead of asking.
+
+Ask for the owner's approval before: deleting data or anything else that cannot be undone (records, tables, secrets, an SPE container type, a force-push); loosening a security control (auth, permissions, a CI check, a test, a hook or guard); deploying to or provisioning production or a customer environment; deviating from an ADR or owner directive when no compliant approach meets the need (§6.5); a breaking change to an API contract or Dataverse schema that the spec does not call for; work that the spec does not cover or that contradicts it on an outcome; anything only the owner can supply (a credential, an admin-portal change, a product choice the spec leaves open that is costly to reverse).
+
+When one of these stops a task, say so as 🔔 **Human Input Required** (situation, options, recommendation) and carry on with any task that does not depend on the answer. Design and spec stages stay conversational. Dev deploys follow the deploy skills and `.claude/constraints/bff-extensions.md`.
 
 ### 6.5 ADR conflicts
 

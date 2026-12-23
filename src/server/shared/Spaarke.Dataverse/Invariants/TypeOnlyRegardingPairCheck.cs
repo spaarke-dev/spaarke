@@ -98,8 +98,8 @@ public sealed class TypeOnlyRegardingPairCheck : IRowCheck
                 $"A {_table} names which record it is regarding ('{idColumn}') but not what kind ('{typeColumn}'); "
                 + "send both or neither."),
             RegardingPairShape.Undecided => CheckResult.Reject(UndecidedCode, typeColumn,
-                $"A {_table} binds its record type ('{typeColumn}') by alternate key, so which record type it is cannot be told; "
-                + "send the record type's id."),
+                $"A {_table} does not name its record type ('{typeColumn}') by its id alone, so which record type it is cannot be told; "
+                + "send the record type's id and no alternate key."),
             _ => CheckResult.Reject(UnusablePairCode, pair.FaultColumn,
                 pair.FaultColumn == idColumn
                     ? $"The regarding id ('{idColumn}') of a {_table} is not a record id."

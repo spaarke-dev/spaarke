@@ -99,6 +99,9 @@ internal sealed class CoreAncestorStampJudgment
         ];
     }
 
+    /// <summary>Every column this judgment reads: supplying one on an Update can move what the row is filed under.</summary>
+    internal IReadOnlyList<string> FilingColumns => [.. _lookups, .. _unsupported, TypeColumn, IdColumn];
+
     /// <summary>The facts <see cref="Judge"/> reads for <paramref name="row"/>.</summary>
     internal IReadOnlyList<ReferenceFactRequest> FactsNeeded(InvariantRow row)
     {
@@ -179,7 +182,7 @@ internal sealed class CoreAncestorStampJudgment
             StampSourceKind.InconsistentPair => StampOutcome.Of(InconsistentPair()),
             StampSourceKind.DirectRootLink => StampOutcome.Accepted(derived),
             StampSourceKind.NotFiledUnderAnIntermediate => merged.Pair.Shape == RegardingPairShape.Undecided
-                ? StampOutcome.Of(Undecided(TypeColumn, $"its regarding type ('{TypeColumn}') is bound by alternate key"))
+                ? StampOutcome.Of(Undecided(TypeColumn, $"its regarding type ('{TypeColumn}') is not named by its id alone"))
                 : StampOutcome.Accepted(derived),
             StampSourceKind.Source => CompareWithSource(row, merged, decision.Source!, refs, derived),
             _ => StampOutcome.Of(Undecided(null, "which record it is filed under could not be told")),
@@ -193,7 +196,7 @@ internal sealed class CoreAncestorStampJudgment
     private Merged? Read(InvariantRow row, out CheckResult decided)
     {
         decided = CheckResult.Accept;
-        string[] filing = [.. _lookups, .. _unsupported, TypeColumn, IdColumn];
+        var filing = FilingColumns;
         if (row.Operation.Kind == InvariantOperationKind.Update && !filing.Any(column => Supplies(row, column)))
         {
             return null;
@@ -227,9 +230,9 @@ internal sealed class CoreAncestorStampJudgment
                 continue;
             }
 
-            if (value is not EntityReference reference || reference.Id == Guid.Empty)
+            if (value is not EntityReference reference || !RegardingPair.NamesById(reference))
             {
-                decided = Undecided(column, $"'{column}' is not a reference to a record by its id");
+                decided = Undecided(column, $"'{column}' is not a reference to a record by its id alone");
                 return null;
             }
 
@@ -445,7 +448,7 @@ internal sealed class CoreAncestorStampJudgment
                     $"'{column}' of a {_table} does not match the record it is filed under ('{source.Column}'); "
                     + (want is null
                         ? "that record gives it none, so omit it; a stored value is corrected in Spaarke, not by a load."
-                        : "omit it and Spaarke fills it.")));
+                        : "omit it: Spaarke fills an empty one, and a different stored value is corrected in Spaarke, not by a load.")));
             }
 
             return StampOutcome.Of(Refuse(CoreAncestorStampCheck.StoredStampDiffersCode, column,

@@ -75,7 +75,7 @@ public sealed class AccessColumnsCheck : IRowCheck
             AppOnlyColumnArm.Malformed => CheckResult.Reject(hit.Code, hit.Column,
                 $"A column key of this {_table} row is not a well-formed column name, so it is not written."),
             _ => CheckResult.Reject(hit.Code, hit.Column,
-                $"Column '{hit.Column}' of a {_table} is set only by Spaarke's own writers; omit it from the source row."),
+                $"Column '{hit.Column}' of a {_table} is set only by Spaarke's own writers; {RefusedColumnAdvice.For(_table, hit.Column, row)}."),
         };
     }
 
