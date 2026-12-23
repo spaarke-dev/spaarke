@@ -44,6 +44,7 @@ internal static class RefileCompletionStep
     /// <param name="ownerLookups">Task 166: the communication filing request's configuration cache, for the step after the re-file;
     /// <see langword="null"/> (every other caller): it reads as before.</param>
     /// <param name="parallelFamilyProbes">Task 166: that route's opt-in to the family walk's parallel probes.</param>
+    /// <param name="deferredWalks">Task 166: that request's documents whose family is walked with this row's.</param>
     internal static async Task AfterWriteAsync(
         string entity,
         Guid id,
@@ -54,7 +55,8 @@ internal static class RefileCompletionStep
         SecureChildReconciler children,
         ILogger logger,
         RecordOwnerLookupCache? ownerLookups = null,
-        bool parallelFamilyProbes = false)
+        bool parallelFamilyProbes = false,
+        DeferredFamilyWalks? deferredWalks = null)
     {
         RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         var restamp = await restamper.AfterWriteAsync(entity, id, columnsWritten, CancellationToken.None).ConfigureAwait(false);
@@ -82,7 +84,7 @@ internal static class RefileCompletionStep
             // 129). #2143 round 7 (F1): with the caller the re-file's F3 check acted for, so the thread that follows moves on it.
             await children.AfterRefileAsync(
                 entity, id, wasIsolated, RefileThreadStep.Reconcile, outcome.SecureExitCaller, outcome.Resolution,
-                CancellationToken.None, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+                CancellationToken.None, ownerLookups, parallelFamilyProbes, deferredWalks).ConfigureAwait(false);
         }
     }
 

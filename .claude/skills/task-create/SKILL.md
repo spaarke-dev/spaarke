@@ -230,18 +230,18 @@ A literal executor treats ordered `<steps>` as a binding contract — it will do
 <steps mode="directional">   DEFAULT for standard implementation. Binding contract = <goal> + <acceptance-criteria> + <constraints>;
                              the executor MAY adapt the sequence to the real codebase.
 <steps mode="prescriptive">  Migrations, deployment-touching work, anything under .claude/constraints/azure-deployment.md,
-                             any irreversible or ordered procedure. The sequence binds; deviations require escalation.
+                             any irreversible or ordered procedure. The sequence binds; ask for approval before deviating.
 ```
 
-**Escalation triggers.** A literal model will not infer *when* to escalate (root `CLAUDE.md` §6 / §6.5), and Sonnet 5 tends to push to *a* completion rather than stop at a judgment boundary. Every task with a known failure mode or judgment boundary gets a concrete trip-wire:
+**Escalation triggers.** A trigger names a point where the task needs the owner's approval: one of the items in root `CLAUDE.md` §6 "Ask for the owner's approval before" (§6.5 for an ADR), made concrete for this task, with the reason. Write it as "ask for approval before X, because Y", not as "stop": the executor then knows what the boundary protects and keeps working on everything the answer does not affect. A choice §6 leaves to the executor gets no trigger; state the preferred option in `<constraints>` instead. Every task with a known approval boundary gets one:
 
 ```xml
 <escalation>
-  <trigger>If the Graph API contract differs from the spec, STOP and escalate (root CLAUDE.md §6) rather than adapting the implementation.</trigger>
+  <trigger>Ask for the owner's approval before changing the endpoint's response shape if the Graph API contract differs from the spec: other clients are built to the spec's contract (root CLAUDE.md §6, breaking change). Finish the steps that do not depend on the shape.</trigger>
 </escalation>
 ```
 
-Inside a `/goal` wave loop (Step 3.85), firing a trigger is the correct exit: the worker writes `BLOCKED.md` and the loop ends on the escalation branch instead of improvising.
+Inside a `/goal` wave loop (Step 3.85), a fired trigger blocks that task and the tasks that depend on it, not the wave: the worker records the question in `BLOCKED.md` and carries on with the rest.
 
 ### Step 3.5.6: Component Justification Gate (REQUIRED per CLAUDE.md §11)
 
@@ -425,8 +425,8 @@ For each task create `tasks/{NNN}-{task-slug}.poml` as a **valid XML document** 
     <step order="N">If any deviations from plan, document in projects/{project-name}/notes/</step>
   </steps>
 
-  <escalation>     <!-- REQUIRED for tasks with a known failure mode / judgment boundary — Step 3.5.5c -->
-    <trigger>{If X differs from the spec, STOP and escalate per CLAUDE.md §6 rather than adapting.}</trigger>
+  <escalation>     <!-- REQUIRED for tasks with a known approval boundary (root CLAUDE.md §6) — Step 3.5.5c -->
+    <trigger>{Ask for the owner's approval before X if Y, because Z (root CLAUDE.md §6). Finish the steps that do not depend on the answer.}</trigger>
   </escalation>
 
   <justification>  <!-- REQUIRED only for NEW-surface tasks — Step 3.5.6. Omit for modify-only tasks. -->
@@ -528,7 +528,7 @@ Before completing task-create, verify — fix anything that fails and re-check:
 - [ ] PCF/frontend tasks have `<ui-tests>` (Step 3.65), with a dark-mode check for Fluent UI tasks (ADR-021)
 - [ ] Each task has `<rigor>` + `<rigor-reason>` (Step 3.5.5) — not the deprecated `<rigor-hint>` — and levels match the task (FULL for code, STANDARD for tests, MINIMAL for docs)
 - [ ] Each task has `<model-tier>` + `<model-tier-reason>` + `<effort>` (Step 3.5.5b); `xhigh` only where the rubric justifies it
-- [ ] Each task's `<steps>` has an explicit `mode` (Step 3.5.5c); tasks with a known failure mode / judgment boundary carry an `<escalation><trigger>`
+- [ ] Each task's `<steps>` has an explicit `mode` (Step 3.5.5c); tasks with a known approval boundary (root `CLAUDE.md` §6) carry an `<escalation><trigger>` worded "ask for approval before X, because Y"
 - [ ] Constraints are scoped explicitly; acceptance criteria are a closed set incl. negative/authorization cases (Authoring for literal execution)
 - [ ] Frontend tasks anchor visual direction concretely — pattern ref or explicit spec (Step 3.65)
 - [ ] New-surface tasks carry a concrete `<justification>` (Step 3.5.6)

@@ -242,7 +242,7 @@ Verify:  curl https://{app}.azurewebsites.net/ping
 | Tier 1 `Xrm Capability Guard (getXrm AST scan)` | A `getXrm(...)` value is used for a member its requested capability does not cover, or the analyzer reported a blind spot | Read file:line in the log; request the capability the code calls (or rewrite the shape); run `npx jest src/utils/__tests__/xrmCapabilityUsage.guard.test.ts` in `Spaarke.UI.Components` |
 | Tier 1 smoke / eval / Compose gates | Changed surface broke an integration path | Read the job log; reproduce with the named test project |
 | Tier 1 `Format (changed C# files)` | A changed `.cs` file under `src/` or `tests/` is not whitespace-formatted (usually a `--no-verify` commit) | `dotnet format whitespace . --folder --include <file>...`, commit, push. Check before pushing: `bash scripts/quality/check-changed-cs-format.sh origin/master` |
-| Tier 2 (any) | Format, lint, unit test, ADR compliance, links, stamps | Advisory — does not block, but fix what the PR comment lists |
+| Tier 2 (any) | Format, lint, unit test, ADR compliance, links, stamps | Advisory — fix what the PR comment lists. Only a unit-test verdict of `fail` blocks (`testing-and-code-quality.md`) |
 
 ### View Detailed Logs
 
