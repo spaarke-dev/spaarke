@@ -18,7 +18,8 @@ namespace Sprk.Bff.Api.Api.Rules;
 //   2. the shared record-route filter on the Task. Snooze: Read (owner ruling 2026-12-23, "Snooze by any user who can read"), because it affects the
 //      caller only. Suppress and override: Write, because they change what everyone is told. No Read, an absent Task and a probe fault are one
 //      uniform 404; Read without Write is a 403.
-// While the sweep is off (the default) every request is 503 rules.reminder.off, after the access checks and before anything is read or written.
+// While the sweep is off (the default) a well-formed request is 503 rules.reminder.off, after the access checks and before anything is read or
+// written. A malformed offset or time is a 400 either way.
 public static partial class RulesEndpoints
 {
     /// <summary><c>sprk_event</c>'s entity SET, and the operations asked of the caller on the Task.</summary>

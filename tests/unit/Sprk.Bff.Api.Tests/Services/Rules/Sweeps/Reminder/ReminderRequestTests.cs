@@ -236,7 +236,7 @@ public sealed class ReminderRequestTests
     {
         _world.SetGroup((MissWorld.UserB, false));
         var task = _world.AddTask(Due);
-        foreach (var unknown in new[] { "NOBODY", ReminderResolver.AssigneesRole, MissWorld.UserB.ToString("D") })
+        foreach (var unknown in new[] { "NOBODY", "assignedToExternal", ReminderResolver.AssigneesRole, MissWorld.UserB.ToString("D") })
             (await OverrideAsync(task, "P8D", unknown, Noon(2))).Refusal!.ErrorCode.Should().Be(ReminderRequestCodes.RoleUnknown, unknown);
         _world.Rows.Should().BeEmpty();
 
@@ -367,6 +367,45 @@ public sealed class ReminderRequestTests
         (await SnoozeAsync(task, Noon(7), Noon(6))).Refusal.Should().BeNull();
         await _world.TickAsync(Noon(7).AddMinutes(1));
         _world.Told.Should().Contain(MissWorld.UserP);
+    }
+
+    [Theory(DisplayName = "4473 (uac-r2): a suppression can be taken back beyond the sweep's reach, and when the applied release cannot be read")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASuppressionOutOfReach_CanBeTakenBack(bool releaseUnreadable)
+    {
+        _world.SetReminders(("P6M", InApp, "assignedParalegal1"));
+        var task = _world.AddTask(new DateOnly(2027, 12, 1));
+        (await SuppressAsync(task, Noon(2), "P6M")).Refusal.Should().BeNull();
+        _world.CurrentRelease = new ReleaseContentRead(releaseUnreadable ? ReleaseContentState.Pending : ReleaseContentState.NotFound, null);
+
+        (await OverrideAsync(task, "P6M", null, Noon(2))).Refusal.Should().BeNull();
+        (await OverrideAsync(task, "P5M", null, Noon(2))).Refusal!.ErrorCode.Should().Be(
+            releaseUnreadable ? ReminderRequestCodes.Unavailable : ReminderRequestCodes.OffsetTooFar, "a new reminder is still checked");
+    }
+
+    [Fact(DisplayName = "4473 (uac-r2): an override with no role clears the role named before: only the rule's own recipient is told")]
+    public async Task AnOverrideWithNoRole_ClearsTheNamedRole()
+    {
+        _world.SetGroup((MissWorld.UserB, false));
+        var task = _world.AddTask(Due);
+        (await OverrideAsync(task, "P7D", "DOCKETING_TEAM", Noon(3))).Refusal.Should().BeNull();
+        (await OverrideAsync(task, "P7D", null, Noon(3))).Refusal.Should().BeNull();
+        await _world.TickAsync(Noon(4));
+        _world.Told.Should().Equal(MissWorld.UserP);
+    }
+
+    [Fact(DisplayName = "4473 (uac-r2): a reminder sent for an earlier due date does not refuse an override for the new one")]
+    public async Task AnOverrideAfterTheDueDateMoved_IsAccepted()
+    {
+        _world.SetGroup((MissWorld.UserB, false));
+        var task = _world.AddTask(Due);
+        await _world.TickAsync(Noon(4));
+        _world.Base.Rows[task.Id][EventStateColumns.DueDate] = Due.AddDays(10).ToDateTime(TimeOnly.MinValue);
+
+        (await OverrideAsync(task, "P7D", "DOCKETING_TEAM", Noon(5))).Refusal.Should().BeNull();
+        await _world.TickAsync(Noon(14));
+        _world.Told.Should().Equal(MissWorld.UserP, MissWorld.UserB);
     }
 
     // ── What is refused for every request ──

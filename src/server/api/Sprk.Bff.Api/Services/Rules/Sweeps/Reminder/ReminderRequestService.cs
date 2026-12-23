@@ -128,17 +128,17 @@ internal sealed class ReminderRequestService
             // uac-r2 ruling 2026-12-22: a role that fills the Task's slots means whoever is assigned now, so naming it would tell nobody new.
             if (role is not null && basis.SlotRoles?.Contains(role) == true)
                 return Refuse(ReminderRequestCodes.RoleIsAssignees, "On an assigned task this role means the people assigned to it, who are already told. Name another role.");
-            if (inUse is null)
-                return new Decision(Refusal: Unavailable());
-            if (!Reaches(basis.DueDate, before, [settings.Horizon, .. inUse]))
-                return Refuse(ReminderRequestCodes.OffsetTooFar, "The reminder is further ahead of the due date than reminders are sent.");
 
-            // Taking back a suppression (and asking for that again) always stands: it also holds for the next due date.
+            // Taking back a suppression (and asking for that again) always stands, whatever the release or the reach is now: it also holds for the next due date.
             var standing = basis.Rows.Where(r => r.Offset == offset && (r.Kind is ReminderRowKind.Override or ReminderRowKind.Suppress))
                 .OrderByDescending(r => r.ModifiedOn).ThenBy(r => r.Id).FirstOrDefault();
             var restores = role is null && standing is not null && (standing.Kind == ReminderRowKind.Suppress || string.IsNullOrWhiteSpace(standing.RecipientRole));
             if (restores)
                 return new Decision(Row());
+            if (inUse is null)
+                return new Decision(Refusal: Unavailable());
+            if (!Reaches(basis.DueDate, before, [settings.Horizon, .. inUse]))
+                return Refuse(ReminderRequestCodes.OffsetTooFar, "The reminder is further ahead of the due date than reminders are sent.");
             if (basis.Rows.Any(r => r.Kind == ReminderRowKind.Log && r.RecipientKey == ReminderResolver.AllKey && r.Offset == offset
                                     && r.DueDate == basis.DueDate && r.DeliveredOn is not null))
             {

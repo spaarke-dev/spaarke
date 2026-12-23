@@ -124,6 +124,9 @@ internal sealed class ReminderWorld
 
     public ReleaseContentRead Release { get; set; } = null!;
 
+    /// <summary>The applied release, when it is not the one the Tasks were made from.</summary>
+    public ReleaseContentRead? CurrentRelease { get; set; }
+
     public IReadOnlyList<Guid> Told => Base.Outbox.Select(o => o.GetAttributeValue<EntityReference>("ownerid").Id).ToList();
 
     public static string Body(bool sweep = true, string suppressed = "") => """
@@ -366,7 +369,7 @@ internal sealed class ReminderWorld
             sp.GetRequiredService<ReminderStore>(), new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance))
         {
             ReleaseSource = (_, _) => Task.FromResult(Release),
-            CurrentSource = _ => Task.FromResult(Release),
+            CurrentSource = _ => Task.FromResult(CurrentRelease ?? Release),
         });
         services.AddScoped<ReminderNotifier>();
         services.AddScoped<ReminderSweepService>();
