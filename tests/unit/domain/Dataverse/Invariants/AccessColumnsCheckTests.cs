@@ -281,8 +281,18 @@ public class AccessColumnsCheckTests
     [InlineData("sprk_document")]
     public async Task EverySetMember_OnCreateAndUpdate_GetsRowOnesAnswerElseRowTwosElseTheSupplyTables(string table)
     {
+        // The email document rule runs before row 1: its two marks get that rule's answer, never "omit it" (EmailDocumentLinkCheckTests).
+        string[] marks = table == "sprk_document" ? ["sprk_emailmessageid", "sprk_isemailarchive"] : [];
+        marks.Should().BeSubsetOf(Candidates(table));
+        foreach (var column in marks)
+        {
+            var refused = await Registry.EvaluateAsync(
+                table, [WithOwnerBind(Create(table, "sprk_name", column)), Update(table, "sprk_name", column)], Context);
+            refused.Select(d => d.Code).Should().Equal(EmailDocumentLinkCheck.NoCommunicationCode, EmailDocumentLinkCheck.UndecidedCode);
+        }
+
         var policy = RecordColumnSets.R1TableColumnPolicies[table];
-        foreach (var column in Candidates(table))
+        foreach (var column in Candidates(table).Except(marks))
         {
             var expected = ServerOwnedColumnRule.FirstServerOwnedColumn(table, policy, [column], numberAllowed: true) is { } rowOne
                 ? (rowOne.Code, rowOne.Column)

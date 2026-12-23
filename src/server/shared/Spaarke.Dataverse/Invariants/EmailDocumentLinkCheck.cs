@@ -4,14 +4,20 @@ using Microsoft.Xrm.Sdk;
 namespace Spaarke.Dataverse.Invariants;
 
 /// <summary>
-/// A document that comes from an email or a message is loaded only with the communication it belongs to (spaarke-data-onboarding-r1
-/// task 015 slice 4d-3; uac-r2 ruling, 2026-12-23). Spaarke's own save makes an email document whose communication is not identified
-/// Restricted until it is linked. A load has no such step, so it refuses the row.
+/// No load creates a document that comes from an email or a message yet (spaarke-data-onboarding-r1 task 015 slice 4d-3; uac-r2
+/// ruling, 2026-12-23). Who may see one depends on its communication, and no source row may name that
+/// (<see cref="RecordColumnSupply"/>). Spaarke's own save makes such a document Restricted until it is linked; a load has no such
+/// step. So the row is refused, and a loader leaves the document out of the file.
 /// </summary>
 /// <remarks>
 /// <para><b>What marks one.</b> The row supplies one of <see cref="EmailColumns"/>, or a source type of
 /// <see cref="EmailSourceTypes"/>; a source type of any other kind than an option counts as one (fail closed).</para>
-/// <para><b>Update.</b> Judged only when the payload supplies a mark. The stored communication counts; an unread one refuses.</para>
+/// <para><b>Update.</b> Judged only when the payload supplies a mark. A stored document that names its communication is accepted; one
+/// whose communication was not read is refused.</para>
+/// <para><b>First.</b> It runs before row 1, which refuses some marks and the communication itself and says to omit them: a loader
+/// that did so would load the document as an ordinary one.</para>
+/// <para><b>To open it</b> (uac-r2): the communication gets its own supplier rule, it is already stored or in an earlier chunk, and
+/// it counts among the document's parents for the level.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the BFF's <c>EmailDocumentClassifier</c>, which sorts documents
 /// of a known communication. Extension: it answers another question, and the job cannot reference it. Cost of doing nothing: an
 /// email file whose email is unknown would load as Standard.</para>
@@ -21,10 +27,10 @@ public sealed class EmailDocumentLinkCheck : IRowCheck
     /// <summary>The invariant's name.</summary>
     public const string InvariantName = "EmailDocumentHasItsCommunication";
 
-    /// <summary>Its position among the document's checks: the last.</summary>
-    public const int Order = 290;
+    /// <summary>Its position among the document's checks: before row 1 (<see cref="ServerOwnedColumnsCheck.Order"/>).</summary>
+    public const int Order = 190;
 
-    /// <summary>The document comes from an email or a message, and names no communication.</summary>
+    /// <summary>The document comes from an email or a message, and no stored communication is known for it.</summary>
     public const string NoCommunicationCode = "invariant.email_document.no_communication";
 
     /// <summary>Whether the stored document names a communication was not read.</summary>
@@ -59,19 +65,14 @@ public sealed class EmailDocumentLinkCheck : IRowCheck
             return CheckResult.Accept;
         }
 
-        if (row.Row.Attributes.TryGetValue(CommunicationColumn, out var supplied) && RowSupply.IsSupplied(supplied))
-        {
-            return CheckResult.Accept;
-        }
-
         return row.Operation.ReadStored(CommunicationColumn).State switch
         {
             StoredValueState.Known => CheckResult.Accept,
             StoredValueState.Unread => CheckResult.Reject(UndecidedCode, CommunicationColumn,
                 $"The stored '{CommunicationColumn}' of a document that comes from an email was not read, so it is not written."),
             _ => CheckResult.Reject(NoCommunicationCode, mark,
-                $"'{mark}' says this document comes from an email or a message, and '{CommunicationColumn}' names none. Load the "
-                + "communication first and name it here; who may see the document depends on it."),
+                $"'{mark}' says this document comes from an email or a message. Such documents cannot be loaded yet, because who may "
+                + "see one depends on its communication; leave this document out of the file."),
         };
     }
 

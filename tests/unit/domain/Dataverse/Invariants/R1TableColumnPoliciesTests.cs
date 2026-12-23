@@ -135,6 +135,8 @@ public class R1TableColumnPoliciesTests
         var expected = new List<(string, int, string)>();
         foreach (var table in R1Tables.Order(StringComparer.Ordinal))
         {
+            if (table == "sprk_document")
+                expected.Add((table, EmailDocumentLinkCheck.Order, EmailDocumentLinkCheck.InvariantName));
             expected.Add((table, ServerOwnedColumnsCheck.Order, ServerOwnedColumnsCheck.InvariantName));
             expected.Add((table, AccessColumnsCheck.Order, AccessColumnsCheck.InvariantName));
             expected.Add((table, ColumnSupplyCheck.Order, ColumnSupplyCheck.InvariantName));
@@ -162,9 +164,6 @@ public class R1TableColumnPoliciesTests
                 expected.Add((table, InheritedAccessPermissionDerivation.Order, InheritedAccessPermissionCheck.InvariantName));
                 expected.Add((table, InheritedAccessPermissionCheck.Order, InheritedAccessPermissionCheck.InvariantName));
             }
-
-            if (table == "sprk_document")
-                expected.Add((table, EmailDocumentLinkCheck.Order, EmailDocumentLinkCheck.InvariantName));
         }
 
         entries.Select(e => (e.TableLogicalName, e.Order, e.Invariant.Name)).Should().Equal(expected);

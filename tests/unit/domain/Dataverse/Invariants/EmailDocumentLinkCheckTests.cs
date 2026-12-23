@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
@@ -7,7 +8,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
 
 /// <summary>
-/// A document that comes from an email or a message is loaded only with its communication (<see cref="EmailDocumentLinkCheck"/>,
+/// No load creates a document that comes from an email or a message yet (<see cref="EmailDocumentLinkCheck"/>,
 /// data-onboarding task 015 slice 4d-3, uac-r2 ruling of 2026-12-23).
 /// </summary>
 /// <remarks>Pure functions, and the solution file read as text: <c>tests/unit/domain/**</c> (ADR-038 §2 path 6).</remarks>
@@ -24,7 +25,7 @@ public class EmailDocumentLinkCheckTests
     {
         EmailDocumentLinkCheck.NoCommunicationCode.Should().Be("invariant.email_document.no_communication");
         EmailDocumentLinkCheck.UndecidedCode.Should().Be("invariant.email_document.undecided");
-        EmailDocumentLinkCheck.Order.Should().Be(290);
+        EmailDocumentLinkCheck.Order.Should().Be(190).And.BeLessThan(ServerOwnedColumnsCheck.Order);
         RecordInvariants.Entries.Where(e => e.Invariant is EmailDocumentLinkCheck).Select(e => e.TableLogicalName).Should().Equal(Document);
 
         EmailDocumentLinkCheck.EmailColumns.Should().BeEquivalentTo(RecordColumnSupplyTests.SchemaColumns(Document)
@@ -37,18 +38,33 @@ public class EmailDocumentLinkCheckTests
     }
 
     [Fact]
-    public void EveryMark_NeedsTheCommunication()
+    public async Task ANewDocumentWithAnyMark_IsRefused_ThroughTheRegistry_WithACommunicationOrWithout()
     {
         var marks = EmailDocumentLinkCheck.EmailColumns.Select(c => (c, (object)(c == "sprk_isemailarchive" ? true : "v")))
             .Concat(EmailDocumentLinkCheck.EmailSourceTypes.Select(t => (SourceType, (object)new OptionSetValue(t))))
             .Append((SourceType, 659490004)).ToList();
         foreach (var (column, value) in marks)
         {
-            var refused = Check(new Entity(Document) { [column] = value }, InvariantOperation.Create);
-            (refused.Code, refused.Column).Should().Be((EmailDocumentLinkCheck.NoCommunicationCode, column));
-
-            Check(new Entity(Document) { [column] = value, [Link] = Communication }, InvariantOperation.Create).IsAccepted.Should().BeTrue(column);
+            foreach (var row in new[]
+                     {
+                         new Entity(Document) { ["sprk_name"] = "n", [column] = value },
+                         new Entity(Document) { ["sprk_name"] = "n", [column] = value, [Link] = Communication },
+                     })
+            {
+                var refused = await Decide(row);
+                (refused.Code, refused.Column).Should().Be((EmailDocumentLinkCheck.NoCommunicationCode, column));
+                refused.Reason.Should().Contain("leave this document out of the file").And.NotContainAny("omit", "name it", Link);
+            }
         }
+    }
+
+    [Fact]
+    public async Task WithoutTheMark_TheRowLoads_AndACommunicationAloneIsRowOnesToRefuse()
+    {
+        (await Decide(new Entity(Document) { ["sprk_name"] = "n" })).Code.Should().BeNull();
+        var named = await Decide(new Entity(Document) { ["sprk_name"] = "n", [Link] = Communication });
+        named.IsAccepted.Should().BeFalse("no source row may name a document's communication");
+        (named.Column, named.Code == EmailDocumentLinkCheck.NoCommunicationCode).Should().Be((Link, false));
     }
 
     [Fact]
@@ -77,6 +93,27 @@ public class EmailDocumentLinkCheckTests
         (unread.Code, unread.Column).Should().Be((EmailDocumentLinkCheck.UndecidedCode, Link));
         Check(new Entity(Document) { ["sprk_name"] = "n" }, InvariantOperation.Update(new Entity(Document), StoredColumns.Of("sprk_name")))
             .IsAccepted.Should().BeTrue("the payload marks nothing");
+    }
+
+    /// <summary>Through every registered entry, as the writer hands a new row in; its communication gives it Standard.</summary>
+    private static async Task<InvariantRowDecision> Decide(Entity row)
+    {
+        var handed = RecordNumberFixture.WithOwnerBind(new InvariantRow(row, InvariantOperation.Create)
+        {
+            SuppliedColumns = row.Attributes.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+        });
+        return (await new RecordInvariantRegistry(RecordInvariants.Entries, [new CommunicationGivesStandard()])
+            .EvaluateAsync(Document, [handed], RecordNumberFixture.Context)).Single();
+    }
+
+    private sealed class CommunicationGivesStandard : ReferenceFactLoader<InheritedPermissionKey, InheritedPermission>
+    {
+        public override ReferenceFactKind<InheritedPermissionKey, InheritedPermission> Kind => InheritedPermission.Fact;
+
+        protected override Task<IReadOnlyDictionary<InheritedPermissionKey, InheritedPermission>> LoadAsync(
+            IReadOnlyCollection<InheritedPermissionKey> keys, InvariantWriteContext context, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<InheritedPermissionKey, InheritedPermission>>(
+                keys.ToDictionary(k => k, _ => InheritedPermission.FromTops([100000000])));
     }
 
     private static CheckResult Check(Entity row, InvariantOperation operation) =>
