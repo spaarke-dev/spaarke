@@ -25,7 +25,7 @@ Branch `work/spaarke-rules-engine-r1-t405c`. The brief is `tasks/405c-planner-sc
 - **Another run holds the RaiseRenewal claim.** The confirmation must be read at this delivery, so the handler is asked again (W3 is idempotent on the period), but only for a period with alternatives, at gate Auto, and when the claim was applied by the engine and changed by nobody. Otherwise nobody is asked, the period is not confirmed, and the open Tasks are created. The other run's claim is never released.
 - **A lone side is refused** (`rules.exec.alternative_missing`) before anything is applied: a record with no open alternative (also one stored before the mark existed), and the reverse.
 - **Reported.** The side not created ends `NotChosen`, with the reason as its code. Event 50531 `RenewalPeriodAlternative` is logged once per period and delivery with the same code: `period_not_confirmed`, `period_held_by_switch`, `period_settled` (warnings), `period_abandoned`, `period_open_side_kept` (information). Ids and codes only. The module counts by event id and has no meter, so none was added.
-- **Preview, commit, projection.** Each intent's explanation says it is one of two possibilities and when it applies; the preview has an `alternative` field; the commit answers `NotChosen`. The projection lists both sides. The timeline hides the other side once a Task of one side is recorded, and recalculation then no longer lists it as `Created`.
+- **Preview, commit, projection.** Each intent's explanation says it is one of two possibilities, what one execution creates, and the exceptions; the preview has an `alternative` field; the commit answers `NotChosen`. The projection lists both sides. The timeline hides the other side once a Task of one side is recorded, and recalculation then no longer lists it as `Created`.
 
 **Writes to IP's records and the switch (uac-r2).** This change adds no new write to IP's renewal records and no new caller of W3. The one path is still `RaiseRenewalHandler.ApplyAsync`, which on `e13650f4dc` reads `Rules:IpRenewals:Enabled` itself and refuses when off. The re-ask above goes through that same handler, taken from the registry, so with the switch off there is no handler and no call (`TheSwitchOff_CreatesTheOpenTask_AndNeverCallsIp`, also over a claim another run holds). The two switch tests of the handler itself belong to `e13650f4dc`.
 
@@ -50,8 +50,8 @@ uac-r2 asks that a plan older than the one that holds or last wrote the period n
 
 ### Other changes
 
-- The explanation of each side now also says that neither is created when the period is already finished in the IP record.
-- `spaarke_compute_deadlines` (`Api/Mcp`): the text line of each side ends "one of two possibilities for this period (at most one is created)". `structuredContent` is unchanged.
+- The explanation of each side now also says that neither is created when the period is already finished in the IP record. (Reworded in fix round 1, below.)
+- `spaarke_compute_deadlines` (`Api/Mcp`): the text line of each side ends "one of two possibilities for this period (one execution creates at most one; a later one may create the other)" (fix round 1). `structuredContent` is unchanged.
 - The alternatives table has tests for both open Tasks with an Open answer and with the switch off, and for the record together with both open Tasks under each answer.
 
 ### Checks of this change
@@ -87,7 +87,7 @@ IP's `52ed27911a` (the period's standing on W5 and W3, fact contract 1.6.0) and 
 | Scope (`asset.renewalScope.code`) | Standing instruction | Plan |
 |---|---|---|
 | OFF | not read | Nothing. One informational `ScopeOff` diagnostic. |
-| MONITOR_ONLY | ignored | RaiseRenewal, `/due`, `/grace`. Never `/instruction`. |
+| MONITOR_ONLY | ignored | RaiseRenewal, `/due`, `/grace`. Never `/instruction`. For a rule with no instruction Task type: as before this task, byte for byte. |
 | ENGINE_MANAGED | ASK, PAY_AUTO | As before this task, byte for byte. |
 | ENGINE_MANAGED | DO_NOT_RENEW, period at or above `fromPeriod` (or no `fromPeriod`) | RaiseRenewal and two marked alternatives: `period:N/do-not-pay`, created closed as Abandoned, or the open `/due` and `/grace`. |
 | ENGINE_MANAGED | DO_NOT_RENEW, period below `fromPeriod` | As ASK. |
@@ -95,7 +95,7 @@ IP's `52ed27911a` (the period's standing on W5 and W3, fact contract 1.6.0) and 
 
 - A period paid by another channel is decided first: the period row only, whatever the scope or instruction.
 - The instruction is read for every ENGINE_MANAGED cycle rule, with or without an instruction Task type. The `/instruction` Task still needs `instructionTaskType`. A missing instruction code is a missing fact.
-- Scope and instruction are in the trace only where they change the plan, so an ordinary plan's bytes do not change.
+- **What is in the trace.** For a rule with no instruction Task type: the instruction, only when Do not renew decided the plan, and never the scope. So every other plan of such a rule, Monitor only included, has the bytes and hash it had before this task. For a rule that declares one: as before, except that a Monitor only plan names the scope in place of the instruction.
 
 ## The record Task
 
@@ -148,7 +148,7 @@ BFF work stays in the rules engine's existing executor, creator and sweep (`bff-
 - **Undo waits for a Failed run.** Undoing a completion whose run ended Failed on an owed period answers "evaluation pending" until the run is re-driven, as for any Failed run.
 - **A race.** The open side is looked up just before the record is created. Two runs of one Action that get different answers in that moment can create both. The result is an extra closed row, never a missing open Task.
 - **A rule version change** gives the open Tasks new intent ids. Until recalculation is applied (which claims them), an earlier version's open Tasks do not count as existing. The same is true of every Task today (413a, D7).
-- **When a later run asks W3 again, or a Failed run is re-driven,** it re-sends the period from its stored plan, so W3 may update an open row's dates, as any re-send does. See "An older plan's dates" below.
+- **When a later run asks W3 again, or a Failed run is re-driven,** it sends the period from its own plan (a re-driven run: its stored plan). While the period's row is open, W3 then writes that plan's dates on it and on the right's next renewal date, as any re-send does; a row that is no longer open is not changed. See "An older plan's dates" above.
 - **If the registry is bypassed with the switch off**, `e13650f4dc`'s handler refuses, and a refused renewal takes both sides along. Through the registry the open Tasks are created.
 - **The MCP preview tool** does not return the `alternative` field. Its text line and its explanation both say that the item is one of two possibilities.
 - `IpRenewalDecisionWriter.cs` was edited at its three construction sites only, to compile with the required field.
@@ -234,3 +234,63 @@ Each fault was put into the code, the tests run, and the file restored and compa
 | L5 The explanation drops the alternative | 1 |
 | L6 The projection drops the side | 1 |
 | G1 The golden suite ignores the side | 3 |
+
+## Fix round 1 on the landing branch (2026-12-22)
+
+Six review points. What a plan holds and what an execution creates are unchanged, except the texts (point 5) and one trace step (point 6).
+
+**What one execution creates for a do-not-renew period**, read from `PlanExecutor` (`blockedPeriods`, `ChooseSideAsync`). The texts, the POML and this table say the same:
+
+| State | Record | Open Tasks |
+|---|---|---|
+| The IP record takes the period and W5 confirms that it stands abandoned | created | not created |
+| The IP record takes the period and does not confirm (W5 refuses, decides nothing, or answers Open) | not created | created |
+| Renewals are not switched on in this environment | not created | created |
+| An open Task of this plan already exists | not created | kept; a missing one is created, unless the period is finished or refused |
+| The period is already finished in the IP record | not created | not created |
+| The IP record refuses the period (W3, final) | not created | not created; the run records the refusal |
+| The IP module cannot answer | not created | not created; the run is retried, then ends Failed |
+| A setting holds Tasks for a person | not created | an item waits for the person, if the open side is chosen |
+
+A later execution may get another answer, so both sides can come to exist.
+
+1. **The scripted Dataverse answers only the columns a query selects.** `DoNotRenewExecutionTests` uses IP's helper `QueriedColumns.Of` (merged with `b87c2d4af2`). New cases: the right lapses between W3's write and W5's read (`TheRightLapsesBeforeIpReadsIt_CreatesNeitherSide`), and a Decision Record made on a person's behalf or naming a decider (`IpReadsOpen_CreatesTheOpenTasks`).
+2. **Projection.** `DoNotRenew_FromALaterPeriod_EndsTheProjectionThere`: grant 2025-02-18, fromPeriod 2.
+3. **When IP is not asked again.** `AHeldRenewalClaimOfAnotherRun_IsNotAskedAgain`; `ARenewalHeldByItsOwnGate_IsNotAskedAgain` (Draft, Confirm, Manual).
+4. **Guard.** `EngineRightStampGuardTests`: only `PlanExecutor.ClaimOf` sets `EngineEventCreate.Closed` or builds an `EngineEventClosed` (IL, so initialisers and `with` count).
+5. **Texts.** `IntentText.AlternativeLine` and `ComputeDeadlinesTool.AlternativeText`.
+6. **Trace.** A Monitor only plan names the scope only when the rule declares an instruction Task type. No golden or fixture file changed.
+
+### Seeded faults (each file restored and compared by hash)
+
+Dropped columns in `IpRenewalDecisionWriter`, run over `DoNotRenewExecutionTests`, `IpRenewal*` and `RaiseRenewalHandlerTests` (1,002 tests, all green with no seed):
+
+| Column list | Dropped column | Failing | Of the engine's tests, for example |
+|---|---|---|---|
+| The renewal row (`:101`) | `sprk_outcome`; `sprk_decision`; `sprk_decisionactor`; `sprk_decidedon`; `sprk_pipeline` | 35; 61; 40; 42; 4 | `IpReadsSettled_CreatesNeitherSide`, `ASecondDelivery_CreatesNothing` |
+| | `versionnumber` | 249 | `TheAlternativesTable` |
+| | `sprk_decidedbyid`; `sprk_graceperiodend`; `sprk_officetimezone`; `createdonbehalfby`; `sprk_paidon` | 9; 3; 2; 1; 1 | none: IP's own tests catch them |
+| | `sprk_designitemid`; `sprk_periodnumber`; `sprk_periodscovered` | 0 | not caught by either |
+| The Decision Record (`:523`) | `createdby`, `sprk_regardingipright`, `sprk_actioncode`, `sprk_decidedon`, `sprk_factsnapshot` | 11 each | `ASecondDelivery_CreatesNothing` |
+| | `createdonbehalfby`; `sprk_confirmedby` | 2; 2 | `IpReadsOpen_CreatesTheOpenTasks`, only these |
+| The right (`:637`) | `statecode`; `sprk_lifecycle`; `sprk_closedreasonid` | 326; 9; 5 | `TheRightLapsesBeforeIpReadsIt_CreatesNeitherSide` for the last two |
+
+| Other fault | Failing tests |
+|---|---|
+| The projection does not stop at a later do-not-renew period; at the first one | 1 (the new test); 2 |
+| A held claim of another run is asked under; a RaiseRenewal its own gate holds is asked | 1; 3 |
+| `Closed` set in another method of `PlanExecutor`; `EngineEventClosed` built in another class | 1; 1 (the guard) |
+| The scope is always in a Monitor only trace | 4 |
+| The earlier explanation text | `ExplainIntent_Alternatives` |
+
+### Checks
+
+`-p:NuGetAudit=false -warnaserror`: `Sprk.Bff.Api.Tests`, `Spaarke.ArchTests`, `Spaarke.Rules.Tests` and `Spaarke.Rules.Cli.Tests` build with 0 warnings and 0 errors.
+
+| Suite | Result |
+|---|---|
+| `Spaarke.Rules.Tests`; `Spaarke.Rules.Cli.Tests` | 2,710 passed; 191 passed |
+| BFF tests: Rules, Ip, Mcp (with `tests/integration/data-mutation/Ip`) | 17,131 passed, 15 skipped |
+| ArchTests: engine rows, event state, rules, IP renewals, IL scan | 325 passed. Not the full suite. |
+
+rework: fix-round-1 task 405c

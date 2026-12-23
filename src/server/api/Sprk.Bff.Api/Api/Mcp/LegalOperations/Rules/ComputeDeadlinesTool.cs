@@ -46,8 +46,8 @@ internal sealed class ComputeDeadlinesTool : McpToolDefinition
         + "Not for: creating, changing, confirming or closing docket items or Tasks; explaining an existing Task (use spaarke_explain_deadline); "
         + "only the list of rules that apply (use spaarke_list_applicable_rules).";
 
-    /// <summary>Said on the line of each side of a renewal period the client does not renew: both are listed, and one at most is created.</summary>
-    internal const string AlternativeText = "one of two possibilities for this period (at most one is created)";
+    /// <summary>Said on the line of each side of a renewal period the client does not renew: both are listed, one execution creates one side at most, and a later one may create the other.</summary>
+    internal const string AlternativeText = "one of two possibilities for this period (one execution creates at most one; a later one may create the other)";
 
     private static readonly JsonElement InputSchema = RulesToolSupport.ActionInputSchema();
 

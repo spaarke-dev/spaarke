@@ -432,6 +432,42 @@ public sealed partial class DoNotRenewExecutionTests
         Members().Should().Equal(claimed == "same" ? RecordMember : DueMember);
     }
 
+    [Fact(DisplayName = "405c must-not-fire: another run's RaiseRenewal claim that still awaits a person is no raised period: IP is not asked under it, and the open Task is created")]
+    public async Task AHeldRenewalClaimOfAnotherRun_IsNotAskedAgain()
+    {
+        var plan = Plan(await ContentAsync());
+        await ExecuteAsync(RaiseGated(plan with { Intents = [plan.Intents[0]] }, ContentGate.Confirm), Run);
+        Choice(_world.Rows.Values.Single(), EngineEventColumns.ConfirmationState).Should().Be((int)EngineConfirmationState.Pending, "the test's premise");
+        var asked = Confirming();
+
+        var result = await ExecuteAsync(plan, LaterRun, asked);
+
+        asked.Calls.Should().Be(0);
+        _world.Renewals.Should().Be(0, "W3 is not called");
+        result.Intents![0].State.Should().Be(nameof(IntentState.AlreadyApplied));
+        Members().Should().Equal(DueMember);
+    }
+
+    [Theory(DisplayName = "405c must-not-fire: a RaiseRenewal whose own gate holds it for a person does not ask IP, also over a claim another run applied; the open Task is created")]
+    [InlineData(ContentGate.Draft)]
+    [InlineData(ContentGate.Confirm)]
+    [InlineData(ContentGate.Manual)]
+    public async Task ARenewalHeldByItsOwnGate_IsNotAskedAgain(ContentGate gate)
+    {
+        var plan = Plan(await ContentAsync());
+        await ExecuteAsync(plan, Run, new AnsweringRenewal(_world, IpRenewalPeriodStanding.Settled));
+        Choice(_world.Rows.Values.Single(), EngineEventColumns.ConfirmationState).Should().Be((int)EngineConfirmationState.AutoCreated, "the test's premise");
+        var reads = _world.RenewalReads;
+        var asked = Confirming();
+
+        var result = await ExecuteAsync(RaiseGated(plan, gate), LaterRun, asked);
+
+        asked.Calls.Should().Be(0);
+        _world.RenewalReads.Should().Be(reads, "W3 is not called");
+        result.Intents![0].State.Should().Be(nameof(IntentState.AlreadyApplied));
+        Members().Should().Equal(DueMember);
+    }
+
     [Fact(DisplayName = "405c must-fire: a period another run raised, refused by IP when asked again, takes both sides along")]
     public async Task ARefusalOverAnotherRunsClaim_CreatesNeitherSide()
     {
@@ -518,6 +554,10 @@ public sealed partial class DoNotRenewExecutionTests
             Intents = [.. plan.Intents, due with { MemberKey = GraceMember, IntentId = IntentId.Compute(Action.ToString("D"), due.Rule, IntentKind.CreateTask, GraceMember) }],
         };
     }
+
+    /// <summary>The plan with its RaiseRenewal intent alone at <paramref name="gate"/>.</summary>
+    private static OutcomePlan RaiseGated(OutcomePlan plan, ContentGate gate) =>
+        plan with { Intents = plan.Intents.Select(i => i is RaiseRenewalIntent raise ? raise with { Gate = gate } : i).ToList() };
 
     private static int? Choice(Entity row, string column) => row.GetAttributeValue<OptionSetValue>(column)?.Value;
 
@@ -669,6 +709,7 @@ public sealed partial class DoNotRenewExecutionTests
         private readonly ProcessLocalScheduledJobLease _lease = new();
         private readonly Dictionary<Guid, Entity> _renewals = [];
         private readonly Entity _right;
+        private readonly Entity _lapsed = new(IpStatusRules.ClosedReasonTable, Guid.NewGuid()) { ["sprk_code"] = IpRenewalDecisionWriter.LapsedClosedReasonCode };
 
         public World()
         {
@@ -686,7 +727,7 @@ public sealed partial class DoNotRenewExecutionTests
                         RenewalReads++;
                     if (RecordReadsFault && q.EntityName == IpRenewalDecisionWriter.RecordTable)
                         throw new TimeoutException("dataverse");
-                    return new EntityCollection(Table(q.EntityName).Where(r => q.Criteria.Conditions.All(c => Matches(r, c))).Select(Copy).ToList());
+                    return Shared.Ip.QueriedColumns.Of(q, new EntityCollection(Table(q.EntityName).Where(r => q.Criteria.Conditions.All(c => Matches(r, c))).ToList()));
                 });
             Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
@@ -696,6 +737,12 @@ public sealed partial class DoNotRenewExecutionTests
                     foreach (var request in requests)
                         Apply(request);
                     Transactions.Add(requests);
+                    if (RightLapsesAfterAWrite)
+                    {
+                        _right[IpStatusRules.LifecycleColumn] = new OptionSetValue((int)IpStatusRules.ClosedLifecycle);
+                        _right[IpStatusRules.ClosedReasonColumn] = new EntityReference(IpStatusRules.ClosedReasonTable, _lapsed.Id);
+                    }
+
                     return Task.CompletedTask;
                 });
             Standing = new Integration.DataMutation.Ip.IpRenewalDecisionWriterTests.StandingRecords(Records, RecordWriter);
@@ -713,6 +760,9 @@ public sealed partial class DoNotRenewExecutionTests
 
         /// <summary>Reads of the Decision Records fault, so W5 cannot find the record of an abandonment it already wrote.</summary>
         public bool RecordReadsFault { get; set; }
+
+        /// <summary>The right is closed as lapsed right after a committed write: between W3's own read of it and W5's.</summary>
+        public bool RightLapsesAfterAWrite { get; set; }
 
         /// <summary>How often IP's writers read the renewal rows: they do on every call.</summary>
         public int RenewalReads { get; private set; }
@@ -824,6 +874,7 @@ public sealed partial class DoNotRenewExecutionTests
             IpRenewalPeriodWriter.RightTable => [_right],
             IpRenewalPeriodWriter.Table => _renewals.Values,
             IpRenewalDecisionWriter.RecordTable => Records.Values,
+            IpStatusRules.ClosedReasonTable => [_lapsed],
             "sprk_ipfamily" => [],
             _ => throw new InvalidOperationException($"Unexpected query of {name}"),
         };
