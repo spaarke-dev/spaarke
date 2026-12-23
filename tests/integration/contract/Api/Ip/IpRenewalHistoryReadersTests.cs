@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using NodaTime;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ip;
@@ -227,6 +228,42 @@ public sealed class IpRenewalHistoryReadersTests
 
         (await DocumentAsync(scenario, IpFactsScenario.WalledTarget)).GetProperty("renewal").ValueKind.Should().Be(JsonValueKind.Null);
         (await W3Async(scenario, 4, IpFactsScenario.WalledTarget)).Should().Be(IpRenewalPeriodRules.WrittenCode);
+    }
+
+    [Fact]
+    public async Task AMovedRowOfTheLastPeriod_IsFoundFromTheRightItCameFrom()
+    {
+        var scenario = Scenario();
+        scenario.World.Row("sprk_ipright", Right)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", Parent);
+        scenario.AddRight(Parent, IpFactsScenario.FamilyId, "2020-01-01")["statecode"] = InMemoryEntityWorld.Opt(0);
+        IpRenewalRowId.MaxPeriod.Should().Be(200);
+        Entity Moved(Guid from) => Store(scenario, IpRenewalHistoryCases.With(
+            IpRenewalHistoryCases.Row(from, IpRenewalRowId.MaxPeriod), "sprk_rightid", IpRenewalHistoryCases.Right(IpRenewalHistoryCases.OtherRight)));
+
+        Moved(Parent);
+        Unavailable(await DocumentAsync(scenario)).Should().Equal("parent.lastPaidPeriod", "parent.lastPaidOn");
+        await AssertW3Refuses(scenario, Parent);
+        (await W3Async(scenario, 4)).Should().Be(IpRenewalPeriodRules.WrittenCode, "the right itself has no row");
+
+        Moved(Right);
+        Unavailable(await DocumentAsync(scenario)).Should().Equal("renewal", "parent.lastPaidPeriod", "parent.lastPaidOn");
+        await AssertW3Refuses(scenario, Right);
+    }
+
+    [Fact]
+    public async Task AHistoryOfMoreThanFiftyRows_IsJudgedWhole()
+    {
+        var scenario = Scenario();
+        for (var period = 1; period <= 60; period++)
+            Store(scenario, IpRenewalHistoryCases.Row(Right, period, 100000000));
+
+        var renewal = (await DocumentAsync(scenario)).GetProperty("renewal");
+        (Number(renewal, "lastRecordedPeriod"), Number(renewal, "lastPaidPeriod")).Should().Be((60, 60));
+        (await W3Async(scenario, 61)).Should().Be(IpRenewalPeriodRules.WrittenCode);
+
+        Store(scenario, IpRenewalHistoryCases.Row(Right, 61, creator: IpRenewalHistoryCases.OtherApplication));
+        Unavailable(await DocumentAsync(scenario)).Should().Equal("renewal");
+        await AssertW3Refuses(scenario, Right);
     }
 
     [Fact]

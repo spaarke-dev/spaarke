@@ -148,6 +148,13 @@ public class IpRenewalHistoryTests
         IpRenewalHistory.OpenPeriod(history, Item).Should().Be(8);
     }
 
+    [Fact]
+    public void WithTwoOpenPeriods_TheLowestIsTheOpenOne_WhateverTheOrderOfTheRows()
+    {
+        IpRenewalHistory.OpenPeriod(Readable(Row(7), Row(5, IpFactCodes.OutcomeOnHold), Row(9)), null).Should().Be(5);
+        IpRenewalHistory.OpenPeriod(Readable(Row(5), Row(7)), null).Should().Be(5);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

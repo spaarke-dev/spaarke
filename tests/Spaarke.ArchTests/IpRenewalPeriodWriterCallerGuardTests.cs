@@ -194,8 +194,9 @@ public class IpRenewalPeriodWriterCallerGuardTests
         ["Spaarke.Dataverse/Ip/IpInvariants.cs"] = "the registry of that check",
     };
 
+    /// <summary>The table as a string, or in single quotes inside one (FetchXML), or as a constant.</summary>
     private static readonly Regex NamesRenewalTable = new(
-        "\"sprk_iprenewals?\"|\\bIpRenewal(?:PeriodWriter|Rules|RowIdCheck)\\.Table\\b", RegexOptions.CultureInvariant);
+        "[\"']sprk_iprenewals?[\"']|\\bIpRenewal(?:PeriodWriter|Rules|RowIdCheck)\\.Table\\b", RegexOptions.CultureInvariant);
 
     private static readonly Regex MakesAnAnswer = new(@"new\s+IpRenewalJudgedHistory\s*<[^>]*>\s*\.\s*(?:Readable|Unreadable)\b", RegexOptions.CultureInvariant);
 
@@ -234,6 +235,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
                  {
                      "var q = new QueryExpression(\"sprk_iprenewal\");", "var rows = await http.GetAsync(\"sprk_iprenewals\");",
                      "var q = new QueryExpression(IpRenewalPeriodWriter.Table);", "var q = new QueryExpression(IpRenewalRules.Table);",
+                     "var f = new FetchExpression(\"<fetch><entity name='sprk_iprenewal'><all-attributes/></entity></fetch>\");",
                  })
             Assert.Single(Of("Ip/NewReader.cs", named));
         Assert.Single(Of("Ip/IpFactSource.cs", "var h = new IpRenewalJudgedHistory<IpFactRenewal>.Readable([], []);"));
@@ -242,6 +244,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         Assert.Empty(Of("Ip/Renewals/IpRenewalHistorySource.cs", "var q = new QueryExpression(IpRenewalPeriodWriter.Table);"));
         Assert.Empty(Of("Ip/Renewals/IpRenewalHistory.cs", "return new IpRenewalJudgedHistory<T>.Readable(counted, ids);"));
         Assert.Empty(Of("Ip/NewReader.cs", "// new QueryExpression(\"sprk_iprenewal\")"));
+        Assert.Empty(Of("Ip/NewReader.cs", "var f = \"<entity name='sprk_iprenewalfee'>\";"));
         Assert.Empty(Of("Ip/NewReader.cs", "var q = new QueryExpression(\"sprk_iprenewalfee\"); if (h is IpRenewalJudgedHistory<IpFactRenewal>.Readable r) { }"));
     }
 
