@@ -41,3 +41,9 @@ Measure before and after on the same kind of Change, by call count and time.
 One family walk instead of two where that is safe, plus three approved groups of repeats. The call inventory and uac-r2's binding rulings are in the local file `word-add-in-166-call-inventory.md` in this session group's shared notes folder (kept out of the public repo). Read both before building.
 
 Expected after steps 1 and 2: a Change of about 18-20 s. Going lower needs finishing part of the work after the response (owner decision plus uac-r2) or shorter distance to Dataverse.
+
+## Task 166 step 2: known limits after a fault (agreed with uac-r2, 2026-12-23)
+
+- **A prerequisite team cannot be read** (the Secure Record owner team or the External Collaborators unit or team): nothing can be decided, so nothing is retried in the request. The two-minute share job finishes the email's step too, a removal included. This is how it was before step 2.
+- **Documents that fault:** after a shared walk with a fault, each waiting document is walked on its own until the second one faults. The share job takes the rest. Only a grant can be waiting there: a document waits only when the strict share read showed it shared with nobody and nothing is filed under it.
+- **The email** comes first, and its own fault does not count toward that bound.
