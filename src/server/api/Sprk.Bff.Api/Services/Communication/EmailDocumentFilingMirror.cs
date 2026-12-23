@@ -451,7 +451,7 @@ public sealed partial class EmailDocumentFilingMirror
         {
             await _children.AfterRefileAsync(
                 CommunicationTable, request.RecordId, wasIsolated, RefileThreadStep.Reconcile, request.SecureExitCaller, answer,
-                CancellationToken.None, request.LookupCache, request.ParallelFamilyProbes).ConfigureAwait(false);
+                CancellationToken.None, request.LookupCache, request.ParallelFamilyProbes, request.DeferredWalks).ConfigureAwait(false);
         }
 
         return answer;
@@ -1592,6 +1592,7 @@ public sealed partial class EmailDocumentFilingMirror
                     ExpectParentsUnchanged = ParentsUnchangedBy(document, changes),
                     LookupCache = request?.LookupCache,
                     ParallelFamilyProbes = request?.ParallelFamilyProbes ?? false,
+                    DeferredWalks = request?.DeferredWalks,
                 },
                 CancellationToken.None).ConfigureAwait(false);
             if (outcome.IsWritten)

@@ -634,6 +634,38 @@ public class SecureChildShareReconciliationJobExternalPassTests
         _jobLog.Single(LogLevel.Warning, "[EXTERNAL-TEAM-SHARE] run=", ("RunId", _lastRunId), ("Count", 2), ("Cap", Job.MaxExternalCarried));
     }
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 166: a filing change that faults may leave a removal under a re-filed document
+    /// to this job. The document is the only row of its family that changed, so the job must list it itself.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_AChangedDocument_IsListedByTheJobItself_AndItAndWhatIsUnderItLoseTheirShares()
+    {
+        var document = Row(1);
+        var version = Row(2);
+        _world.OrdinaryChild("sprk_document", document, ("sprk_matter", MatterTable, Matter));
+        _world.OrdinaryChild("sprk_fileversion", version, ("sprk_document", "sprk_document", document));
+        var untouched = FiledEvent(3);
+        var job = NewJob();
+        await RunExternalAsync(job);
+        (string Table, Guid Id)[] rows = [("sprk_document", document), ("sprk_fileversion", version), (Event, untouched)];
+        int? TeamShareOn(string table, Guid id) => _shares.MaskOf(table, id, DataversePrincipalRef.Team(ExternalTeam));
+        rows.Select(r => TeamShareOn(r.Table, r.Id)).Should().NotContainNulls("the instance-start sweep shared all three");
+
+        foreach (var (table, id) in rows)
+            _visibility.Hides(table, id);
+        _world.Modified("sprk_document", document, (T0 + TimeSpan.FromMinutes(1)).UtcDateTime);
+        _time.Advance(TimeSpan.FromMinutes(2));
+        var (run, external) = await RunExternalAsync(job);
+
+        run.Success.Should().BeTrue();
+        Int(external, "swept").Should().Be(0, "no sweep in this run");
+        Int(external, "listed").Should().Be(1, "the document is the only row changed in the window");
+        TeamShareOn("sprk_document", document).Should().BeNull();
+        TeamShareOn("sprk_fileversion", version).Should().BeNull("filed under the document");
+        TeamShareOn(Event, untouched).Should().NotBeNull("an unchanged row beside the document is not looked at before the sweep");
+    }
+
     [Fact]
     public async Task ExecuteAsync_AFamilyWalkThatStopsShort_IsWalkedAgainNextRun_AndBringsTheFamilyIntoLine()
     {

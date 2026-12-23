@@ -315,9 +315,11 @@ internal sealed record UnfiledCommunicationFacts(Guid CommunicationId, Guid? Cre
 /// (<c>DecisionCommitTeamWriteGuardTests</c>); the steps run one after another, so one caller at a time reads through it. The
 /// other callers of that handler (the document PUT, the invoice submission), every other re-file writer and the jobs hand none
 /// and read as before, and the reconciler's own pass (<c>SecureChildReconciler.Pass</c>) keeps its own instance, never this
-/// one. "Is this team (or this row's owner) the Secure Record owner team" (<c>IsSecureOwnerTeamAsync</c>,
-/// <c>IsSecureTeamOwnedAsync</c>) is still asked each time: those readers take no instance (review F4). Only a request's instance
-/// is accepted there (<see cref="RequireRequestScoped"/>).
+/// one. "Is this team (or this row's owner) the Secure Record owner team" takes no instance in <c>IsSecureOwnerTeamAsync</c> and
+/// <c>IsSecureTeamOwnedAsync</c> (review F4). This route asks <c>IsFoundSecureOwnerTeamAsync</c> and
+/// <c>IsOwnedByFoundSecureTeamAsync</c>, which compare the owner, read each time, with a Secure owner team already FOUND here
+/// (<see cref="FoundSecureOwnerTeam"/>), and ask those readers when none was. Only a request's instance is accepted there
+/// (<see cref="RequireRequestScoped"/>).
 /// Accepted limit (uac-r2): if an administrator replaces the Secure Record owner team while such a request runs, the request
 /// finishes on the answer it read first, and the two-minute share job corrects the shares.</para>
 /// <para><b>What is kept.</b> In a request's instance, only a successful, non-empty answer: a fault, a cancellation, "not found", "ambiguous" and a
@@ -443,6 +445,16 @@ public sealed class RecordOwnerLookupCache
     internal Task<(Guid? TeamId, string? Refusal)> SecureOwnerTeamAsync(
         string businessUnitName, string teamName, Func<Task<(Guid? TeamId, string? Refusal)>> read) =>
         OnceAsync(_secureOwnerTeams, (businessUnitName, teamName), read, a => a.TeamId is { } id && id != Guid.Empty && a.Refusal is null);
+
+    /// <summary>Task 166: the Secure Record owner team this instance has already FOUND under those names; <see langword="null"/>
+    /// when it holds none. Never reads and never waits: a caller that gets <see langword="null"/> asks for itself.</summary>
+    internal Guid? FoundSecureOwnerTeam(string businessUnitName, string teamName) =>
+        RequestScoped
+        && _secureOwnerTeams.TryGetValue((businessUnitName, teamName), out var entry)
+        && entry is { IsValueCreated: true, Value: { IsCompletedSuccessfully: true, Result: { TeamId: { } id, Refusal: null } } }
+        && id != Guid.Empty
+            ? id
+            : null;
 
 
     /// <summary>
@@ -1495,6 +1507,12 @@ public sealed record RecordReparent
     /// <see langword="false"/>: one by one, as before.
     /// </summary>
     internal bool ParallelFamilyProbes { get; init; }
+
+    /// <summary>
+    /// Task 166: the same request's documents whose family walk is left to the one after the communication's own re-file
+    /// (<see cref="Sprk.Bff.Api.Services.Access.DeferredFamilyWalks"/>). <see langword="null"/>: each is walked where it is re-filed.
+    /// </summary>
+    internal Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? DeferredWalks { get; init; }
 
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 154 (uac-r2 review R2-S5): the writer states that the change moves no parent — it moves the
@@ -4646,10 +4664,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 + "cannot be decided"), false, null);
         }
 
+        var rows = new SecureExitRows(); // this check's walks go over the same rows; each is read once
         (IReadOnlyList<RecordOwnershipParent> Roots, RecordOwnershipParent? TooDeepAt) none =
             (Array.Empty<RecordOwnershipParent>(), null);
-        var before = removesAParent ? await SecureRootsAboveAsync(filedUnderBefore, secureBu.Id, ct).ConfigureAwait(false) : none;
-        var after = removesAParent ? await SecureRootsAboveAsync(filedUnderAfter, secureBu.Id, ct).ConfigureAwait(false) : none;
+        var before = removesAParent ? await SecureRootsAboveAsync(filedUnderBefore, secureBu.Id, rows, ct).ConfigureAwait(false) : none;
+        var after = removesAParent ? await SecureRootsAboveAsync(filedUnderAfter, secureBu.Id, rows, ct).ConfigureAwait(false) : none;
         if ((before.TooDeepAt ?? after.TooDeepAt) is { } tooDeep)
         {
             return (RecordOwnerResolution.Refused(
@@ -4666,8 +4685,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // caller. A caller without Full Access on the record is refused here, before anything is written.
         if (removesAnOwnParent)
         {
-            var ownRootsBefore = await SecureRootsAboveAsync(ownBefore, secureBu.Id, ct).ConfigureAwait(false);
-            var ownRootsAfter = await SecureRootsAboveAsync(ownAfter, secureBu.Id, ct).ConfigureAwait(false);
+            var ownRootsBefore = await SecureRootsAboveAsync(ownBefore, secureBu.Id, rows, ct).ConfigureAwait(false);
+            var ownRootsAfter = await SecureRootsAboveAsync(ownAfter, secureBu.Id, rows, ct).ConfigureAwait(false);
             if ((ownRootsBefore.TooDeepAt ?? ownRootsAfter.TooDeepAt) is { } ownTooDeep)
             {
                 return (RecordOwnerResolution.Refused(
@@ -4685,8 +4704,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // thread move acts for the same person, round 7a). A caller without Full Access on it is refused.
         if (threadTheReconcileMayLeave.Count > 0)
         {
-            var threadRoots = await SecureRootsAboveAsync(threadTheReconcileMayLeave, secureBu.Id, ct).ConfigureAwait(false);
-            var keptByOwn = await SecureRootsAboveAsync(ownAfter, secureBu.Id, ct).ConfigureAwait(false);
+            var threadRoots = await SecureRootsAboveAsync(threadTheReconcileMayLeave, secureBu.Id, rows, ct).ConfigureAwait(false);
+            var keptByOwn = await SecureRootsAboveAsync(ownAfter, secureBu.Id, rows, ct).ConfigureAwait(false);
             if ((threadRoots.TooDeepAt ?? keptByOwn.TooDeepAt) is { } threadTooDeep)
             {
                 return (RecordOwnerResolution.Refused(
@@ -4766,7 +4785,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         var rootsAfter = after.Roots;
         if (!removesAParent)
         {
-            var walked = await SecureRootsAboveAsync(filedUnderAfter, secureBu.Id, ct).ConfigureAwait(false);
+            var walked = await SecureRootsAboveAsync(filedUnderAfter, secureBu.Id, rows, ct).ConfigureAwait(false);
             rootsAfter = walked.TooDeepAt is null ? walked.Roots : Array.Empty<RecordOwnershipParent>();
         }
 
@@ -4785,6 +4804,19 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     };
 
     /// <summary>
+    /// Task 166: the rows ONE call of <see cref="RefuseUnlessPermittedToLeaveSecureRootsAsync"/> has read, shared by its walks
+    /// (the same parents before and after the change, up to seven walks). Never handed out of that call: the owner resolution,
+    /// another record's check and a retry read for themselves. Only a row that was found is kept; a missing row and a fault
+    /// are read again.
+    /// </summary>
+    private sealed class SecureExitRows
+    {
+        public Dictionary<RecordOwnershipParent, ParentFacts> Facts { get; } = [];
+
+        public Dictionary<RecordOwnershipParent, IReadOnlyList<RecordOwnershipParent>> Filings { get; } = [];
+    }
+
+    /// <summary>
     /// The secure ROOTS (the three <c>sprk_issecure</c> tables) that <paramref name="parents"/> sit under: each parent
     /// that is such a root and is owned in the Secure Record business unit or flagged <c>sprk_issecure</c>, and — for a
     /// parent that is itself a child — the secure roots above what IT is filed under, up to <see cref="MaxLineageDepth"/>
@@ -4793,7 +4825,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// fault propagates.
     /// </summary>
     private async Task<(IReadOnlyList<RecordOwnershipParent> Roots, RecordOwnershipParent? TooDeepAt)> SecureRootsAboveAsync(
-        IEnumerable<RecordOwnershipParent> parents, Guid? secureBuId, CancellationToken ct)
+        IEnumerable<RecordOwnershipParent> parents, Guid? secureBuId, SecureExitRows rows, CancellationToken ct)
     {
         static RecordOwnershipParent Normalize(RecordOwnershipParent p) =>
             p with { EntityLogicalName = p.EntityLogicalName.Trim().ToLowerInvariant() };
@@ -4813,14 +4845,26 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 if (SecureFlaggedRoots.Contains(node.EntityLogicalName))
                 {
                     // Live facts only: F3 asks which secure roots the row leaves NOW (no planned-owner overlay).
-                    var fact = await ReadParentAsync(node, plannedOwningTeams: null, committedReads: true, ct)
-                        .ConfigureAwait(false);
+                    if (!rows.Facts.TryGetValue(node, out var fact))
+                    {
+                        fact = await ReadParentAsync(node, plannedOwningTeams: null, committedReads: true, ct)
+                            .ConfigureAwait(false);
+                        if (fact is not null)
+                            rows.Facts[node] = fact;
+                    }
+
                     if (fact is not null && (fact.FlaggedSecure || (secureBuId is { } sbu && fact.BusinessUnitId == sbu)))
                         roots.Add(node);
                 }
                 else if (IsReparentableChild(node.EntityLogicalName))
                 {
-                    var filing = await ReadOwnershipParentsOfAsync(node, committedReads: true, ct).ConfigureAwait(false);
+                    if (!rows.Filings.TryGetValue(node, out var filing))
+                    {
+                        filing = await ReadOwnershipParentsOfAsync(node, committedReads: true, ct).ConfigureAwait(false);
+                        if (filing is not null)
+                            rows.Filings[node] = filing;
+                    }
+
                     if (filing is not null)
                         next.AddRange(filing.Select(Normalize));
                 }
