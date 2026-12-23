@@ -16,8 +16,8 @@
 | **Owner questions OPEN (repeat both, and the build 97 go, in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (1 of 2; don't duplicate)
-- Rules 405b part 2, pass 2 of 2 (bba0a9099e, copy `r405b2-p2`). Result to local_4d54f7e0.
+## Agents running (0 of 2; don't duplicate)
+- None.
 
 ## Review queue, in order
 1. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
@@ -25,13 +25,13 @@
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
 ## Waiting for a peer (I check only the fix diff)
-- Rules 405b part 2: pass 1 on bba0a9099e gave CHANGES (F1 paid elsewhere on an open row, F2 retryable refusal treated as final), sent; one commit after pass 2, then I read it.
+- Rules 405b part 2: both passes done on bba0a9099e; read the one fix commit, then AGREE with ArchTests and size.
 - Rules: `RuleMatcher.cs` as resolved in the merge of 405i/405t with 405k.
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
 - Rules 405n: rulings given; two passes on the pushed head.
 
 ## AGREED, waiting for their merge (owner's go in their session)
-rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405i/405t at aaaeea7b10; rules script id lines at 309a554240; CI job #4510 (complete); rules 405k at d5108920de; rules 405b part 1 at 25c11b518a (lands on the IP branch); rules 405h slice 1 as #4513 at 353b617e96 (identical patches; I run the dry run and the live step on the owner go here); rules 405f at a5cb698060 (complete); one merge of master on the IP branch as its own commit (11 conflicts, I read each); word-add-in 166 step 2 as #4515 at a6c9f94434 (full suites open; build 98, compare filing reads and times); onboarding #4507 at 0e7586cd33 (full suites, ArchTests and size open); IP row state at 023114ad53; IP scope, zone and lease at bce6068888 (follow-up read); intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405i/405t at aaaeea7b10; rules script id lines at 309a554240; CI job #4510 (complete); rules 405k at d5108920de; rules 405b part 1 at 25c11b518a (lands on the IP branch); rules 405h slice 1 as #4513 at 353b617e96 (identical patches; I run the dry run and the live step on the owner go here); rules 405f at a5cb698060 (complete); one merge of master on the IP branch as its own commit (11 conflicts, I read each); word-add-in 166 step 2 as #4515 at a6c9f94434 (complete; build 98, compare filing reads and times); onboarding #4507 at 0e7586cd33 (full suites, ArchTests and size open); IP row state at 023114ad53; IP scope, zone and lease at bce6068888 (follow-up read); intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Build 97
 Holds: onboarding 4d-1 8cfee13198, 4d-2 1ac46faa10; ebilling #4460 603949dc89, #4470 ca078b4984; rules #4487 c76d5cd3de, #4490 4e04483487 (live before the IP module), #4476 b52043428c; word-add-in #4488 1411adf3a6 (compare filing route times at the gate); Ontology asked for a BEFORE notice.
