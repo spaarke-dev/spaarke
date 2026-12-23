@@ -745,3 +745,11 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - A failing test is fixed in the same PR, or deleted there with a one-line reason when its subject is gone; never skipped or weakened.
 - Access, ownership, roles and BFF authorization need uac-r2's AGREE at the exact head; a push after it needs a new look.
 - uac-r2 relayed a standing owner go to merge without asking. The owner has been asked to confirm it in this session; until then each merge needs the owner's go here.
+
+## 2026-12-23: slice 4d-3 merged; the bulk writer sends the raise
+
+- PR #4507 merged at 30c41a42a0 as 3ed811071d. uac-r2 told; it goes live with their next BFF build.
+- **Owner, typed in this session ("Yes, both"):** merge #4507, and merge this project's later PRs without asking each time, once checks and test logs are clean and uac-r2 has agreed any access change.
+- **Bulk writer (this branch).** A `RaisedAccessPermission` is accepted only on an Update, only for the Access Permission column, and only when the file supplies no level and the column was read. `BuildUpdateTarget` asks for its value with the row version of the target it puts it on, so the version sent is the version judged. A raise judged on another version fails the call before anything is sent. Tests: the version sent, a conflict writes nothing, and each refusal.
+- **For uac-r2:** `DocumentAccessPermissionWriterGuardTests` lists `BulkRecordWriter.BuildUpdateTarget` as a writer that decides nothing itself.
+- **Order:** 4e before 4d-4, as field-mapping-r1's review has it (its Secure-source rule needs the final owner). uac-r2 wrote "4d-4 is next"; confirm with the 4e design.
