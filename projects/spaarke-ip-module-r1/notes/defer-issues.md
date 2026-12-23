@@ -26,7 +26,7 @@
 | DEF-48 | IP writes other than stage, base date and key fields: say when a change could not be confirmed; own answer on a read timeout; one approver on a create at every stage | IP module. Before the first customer | #4491 |
 | DEF-40 | Native writes to sprk_ipright bypass the BFF's stage, key-field and base-date rules (dateless slice review) | IP module; uac-r2 reviews (c) with two Opus passes. Blocks the module merge | #4405 |
 | DEF-38 | sprk_iprenewal engine and decision columns writable only by the BFF (task 063) | IP module after #4228 | #4395 |
-| DEF-37 | Re-raise sweep for creating Actions that did not reach the rules engine (task 062) | IP module | #4390 |
+| DEF-37 | Re-raise sweep for creating Actions that did not reach the rules engine (task 062) and for renewal completions (before automatic renewals are switched on) | IP module | #4390 |
 | DEF-36 | IP Right form trademark/design gaps: language, dates by type, goods text in class view, DesignFacts section (task 054) | IP module (forms) | #4115 |
 | DEF-35 | IP create wizard: family lookup cannot search by reference number (task 042) | IP module (wizard / lookups) | #4097 |
 | DEF-34 | International-number identity keys still office-blind outside WO (PCT/ at national offices, Madrid IR); follows DEF-27 | IP module (before onboarding imports with international-only rights) | #4091 |
@@ -470,6 +470,8 @@ A creating Action written but not accepted by the engine (Unavailable, or the re
 **Failure scenario if dropped**: a right whose raise was lost and that sees no later trigger is never docketed.
 
 **Suggested fix**: an ADR-036 scheduled sweep that only re-raises existing Actions, under uac-r2's amended criterion. It must not create Actions; it reports dated rights with no Action, and repairs `ip_creating_action.id_foreign` rows. It needs uac-r2 review before its caller-pin entry. **Blockers**: 062 merged.
+
+**Also covers renewal completions (2026-12-22, contract section 2.4).** IP raises a completion only after its write has committed. A raise that does not reach the engine must be sent again: the sweep re-raises every recorded outcome of the kinds IP itself raises (the standing path, the payment route and the lapse sweep). A repeat is safe on the engine side. **Required before automatic renewals are switched on**, with 064b and 064f.
 
 ## DEF-38: sprk_iprenewal engine and decision columns writable only by the BFF (from task 063)
 
