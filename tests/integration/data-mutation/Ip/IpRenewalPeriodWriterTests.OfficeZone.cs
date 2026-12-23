@@ -21,7 +21,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task AGivenOfficeZone_IsStoredOnTheNewRow()
     {
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         IpRenewalPeriodWriter.OfficeZoneColumn.Should().Be(ZoneColumn);
@@ -35,7 +35,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     [InlineData("   ")]
     public async Task ABlankOrMissingZone_IsStoredAsNull(string? zone)
     {
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: zone), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: zone), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().BeNull();
@@ -44,7 +44,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task AZoneWithSpaces_IsStoredTrimmed()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: "  " + NewYork + " "), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: "  " + NewYork + " "), CancellationToken.None);
 
         _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().Be(NewYork);
     }
@@ -52,9 +52,9 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task AReSendOfTheSamePeriodAndZone_IsAlreadyWritten_AndWritesNothing()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
 
-        var again = await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+        var again = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
 
         again.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
         _transactions.Should().ContainSingle();
@@ -63,10 +63,10 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task ARowWrittenBeforeTheColumnExisted_IsFilledInByTheNextSend_AndOnlyTheEngineColumnsAreWritten()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().BeNull();
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
         _transactions[1][0].Should().BeOfType<UpdateRequest>().Subject.Target.Attributes.Keys
@@ -77,25 +77,25 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task ANativelyEditedZone_IsRestored_AndAZoneTheEngineNoLongerHas_IsCleared()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
         _renewals[IdOf(4)][ZoneColumn] = "Pacific/Auckland";
         _renewals[IdOf(4)]["modifiedby"] = new EntityReference("systemuser", Person);
 
-        (await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
         _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().Be(NewYork);
 
-        (await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
         _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().BeNull("the release has no calendar for the office: no zone");
     }
 
     [Fact]
     public async Task ARecordedRow_IsNeverRewrittenForAZone()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         _renewals[IdOf(4)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
         _transactions.Clear();
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
         _transactions.Should().BeEmpty("history is not rewritten");
@@ -106,11 +106,11 @@ public sealed partial class IpRenewalPeriodWriterTests
     public async Task AnAbandonedRow_IsNeverRewrittenForAZone_SoOneWithNoZoneStaysWithNone()
     {
         // uac-r2 K2: W5 judges the lapse date on an Abandoned row, and W3 never rewrites it, so a null zone stays null.
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         _renewals[IdOf(4)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
         _transactions.Clear();
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
         _transactions.Should().BeEmpty("history is not rewritten");
@@ -123,7 +123,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     [InlineData("Mars/Olympus_Mons")]
     public async Task AZoneTheEngineRefuses_IsStoredAsNull_AndNeverReachesTheColumn(string zone)
     {
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: zone), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: zone), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written, "the zone is optional: the period is written without it");
         _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().BeNull();
@@ -132,7 +132,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task TheZoneIsNeverLogged()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
 
         _log.Entries.Should().NotContain(e => e.Message.Contains(NewYork), "logs carry ids and codes only");
     }

@@ -575,6 +575,128 @@ public sealed class RaiseRenewalHandlerTests
     }
 
     // =====================================================================================
+    // The period's row state: read just before every delivery's write (W3 writes only while the row is still in it)
+    // =====================================================================================
+
+    /// <summary>Another writer commits to the period's row inside every W3 call: after the handler's state read, before W3 reads the row.</summary>
+    private void TheRowMovesInsideEveryW3Call(Guid rowId)
+    {
+        var version = 10;
+        _dataverse.BeforeRead = q =>
+        {
+            if (q.EntityName == IpRenewalPeriodWriter.RightTable)
+                _dataverse.Renewals[rowId] = new Entity(IpRenewalPeriodWriter.Table, rowId) { RowVersion = (++version).ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        };
+    }
+
+    [Fact(DisplayName = "Row state must-fire: a row that changed on an earlier delivery is retried, and the retry reads the state again and applies")]
+    public async Task AChangedRow_OnAnEarlierDelivery_IsRetried()
+    {
+        var intent = Intent(4);
+        TheRowMovesInsideEveryW3Call(IpRenewalPeriodRules.RowIdOf(Right, null, 4));
+
+        var first = await Executor().ExecuteAsync(Request(Plan(intent)), CancellationToken.None);
+
+        first.State.Should().Be(PlanExecutionState.Failed, "the job retries the run");
+        first.Intents!.Single().Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Failed) && o.Code == ExecutorCodes.HandlerFault);
+        _claims.Rows.Should().BeEmpty("the retry claims it again");
+        (await Assert.ThrowsAsync<RaiseRenewalUnavailableException>(() => Handler().ApplyAsync(Context(intent), OutcomeApplyMode.Apply, CancellationToken.None)))
+            .Code.Should().Be(IpRenewalPeriodRules.ChangedCode);
+        _dataverse.Transactions.Should().BeEmpty();
+
+        _dataverse.BeforeRead = null;
+        _dataverse.Renewals.Clear();
+        var second = await Executor().ExecuteAsync(Request(Plan(intent)), CancellationToken.None);
+
+        second.State.Should().Be(PlanExecutionState.Executed);
+        _dataverse.Renewals.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "Row state must-fire: a row that changed on the FINAL delivery leaves the period and its Tasks owed, the rest of the plan runs, and the run ends Failed with ip_renewal.changed")]
+    public async Task AChangedRow_OnTheFinalDelivery_FailsTheRunWithItsCode()
+    {
+        TheRowMovesInsideEveryW3Call(IpRenewalPeriodRules.RowIdOf(Right, null, 4));
+
+        await AssertOwedOnTheFinalDelivery("ip_renewal.changed");
+    }
+
+    private async Task AssertOwedOnTheFinalDelivery(string code)
+    {
+        var period = Intent(4);
+
+        var result = await Executor().ExecuteAsync(
+            Request(Plan(period, TaskOf(period, "due"), TaskOf(period, "due", OtherRule)), finalDelivery: true), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Failed);
+        result.Code.Should().Be(code);
+        result.Intents!.Select(o => (o.State, o.Code)).Should().Equal(
+            (nameof(IntentState.Failed), code), (nameof(IntentState.NotReached), code), (nameof(IntentState.Applied), null));
+        _dataverse.Transactions.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Row state must-fire: a state read that fails is retried before the final delivery, with W3 never called")]
+    public async Task AFailedStateRead_OnAnEarlierDelivery_IsRetried()
+    {
+        var intent = Intent(4);
+        _dataverse.BeforeRead = _ => throw new TimeoutException("dataverse");
+
+        var result = await Executor().ExecuteAsync(Request(Plan(intent)), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Failed);
+        result.Intents!.Single().Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Failed) && o.Code == ExecutorCodes.HandlerFault);
+        _claims.Rows.Should().BeEmpty();
+        _dataverse.Queries.Should().Be(1, "the state read only");
+        (await Assert.ThrowsAsync<RaiseRenewalUnavailableException>(() => Handler().ApplyAsync(Context(intent), OutcomeApplyMode.Apply, CancellationToken.None)))
+            .Code.Should().Be(IpRenewalPeriodRules.UnavailableCode);
+    }
+
+    [Fact(DisplayName = "Row state must-fire: a state read that fails on the FINAL delivery is still owed like any W3 Unavailable: the rest of the plan runs, and the run ends Failed with ip_renewal.unavailable")]
+    public async Task AFailedStateRead_OnTheFinalDelivery_RunsTheRest_ThenFails()
+    {
+        _dataverse.BeforeRead = _ => throw new TimeoutException("dataverse");
+
+        await AssertOwedOnTheFinalDelivery("ip_renewal.unavailable");
+        _dataverse.Queries.Should().Be(1, "the state read only");
+    }
+
+    [Fact(DisplayName = "Row state must-not-fire: a cancelled state read is rethrown, on the final delivery too")]
+    public async Task ACancelledStateRead_IsRethrown()
+    {
+        using var source = new CancellationTokenSource();
+        _dataverse.BeforeRead = _ =>
+        {
+            source.Cancel();
+            source.Token.ThrowIfCancellationRequested();
+        };
+        var context = Context(Intent(4));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Handler().ApplyAsync(
+            context with { Request = context.Request with { FinalDelivery = true } }, OutcomeApplyMode.Apply, source.Token));
+    }
+
+    [Fact(DisplayName = "Row state must-fire: every delivery reads the state itself, before W3's own reads, so a row that moved between two deliveries is not a change")]
+    public async Task EveryDelivery_ReadsTheStateBeforeItsWrite()
+    {
+        var reads = new List<bool>(); // whether each read is the state read: the row's version and nothing else
+        _dataverse.BeforeRead = q => reads.Add(q.EntityName == IpRenewalPeriodWriter.Table && q.ColumnSet.Columns.SequenceEqual([IpRenewalPeriodWriter.VersionColumn]));
+        var handler = Handler();
+        var context = Context(Intent(4));
+
+        foreach (var version in new[] { "7", "8", "9" })
+        {
+            reads.Clear();
+
+            (await handler.ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)).Applied.Should().BeTrue();
+
+            reads[0].Should().BeTrue("the state is read first");
+            reads.Count(r => r).Should().Be(1, "once per delivery");
+            _dataverse.Renewals.Single().Value.RowVersion = version; // another writer, after this delivery
+        }
+
+        _dataverse.Transactions.Should().ContainSingle("the later deliveries are AlreadyWritten");
+    }
+
+    // =====================================================================================
     // uac-r2 pass 1: claim holders are verified like run rows
     // =====================================================================================
 
@@ -819,6 +941,7 @@ public sealed class RaiseRenewalHandlerTests
                 .ReturnsAsync((QueryExpression q, CancellationToken _) =>
                 {
                     Interlocked.Increment(ref _queries);
+                    BeforeRead?.Invoke(q);
                     return Query(q);
                 });
             Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
@@ -839,6 +962,9 @@ public sealed class RaiseRenewalHandlerTests
 
         /// <summary>Runs inside a transaction before it applies (a fault).</summary>
         public Action<IReadOnlyList<OrganizationRequest>>? BeforeApply { get; set; }
+
+        /// <summary>Runs before each query answers (another writer, or a fault).</summary>
+        public Action<QueryExpression>? BeforeRead { get; set; }
 
         public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Strict);
 

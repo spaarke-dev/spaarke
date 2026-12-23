@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// the registry still cannot write.</para>
 /// <para><b>One owner (ADR-002 WP-1).</b> The handler writes no IP table. IP's W3 is the one owner of the renewal row and its invariants (one
 /// open period per right, the period not already recorded, the owner rule, the right active, and provider scope "off", which IP adds to W3);
-/// the handler maps W3's answer. Both W3 members are IL-pinned to <see cref="ApplyAsync"/> (<c>IpRenewalPeriodWriterCallerGuardTests</c>), and
+/// the handler maps W3's answer. The W3 members it calls are IL-pinned to <see cref="ApplyAsync"/> (<c>IpRenewalPeriodWriterCallerGuardTests</c>), and
 /// the writer comes from DI (IP's factory, <c>IpModule.AddIpModule</c>), never constructed here.</para>
 /// <para><b>The answer (<see cref="ResultOf"/>).</b> Every <see cref="IpRenewalWriteOutcome"/> member is mapped by name, with no default branch:
 /// Written, Updated and AlreadyWritten are Done, with W3's <see cref="IpRenewalWriteResult.PeriodStanding"/> passed through (task 405c); Refused is a final <see cref="OutcomeApplyResult.Refused"/> with IP's own code (for example
@@ -30,6 +30,9 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// releases the claim and the job retries the run, and on the final delivery it is <see cref="OutcomeApplyResult.StillOwed"/> with IP's code:
 /// the rest of the plan runs and the run then fails, so a re-drive raises the period; NotDecided, which W3 never answers (it is W5's), is refused with
 /// <see cref="Codes.UnexpectedOutcome"/>.</para>
+/// <para><b>Row state.</b> W3 writes only while the period's row is in the state its caller read. <see cref="ApplyAsync"/> reads that state just
+/// before each write, on every delivery, and never carries it. A read that fails is W3's Unavailable with <c>ip_renewal.unavailable</c>, answered
+/// like any other: the executor stops the plan at a handler fault on every delivery, so on the final one it must not be thrown.</para>
 /// <para><b>Idempotent.</b> Two deliveries of one run may both reach <see cref="ApplyAsync"/>. W3's row id is deterministic per (right, design
 /// item, period), a create never overwrites, and a re-send with the same values is AlreadyWritten, so a second delivery writes nothing.</para>
 /// <para><b>Identity.</b> Background only: this runs inside <c>rules.evaluate</c> as the BFF's managed identity. W3 takes no principal and
@@ -92,7 +95,7 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
     }
 
     /// <summary>
-    /// Builds the period from the intent and the run, and writes it through W3. The ONE caller of both pinned W3 members
+    /// Builds the period from the intent and the run, and writes it through W3. The ONE caller of the pinned W3 members
     /// (<c>IpRenewalPeriodWriterCallerGuardTests</c>).
     /// </summary>
     public async Task<OutcomeApplyResult> ApplyAsync(OutcomeContext context, OutcomeApplyMode mode, CancellationToken ct)
@@ -112,7 +115,22 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         // is resolved from trusted release data only (uac-r2 405 binding), never from the payload.
         var period = IpRenewalPeriod.FromIntent(intent, request.RightId, request.ReleaseId, request.RunId,
             officeZoneId: OfficeZoneOf(request, intent).ZoneId);
-        var result = await _writer.WriteAsync(period, ct).ConfigureAwait(false);
+
+        IpRenewalRowState? expected = null;
+        try
+        {
+            expected = await _writer.ReadRowStateAsync(period.RightId, period.DesignItemId, period.PeriodNumber, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-RENEWAL] run {RunId}: intent {IntentId}: the period's row state could not be read ({ExceptionType}): right={RightId}.",
+                request.RunId, intent.IntentId, ex.GetType().Name, request.RightId);
+        }
+
+        var result = expected is null
+            ? new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IpRenewalPeriodRules.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber),
+                IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodStanding.Open)
+            : await _writer.WriteAsync(period, expected, ct).ConfigureAwait(false);
 
         var answer = ResultOf(result, request.FinalDelivery);
         if (answer.Applied)

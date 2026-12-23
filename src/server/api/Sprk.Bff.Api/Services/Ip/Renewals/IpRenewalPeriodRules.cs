@@ -126,7 +126,11 @@ internal static class IpRenewalPeriodRules
     /// <summary>Retryable: a read or write faulted (or the lease store could not be reached).</summary>
     internal const string UnavailableCode = "ip_renewal.unavailable";
 
-    /// <summary>Retryable (task 064a, uac-r2 U6): the row changed after it was read (its version-conditional update met another version);
+    /// <summary>Final: the row state handed to the write is another period's row, so nothing can be compared. Nothing was read or written.</summary>
+    internal const string RowStateMismatchCode = "ip_renewal.row_state_mismatch";
+
+    /// <summary>Retryable (task 064a, uac-r2 U6): the row is not, or is no longer, in the state read before it (W3: it appeared, went or moved after
+    /// the caller's <see cref="IpRenewalRowState"/>, or a create met a row at its id; W3 and W5: a version-conditional update met another version);
     /// nothing was written, and the retry reads and judges the row again.</summary>
     internal const string ChangedCode = "ip_renewal.changed";
 
