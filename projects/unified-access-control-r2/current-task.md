@@ -25,7 +25,7 @@
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met when 405n part 1 lands. A build with this branch still needs IP's live steps and a master merge I read.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
-- Intake #4534: AGREED 40b66fbb23; merge when CI is clean. RELEASE ORDER: merge, wizard pages, then a BFF build. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
+- Intake #4534: MERGED 28fa3ef6a6; merge when CI is clean. RELEASE ORDER: merge, wizard pages, then a BFF build. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
 - Rules 405n part 1: AGREED 39c1b77da7 if the run is clean, every test project named (local_4d54f7e0); then part 2 (two passes).
 
 ## Merge heads AGREED, to land on the IP branch in this order
