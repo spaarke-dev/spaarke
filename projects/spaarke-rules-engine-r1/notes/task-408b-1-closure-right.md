@@ -34,6 +34,10 @@ The caller's checks (internal, Write on the Task, 409c's Read/Write on the sourc
 - Two Opus reviews (authorization; behaviour on real data) of 7da4587a3b: no route to a write without an established right. Fixed after them: the writer refuses a close that does not name the expected Action and right; `right_unavailable` has its own code and sentence; the note about siblings left open is true for every cause; a bulk retry never turns a closed Task into "Not closed"; stale text; tests for the registration, a confirm under a person's Action and a renewal close whose right changes before the write.
 - Seeding proofs, each check removed in turn (red tests of `ClosureRightTests`' 28): the row's stamp 3, the Action's right 13, the request's right 3, the sibling's right 2, the write-time check of a close 2 and of a confirm 1, not passing the expected right 2, not reading the owner columns in the writer 5.
 - CVE scan: no vulnerable package; no package file changed.
+- At 7f8973a50a: full ArchTests 3,984 passed. Rules and IP tests (name filter, wider than both): 16,592 passed, 10 skipped, 374 failed, every one a Compose document test whose Git LFS sample is not downloaded in this worktree. Client closing tests 172 passed.
+- Publish size (linux-x64, zipped): base 838ad402c7 45,124,797 bytes, 7f8973a50a 45,127,082 bytes (+2,285); 185 files in both.
+
+rework: fix-round-1 task 408b-1
 
 ## Placement (CLAUDE.md §10)
 In the BFF, in the request that closes the Task: it reads Dataverse app-only after the caller's checks. No endpoint, package, table or column is added.
