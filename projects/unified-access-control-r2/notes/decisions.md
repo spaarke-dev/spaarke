@@ -3066,3 +3066,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 rules #4523 at ed61ce8528: compared, nothing left to change; AGREE counts once their complete ArchTests on that head show no failure.
 - 2026-12-23 IP last changed by, slice 1, at ff27cade44: CHANGES sent (F1 four lookups without auditing, also off on DEV; F2 and F3 test gaps; one unit case; audit step for the new column). Only the fix diff is read next.
 - 2026-12-23 word-add-in timing on build 97: filing change 22.4/19.2/19.8 s, 239/238/238 calls; new email save 16.5 s, 64 calls. Compare after build 98. One refused share write, finished by the share job: #4530 (log Dataverse's error), mine.
+- 2026-12-23 draft design "Delete is offered only to people who may delete" written: `delete-offered-to-holders-design.md`. Next: the read-only check on dev of the request form for row rights.
