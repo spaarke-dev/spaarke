@@ -171,8 +171,10 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
 
         if (pending.Count > 0)
         {
-            run.StampSource = await ReadSourceStampAsync(run, ct).ConfigureAwait(false);
+            var columns = await _entities.GetColumnMetadataAsync(table, ct).ConfigureAwait(false);
+            run.StampSource = ReadSourceStamp(run, columns);
             await EnsureImportBatchExistsAsync(run, ct).ConfigureAwait(false);
+            run.Read = await ReadableColumnsAsync(run, columns, ct).ConfigureAwait(false);
 
             // Every pending chunk is read by key and through the registry before the first send: a registry fault fails the call
             // with nothing sent.
@@ -212,6 +214,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         RecordTableAdmission.Admitted => null,
         RecordTableAdmission.NotARecordTable => BulkWriteCodes.TableNotARecordTable,
         RecordTableAdmission.GenericCreateRefused => BulkWriteCodes.TableGenericCreateRefused,
+        RecordTableAdmission.RulesIncomplete => BulkWriteCodes.TableRulesIncomplete,
         _ => BulkWriteCodes.TableUnregistered,
     };
 
@@ -476,9 +479,58 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         run.LedgerHadEntries = entries.Count > 0;
     }
 
-    private async Task<bool> ReadSourceStampAsync(RunContext run, CancellationToken ct)
+    /// <summary>
+    /// The columns the keyed read (which asks for every column) really reads. A field-secured column this identity cannot read
+    /// comes back absent, exactly like an empty one, so it counts as read only when a field security profile of this identity,
+    /// its own or a team's, grants Read on it. Any other stays unread: a check that needs its stored value refuses the row
+    /// instead of taking it as empty. A column whose metadata does not state whether it is secured counts as secured. When the
+    /// grants cannot be read, the call is refused before any send.
+    /// </summary>
+    private async Task<StoredColumns> ReadableColumnsAsync(
+        RunContext run, IReadOnlyDictionary<string, ColumnMetadata> columns, CancellationToken ct)
     {
-        var columns = await _entities.GetColumnMetadataAsync(run.Request.Table, ct).ConfigureAwait(false);
+        var secured = columns.Values.Where(c => c.IsSecured != false).Select(c => c.LogicalName).ToArray();
+        if (secured.Length == 0)
+        {
+            return StoredColumns.All;
+        }
+
+        var unread = new HashSet<string>(secured, StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var grants = new SdkColumnReadPermissionSource(_entities);
+            var me = await grants.ReadOwnUserIdAsync(ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The writer's own Dataverse user could not be read.");
+            unread.ExceptWith(await grants.ColumnsGrantingReadAsync(me, run.Request.Table, secured, throughTeam: false, ct).ConfigureAwait(false));
+            if (unread.Count > 0)
+            {
+                unread.ExceptWith(await grants.ColumnsGrantingReadAsync(me, run.Request.Table, [.. unread], throughTeam: true, ct).ConfigureAwait(false));
+            }
+        }
+        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            _logger.LogWarning(
+                "[BULK-WRITER] Refused {Table} batch {BatchId}: {Code} ({ExceptionType}) (correlation {CorrelationId})",
+                run.Request.Table, run.Request.BatchId, BulkWriteCodes.SecuredColumnReadUnknown, ex.GetType().Name, run.Request.CorrelationId);
+            throw new BulkWriteRefusedException(
+                BulkWriteCodes.SecuredColumnReadUnknown,
+                $"Whether this identity can read the field-secured columns of '{run.Request.Table}' could not be established; nothing was sent.");
+        }
+
+        if (unread.Count == 0)
+        {
+            return StoredColumns.All;
+        }
+
+        _logger.LogWarning(
+            "[BULK-WRITER] {Table} batch {BatchId}: no field security profile grants Read on {Columns}; a rule that needs a stored " +
+            "value of one refuses the row (correlation {CorrelationId})",
+            run.Request.Table, run.Request.BatchId, string.Join(", ", unread.Order(StringComparer.Ordinal)), run.Request.CorrelationId);
+        return StoredColumns.Of([.. columns.Values.Select(c => c.LogicalName).Where(name => !unread.Contains(name))]);
+    }
+
+    private bool ReadSourceStamp(RunContext run, IReadOnlyDictionary<string, ColumnMetadata> columns)
+    {
         var source = columns.TryGetValue(LandingColumns.Source, out var exact)
             ? exact
             : columns.Values.FirstOrDefault(c => string.Equals(c.LogicalName, LandingColumns.Source, StringComparison.OrdinalIgnoreCase));
@@ -795,7 +847,7 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             if (row.Stored is { } existing)
             {
                 evaluated.Add(row);
-                targets.Add(new InvariantRow(BuildUpdateTarget(run, row), InvariantOperation.Update(existing.Row)));
+                targets.Add(new InvariantRow(BuildUpdateTarget(run, row), InvariantOperation.Update(existing.Row, run.Read)));
             }
             else if (BuildCreateTarget(run, row, out var refusal) is { } target)
             {
@@ -872,12 +924,14 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
             LandingColumns.WriterOwned.Contains(column)
             || string.Equals(column, OwnerColumn, StringComparison.OrdinalIgnoreCase)
             || (row.Attributes.TryGetValue(column, out var supplied) && RowSupply.IsSupplied(supplied))
-            || (row.Stored is { } stored && stored.Row.Attributes.TryGetValue(column, out var storedValue) && RowSupply.IsSupplied(storedValue)));
+            || (row.Stored is { } stored
+                && (!run.Read.Includes(column) // the stored row may hold a value this identity cannot see
+                    || (stored.Row.Attributes.TryGetValue(column, out var storedValue) && RowSupply.IsSupplied(storedValue)))));
         if (conflict is not null)
         {
             run.Outcomes[row.Index] = new BulkWriteRowResult(
                 row.Index, row.SourceId, BulkWriteRowStatus.Rejected, Code: BulkWriteCodes.DerivationConflict, Column: conflict,
-                Reason: "The invariant registry proposed a value for a supplied, stored, owner or writer-owned column.");
+                Reason: "The invariant registry proposed a value for a supplied, stored, unread, owner or writer-owned column.");
             return;
         }
 
@@ -1391,6 +1445,9 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
         public void RecordFailure(Exception ex) =>
             Interlocked.CompareExchange(ref _firstFailure, ExceptionDispatchInfo.Capture(ex), null);
         public bool StampSource { get; set; }
+
+        /// <summary>What the keyed read really reads (<see cref="ReadableColumnsAsync"/>); nothing until it is established.</summary>
+        public StoredColumns Read { get; set; } = StoredColumns.Of();
         public bool FellBackToExecuteMultiple => Volatile.Read(ref _fellBack) == 1;
 
         /// <summary>True for the first caller only (one log line per call).</summary>

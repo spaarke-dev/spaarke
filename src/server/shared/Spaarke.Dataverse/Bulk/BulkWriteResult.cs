@@ -137,6 +137,14 @@ public static class BulkWriteCodes
     /// refused before any I/O (contract §2.8 "Tables").</summary>
     public const string TableGenericCreateRefused = "onboarding.table_generic_create_refused";
 
+    /// <summary>The registry knows the table, but a rule a load needs is not registered yet
+    /// (<c>RecordTableAdmission.RulesIncomplete</c>); the whole request is refused before any I/O.</summary>
+    public const string TableRulesIncomplete = "onboarding.table_rules_incomplete";
+
+    /// <summary>Whether the writer's identity can read the table's field-secured columns could not be established (the grants could
+    /// not be read); nothing is sent and nothing is recorded, so the next run asks again.</summary>
+    public const string SecuredColumnReadUnknown = "onboarding.secured_column_read_unknown";
+
     /// <summary>The request's import batch row (<c>sprk_importbatch</c>) does not exist; nothing is sent, so no chunk is recorded
     /// against a batch every row would fault on.</summary>
     public const string ImportBatchMissing = "onboarding.import_batch_missing";

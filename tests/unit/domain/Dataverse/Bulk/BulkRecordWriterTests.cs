@@ -376,6 +376,28 @@ public class BulkRecordWriterTests
         fake.StoredValue("SRC-2", "sprk_description").Should().Be("stored text", "an Update never clears a stored value");
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task WriteAsync_RegistryDerivesANullOrBlank_IsOmittedFromCreateAndUpdatePayloads(string? blank)
+    {
+        var fake = new FakeDataverse();
+        fake.Existing("SRC-00001");
+        var registry = new FakeRegistry(fake)
+        {
+            Derive = new Dictionary<string, object?> { ["sprk_derivedblank"] = blank, ["sprk_derived"] = "value" },
+        };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(2)));
+
+        result.Rows.Select(r => r.Status).Should().Equal(BulkWriteRowStatus.Created, BulkWriteRowStatus.Updated);
+        var sent = fake.Calls.SelectMany(c => c.Targets).ToList();
+        sent.Should().HaveCount(2).And.OnlyContain(
+            e => !e.Contains("sprk_derivedblank") && (string)e["sprk_derived"] == "value",
+            "FR-02: a load never clears a stored value, whoever proposes the blank");
+    }
+
     [Fact]
     public async Task WriteAsync_TableWithoutSourceColumn_DoesNotStampSource()
     {
@@ -475,6 +497,72 @@ public class BulkRecordWriterTests
         update.Operation.StoredRow!.Id.Should().Be(fake.IdOf("SRC-00001"));
         update.Row.Contains("ownerid").Should().BeFalse();
         registry.Rows[0].Row["ownerid"].Should().BeEquivalentTo(new EntityReference("team", OwnerTeam));
+    }
+
+    [Fact]
+    public async Task WriteAsync_NoSecuredColumn_AnAbsentStoredColumnIsKnownEmpty_AndNoGrantIsRead()
+    {
+        var fake = new FakeDataverse { PermissionReadFails = true };
+        fake.Existing("SRC-00000");
+        var registry = new FakeRegistry(fake);
+
+        await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        registry.Rows.Single().Operation.ReadStored("sprk_description").State.Should().Be(StoredValueState.KnownEmpty);
+    }
+
+    [Theory]
+    [InlineData(true, null, StoredValueState.Unread)]
+    [InlineData(null, null, StoredValueState.Unread)] // the metadata does not say whether it is secured
+    [InlineData(true, "other table", StoredValueState.Unread)]
+    [InlineData(true, "own", StoredValueState.KnownEmpty)]
+    [InlineData(true, "team", StoredValueState.KnownEmpty)]
+    [InlineData(false, null, StoredValueState.KnownEmpty)]
+    public async Task WriteAsync_AnAbsentSecuredColumn_IsKnownEmptyOnlyWhenAProfileGrantsRead(
+        bool? secured, string? grant, StoredValueState expected)
+    {
+        var fake = new FakeDataverse { SecuredGrant = grant };
+        fake.Columns["sprk_pair"] = new("sprk_pair", "String", true, secured, 100);
+        fake.Existing("SRC-00000");
+        var registry = new FakeRegistry(fake);
+
+        await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        var operation = registry.Rows.Single().Operation;
+        operation.ReadStored("sprk_pair").State.Should().Be(expected);
+        operation.ReadStored(LandingColumns.Source).State.Should().Be(StoredValueState.KnownEmpty, "an unsecured column was read");
+    }
+
+    [Fact]
+    public async Task WriteAsync_TheGrantsCannotBeRead_RefusedBeforeAnySendAndNothingRecorded()
+    {
+        var fake = new FakeDataverse { PermissionReadFails = true };
+        fake.Columns["sprk_pair"] = new("sprk_pair", "String", true, true, 100);
+        var ledger = new Mock<IBulkWriteLedger>();
+        ledger.Setup(l => l.ReadAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
+        var act = () => NewWriter(fake, ledger: ledger.Object).WriteAsync(Request(Rows(1)));
+
+        (await act.Should().ThrowAsync<BulkWriteRefusedException>()).Which.Code.Should().Be(BulkWriteCodes.SecuredColumnReadUnknown);
+        fake.Calls.Should().BeEmpty();
+        fake.KeyedReads.Should().BeEmpty();
+        ledger.Verify(l => l.MarkStartedAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(null, BulkWriteRowStatus.Rejected)]
+    [InlineData("own", BulkWriteRowStatus.Updated)]
+    public async Task WriteAsync_RegistryDerivesASecuredColumnOnUpdate_NeverOverAValueItCannotSee(string? grant, BulkWriteRowStatus expected)
+    {
+        var fake = new FakeDataverse { SecuredGrant = grant };
+        fake.Columns["sprk_pair"] = new("sprk_pair", "String", true, true, 100);
+        fake.Existing("SRC-00000");
+        var registry = new FakeRegistry(fake) { Derive = new Dictionary<string, object?> { ["sprk_pair"] = "derived" } };
+
+        var result = await NewWriter(fake, registry).WriteAsync(Request(Rows(1)));
+
+        result.Rows.Single().Status.Should().Be(expected);
+        fake.Calls.Should().HaveCount(expected == BulkWriteRowStatus.Updated ? 1 : 0);
     }
 
     [Fact]
@@ -1058,6 +1146,7 @@ public class BulkRecordWriterTests
     [InlineData(RecordTableAdmission.Unregistered, BulkWriteCodes.TableUnregistered)]
     [InlineData(RecordTableAdmission.NotARecordTable, BulkWriteCodes.TableNotARecordTable)]
     [InlineData(RecordTableAdmission.GenericCreateRefused, BulkWriteCodes.TableGenericCreateRefused)]
+    [InlineData(RecordTableAdmission.RulesIncomplete, BulkWriteCodes.TableRulesIncomplete)]
     public async Task WriteAsync_TableTheRegistryDoesNotAdmit_FailsBeforeAnyIo(RecordTableAdmission admission, string code)
     {
         var fake = new FakeDataverse();
@@ -1071,6 +1160,17 @@ public class BulkRecordWriterTests
         fake.KeyedReads.Should().BeEmpty();
         fake.MetadataCalls.Should().Be(0);
         registry.EvaluateCalls.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AdmissionRefusal_EveryAnswerButAdmitted_RefusesWithItsOwnCode()
+    {
+        var answers = Enum.GetValues<RecordTableAdmission>();
+
+        BulkRecordWriter.AdmissionRefusal(RecordTableAdmission.Admitted).Should().BeNull();
+        answers.Where(a => a != RecordTableAdmission.Admitted).Select(BulkRecordWriter.AdmissionRefusal)
+            .Should().HaveCount(answers.Length - 1).And.NotContainNulls().And.OnlyHaveUniqueItems();
+        BulkRecordWriter.AdmissionRefusal((RecordTableAdmission)999).Should().NotBeNull("an unknown answer never admits a table");
     }
 
     [Fact]
@@ -1447,6 +1547,11 @@ public class BulkRecordWriterTests
         public Action? AfterKeyedRead { get; set; }
         public int MetadataCalls { get; set; }
 
+        /// <summary>Whose field security profile grants Read on every asked column of the table: "own", "team", "other table" (a
+        /// grant on a same-named column elsewhere) or null (nobody's).</summary>
+        public string? SecuredGrant { get; init; }
+        public bool PermissionReadFails { get; init; }
+
         /// <summary>A stored row holding <paramref name="sourceId"/>, written by this test's batch.</summary>
         public void Existing(string sourceId, IReadOnlyDictionary<string, object?>? values = null) => Store(sourceId, values, BatchId);
 
@@ -1542,6 +1647,11 @@ public class BulkRecordWriterTests
                 return Task.FromResult(batches);
             }
 
+            if (query.EntityName is "systemuser" or "fieldpermission")
+            {
+                return Task.FromResult(PermissionRows(query));
+            }
+
             query.EntityName.Should().Be(Table);
             query.ColumnSet.AllColumns.Should().BeTrue();
             var system = (string)query.Criteria.Conditions.Single(c => c.AttributeName == LandingColumns.SourceSystem).Values.Single();
@@ -1587,6 +1697,26 @@ public class BulkRecordWriterTests
 
             AfterKeyedRead?.Invoke();
             return Task.FromResult(found);
+        }
+
+        private EntityCollection PermissionRows(QueryExpression query)
+        {
+            if (PermissionReadFails)
+            {
+                throw new InvalidOperationException("no read privilege on " + query.EntityName);
+            }
+
+            if (query.EntityName == "systemuser")
+            {
+                return new EntityCollection([new Entity("systemuser", Approver)]);
+            }
+
+            var leg = query.LinkEntities.Single().LinkToEntityName == "teamprofiles" ? "team" : "own";
+            var table = SecuredGrant == leg ? Table : SecuredGrant == "other table" ? "sprk_other" : null;
+            var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "attributelogicalname").Values.Cast<string>();
+            return new EntityCollection(table is null
+                ? []
+                : [.. asked.Select(column => new Entity("fieldpermission") { ["attributelogicalname"] = column, ["entityname"] = table })]);
         }
 
         public Task<BulkMessageResult> CreateMultipleAsync(IReadOnlyList<Entity> targets, CancellationToken ct = default) =>

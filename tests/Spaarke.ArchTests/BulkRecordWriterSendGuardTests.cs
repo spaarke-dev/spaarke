@@ -50,6 +50,24 @@ public class BulkRecordWriterSendGuardTests
         Assert.True(sends >= 3, $"The send guard found {sends} sends in {WriterFile}; expected at least 3. Update the Send pattern.");
     }
 
+    [Fact(DisplayName = "Task 015: only the bulk writer asks for a table's admission, so its refusal of every other answer covers every consumer")]
+    public void OnlyTheWriterReadsATablesAdmission()
+    {
+        // The writer's own test covers every RecordTableAdmission value. A second consumer must treat every answer but Admitted as
+        // "do not write" and have the same test before it is added here.
+        var callers = SourceScan.ServerSourceFiles()
+            .Where(f => AdmissionCall.IsMatch(SourceScan.CodeText(File.ReadAllLines(f))))
+            .Select(f => Path.GetFileName(f)!)
+            .ToList();
+
+        Assert.Equal([WriterFile], callers);
+
+        Assert.Matches(AdmissionCall, "if (_registry.GetTableAdmission(table) == x)");                         // must fire
+        Assert.DoesNotMatch(AdmissionCall, "public RecordTableAdmission GetTableAdmission(string table)");     // must not fire
+    }
+
+    private static readonly Regex AdmissionCall = new(@"\.\s*GetTableAdmission\s*\(", RegexOptions.Compiled);
+
     [Fact(DisplayName = "Task 014: send guard controls — a well-formed writer passes; each bypass fires")]
     public void SendGuardControls()
     {

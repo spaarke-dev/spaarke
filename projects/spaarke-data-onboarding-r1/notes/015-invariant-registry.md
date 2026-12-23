@@ -378,6 +378,15 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-derivations`, branch `work/onb
 
 **Owed on this branch when 4d-1 merges in (the bulk writer lives here):** pass "all columns read" from `ReadStoredRowsAsync` (it reads every column; undeclared would refuse every pair move as undecided); a writer test that a null or blank is dropped whether the source or a derivation gave it. Also (uac-r2 AGREE at 12942270e8, 2026-12-22): a test or start-up check that fails when a column the checks judge is field-secured and the loading identity has no Read on it, because such a column would look empty.
 
+**Built on this branch (2026-12-23), the owed writer work:**
+- A table whose rules are not complete is refused with its own code, `onboarding.table_rules_incomplete`. A test covers every admission answer; a guard test pins the writer as the only caller of `GetTableAdmission`.
+- A null or blank is dropped whether the source or a derivation gave it (tested on Create and Update).
+- **Secured columns.** Not `StoredColumns.All` in every case: a field-secured column (or one whose metadata does not say) counts as read only when a field security profile of the loading identity, its own or a team's, grants Read. Otherwise a rule that needs its stored value refuses the row, and a derivation never fills it on an Update. If the grants cannot be read, nothing is sent (`onboarding.secured_column_read_unknown`).
+- The grant reads (`SdkColumnReadPermissionSource`, its interface and two constants) moved from the BFF to `Spaarke.Dataverse/ColumnReadPermissions.cs`, unchanged. **Tell uac-r2 with the next PR.**
+- **Needed before the first load (tasks 021/049, owner's OK):** the migration identity needs Read on `fieldpermission`, `systemuserprofiles`, `teamprofiles` and `teammembership`, and a field security profile granting Read on the secured columns the rules judge: `sprk_project.sprk_regardingrecordid` and `sprk_regardingrecordtype`; on `sprk_communication` the thread, direct recipient and private-context columns. Confirm the exact privileges on DEV.
+
+**4d-4 owner question: answered 2026-12-22, same as Repair (D-ON-26).**
+
 **Added to 4d-3 (uac-r2):** before any derivation is registered and before the first load, record for each column below who may supply it (source, a named derivation, or nobody), and enforce it:
 | Column | Tables |
 |---|---|
