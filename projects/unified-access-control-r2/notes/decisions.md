@@ -3090,3 +3090,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 messaging #4501: AGREE on the fix at fd232c9c19 (diff read). Next: master merge as its own commit, full suites and ArchTests there; I compare the merge; then a PR with green CI.
 - 2026-12-23 intake #4534: their own review at 51366c8a21 was a separate Opus agent, so it counts; my running pass is the second and the only independent look at the four later commits.
 - 2026-12-23 #4540 MERGED (7b0c8f9add): refused share writes log the error code. Build 98 list. #4530 stays open for the duplicate write question.
+- 2026-12-23 contracts-r2 #4397: AGREE moved to c74cfd9167 (diff from 5a3cf7733d read: the two agent profile tables added to the provisioning never list, as in the config; seed count 12). Merge on the owner go in their session, with clean CI and Router "pass".

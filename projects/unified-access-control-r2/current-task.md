@@ -31,7 +31,7 @@
 ## Merge heads AGREED, to land on the IP branch in this order
 LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Next: IP's renewal slices, then 405n part 1. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
-**Build 98 = master plus contracts-r2's branch** (#4397, AGREED 5a3cf7733d; dev has carried it since 89; from master alone once it is merged). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
+**Build 98 = master plus contracts-r2's branch** (#4397, AGREED c74cfd9167; dev has carried it since 89; from master alone once it is merged). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
 **CI rule:** since #4518 (e36ae2fda5) read the unit-test verdict in Router; "no verdict" is not a pass. For older CI runs read each "Full Unit Tests" job LOG for "Failed!". PRs on the IP branch have no CI.
 
