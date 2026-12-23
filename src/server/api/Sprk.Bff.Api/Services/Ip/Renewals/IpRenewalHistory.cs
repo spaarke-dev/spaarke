@@ -105,6 +105,9 @@ internal abstract class IpRenewalJudgedHistory<T>
 
         /// <summary>The rows of one series, each at its period: <paramref name="designItemId"/>'s, or (null) the right's as a whole.</summary>
         internal IReadOnlyList<(int Period, T Row)> Series(Guid? designItemId) => _rows.Where(r => r.Row.DesignItemId == designItemId).ToList();
+
+        /// <summary>The design items that have a series (none for a right that renews as a whole).</summary>
+        internal IReadOnlyList<Guid> DesignItemIds => _rows.Select(r => r.Row.DesignItemId).OfType<Guid>().Distinct().ToList();
     }
 
     /// <summary>The history cannot be read, because of <see cref="Rows"/> (at least one). It is never "no history".</summary>

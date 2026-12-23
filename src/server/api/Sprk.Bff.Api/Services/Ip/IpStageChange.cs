@@ -17,7 +17,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// spaarke-ip-module-r1 task 023 (FR-06, FR-14; DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock on generic update, change
 /// through a typed operation): the ONE operation that moves an IP right's stage after create. Every generic update path refuses
 /// <c>sprk_stageid</c> and <c>sprk_closedreasonid</c> (fixed after create) and the lifecycle and ST.27 columns (writer-only), so a
-/// right's status changes only here, and every check runs on the right as it will be.
+/// right's status changes only here, and every check runs on the right as it will be. A right closed as lapsed goes back to an active stage through
+/// the reinstatement only (task 064, <c>IpStageChange.Reinstatement.cs</c>).
 /// </summary>
 /// <remarks>
 /// <para><b>Shape</b> (<c>PATCH /api/ip/rights/{id}/stage</c>): a JSON object of logical names. <c>sprk_stageid</c> is required (a
@@ -60,7 +61,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para>ADR-010: a static class with its dependencies passed in; no DI registration. ADR-015: identifiers and codes are logged,
 /// never a number or a title.</para>
 /// </remarks>
-internal static class IpStageChange
+internal static partial class IpStageChange
 {
     internal const string UserApproverColumn = "sprk_approvedbyuserid";
     internal const string ContactApproverColumn = "sprk_approvedbycontactid";
@@ -179,13 +180,11 @@ internal static class IpStageChange
                 $"Nothing was changed: {shapeRefusal.Detail}", traceId);
         }
 
-        const string entity = IpFamilyInvariant.RightTable;
-
         // ── The stored right, as the caller ──────────────────────────────────────────────────────────────────────────
         // Task 062: the right's two base dates ride along on the row's JSON (never in the values the checks see). So do the other columns this
         // operation writes, for the one question whether the write changes any of them (IpKeyChangePerson.Changes).
         var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(
-            entity, id, user, logger, "[IP-STAGE-CHANGE]", traceId, ct, [.. IpBaseDateRule.BaseDateColumns, .. ComparedColumns]).ConfigureAwait(false);
+            IpFamilyInvariant.RightTable, id, user, logger, "[IP-STAGE-CHANGE]", traceId, ct, [.. IpBaseDateRule.BaseDateColumns, .. ComparedColumns]).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
 
@@ -196,54 +195,24 @@ internal static class IpStageChange
         if (notHeld is not null)
             return notHeld;
 
-        // ── The right as it will be: the new stage and closed reason; the lifecycle is re-derived, never carried ──────────
-        var values = new Dictionary<string, object?>(stored!.Values, StringComparer.OrdinalIgnoreCase);
-        values.Remove(IpStatusRules.LifecycleColumn);
-        values[IpClassificationRules.StageColumn] = change!.StageId;
-        values[IpStatusRules.ClosedReasonColumn] = change.ClosedReasonId;
-        var row = new IpRuleRow(entity, values)
-        {
-            FilingTypeSiblings = IpCallerFilingTypeReads.CallerSiblings(user),
-            LinkTypeCodes = stored.LinkTypeCodes,
-        };
-        var read = OwnedChildWrite.CallerDisplayRecords(entities, OwnedChildWrite.CallerRecordDisplay(user));
+        // ── The right as it will be, and its status ─────────────────────────────────────────────────────────────────────────
+        var (status, moveRefusal) = await ResolveMoveAsync(
+            id, stored!, change!.StageId, change.ClosedReasonId, user, entities, "[IP-STAGE-CHANGE]", logger, traceId, ct).ConfigureAwait(false);
+        if (moveRefusal is not null)
+            return moveRefusal;
+        var (stage, derived) = (status!.Stage!, status.Derived!);
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
 
-        IpStatusRules.Resolution status;
-        try
+        // ── Task 064: a right closed as lapsed goes back to an active stage through the reinstatement only, which records the decision ──────
+        if (await ReinstatementRequiredAsync(id, stored!, derived, status.ClosedReason, user, entities, logger, traceId, now, ct).ConfigureAwait(false)
+            is { } reinstatementRequired)
         {
-            // The classification first (a move out of Planned needs its required links and facts), then the status.
-            var classification = await IpClassificationRules.CheckAsync(row, read, ct).ConfigureAwait(false);
-            if (classification.Refusal is { } classificationRefusal)
-            {
-                logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, classificationRefusal.Code ?? "not_found", traceId);
-                return IpKeyFieldChange.RefusalResult(classificationRefusal, traceId);
-            }
-
-            status = await IpStatusRules.ResolveAsync(row, read, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            logger.LogError(ex, "[IP-STAGE-CHANGE] a check of {Id} faulted; nothing was changed (traceId={TraceId})", id, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                "A check could not be completed, so nothing was changed.", traceId);
-        }
-
-        if (status.Refusal is { } statusRefusal)
-        {
-            logger.LogWarning("[IP-STAGE-CHANGE] {Id} refused: {Code} (traceId={TraceId})", id, statusRefusal.Code ?? "not_found", traceId);
-            return IpKeyFieldChange.RefusalResult(statusRefusal, traceId);
-        }
-
-        if (status.Derived is not { } derived || status.Stage is not { } stage)
-        {
-            // The row names a stage, so a derivation always exists: anything else is a check that did not decide.
-            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                "A check could not be completed, so nothing was changed.", traceId);
+            return reinstatementRequired;
         }
 
         // ── Task 062 (owner decision 2026-12-17): leaving Planned (or Closed, or no stage) for an active stage needs a base date, before any
         // write or branch below. A close needs none (LeavesPlanned excludes it), and neither does a right whose filing type raises no Action (EP-PAT-UP).
-        if (LeavesPlanned(stored.Values, derived)
+        if (LeavesPlanned(stored!.Values, derived)
             && await BaseDateRefusalAsync(id, stored, user, logger, traceId, ct).ConfigureAwait(false) is { } baseDateRefusal)
         {
             return baseDateRefusal;
@@ -264,7 +233,6 @@ internal static class IpStageChange
         // caller names is written as given and a null clears its column.
         var alreadyThere = stored.Values.TryGetValue(IpClassificationRules.StageColumn, out var storedStage) && Equals(storedStage, stage.Id);
         var stamps = !alreadyThere && string.Equals(stage.Code, IpStatusRules.ApprovedToFileStageCode, StringComparison.OrdinalIgnoreCase);
-        var now = (clock ?? TimeProvider.System).GetUtcNow();
         var actingUser = onRight!.ActingUser;
         var approval = stamps
             ? IpStatusRules.StampApproval(stage.Code, given, actingUser, DateOnly.FromDateTime(now.UtcDateTime))
@@ -307,6 +275,62 @@ internal static class IpStageChange
         }
 
         return Results.NoContent();
+    }
+
+    /// <summary>
+    /// The right as it will be on stage <paramref name="stageId"/>, and what the classification and status rules say of it. A refusal is worded here
+    /// (nothing has been written); the resolution comes with it when the status rule made it. With no refusal, the stage and the derived status are set.
+    /// </summary>
+    private static async Task<(IpStatusRules.Resolution? Status, IResult? Refusal)> ResolveMoveAsync(
+        Guid id, IpKeyFieldChange.StoredRow stored, Guid stageId, Guid? closedReasonId, IDataverseUserClient user, IGenericEntityService entities,
+        string logTag, ILogger logger, string traceId, CancellationToken ct)
+    {
+        // ── The right as it will be: the new stage and closed reason; the lifecycle is re-derived, never carried ──────────
+        var values = new Dictionary<string, object?>(stored.Values, StringComparer.OrdinalIgnoreCase);
+        values.Remove(IpStatusRules.LifecycleColumn);
+        values[IpClassificationRules.StageColumn] = stageId;
+        values[IpStatusRules.ClosedReasonColumn] = closedReasonId;
+        var row = new IpRuleRow(IpFamilyInvariant.RightTable, values)
+        {
+            FilingTypeSiblings = IpCallerFilingTypeReads.CallerSiblings(user),
+            LinkTypeCodes = stored.LinkTypeCodes,
+        };
+        var read = OwnedChildWrite.CallerDisplayRecords(entities, OwnedChildWrite.CallerRecordDisplay(user));
+
+        IpStatusRules.Resolution status;
+        try
+        {
+            // The classification first (a move out of Planned needs its required links and facts), then the status.
+            var classification = await IpClassificationRules.CheckAsync(row, read, ct).ConfigureAwait(false);
+            if (classification.Refusal is { } classificationRefusal)
+            {
+                logger.LogWarning("{Tag} {Id} refused: {Code} (traceId={TraceId})", logTag, id, classificationRefusal.Code ?? "not_found", traceId);
+                return (null, IpKeyFieldChange.RefusalResult(classificationRefusal, traceId));
+            }
+
+            status = await IpStatusRules.ResolveAsync(row, read, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "{Tag} a check of {Id} faulted; nothing was changed (traceId={TraceId})", logTag, id, traceId);
+            return (null, IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId));
+        }
+
+        if (status.Refusal is { } statusRefusal)
+        {
+            logger.LogWarning("{Tag} {Id} refused: {Code} (traceId={TraceId})", logTag, id, statusRefusal.Code ?? "not_found", traceId);
+            return (status, IpKeyFieldChange.RefusalResult(statusRefusal, traceId));
+        }
+
+        if (status.Derived is null || status.Stage is null)
+        {
+            // The row names a stage, so a derivation always exists: anything else is a check that did not decide.
+            return (null, IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId));
+        }
+
+        return (status, null);
     }
 
     // =====================================================================================
@@ -813,15 +837,15 @@ internal static class IpStageChange
     }
 
     /// <summary>
-    /// Task 031 (walls) hook point: an ethical wall around the right is checked HERE, after the caller's access and before the writer-identity
-    /// transaction. Walls are not on this branch, so it does nothing yet; it exists so the check has one named place to land.
+    /// Task 031 (walls) hook point: an ethical wall around the right is checked HERE, after the caller's access and before either writer-identity
+    /// transaction (the non-routine close, and task 064's reinstatement). Walls are not on this branch, so it does nothing yet; it exists so the check has one named place to land.
     /// </summary>
     private static void NonRoutineCloseWallHook()
     {
     }
 
     /// <summary>
-    /// Condition 3: the writer-identity update of the right, built server-side from <paramref name="fields"/> (<see cref="StatusFields"/>:
+    /// Condition 3: the writer-identity update of the right (the close's, and task 064's reinstatement: the same columns), built server-side from <paramref name="fields"/> (<see cref="StatusFields"/>:
     /// <see cref="NonRoutineCloseColumns"/> only; a cleared one null), conditional on <paramref name="rowVersion"/> (read in this request).
     /// </summary>
     internal static UpdateRequest BuildCloseUpdate(Guid rightId, string rowVersion, IReadOnlyDictionary<string, object> fields)

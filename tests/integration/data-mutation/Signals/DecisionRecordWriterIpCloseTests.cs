@@ -71,7 +71,13 @@ public sealed class DecisionRecordWriterIpCloseTests
 
     private static UpdateRequest RightUpdate(string? version = Version) => new()
     {
-        Target = new Entity("sprk_ipright", RightId) { RowVersion = version, ["sprk_lifecycle"] = new OptionSetValue(659490003) },
+        Target = new Entity("sprk_ipright", RightId)
+        {
+            RowVersion = version,
+            ["sprk_stageid"] = new EntityReference("sprk_ipstage_ref", Guid.Parse("023c4000-0000-4000-8000-00000000c5e1")),
+            ["sprk_lifecycle"] = new OptionSetValue(659490003),
+            ["sprk_closedreasonid"] = new EntityReference("sprk_ipclosedreason_ref", Guid.Parse("023c4000-0000-4000-8000-00000000c5e2")),
+        },
         ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
     };
 
@@ -248,7 +254,7 @@ public sealed class DecisionRecordWriterIpCloseTests
         h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ExecuteTransactionResponse());
         var record = await writer.BuildIpCloseDecisionAsync(Close(), default);
         var update = RightUpdate();
-        foreach (var column in Sprk.Bff.Api.Services.Ip.IpStageChange.NonRoutineCloseColumns)
+        foreach (var column in Sprk.Bff.Api.Services.Ip.IpStageChange.NonRoutineCloseColumns.Where(c => !update.Target.Contains(c)))
             update.Target[column] = null;
         update.Target["sprk_iprightid"] = RightId;
 

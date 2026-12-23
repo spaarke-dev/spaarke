@@ -944,6 +944,9 @@ public sealed class IpCreatingActionRaiseTests
             steps.Add("raise");
             return engine.RaiseCreatingActionAsync(actionEventId, rightId, familyId, trigger, actingUserId, ct);
         }
+
+        public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) =>
+            engine.RaiseReinstatementAsync(recordId, rightId, actingUserId, ct);
     }
 
     internal sealed class ListLogger<T> : ILogger<T>, ILogger

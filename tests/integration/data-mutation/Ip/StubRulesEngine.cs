@@ -69,6 +69,10 @@ internal sealed class StubRulesEngine : IIpRulesEngineGateway
         return Task.FromResult(Outcome);
     }
 
+    /// <summary>Task 064 slice R1a: the engine does nothing with a reinstatement yet, and neither does the stub.</summary>
+    public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(IpRaiseOutcome.NoEngine);
+
     /// <summary>
     /// The canned answer to a creating Action: one docketing task, and the CycleSchedule renewal for the NEXT period only (period 1, anchored on
     /// the asset date, expiring one term later), never the periods after it.

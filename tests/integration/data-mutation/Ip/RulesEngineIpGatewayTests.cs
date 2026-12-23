@@ -210,5 +210,8 @@ public sealed class RulesEngineIpGatewayTests
         public Task<IpRaiseOutcome> RaiseCreatingActionAsync(
             Guid actionEventId, Guid rightId, Guid? familyId, IpCreatingTrigger trigger, Guid actingUserId, CancellationToken ct) =>
             Task.FromResult(IpRaiseOutcome.NoEngine);
+
+        public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) =>
+            Task.FromResult(IpRaiseOutcome.NoEngine);
     }
 }

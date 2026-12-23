@@ -165,6 +165,37 @@ public static class IpErrorCodes
     /// administrator must resolve the existing record. Nothing was written. 500.</summary>
     public const string CloseBlockedByExistingRecord = IpRefusalCodes.CloseBlockedByExistingRecord;
 
+    // ── Reinstatement (task 064, slice R1a) ───────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Task 064: a right closed as lapsed is moved to a stage that does not close, or given another closed reason although
+    /// its renewals show a lapse. Reinstate it; then close it with the right reason if it must be closed. Nothing was written. 400.</summary>
+    public const string ReinstatementRequired = IpRefusalCodes.ReinstatementRequired;
+
+    /// <summary>Task 064: a reinstatement names an unknown property, leaves out a required one or gives a value of the wrong shape. Nothing was written. 400.</summary>
+    public const string ReinstatementInvalid = IpRefusalCodes.ReinstatementInvalid;
+
+    /// <summary>Task 064: a reinstatement is asked for a right that is not closed as lapsed. Nothing was written. 400.</summary>
+    public const string ReinstatementNotLapsed = IpRefusalCodes.ReinstatementNotLapsed;
+
+    /// <summary>Task 064: a reinstatement names a stage that is Planned, Closed or "Will lapse". Nothing was written. 400.</summary>
+    public const string ReinstatementStageNotActive = IpRefusalCodes.ReinstatementStageNotActive;
+
+    /// <summary>Task 064: the lapsed period found now is not the one the person was shown. Nothing was written. 409.</summary>
+    public const string ReinstatementPeriodChanged = IpRefusalCodes.ReinstatementPeriodChanged;
+
+    /// <summary>Task 064: this version of the right was already reinstated, by another person or with other answers. Nothing was written. 409.</summary>
+    public const string AlreadyReinstated = IpRefusalCodes.AlreadyReinstated;
+
+    /// <summary>Task 064: the reinstatement's Decision Record id is taken by a record that is not its own while the
+    /// right is unchanged. Retrying cannot help; an administrator must resolve the record. Nothing was written. 500.</summary>
+    public const string ReinstatementBlockedByExistingRecord = IpRefusalCodes.ReinstatementBlockedByExistingRecord;
+
+    /// <summary>Task 064: the right's renewal history could not be read, so what lapsed is not known. A retry may succeed. Nothing was written. 503.</summary>
+    public const string RenewalHistoryUnreadable = IpRefusalCodes.RenewalHistoryUnreadable;
+
+    /// <summary>Task 064: whether the reinstatement is already recorded could not be read. A retry may succeed. Nothing was written. 503.</summary>
+    public const string ReinstatementRecordUnreadable = IpRefusalCodes.ReinstatementRecordUnreadable;
+
     /// <summary>Whether <paramref name="code"/> is an IP code (carries <see cref="Prefix"/>).</summary>
     public static bool IsIpCode(string? code) => IpRefusalCodes.IsIpCode(code);
 }

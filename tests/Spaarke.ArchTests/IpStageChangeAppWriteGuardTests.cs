@@ -17,7 +17,8 @@ namespace Spaarke.ArchTests;
 /// <item><b>One checked write.</b> <c>IpStageChange</c> makes exactly one application write, a version-conditional update in <c>WriteStageAsync</c>, and
 /// none as the user. <c>WriteStageAsync</c> and <c>CloseNonRoutineAsync</c> take a <c>CheckedWrite</c>; it and the <c>CallerOnRight</c> it is made from
 /// have private constructors that only their own check calls, are sealed classes (a record could be copied with other columns), and every step is reached
-/// from <c>ApplyAsync</c> only. The compiler already refuses a write without the check; this guard stops the check from being widened.</item>
+/// from <c>ApplyAsync</c> only. The reinstatement (task 064) uses the same two checks, named step by step in <see cref="ReinstatementSteps"/>; its write is the
+/// writer identity's, takes the same result first, and is pinned by <see cref="IpCloseWriterCallSiteGuardTests"/>. The compiler already refuses a write without the check; this guard stops the check from being widened.</item>
 /// <item><b>No second status writer.</b> No other type that writes and names the right names one of its five status columns (stage, closed reason, lifecycle,
 /// ST.27 state and stage), in the BFF or the shared Dataverse library, outside <see cref="Reviewed"/>.</item>
 /// <item><b>Every change of a stored right compares its status first</b> (uac-r2, 2026-12-22). No other type that writes and names the right names one of its
@@ -63,6 +64,14 @@ public class IpStageChangeAppWriteGuardTests
         Sig(StageChange, "WriteStageAsync", StageChange + "/CheckedWrite", Entities, Logger, "System.String", Ct),
         CloseNonRoutine);
 
+    /// <summary>Task 064 slice R1a: the reinstatement's own use of the two checks, each once. A step not named here has <c>ApplyAsync</c> as its one caller.</summary>
+    internal static readonly IReadOnlyList<(MemberSig Step, MemberSig Caller)> ReinstatementSteps =
+    [
+        (Real.RightCheck, PreviewReinstatement),
+        (Real.RightCheck, Reinstate),
+        (Real.WriteCheck, WriteReinstatement),
+    ];
+
     private static ModuleDefinition Bff() => ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
 
     private static ModuleDefinition SharedDataverse() => ModuleDefinition.ReadModule(typeof(DataverseServiceClientImpl).Assembly.Location);
@@ -77,7 +86,11 @@ public class IpStageChangeAppWriteGuardTests
     public void TheStageChangeWritesOnce_AndOnlyWithTheCallerChecksResult()
     {
         using var module = Bff();
-        var problems = Problems(module, References(module), Real);
+        var problems = Problems(module, References(module), Real, ReinstatementSteps);
+        // The reinstatement's write takes the same check result first, as the close's does.
+        if (CommitReinstatement.Parameters.Split(',')[0] != Real.WriteType)
+            problems.Add($"{CommitReinstatement.Name} does not take the check's result ({Real.WriteType}) first");
+        problems.AddRange(DeclarationProblems(module, CommitReinstatement, "reinstatement's write"));
         Assert.True(problems.Count == 0,
             "The stage change writes as the application, so its write must stay single and behind the caller's record-rights check (uac-r2, DEF-40 (c)):\n  "
             + string.Join("\n  ", problems));
@@ -88,7 +101,7 @@ public class IpStageChangeAppWriteGuardTests
     internal static bool WritesRequireTheCallerRecordRightsCheck()
     {
         using var module = Bff();
-        return WritesRequireTheCallerRecordRightsCheck(module, References(module), Real);
+        return Problems(module, References(module), Real, ReinstatementSteps).Count == 0;
     }
 
     internal static bool WritesRequireTheCallerRecordRightsCheck(ModuleDefinition module, IReadOnlyList<Reference> references, Shape shape) =>
@@ -126,7 +139,22 @@ public class IpStageChangeAppWriteGuardTests
         Assert.False(WritesRequireTheCallerRecordRightsCheck(module, references, shape));
     }
 
-    internal static List<string> Problems(ModuleDefinition module, IReadOnlyList<Reference> references, Shape shape)
+    [Fact(DisplayName = "IP stage change guard control (must fire): a second caller of a check that is not reviewed, and a reviewed caller that is gone")]
+    public void AnUnreviewedCallerOfACheckFires()
+    {
+        using var module = Controls();
+        var references = FixtureReferences(module, nameof(IpStageChangeSecondRouteFixture));
+        var shape = FixtureShape(nameof(IpStageChangeSecondRouteFixture));
+        var other = Sig(shape.Outer, "OtherAsync", UserClient, Ct);
+
+        Assert.Contains(Problems(module, references, shape), p => p.Contains("CheckRightAsync is referenced from", StringComparison.Ordinal));
+        Assert.Empty(Problems(module, references, shape, [(shape.RightCheck, other)]));
+        Assert.Contains(Problems(module, references, shape, [(shape.RightCheck, other), (shape.WriteCheck, other)]),
+            p => p.Contains("CheckLookups is referenced from", StringComparison.Ordinal));
+    }
+
+    internal static List<string> Problems(
+        ModuleDefinition module, IReadOnlyList<Reference> references, Shape shape, IReadOnlyList<(MemberSig Step, MemberSig Caller)>? reviewed = null)
     {
         var problems = new List<string>();
         foreach (var (member, role) in new[]
@@ -178,9 +206,10 @@ public class IpStageChangeAppWriteGuardTests
 
         foreach (var step in new[] { shape.RightCheck, shape.WriteCheck, shape.Write, shape.Close })
         {
-            var callers = references.Where(r => r.Target == step.ToString()).Select(r => r.Source).ToList();
-            if (callers.Count != 1 || callers[0] != shape.Caller.ToString())
-                problems.Add($"{step.Name} is referenced from [{string.Join("; ", callers)}], expected once from {shape.Caller.Name}");
+            var callers = references.Where(r => r.Target == step.ToString()).Select(r => r.Source).Order(StringComparer.Ordinal).ToList();
+            var expected = (reviewed ?? []).Where(r => r.Step == step).Select(r => r.Caller).Prepend(shape.Caller).ToList();
+            if (!callers.SequenceEqual(expected.Select(e => e.ToString()).Order(StringComparer.Ordinal), StringComparer.Ordinal))
+                problems.Add($"{step.Name} is referenced from [{string.Join("; ", callers)}], expected once from {string.Join(" and once from ", expected.Select(e => e.Name))}");
         }
 
         return problems;
@@ -513,6 +542,24 @@ internal static class IpStageChangeShippedFixture
         entities.UpdateIfRowVersionMatchesAsync("sprk_x", Guid.Empty, write.Checked.ToString()!, [], ct);
 
     private static Task CloseNonRoutineAsync(Write write) => Task.FromResult(write);
+}
+
+/// <summary>MUST FIRE unless reviewed: a second route in the type asks the check.</summary>
+internal static class IpStageChangeSecondRouteFixture
+{
+    internal static async Task ApplyAsync(IDataverseUserClient user, IGenericEntityService entities, CancellationToken ct)
+    {
+        var write = IpStageChangeShippedFixture.Write.CheckLookups(await IpStageChangeShippedFixture.Right.CheckRightAsync(user, ct));
+        await CloseNonRoutineAsync(write);
+        await WriteStageAsync(write, entities, ct);
+    }
+
+    internal static Task OtherAsync(IDataverseUserClient user, CancellationToken ct) => IpStageChangeShippedFixture.Right.CheckRightAsync(user, ct);
+
+    private static Task WriteStageAsync(IpStageChangeShippedFixture.Write write, IGenericEntityService entities, CancellationToken ct) =>
+        entities.UpdateIfRowVersionMatchesAsync("sprk_x", Guid.Empty, write.ToString()!, [], ct);
+
+    private static Task CloseNonRoutineAsync(IpStageChangeShippedFixture.Write write) => Task.FromResult(write);
 }
 
 /// <summary>MUST FIRE: the change is also sent as the user.</summary>

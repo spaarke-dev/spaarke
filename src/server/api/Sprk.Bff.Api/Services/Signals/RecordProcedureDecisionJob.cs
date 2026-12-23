@@ -221,6 +221,9 @@ public sealed class RecordProcedureDecisionJobHandler : IJobHandler
             // spaarke-ip-module-r1 task 023 c4: IP close entry refusals; this job never takes an IP close code (a Procedure code only).
             [DecisionRecordRefusalReason.IpCloseAlreadyRecorded] = RecordProcedureRefusalClass.Permanent,
             [DecisionRecordRefusalReason.IpCloseRightChanged] = RecordProcedureRefusalClass.Permanent,
+            // spaarke-ip-module-r1 task 064 slice R1a: the reinstatement entry's refusals; this job never takes its code either.
+            [DecisionRecordRefusalReason.IpReinstateAlreadyRecorded] = RecordProcedureRefusalClass.Permanent,
+            [DecisionRecordRefusalReason.IpReinstateRightChanged] = RecordProcedureRefusalClass.Permanent,
             [DecisionRecordRefusalReason.RecordClassUnderivable] = RecordProcedureRefusalClass.Permanent,      // not a Procedure code
             [DecisionRecordRefusalReason.SubjectUnsupported] = RecordProcedureRefusalClass.Permanent,          // not a filing core table
             [DecisionRecordRefusalReason.SubjectUnfileable] = RecordProcedureRefusalClass.Permanent,

@@ -67,4 +67,11 @@ internal interface IIpRulesEngineGateway
     /// <summary>Hands the written creating Action <paramref name="actionEventId"/> of right <paramref name="rightId"/> to the engine.</summary>
     Task<IpRaiseOutcome> RaiseCreatingActionAsync(
         Guid actionEventId, Guid rightId, Guid? familyId, IpCreatingTrigger trigger, Guid actingUserId, CancellationToken ct);
+
+    /// <summary>
+    /// Task 064 slice R1a: says that right <paramref name="rightId"/> was reinstated, recorded in Decision Record <paramref name="recordId"/>. The one
+    /// caller is <see cref="IpReinstatementRaise"/>, after the commit. An implementation takes nothing from the id alone: it checks the record with
+    /// <c>IpReinstatementRecord.ReadAsync</c>. Neither implementation acts on it yet.
+    /// </summary>
+    Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct);
 }

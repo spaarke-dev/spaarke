@@ -49,6 +49,13 @@ internal sealed class RulesEngineIpGateway : IIpRulesEngineGateway
         return MapResult(result);
     }
 
+    /// <summary>The answer to a reinstatement until the engine takes one: nothing is raised.</summary>
+    internal const string ReinstatementNotTakenCode = "ip_engine.reinstatement_not_taken";
+
+    /// <inheritdoc />
+    public Task<IpRaiseOutcome> RaiseReinstatementAsync(Guid recordId, Guid rightId, Guid actingUserId, CancellationToken ct) =>
+        Task.FromResult(new IpRaiseOutcome(IpRaiseOutcomeKind.NoEngine, ReinstatementNotTakenCode));
+
     /// <summary>IP's trigger as the engine's (same two members; an undefined value throws, and the raiser logs a fault code).</summary>
     internal static IpActionTrigger MapTrigger(IpCreatingTrigger trigger) => trigger switch
     {

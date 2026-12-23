@@ -148,6 +148,101 @@ public class IpEndpointsContractTests
         body.RootElement.GetProperty("reasonCode").GetString().Should().Be(IpErrorCodes.LifecycleWrittenDirectly);
     }
 
+    // ── Task 064 slice R1a: the reinstatement and its preview ────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reinstatement_WithoutAuthentication_Returns401_OnBothRoutes()
+    {
+        var client = _factory.CreateClient();
+
+        (await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement?reinstatedOn=2026-12-01")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new { stageId = Guid.NewGuid() })).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("?reinstatedOn=1%20December")]
+    public async Task ReinstatementPreview_WithNoDate_Returns400_BeforeAnythingIsRead(string query)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        await IsReinstatementInvalidAsync(await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement{query}"));
+    }
+
+    [Fact]
+    public async Task Reinstate_WithAPropertyItDoesNotKnow_Returns400_BeforeAnythingIsRead()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        await IsReinstatementInvalidAsync(await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new
+        {
+            stageId = Guid.NewGuid(),
+            reinstatedOn = "2020-01-01",
+            fee = "NOT_APPLICABLE",
+            shownLapsedPeriod = (int?)null,
+            rowVersion = "7",
+            sprk_lifecycle = 659490002,
+        }));
+    }
+
+    private static async Task IsReinstatementInvalidAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.ReinstatementInvalid);
+    }
+
+    /// <summary>The preview over HTTP: the JSON names the form reads, for a lapsed right with one open lapsed period.</summary>
+    [Fact]
+    public async Task ReinstatementPreview_ForALapsedRight_AnswersTheFormsJson()
+    {
+        Guid stage = Guid.NewGuid(), lapsed = Guid.NewGuid(), app = Guid.NewGuid();
+        var caller = new IpKeyFieldChangeTests.ScriptedCaller();
+        caller.Rows[$"sprk_iprights({Right:D})"] = new()
+        {
+            ["sprk_iptype"] = 100000000L,
+            ["_sprk_stageid_value"] = stage.ToString("D"),
+            ["sprk_lifecycle"] = 659490003L,
+            ["_sprk_closedreasonid_value"] = lapsed.ToString("D"),
+            ["versionnumber"] = 7L,
+        };
+        caller.Rows["WhoAmI()"] = new() { ["UserId"] = Guid.NewGuid().ToString("D") };
+        caller.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        caller.Rows[$"sprk_ipclosedreason_refs({lapsed:D})"] = new() { ["sprk_code"] = "LAPSED", ["sprk_nonroutine"] = false, ["sprk_st27state"] = 659490001L };
+        var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
+            NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
+        application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection(
+            [
+                new Microsoft.Xrm.Sdk.Entity("sprk_iprenewal", Spaarke.Dataverse.Ip.IpRenewalRowId.RowIdOf(Right, null, 5))
+                {
+                    ["createdby"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", app),
+                    ["sprk_rightid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipright", Right),
+                    ["sprk_periodnumber"] = 5,
+                    ["sprk_duedate"] = new DateTime(2020, 3, 31),
+                },
+            ]));
+        _factory.CallerSlot.Set(caller);
+        _factory.ProbeSlot.Set(probe.Object);
+        _factory.AppSlot.Set(application.Object);
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        var response = await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement?reinstatedOn=2020-12-01");
+
+        var json = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, json);
+        json.Should().Be("{\"lapsedPeriod\":5,\"lapsedPeriodDueDate\":\"2020-03-31\",\"lapsedPeriodOpen\":true,\"hasDesignItemRows\":false,\"rowVersion\":\"7\"}");
+    }
+
     [Fact]
     public async Task ChangeIpStage_WithoutAuthentication_Returns401()
     {
