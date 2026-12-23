@@ -86,6 +86,7 @@ internal sealed class ClosureTestRig
         // The source Action: an engine row the application created (uac-r2 409a K3: the close and the enqueue ask it).
         Rows[SourceAction] = EventOutcomeTestData.EngineRow(SourceAction,
             (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)),
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
 
         // Task 409b: a Confirm-gated CreateTask intent the run held (Pending, Yellow, only its name), in a group of its own so no close reads it as a sibling.
@@ -414,17 +415,27 @@ internal sealed class ClosureTestRig
         return row;
     }
 
-    /// <summary>The service with the test seams set: the server "knows" the right named is the Action's, and reads the small release.</summary>
-    public ClosureService Service(ActionRightSource? rightSource = null) =>
+    /// <summary>The service with production's own right source (task 408b B1) unless a test gives another, reading the small release.</summary>
+    public ClosureService Service(ClosureRightSource? rightSource = null) =>
         new(Dataverse.Object, Writer(), Enqueuer(), Runs(), Services(), ServiceLogger)
         {
-            RightSource = rightSource ?? KnownRight,
+            RightSource = rightSource ?? ClosureRight.Over(Dataverse.Object),
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
             AfterWriteLimit = AfterWriteLimit,
         };
 
-    /// <summary>The service as production builds it: no right source (decision B2), so every close is refused before any write.</summary>
-    public ClosureService ProductionService() =>
+    /// <summary>Makes the source Action one a person recorded: none of the engine's stamps, and its right the link people set.</summary>
+    public Entity PersonsAction(Guid? right = null)
+    {
+        var action = Rows[SourceAction];
+        foreach (var column in EngineEventColumns.RequiredStamps.Append(EngineEventColumns.Source).Append(EngineEventColumns.EngineRight))
+            action.Attributes.Remove(column);
+        action[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, right ?? Right);
+        return action;
+    }
+
+    /// <summary>The service built without a right source: every close and confirm is refused before any write.</summary>
+    public ClosureService UnwiredService() =>
         new(Dataverse.Object, Writer(), Enqueuer(), Runs(), Services(), ServiceLogger)
         {
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
@@ -513,8 +524,6 @@ internal sealed class ClosureTestRig
             ["modifiedby"] = new EntityReference("systemuser", RunModifier),
         };
     }
-
-    public static readonly ActionRightSource KnownRight = (_, _, _) => Task.FromResult(ActionRightCheck.Matches);
 
     public ClosureCaller Caller(Guid? person = null) => new(person ?? Person, Today, (id, _) =>
     {
@@ -755,6 +764,7 @@ internal sealed class ClosureTestRig
         var other = Guid.Parse("40900000-0000-4000-8000-0000000001a2");
         Rows[other] = EventOutcomeTestData.EngineRow(other,
             (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)),
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
         return other;
     }

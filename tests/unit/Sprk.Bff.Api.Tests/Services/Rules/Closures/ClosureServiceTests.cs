@@ -124,10 +124,10 @@ public sealed class ClosureServiceTests
 
     // ── Decision B2: the right source ──
 
-    [Fact(DisplayName = "409a B2: with the production right source every close is 503 rules.closure.unavailable, and nothing is written or enqueued")]
-    public async Task ProductionRightSource_Is503_BeforeAnyWrite()
+    [Fact(DisplayName = "409a B2: with no right source every close is 503 rules.closure.unavailable, and nothing is written or enqueued")]
+    public async Task NoRightSource_Is503_BeforeAnyWrite()
     {
-        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.ProductionService());
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.UnwiredService());
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
         result.Refusal.ErrorCode.Should().Be(ClosureCodes.Unavailable);
@@ -139,10 +139,10 @@ public sealed class ClosureServiceTests
     public async Task MismatchedRight_IsTheUniformNotFound()
     {
         var asked = new List<(Guid Action, Guid Right)>();
-        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((action, right, _) =>
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, action, right, _, _) =>
         {
             asked.Add((action, right));
-            return Task.FromResult(ActionRightCheck.Mismatch);
+            return Task.FromResult(ClosureRightCheck.RequestMismatch);
         }));
 
         result.Refusal!.UniformNotFound.Should().BeTrue();
@@ -210,7 +210,7 @@ public sealed class ClosureServiceTests
         else
             _rig.NotWritable.Add(ClosureTestRig.SourceAction);
         var asked = 0;
-        var service = _rig.Service((_, _, _) => { asked++; return Task.FromResult(ActionRightCheck.Matches); });
+        var service = _rig.Service((_, _, _, _, _) => { asked++; return Task.FromResult(ClosureRightCheck.Matches); });
 
         var result = await CloseAsync(ClosureTestRig.TaskA, service: service);
 
@@ -260,10 +260,10 @@ public sealed class ClosureServiceTests
         (await CloseAsync(ClosureTestRig.TaskA)).Refusal!.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
         _rig.FailJobs = false;
         var claims = _rig.Claims.Rows.Count;
-        var service = _rig.Service((_, _, _) =>
+        var service = _rig.Service((_, _, _, _, _) =>
         {
             _rig.Repoint(ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         });
 
         var again = await service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), _rig.Caller(), bulk: false, "corr-409", CancellationToken.None);
@@ -340,10 +340,10 @@ public sealed class ClosureServiceTests
     public async Task TaskRepointedBeforeTheWrite_Is409_AndStaysOpen()
     {
         var other = _rig.AddOtherAction();
-        var service = _rig.Service((_, _, _) =>
+        var service = _rig.Service((_, _, _, _, _) =>
         {
             _rig.Repoint(ClosureTestRig.TaskA, other, ClosureTestRig.MemberA);
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         });
 
         var result = await service.CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(), _rig.Caller(), bulk: false, "corr-409", CancellationToken.None);
@@ -608,10 +608,10 @@ public sealed class ClosureServiceTests
         _rig.Rows[ClosureTestRig.TaskA][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, other);
         var asked = 0;
 
-        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _) =>
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _, _, _) =>
         {
             asked++;
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         }));
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
@@ -654,10 +654,10 @@ public sealed class ClosureServiceTests
         var (writes, submitted, asked) = (_rig.Writes.Count, _rig.Submitted.Count, 0);
         _rig.WriteChecks.Clear();
 
-        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _) =>
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _, _, _) =>
         {
             asked++;
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         }));
 
         (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((422, ClosureCodes.SourceActionDeleted));
@@ -738,13 +738,13 @@ public sealed class ClosureServiceTests
         NothingWritten();
     }
 
-    [Theory(DisplayName = "409a K3 must-NOT-fire (coordinator correction): a Task under a person-recorded source Action (a person's create, on someone's behalf, not engine-stamped) still closes with its block")]
+    [Theory(DisplayName = "409a K3 must-NOT-fire (coordinator correction): a Task under a person-recorded source Action (a person's create, on someone's behalf, or the application's own; no engine stamp, its right the link people set) still closes with its block")]
     [InlineData("person")]
     [InlineData("on-behalf")]
-    [InlineData("not-engine")]
+    [InlineData("application")]
     public async Task TaskUnderAPersonRecordedAction_StillCloses(string how)
     {
-        var action = _rig.Rows[ClosureTestRig.SourceAction];
+        var action = _rig.PersonsAction();
         switch (how)
         {
             case "person":
@@ -754,7 +754,6 @@ public sealed class ClosureServiceTests
                 action[EngineTaskOrigin.CreatedOnBehalfByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
                 break;
             default:
-                action.Attributes.Remove(EngineEventColumns.Source);
                 break;
         }
 
@@ -899,7 +898,11 @@ public sealed class ClosureServiceTests
                 _rig.PlanHashOverride = "sha256:" + new string('b', 64);
                 break;
             default:
-                request = request with { RightId = Guid.Parse("40900000-0000-4000-8000-0000000000f9") };
+                // The Task, its sibling, its Action and the request agree on another right than the run's (task 408b B1: any disagreement is refused earlier).
+                var other = Guid.Parse("40900000-0000-4000-8000-0000000000f9");
+                request = request with { RightId = other };
+                foreach (var id in new[] { ClosureTestRig.TaskA, ClosureTestRig.SiblingB, ClosureTestRig.SourceAction })
+                    _rig.Rows[id][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, other);
                 break;
         }
 
@@ -1180,10 +1183,10 @@ public sealed class ClosureServiceTests
         row[EngineEventCreator.RegardingEventColumn] = new EntityReference(EngineEventColumns.Table, ClosureTestRig.SourceAction);
         var asked = 0;
 
-        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _) =>
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _, _, _) =>
         {
             asked++;
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         }));
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);

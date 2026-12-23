@@ -135,7 +135,8 @@ public sealed class EngineEventCreatorEventTypeTests
         var result = await rig.Writer().ConfirmAsync(
             new EngineRunRoute(EngineRunKind.Confirmation, Run),
             new EngineEventConfirm(ClosureTestRig.HeldItem, new EngineEventStamp(EventOutcomeTestData.RuleKey, "3", "2027.Q1-full-draft", EventOutcomeTestData.ContentHash),
-                ClosureTestRig.SourceAction, effect, ClosureTestRig.Person),
+                ClosureTestRig.SourceAction, effect, ClosureTestRig.Person)
+            { ExpectedRightId = ClosureTestRig.Right },
             CancellationToken.None);
 
         result.Outcome.Should().Be(EngineEventWriteOutcome.Written);

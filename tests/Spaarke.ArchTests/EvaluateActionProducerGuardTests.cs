@@ -11,8 +11,8 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// spaarke-rules-engine-r1 task 411c S2 (uac-r2 pass 1 F2 of ruling A, pass 2 F3, 2026-12-15): <c>EvaluateActionJobHandler</c> reads a person's
 /// Action's <c>sprk_regardingipright</c> app-only, so a job it runs is exactly as trusted as whoever enqueued it. The one producer is
-/// <see cref="CompletionActionEnqueuer"/> (a completed engine Task's own, trusted-run right); its settings gate (<c>RightSource</c>, default
-/// <c>NoActionRightSource</c>) is what keeps a person's Action from reaching it today. This pin makes "the only producer" a fact the build checks,
+/// <see cref="CompletionActionEnqueuer"/> (a completed engine Task's own K3-checked right, onto an Action it creates itself), so a person's Action never
+/// reaches the job through it: a close confirms the Task's right first (<c>ClosureRight</c>, task 408b B1). This pin makes "the only producer" a fact the build checks,
 /// read from the COMPILED IL (<see cref="IlCallScan"/>), so a target-typed <c>new(...)</c>, an aliased method group and a hand-built
 /// <see cref="JobContract"/> are all seen: outside <see cref="EvaluateActionJobHandler"/>, its payload record and the enqueuer, no BFF method
 /// references (1) <c>EvaluateActionJobHandler.CreateJob</c> (call or method group), (2) the <see cref="EvaluateActionPayload"/> constructor, or (3)
