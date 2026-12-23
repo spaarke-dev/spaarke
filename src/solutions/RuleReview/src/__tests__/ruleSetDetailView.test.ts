@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { detail, proposal, mockApi } from './testKit';
 import { NO_PERMISSIONS, type PageAccess, type RuleSetPermissions } from '../services/ruleSetApi';
 import type { FirmLookup } from '../services/firmLookup';
+import type { ProcedureLinks, ProcedureOf } from '../services/procedureLinks';
 
 jest.mock(
   '@spaarke/ui-components',
@@ -40,6 +41,7 @@ const only = (flag: keyof RuleSetPermissions): RuleSetPermissions => ({ ...NO_PE
 const ALL: RuleSetPermissions = { canEditRule: true, canDecideRule: true, canPublish: true, canAssign: true, canSetVisibility: true };
 
 const firmLookup: FirmLookup = { navigationService: undefined, search: jest.fn(async () => []), names: jest.fn(async () => ({})) };
+const procedureLinks: ProcedureLinks = { all: jest.fn(async () => ({})), of: jest.fn(async () => null) };
 
 /**
  * The control is offered: in the markup (by test id) and, for the ones that are always there but can be disabled, not disabled. Save and
@@ -55,7 +57,7 @@ function offered(html: string, testId: string): boolean {
  * The page on a rule set with a rule to decide (the one shown) and an accepted rule to publish, as the caller whose flags are `permissions`,
  * and the write controls it offers (present, and enabled where the control can be disabled).
  */
-function controlsOffered(permissions: RuleSetPermissions, access: PageAccess = 'unknown'): string[] {
+function controlsOffered(permissions: RuleSetPermissions, access: PageAccess = 'unknown', procedure: ProcedureOf = null): string[] {
   const read = detail(
     [proposal(), proposal({ policyId: '33333333-3333-3333-3333-333333333333', policyCode: 'POL-2', state: 'Accepted', versionId: 'v-2' })],
     { permissions }
@@ -64,12 +66,14 @@ function controlsOffered(permissions: RuleSetPermissions, access: PageAccess = '
     React.createElement(RuleSetDetailView, {
       api: mockApi(),
       firmLookup,
+      procedureLinks,
       ruleSetId: read.ruleSet.id,
       access,
       onBack: jest.fn(),
       onFailure: jest.fn(),
       onListChanged: jest.fn(),
       initialDetail: read,
+      initialProcedure: procedure,
     })
   );
   return ['save-edit', 'accept', 'reject', 'publish', 'assign-save', 'visibility-switch'].filter(id => offered(html, id)).sort();
@@ -97,5 +101,12 @@ describe('RuleSetDetailView offers each write control only for its own flag (ISS
 
   it('must-fire: after a billing-admin 403 (readOnly) nothing is offered, whatever the flags say', () => {
     expect(controlsOffered(ALL, 'readOnly')).toEqual([]);
+  });
+
+  it.each([
+    ['a Procedure\'s rule set', { name: 'P', appliesTo: 'All records', firmId: null }],
+    ['a rule set whose Procedure could not be read', 'unknown'],
+  ] as [string, ProcedureOf][])('must-fire: %s offers no assignment and no visibility change, and keeps the rule controls (#4531)', (_, procedure) => {
+    expect(controlsOffered(ALL, 'unknown', procedure)).toEqual(['accept', 'publish', 'reject', 'save-edit']);
   });
 });
