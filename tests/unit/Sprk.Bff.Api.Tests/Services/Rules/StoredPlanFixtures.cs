@@ -25,7 +25,13 @@ public static class StoredPlanFixtures
 
     public static TheoryData<string> All() => new(Names());
 
-    public static TheoryData<string> DiagnosticsOnly() => new(Names().Where(n => !n.EndsWith("do-not-renew", StringComparison.Ordinal)));
+    public static TheoryData<string> DiagnosticsOnly() => new(ResumedNames().Where(n => !n.StartsWith("405f-", StringComparison.Ordinal)));
+
+    /// <summary>Every fixture whose plan this build executes: all but the do-not-renew plans, which only a newer build can execute.</summary>
+    public static TheoryData<string> Resumed() => new(ResumedNames());
+
+    /// <summary>The fixtures this build executes whose later content is <see cref="RaiseRenewalIntent.StandingDecision"/>.</summary>
+    public static TheoryData<string> StandingDecision() => new(ResumedNames().Where(n => n.StartsWith("405f-", StringComparison.Ordinal)));
 
     /// <summary>(fixture, known text, unknown text): an unknown kind, an unknown closed-set value and an unknown member.</summary>
     public static TheoryData<string, string, string> Unknown() => new()
@@ -33,6 +39,7 @@ public static class StoredPlanFixtures
         { "405c-scope-off", "\"kind\":\"ScopeOff\"", "\"kind\":\"ScopeUnknown\"" },
         { "405c-do-not-renew", "\"alternative\":\"OpenTasks\"", "\"alternative\":\"Unknown\"" },
         { "405c-do-not-renew", "\"alternative\":\"OpenTasks\"", "\"unknownMember\":\"OpenTasks\"" },
+        { "405f-none", "\"standingDecision\":\"NONE\"", "\"standingDecision\":\"ASK\"" },
     };
 
     internal static string Json(string name) => File.ReadAllText(Path.Combine(Folder.Value, name + ".json"));
@@ -62,6 +69,8 @@ public static class StoredPlanFixtures
 
     private static IEnumerable<string> Names() =>
         Directory.GetFiles(Folder.Value, "*.json").Select(f => Path.GetFileNameWithoutExtension(f)).Order(StringComparer.Ordinal);
+
+    private static IEnumerable<string> ResumedNames() => Names().Where(n => !n.EndsWith("do-not-renew", StringComparison.Ordinal));
 
     private static string FindFolder()
     {

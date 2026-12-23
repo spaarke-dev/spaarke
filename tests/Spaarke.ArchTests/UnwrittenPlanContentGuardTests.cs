@@ -9,9 +9,9 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// spaarke-rules-engine-r1: this build reads plan content that the next build writes, and writes none of it: the diagnostic kinds
 /// <c>ScopeOff</c>, <c>Abandoned</c>, <c>SeriesComplete</c>, <c>OutsideRuleRange</c> and <c>RuleNotMatched</c>, and the members
-/// <see cref="CreateTaskIntent.ClosedOutcome"/> and <see cref="CreateTaskIntent.Alternative"/>. A reader ships one build before its writer
-/// (<see cref="PlanJson"/>), so a rollback of the writers' build always lands on a build that reads its plans. The change that brings the
-/// writers removes this guard.
+/// <see cref="CreateTaskIntent.ClosedOutcome"/>, <see cref="CreateTaskIntent.Alternative"/> and <see cref="RaiseRenewalIntent.StandingDecision"/>.
+/// A reader ships one build before its writer (<see cref="PlanJson"/>), so a rollback of the writers' build always lands on a build that reads
+/// its plans. The change that brings a writer removes its entries here, and the guard with the last of them.
 /// </summary>
 /// <remarks>
 /// <para><b>Why IL.</b> An object initializer and a <c>with</c> expression both call the property's <c>init</c> accessor, so
@@ -31,7 +31,10 @@ public class UnwrittenPlanContentGuardTests
     private static readonly MethodInfo SetKind = Setter(typeof(PlanDiagnostic), nameof(PlanDiagnostic.Kind));
 
     private static readonly MethodInfo[] SetMembers =
-        [Setter(typeof(CreateTaskIntent), nameof(CreateTaskIntent.ClosedOutcome)), Setter(typeof(CreateTaskIntent), nameof(CreateTaskIntent.Alternative))];
+    [
+        Setter(typeof(CreateTaskIntent), nameof(CreateTaskIntent.ClosedOutcome)), Setter(typeof(CreateTaskIntent), nameof(CreateTaskIntent.Alternative)),
+        Setter(typeof(RaiseRenewalIntent), nameof(RaiseRenewalIntent.StandingDecision)),
+    ];
 
     [Fact(DisplayName = "No production code writes the plan content that only the next build writes")]
     public void NothingWritesThePlanContentOfTheNextBuild()
@@ -40,9 +43,10 @@ public class UnwrittenPlanContentGuardTests
         var (written, kindsSet) = Scan(types);
 
         Assert.True(written.Count == 0,
-            "This build reads the diagnostic kinds " + string.Join(", ", ReadOnlyKinds) + " and CreateTaskIntent.ClosedOutcome/Alternative, and must not " +
-            "write them: a reader ships one build before its writer (PlanJson remarks). The change that brings the writers (tasks 405c and 405k) removes this " +
-            "guard, with the execution check PlanExecutor.NeedsNewerBuild. Written by:\n" + string.Join("\n", written));
+            "This build reads the diagnostic kinds " + string.Join(", ", ReadOnlyKinds) + ", CreateTaskIntent.ClosedOutcome/Alternative and " +
+            "RaiseRenewalIntent.StandingDecision, and must not write them: a reader ships one build before its writer (PlanJson remarks). The change that " +
+            "brings a writer (tasks 405c, 405k and 405f) removes its entries here; the writers of 405c also remove the execution check " +
+            "PlanExecutor.NeedsNewerBuild. Written by:\n" + string.Join("\n", written));
 
         // The guard is armed: it finds the evaluator setting each kind this build does write.
         Assert.Equal(Enum.GetValues<PlanDiagnosticKind>().Except(ReadOnlyKinds).Order(), kindsSet.Distinct().Order());
@@ -56,6 +60,7 @@ public class UnwrittenPlanContentGuardTests
             nameof(PlanContentControlWrites.ScopeOff), nameof(PlanContentControlWrites.Abandoned), nameof(PlanContentControlWrites.SeriesComplete),
             nameof(PlanContentControlWrites.OutsideRuleRange), nameof(PlanContentControlWrites.RuleNotMatched), nameof(PlanContentControlWrites.Chosen),
             nameof(PlanContentControlWrites.Passed), nameof(PlanContentControlWrites.Closed), nameof(PlanContentControlWrites.Alternative),
+            nameof(PlanContentControlWrites.Standing),
         ];
         var written = Scan(IlCallScan.WithNested(typeof(PlanContentControlWrites))).Written;
 
@@ -141,6 +146,8 @@ internal static class PlanContentControlWrites
 
     internal static CreateTaskIntent Alternative(CreateTaskIntent task) => task with { Alternative = PlanAlternative.OpenTasks };
 
+    internal static RaiseRenewalIntent Standing(RaiseRenewalIntent renewal) => renewal with { StandingDecision = RenewalStandingDecision.None };
+
     internal static Func<CreateTaskIntent, CreateTaskIntent> InALambda() => task => task with { Alternative = PlanAlternative.DoNotPayRecord };
 }
 
@@ -155,4 +162,8 @@ internal static class PlanContentControlReads
     internal static string Named() => nameof(CreateTaskIntent.ClosedOutcome) + nameof(PlanDiagnosticKind.ScopeOff);
 
     internal static CreateTaskIntent OtherMember(CreateTaskIntent task) => task with { Reminders = null };
+
+    internal static bool StandingRead(RaiseRenewalIntent renewal) => renewal.StandingDecision is RenewalStandingDecision.None;
+
+    internal static RaiseRenewalIntent OtherRenewalMember(RaiseRenewalIntent renewal) => renewal with { GraceEnd = null };
 }
