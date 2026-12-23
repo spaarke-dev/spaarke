@@ -20,7 +20,7 @@
   - Head **95efdac47367a0da5e2067cd154aaef3aa6636ec. HOLD IT.**
   - uac-r2: AGREE at this head (2026-12-22), on condition that its server test job logs show no "Failed!". Send it one line when they are read, and the merge SHA after the merge (it goes with build 97). A clean merge needs nothing more; with conflicts or changes to the write rules, regenerate and compare the golden file again.
   - Pass 2 asked for changes (a failing golden-file test, a weak read-order test); both done. In src/server only comments changed.
-  - ontology-r1: AGREE at b304dcc364; told of the comment-only commit after it.
+  - ontology-r1: AGREE at 95efdac473 (2026-12-22).
   - CI on this head: read the job LOGS for "Failed!" (the "Full Unit Tests (Debug)" jobs say success with failing tests), then send uac-r2 the result.
   - Then the owner's go, and `gh pr merge 4460 --merge --match-head-commit <full SHA>`.
 - **PR #4470 (ISS-084, #4466)** rate card rights for billing administrators. Worktree `C:\wt084`, head **d61a28b55f1eaa13f0a36e435ab94af8905578ef, hold it**. CI green, job logs read 2026-12-22: no failed test; ontology-r1 agrees; provisioning-r1 has no objection; uac-r2's one pass follows #4460.
