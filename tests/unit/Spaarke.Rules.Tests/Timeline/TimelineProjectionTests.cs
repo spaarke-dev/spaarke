@@ -387,6 +387,23 @@ public sealed class TimelineProjectionTests
         Assert.Empty(projection.Diagnostics);
     }
 
+    [Fact(DisplayName = "405k: a complete series, an abandoned period, a period outside the rule's range and a rule that does not match project nothing and report no defect, as before")]
+    public void DecidedNothing_ProjectsNothing()
+    {
+        foreach (var (grant, recorded, paid, rule) in new[]
+        {
+            ("2016-02-16", 3, 3, Maintenance()),
+            ("2020-02-18", 2, 1, Maintenance()),
+            ("2020-02-18", 1, 1, Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", r => r["cycle"]!["appliesWhenCycleDate"] = new System.Text.Json.Nodes.JsonObject { ["to"] = "2026-12-31" }))),
+            ("2020-02-18", 1, 1, Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", r => r["scope"]!["offices"] = new System.Text.Json.Nodes.JsonArray("EP")))),
+        })
+        {
+            var projection = TimelineProjector.Project(Context(InForce(grant, recorded, paid), [rule], [RecordedGrant(grant)]), Settings("P10Y", 20));
+            Assert.Empty(projection.Items);
+            Assert.Empty(projection.Diagnostics);
+        }
+    }
+
     [Fact(DisplayName = "405c: Monitor only projects every period with its due and grace Tasks and no instruction Task; Engine-managed projects them")]
     public void MonitorOnly_ProjectsNoInstructionTask()
     {
@@ -399,6 +416,20 @@ public sealed class TimelineProjectionTests
             ],
             Project("MONITOR_ONLY").Items.Select(i => i.MemberKey));
         Assert.Contains(Project("ENGINE_MANAGED").Items, i => i.MemberKey == "period:2/instruction");
+    }
+
+    [Fact(DisplayName = "405f: an instruction code the engine does not know projects every period as for ASK, and is reported at each period it covers")]
+    public void AnUnknownInstructionCode_ProjectsAsAsk_AndIsReported()
+    {
+        TimelineProjection Project(string code) => TimelineProjector.Project(
+            Context(Instructed(InForce("2020-02-18", 1, 1), "ENGINE_MANAGED", code, 3), [InstructedMaintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        var projection = Project("PAY_ATUO");
+
+        Assert.Equal(Project("ASK").Items.Select(i => (i.MemberKey, i.Date)), projection.Items.Select(i => (i.MemberKey, i.Date)));
+        Assert.Empty(Project("ASK").Diagnostics);
+        var diagnostic = Assert.Single(projection.Diagnostics); // period 2 is below the from-period
+        Assert.Equal((ProjectionDiagnosticKind.ContentDefect, "period:3"), (diagnostic.Kind, diagnostic.MemberKey));
     }
 
     [Fact(DisplayName = "405c must-fire: a do-not-renew period is projected as both alternatives, the closed record and the open Tasks, and nothing after it")]

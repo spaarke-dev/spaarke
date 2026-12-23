@@ -91,7 +91,39 @@ public class RuleValidatorTests
     {
         var report = RuleValidator.Validate(RuleTestContent.ReadExample(file));
 
-        Assert.True(report.IsValid, ValidatorTestSupport.Describe(report));
+        Assert.True(report.Errors.All(d => IsRefusedFlag(file, d)), ValidatorTestSupport.Describe(report));
+    }
+
+    /// <summary>
+    /// The Helios example shows every cycle parameter, so it sets the service-start flag: schema-valid, and refused with RV069 (task 405i). That
+    /// is the only error a valid example may have, and only this one.
+    /// </summary>
+    private static bool IsRefusedFlag(string file, RuleDiagnostic finding) =>
+        file == "rule.valid.cycle-schedule-helios.json" && finding.Code == DiagnosticCodes.CycleServiceStartRefused;
+
+    [Fact(DisplayName = "405i: RV069 is an error at both stages, names the rule and the flag, and is the only finding the flag adds; the typed flag set to false is not refused")]
+    public void ServiceStartFlagIsRefused()
+    {
+        var rule = ValidatorTestSupport.Example("rule.valid.cycle-schedule.json");
+        var refs = ReferenceFixtures.For(rule, []);
+        foreach (var stage in new[] { RuleValidationStage.Load, RuleValidationStage.Publish })
+        {
+            Assert.Empty(ValidatorTestSupport.Validate(rule, refs.Context(stage)).Diagnostics);
+
+            var flagged = rule.DeepClone().AsObject();
+            flagged["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+            var finding = Assert.Single(ValidatorTestSupport.Validate(flagged, refs.Context(stage)).Diagnostics);
+            Assert.Equal("RV069", finding.Code);
+            Assert.Equal(ContentSeverity.Error, finding.Severity);
+            Assert.Equal("/cycle/paidOtherChannelBeforeServiceStart", finding.Pointer);
+            Assert.Equal(rule["ruleKey"]!.GetValue<string>(), finding.RuleKey);
+        }
+
+        var cycle = RuleJson.Parse(rule.ToJsonString()).Cycle!;
+        Assert.False(cycle.PaidOtherChannelBeforeServiceStart);
+        Assert.Null(RuleValidator.ServiceStartRefusal(cycle));
+        Assert.Null(RuleValidator.ServiceStartRefusal(null));
+        Assert.NotNull(RuleValidator.ServiceStartRefusal(cycle with { PaidOtherChannelBeforeServiceStart = true }));
     }
 
     [Theory(DisplayName = "A valid 001 example gives no findings at all against reference data built to fit it, at the publish stage")]
@@ -105,7 +137,7 @@ public class RuleValidatorTests
 
         // A migrated or helios draft with no sources would warn; every 001 example cites its authority.
         // The Helios draft example cites no authority yet, which publish refuses: that finding is right, and the only one allowed.
-        Assert.True(report.Diagnostics.All(d => d.Code == DiagnosticCodes.SourcesMissing), ValidatorTestSupport.Describe(report));
+        Assert.True(report.Diagnostics.All(d => d.Code == DiagnosticCodes.SourcesMissing || IsRefusedFlag(file, d)), ValidatorTestSupport.Describe(report));
     }
 
     /// <summary>The code each invalid 001 rule example must produce. A new invalid example has to be added here.</summary>

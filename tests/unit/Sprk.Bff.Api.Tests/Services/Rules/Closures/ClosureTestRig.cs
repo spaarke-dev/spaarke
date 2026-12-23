@@ -457,12 +457,24 @@ internal sealed class ClosureTestRig
     internal static string IntentKeyOf(string member, Guid? action = null, string ruleKey = EventOutcomeTestData.RuleKey) =>
         IntentId.Compute((action ?? SourceAction).ToString("D"), ruleKey, 3, IntentKind.CreateTask, member);
 
-    /// <summary>The run row as the evaluation job writes it: job type 9, the run document with the plan and its hash, the application as writer.</summary>
-    private Entity? RunRow()
-    {
-        if (!RunExists)
-            return null;
+    /// <summary>True: the creating run's plan also raises a renewal period, and was stored before <c>standingDecision</c> existed (task 405f).</summary>
+    public bool PlanRaisesRenewal { get; set; }
 
+    /// <summary>Adds a later run of the same Action and right (another pass) whose plan differs from the creating run's only by <c>standingDecision</c>; its plan hash.</summary>
+    public string AddLaterRun(string standingDecision)
+    {
+        const string Pass = "a-later-pass";
+        var id = RunRecorder.RunIdFor(SourceAction, Right, Pass);
+        var row = RunRow(id, Pass, standingDecision);
+        ConfirmRuns[id] = row;
+        return RulesRunState.TryParse(row.GetAttributeValue<string>(RunRecorder.ResultColumn))!.PlanHash!;
+    }
+
+    /// <summary>The run row as the evaluation job writes it: job type 9, the run document with the plan and its hash, the application as writer.</summary>
+    private Entity? RunRow() => RunExists ? RunRow(Run, EvaluateActionJobHandler.DefaultPassKey, null) : null;
+
+    private Entity RunRow(Guid runId, string passKey, string? standingDecision)
+    {
         var rule = new PlanRuleReference { RuleKey = EventOutcomeTestData.RuleKey, Version = 3, ContentHash = EventOutcomeTestData.ContentHash };
         var plan = new OutcomePlan
         {
@@ -472,7 +484,7 @@ internal sealed class ClosureTestRig
             Release = "2027.Q1-full-draft",
             EngineVersion = "engine-1",
             CalendarVersions = [],
-            Intents = PlanMembers.Select(m => (PlanIntent)new CreateTaskIntent
+            Intents = RenewalIntents(rule, standingDecision).Concat(PlanMembers.Select(m => (PlanIntent)new CreateTaskIntent
             {
                 IntentId = IntentKeyOf(m.Member),
                 MemberKey = m.Member,
@@ -492,16 +504,16 @@ internal sealed class ClosureTestRig
                 DueDate = LocalDate.FromDateOnly(HeldDue),
                 FinalDueDate = LocalDate.FromDateOnly(HeldBar),
                 Assignees = m.Member == HeldMember ? HeldAssignees : null,
-            }).ToList(),
+            })).ToList(),
             Diagnostics = [],
         };
 
         var state = new RulesRunState
         {
-            RunId = Run,
+            RunId = runId,
             ActionEventId = SourceAction,
             RightId = Right,
-            PassKey = EvaluateActionJobHandler.DefaultPassKey,
+            PassKey = passKey,
             AsOf = "2027-01-02",
             EvaluatedAt = "2027-01-02T09:00:00Z",
             Status = RulesRunStatus.Completed,
@@ -516,7 +528,7 @@ internal sealed class ClosureTestRig
             state.Plan = document.RootElement.Clone();
         }
 
-        return new Entity(RunRecorder.RunEntity, Run)
+        return new Entity(RunRecorder.RunEntity, runId)
         {
             [RunRecorder.JobTypeColumn] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.RulesEvaluation),
             [RunRecorder.ResultColumn] = state.Serialize(),
@@ -524,6 +536,28 @@ internal sealed class ClosureTestRig
             ["modifiedby"] = new EntityReference("systemuser", RunModifier),
         };
     }
+
+    private IEnumerable<PlanIntent> RenewalIntents(PlanRuleReference rule, string? standingDecision) => !PlanRaisesRenewal ? [] :
+    [
+        new RaiseRenewalIntent
+        {
+            IntentId = IntentId.Compute(SourceAction.ToString("D"), rule, IntentKind.RaiseRenewal, "period:3"),
+            MemberKey = "period:3",
+            Gate = ContentGate.Auto,
+            Trace = new DerivationTrace
+            {
+                Rule = rule,
+                EffectiveDate = new LocalDate(2027, 1, 2),
+                Steps = [new TraceStep { Operator = "roll", Argument = "forward", Value = new LocalDate(2027, 3, 1) }],
+                Facts = [],
+                Authorities = [],
+            },
+            PeriodNumber = 3,
+            BasisDate = new LocalDate(2017, 3, 1),
+            DueDate = LocalDate.FromDateOnly(HeldDue),
+            StandingDecision = standingDecision,
+        },
+    ];
 
     public ClosureCaller Caller(Guid? person = null) => new(person ?? Person, Today, (id, _) =>
     {

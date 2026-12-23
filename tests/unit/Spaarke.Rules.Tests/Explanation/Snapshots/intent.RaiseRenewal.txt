@@ -1,5 +1,6 @@
 Raise renewal period 4
   Counted from 1 Jun 2022, due 1 Jun 2026
+  Standing instruction for this period: not known
   Grace ends 1 Dec 2026
   Instructions are needed by 1 Apr 2026
   The next renewal after this period is 1 Jun 2030

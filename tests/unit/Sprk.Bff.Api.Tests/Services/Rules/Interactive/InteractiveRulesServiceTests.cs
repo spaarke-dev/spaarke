@@ -97,26 +97,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
     public async Task DoNotRenew_PreviewAndCommit_ShowBothPossibilities()
     {
         var h = await CreateAsync(p => p.Intents.OfType<RaiseRenewalIntent>().Any() && p.Intents.OfType<CreateTaskIntent>().Any());
-        h.Facts.Answer = request =>
-        {
-            var snapshot = h.Rig.Facts.ResolveAsync(request).GetAwaiter().GetResult().Snapshot!;
-            return FactResolution.Found(new FactSnapshot
-            {
-                RightId = snapshot.RightId,
-                FamilyId = snapshot.FamilyId,
-                ContractVersion = snapshot.ContractVersion,
-                ReferenceRelease = snapshot.ReferenceRelease,
-                AsOf = snapshot.AsOf,
-                ActionId = snapshot.ActionId,
-                Source = snapshot.Source,
-                Facts = Spaarke.Rules.Evaluation.FactSnapshot.Create(
-                    snapshot.Facts.Names.Select(n => KeyValuePair.Create(n, n == "asset.renewalInstruction.code"
-                        ? Spaarke.Rules.Evaluation.FactValue.OfText("DO_NOT_RENEW")
-                        : snapshot.Facts.TryGet(n, out var value) ? value : Spaarke.Rules.Evaluation.FactValue.Null)),
-                    snapshot.Facts.Links),
-                NullFacts = snapshot.NullFacts,
-            });
-        };
+        h.Facts.Answer = request => WithInstruction(h, request, "DO_NOT_RENEW");
 
         var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
 
@@ -137,6 +118,57 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         commit.Intents.Single(i => i.IntentId == record.IntentId).Should().Match<InteractiveCommittedIntent>(i =>
             i.State == "NotChosen" && i.Code == ExecutorCodes.PeriodHeldBySwitch && i.EventId == null);
         commit.Intents.Where(i => open.Any(o => o.IntentId == i.IntentId)).Should().HaveCount(open.Count).And.OnlyContain(i => i.State == "Applied" && i.EventId != null);
+    }
+
+    /// <summary>The facts of the harness, with another instruction code.</summary>
+    private static FactResolution WithInstruction(Harness h, FactRequest request, string code)
+    {
+        var snapshot = h.Rig.Facts.ResolveAsync(request).GetAwaiter().GetResult().Snapshot!;
+        return FactResolution.Found(new FactSnapshot
+        {
+            RightId = snapshot.RightId,
+            FamilyId = snapshot.FamilyId,
+            ContractVersion = snapshot.ContractVersion,
+            ReferenceRelease = snapshot.ReferenceRelease,
+            AsOf = snapshot.AsOf,
+            ActionId = snapshot.ActionId,
+            Source = snapshot.Source,
+            Facts = Spaarke.Rules.Evaluation.FactSnapshot.Create(
+                snapshot.Facts.Names.Select(n => KeyValuePair.Create(n, n == "asset.renewalInstruction.code"
+                    ? Spaarke.Rules.Evaluation.FactValue.OfText(code)
+                    : snapshot.Facts.TryGet(n, out var value) ? value : Spaarke.Rules.Evaluation.FactValue.Null)),
+                snapshot.Facts.Links),
+            NullFacts = snapshot.NullFacts,
+        });
+    }
+
+    [Fact(DisplayName = "405f: a renewal whose instruction code the engine does not know is previewed and committed as planned, and its run ends CompletedWithDiagnostics; the code is in the stored plan only")]
+    public async Task AnUnknownInstructionCode_IsPlanned_AndForReview()
+    {
+        var h = await CreateAsync(p => p.Intents.OfType<RaiseRenewalIntent>().Any() && p.Intents.OfType<CreateTaskIntent>().Any() && p.Diagnostics.Count == 0);
+        h.Facts.Answer = request => WithInstruction(h, request, "PAY_ATUO");
+        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null, []);
+
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+
+        var renewal = preview.Intents.Should().ContainSingle(i => i.Kind == "RaiseRenewal").Subject;
+        preview.Intents.Should().Contain(i => i.Kind == "CreateTask");
+        var diagnostic = preview.Diagnostics.Should().ContainSingle(d => d.Kind == "ContentDefect").Subject;
+        (diagnostic.RuleKey, diagnostic.MemberKey, diagnostic.Message).Should().Be((renewal.RuleKey, renewal.MemberKey, (string?)null));
+        diagnostic.MissingFacts.Should().BeEmpty("no fact is missing");
+
+        // The tool that lists the rules says both: what the rule plans, and that it reported something.
+        var rules = Sprk.Bff.Api.Api.Mcp.LegalOperations.Rules.ListApplicableRulesTool.ResultOf(EvaluationRig.ActionId, h.RightId, preview);
+        System.Text.Json.JsonSerializer.Serialize(rules).Should().Contain("; also ContentDefect").And.NotContain("could not decide").And.NotContain("PAY_ATUO");
+
+        (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Refusal.Should().BeNull();
+
+        var state = h.Rig.StoredState(InteractiveRunId(h));
+        state.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+        state.Diagnostics.Should().ContainSingle().Which.Should().Match<RunDiagnostic>(d =>
+            d.Kind == "ContentDefect" && d.Severity == RunDiagnosticSeverity.Review && d.MemberKey == renewal.MemberKey && d.MissingFacts == null);
+        state.Plan!.Value.GetProperty("diagnostics")[0].GetProperty("message").GetString().Should().Contain("'PAY_ATUO' (asset.renewalInstruction.code)");
+        System.Text.Json.JsonSerializer.Serialize(state.Diagnostics).Should().NotContain("PAY_ATUO");
     }
 
     [Fact(DisplayName = "408: the same inputs preview to the same hash (the commit key is reproducible)")]

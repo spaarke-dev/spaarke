@@ -38,7 +38,7 @@ public static partial class RulesEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(ReleaseImporter.MaxBundleBytes + ReleaseImporter.MaxManifestBytes + EnvelopeBytes))
             .WithName("ImportRulesRelease")
             .WithSummary("Import a rules release (bundle.json and manifest.json) and apply it")
-            .WithDescription("Multipart fields: bundle (file), manifest (file), effectiveFrom (optional, uuuu-MM-dd). Verifies the bundle against its manifest (RFC 8785 content hash), stores both files, writes the release row and marks the release applied. Idempotent: the same release again writes nothing.")
+            .WithDescription("Multipart fields: bundle (file), manifest (file), effectiveFrom (optional, uuuu-MM-dd). Verifies the bundle against its manifest (RFC 8785 content hash), validates every rule as publish does (an error refuses the whole release with 422 rules.release.content_invalid; the applied release posted again is a repair and is not refused; findings are returned with their severity), stores both files, writes the release row and marks the release applied. Idempotent: the same release again writes nothing.")
             .Produces<ReleaseImportResponse>(StatusCodes.Status200OK)
             .Produces<ReleaseImportResponse>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -282,7 +282,7 @@ public static partial class RulesEndpoints
     }
 
     private static ReleaseImportResponse ResponseOf(string status, ReleaseImportResult result) => new(
-        status, result.ReleaseId, result.VersionLabel, result.ContentHash, result.RuleSetId, result.BundleFileId, result.AppliedOn, result.HandlerFailures);
+        status, result.ReleaseId, result.VersionLabel, result.ContentHash, result.RuleSetId, result.BundleFileId, result.AppliedOn, result.HandlerFailures, result.Findings);
 
     private static async Task<byte[]> ReadAllAsync(IFormFile file, CancellationToken ct)
     {
@@ -299,7 +299,8 @@ public static partial class RulesEndpoints
         ReleaseImportErrors.BundleTooLarge => StatusCodes.Status413PayloadTooLarge,
         ReleaseImportErrors.ManifestInvalid or ReleaseImportErrors.BundleUnreadable or ReleaseImportErrors.BundleMismatch
             or ReleaseImportErrors.ContentInvalid or ReleaseImportErrors.BundleQuarantined
-            or ReleaseImportErrors.HeldChangeUnsafe => StatusCodes.Status422UnprocessableEntity, // HeldChangeUnsafe: temporary, until 413c
+            or ReleaseImportErrors.HeldChangeUnsafe or ReleaseImportErrors.CycleRuleVersions
+            => StatusCodes.Status422UnprocessableEntity, // temporary: HeldChangeUnsafe until 413c, CycleRuleVersions until 405aa
         ReleaseImportErrors.ContentConflict or ReleaseImportErrors.Retired or ReleaseImportErrors.Superseded or ReleaseImportErrors.OwnerUnresolved
             or ReleaseImportErrors.ConcurrentChange => StatusCodes.Status409Conflict,
         ReleaseImportErrors.StoreUnavailable or ReleaseImportErrors.FileStoreNotConfigured => StatusCodes.Status503ServiceUnavailable,

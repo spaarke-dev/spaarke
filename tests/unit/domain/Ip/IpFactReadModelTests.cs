@@ -6,6 +6,7 @@ using FluentAssertions;
 using NodaTime;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Xunit;
@@ -231,6 +232,9 @@ public class IpFactReadModelTests
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
+
+        // rules-engine-r1 405k: a fact added to the contract needs a decision whether the daily renewal check's fingerprint covers it.
+        read.Facts.Names.Should().BeSubsetOf(RenewalInputsFingerprint.Facts.Keys);
     }
 
     [Fact]

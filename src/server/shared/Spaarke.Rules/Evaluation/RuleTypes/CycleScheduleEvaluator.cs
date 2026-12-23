@@ -15,7 +15,8 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// <para><b>Intents</b>, in this order, member keys <c>period:{N}</c> and <c>period:{N}/{task}</c> (N = the period's first term):</para>
 /// <list type="number">
 /// <item><c>RaiseRenewal</c>: period number, period kind, basis date and kind, rolled due date, grace end and instruction deadline,
-/// and the right's next renewal date (this period's rolled due date).</item>
+/// the right's next renewal date (this period's rolled due date) and the client's standing instruction for the period
+/// (<see cref="RaiseRenewalIntent.StandingDecision"/>, task 405f).</item>
 /// <item>The instruction Task (when the rule declares one and no standing instruction decides the period).</item>
 /// <item>The due-date Task, its final due date the rolled grace end.</item>
 /// <item>The grace Task, when grace is a second tier (parameter 6). The schema names no grace Task type, so it is the due Task type.</item>
@@ -26,11 +27,14 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// Abandoned (<see cref="CreateTaskIntent.ClosedOutcome"/>), with no reminders and no assignee roles: nobody acts on it. The second is the
 /// period's ordinary due and grace Tasks. The instruction alone does not settle the period: IP may refuse to record the abandonment, or not have
 /// been asked, and then somebody must have the open Tasks.</para>
-/// <para>A period due before the renewal service start date (parameter 14b) is raised as paid by another channel, with no Task.
+/// <para>A period due before the renewal service start date (parameter 14b), unless the client said not to renew it, is raised as paid by another
+/// channel, with no Task. A rule that sets
+/// that parameter is refused until the conditions in the 405i brief are met (RV069): it plans no intent and says so as a content defect.
 /// The plan is whole or nothing: a missing fact, a content defect or a roll outside coverage plans no intent and says why. A start
 /// Action that arrives while the right is outside the start stages plans no intent and says so with an informational
 /// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7). A right whose renewal scope is off plans no intent and says so with an
-/// informational <see cref="PlanDiagnosticKind.ScopeOff"/> (task 405c).</para>
+/// informational <see cref="PlanDiagnosticKind.ScopeOff"/> (task 405c). An abandoned period, a complete series and a cycle date outside the
+/// rule's range each plan no intent and say so with their own informational kind (task 405k): an empty plan always has its reason.</para>
 /// </remarks>
 internal static class CycleScheduleEvaluator
 {
@@ -78,8 +82,17 @@ internal static class CycleScheduleEvaluator
                 plan.Add(Diagnostics.ScopeOff(rule.RuleKey, result.Scope!));
                 return;
 
-            case CyclePlanKind.Nothing:
-                return; // decided: abandoned, complete, or another regime's cycle date
+            case CyclePlanKind.Abandoned:
+                plan.Add(Diagnostics.Abandoned(rule.RuleKey));
+                return;
+
+            case CyclePlanKind.SeriesComplete:
+                plan.Add(Diagnostics.SeriesComplete(rule.RuleKey));
+                return;
+
+            case CyclePlanKind.OutsideRuleRange:
+                plan.Add(Diagnostics.OutsideRuleRange(rule.RuleKey));
+                return;
         }
 
         var period = result.Period!;
@@ -118,8 +131,14 @@ internal static class CycleScheduleEvaluator
             InstructionDeadline = result.Instruction?.Rolled,
             NextRenewalDate = due.Rolled,
             PaidOtherChannel = result.PaidOtherChannel ? true : null,
+            StandingDecision = result.StandingDecision,
         });
         plan.UsedCalendar(result.Calendar);
+        if (result.Standing is { IsUnknownCode: true, Level: { } level } standing)
+        {
+            // The period is planned as for ASK, and somebody is told why (uac-r2 on task 405f): never a plan that looks like an ordinary ASK.
+            plan.Add(Diagnostics.UnknownInstructionCode(level.Code, standing.Code, rule.RuleKey, key));
+        }
 
         if (result.PaidOtherChannel)
         {
