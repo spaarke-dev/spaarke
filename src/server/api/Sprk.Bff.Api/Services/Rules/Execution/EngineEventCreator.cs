@@ -112,7 +112,10 @@ internal interface IEngineEventCreator
     /// <summary>Creates the row and takes the intent's claim, or says who holds it.</summary>
     Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct);
 
-    /// <summary>The row holding an intent key, or <see langword="null"/>.</summary>
+    /// <summary>
+    /// The row holding an intent key, or <see langword="null"/> when no row holds it. Never null for anything else: a read that faults throws,
+    /// and a row that cannot be verified is a holder whose <see cref="EngineClaimHolder.Verified"/> is false.
+    /// </summary>
     Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct);
 
     /// <summary>Deletes a claim row this run created (compensation); false when the row is not this run's claim.</summary>

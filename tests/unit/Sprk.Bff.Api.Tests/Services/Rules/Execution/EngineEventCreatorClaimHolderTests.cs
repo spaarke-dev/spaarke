@@ -39,7 +39,7 @@ public sealed class EngineEventCreatorClaimHolderTests
         return row;
     }
 
-    private static async Task<(EngineClaimHolder? Holder, QueryExpression? Query)> FindAsync(Entity row, Guid app)
+    private static async Task<(EngineClaimHolder? Holder, QueryExpression? Query)> FindAsync(Entity? row, Guid app, Exception? fault = null)
     {
         QueryExpression? asked = null;
         var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);
@@ -48,7 +48,7 @@ public sealed class EngineEventCreatorClaimHolderTests
             .ReturnsAsync((QueryExpression q, CancellationToken _) =>
             {
                 asked = q;
-                return new EntityCollection([row]);
+                return fault is not null ? throw fault : new EntityCollection(row is null ? [] : [row]);
             });
         var creator = new EngineEventCreator((RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), // never called
             dataverse.Object, NullLogger<EngineEventCreator>.Instance);
@@ -68,6 +68,15 @@ public sealed class EngineEventCreatorClaimHolderTests
         holder.EventId.Should().Be(row.Id);
         query!.ColumnSet.Columns.Should().Contain([EngineEventColumns.Source, RunRecorder.CreatedByColumn, RunRecorder.ModifiedByColumn,
             RunRecorder.CreatedOnBehalfByColumn, RunRecorder.ModifiedOnBehalfByColumn]);
+    }
+
+    [Fact(DisplayName = "405c: null means that no row holds the key; a read that faults throws (a row that cannot be verified is a holder, below)")]
+    public async Task NoHolder_MeansNoRow_AndAReadFaultThrows()
+    {
+        (await FindAsync(null, App)).Holder.Should().BeNull();
+
+        var faulted = () => FindAsync(null, App, new TimeoutException("dataverse"));
+        await faulted.Should().ThrowAsync<TimeoutException>();
     }
 
     [Fact(DisplayName = "405c: a verified holder names the right it is about; an unverified one names none")]

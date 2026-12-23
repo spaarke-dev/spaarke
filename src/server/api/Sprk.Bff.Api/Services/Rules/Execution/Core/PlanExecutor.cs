@@ -29,7 +29,9 @@ internal static class ExecutorCodes
     /// <summary>The intent's kind is not in the closed set: the run fails.</summary>
     internal const string UnknownKind = "rules.exec.unknown_kind";
 
-    /// <summary>Taking the claim faulted (a Dataverse fault): the run is retried.</summary>
+    /// <summary>
+    /// Taking the claim faulted (a Dataverse fault), or it was held and no row holds it any more (task 405c): the run is retried.
+    /// </summary>
     internal const string ClaimFault = "rules.exec.claim_fault";
 
     /// <summary>The handler faulted after the claim: compensated, the run is retried.</summary>
@@ -122,7 +124,8 @@ internal enum IntentState
 /// id (alternate key <c>sprk_event_intentkey</c>), through <see cref="IEngineEventCreator"/>. Two deliveries racing for one intent: exactly one
 /// create succeeds; the other is told the claim is held. A claim held by THIS run (a delivery that died after its claim) is resumed: the handler
 /// is called again (handlers are idempotent on the intent id) but never compensated or released by the resuming delivery. A claim held by
-/// another run is already applied.</para>
+/// another run is already applied. A claim that was held and whose row is gone when it is read (a person may delete a Task at any moment) is
+/// neither: a claim fault, so the retry claims it, and still owed on the final delivery (task 405c).</para>
 /// <para><b>Gates.</b> Auto: claimed Auto-created / Green and applied. Draft: claimed Pending / Yellow and drafted when the handler can draft,
 /// else held for confirmation. Confirm: claimed Pending / Yellow as a confirmation item (<see cref="HeldItemColumns"/>: never the handler's Task,
 /// ADR-041), nothing applied (task 408/409's confirmation applies it). Manual: claimed Pending / Red as a review item. The gate is <see cref="GatePolicy.Effective"/>: settings and callers only tighten.</para>
@@ -292,7 +295,8 @@ internal sealed class PlanExecutor : IPlanExecutor
 
     /// <summary>
     /// How one intent ended: whether the run must stop (a fault), its outcome, for a RaiseRenewal intent IP's answer about its period, and the
-    /// handler's code when the intent is still owed (<see cref="OutcomeApplyResult.StillOwed"/>: the loop goes on, then the execution fails).
+    /// code when the intent is still owed (<see cref="OutcomeApplyResult.StillOwed"/>, or a claim whose row is gone on the final delivery: the
+    /// loop goes on, then the execution fails).
     /// </summary>
     private readonly record struct IntentRun(bool Failed, IntentOutcome Outcome, IpRenewalPeriodStanding? Standing, string? OwedCode)
     {
@@ -443,6 +447,14 @@ internal sealed class PlanExecutor : IPlanExecutor
             case EngineEventCreateOutcome.Refused:
                 return (false, Outcome(intent, gate, IntentState.Refused, claim.Code ?? ExecutorCodes.ClaimRefused));
 
+            case EngineEventCreateOutcome.ClaimHeld when holder is null:
+                // Task 405c: no row holds the claim any more (a person deleted it after the create's answer), so the intent is not done: retried
+                // like any claim fault; on the final delivery still owed (the plan goes on, then the execution fails).
+                _logger.LogWarning("[RULES-EXEC] run {RunId}: intent {IntentId}: its claim was held and its row is gone ({Code}); nothing applied.",
+                    request.RunId, intent.IntentId, ExecutorCodes.ClaimFault);
+                return new IntentRun(!request.FinalDelivery, Outcome(intent, gate, IntentState.Failed, ExecutorCodes.ClaimFault), null,
+                    request.FinalDelivery ? ExecutorCodes.ClaimFault : null);
+
             case EngineEventCreateOutcome.ClaimHeld when holder is { Verified: false }:
                 // Task 405a (uac-r2 pass 1): claim holders are verified like run rows. One that is not is refused, logged and counted.
                 _logger.LogWarning(RulesExecutionEvents.ClaimHolderUnverified,
@@ -451,30 +463,30 @@ internal sealed class PlanExecutor : IPlanExecutor
                 return (false, Outcome(intent, gate, IntentState.Refused, ExecutorCodes.ClaimHolderUnverified));
 
             case EngineEventCreateOutcome.ClaimHeld:
-                var ours = holder?.RunId is { } runId && string.Equals(runId, request.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase);
+                var ours = holder!.RunId is { } runId && string.Equals(runId, request.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase);
 
                 // Task 405a (uac-r2 ruling on modifiedby): this run's holder, changed by a person since (an engine Task whose due date was
                 // moved), is AlreadyApplied: never resumed, its id never reused, its content never read.
-                if (ours && holder is { Resumable: false })
+                if (ours && !holder.Resumable)
                     return (false, Outcome(intent, gate, IntentState.AlreadyApplied, null, holder.EventId));
 
                 // Task 405c: another run raised this do-not-renew period, so this delivery has no answer of its own about it, and the record needs
                 // one read now. W3 is asked again through its one handler (idempotent on the period); the claim stays the other run's.
                 if (!ours && mode == OutcomeApplyMode.Apply && AsksStandingAgain(request, intent, holder))
                 {
-                    var asked = await ApplyAsync(request, route, context with { ClaimEventId = holder!.EventId }, handler, mode.Value, ownsClaim: false, ct).ConfigureAwait(false);
+                    var asked = await ApplyAsync(request, route, context with { ClaimEventId = holder.EventId }, handler, mode.Value, ownsClaim: false, ct).ConfigureAwait(false);
                     return asked.Outcome.State == nameof(IntentState.Applied)
                         ? asked with { Outcome = Outcome(intent, gate, IntentState.AlreadyApplied, null, holder.EventId) }
                         : asked;
                 }
 
                 if (!ours || mode is null)
-                    return (false, Outcome(intent, gate, ours ? HeldState(gate, mode) : IntentState.AlreadyApplied, null, holder?.EventId ?? claim.EventId));
+                    return (false, Outcome(intent, gate, ours ? HeldState(gate, mode) : IntentState.AlreadyApplied, null, holder.EventId));
 
                 // Another delivery of THIS run holds the claim (every delivery of a run has the same run id): an earlier delivery that
                 // stopped, or a concurrent duplicate. Apply again (handlers are idempotent on the intent id), but never compensate or
                 // release: the claim and its effect are the other delivery's (review F1-1).
-                return await ApplyAsync(request, route, context with { ClaimEventId = holder!.EventId }, handler, mode.Value, ownsClaim: false, ct).ConfigureAwait(false);
+                return await ApplyAsync(request, route, context with { ClaimEventId = holder.EventId }, handler, mode.Value, ownsClaim: false, ct).ConfigureAwait(false);
 
             default:
                 if (mode is null)

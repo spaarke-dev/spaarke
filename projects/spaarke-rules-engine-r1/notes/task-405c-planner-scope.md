@@ -294,3 +294,7 @@ Dropped columns in `IpRenewalDecisionWriter`, run over `DoNotRenewExecutionTests
 | ArchTests: engine rows, event state, rules, IP renewals, IL scan | 325 passed. Not the full suite. |
 
 rework: fix-round-1 task 405c
+
+- **A held claim whose row is gone when it is read** (a person may delete a Task at any moment) is a claim fault, never `AlreadyApplied`: the run is retried and the retry creates the Task.
+- **On the final delivery** it is still owed: the rest of the plan runs, a renewal period's own Tasks are not reached, and the execution fails with `rules.exec.claim_fault`, so a re-drive takes it up.
+- **`FindClaimAsync` answers null only when no row holds the key.** A read that faults throws, and a row that cannot be verified is a holder with `Verified` false (`NoHolder_MeansNoRow_AndAReadFaultThrows`).
