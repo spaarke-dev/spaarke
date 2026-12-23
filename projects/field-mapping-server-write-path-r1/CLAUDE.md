@@ -121,6 +121,11 @@ All dated 2026-10-19 unless noted; rationale in design.md §7 and spec "Owner Cl
 - Mapping-source rule (022): values copied from a secure source are written only into a row owned by that source's isolation owner, on create, push and Repair, through one predicate (`MappingSourceCopyGate.DecideAsync`). For a secure source, a push that would change a child's filing skips the child whole.
 - Public repo: access defects go to UAC-r2 by message only; repo text (commits, notes, comments, issues) states rules, never holes.
 - Live Dataverse writes need the owner's explicit go in this project's own session; a peer cannot grant it. No deploys from this session.
+- Merging this project's own PRs (owner, in this session, 2026-12-23: "Yes, merge when green"): merge without asking when the checks are
+  green AND the test job logs show no "Failed!" (the full unit test job can be green with failures). uac-r2's AGREE must stand on that
+  exact head when access, roles or BFF authorization are touched. A failing test that still matters is fixed in the same merge; one
+  whose subject is gone is deleted in the same PR with a line of reason; a load time-out counts as passed only when its class passes
+  alone. Not covered: deploys, dev changes, roles, settings, other projects' PRs.
 - Every Agent call names a model; at most 4 agents at once. Never run Sprk.Bff.Api.Tests unfiltered: use `scripts/verify-suites.sh <repo> <logdir>`. Publish delta: `scripts/publish-delta.ps1` (main session only).
 - OOB relationship mappings (EntityMaps) are form prefill only and never an invariant owner. Remove the
   `businessunit → sprk_matter` map. Recommend a quick view when a child only needs to *show* a parent value.
