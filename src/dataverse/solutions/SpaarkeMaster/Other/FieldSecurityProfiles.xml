@@ -2796,6 +2796,9 @@
       </FieldPermission>
     </FieldPermissions>
   </FieldSecurityProfile>
+  <FieldSecurityProfile name="Spaarke Ontology Writer IP Right Writers" description="Read/Update, no Create, on sprk_ipright: sprk_stageid, sprk_lifecycle, sprk_closedreasonid, sprk_keychangebyid ONLY. Ships without rows: the field-security script adds them when it secures the columns. Member: the Ontology Service writer application user ONLY." fieldsecurityprofileid="{7d0c1c52-6c0b-4b6e-9a53-4f16d93f6c7f}">
+    <FieldPermissions />
+  </FieldSecurityProfile>
   <FieldSecurityProfile name="Standing Grant Administrators" description="Grants Create/Read/Update on contact.sprk_standinggrant (the FR-12 subject-level standing-access policy flag) and contact.sprk_accesspermissiongrant (its access level). Membership in this profile is the sole authorization mechanism for setting standing grants -- add only grant-privileged systemusers/teams. Created by teams-app-r1 task 050." fieldsecurityprofileid="{f4be217b-b38f-f111-b8db-7ced8ddc4a05}">
     <FieldPermissions>
       <FieldPermission>
