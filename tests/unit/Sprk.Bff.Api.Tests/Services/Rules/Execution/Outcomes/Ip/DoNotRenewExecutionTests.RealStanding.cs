@@ -41,11 +41,27 @@ public sealed partial class DoNotRenewExecutionTests
         _world.Records.Should().HaveCount(records);
     }
 
+    [Fact(DisplayName = "405c with IP 064 must-fire: the right lapses between W3's write and W5's read of it: the period is finished, so neither side is created")]
+    public async Task TheRightLapsesBeforeIpReadsIt_CreatesNeitherSide()
+    {
+        _world.RightLapsesAfterAWrite = true;
+
+        var result = await ExecuteAsync(WithGrace(Plan(await ContentAsync())), Run);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents![0].State.Should().Be(nameof(IntentState.Applied), "the test's premise: W3 wrote the period");
+        result.Intents.Skip(1).Should().OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodSettled);
+        Members().Should().BeEmpty();
+        _world.Standing.Creates.Should().Be(0, "a lapsed right has nothing to decide");
+    }
+
     [Theory(DisplayName = "405c with IP 064 must-fire: a period W5 does not confirm gives the open Tasks, never the record")]
     [InlineData("instruction withdrawn")]
     [InlineData("monitor only")]
     [InlineData("a person's Pay")]
     [InlineData("no intact Decision Record")]
+    [InlineData("a Decision Record made on a person's behalf")]
+    [InlineData("a Decision Record that names a decider")]
     public async Task IpReadsOpen_CreatesTheOpenTasks(string kind)
     {
         var plan = WithGrace(Plan(await ContentAsync()));
@@ -57,6 +73,8 @@ public sealed partial class DoNotRenewExecutionTests
             case "monitor only": _world.SetScope(IpFactCodes.RenewalScopeMonitorOnly); break;
             case "a person's Pay": Store(outcome: null, IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser); break;
             case "no intact Decision Record": _world.Records.Clear(); break;
+            case "a Decision Record made on a person's behalf": _world.Records.Values.Single()["createdonbehalfby"] = new EntityReference("systemuser", Person); break;
+            case "a Decision Record that names a decider": _world.Records.Values.Single()["sprk_confirmedby"] = new EntityReference("systemuser", Person); break;
         }
 
         var result = await ExecuteAsync(plan, Run);
