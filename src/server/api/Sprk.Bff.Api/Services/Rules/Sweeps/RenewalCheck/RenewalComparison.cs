@@ -129,7 +129,8 @@ internal static class RenewalCheckCodes
     /// <summary>
     /// The right has more than one open period: rows of this application with no outcome or on hold, at different periods. A right has one open period
     /// at a time, so a person says which one stands. One result for the right, beside those of the expected period; its rows are the open ones, earliest
-    /// period first, and its period is the earliest. Said on every pass until one is left. Not said of a right that is closed or whose planning is off.
+    /// period first, and its period is the earliest. Said on every pass until one is left, also of a right that is closed or whose planning is off: no
+    /// other result names its open rows.
     /// </summary>
     internal const string TwoOpenPeriods = "two_open_periods";
 
@@ -506,6 +507,7 @@ internal static class RenewalComparison
         /// </summary>
         internal RenewalComparisonOutcome NotPlanned(string reason)
         {
+            TwoOpenPeriods();
             foreach (var task in _tasks.Where(t => t.AppCreated && t.Seal == RenewalTaskSeal.Mismatch))
             {
                 Add(Of(RenewalCheckCodes.TaskChangedOutside, task));

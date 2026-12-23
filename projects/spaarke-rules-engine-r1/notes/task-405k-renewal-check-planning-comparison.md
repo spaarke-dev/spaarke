@@ -46,7 +46,7 @@ Branch `work/spaarke-rules-engine-r1-t405k`. Brief: `tasks/405k-renewal-check-pl
 | could not plan | `could_not_plan` (reason: an `ExpectedRenewalCodes` code) | Show |
 | 16 | `history_unreadable` (the right's, or the parent's where the plan needs it), with the row ids the contract names; the only result for the right | Show |
 | 17 | `contradicts_payment` (with `TaskOutcomes`): IP's trusted row is paid and the period's due or grace Task was closed as NotApplicable, Extended, Waived or Abandoned, with none completed; or the row is Abandoned, NotPayable, Cancelled or Lapsed and one was closed as Completed or completed with no engine outcome (null in `TaskOutcomes`) | Show |
-| two open periods | `two_open_periods`: rows of this application with no outcome or on hold at more than one period; one result for the right with the open rows, beside the others, on every pass; not for a right that is closed or turned off | Show |
+| two open periods | `two_open_periods`: rows of this application with no outcome or on hold at more than one period; one result for the right with the open rows, beside the others, on every pass, also for a right that is closed or turned off (`right_not_planned` and `open_tasks_left` name Tasks, no result names its open rows) | Show |
 | closed or turned off, a period remembered | `right_not_planned` (reason `right_closed` or `scope_off`), once, with the open Tasks; after that `open_tasks_left` | Show |
 | none expected, and no open Task | `nothing_due` (reason) | nothing |
 
