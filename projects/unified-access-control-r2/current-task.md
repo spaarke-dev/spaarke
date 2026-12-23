@@ -24,7 +24,7 @@
 - Rules #4523 (408b B1): server side agreed; F1 client fix and two tests come with the 405c merge head; compare from ad7b695975, then AGREE (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed (its switch-off test exists) plus the same case through the real close route.
 - Ebilling #4506: CHANGES sent at 15fdecd24c (F1 import order, F2 conflict text, tests); one scoped pass if the import's order of writes changes (local_30cf05b5).
 - Intake #4478: two passes when the head comes (local_2df7a54d).
-- Rules: 405n part 1 AGREED 483f17c855, its merge head after 405f (PlannerNumber 2); then part 2 (two).
+- Rules: 405n part 1 AGREED 4a787d0e35, its merge head after 405f (PlannerNumber 2); then part 2 (two).
 
 ## Merge heads AGREED, to land on the IP branch in this order
 405c LANDED f61650477c; 405k 57fb0ffe1e; 405i/405t ffd88405dc; 405f 820c620fc5. All subject to ArchTests, size and clean full suites (one run on 820c620fc5 is enough if they land together). Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.

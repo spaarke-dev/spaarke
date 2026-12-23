@@ -3056,3 +3056,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 rules 405n part 1: ArchTests 4,008 of 4,008 and size 45.21 MB reported clean at 20b3557fe7's tree; its merge comes last (about 19 files with conflicts), compared again.
 - 2026-12-23 rules #4525 (reminder routes) at ad45e409ee: CHANGES sent. F1 an override to the external role is accepted but never told; F2 taking back a suppression can be refused; F3 two rules without a test. No access finding. The fix diff comes, then AGREE.
 - 2026-12-23 rules 405n part 1: AGREE moves to 483f17c855 (one test added). Before the first BFF build with 408b B1: also the case through the real close route, brought by whichever of 405n and #4523 lands second.
+- 2026-12-23 rules 405n part 1: AGREE moves to 4a787d0e35 (second test, all three members). 405k, 405i/405t and 405f land together on one complete run at 820c620fc5.
