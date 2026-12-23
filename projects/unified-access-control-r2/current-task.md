@@ -16,22 +16,23 @@
 | **Owner questions OPEN (repeat both in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (2 of 2; don't duplicate)
+## Agents running (1 of 2; the second slot waits for LIVE, to keep the PC free)
 - IP renewal history slice 2, pass 1 of 2 (92e7dceba8, copy `rhist2-p1`). Result to local_81160a7a; pass 2 (behaviour and tests) next.
-- Rules 405i with 405t, one pass (c487939c0b, copy `r405t-p1`). Result to local_4d54f7e0.
 
 ## Review queue, in order
 1. IP history slice 2, pass 2 (`rhist2.diff`, export `rhist2`).
-2. Rules 405f (0d43e5b195..54c519af22, `r405f.diff`): one pass, after 405i.
+2. Rules 405f (0d43e5b195..54c519af22, `r405f.diff`): one pass; NEXT to start, after LIVE (export to make).
+2a. Word-add-in 166 step 2 (62a68b84d0 plus one coming commit with two tests, local branch, `r166b.diff` from master b52043428c, export to make): two passes. Look at: removals never wait; "nothing under it" versus "read nothing"; the metadata memo side effect; a process stop between the two points.
 3. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
 4. Rules 405h slice 1 (schema script; 55111128bc..050baccce7): one pass. Look at the single request without retry and the eight start conditions.
-5. IP unknown scope + office zone + lease renewal, head eb0465f05d (from c7362e2698; `rzone-lease.diff` from d40cc98243): one pass, waits for full suites and size on that head.
+5. IP unknown scope + office zone + lease renewal, head f5f37046ba (from c7362e2698; `rzone-lease.diff` from d40cc98243): one pass, waits for full suites and size on that head.
 6. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
 ## Waiting for a peer (I check only the fix diff)
 - Rules 405k (c4406fc40d): CHANGES sent, new head on the corrected 405c.
+- Rules 405i + 405t (c487939c0b): 405t AGREE, 405i CHANGES (one finding), list sent; one new head.
 - Rules 405b part 1 (b5a10e2ea5): CHANGES sent, new head coming.
 - Rules 405c claim-holder commit, as its own diff.
 - Rules 405n: rulings given; two passes on the pushed head.
@@ -47,7 +48,7 @@ deploy/build96 + master from b52043428c. In it: onboarding 4d-1 8cfee13198, 4d-2
 - **Rules:** 405s (two on s1 and s2, one on s3); 405k later slices; 405h (two); 405m, 405o, 405q, 405r; 405u (short shape, two); 405v (shape of the second half first); 405w (one, six conditions); 408b B1 (two); deleted-Task findings task before the switch; 414 to 416 re-plan as a separate job (short shape first; storage of result rows goes to the owner through me).
 - **IP:** field-security script (one); 064c-2 to -4; 064g-2; 064f; history slice 4 (two); one-row read in `IpRenewalHistorySource`; date slices 1 (two) and 2 (one); DEF-46 to 48 short shapes.
 - **Onboarding:** 4d-3, 4d-4 (two each); 4e; 4f; task 049 script (two).
-- **Others:** word-add-in 166 step 2 (two), task 165 guard line; intake #4439 shape, #4478; ebilling ISS-083 #4465 (one; delete of a Draft card and overlapping publishes); provisioning #4203 item 2 (one; design agreed).
+- **Others:** word-add-in task 165 guard line; intake #4439 shape, #4478; ebilling ISS-083 #4465 (one; delete of a Draft card and overlapping publishes); provisioning #4203 item 2 (one; design agreed).
 - **Mine:** (a) DELETE design, after owner question 1: Core User holds Delete at Deep on the business tables; own role if chosen, Delete off Core User except personal rows and upload clean-up; the grid shows Delete only to holders; plus "delete an Action with its Tasks" (Restrict on `sprk_event_sourceaction`, one BFF delete as the person in one transaction, refused while a later Action hangs on it, no count of unseen rows; grid, Assistant tool, external route). Two passes, live step on the owner go. (b) one design for #4449 and #4471 before rules 415. (c) private note `uac-r2-envvar-role-followup.md`.
 
 ## Live steps that need the owner's go here, when ready
