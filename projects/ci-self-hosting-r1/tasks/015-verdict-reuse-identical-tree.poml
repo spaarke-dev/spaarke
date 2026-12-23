@@ -4,7 +4,7 @@
     <title>Reuse the verdict for an identical tree on master (C6, conditional)</title>
     <phase>2 Run less</phase>
     <gate>blocked until 002 shows a hit rate above 30% and D7 is answered yes; otherwise cancel this task</gate>
-    <status>not-started</status>
+    <status>cancelled</status>
     <rigor>FULL</rigor>
     <rigor-reason>Changes how the required check is decided on master; 6+ steps</rigor-reason>
     <model-tier>opus</model-tier>
@@ -105,7 +105,7 @@
     <criterion testable="true">Pester tests cover the lookup contract and the negative cases above; all pass.</criterion>
   </acceptance-criteria>
 
-  <notes>Squash and rebase merges create a commit with a different parent but can have the same tree; tree identity, not commit identity, is the test.</notes>
+  <notes>Squash and rebase merges create a commit with a different parent but can have the same tree; tree identity, not commit identity, is the test. Cancelled 2026-12-23 by its own gate: task 002 measured the identical-tree hit rate at 24.0% over 200 merges (27.9% counting squash merges), below the 30% bar. rework: none task 015</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

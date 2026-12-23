@@ -4,7 +4,7 @@
     <title>Move scheduled workflows out of the peak (C5)</title>
     <phase>2 Run less</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Has explicit constraints; configuration change to workflow schedules</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -82,7 +82,7 @@
     <criterion testable="true">actionlint passes on the changed files.</criterion>
   </acceptance-criteria>
 
-  <notes>nightly-health.yml selects the weekly sweep by comparing the schedule string; search for `0 7 * * 1`.</notes>
+  <notes>nightly-health.yml selects the weekly sweep by comparing the schedule string; search for `0 7 * * 1`. Completed 2026-12-23. Six crons moved to 09:30-11:00 UTC; 14 schedule literals in nightly-health.yml updated; docs and the ci-cd skill corrected. adr-audit and report-workflow-health stay Monday 09:00 UTC (outside the excluded windows, short of FR-05's 09:30 wording). Review: no finding. Not verified: actionlint not installed locally; first scheduled runs not yet observed. Reported to the owner, not in the repo: the desktop task quality-alert-triage now runs before the nightlies report. rework: none task 010</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

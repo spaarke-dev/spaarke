@@ -4,7 +4,7 @@
     <title>Runner-minutes script and baseline</title>
     <phase>1 Decisions and baseline</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new files (script and tests)</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -102,7 +102,7 @@
     <criterion testable="true">The weekly CI Health Report issue body gains a "Runner minutes" section and keeps its existing sections.</criterion>
   </acceptance-criteria>
 
-  <notes>The one-off script queried 483 of 1,447 runs in about 12 minutes; an unsampled week is about 1,500 API calls. Check `gh api rate_limit` first; about 30 sessions share the token.</notes>
+  <notes>The one-off script queried 483 of 1,447 runs in about 12 minutes; an unsampled week is about 1,500 API calls. Check `gh api rate_limit` first; about 30 sessions share the token. Completed 2026-12-23. Unsampled week 31,276 minutes; tree-reuse hit rate 24.0% (below the 30% bar: task 015 cancelled); C7 would cover 2 of 95 PR runs that ran shards. One adversarial review: the fixed --sample 4 would not fit the workflow token's budget at current volume (replaced by --sample auto) and seven mutations survived the tests (12 tests added, each mutation now fails). Not verified: no run on GitHub of the weekly report step; actionlint is not installed locally. Out-of-scope defect filed: spaarke-dev/spaarke#4553 (weekly success table truncates at 200 runs; an API failure shows as zero runs). rework: fix-round-1 task 002</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

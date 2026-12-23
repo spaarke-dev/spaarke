@@ -10,7 +10,11 @@ One entry per decision: date, who decided, the words used, what it binds. Task 0
 
 ## Open — owner decisions D1 to D7
 
-See `design.md` §8. None answered as of 2026-12-23.
+See `design.md` §8.
+
+- **D1 GitHub Pro — done.** 2026-12-23, owner, relayed by the claude-code-autonomy-r1 session (his words there, not typed in this project's session): "i've upgraded to Pro; but have not moved to private repo". Not yet read back from the account (`gh api user --jq .plan.name`); task 040 step 2 verifies it. Binds: nothing further; the repository is still public, so no runner may be registered.
+- **Start of Group A.** 2026-12-23, owner, relayed the same way: "yes start the four CI tasks that need no decision". Binds: tasks 002, 010, 020, 022 only.
+- D2 to D7: open.
 
 ## Session choices the owner may want to see
 
@@ -18,3 +22,5 @@ See `design.md` §8. None answered as of 2026-12-23.
 - **2026-12-23**: Deploy and publish workflows stay on GitHub-hosted runners instead of getting separate self-hosted deploy runners. Why: they were under 0.1% of the week's minutes, and a personal account has no runner groups to keep CI jobs off a deploy runner.
 - **2026-12-23**: The start-of-task instruction said to read the research note from master; PR 4537 had not merged, so it was read from `origin/chore/bff-size-check-prod-guards`.
 - **2026-12-23**: `/project-pipeline` Step 4.2 (GitHub registration) and Step 5 (task execution) were not run. Registration needs an Epic only the owner can name (D6); execution waits on the owner decisions.
+- **2026-12-23**: Tasks 002, 010, 020 and 022 ran before the project was registered on the board, although `task-execute` Step 0 says to register first. Why: registration needs the Epic (D6), which is still open, and the owner asked for these four tasks to start. Step 9.6 (board sync) is skipped for them; registration and a back-fill sync follow when D6 is answered.
+- **2026-12-23**: Task 020 keeps its per-finding detail in a note outside the repository and commits a summary only. Why: an inventory of findings is working material for the owner, not project documentation.

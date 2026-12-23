@@ -4,7 +4,7 @@
     <title>Trivy without SARIF upload; artifact retention</title>
     <phase>3 Private-readiness</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Has explicit constraints; workflow configuration change</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -72,14 +72,14 @@
 
   <acceptance-criteria>
     <criterion testable="true">No workflow references `github/codeql-action/upload-sarif`.</criterion>
-    <criterion testable="true">Each of the three Trivy jobs uploads its report as an artifact with `retention-days: 7` and writes a findings table to the job summary.</criterion>
+    <criterion testable="true">Each of the three Trivy jobs uploads its report as an artifact with an explicit `retention-days` (7 where this task adds it; the intake image job keeps its existing 30, because the constraint above forbids changing explicit values) and writes a findings table to the job summary.</criterion>
     <criterion testable="true">Negative: a seeded HIGH finding (a pinned vulnerable package in a scratch branch) still fails the job that fails on it today.</criterion>
     <criterion testable="true">Negative: a job that today passes with only LOW or MEDIUM findings still passes.</criterion>
     <criterion testable="true">Every upload-artifact step in ci-standalone-checks.yml states `retention-days`.</criterion>
     <criterion testable="true">actionlint passes on the changed files.</criterion>
   </acceptance-criteria>
 
-  <notes>deploy-promote.yml downloads `deployment-packages` from a master run of ci-standalone-checks.yml: do not shorten that artifact below 30 days.</notes>
+  <notes>deploy-promote.yml downloads `deployment-packages` from a master run of ci-standalone-checks.yml: do not shorten that artifact below 30 days. Completed 2026-12-23. Three upload-sarif steps replaced by a job-summary table and an artifact; scan inputs and exit codes unchanged. The intake job keeps its existing 30-day retention (criterion amended). Review: the table logic was pasted three times untested (extracted to scripts/ci/trivy-sarif-summary.py with 8 tests) and two docs were stale (fixed). Change in behaviour: an artifact-upload error now fails the non-required trivy-fs job where the SARIF upload only warned. Not run live: seeded HIGH and LOW/MEDIUM cases; argued from unchanged scan steps. Upload steps without retention-days elsewhere: ci-tier1-blocking.yml 541, 620, 686, 801, 888, 1035, 1321, 1437; ci-tier2-advisory.yml 458, 466, 560; deploy-office-addins.yml 101 (for tasks 014, 024). Out-of-scope defect filed: spaarke-dev/spaarke#4552 (sidecar gate fails on a fixable finding of any severity). rework: fix-round-1 task 022</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -4,7 +4,7 @@
     <title>Private-readiness inventory and history scan</title>
     <phase>3 Private-readiness</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates new files (reports); read-only investigation with explicit constraints</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -83,7 +83,7 @@
     <criterion testable="true">No repository setting, secret or Azure resource was changed.</criterion>
   </acceptance-criteria>
 
-  <notes>A first search on 2026-12-23 found raw-URL references only in docs and a skill, none in source. Repository secrets on that day: 11 names, listed in design section 3.</notes>
+  <notes>A first search on 2026-12-23 found raw-URL references only in docs and a skill, none in source. Repository secrets on that day: 11 names, listed in design section 3. 2026-12-23: inventory done; the readiness note is held out of the repository until the owner has finished an action it depends on, then committed. Detail is in the owner's private note.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

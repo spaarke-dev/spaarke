@@ -53,7 +53,8 @@ name: CI Standalone Checks
 #                                                                 core/engines/tests): the packaging lints, the
 #                                                                 contract catalogues, golden sets and key-term
 #                                                                 columns, and the review engines (#3772).
-#   trivy-fs                Security Scan (Trivy, SARIF)           Per-change Security-tab updates; reports only.
+#   trivy-fs                Security Scan (Trivy, SARIF)           Per-change findings (job summary + artifact);
+#                                                                 reports only.
 #
 # NOT REQUIRED. The master ruleset requires `Router` and `Client lint (type-aware ratchet)`
 # only; nothing here is added to it. A red job here never blocks a merge. That is why no job
@@ -373,6 +374,7 @@ jobs:
           name: compose-client-jest-results
           path: src/client/shared/Spaarke.Compose.Components/compose-client-jest-results.json
           if-no-files-found: warn
+          retention-days: 7
 
   # --------------------------------------------------------------------------
   # Client typecheck — the type-checking half of sdap-ci.yml's Client Quality job
@@ -542,7 +544,8 @@ jobs:
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
       # an unreadable diff fails closed (#1821). Temp git repos, no network. Also the fix-status column of the
-      # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network.
+      # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network. And the
+      # runner-minutes report (scripts/ci/runner-minutes.py, tests/test_runner_minutes.py): `gh` is faked.
       - name: scripts/ci controls (unittest)
         run: python3 -m unittest discover -s scripts/ci/tests -v
 
@@ -777,16 +780,15 @@ jobs:
         run: python -B -m unittest discover -s tests -v
 
   # --------------------------------------------------------------------------
-  # trivy-fs: the per-change repository-filesystem scan from sdap-ci.yml's Security Scan job,
-  # so the Security tab keeps updating per PR and per master push (settings copied from
-  # docs/archive/workflows/sdap-ci.yml). It REPORTS, it never gates: the findings backlog is
-  # known (nightly-health.yml trivy-fs counts it), so exit-code is 0 and the job fails only
-  # when the scan itself errors. That is also the only case that raises an alert.
+  # trivy-fs: the per-change repository-filesystem scan from sdap-ci.yml's Security Scan job
+  # (settings copied from docs/archive/workflows/sdap-ci.yml). It REPORTS, it never gates: the
+  # findings backlog is known (nightly-health.yml trivy-fs counts it), so exit-code is 0 and no
+  # finding fails the job. It fails when the scan, or keeping its report, errors, and only then
+  # raises an alert.
   #
-  # The SARIF category is the one the legacy job published under, so existing code-scanning
-  # alerts continue as one series and are closed by the next scan instead of going stale.
-  # Uploading needs security-events: write, which fork and Dependabot PRs do not get: the upload
-  # step is continue-on-error and warns, so a missing permission is not a red check.
+  # The findings are listed in the job summary and the SARIF report is kept as a run artifact.
+  # Nothing is sent to the Security tab: code scanning is not available to a private repository
+  # on a personal account (ci-self-hosting-r1 FR-10).
   # --------------------------------------------------------------------------
   trivy-fs:
     needs: start-delay
@@ -794,9 +796,6 @@ jobs:
     name: Trivy filesystem scan (SARIF)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: read
-      security-events: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -816,18 +815,20 @@ jobs:
           skip-dirs: 'knowledge'
           trivyignores: '.trivyignore'
 
-      - name: Upload Trivy scan results to GitHub Security tab
-        id: upload
-        uses: github/codeql-action/upload-sarif@v4
-        if: always()
-        continue-on-error: true
-        with:
-          sarif_file: 'trivy-results.sarif'
-          category: '.github/workflows/sdap-ci.yml:security-scan'
+      # Reporting only: a table that cannot be built warns and does not change the job's result.
+      - name: Write Trivy findings table to the job summary
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        shell: bash
+        run: |
+          python3 scripts/ci/trivy-sarif-summary.py trivy-results.sarif >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not build the Trivy findings table; the report is in the run artifact."
 
-      - name: Warn when the upload failed
-        if: always() && steps.upload.outcome == 'failure'
-        run: echo "::warning::Trivy SARIF upload failed (fork and Dependabot PRs cannot write security-events). The scan itself ran."
+      - name: Keep Trivy SARIF as a run artifact
+        uses: actions/upload-artifact@v6
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        with:
+          name: trivy-fs-results
+          path: trivy-results.sarif
+          retention-days: 7
 
   # --------------------------------------------------------------------------
   # One table of every job's result, so a PR shows what failed without opening each job.
@@ -907,7 +908,7 @@ jobs:
             job: agent-guard-tests
           - check: ci-standalone/accelerator-tests
             job: accelerator-tests
-          # Alerts only when the SCAN errors (the job is red); findings never turn it red.
+          # Alerts only when the job is red (the scan or keeping its report errored); findings never turn it red.
           - check: ci-standalone/trivy-fs
             job: trivy-fs
     steps:

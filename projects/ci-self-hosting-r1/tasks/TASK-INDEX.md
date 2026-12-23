@@ -12,16 +12,16 @@ Numbering: 001–002 Phase 1 decisions and baseline; 010–015 Phase 2 run less;
 | ID | Title | Phase | Status | Dependencies | Group | P-safe | Tier / effort | Rigor | Gate |
 |----|-------|-------|--------|--------------|-------|--------|---------------|-------|------|
 | 001 | Record owner decisions D1 to D7 | 1 | 🔲 [open] | none | serial | false | sonnet / medium | MINIMAL | startable |
-| 002 | Runner-minutes script and baseline | 1 | 🔲 [open] | none | A | true | sonnet / high | STANDARD | startable |
-| 010 | Move scheduled workflows out of the peak (C5) | 2 | 🔲 [open] | none | A | true | sonnet / medium | STANDARD | startable |
+| 002 | Runner-minutes script and baseline | 1 | ✅ [done] | none | A | true | sonnet / high | STANDARD | startable |
+| 010 | Move scheduled workflows out of the peak (C5) | 2 | ✅ [done] | none | A | true | sonnet / medium | STANDARD | startable |
 | 011 | Start delay from one place, 90 seconds (C4) | 2 | 🔲 [open] | 001, 022 | B | true | sonnet / medium | STANDARD | blocked until D7 is answered in task 001 |
 | 012 | Seam namespaces run once per PR run (C2) | 2 | 🔲 [open] | 002 | B | true | sonnet / high | FULL | blocked until 002 is complete |
 | 013 | Office namespaces run once per commit (C3) | 2 | 🔲 [open] | 011, 012 | C | true | sonnet / high | FULL | blocked until 011 and 012 are complete |
 | 014 | Build once per run (C1) | 2 | 🔲 [open] | 002, 013, 021 | serial | false | opus / high | FULL | blocked until 013 and 021 are complete |
-| 015 | Reuse the verdict for an identical tree on master (C6, conditional) | 2 | 🔲 [open] | 001, 002, 024 | D | true | opus / high | FULL | blocked until 002 shows a hit rate above 30% and D7 is answered yes; otherwise cancel this task |
-| 020 | Private-readiness inventory and history scan | 3 | 🔲 [open] | none | A | true | sonnet / high | STANDARD | startable |
+| 015 | Reuse the verdict for an identical tree on master (C6, conditional) | 2 | 🚫 [cancelled] | 001, 002, 024 | D | true | opus / high | FULL | blocked until 002 shows a hit rate above 30% and D7 is answered yes; otherwise cancel this task |
+| 020 | Private-readiness inventory and history scan | 3 | 🔄 [wip] | none | A | true | sonnet / high | STANDARD | startable |
 | 021 | Secret scanning with gitleaks in three layers | 3 | 🔲 [open] | 010, 020 | B | true | sonnet / high | FULL | blocked until 010 and 020 are complete |
-| 022 | Trivy without SARIF upload; artifact retention | 3 | 🔲 [open] | none | A | true | sonnet / medium | STANDARD | startable |
+| 022 | Trivy without SARIF upload; artifact retention | 3 | ✅ [done] | none | A | true | sonnet / medium | STANDARD | startable |
 | 023 | No deploy secret reaches a CI job | 3 | 🔲 [open] | 001, 011, 020 | C | true | opus / high | FULL | blocked until 001 and 011 are complete |
 | 024 | Runner expression in the router tiers and the runner policy guard | 3 | 🔲 [open] | 014, 023 | serial | false | opus / high | FULL | blocked until 014 and 023 are complete |
 | 025 | Pin actions by commit SHA in CI workflows | 3 | 🔲 [open] | 024 | D | true | sonnet / medium | STANDARD | blocked until 024 is complete |

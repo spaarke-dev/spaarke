@@ -78,7 +78,7 @@ The project is considered **complete** when:
 | Persistent runners with per-slot users, job hooks and a weekly rebuild | Warm caches are the speed-up; single-owner private repository (design §2.3). Owner decision D5 | — |
 | Deploy and publish workflows stay hosted | CI machines hold no identity and no secret; deploy minutes are negligible | ADR-028 |
 | Production approval becomes an Azure-side window | Enforced outside GitHub and outside the workflow file. Owner decision D4 | ADR-027 |
-| Size by benchmark | The load peaks at about 30 concurrent jobs; no speed-up factor is known | — |
+| Size by benchmark | The busiest hour averages about 24 concurrent jobs; no speed-up factor is known | — |
 
 ## Risks & Mitigations
 

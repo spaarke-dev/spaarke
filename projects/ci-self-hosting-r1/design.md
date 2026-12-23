@@ -32,7 +32,7 @@
 
 Three findings from the measurement change the starting assumptions:
 
-1. **The load is bursty, not flat.** The week averaged 4,260 runner-minutes a day, but 2026-12-23 alone used 12,500 by 17:40 UTC, and the two busiest hours averaged 28 to 31 jobs running at once. One ready PR starts about 25 jobs together. A fixed pool of four runners would cut cost and lengthen turnaround. Sizing is therefore decided by a benchmark (§2.6), and the design includes a burst path.
+1. **The load is bursty, not flat.** The week averaged 4,260 runner-minutes a day, but 2026-12-23 alone used 12,500 by 17:40 UTC, and the busiest hour averaged about 24 jobs (first estimate 28 to 31; corrected by `notes/baseline-2026-12.md`) running at once. One ready PR starts about 25 jobs together. A fixed pool of four runners would cut cost and lengthen turnaround. Sizing is therefore decided by a benchmark (§2.6), and the design includes a burst path.
 2. **At the measured load, hosted runners on a private repo would cost about $820 a month, not $3,500.** The $3,500 estimate came from the 23,000-minute day in early December, before the draft-PR skip and the move of the test shards to Linux. Self-hosting still wins on a busy month (12,500 minutes a day is about $2,400 a month hosted) and on turnaround, but the owner should know that the saving at today's average is a few hundred dollars a month, not thousands.
 3. **About a quarter of the minutes are work done twice or not at all**: sleeping jobs (5.5%), namespaces tested in two jobs of the same run (5 to 10%), and every shard rebuilding the solution. These cuts are worth making first because they also shrink the VM that has to be bought.
 
@@ -48,10 +48,12 @@ Measured 2026-12-16 to 2026-12-23 from the Actions API: all 1,447 runs listed, t
 | `ci-router.yml` on push to master | 4,760 | 16% |
 | `office-addins-tests.yml` | 4,090 | 14% |
 | `ci-standalone-checks.yml` | 4,090 | 14% |
-| `nightly-health.yml` | 3,990 | 13% |
+| `nightly-health.yml` | 2,350 (corrected; first estimate 3,990) | 7.5% |
 | `client-tests.yml`, `mutation-nightly.yml`, `pcf-build-prod-nightly.yml` | 1,720 | 6% |
 | All 20 other workflows | 850 | 3% |
 | **Total** | **29,800** (4,260 a day) | |
+
+> **Correction, 2026-12-23 (task 002).** The table above is the first estimate, from one run in three. The unsampled measurement in `notes/baseline-2026-12.md` gives 31,276 minutes for the week; `nightly-health.yml` is 2,350 minutes, not 3,990; and with each job placed in the hour it ran, the busiest hour averages 23.5 concurrent jobs. Instantaneous peaks were not measured. The baseline also settles two cuts: the identical-tree hit rate on master is 24.0%, below the 30% bar, so cut C6 is not built (task 015 cancelled, D7's second half moot); and C7 would cover 2 of 95 PR runs that ran shards, so it stays out.
 
 By trigger: pull requests 56%, push to master 24%, schedules 19%. By system: Linux 90%, Windows 10% (2,900 minutes in six job definitions). Deploy workflows were under 0.1%.
 
@@ -109,7 +111,7 @@ One resource group, `rg-spaarke-ci-runners`, in the development subscription, Ea
 | Base VM | One `Standard_D16ads_v5` (16 vCPU, 64 GiB, 600 GiB local NVMe), Ubuntu 24.04 LTS, 1-year reservation once the benchmark confirms the size | The research note's recommendation. Local NVMe is where builds and caches live. Ubuntu 24.04 is what `ubuntu-latest` runs, so tool drift is smallest. |
 | Heavy slots | Runner services labelled `spaarke-ci`, each its own Unix user and work directory. Count set by the benchmark; start at 6. | Test shards are CPU-bound. A hosted runner gives 4 vCPU; 6 slots on 16 vCPU overcommit by half, which the benchmark must show is faster than hosted, not slower. |
 | Light slots | 8 runner services labelled `spaarke-ci-light` on the same VM | For jobs that sleep, classify, lint a few files or aggregate results. They use almost no CPU, and a PR starts about ten of them. Without this pool they would hold heavy slots. |
-| Burst | A second VM of the same image, registered in advance, deallocated when idle and started when jobs queue. Decided after the benchmark: see §2.6. | The peak is 28 to 31 concurrent hosted jobs. |
+| Burst | A second VM of the same image, registered in advance, deallocated when idle and started when jobs queue. Decided after the benchmark: see §2.6. | The busiest hour averages about 24 concurrent hosted jobs. |
 | Network | Own VNet and subnet; NSG denies all inbound; outbound through a Standard public IP on the NIC | A NAT gateway (about $33 a month plus data) buys nothing for one or two VMs. No inbound port is open; administration is `az vm run-command` and Bastion Developer (free tier). |
 | Disk | 128 GiB Premium SSD for the OS; work directories, NuGet and npm caches on the local NVMe | The NVMe is free with the VM and fast. It is wiped on deallocation, which is acceptable: caches refill in one run. |
 | Windows | None in r1 | §5. |

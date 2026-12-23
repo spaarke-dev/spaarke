@@ -20,7 +20,7 @@ This guide explains the complete code quality system in the Spaarke development 
 | **Pre-commit** | Every `git commit` | Husky + lint-staged (Prettier, ESLint, dotnet format) | Yes |
 | **Task-level** | During Claude Code task execution | code-review, adr-check, lint (Step 9.5) | Yes |
 | **PR gates** | Every pull request (`CI / Router` + `Client lint`, required; `CI Standalone Checks`, advisory) | Compile, ArchTests, eval/tenant/Compose gates, format of changed C# files (Tier 1, blocking); whole-solution format, lint (Tier 2, advisory); full unit tests (Tier 2; a new, repeated failure fails `Router`); dependency audit, Release build, Compose client gate, client typecheck, PCF ESLint (standalone, advisory) | Router + Client lint: Yes |
-| **Nightly** | Weeknights Mon-Fri 6 AM UTC | Full test suite, SonarCloud, Claude AI review, dependency audit | Advisory |
+| **Nightly** | Daily 09:40 UTC | Full test suite, SonarCloud, Claude AI review, dependency audit | Advisory |
 | **Weekly** | Fridays 10 PM UTC | Trend aggregation from nightly runs | Advisory |
 | **Quarterly** | Manual trigger | Full audit runbook | Advisory |
 
@@ -769,7 +769,7 @@ Spec budgets: Tier 1 p95 ≤ 3 min, Tier 2 p95 ≤ 8 min (see [CI/CD Workflow Gu
 
 > **`nightly-quality.yml` removed** 2026-06-01 (commit `902bebc49c`, `github-actions-rationalization-r1` Wave C, D-03) — it was a `src/` regression blocker that NFR-01 forbade fixing in place. It has **no 1:1 successor**: SonarCloud analysis and the nightly Claude Code AI review are not run anywhere in this repo's CI today.
 
-The current nightly sweep is `nightly-health.yml` (daily, 06:00 UTC). For full trigger details, manual dispatch options, and troubleshooting, see the [CI/CD Workflow Guide - Scheduled Workflows](ci-cd-workflow.md#scheduled-workflows).
+The current nightly sweep is `nightly-health.yml` (daily, 09:40 UTC). For full trigger details, manual dispatch options, and troubleshooting, see the [CI/CD Workflow Guide - Scheduled Workflows](ci-cd-workflow.md#scheduled-workflows).
 
 ### Jobs
 

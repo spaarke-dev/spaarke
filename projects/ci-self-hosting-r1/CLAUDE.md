@@ -53,7 +53,7 @@ Never delete: the master ruleset, the `production` and `external-spa-prod` envir
 ## 6. Gotchas — do not re-learn
 
 - 2026-12-23 — A run listing from the Actions API stops at 1,000 results. Query one day at a time (`created=YYYY-MM-DD`).
-- 2026-12-23 — Minutes are bursty: a week's average of 4,260 a day hid a 12,500-minute day and hours with about 30 concurrent jobs. Size for the hourly peak, not the daily mean.
+- 2026-12-23 — Minutes are bursty: a week's average of 4,260 a day hid a 12,500-minute day and an hour averaging about 24 concurrent jobs. Size for the hourly peak, not the daily mean.
 - 2026-12-23 — `cancel-in-progress` and `runs-on` behave differently with expressions: `runs-on` accepts `${{ vars.X ... }}`; `cancel-in-progress` must stay a literal (see the comment in `ci-router.yml`).
 - 2026-12-23 — A job queued for a self-hosted label does not move when `CI_SELF_HOSTED` changes. Cancel and re-run it.
 - 2026-12-23 — `secrets: inherit` in `ci-router.yml` hands every repository secret to both tiers. It must be gone before a runner is attached (task 023).
