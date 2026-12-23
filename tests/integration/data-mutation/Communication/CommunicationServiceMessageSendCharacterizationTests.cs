@@ -18,11 +18,12 @@ using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Threads;
+using Sprk.Bff.Api.Tests.Services.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using EA = Sprk.Bff.Api.Infrastructure.ExternalAccess;
 
-namespace Sprk.Bff.Api.Tests.Services.Communication;
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Communication;
 
 /// <summary>
 /// Characterization (messaging-communication-app-r4 task 001): pins what <c>CommunicationService.SendMessageAsync</c> does TODAY

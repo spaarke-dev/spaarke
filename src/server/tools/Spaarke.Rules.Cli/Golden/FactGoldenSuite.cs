@@ -49,6 +49,7 @@ internal static class FactGoldenSuite
             failures.Add(Failure("golden/facts", "The folder golden/facts has no fixture (*.json): a suite that read nothing proves nothing."));
         }
 
+        var lookup = ActionRuleLookup.Build(rules);
         var evaluations = 0;
         foreach (var file in fixtures)
         {
@@ -67,7 +68,7 @@ internal static class FactGoldenSuite
             foreach (var trigger in triggers)
             {
                 evaluations++;
-                var problem = Evaluate(tree, rules, fixture, trigger);
+                var problem = Evaluate(tree, rules, lookup, fixture, trigger);
                 if (problem is not null)
                 {
                     failures.Add(Failure(source, "trigger " + trigger + ": " + problem));
@@ -97,7 +98,7 @@ internal static class FactGoldenSuite
         new(ContentSeverity.Error, "GOLDEN-FACTS", source, string.Empty, message);
 
     /// <summary>Null when the evaluation passes; else why not.</summary>
-    private static string? Evaluate(ContentTree tree, IReadOnlyList<CompiledRule> rules, FactFixture fixture, string trigger)
+    private static string? Evaluate(ContentTree tree, IReadOnlyList<CompiledRule> rules, ActionRuleLookup lookup, FactFixture fixture, string trigger)
     {
         var context = new EvaluationContext
         {
@@ -115,21 +116,21 @@ internal static class FactGoldenSuite
             OpenBlocks = [],
         };
 
-        return Judge(() => Evaluator.Evaluate(context));
+        return Judge(() => Evaluator.Evaluate(context), plan => RuleSelectionCheck.Problem(plan, context, lookup));
     }
 
     /// <summary>
     /// Null when <paramref name="evaluate"/> passes the engine's contract (no throw, a valid plan, the same bytes when run twice,
-    /// NFR-01); else why not.
+    /// NFR-01) and <paramref name="check"/>; else why not.
     /// </summary>
-    internal static string? Judge(Func<OutcomePlan> evaluate)
+    internal static string? Judge(Func<OutcomePlan> evaluate, Func<OutcomePlan, string?>? check = null)
     {
         try
         {
             var plan = evaluate();
             plan.Validate();
             return PlanJson.Canonical(plan).AsSpan().SequenceEqual(PlanJson.Canonical(evaluate()))
-                ? null
+                ? check?.Invoke(plan)
                 : "two evaluations of the same inputs gave different plans";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

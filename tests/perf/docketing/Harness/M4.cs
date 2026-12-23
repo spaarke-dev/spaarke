@@ -6,7 +6,7 @@
 //  Shape (ADR-052 / ADR-004 candidate: BFF chunked IJobHandler fan-out, qualifying only if every chunk is an independent job):
 //    - Each chunk is independent. It reads its rights page (paged FetchXML on the tagged rights in its sprk_sourceid range), builds each right's fact
 //      document from the synthetic row (RightMapper, see DocketCore.cs for the mapping and its gaps), evaluates the right's next-cycle and outstanding
-//      triggers with Evaluator.Evaluate using the INDEX path (CompiledRuleIndex.RulesFor, issue #4435), and writes the open Tasks as sprk_event rows
+//      triggers with Evaluator.Evaluate using the INDEX path (CompiledRuleIndex.RulesForAction, issue #4435), and writes the open Tasks as sprk_event rows
 //      with CreateMultiple (--size rows per request, --dop requests in flight).
 //    - Progress is one checkpoint per chunk in a LOCAL ledger file, results/m4-ledger-{buildTag}.jsonl. The ledger stands in for the staging and run
 //      rows the real build would keep in Dataverse (design 8.4 step 7). It is not a Dataverse write and is not part of any timed write phase.
@@ -25,6 +25,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Xrm.Sdk;
 using NodaTime;
+using Spaarke.Rules.Bundles;
 
 namespace Spaarke.Docketing.PerfHarness;
 
@@ -488,7 +489,7 @@ internal static class M4
         Console.WriteLine($"m4 plan ({Label}): run={load.Run} build={build} profile={load.Profile.Name} scenario={load.Scenario.Name} limit={(load.Limit?.ToString(CultureInfo.InvariantCulture) ?? "none")} as-of={DocketArgs.AsOfText(load)}");
         Console.WriteLine($"  rights read: {plan.EligibleCount:N0} Active and In-force (Active {plan.EligibleCount - inForce:N0}, In-force {inForce:N0}; Closed rights are not read), tagged '{Tag.SourceSystem(load.Run)}'");
         Console.WriteLine($"  chunks: {plan.Chunks.Count:N0} of up to {plan.ChunkSize:N0} rights each (independent; ledger results/m4-ledger-{build}.jsonl stands in for the staging and run rows)");
-        Console.WriteLine($"  evaluation: Evaluator.Evaluate, {(evalPath == DocketContent.EvalPathIndex ? "INDEX path (CompiledRuleIndex.RulesFor, issue #4435)" : "ALL-RULES path (the whole release per call, as the BFF does today)")}; real release {DocketContent.ReleaseFolder}");
+        Console.WriteLine($"  evaluation: Evaluator.Evaluate, {(evalPath == DocketContent.EvalPathIndex ? "INDEX path (CompiledRuleIndex.RulesForAction, issue #4435)" : "ALL-RULES path (the whole release per call, as the BFF did before #4435 was fixed)")}; real release {DocketContent.ReleaseFolder}");
         if (plan.TasksPerRight is { } s)
         {
             Console.WriteLine($"  rows written: the volume model's open Tasks per right, tasks-per-right {s.Name}: Active {s.OpenPerActive} per right, In-force {s.OpenPerInForce.ToString("0.0", CultureInfo.InvariantCulture)} per right");

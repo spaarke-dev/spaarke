@@ -31,11 +31,11 @@ name: nightly-health
 
 on:
   schedule:
-    - cron: '0 6 * * *'  # daily 06:00 UTC (~02:00 ET, ~23:00 PT prev day)
+    - cron: '40 9 * * *'  # daily 09:40 UTC (~05:40 ET, ~02:40 PT)
     # Weekly: ONLY the duplication-sweep job runs on this cron. Every daily job (and the
-    # alerts / report jobs) carries `if: github.event.schedule != '0 7 * * 1' && ...`;
+    # alerts / report jobs) carries `if: github.event.schedule != '40 10 * * 1' && ...`;
     # keep that string in sync if this cron changes.
-    - cron: '0 7 * * 1'  # Mondays 07:00 UTC
+    - cron: '40 10 * * 1'  # Mondays 10:40 UTC
   workflow_dispatch:
     inputs:
       duplication_sweep_only:
@@ -106,7 +106,7 @@ jobs:
   # -------------------------------------------------------------------------
   flake-hunt-run:
     name: Flake hunt run ${{ matrix.run }} / ${{ matrix.shard }}
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     # Measured 2026-10-13 (run 38432551839): 6.7-12.9 min per leg including a ~3 min
     # build. Cap = ~2x the slowest leg.
@@ -181,7 +181,7 @@ jobs:
     needs: flake-hunt-run
     # Analyse whatever TRX exist even when a leg timed out: a partial answer plus a
     # loud "incomplete" beats the silence the old single job produced.
-    if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -306,7 +306,7 @@ jobs:
   # -------------------------------------------------------------------------
   bundle-size:
     name: Bundle size drift
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -450,7 +450,7 @@ jobs:
   # -------------------------------------------------------------------------
   vuln-scan:
     name: Vulnerability scan
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -532,7 +532,7 @@ jobs:
   # -------------------------------------------------------------------------
   full-integration:
     name: Full integration tests (Tier 3)
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
@@ -626,7 +626,7 @@ jobs:
   # -------------------------------------------------------------------------
   coverage-shard:
     name: Coverage shard ${{ matrix.shard }}
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     # Measured 2026-10-13 (run 38432551839): 4.5-20.4 min per shard (api-seam is the
     # slowest). Cap = ~2x the slowest shard.
@@ -736,7 +736,7 @@ jobs:
     name: Coverage observation (Tier 3, never a gate)
     needs: coverage-shard
     # Aggregate whatever shards finished; a missing shard is reported as incomplete.
-    if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -822,7 +822,7 @@ jobs:
     name: Test host budget
     needs: coverage-shard
     # Compare whatever the shards left: a shard that failed its tests still wrote its ledger.
-    if: always() && needs.coverage-shard.result != 'skipped' && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: always() && needs.coverage-shard.result != 'skipped' && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -872,7 +872,7 @@ jobs:
   # -------------------------------------------------------------------------
   trivy-fs:
     name: Trivy filesystem scan (Tier 3)
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -928,7 +928,7 @@ jobs:
   # -------------------------------------------------------------------------
   dep-audit:
     name: Dependency audit (Tier 3, full transitive)
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -1019,7 +1019,7 @@ jobs:
   # -----------------------------------------------------------------------
   graph-app-role-parity:
     name: Graph App-Role Parity (UAMI SP vs GraphAppRoles.cs)
-    if: github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     # Advisory during rollout window (per r3 deferral doc — do NOT flip
     # blocking until zero-findings baseline holds ≥ 7 nightly runs). The advisory
@@ -1132,7 +1132,7 @@ jobs:
   report:
     name: Update tracking issue
     needs: [flake-hunt, bundle-size, vuln-scan, full-integration, coverage-observation, trivy-fs, dep-audit, graph-app-role-parity]
-    if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1286,7 +1286,7 @@ jobs:
   alerts:
     name: Alert ${{ matrix.check }}
     needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, host-budget, trivy-fs, dep-audit, graph-app-role-parity]
-    if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1498,7 +1498,7 @@ jobs:
   # ---------------------------------------------------------------------------
   duplication-sweep:
     name: Duplication sweep (weekly, jscpd, never a gate)
-    if: github.event.schedule == '0 7 * * 1' || github.event_name == 'workflow_dispatch'
+    if: github.event.schedule == '40 10 * * 1' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

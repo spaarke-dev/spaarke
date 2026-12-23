@@ -46,10 +46,10 @@
 name: Client Tests
 
 on:
-  # Nightly baseline. 07:00 UTC — deliberately one hour after nightly-health.yml
-  # (06:00 UTC) so the two do not contend for runners.
+  # Nightly baseline. 10:00 UTC, in the quiet window after 09:30 UTC
+  # (ci-self-hosting-r1 FR-05), 20 minutes after nightly-health.yml (09:40 UTC).
   schedule:
-    - cron: '0 7 * * *'
+    - cron: '0 10 * * *'
   workflow_dispatch:
     inputs:
       package_filter:

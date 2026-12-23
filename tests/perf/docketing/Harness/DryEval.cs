@@ -12,6 +12,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using NodaTime;
+using Spaarke.Rules.Bundles;
 
 namespace Spaarke.Docketing.PerfHarness;
 
@@ -63,7 +64,7 @@ internal static class DryEval
         var counters2 = new EvalCounters();
         var names2 = chunks.Select(c => plan.BuildRows(c, InChunk(c), evaluator, counters2)).SelectMany(b => b.Tasks).Select(t => DocketRows.NameOf(run, "dry", t)).ToList();
         Console.WriteLine();
-        Console.WriteLine($"m4 evaluate path, INDEX (CompiledRuleIndex.RulesFor), {rights.Length:N0} rights, {chunks.Count} chunk(s):");
+        Console.WriteLine($"m4 evaluate path, INDEX (CompiledRuleIndex.RulesForAction), {rights.Length:N0} rights, {chunks.Count} chunk(s):");
         Console.WriteLine($"  wall {m4S:0.000}s = {m4S / rights.Length * 1e6:0.0} us per right (map + evaluate, single thread, includes JIT warm-up); Evaluator.Evaluate {counters.EvaluateSeconds:0.000}s over {counters.Evaluations:N0} calls ({counters.EvaluateSeconds / Math.Max(1, counters.Evaluations) * 1e6:0.0} us per call); fact mapping {counters.MapSeconds:0.000}s ({counters.MapSeconds / rights.Length * 1e6:0.0} us per right)");
         Console.WriteLine($"  evaluate calls per right {(double)counters.Evaluations / rights.Length:0.00}; rules passed to Evaluate {counters.RulesPassed:N0} (mean {(double)counters.RulesPassed / Math.Max(1, counters.Evaluations):0.0} per call); calls with no rules for the trigger {counters.EmptyRuleSets:N0}; errors {counters.Errors:N0}");
         Console.WriteLine($"  intents {counters.Intents:N0}; open Tasks (CreateTask, Task, with due date) {evaluatedTasks:N0} = {(double)evaluatedTasks / rights.Length:0.000} per right; plans with diagnostics {counters.PlansWithDiagnostics:N0} ({string.Join(", ", counters.DiagnosticKinds.OrderByDescending(k => k.Value).Select(k => $"{k.Key} {k.Value:N0}"))})");
@@ -77,7 +78,7 @@ internal static class DryEval
             Console.WriteLine($"  single-core compute rate {perSecond:0} rights/s; Mid (95,000 rights) = {95000 / perSecond:0.0}s on one core (formula 95,000 / rights per s; compute only)");
         }
 
-        // ---- all-rules path, for contrast (what the BFF does today; issue #4435) ----
+        // ---- all-rules path, for contrast (what the BFF did before issue #4435 was fixed) ----
         var allN = Math.Min(args.GetInt("all-path-sample", 100), rights.Length);
         if (allN > 0)
         {
