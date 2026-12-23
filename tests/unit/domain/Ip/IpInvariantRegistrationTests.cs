@@ -88,7 +88,8 @@ public class IpInvariantRegistrationTests
             ("sprk_ipownership", 100, IpPartyRowCheck.RegistrationName),
             ("sprk_ipownership", 900, IpLookupIdCheck.RegistrationName),
             ("sprk_iptrademarkclass", 100, IpClassDesignCheck.RegistrationName),
-            ("sprk_ipdesignitem", 100, IpClassDesignCheck.RegistrationName));
+            ("sprk_ipdesignitem", 100, IpClassDesignCheck.RegistrationName),
+            ("sprk_iprenewal", 100, IpRenewalRowIdCheck.RegistrationName));
     }
 
     [Fact]

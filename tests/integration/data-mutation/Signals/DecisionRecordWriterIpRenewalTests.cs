@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Signals;
@@ -27,7 +28,7 @@ public sealed class DecisionRecordWriterIpRenewalTests
     private static readonly Guid FamilyId = Guid.Parse("064a4000-0000-4000-8000-0000000000f1");
     private static readonly Guid FamilyType = Guid.Parse("064a4000-0000-4000-8000-0000000000b1");
     private static readonly Guid RightType = Guid.Parse("064a4000-0000-4000-8000-0000000000b2");
-    private static readonly Guid RenewalId = IpRenewalPeriodRules.RowIdOf(RightId, null, 4);
+    private static readonly Guid RenewalId = IpRenewalRowId.RowIdOf(RightId, null, 4);
     private static readonly DateTimeOffset At = new(2026, 12, 20, 9, 0, 0, TimeSpan.Zero);
 
     private static (DecisionRecordWriterTests.Harness H, DecisionRecordWriter Writer) World()

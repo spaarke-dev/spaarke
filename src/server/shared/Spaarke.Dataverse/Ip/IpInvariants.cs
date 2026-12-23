@@ -35,6 +35,7 @@ public static class IpInvariants
         new(IpParties.OwnershipTable, 900, IpLookupIdCheck.Instance),
         new(IpClassDesign.ClassTable, 100, IpClassDesignCheck.Instance),
         new(IpClassDesign.DesignItemTable, 100, IpClassDesignCheck.Instance),
+        new(IpRenewalRowIdCheck.Table, 100, IpRenewalRowIdCheck.Instance),
     ];
 }
 

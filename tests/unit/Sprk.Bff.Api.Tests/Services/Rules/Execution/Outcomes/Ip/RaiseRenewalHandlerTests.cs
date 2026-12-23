@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Spaarke.Scheduling;
@@ -66,7 +67,7 @@ public sealed class RaiseRenewalHandlerTests
         // One W3 transaction: the row's create and the right's next renewal date, together.
         _dataverse.Transactions.Should().ContainSingle().Which.Should().HaveCount(2);
         var row = _dataverse.Renewals.Should().ContainSingle().Subject.Value;
-        row.Id.Should().Be(IpRenewalPeriodRules.RowIdOf(Right, null, 4), "the row id is W3's, per (right, design item, period)");
+        row.Id.Should().Be(IpRenewalRowId.RowIdOf(Right, null, 4), "the row id is W3's, per (right, design item, period)");
         row.GetAttributeValue<EntityReference>("sprk_rightid").Id.Should().Be(Right, "the job-verified right of the run");
         row.GetAttributeValue<int>("sprk_periodnumber").Should().Be(4);
         row.GetAttributeValue<int>("sprk_periodscovered").Should().Be(2, "Q-109-4: ThroughPeriodNumber reaches W3 as the periods covered (5 - 4 + 1)");

@@ -34,7 +34,7 @@
       sprk_iprenewal_source       source system + source id              (onboarding landing contract, created while empty)
     Right + design item + period number must NOT be an alternate key: the three columns are to be field-secured, and Dataverse
     does not allow column security on an alternate key column. One row per period comes from the row id, computed from the
-    three (IpRenewalPeriodRules.RowIdOf) and written with Create. The design item is optional (a right that renews as a whole
+    three (IpRenewalRowId.RowIdOf) and written with Create. The design item is optional (a right that renews as a whole
     has none). The retired key sprk_iprenewal_rightperiod is never created; where an environment has it, -RemovePeriodKey
     deletes it and -Verify fails until it is gone.
 
@@ -72,7 +72,7 @@
 
 .PARAMETER CheckRowIds
     Its own mode, read-only: counts the renewal rows whose id is not the one computed from their right, design item and period
-    number (IpRenewalPeriodRules.RowIdOf). Prints counts only. Exit 0 when there are none, else 1.
+    number (IpRenewalRowId.RowIdOf). Prints counts only. Exit 0 when there are none, else 1.
 
 .PARAMETER Probe
     Writes test rows (a family, rights, a design item and renewal rows), proves the required members, the column types and
@@ -327,7 +327,7 @@ function Remove-RetiredPeriodKey {
 }
 
 # ── Computed row ids ─────────────────────────────────────────────────────────────────────────────────────────────
-# IpRenewalPeriodRules.RowIdOf, step for step (the Pester test compares this function with the C# source).
+# IpRenewalRowId.RowIdOf, step for step (the Pester test compares this function with the C# source).
 function Get-ComputedRowId([guid]$RightId, $DesignItemId, [int]$Period) {
     $design = if ($DesignItemId) { ([guid]$DesignItemId).ToString('D') } else { '-' }
     $text = "ip-renewal-period|$($RightId.ToString('D'))|$design|$($Period.ToString([cultureinfo]::InvariantCulture))"
