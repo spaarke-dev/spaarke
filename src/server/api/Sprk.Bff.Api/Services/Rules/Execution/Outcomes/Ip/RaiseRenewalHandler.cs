@@ -20,11 +20,11 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// <para><b>Switch (task 405b, uac-r2 ruling 2026-12-22).</b> <see cref="IsEnabled"/> is <see cref="IpRenewalsOptions.Enabled"/>
 /// (<c>Rules:IpRenewals:Enabled</c>), default OFF. Off, the registry answers as if this handler were not registered: the intent ends
 /// HeldNoHandler, W3 is never called, and the period's Tasks are created as before task 405a (OFF is not a refusal, so the executor's
-/// refused-period rule does not fire). <see cref="ApplyAsync"/> also refuses when off (<see cref="Codes.SwitchedOff"/>), so a path that skips
+/// refused-period rule does not fire). <see cref="RaiseAsync"/> also refuses when off (<see cref="Codes.SwitchedOff"/>), so a path that skips
 /// the registry still cannot write.</para>
 /// <para><b>One owner (ADR-002 WP-1).</b> The handler writes no IP table. IP's W3 is the one owner of the renewal row and its invariants (one
 /// open period per right, the period not already recorded, the owner rule, the right active, and provider scope "off", which IP adds to W3);
-/// the handler maps W3's answer. The W3 members it calls are IL-pinned to <see cref="ApplyAsync"/> (<c>IpRenewalPeriodWriterCallerGuardTests</c>), and
+/// the handler maps W3's answer. The W3 members it calls are IL-pinned to <see cref="RaiseAsync"/> (<c>IpRenewalPeriodWriterCallerGuardTests</c>), and
 /// the writer comes from DI (IP's factory, <c>IpModule.AddIpModule</c>), never constructed here.</para>
 /// <para><b>The answer (<see cref="ResultOf"/>).</b> Every <see cref="IpRenewalWriteOutcome"/> member is mapped by name, with no default branch:
 /// Written, Updated and AlreadyWritten are Done, with W3's <see cref="IpRenewalWriteResult.PeriodStanding"/> passed through (task 405c); Refused is a final <see cref="OutcomeApplyResult.Refused"/> with IP's own code (for example
@@ -32,15 +32,17 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// releases the claim and the job retries the run, and on the final delivery it is <see cref="OutcomeApplyResult.StillOwed"/> with IP's code:
 /// the rest of the plan runs and the run then fails, so a re-drive raises the period; NotDecided, which W3 never answers (it is W5's), is refused with
 /// <see cref="Codes.UnexpectedOutcome"/>.</para>
-/// <para><b>Row state.</b> W3 writes only while the period's row is in the state its caller read. <see cref="ApplyAsync"/> reads that state just
-/// before each write, on every delivery, and never carries it. A read that fails is W3's Unavailable with <c>ip_renewal.unavailable</c>, answered
-/// like any other: the executor stops the plan at a handler fault on every delivery, so on the final one it must not be thrown.</para>
-/// <para><b>Idempotent.</b> Two deliveries of one run may both reach <see cref="ApplyAsync"/>. W3's row id is deterministic per (right, design
+/// <para><b>Guard (task 405n).</b> <see cref="RaiseAsync"/> takes a <see cref="RenewalWriteProof"/>: the right's lease was held and the plan's inputs were
+/// equal when <see cref="RenewalRightGuard"/> gave it. W3 writes only while the period's row is in the state the proof carries, which was read before those
+/// inputs; a row that changed since is W3's Unavailable (<c>ip_renewal.changed</c>), and the next delivery goes through the guard again.
+/// <see cref="ApplyAsync"/> always faults.</para>
+/// <para><b>Standing instruction (task 405f).</b> The intent's standing decision goes to W3 as planned. None means "not known", never "no instruction".</para>
+/// <para><b>Idempotent.</b> Two deliveries of one run may both reach <see cref="RaiseAsync"/>. W3's row id is deterministic per (right, design
 /// item, period), a create never overwrites, and a re-send with the same values is AlreadyWritten, so a second delivery writes nothing.</para>
 /// <para><b>Paid by another channel (task 405b part 2, ruling R3.3).</b> A period IP now holds as paid by another channel has no Tasks and no raise from IP,
-/// so <see cref="ApplyAsync"/> records its Completed Action itself, under the run's own Action, keyed by the period, with the period's due date as the base
+/// so <see cref="RaiseAsync"/> records its Completed Action itself, under the run's own Action, keyed by the period, with the period's due date as the base
 /// date (<see cref="RecordPaidElsewhereAsync"/>). That evaluation plans the next period. The chain ends: one completion Action per period, and W3 takes no
-/// period above <see cref="IpRenewalPeriodRules.MaxPeriod"/>. A record that cannot be made now is retried like W3's own Unavailable; W3 then answers
+/// period above <see cref="IpRenewalRowId.MaxPeriod"/>. A record that cannot be made now is retried like W3's own Unavailable; W3 then answers
 /// AlreadyWritten and the same claim is resumed.</para>
 /// <para><b>Identity.</b> Background only: this runs inside <c>rules.evaluate</c> as the BFF's managed identity. W3 takes no principal and
 /// records the application as the writer (OQ-2). No new identity, privilege or app user.</para>
@@ -56,7 +58,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// with no new service, interface or endpoint. (3) Cost of doing nothing: every RaiseRenewal intent ends HeldNoHandler, so no renewal period
 /// ever reaches the IP record (FR-04, FR-18).</para>
 /// </remarks>
-internal sealed class RaiseRenewalHandler : IOutcomeHandler
+internal sealed class RaiseRenewalHandler : IRenewalOutcomeHandler
 {
     /// <summary>The engine's own codes for a RaiseRenewal intent (ADR-015). Each fits <c>sprk_errorcode</c> (50). IP's codes pass through as IP gave them.</summary>
     internal static class Codes
@@ -64,7 +66,7 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         /// <summary>W3 answered an outcome it never gives (NotDecided is W5's): refused for good, never guessed at.</summary>
         public const string UnexpectedOutcome = "rules.renewal.unexpected_outcome";
 
-        /// <summary>The switch is off, and a caller reached <see cref="ApplyAsync"/> without the registry (defence in depth): refused, W3 not called.</summary>
+        /// <summary>The switch is off, and a caller reached <see cref="RaiseAsync"/> without the registry (defence in depth): refused, W3 not called.</summary>
         public const string SwitchedOff = "rules.exec.ip_renewals_off";
 
         /// <summary>Every code, for the length test.</summary>
@@ -105,12 +107,22 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
     }
 
     /// <summary>
-    /// Builds the period from the intent and the run, and writes it through W3. The ONE caller of the pinned W3 members
-    /// (<c>IpRenewalPeriodWriterCallerGuardTests</c>).
+    /// Never applies: a renewal is raised only through <see cref="RaiseAsync"/>, which needs the guard's proof (task 405n). A caller that has none is a
+    /// fault, so it cannot be a way round.
     /// </summary>
-    public async Task<OutcomeApplyResult> ApplyAsync(OutcomeContext context, OutcomeApplyMode mode, CancellationToken ct)
+    public Task<OutcomeApplyResult> ApplyAsync(OutcomeContext context, OutcomeApplyMode mode, CancellationToken ct) =>
+        throw new InvalidOperationException("A renewal period is raised only with the guard's proof.");
+
+    /// <summary>
+    /// Builds the period from the intent and the run, and writes it through W3 with the row state <paramref name="proof"/> carries. The ONE caller of W3's
+    /// write and of the payload's factory (<c>IpRenewalPeriodWriterCallerGuardTests</c>). The proof must be for this run, right, rule and period; using it
+    /// renews the right's lease.
+    /// </summary>
+    /// <exception cref="RenewalGuardUnavailableException">The lease is no longer held: W3 is not called and the run is retried.</exception>
+    public async Task<OutcomeApplyResult> RaiseAsync(OutcomeContext context, RenewalWriteProof proof, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(proof);
         var intent = Intent(context);
         var request = context.Request;
 
@@ -123,24 +135,18 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
 
         // The right is the job-verified one (the Action's own, checked against the payload); the release and run are the run's. The office zone
         // is resolved from trusted release data only (uac-r2 405 binding), never from the payload.
-        var period = IpRenewalPeriod.FromIntent(intent, request.RightId, request.ReleaseId, request.RunId,
-            officeZoneId: OfficeZoneOf(request, intent).ZoneId);
-
-        IpRenewalRowState? expected = null;
-        try
+        var zone = OfficeZoneOf(request, intent);
+        if (zone.Code == PlanExecutor.OfficeZoneCalendarsUnavailableCode)
         {
-            expected = await _writer.ReadRowStateAsync(period.RightId, period.DesignItemId, period.PeriodNumber, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning("[RULES-RENEWAL] run {RunId}: intent {IntentId}: the period's row state could not be read ({ExceptionType}): right={RightId}.",
-                request.RunId, intent.IntentId, ex.GetType().Name, request.RightId);
+            _logger.LogWarning("[RULES-RENEWAL] run {RunId}: intent {IntentId} waits for the calendars of its release ({Code}): right={RightId}.",
+                request.RunId, intent.IntentId, zone.Code, request.RightId);
+            return UnavailableOf(zone.Code, request.FinalDelivery);
         }
 
-        var result = expected is null
-            ? new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IpRenewalPeriodRules.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber),
-                IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodStanding.Open)
-            : await _writer.WriteAsync(period, expected, ct).ConfigureAwait(false);
+        var period = IpRenewalPeriod.FromIntent(intent, request.RightId, request.ReleaseId, request.RunId, officeZoneId: zone.ZoneId);
+
+        var expected = await proof.SpendAsync(request.RightId, request.RunId, intent.Rule.RuleKey, intent.PeriodNumber, ct).ConfigureAwait(false);
+        var result = await _writer.WriteAsync(period, expected, ct).ConfigureAwait(false);
 
         var answer = ResultOf(result, request.FinalDelivery);
         if (answer.Applied)
@@ -163,15 +169,17 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         }
 
         return answer.Applied && intent.PaidOtherChannel == true
-            ? await RecordPaidElsewhereAsync(request, intent, ct).ConfigureAwait(false)
+            ? await RecordPaidElsewhereAsync(request, intent, answer, ct).ConfigureAwait(false)
             : answer;
     }
 
     /// <summary>
-    /// Records the completion Action of a period IP holds as paid by another channel (see the class remarks). Only <see cref="ApplyAsync"/> calls it, after
-    /// the switch and W3. Nothing here undoes W3's row: a refusal names why the period's completion was not recorded.
+    /// Records the completion Action of a period IP holds as paid by another channel (see the class remarks). Only <see cref="RaiseAsync"/> calls it, after
+    /// the switch and W3. Nothing here undoes W3's row: a refusal names why the period's completion was not recorded, and <paramref name="written"/>, W3's
+    /// answer, stands when it was. A record that cannot be made now is retried, and on the final delivery it is still owed (task 405c).
     /// </summary>
-    private async Task<OutcomeApplyResult> RecordPaidElsewhereAsync(PlanExecutionRequest request, RaiseRenewalIntent intent, CancellationToken ct)
+    private async Task<OutcomeApplyResult> RecordPaidElsewhereAsync(
+        PlanExecutionRequest request, RaiseRenewalIntent intent, OutcomeApplyResult written, CancellationToken ct)
     {
         var action = await _actions.ResolvePeriodActionAsync(
             request.ReleaseId, intent.Rule.RuleKey, intent.Rule.Version, ContentCompletionOutcome.Completed, ct).ConfigureAwait(false);
@@ -184,14 +192,18 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
             new RenewalPeriodCompletion(request.ActionEventId, request.RightId, intent.PeriodNumber, typeCode, intent.DueDate, stamp, intent.IntentId),
             request.CorrelationId, ct).ConfigureAwait(false);
         return recorded.State is CompletionRecordState.Enqueued or CompletionRecordState.AlreadyRecorded
-            ? OutcomeApplyResult.Done
+            ? written
             : NotRecorded(recorded.Code ?? Codes.UnexpectedOutcome, recorded.State == CompletionRecordState.Unavailable);
 
         OutcomeApplyResult NotRecorded(string code, bool retry)
         {
             _logger.LogWarning("[RULES-RENEWAL] run {RunId}: intent {IntentId}: its completion Action is not recorded ({Code}): right={RightId}.",
                 request.RunId, intent.IntentId, code, request.RightId);
-            return retry && !request.FinalDelivery ? throw new RaiseRenewalUnavailableException(code) : OutcomeApplyResult.Refused(code);
+            if (!retry)
+                return OutcomeApplyResult.Refused(code);
+
+            // Task 405c's rule for the period row holds for its completion too: still owed after the final delivery, so the run ends Failed.
+            return UnavailableOf(code, request.FinalDelivery);
         }
     }
 
@@ -222,17 +234,23 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
             IpRenewalWriteOutcome.Updated => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding },
             IpRenewalWriteOutcome.AlreadyWritten => OutcomeApplyResult.Done with { PeriodStanding = result.PeriodStanding },
             IpRenewalWriteOutcome.Refused => OutcomeApplyResult.Refused(result.Code),
-            IpRenewalWriteOutcome.Unavailable => finalDelivery ? OutcomeApplyResult.StillOwed(result.Code) : throw new RaiseRenewalUnavailableException(result.Code),
+            IpRenewalWriteOutcome.Unavailable => UnavailableOf(result.Code, finalDelivery),
             IpRenewalWriteOutcome.NotDecided => OutcomeApplyResult.Refused(Codes.UnexpectedOutcome),
         };
 #pragma warning restore CS8524
     }
 
+    /// <summary>What cannot be written now: a fault for the job to retry, and on the final delivery still owed, with the same code.</summary>
+    private static OutcomeApplyResult UnavailableOf(string code, bool finalDelivery) =>
+        finalDelivery ? OutcomeApplyResult.StillOwed(code) : throw new RaiseRenewalUnavailableException(code);
+
     /// <summary>
     /// The office zone of the renewal period (uac-r2 405 binding), from trusted release data only: <see cref="PlanExecutor.OfficeZoneOf"/>, the
     /// one resolver, on the intent's own trace (405a review F2: no copy). The CycleSchedule evaluator builds the RaiseRenewal intent's trace from
-    /// the due date's trace, the same trace as the period's <c>/due</c> Task, so the period gets that Task's zone. <see cref="ApplyAsync"/> passes
-    /// its <c>ZoneId</c> to <c>FromIntent</c> (IP task 064h); a decision with no zone passes null.
+    /// the due date's trace, the same trace as the period's <c>/due</c> Task, so the period gets that Task's zone. <see cref="RaiseAsync"/> passes
+    /// its <c>ZoneId</c> to <c>FromIntent</c> (IP task 064h); a decision with no zone passes null, except one: when the calendars of the plan's release
+    /// cannot be read (<see cref="PlanExecutor.OfficeZoneCalendarsUnavailableCode"/>), W3 is not called and the period is retried like W3's own Unavailable,
+    /// because W3 stores the zone it is given and null would clear a stored one.
     /// </summary>
     internal static OfficeZoneDecision OfficeZoneOf(PlanExecutionRequest request, RaiseRenewalIntent intent) => PlanExecutor.OfficeZoneOf(request, intent);
 

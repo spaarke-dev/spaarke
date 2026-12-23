@@ -16,26 +16,26 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 /// </summary>
 public sealed partial class DoNotRenewExecutionTests
 {
-    [Theory(DisplayName = "405c with IP 064 must-fire: a period W5 reads as finished another way gives neither side, by the same run and by a later one")]
-    [InlineData("paid", true)]
-    [InlineData("paid", false)]
-    [InlineData("not payable", true)]
-    [InlineData("cancelled", true)]
-    [InlineData("a person's Abandon", true)]
-    [InlineData("a person's Abandon", false)]
-    [InlineData("lapsed", true)]
-    public async Task IpReadsSettled_CreatesNeitherSide(string finished, bool sameRun)
+    [Theory(DisplayName = "405c with IP 064 must-fire: a period W5 reads as finished another way gives neither side, by the same run and by a later one (task 405n: by the same run its plan is superseded when the outcome came after it)")]
+    [InlineData("paid", true, ExecutorCodes.RenewalSuperseded)]
+    [InlineData("paid", false, ExecutorCodes.PeriodSettled)]
+    [InlineData("not payable", true, ExecutorCodes.RenewalSuperseded)]
+    [InlineData("cancelled", true, ExecutorCodes.RenewalSuperseded)]
+    [InlineData("a person's Abandon", true, ExecutorCodes.RenewalSuperseded)]
+    [InlineData("a person's Abandon", false, ExecutorCodes.PeriodSettled)]
+    [InlineData("lapsed", true, ExecutorCodes.PeriodSettled)]
+    public async Task IpReadsSettled_CreatesNeitherSide(string finished, bool sameRun, string code)
     {
         var plan = WithGrace(Plan(await ContentAsync()));
         await RaiseOnlyAsync(plan);
         Finish(finished);
         var (transactions, records) = (_world.Transactions.Count, _world.Records.Count);
 
-        var result = await ExecuteAsync(plan, sameRun ? Run : LaterRun);
+        var result = await ExecuteAsync(plan, sameRun ? Run : LaterRun, plannedNow: !sameRun);
 
         result.State.Should().Be(PlanExecutionState.Executed);
         result.Intents!.Skip(1).Should().HaveCount(3)
-            .And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodSettled);
+            .And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == code);
         Members().Should().BeEmpty();
         _world.Transactions.Should().HaveCount(transactions, "a finished period is not written again");
         _world.Records.Should().HaveCount(records);
@@ -55,7 +55,7 @@ public sealed partial class DoNotRenewExecutionTests
         _world.Standing.Creates.Should().Be(0, "a lapsed right has nothing to decide");
     }
 
-    [Theory(DisplayName = "405c with IP 064 must-fire: a period W5 does not confirm gives the open Tasks, never the record")]
+    [Theory(DisplayName = "405c with IP 064 must-fire: a period W5 does not confirm gives the open Tasks, never the record, also while its row still holds the abandonment (uac-r2 2026-12-23)")]
     [InlineData("instruction withdrawn")]
     [InlineData("monitor only")]
     [InlineData("a person's Pay")]
@@ -83,6 +83,8 @@ public sealed partial class DoNotRenewExecutionTests
         result.Intents![1].Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodNotConfirmed);
         Members().Should().Equal(DueMember, GraceMember);
         _world.Rows.Values.Where(r => MemberOf(r) is DueMember or GraceMember).Should().OnlyContain(r => EngineTaskRow.IsOpenWork(r));
+        if (kind != "a person's Pay")
+            _world.RenewalOutcome().Should().Be((int)IpFactCodes.OutcomeAbandoned, "W3's answer decides for a plan with the pair, not the row");
     }
 
     [Fact(DisplayName = "405c with IP 064 must-fire: W5 cannot read the record of an abandonment it already wrote: neither side is created and the run is retried; the retry gives the record")]
@@ -109,23 +111,73 @@ public sealed partial class DoNotRenewExecutionTests
         _world.Standing.Creates.Should().Be(1);
     }
 
-    [Theory(DisplayName = "Pins today's behaviour (uac-r2 2026-12-22): an ordinary plan creates its Tasks although IP reads the period as finished; the daily check shows them (open_tasks_left)")]
+    [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-22): an ordinary plan creates no Task of a period IP reads as finished, and the run completes")]
     [InlineData("paid")]
     [InlineData("not payable")]
     [InlineData("cancelled")]
     [InlineData("lapsed")]
-    public async Task AnOrdinaryPlan_StillCreatesItsTasks_WhenIpReadsSettled(string finished)
+    public async Task AnOrdinaryPlan_CreatesNoTask_WhenIpReadsSettled(string finished)
     {
         var plan = Ordinary(WithGrace(Plan(await ContentAsync())));
         await RaiseOnlyAsync(plan);
         Finish(finished);
         var asked = Confirming();
 
-        var result = await ExecuteAsync(plan, Run, asked);
+        var result = await ExecuteAsync(plan, Run, asked, plannedNow: true);
 
         result.State.Should().Be(PlanExecutionState.Executed);
         asked.Last!.PeriodStanding.Should().Be(IpRenewalPeriodStanding.Settled, "the test's premise: IP reads the period as finished");
+        result.Intents!.Skip(1).Should().HaveCount(2)
+            .And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodSettled);
+        Members().Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405n must-fire (uac-r2 2026-12-22): an ordinary plan creates nothing for a period whose row holds the standing abandonment, whatever W3 answers now, and the run completes with a code of its own")]
+    [InlineData("confirmed", nameof(IpRenewalPeriodStanding.StandingAbandoned))]
+    [InlineData("instruction withdrawn", nameof(IpRenewalPeriodStanding.Open))]
+    [InlineData("monitor only", nameof(IpRenewalPeriodStanding.Open))]
+    [InlineData("no intact Decision Record", nameof(IpRenewalPeriodStanding.Open))]
+    public async Task AnOrdinaryPlan_CreatesNoTask_OverAStandingAbandonment(string kind, string answer)
+    {
+        var plan = Ordinary(WithGrace(Plan(await ContentAsync())));
+        await RaiseOnlyAsync(plan);
+        switch (kind)
+        {
+            case "instruction withdrawn": _world.SetInstruction(Ask); break;
+            case "monitor only": _world.SetScope(IpFactCodes.RenewalScopeMonitorOnly); break;
+            case "no intact Decision Record": _world.Records.Clear(); break;
+        }
+
+        var asked = Confirming();
+
+        var result = await ExecuteAsync(plan, Run, asked, plannedNow: true);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        asked.Last!.PeriodStanding.Should().Be(StandingOf(answer), "the test's premise");
+        _world.RenewalOutcome().Should().Be((int)IpFactCodes.OutcomeAbandoned, "the test's premise: the row still holds it");
+        result.Intents!.Skip(1).Should().HaveCount(2)
+            .And.OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodStandingAbandoned);
+        Members().Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405n must-not-fire: an ordinary plan whose period IP reads as open creates its Tasks; a Task that was open before the period was paid stays open and unchanged")]
+    public async Task AnOrdinaryPlan_CreatesItsTasks_WhenIpReadsOpen_AndTheyStayWhenItIsPaid()
+    {
+        _world.SetInstruction(Ask);
+        var plan = Ordinary(WithGrace(Plan(await ContentAsync())));
+        await RaiseOnlyAsync(plan);
+        var asked = Confirming();
+
+        (await ExecuteAsync(plan, Run, asked, plannedNow: true)).State.Should().Be(PlanExecutionState.Executed);
+
+        asked.Last!.PeriodStanding.Should().Be(IpRenewalPeriodStanding.Open, "the test's premise");
         Members().Should().Equal(DueMember, GraceMember);
+        _world.Rows.Values.Where(r => MemberOf(r) is DueMember or GraceMember).Should().OnlyContain(r => EngineTaskRow.IsOpenWork(r));
+
+        var before = _world.Rows.Values.Select(r => (r.Id, r.Attributes.Count)).ToList();
+        Finish("paid");
+        (await ExecuteAsync(plan, LaterRun, plannedNow: true)).State.Should().Be(PlanExecutionState.Executed);
+        _world.Rows.Values.Select(r => (r.Id, r.Attributes.Count)).Should().Equal(before);
         _world.Rows.Values.Where(r => MemberOf(r) is DueMember or GraceMember).Should().OnlyContain(r => EngineTaskRow.IsOpenWork(r));
     }
 

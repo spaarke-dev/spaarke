@@ -25,6 +25,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
 using FactResolution = Sprk.Bff.Api.Services.Rules.Facts.FactResolution;
@@ -51,6 +52,8 @@ public sealed partial class DoNotRenewExecutionTests
     public async Task IpUnavailableToTheEnd_FailsTheRun_AndARedriveFinishesIt(string plan, string outage, string expected)
     {
         var path = await JobPath.CreateAsync(this, doNotRenew: plan != "ordinary");
+        if (plan == "ordinary")
+            _world.SetInstruction(Ask); // else W3 abandons the period, and an ordinary plan creates nothing for it
         var code = outage == "writes" ? IpRenewalPeriodRules.UnavailableCode : IpRenewalPeriodRules.StandingPendingCode;
         SetOutage(true);
 
@@ -223,20 +226,50 @@ public sealed partial class DoNotRenewExecutionTests
         private readonly EvaluationRig _rig;
         private readonly PlanExecutor _executor;
         private readonly StubFactResolver _facts;
+        private readonly RenewalInputsReader _inputs;
         private readonly EvaluateActionPayload _payload = new(EvaluationRig.ActionId, Right);
 
-        private JobPath(EvaluationRig rig, World world, StubFactResolver facts)
+        private JobPath(EvaluationRig rig, World world, StubFactResolver facts, bool realInputs)
         {
             _rig = rig;
             _facts = facts;
             rig.Facts = facts;
-            _executor = new PlanExecutor(
+            _inputs = realInputs ? RealInputs(rig, world) : new RenewalInputsDouble(world.Entities.Object);
+            _executor = RenewalGuards.Executor(
                 new OutcomeHandlerRegistry(
                 [
                     Handler(world), new CreateTaskHandler(), Notices.Handler(),
                 ]),
-                world, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+                world, GateSettings.None, null, world.Entities.Object, _inputs, tasks: world.Entities.Object);
         }
+
+        /// <summary>Task 405n: the real reader, over the rig's Action, release and facts, and the world's renewal rows.</summary>
+        private static RenewalInputsReader RealInputs(EvaluationRig rig, World world)
+        {
+            var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+            entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
+            entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+                .Returns((QueryExpression q, CancellationToken ct) => world.Entities.Object.RetrieveMultipleAsync(q, ct));
+            entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .Returns(async (string table, Guid id, string[] columns, CancellationToken ct) =>
+                {
+                    // The rig and the world each have an application of their own: a row the rig's one created is this reader's own.
+                    var row = await rig.Rows.Service.RetrieveAsync(table, id, columns, ct);
+                    if (row.GetAttributeValue<EntityReference>(RunRecorder.CreatedByColumn)?.Id == RunRowsFake.AppIdentity)
+                        row[RunRecorder.CreatedByColumn] = new EntityReference("systemuser", App);
+                    return row;
+                });
+            return new RenewalInputsReader(entities.Object, new ServiceCollection().AddSingleton(rig.Store.Store).AddSingleton(rig.Facts).BuildServiceProvider(),
+                rig.Time, NullLogger<RenewalInputsReader>.Instance);
+        }
+
+        /// <summary>The evaluation rig: its Action, runs and release (task 405n's tests change the first two).</summary>
+        public EvaluationRig Rig => _rig;
+
+        /// <summary>Changes the facts from the given read on: 1 is the evaluation's own, the later ones are the guard's.</summary>
+        public Action<int, Dictionary<string, FactValue>>? ChangeFacts { get; set; }
+
+        public Guid RunId => EvaluationRig.RunId(_payload);
 
         public NoticeWorld Notices { get; } = new();
 
@@ -245,18 +278,26 @@ public sealed partial class DoNotRenewExecutionTests
 
         public int Evaluations => _facts.Requests.Count;
 
+        /// <summary>Who each fact read ran as; the first is the evaluation's own.</summary>
+        public IReadOnlyList<Sprk.Bff.Api.Services.Rules.Facts.FactCaller> FactCallers => _facts.Requests.Select(r => r.Caller).ToList();
+
+        /// <summary>What a test changes about the request the executor gets.</summary>
+        public Func<PlanExecutionRequest, PlanExecutionRequest> Request { get; set; } = r => r;
+
         public RulesRunState State => _rig.StoredState(EvaluationRig.RunId(_payload));
 
         public int RunStatus => _rig.Rows.Runs.Single().GetAttributeValue<OptionSetValue>(RunRecorder.StatusColumn).Value;
 
         public string? RunErrorCode => _rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ErrorCodeColumn);
 
-        public static async Task<JobPath> CreateAsync(DoNotRenewExecutionTests test, bool doNotRenew)
+        public static async Task<JobPath> CreateAsync(DoNotRenewExecutionTests test, bool doNotRenew, bool realInputs = false)
         {
             var rig = await EvaluationRig.CreateAsync();
             rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.GRANTED", new DateTime(Grant.Year, Grant.Month, Grant.Day));
             var served = (await rig.Facts.ResolveAsync(RulesFactTestSupport.Request(
                 RulesFactTestSupport.RightIdOf(RulesFactTestSupport.FixtureNames().First()), Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun()))).Snapshot!;
+            JobPath? path = null;
+            var reads = 0;
             var facts = new StubFactResolver(_ => FactResolution.Found(new ServedFacts
             {
                 RightId = Right,
@@ -265,13 +306,22 @@ public sealed partial class DoNotRenewExecutionTests
                 ReferenceRelease = served.ReferenceRelease,
                 AsOf = served.AsOf,
                 ActionId = served.ActionId,
-                Source = served.Source,
-                Facts = FactSnapshot.Create(FactsOf(doNotRenew)),
+                Source = realInputs ? Sprk.Bff.Api.Services.Rules.Facts.FactSource.Ip : served.Source,
+                Facts = FactSnapshot.Create(Changed(++reads)),
                 NullFacts = [],
             }));
             if (!doNotRenew)
                 test._world.SetInstruction(Ask);
-            return new JobPath(rig, test._world, facts);
+            return path = new JobPath(rig, test._world, facts, realInputs);
+
+            Dictionary<string, FactValue> Changed(int read)
+            {
+                var now = Spaarke.Rules.Evaluation.Cycles.RenewalInputsFingerprint.Facts.Where(f => f.Value.IsInput).ToDictionary(f => f.Key, _ => FactValue.Null);
+                foreach (var (name, value) in FactsOf(doNotRenew))
+                    now[name] = value;
+                path?.ChangeFacts?.Invoke(read, now);
+                return now;
+            }
         }
 
         private static List<KeyValuePair<string, FactValue>> FactsOf(bool doNotRenew) =>
@@ -293,7 +343,7 @@ public sealed partial class DoNotRenewExecutionTests
         {
             var services = new ServiceCollection()
                 .AddSingleton(_rig.Rows.Service).AddSingleton(_rig.Recorder).AddSingleton(_rig.Store.Store)
-                .AddSingleton(_rig.Facts).AddSingleton<IPlanExecutor>(this)
+                .AddSingleton(_rig.Facts).AddSingleton<IPlanExecutor>(this).AddSingleton(_inputs)
                 .BuildServiceProvider();
             var job = _rig.JobFor(_payload, deliveryCount);
             return (await _rig.Handler(services).ProcessAsync(job, CancellationToken.None), job.IsFinalDelivery);
@@ -302,7 +352,8 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>The real executor over the run's plan with another rule's intents around it: a notice before the period, a Task and a notice after.</summary>
         public Task<PlanExecutionResult> ExecuteAsync(PlanExecutionRequest request, CancellationToken ct)
         {
-            var due = request.Plan.Intents.OfType<CreateTaskIntent>().Single(i => i.MemberKey == DueMember);
+            request = Request(request);
+            var due = request.Plan.Intents.OfType<CreateTaskIntent>().Single(i => i.MemberKey is DueMember or SecondDueMember);
             var rule = due.Rule with { RuleKey = "OTHER-RULE" };
             var trace = due.Trace with { Rule = rule };
             var action = request.ActionEventId.ToString("D");

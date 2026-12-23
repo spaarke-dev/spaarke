@@ -51,10 +51,63 @@ public class RunDiagnosticsTests
             .Should().Be(RulesRunStatus.CompletedWithDiagnostics);
     }
 
+    [Fact(DisplayName = "405n: a run whose renewal parts were superseded is completed with diagnostics, once, and a later delivery that applied them is not; its own diagnostics stay")]
+    public void A_superseded_renewal_part_asks_for_review()
+    {
+        RunDiagnostic[] plan = [new("NotStarted", RunDiagnosticSeverity.Info)];
+        IntentOutcome Outcome(string state, string? code) => new("i", "RaiseRenewal", "Auto", state, code);
+
+        var superseded = RunDiagnostics.WithExecution(plan, [Outcome("Applied", null), Outcome("NotChosen", "rules.exec.renewal_superseded")], null);
+        superseded.Select(d => d.Kind).Should().Equal(RunDiagnostics.RenewalSupersededKind, "NotStarted");
+        RunDiagnostics.StatusOf(superseded).Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+        RunDiagnostics.WithExecution(superseded, [Outcome("NotChosen", "rules.exec.renewal_superseded")], null).Should().HaveCount(2);
+
+        var applied = RunDiagnostics.WithExecution(superseded, [Outcome("Applied", null), Outcome("NotChosen", "rules.exec.period_settled")], null);
+        applied.Should().Equal(plan);
+        RunDiagnostics.StatusOf(applied).Should().Be(RulesRunStatus.Completed);
+    }
+
+    [Theory(DisplayName = "405n (uac-r2 2026-12-23): a run says once that another planner made its renewal plan, also beside a superseded part; it is information and changes no status; a delivery with this planner's plan does not say it")]
+    [InlineData(-1, "PlannedByEarlierVersion")]
+    [InlineData(1, "PlannedByLaterVersion")]
+    [InlineData(0, null)]
+    public void Another_planners_plan_is_said(int offset, string? kind)
+    {
+        var inputs = new RenewalInputs(1, Spaarke.Rules.Evaluation.Cycles.RenewalInputsFingerprint.PlannerNumber + offset, "US.PAT.GRANTED", "2023-06-13", Guid.NewGuid(), null, []);
+        string[] said = kind is null ? [] : [kind];
+        IntentOutcome[] applied = [new("i", "RaiseRenewal", "Auto", "Applied", null)];
+
+        var first = RunDiagnostics.WithExecution([], applied, inputs);
+        first.Select(d => d.Kind).Should().Equal(said);
+        RunDiagnostics.StatusOf(first).Should().Be(RulesRunStatus.Completed);
+        RunDiagnostics.WithExecution(first, applied, inputs).Select(d => d.Kind).Should().Equal(said);
+        RunDiagnostics.WithExecution(first, [new("i", "RaiseRenewal", "Auto", "NotChosen", "rules.exec.renewal_superseded")], inputs).Select(d => d.Kind)
+            .Should().BeEquivalentTo([RunDiagnostics.RenewalSupersededKind, .. said]);
+        RunDiagnostics.WithExecution(first, applied, null).Should().BeEmpty("a plan with no renewal part says nothing about planners");
+    }
+
+    [Theory(DisplayName = "405n (uac-r2): a run that found a renewal period a person must look at is completed with diagnostics; one that found the period finished is not")]
+    [InlineData("rules.exec.period_row_untrusted", true)]
+    [InlineData("rules.exec.period_outcome_unknown", true)]
+    [InlineData("rules.exec.period_task_unproven", true)]
+    [InlineData("rules.exec.renewal_inputs_not_comparable", true)]
+    [InlineData("rules.exec.period_standing_abandoned", false)]
+    [InlineData("rules.exec.period_settled", false)]
+    public void A_period_to_look_at_asks_for_review(string code, bool review)
+    {
+        var diagnostics = RunDiagnostics.WithExecution([], [new("i", "CreateTask", "Auto", "NotChosen", code)], null);
+
+        diagnostics.Select(d => d.Kind).Should().Equal(review ? [RunDiagnostics.RenewalPeriodReviewKind] : Array.Empty<string>());
+        RunDiagnostics.StatusOf(diagnostics).Should().Be(review ? RulesRunStatus.CompletedWithDiagnostics : RulesRunStatus.Completed);
+        RunDiagnostics.WithExecution(diagnostics, [new("i", "CreateTask", "Auto", "Applied", null)], null).Should().BeEmpty("a later delivery that applied it says so");
+    }
+
     [Fact]
     public void Result_over_the_column_size_drops_the_plan_then_trims_diagnostics()
     {
         var state = new RulesRunState { RunId = Guid.NewGuid(), PlanHash = "sha256:" + new string('a', 64), PlanStored = true };
+        var inputs = new RenewalInputs(1, 7, "US.PAT.GRANTED", "2023-06-13", Guid.NewGuid(), "asset.dates.grant", [new RenewalPeriodInput("US-PAT-MAINT-FEE", "MAINT", 1, "abc")]);
+        state.RenewalInputs = inputs;
         state.Plan = System.Text.Json.JsonDocument.Parse("{\"x\":\"" + new string('p', RulesRunState.MaxLength) + "\"}").RootElement.Clone();
         state.Diagnostics = Enumerable.Range(0, 100).Select(i => new RunDiagnostic("MissingFact", RunDiagnosticSeverity.Review, RuleKey: new string('r', 700) + i)).ToList();
 
@@ -64,7 +117,7 @@ public class RunDiagnosticsTests
         state.PlanStored.Should().BeFalse();
         state.PlanHash.Should().NotBeNull("the hash stays when the plan is left out");
         state.DiagnosticsTruncated.Should().BeTrue();
-        RulesRunState.TryParse(json).Should().NotBeNull();
+        RulesRunState.TryParse(json)!.RenewalInputs.Should().BeEquivalentTo(inputs, "what the plan was made from stays when the plan is left out (405n)");
     }
 
     [Fact]

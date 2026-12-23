@@ -192,7 +192,8 @@ public sealed class RenewalFactDecision
 
 /// <summary>
 /// A fingerprint of everything that can change the renewal plan of one slot of a right (task 405k; uac-r2 ruling 2026-12-22). Two equal
-/// fingerprints mean the plan would be the same, so a stored plan may be used again and an evaluation that settled nothing is not repeated.
+/// fingerprints mean the inputs are the same; the plan is the same when the planner is too (<see cref="PlannerNumber"/>). Then a stored plan may be
+/// used again and an evaluation that settled nothing is not repeated.
 /// </summary>
 /// <remarks>
 /// <para><b>What counts.</b> <see cref="Facts"/> decides it for every fact of the IP fact contract: an input, or not an input and why. Besides the
@@ -219,8 +220,23 @@ public static class RenewalInputsFingerprint
     /// <summary>The number of hexadecimal digits of a fingerprint.</summary>
     public const int Length = 32;
 
-    // Changing the canonical text changes every stored fingerprint: raise the number when the text changes on purpose.
-    private const string Format = "renewal-inputs/1";
+    /// <summary>
+    /// Which renewal planner this build has. Raised by one whenever the plan of some right can come out differently for the same inputs. A caller stores it
+    /// beside the fingerprint, never inside it: the fingerprint says what the inputs were, this number says which planner made the plan. A plan is the
+    /// same only when both are equal.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Enforced by</b> <c>RenewalPlannerPairTests</c>: the plans of fixed cases have a pinned hash for each number. <b>The limit</b>: a change of
+    /// the planner that none of those cases shows is not caught; whoever makes one adds a case and raises the number.</para>
+    /// <para><b>Not the engine version</b> of a plan (<c>OutcomePlan.EngineVersion</c>): that stamp is the same in every build and does not identify one.</para>
+    /// </remarks>
+    public const int PlannerNumber = 1;
+
+    /// <summary>
+    /// The number of the canonical text a fingerprint is made from; it heads the text. Raised when the text changes, which changes every fingerprint: two
+    /// fingerprints with different numbers cannot be compared at all. A caller stores it beside the fingerprint.
+    /// </summary>
+    public const int TextFormat = 1;
 
     private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
     private const string Below = "asset.renewalInstruction.belowFromPeriod";
@@ -276,7 +292,7 @@ public static class RenewalInputsFingerprint
             return RenewalFingerprint.NotComputed(recorded.Fact);
         }
 
-        var text = new StringBuilder(Format).Append('\n');
+        var text = new StringBuilder("renewal-inputs/").Append(TextFormat.ToString(CultureInfo.InvariantCulture)).Append('\n');
         Line(text, "slot", FactValue.OfText(input.Slot));
         Line(text, "releaseContentHash", FactValue.OfText(input.ReleaseContentHash));
         var others = history.Rows?.Where(row => row.Period != input.Period).ToList();

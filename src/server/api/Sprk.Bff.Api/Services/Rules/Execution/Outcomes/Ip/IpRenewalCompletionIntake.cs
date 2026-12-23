@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
@@ -292,11 +293,11 @@ internal class IpRenewalCompletionIntake
 
     /// <summary>What is wrong with the payload alone, or null. The renewal id must be IP's own id of (right, period).</summary>
     private static string? Problem(IpRenewalCompletion raise) =>
-        raise.RenewalId == Guid.Empty || raise.RightId == Guid.Empty || raise.PeriodNumber is < 1 or > IpRenewalPeriodRules.MaxPeriod
+        raise.RenewalId == Guid.Empty || raise.RightId == Guid.Empty || raise.PeriodNumber is < 1 or > IpRenewalRowId.MaxPeriod
         || !Enum.IsDefined(raise.OutcomeKind) ? IpRenewalCompletionCodes.InvalidRequest
         : raise.ContractVersion is null || !raise.ContractVersion.StartsWith(ContractMajor, StringComparison.Ordinal) ? IpRenewalCompletionCodes.ContractUnsupported
         : raise.DesignItemId is not null ? IpRenewalCompletionCodes.DesignItemUnsupported
-        : raise.RenewalId != IpRenewalPeriodRules.RowIdOf(raise.RightId, designItemId: null, raise.PeriodNumber) ? IpRenewalCompletionCodes.RenewalMismatch
+        : raise.RenewalId != IpRenewalRowId.RowIdOf(raise.RightId, designItemId: null, raise.PeriodNumber) ? IpRenewalCompletionCodes.RenewalMismatch
         : null;
 
     /// <summary>
@@ -307,11 +308,11 @@ internal class IpRenewalCompletionIntake
     {
         switch (row.State)
         {
-            case IpRenewalRowState.Found:
+            case IpRenewalRowTrust.Found:
                 break;
-            case IpRenewalRowState.Missing:
+            case IpRenewalRowTrust.Missing:
                 return IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.RenewalMissing);
-            case IpRenewalRowState.Untrusted:
+            case IpRenewalRowTrust.Untrusted:
                 return IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.RenewalUntrusted);
             default:
                 _logger.LogWarning("[RULES-IP-COMPLETION] right={RightId}: IP's renewal row could not be read ({ExceptionType}).", raise.RightId, row.FaultType);

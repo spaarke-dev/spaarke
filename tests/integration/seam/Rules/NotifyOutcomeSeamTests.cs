@@ -488,6 +488,11 @@ public sealed class NotifyOutcomeSeamTests
             // Task 405a: the RaiseRenewal handler takes IP's W3 writer (IpModule in the host); no plan here has a RaiseRenewal intent.
             services.AddScoped(_ => (Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter)RuntimeHelpers.GetUninitializedObject(
                 typeof(Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter)));
+            // Tasks 405b and 405n: that handler also records a completion Action, and the executor's renewal guard takes the scheduling lease
+            // (SchedulingModule in the host); no plan here uses either.
+            services.AddScoped(_ => (Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.CompletionActionEnqueuer)RuntimeHelpers.GetUninitializedObject(
+                typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.CompletionActionEnqueuer)));
+            services.AddSingleton<Spaarke.Scheduling.IScheduledJobLease>(new Spaarke.Scheduling.ProcessLocalScheduledJobLease());
             services.AddRulesModule();
             _provider = services.BuildServiceProvider();
         }

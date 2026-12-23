@@ -1,0 +1,276 @@
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
+
+/// <summary>spaarke-rules-engine-r1 task 405n: the proof (one write, for one right, run, rule and period), and the look-up of a period's Tasks by member.</summary>
+public sealed class RenewalGuardTests
+{
+    private static readonly Guid Run = Guid.Parse("405e0000-0000-4000-8000-0000000000a1");
+    private static readonly Guid NewRun = Guid.Parse("405e0000-0000-4000-8000-0000000000a2");
+    private readonly RenewalWorld _world = new();
+
+    // ── The proof ──
+
+    [Fact(DisplayName = "405n proof must-fire: a proof serves one write; the second use faults, and each pass reads the row state again")]
+    public async Task AProof_ServesOneWrite()
+    {
+        await using var session = _world.Guard().Begin(_world.RequestOf(_world.Make(), Run));
+        var first = await PassAsync(session);
+
+        await SpendAsync(first);
+        await FluentActions.Awaiting(() => SpendAsync(first)).Should().ThrowAsync<InvalidOperationException>();
+
+        await SpendAsync(await PassAsync(session));
+        _world.Log.Count(l => l == "read state").Should().Be(2, "one state per pass, never a stored one");
+    }
+
+    [Theory(DisplayName = "405n proof must-fire: a proof for another right, run, rule or period is refused, and W3 is not called")]
+    [InlineData("right")]
+    [InlineData("run")]
+    [InlineData("rule")]
+    [InlineData("period")]
+    public async Task AProof_IsForOneWriteOnly(string other)
+    {
+        var plan = _world.Make();
+        await using var session = _world.Guard().Begin(_world.RequestOf(plan, Run));
+        var proof = await PassAsync(session);
+        var raise = plan.Plan.Intents.OfType<RaiseRenewalIntent>().Single();
+        raise = other switch
+        {
+            "period" => raise with { PeriodNumber = 5, MemberKey = "period:5" },
+            "rule" => raise with { Trace = raise.Trace with { Rule = RenewalWorld.RuleOf("OTHER-RULE", 3) } },
+            _ => raise,
+        };
+        var request = _world.RequestOf(plan, other == "run" ? NewRun : Run) with { RightId = other == "right" ? RenewalWorld.OtherRight : RenewalWorld.RightId };
+
+        await FluentActions.Awaiting(() => _world.Raise().RaiseAsync(ContextOf(request, raise), proof, CancellationToken.None))
+            .Should().ThrowAsync<InvalidOperationException>();
+
+        _world.Log.Should().NotContain("read right", "W3 reads the right first");
+        _world.Renewals.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405n lease must-fire: while another run holds the right's lease a pass gives no proof and reads nothing; when the lease is free again it gives one")]
+    public async Task APass_NeedsTheLease()
+    {
+        var plan = _world.Make();
+        await using var held = _world.Guard().Begin(_world.RequestOf(plan, Run));
+        await PassAsync(held);
+        _world.Log.Clear();
+        await using var waiting = _world.Guard().Begin(_world.RequestOf(plan, NewRun));
+
+        (await FluentActions.Awaiting(() => PassAsync(waiting)).Should().ThrowAsync<RenewalGuardUnavailableException>())
+            .Which.Code.Should().Be(ExecutorCodes.RenewalLeaseUnavailable);
+        _world.Log.Should().BeEmpty();
+
+        await held.DisposeAsync();
+        (await PassAsync(waiting)).Should().NotBeNull();
+    }
+
+    [Theory(DisplayName = "405n: the handler interface's ApplyAsync faults for a renewal, in every mode, whether the switch is on or off; W3 is not called")]
+    [InlineData(nameof(OutcomeApplyMode.Apply), true)]
+    [InlineData(nameof(OutcomeApplyMode.Draft), true)]
+    [InlineData(nameof(OutcomeApplyMode.Apply), false)]
+    public async Task ApplyAsync_FaultsForARenewal(string mode, bool switchedOn)
+    {
+        var plan = _world.Make();
+        IOutcomeHandler handler = _world.Raise(switchedOn);
+
+        await FluentActions.Awaiting(() => handler.ApplyAsync(ContextOf(_world.RequestOf(plan, Run), plan.Plan.Intents[0]), Enum.Parse<OutcomeApplyMode>(mode), CancellationToken.None))
+            .Should().ThrowAsync<InvalidOperationException>();
+
+        _world.Log.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405n: a Task's date is written only at the version the guard read under the lease: a Task changed since is left, and the next pass writes; the run's own earlier write is no conflict")]
+    public async Task ADateWrite_IsForTheVersionTheGuardRead()
+    {
+        var plan = _world.Make();
+        await _world.RunAsync(plan, Run);
+        var task = _world.TaskRow("period:4/due");
+        await using var session = _world.Guard().Begin(_world.RequestOf(plan, Run));
+
+        var stale = await PassAsync(session, task.Id);
+        _world.Write(task, "sprk_description", "a person's note", RenewalWorld.Person);
+        var before = task.RowVersion;
+        (await WriteDateAsync(stale, task.Id, new DateOnly(2026, 9, 1))).Outcome.Should().Be(EngineEventWriteOutcome.Conflict);
+        task.RowVersion.Should().Be(before, "nothing was written and nothing was tried again");
+
+        (await WriteDateAsync(await PassAsync(session, task.Id), task.Id, new DateOnly(2026, 9, 1))).Outcome.Should().Be(EngineEventWriteOutcome.Written);
+        (await WriteDateAsync(await PassAsync(session, task.Id), task.Id, new DateOnly(2026, 9, 1), final: true)).Outcome.Should().Be(EngineEventWriteOutcome.Written);
+
+        var other = await PassAsync(session);
+        FluentActions.Invoking(() => other.VersionOf(task.Id)).Should().Throw<InvalidOperationException>("the proof names no Task");
+    }
+
+    // ── The comparison ──
+
+    [Theory(DisplayName = "405n: what the run's own writes leave on the period's row (none yet, open, the standing abandonment, paid by another channel at creation) is equal to its plan, on an active row and on an inactive one; what a person or IP decided since is not")]
+    [InlineData("open", true)]
+    [InlineData("standing abandonment", true)]
+    [InlineData("paid by another channel at creation", true)]
+    [InlineData("paid", false)]
+    [InlineData("a person's Abandon", false)]
+    [InlineData("paid by another channel, decided", false)]
+    [InlineData("an outcome this build does not know", null)]
+    public async Task TheRunsOwnWrites_AreNoChange(string row, bool? equal)
+    {
+        var plan = _world.Make();
+        await _world.RunAsync(plan, Run);
+        var renewal = _world.Renewals.Values.Single();
+        var (outcome, decision, actor) = row switch
+        {
+            "open" => (null, null, null),
+            "standing abandonment" => (IpFactCodes.OutcomeAbandoned, IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorStanding),
+            "paid by another channel at creation" => (IpFactCodes.OutcomePaidOtherChannel, null, null),
+            "paid" => (IpFactCodes.OutcomePaid, IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser),
+            "a person's Abandon" => (IpFactCodes.OutcomeAbandoned, IpRenewalDecisionRules.DecisionAbandon, IpRenewalDecisionRules.ActorUser),
+            "paid by another channel, decided" => (IpFactCodes.OutcomePaidOtherChannel, IpRenewalDecisionRules.DecisionPay, IpRenewalDecisionRules.ActorUser),
+            _ => ((long?)1, (long?)null, (long?)null),
+        };
+        _world.Write(renewal, IpRenewalDecisionRules.OutcomeColumn, Option(outcome));
+        _world.Write(renewal, IpRenewalDecisionRules.DecisionColumn, Option(decision));
+        _world.Write(renewal, IpRenewalDecisionRules.DecisionActorColumn, Option(actor));
+
+        foreach (var state in new[] { 0, 1 })
+        {
+            _world.Write(renewal, "statecode", new OptionSetValue(state));
+            var rows = await IpRenewalRowReader.ReadRightAsync(_world.Entities.Object, RenewalWorld.RightId, CancellationToken.None);
+            rows.Should().ContainSingle(r => r.Period == RenewalWorld.Period);
+
+            var now = RenewalInputsDouble.Now(RenewalWorld.RightId);
+            RenewalInputsReader.Compare(RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId), RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now with { Rows = rows }).Inputs
+                .Should().Be(equal switch { true => RenewalInputsAnswer.Equal, false => RenewalInputsAnswer.Changed, null => RenewalInputsAnswer.NotComputable });
+        }
+
+        static OptionSetValue? Option(long? value) => value is { } v ? new OptionSetValue((int)v) : null;
+    }
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-23): the comparison gives two answers, neither of which changes the other: what became of the inputs, and which planner made the plan")]
+    public void TheComparison_GivesTwoAnswers()
+    {
+        var plan = _world.Make();
+        var same = RenewalInputsDouble.Now(RenewalWorld.RightId);
+        var recorded = RenewalInputsDouble.InputsOf(plan.Plan, RenewalWorld.RightId)!;
+        foreach (var (offset, planner) in new[] { (0, RenewalPlannerAnswer.Same), (-1, RenewalPlannerAnswer.Earlier), (1, RenewalPlannerAnswer.Later) })
+        {
+            var stored = recorded with { PlannerNumber = recorded.PlannerNumber + offset };
+            Ask(stored, same).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Equal, planner));
+            Ask(stored, same with { ReleaseContentHash = "sha256:" + new string('8', 64) }).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, planner));
+            Ask(stored, null).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, planner));
+            foreach (var text in new[] { 0, recorded.TextFormat + 1 })
+            {
+                Ask(stored with { TextFormat = text }, same).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.NotComparable, planner));
+                Ask(stored with { TextFormat = text }, same with { ActionTypeCode = "ASSET.OTHER" }).Should()
+                    .Be(new RenewalPlanComparison(RenewalInputsAnswer.NotComparable, planner), "never 'changed'");
+            }
+        }
+
+        Ask(null, same).Should().Be(new RenewalPlanComparison(RenewalInputsAnswer.Changed, RenewalPlannerAnswer.Same));
+
+        static RenewalPlanComparison Ask(RenewalInputs? stored, RenewalInputsRead? now) =>
+            RenewalInputsReader.Compare(stored, RenewalWorld.RuleKey, RenewalWorld.Period, RenewalWorld.RightId, now);
+    }
+
+    // ── The look-up ──
+
+    [Theory(DisplayName = "405n G1 must-fire: each member of a period, open, closed or inactive under an older rule version, is the period's Task; a must-not-fire: it is no other member's")]
+    [InlineData("instruction")]
+    [InlineData("due")]
+    [InlineData("grace")]
+    [InlineData("do-not-pay")]
+    public async Task EachMember_IsFoundUnderAnotherVersion(string part)
+    {
+        string[] parts = ["instruction", "due", "grace", "do-not-pay"];
+        var request = _world.RequestOf(_world.Make(), NewRun);
+        foreach (var state in new[] { "open", "closed", "inactive" })
+        {
+            _world.Events.Remove(_world.Events.Values.Where(r => r.Contains(EngineEventColumns.MemberKey)).Select(r => r.Id).SingleOrDefault());
+            var existing = await SeedAsync(TaskOf(part, version: 3), state);
+
+            foreach (var asked in parts)
+            {
+                var found = await new RenewalPeriodTaskGuard(_world.Entities.Object).FindAsync(request, TaskOf(asked, version: 4), CancellationToken.None);
+                found.Should().Be(new PeriodTaskLookup(asked == part ? existing : null, null), $"{state} {part}, asked for {asked}");
+            }
+
+            (await new RenewalPeriodTaskGuard(_world.Entities.Object).FindAsync(request, TaskOf(part, version: 3), CancellationToken.None))
+                .Should().Be(default(PeriodTaskLookup), "the same key is the claim's to answer");
+        }
+    }
+
+    [Fact(DisplayName = "405n G1: an answer that is not whole is a fault, never 'none'")]
+    public async Task APartialAnswer_IsAFault()
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection { MoreRecords = true });
+
+        await FluentActions.Awaiting(() => new RenewalPeriodTaskGuard(entities.Object).FindAsync(_world.RequestOf(_world.Make(), Run), TaskOf("due", 3), CancellationToken.None))
+            .Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    // ── Helpers ──
+
+    private static CreateTaskIntent TaskOf(string part, int version)
+    {
+        var trace = new DerivationTrace { Rule = RenewalWorld.RuleOf(RenewalWorld.RuleKey, version), EffectiveDate = RenewalWorld.OldGrant, Steps = [], Facts = [], Authorities = [] };
+        // One type for all four: only the member tells them apart.
+        return RenewalWorld.TaskOf(RenewalWorld.ActionId, trace, "period:4/" + part, RenewalWorld.DeadlineType, new NodaTime.LocalDate(2026, 6, 1));
+    }
+
+    private async Task<Guid> SeedAsync(CreateTaskIntent intent, string state)
+    {
+        var request = _world.RequestOf(_world.Make(), Run);
+        var route = new EngineRunRoute(EngineRunKind.Evaluation, Run);
+        var create = PlanExecutor.ClaimOf(request, intent, ContentGate.Auto, OutcomeApplyMode.Apply,
+            new CreateTaskHandler().ClaimColumns(ContextOf(request, intent)), GateSettings.None);
+        var id = (await _world.CreateAsync(route, create, null, CancellationToken.None)).EventId!.Value;
+        if (state != "open")
+        {
+            _world.Write(_world.Events[id], EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Closed));
+            _world.Write(_world.Events[id], EventStateColumns.StateCode, new OptionSetValue(state == "inactive" ? 1 : 0));
+        }
+
+        return id;
+    }
+
+    private static OutcomeContext ContextOf(PlanExecutionRequest request, PlanIntent intent) =>
+        new(request, intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, request.RunId));
+
+    private static async Task<RenewalWriteProof> PassAsync(RenewalRightGuard.Session session, params Guid[] tasks) =>
+        (await session.PassAsync(RenewalWorld.RuleKey, RenewalWorld.Period, tasks, CancellationToken.None)).Proof!;
+
+    private static Task<IpRenewalRowState> SpendAsync(RenewalWriteProof proof) =>
+        proof.SpendAsync(RenewalWorld.RightId, Run, RenewalWorld.RuleKey, RenewalWorld.Period, CancellationToken.None);
+
+    private async Task<EngineEventWriteResult> WriteDateAsync(RenewalWriteProof proof, Guid task, DateOnly due, bool final = false)
+    {
+        await SpendAsync(proof);
+        var rule = RenewalWorld.RuleOf(RenewalWorld.RuleKey, 3);
+        return await new EngineEventWriter(_world.Entities.Object, FailClosedManualValueGuard.Instance, NullLogger<EngineEventWriter>.Instance).UpdateAsync(
+            new EngineRunRoute(EngineRunKind.Recalculation, Run),
+            new EngineEventUpdate(task, new EngineEventStamp(rule.RuleKey, "3", "2027.Q1-full-draft", rule.ContentHash))
+            {
+                BaseDate = final ? null : due,
+                FinalDueDate = final ? due : null,
+                ExpectedRowVersion = proof.VersionOf(task),
+            },
+            CancellationToken.None);
+    }
+}

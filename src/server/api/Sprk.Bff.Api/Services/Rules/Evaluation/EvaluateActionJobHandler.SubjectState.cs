@@ -110,7 +110,7 @@ public sealed partial class EvaluateActionJobHandler
                 _logger.LogInformation(RulesEvaluationEvents.SubjectInactive,
                     "[RULES-EVAL] run {RunId}: right {RightId} is Closed ({Code}); the stored plan {PlanHash} is not executed again.",
                     state.RunId, rightId, SubjectInactiveCode, state.PlanHash);
-                return await CompleteAsync(job, recorder, state, RunDiagnostics.StatusOf(state.Diagnostics), stopwatch, ct).ConfigureAwait(false);
+                return await CompleteAsync(job, recorder, state, stopwatch, ct).ConfigureAwait(false);
 
             case SubjectState.Closed:
                 state.Diagnostics = [RunDiagnostics.SubjectInactive()];
@@ -118,7 +118,7 @@ public sealed partial class EvaluateActionJobHandler
                 _logger.LogInformation(RulesEvaluationEvents.SubjectInactive,
                     "[RULES-EVAL] run {RunId}: right {RightId} is Closed ({Code}); the run is Skipped: nothing evaluated or executed.",
                     state.RunId, rightId, SubjectInactiveCode);
-                return await CompleteAsync(job, recorder, state, RunDiagnostics.StatusOf(state.Diagnostics), stopwatch, ct).ConfigureAwait(false);
+                return await CompleteAsync(job, recorder, state, stopwatch, ct).ConfigureAwait(false);
 
             default:
                 throw new UnreachableException();

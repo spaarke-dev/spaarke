@@ -312,8 +312,8 @@ public sealed class IpRenewalCompletionIntakeTests
         ["LapseInstructed, paid"] = (_ => { }, r => r with { OutcomeKind = IpRenewalOutcomeKind.LapseInstructed }, IpRenewalCompletionCodes.PeriodPaid),
         ["Lapsed, paid"] = (t => t._ip.Closed(true), r => r with { OutcomeKind = IpRenewalOutcomeKind.Lapsed }, IpRenewalCompletionCodes.PeriodPaid),
         ["Lapsed, the right is not Closed"] = (t => t._ip.Abandoned(N), r => r with { OutcomeKind = IpRenewalOutcomeKind.Lapsed }, IpRenewalCompletionCodes.RightNotClosed),
-        ["another period's renewal id"] = (_ => { }, r => r with { RenewalId = IpRenewalPeriodRules.RowIdOf(Right, null, N + 1) }, IpRenewalCompletionCodes.RenewalMismatch),
-        ["another right's renewal id"] = (_ => { }, r => r with { RenewalId = IpRenewalPeriodRules.RowIdOf(Guid.NewGuid(), null, N) }, IpRenewalCompletionCodes.RenewalMismatch),
+        ["another period's renewal id"] = (_ => { }, r => r with { RenewalId = IpRenewalRowId.RowIdOf(Right, null, N + 1) }, IpRenewalCompletionCodes.RenewalMismatch),
+        ["another right's renewal id"] = (_ => { }, r => r with { RenewalId = IpRenewalRowId.RowIdOf(Guid.NewGuid(), null, N) }, IpRenewalCompletionCodes.RenewalMismatch),
         ["a design item"] = (_ => { }, r => WithDesignItem(r, Guid.NewGuid()), IpRenewalCompletionCodes.DesignItemUnsupported),
         ["an empty design item id"] = (_ => { }, r => WithDesignItem(r, Guid.Empty), IpRenewalCompletionCodes.DesignItemUnsupported),
         ["no right"] = (_ => { }, r => r with { RightId = Guid.Empty }, IpRenewalCompletionCodes.InvalidRequest),
@@ -514,7 +514,7 @@ public sealed class IpRenewalCompletionIntakeTests
 
         await RaiseAsync(Raise(kind));
 
-        var row = (IpRenewalPeriodWriter.Table, IpRenewalPeriodRules.RowIdOf(Right, null, N),
+        var row = (IpRenewalPeriodWriter.Table, IpRenewalRowId.RowIdOf(Right, null, N),
             "createdby,createdonbehalfby,sprk_designitemid,sprk_outcome,sprk_paidon,sprk_rightid");
         _ip.Reads.Should().Equal(kind == IpRenewalOutcomeKind.Lapsed ? [row, ("sprk_ipright", Right, "sprk_lifecycle")] : [row]);
     }
@@ -525,7 +525,7 @@ public sealed class IpRenewalCompletionIntakeTests
         IpRenewalCompletionCodes.All.Concat(RenewalPeriodCodes.All).Should().OnlyHaveUniqueItems().And.OnlyContain(c => c.Length <= 50 && c.StartsWith("rules."));
         IpRenewalCompletionCodes.All.Should().HaveCount(typeof(IpRenewalCompletionCodes)
             .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).Count(f => f.IsLiteral));
-        Raise(IpRenewalOutcomeKind.LapseInstructed).RaiseKey.Should().Be(IpRenewalPeriodRules.RowIdOf(Right, null, N).ToString("D") + ":LapseInstructed");
+        Raise(IpRenewalOutcomeKind.LapseInstructed).RaiseKey.Should().Be(IpRenewalRowId.RowIdOf(Right, null, N).ToString("D") + ":LapseInstructed");
     }
 
     // ── With a real Task close, both orders ──
@@ -583,11 +583,11 @@ public sealed class IpRenewalCompletionIntakeTests
         rig.Switch, rig.Clock, NullLogger<IpRenewalCompletionIntake>.Instance);
 
     private static IpRenewalCompletion Raise(IpRenewalOutcomeKind kind = IpRenewalOutcomeKind.Completed, int period = N) => new(
-        "1.6.0", IpRenewalPeriodRules.RowIdOf(Right, null, period), Right, null, period, kind, kind == IpRenewalOutcomeKind.Completed ? "PAID" : "ABANDONED",
+        "1.6.0", IpRenewalRowId.RowIdOf(Right, null, period), Right, null, period, kind, kind == IpRenewalOutcomeKind.Completed ? "PAID" : "ABANDONED",
         new LocalDate(2027, 1, 14), "USER", null, Instant.FromUtc(2027, 1, 14, 9, 0));
 
     private static IpRenewalCompletion WithDesignItem(IpRenewalCompletion raise, Guid item) =>
-        raise with { DesignItemId = item, RenewalId = IpRenewalPeriodRules.RowIdOf(raise.RightId, item, raise.PeriodNumber) };
+        raise with { DesignItemId = item, RenewalId = IpRenewalRowId.RowIdOf(raise.RightId, item, raise.PeriodNumber) };
 
     private Entity AddClaim(
         Guid id, int period, Guid? right = null, Guid? source = null, DateTime? createdOn = null, Guid? creator = null)
@@ -734,7 +734,7 @@ public sealed class IpRenewalCompletionIntakeTests
             return fault is null ? null : Task.FromException<EntityCollection>(fault);
         }
 
-        private Guid IdOf(int period) => IpRenewalPeriodRules.RowIdOf(right, null, period);
+        private Guid IdOf(int period) => IpRenewalRowId.RowIdOf(right, null, period);
 
         private static Entity Project(Entity row, IEnumerable<string> columns)
         {

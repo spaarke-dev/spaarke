@@ -75,7 +75,7 @@ public sealed class ExpectedRenewalTests
         Assert.Equal((2, Date("2020-02-18"), Date("2027-08-18")), (fee.Period, fee.BaseDate, fee.DueDate));
     }
 
-    [Fact(DisplayName = "A planned period names its rule, its kind, the last term it covers and the client's deadline; one due before the service start is paid elsewhere and has no Task")]
+    [Fact(DisplayName = "A planned period names its rule, its kind, the last term it covers and the client's deadline; a rule that would record a period as paid elsewhere is refused (task 405i)")]
     public void PlannedPeriod_SaysAllOfItself()
     {
         var rule = Variant(ContentRule("US-PAT-MAINT-FEE"), "US-PAT-MAINT-FEE-EDITED", r =>
@@ -83,7 +83,6 @@ public sealed class ExpectedRenewalTests
             r["cycle"]!["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
             r["cycle"]!["instructionLead"] = "P1M";
             r["cycle"]!["instructionCloseMode"] = "confirm";
-            r["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
         });
         var fee = Of(Patent("2023-08-15"), PatentSlot, [rule]);
         Assert.Equal(("US-PAT-MAINT-FEE-EDITED", ParametersCyclePeriodKind.Maintenance, Date("2027-01-15")), (fee.RuleKey, fee.PeriodKind!.Value, fee.InstructionDeadline!.Value));
@@ -91,10 +90,9 @@ public sealed class ExpectedRenewalTests
         Assert.Null(fee.ThroughPeriod); // one term
         Assert.All(fee.Tasks, task => Assert.Null(task.Alternative));
 
-        var elsewhere = Of(Patent("2023-08-15").With("asset.renewalInstruction.serviceStartDate", Day("2027-03-01")), PatentSlot, [rule]);
-        Assert.Equal((ExpectedRenewalStatus.Planned, 1, true), (elsewhere.Status, elsewhere.Period, elsewhere.PaidOtherChannel));
-        Assert.Empty(elsewhere.Tasks);
-        Assert.Null(elsewhere.InstructionDeadline);
+        var elsewhere = Variant(ContentRule("US-PAT-MAINT-FEE"), "US-PAT-MAINT-FEE-ELSEWHERE", r => r["cycle"]!["paidOtherChannelBeforeServiceStart"] = true);
+        Reason(ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.ContentDefect,
+            Of(Patent("2023-08-15").With("asset.renewalInstruction.serviceStartDate", Day("2027-03-01")), PatentSlot, [elsewhere]));
 
         // Two terms paid in one block.
         var block = Variant(ContentRule("US-TM-RENEWAL"), "US-TM-RENEWAL-BLOCK", r => r["cycle"]!["termsPerBlock"] = 2);

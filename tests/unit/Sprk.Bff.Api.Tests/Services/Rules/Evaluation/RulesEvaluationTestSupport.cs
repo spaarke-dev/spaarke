@@ -18,9 +18,11 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 
@@ -341,6 +343,7 @@ internal sealed class EvaluationRig
     {
         var provider = services ?? new ServiceCollection()
             .AddSingleton(Rows.Service)
+            .AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(Rows.Service))
             .AddSingleton(Recorder)
             .AddSingleton(Store.Store)
             .AddSingleton(Facts)

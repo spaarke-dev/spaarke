@@ -51,6 +51,7 @@ public class RenewalTaskCloseGuardCensusTests
         ("DataverseUpdateHandler.PatchAsync", "The one PATCH of the output mapping, which asks before it calls this.", "DataverseUpdateHandler.UpdateAsync"),
         ("EngineEventWriter.AddStatus", "The engine's own event writer, which the engine's close and changes write through.", null),
         ("CommunicationCreateTaskApplyService.StatusMappings", "Sets the status of the Task this service has just created, never of an engine Task.", null),
+        ("EngineEventCreator.AddClosed", "Create only: the columns of a new row the engine creates closed, a do-not-pay record (task 405c).", null),
         ("RecordCreationService.CreateAsync", "Create only: the row is new, and a renewal Task is raised by the engine.", null),
         ("InvoiceFamilyCoreRecordGuard.UpdateExistingAsync", NotAnEvent + "an invoice, its lines or its documents.", null),
         ("InvoiceFamilyLockedWrite.PatchAsCallerAsync", NotAnEvent + "an invoice or a record of its family.", null),

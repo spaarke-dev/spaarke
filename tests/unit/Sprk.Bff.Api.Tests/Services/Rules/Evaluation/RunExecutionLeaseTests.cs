@@ -6,8 +6,10 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
@@ -356,7 +358,7 @@ public class RunExecutionLeaseTests
 
     private static IServiceProvider Provider(EvaluationRig rig, IPlanExecutor executor, IFactResolver facts) =>
         new ServiceCollection()
-            .AddSingleton(rig.Rows.Service).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store)
+            .AddSingleton(rig.Rows.Service).AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(rig.Rows.Service)).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store)
             .AddSingleton(facts).AddSingleton(executor)
             .BuildServiceProvider();
 

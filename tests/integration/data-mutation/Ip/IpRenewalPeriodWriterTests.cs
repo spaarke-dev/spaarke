@@ -341,12 +341,12 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task APeriodAfterAPeriodDecidedAbandon_IsRefusedAfterAbandon_WhateverItsOutcome()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         _renewals[IdOf(4)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
         _renewals[IdOf(4)]["sprk_decision"] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionAbandon);
         _transactions.Clear();
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(5), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(5), CancellationToken.None);
 
         result.Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "W3 reads the prior period's decision, not only its outcome");
         _transactions.Should().BeEmpty();
@@ -355,11 +355,11 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task ARowTheApplicationWroteOnSomeonesBehalf_AtThePeriodsId_IsRefused_NeverUpdated()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         _renewals[IdOf(4)]["createdonbehalfby"] = new EntityReference("systemuser", Person);
         _transactions.Clear();
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Code.Should().Be(IpRenewalPeriodRules.IdForeignCode);
         _transactions.Should().BeEmpty();

@@ -401,7 +401,7 @@ internal sealed partial class ClosureService
         if (!RenewalWritesOn)
         {
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: IP not told of its renewal ({Code}).", close.Closure.TaskId, RaiseRenewalHandler.Codes.SwitchedOff);
-            return new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, renewalId, RaiseRenewalHandler.Codes.SwitchedOff);
+            return new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, renewalId, RaiseRenewalHandler.Codes.SwitchedOff, IpRenewalPeriodStanding.Open);
         }
 
         return await _services.GetRequiredService<IpRenewalDecisionWriter>()

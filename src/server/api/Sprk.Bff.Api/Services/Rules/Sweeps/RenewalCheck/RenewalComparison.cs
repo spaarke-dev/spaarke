@@ -242,7 +242,7 @@ internal sealed record RenewalTaskRow
     internal bool Counts => AppCreated && Seal is null or RenewalTaskSeal.Verified;
 }
 
-/// <summary>One renewal row at a period's own id (<c>IpRenewalPeriodRules.RowIdOf</c>), active or inactive alike: that state has no meaning here.</summary>
+/// <summary>One renewal row at a period's own id (<c>IpRenewalRowId.RowIdOf</c>), active or inactive alike: that state has no meaning here.</summary>
 internal sealed record RenewalRowState
 {
     public required Guid Id { get; init; }

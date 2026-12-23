@@ -43,8 +43,9 @@ public sealed class RenewalInputsFingerprintTests
 
     // ── the value ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "The fingerprint of fixed inputs is a fixed value: nothing else, such as today's date, goes into it")]
-    public void FixedInputs_FixedValue() => Assert.Equal("3c13e9d9bf4bc849782204b6114c4e50", Value(Compute(Right1, ReissueSlot)));
+    [Fact(DisplayName = "The fingerprint of fixed inputs is a fixed value under the text format's number: nothing else, such as today's date, goes into it; a change of the text raises TextFormat")]
+    public void FixedInputs_FixedValue() =>
+        Assert.Equal((1, "3c13e9d9bf4bc849782204b6114c4e50"), (RenewalInputsFingerprint.TextFormat, Value(Compute(Right1, ReissueSlot))));
 
     [Fact(DisplayName = "The same facts on two days give one fingerprint, whatever is planned on each day")]
     public void TwoDays_Equal()

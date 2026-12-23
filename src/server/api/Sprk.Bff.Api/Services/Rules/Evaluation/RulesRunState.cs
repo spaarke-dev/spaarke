@@ -168,6 +168,12 @@ public sealed class RulesRunState
     /// <summary>True when the plan or the run had more diagnostics than <see cref="MaxDiagnostics"/>.</summary>
     public bool DiagnosticsTruncated { get; set; }
 
+    /// <summary>
+    /// Task 405n: what the plan's renewal parts were made from, written with the plan before its execution starts. Null when the plan has none, and on
+    /// a run stored before this existed. It stays when the plan is dropped for size.
+    /// </summary>
+    public RenewalInputs? RenewalInputs { get; set; }
+
     /// <summary>What the executor did with the plan.</summary>
     public RunExecution? Execution { get; set; }
 
@@ -204,6 +210,7 @@ public sealed class RulesRunState
         Plan = null;
         Diagnostics = null;
         DiagnosticsTruncated = false;
+        RenewalInputs = null;
         Execution = null;
         ErrorCode = null;
     }

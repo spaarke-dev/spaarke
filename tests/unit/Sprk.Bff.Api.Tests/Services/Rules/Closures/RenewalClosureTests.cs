@@ -1187,7 +1187,7 @@ public sealed class RenewalClosureTests
 
         var result = await _r.Rig.Service().RecordRenewalPaidAsync(close, CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, "rules.exec.ip_renewals_off"));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, "rules.exec.ip_renewals_off", IpRenewalPeriodStanding.Open));
         (_r.WriterAsked, _r.IpReads, _r.IpWrites).Should().Be((0, 0, 0));
     }
 

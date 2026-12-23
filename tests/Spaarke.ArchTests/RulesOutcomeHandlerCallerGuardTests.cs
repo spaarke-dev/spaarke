@@ -13,12 +13,13 @@ using static Spaarke.ArchTests.IpCloseWriterCallSiteGuardTests;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// spaarke-rules-engine-r1 task 405a (uac-r2 pass 1 F4): IP's W3 pin names <c>RaiseRenewalHandler.ApplyAsync</c> as its one caller
+/// spaarke-rules-engine-r1 task 405a (uac-r2 pass 1 F4): IP's W3 pin names <c>RaiseRenewalHandler.RaiseAsync</c> as its one caller
 /// (<see cref="IpRenewalPeriodWriterCallerGuardTests"/>); this guard pins the hop before it, so the intent a handler is handed comes only from
 /// the executor's run of a job-verified plan. In the BFF assembly:
 /// <list type="bullet">
 /// <item><c>IOutcomeHandler.ApplyAsync</c> (any handler, through the interface) is called only by <c>PlanExecutor.ApplyAsync</c>;</item>
-/// <item><c>RaiseRenewalHandler.ApplyAsync</c> is called directly by no method, and no method constructs a <c>RaiseRenewalHandler</c> (DI
+/// <item><c>IRenewalOutcomeHandler.RaiseAsync</c> (task 405n: the raise, which takes the guard's proof) is called only by <c>PlanExecutor.ApplyAsync</c>;</item>
+/// <item><c>RaiseRenewalHandler.RaiseAsync</c> and its <c>ApplyAsync</c> are called directly by no method, and no method constructs a <c>RaiseRenewalHandler</c> (DI
 /// activates it);</item>
 /// <item>an <c>OutcomeContext</c> is constructed, cloned (<c>with</c>) and its init members set only by <c>PlanExecutor.RunIntentAsync</c>,
 /// which sets only <c>ClaimEventId</c>; inside <c>OutcomeContext</c> itself only its compiler-generated members are exempt, so a factory
@@ -40,6 +41,8 @@ public sealed class RulesOutcomeHandlerCallerGuardTests
     private const string HandlerInterface = CoreNs + ".IOutcomeHandler";
     private const string Context = CoreNs + ".OutcomeContext";
     private const string Mode = CoreNs + ".OutcomeApplyMode";
+    private const string RenewalInterface = CoreNs + ".IRenewalOutcomeHandler";
+    private const string Proof = CoreNs + ".RenewalWriteProof";
     private const string RenewalHandler = "Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.RaiseRenewalHandler";
     private const string Request = "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest";
     private const string Route = "Sprk.Bff.Api.Services.Rules.Execution.EngineRunRoute";
@@ -47,13 +50,17 @@ public sealed class RulesOutcomeHandlerCallerGuardTests
 
     internal static readonly MemberSig HandlerApply = Sig(HandlerInterface, "ApplyAsync", Context, Mode, Token);
     internal static readonly MemberSig RenewalApply = Sig(RenewalHandler, "ApplyAsync", Context, Mode, Token);
+    internal static readonly MemberSig RenewalRaise = Sig(RenewalHandler, "RaiseAsync", Context, Proof, Token);
+
+    /// <summary>The raise through its interface (task 405n).</summary>
+    internal static readonly MemberSig InterfaceRaise = Sig(RenewalInterface, "RaiseAsync", Context, Proof, Token);
 
     /// <summary>The one method that hands an intent to a handler.</summary>
-    internal static readonly MemberSig ExecutorApply = Sig(Executor, "ApplyAsync", Request, Route, Context, HandlerInterface, Mode, "System.Boolean", Token);
+    internal static readonly MemberSig ExecutorApply = Sig(Executor, "ApplyAsync", Request, Route, Context, HandlerInterface, Mode, Proof, "System.Boolean", Token);
 
     /// <summary>The one method that builds (and re-stamps the claim of) an <c>OutcomeContext</c>.</summary>
     internal static readonly MemberSig ExecutorRunIntent = Sig(Executor, "RunIntentAsync", Request, Route, "Spaarke.Rules.Plans.PlanIntent",
-        "Spaarke.Rules.Model.ContentGate", HandlerInterface, Token);
+        "Spaarke.Rules.Model.ContentGate", HandlerInterface, Proof, Token);
 
     /// <summary>The one caller of <see cref="ExecutorRunIntent"/>.</summary>
     internal static readonly MemberSig ExecutorExecute = Sig(Executor, "ExecuteAsync", Request, Token);
@@ -79,7 +86,9 @@ public sealed class RulesOutcomeHandlerCallerGuardTests
     internal static List<string> Problems(IReadOnlyList<Reference> references, ModuleDefinition? callers = null)
     {
         var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, HandlerApply, new HashSet<MemberSig> { ExecutorApply }, callers);
+        problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, InterfaceRaise, new HashSet<MemberSig> { ExecutorApply }, callers));
         problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RenewalApply, new HashSet<MemberSig>()));
+        problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, RenewalRaise, new HashSet<MemberSig>()));
         problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ExecutorRunIntent, new HashSet<MemberSig> { ExecutorExecute }, callers));
         problems.AddRange(IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(references, ExecutorApply, new HashSet<MemberSig> { ExecutorRunIntent }, callers));
         problems.AddRange(references
@@ -116,6 +125,8 @@ public sealed class RulesOutcomeHandlerCallerGuardTests
     [InlineData(nameof(RaiseRenewalForgedIntentProbes.ThroughTheInterface), "OutcomeContext::set_Intent(")]
     [InlineData(nameof(RaiseRenewalForgedIntentProbes.ThroughTheConcreteClass), "RaiseRenewalHandler::ApplyAsync(")]
     [InlineData(nameof(RaiseRenewalForgedIntentProbes.ThroughTheConcreteClass), "OutcomeContext::.ctor(")]
+    [InlineData(nameof(RaiseRenewalForgedIntentProbes.RaisedThroughTheInterface), "IRenewalOutcomeHandler::RaiseAsync(")]
+    [InlineData(nameof(RaiseRenewalForgedIntentProbes.RaisedOnTheConcreteClass), "RaiseRenewalHandler::RaiseAsync(")]
     [InlineData(nameof(RaiseRenewalForgedIntentProbes.ThroughAConstructedHandler), "constructs " + RenewalHandler)]
     [InlineData(nameof(RaiseRenewalForgedIntentProbes.ThroughAConstructedHandler), "RaiseRenewalHandler::ApplyAsync(")]
     public void AForgedIntentIsReported(string probe, string expected)
@@ -164,6 +175,14 @@ internal static class RaiseRenewalForgedIntentProbes
     /// <summary>Resolves every handler and hands the RaiseRenewal one a genuine context carrying a forged intent.</summary>
     internal static Task<OutcomeApplyResult> ThroughTheInterface(IOutcomeHandler handler, OutcomeContext genuine, RaiseRenewalIntent forged, CancellationToken ct) =>
         handler.ApplyAsync(genuine with { Intent = forged }, OutcomeApplyMode.Apply, ct);
+
+    /// <summary>Task 405n: raises with a proof it was handed, through the raise's own interface.</summary>
+    internal static Task<OutcomeApplyResult> RaisedThroughTheInterface(IRenewalOutcomeHandler handler, OutcomeContext context, RenewalWriteProof proof, CancellationToken ct) =>
+        handler.RaiseAsync(context, proof, ct);
+
+    /// <summary>Task 405n: the same on the concrete class.</summary>
+    internal static Task<OutcomeApplyResult> RaisedOnTheConcreteClass(RaiseRenewalHandler handler, OutcomeContext context, RenewalWriteProof proof, CancellationToken ct) =>
+        handler.RaiseAsync(context, proof, ct);
 
     /// <summary>Resolves the concrete handler from DI and calls it with a context it built.</summary>
     internal static Task<OutcomeApplyResult> ThroughTheConcreteClass(IServiceProvider services, PlanExecutionRequest request, RaiseRenewalIntent forged, CancellationToken ct) =>

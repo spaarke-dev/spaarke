@@ -1020,8 +1020,8 @@ internal sealed class CompletionActionEnqueuer
                 // uac-r2 (2026-12-23): only a holder that is there says the Action is recorded. One that is gone when it is read is a claim fault.
                 if (await _creator.FindClaimAsync(key, ct).ConfigureAwait(false) is not { } holder)
                 {
-                    _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: its completion claim was held and its holder is gone ({Code}); nothing recorded; the caller retries.",
-                        outcome.TaskEventId, ExecutorCodes.ClaimFault);
+                    _logger.LogWarning("[RULES-COMPLETION] {Subject}: its completion claim was held and its holder is gone ({Code}); nothing recorded; the caller retries.",
+                        subject, ExecutorCodes.ClaimFault);
                     return new CompletionRecordResult(CompletionRecordState.Unavailable, ExecutorCodes.ClaimFault);
                 }
 

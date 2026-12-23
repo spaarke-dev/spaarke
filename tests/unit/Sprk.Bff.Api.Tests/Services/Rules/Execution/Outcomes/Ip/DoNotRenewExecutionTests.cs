@@ -22,6 +22,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -269,14 +270,14 @@ public sealed partial class DoNotRenewExecutionTests
         var plan = Plan(await ContentAsync());
         if (raisedBefore)
             await ExecuteAsync(plan, Run, new AnsweringRenewal(_world, IpRenewalPeriodStanding.Settled));
-        var (transactions, records, reads) = (_world.Transactions.Count, _world.Records.Count, _world.RenewalReads);
+        var (transactions, records, reads) = (_world.Transactions.Count, _world.Records.Count, _world.RightReads);
         var outcome = raisedBefore ? _world.RenewalOutcome() : null;
 
         var result = await ExecuteAsync(plan, LaterRun, switchedOn: false);
 
         result.Intents![0].State.Should().Be(nameof(IntentState.HeldNoHandler));
         Members().Should().Equal(DueMember);
-        _world.RenewalReads.Should().Be(reads, "IP's writers are never asked");
+        _world.RightReads.Should().Be(reads, "IP's writers are never asked");
         _world.Transactions.Should().HaveCount(transactions, "no W3 or W5 write");
         _world.Records.Should().HaveCount(records);
         _world.Renewals.Should().Be(raisedBefore ? 1 : 0);
@@ -432,6 +433,41 @@ public sealed partial class DoNotRenewExecutionTests
         Members().Should().Equal(claimed == "same" ? RecordMember : DueMember);
     }
 
+    [Theory(DisplayName = "405n must-fire: IP is asked again under another run's claim only while the plan's inputs are unchanged; with changed facts it is not asked, the row keeps its dates, and neither side is created")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASecondAsk_NeedsUnchangedFacts(bool changed)
+    {
+        var plan = Plan(await ContentAsync());
+        _world.SetInstruction(Ask); // W5 decides nothing, so the row stays open and takes new dates
+        await ExecuteAsync(plan, Run, new AnsweringRenewal(_world, IpRenewalPeriodStanding.Settled));
+        var due = _world.Renewal[IpRenewalPeriodWriter.DueDateColumn];
+        var later = Moved(plan);
+        var asked = Confirming();
+        var inputs = new RenewalInputsDouble(_world.Entities.Object);
+        if (changed)
+            inputs.With = n => n with { ReleaseContentHash = "sha256:" + new string('7', 64) };
+
+        var result = await RenewalGuards.Executor(new OutcomeHandlerRegistry([asked, new CreateTaskHandler()]), _world, entities: _world.Entities.Object, inputs: inputs,
+                tasks: _world.Entities.Object)
+            .ExecuteAsync(new PlanExecutionRequest(LaterRun, Action, Right, Family, later.Release!, "settings-1", "corr-405n", later, OfficeZones: RenewalGuards.Zones,
+                RenewalInputs: RenewalInputsDouble.InputsOf(later, Right)), CancellationToken.None);
+
+        asked.Calls.Should().Be(changed ? 0 : 1);
+        _world.Renewal[IpRenewalPeriodWriter.DueDateColumn].Equals(due).Should().Be(changed, "the later plan's dates reach the row only when IP is asked");
+        if (changed)
+        {
+            result.Intents!.Should().OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.RenewalSuperseded);
+            Members().Should().BeEmpty();
+        }
+
+        // The same period and keys with a later due date, so that a write would show.
+        static OutcomePlan Moved(OutcomePlan plan) => plan with
+        {
+            Intents = [.. plan.Intents.Select(i => i is RaiseRenewalIntent raise ? raise with { DueDate = raise.DueDate.PlusDays(1) } : i)],
+        };
+    }
+
     [Fact(DisplayName = "405c must-not-fire: another run's RaiseRenewal claim that still awaits a person is no raised period: IP is not asked under it, and the open Task is created")]
     public async Task AHeldRenewalClaimOfAnotherRun_IsNotAskedAgain()
     {
@@ -457,13 +493,13 @@ public sealed partial class DoNotRenewExecutionTests
         var plan = Plan(await ContentAsync());
         await ExecuteAsync(plan, Run, new AnsweringRenewal(_world, IpRenewalPeriodStanding.Settled));
         Choice(_world.Rows.Values.Single(), EngineEventColumns.ConfirmationState).Should().Be((int)EngineConfirmationState.AutoCreated, "the test's premise");
-        var reads = _world.RenewalReads;
+        var reads = _world.RightReads;
         var asked = Confirming();
 
         var result = await ExecuteAsync(RaiseGated(plan, gate), LaterRun, asked);
 
         asked.Calls.Should().Be(0);
-        _world.RenewalReads.Should().Be(reads, "W3 is not called");
+        _world.RightReads.Should().Be(reads, "W3 is not called");
         result.Intents![0].State.Should().Be(nameof(IntentState.AlreadyApplied));
         Members().Should().Equal(DueMember);
     }
@@ -483,6 +519,7 @@ public sealed partial class DoNotRenewExecutionTests
     [Fact(DisplayName = "405c must-not-fire: a period of an ordinary plan raised by another run is not asked about again")]
     public async Task AnOrdinaryPlan_IsNotAskedAgain()
     {
+        _world.SetInstruction(Ask); // the period stays open: an abandoned one gives an ordinary plan no Task (task 405n)
         var plan = Ordinary(Plan(await ContentAsync()));
         await ExecuteAsync(plan, Run);
         var asked = Confirming();
@@ -529,7 +566,12 @@ public sealed partial class DoNotRenewExecutionTests
 
     /// <summary>The real handler; the switch (<c>Rules:IpRenewals:Enabled</c>) is on unless the test says otherwise.</summary>
     private static RaiseRenewalHandler Handler(World world, bool switchedOn = true) =>
-        new(world.Writer(), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }), NullLogger<RaiseRenewalHandler>.Instance);
+        new(world.Writer(), Actions(world), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = switchedOn }), NullLogger<RaiseRenewalHandler>.Instance);
+
+    /// <summary>The completion Actions of a period paid by another channel; no plan here has one, so every collaborator is unused.</summary>
+    private static CompletionActionEnqueuer Actions(World world) =>
+        new(world.Entities.Object, world, RenewalReleaseTestData.Jobs([], () => false), new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance),
+            Tests.Services.Rules.Evaluation.TrustedRightTestSupport.Over(world.Entities.Object), NullLogger<CompletionActionEnqueuer>.Instance);
 
     /// <summary>Brings the period to the state <paramref name="exists"/> names, by running the plan as run <see cref="Run"/>.</summary>
     private async Task SeedAsync(OutcomePlan plan, string exists)
@@ -622,18 +664,21 @@ public sealed partial class DoNotRenewExecutionTests
     /// <param name="log">The executor's log.</param>
     /// <param name="switchedOn">False: the switch is off, so the registry does not give the real handler (<c>HeldNoHandler</c>).</param>
     /// <param name="finalDelivery">The job's last delivery.</param>
+    /// <param name="plannedNow">True: the plan was made from the renewal rows as they are now (task 405n), not before any row.</param>
     private Task<PlanExecutionResult> ExecuteAsync(
-        OutcomePlan plan, Guid run, IOutcomeHandler? renewal = null, ILogger<PlanExecutor>? log = null, bool switchedOn = true, bool finalDelivery = false) =>
-        new PlanExecutor(
+        OutcomePlan plan, Guid run, IOutcomeHandler? renewal = null, ILogger<PlanExecutor>? log = null, bool switchedOn = true, bool finalDelivery = false,
+        bool plannedNow = false) =>
+        RenewalGuards.Executor(
                 new OutcomeHandlerRegistry([renewal ?? Handler(_world, switchedOn), new CreateTaskHandler()]),
-                _world, GateSettings.None, log ?? NullLogger<PlanExecutor>.Instance)
-            .ExecuteAsync(new PlanExecutionRequest(run, Action, Right, Family, plan.Release!, "settings-1", "corr-405c", plan, FinalDelivery: finalDelivery), CancellationToken.None);
+                _world, GateSettings.None, log, _world.Entities.Object, tasks: _world.Entities.Object)
+            .ExecuteAsync(new PlanExecutionRequest(run, Action, Right, Family, plan.Release!, "settings-1", "corr-405c", plan, FinalDelivery: finalDelivery, OfficeZones: RenewalGuards.Zones,
+                RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right, n => plannedNow ? n with { Rows = _world.TrustedRenewals() } : n)), CancellationToken.None);
 
     /// <summary>
     /// The real RaiseRenewal handler over the real W3 and W5, counted. A <paramref name="standing"/> replaces the one in its answer; null leaves
     /// IP's own.
     /// </summary>
-    private sealed class AnsweringRenewal(World world, IpRenewalPeriodStanding? standing) : IOutcomeHandler
+    private sealed class AnsweringRenewal(World world, IpRenewalPeriodStanding? standing) : IRenewalOutcomeHandler
     {
         private readonly RaiseRenewalHandler _real = Handler(world);
 
@@ -651,12 +696,14 @@ public sealed partial class DoNotRenewExecutionTests
 
         public IReadOnlyDictionary<string, object?> ClaimColumns(OutcomeContext context) => _real.ClaimColumns(context);
 
-        public async Task<OutcomeApplyResult> ApplyAsync(OutcomeContext context, OutcomeApplyMode mode, CancellationToken ct)
+        public Task<OutcomeApplyResult> ApplyAsync(OutcomeContext context, OutcomeApplyMode mode, CancellationToken ct) => _real.ApplyAsync(context, mode, ct);
+
+        public async Task<OutcomeApplyResult> RaiseAsync(OutcomeContext context, RenewalWriteProof proof, CancellationToken ct)
         {
             Calls++;
             if (Unavailable)
                 throw new TimeoutException("ip");
-            var result = await _real.ApplyAsync(context, mode, ct);
+            var result = await _real.RaiseAsync(context, proof, ct);
             (result.Applied || result.FailsRun).Should().BeTrue("the stand-in replaces the standing of an answer, never a refusal");
             return Last = result.Applied && standing is { } replaced ? result with { PeriodStanding = replaced } : result;
         }
@@ -723,8 +770,8 @@ public sealed partial class DoNotRenewExecutionTests
             Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((QueryExpression q, CancellationToken _) =>
                 {
-                    if (q.EntityName == IpRenewalPeriodWriter.Table)
-                        RenewalReads++;
+                    if (q.EntityName == IpRenewalPeriodWriter.RightTable)
+                        RightReads++;
                     if (RecordReadsFault && q.EntityName == IpRenewalDecisionWriter.RecordTable)
                         throw new TimeoutException("dataverse");
                     return Shared.Ip.QueriedColumns.Of(q, new EntityCollection(Table(q.EntityName).Where(r => q.Criteria.Conditions.All(c => Matches(r, c))).ToList()));
@@ -764,11 +811,15 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>The right is closed as lapsed right after a committed write: between W3's own read of it and W5's.</summary>
         public bool RightLapsesAfterAWrite { get; set; }
 
-        /// <summary>How often IP's writers read the renewal rows: they do on every call.</summary>
-        public int RenewalReads { get; private set; }
+        /// <summary>How often IP's writers read the right: they do on every call, and the renewal guard never does (task 405n).</summary>
+        public int RightReads { get; private set; }
 
         /// <summary>The one renewal row, as stored.</summary>
         public Entity Renewal => _renewals.Values.Single();
+
+        /// <summary>The right's renewal rows as the engine reads them (task 405n).</summary>
+        public IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> TrustedRenewals() =>
+            IpRenewalRowReader.ReadRightAsync(Entities.Object, Right, CancellationToken.None).GetAwaiter().GetResult();
 
         /// <summary>The number of IP renewal rows.</summary>
         public int Renewals => _renewals.Count;

@@ -77,7 +77,7 @@ internal sealed class IpRenewalRowState
         _version = version;
     }
 
-    /// <summary>The id of the period's row (<see cref="IpRenewalPeriodRules.RowIdOf"/>), whether or not the row exists.</summary>
+    /// <summary>The id of the period's row (<see cref="IpRenewalRowId.RowIdOf"/>), whether or not the row exists.</summary>
     public Guid RowId { get; }
 
     /// <summary>One read, as the application, of the row at the period's id. Throws when the read fails, and for a row that comes back without a
@@ -86,7 +86,7 @@ internal sealed class IpRenewalRowState
         IGenericEntityService entities, Guid rightId, Guid? designItemId, int periodNumber, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        var id = IpRenewalPeriodRules.RowIdOf(rightId, designItemId, periodNumber);
+        var id = IpRenewalRowId.RowIdOf(rightId, designItemId, periodNumber);
         var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet(IpRenewalPeriodWriter.VersionColumn), TopCount = 1 };
         query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, id);
 
@@ -264,7 +264,7 @@ internal sealed class IpRenewalPeriodWriter
     internal async Task<IpRenewalWouldCreate> WouldCreateAsync(IpRenewalPeriod period, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(period);
-        var id = IpRenewalPeriodRules.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
+        var id = IpRenewalRowId.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
         try
         {
             var judged = await JudgeAsync(period, id, expected: null, ct).ConfigureAwait(false);
@@ -313,6 +313,7 @@ internal sealed class IpRenewalPeriodWriter
     private async Task<IpRenewalWriteResult> WritePeriodAsync(IpRenewalPeriod period, IpRenewalRowState expected, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(period);
+        ArgumentNullException.ThrowIfNull(expected);
         var id = IpRenewalRowId.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
 
         // Both before the lease and before any read. The shape rule is JudgeAsync's first check too; it reads nothing.
