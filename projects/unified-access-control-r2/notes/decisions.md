@@ -3089,3 +3089,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 intake #4534 at 4074d4a6ab: one Opus pass started (their own independent review counts as the other if a separate Opus agent did it; asked). Merge after the build 98 commit is fixed; then pages, then a BFF build.
 - 2026-12-23 messaging #4501: AGREE on the fix at fd232c9c19 (diff read). Next: master merge as its own commit, full suites and ArchTests there; I compare the merge; then a PR with green CI.
 - 2026-12-23 intake #4534: their own review at 51366c8a21 was a separate Opus agent, so it counts; my running pass is the second and the only independent look at the four later commits.
+- 2026-12-23 #4540 MERGED (7b0c8f9add): refused share writes log the error code. Build 98 list. #4530 stays open for the duplicate write question.
