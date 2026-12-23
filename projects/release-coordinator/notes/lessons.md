@@ -2,6 +2,12 @@
 
 Newest first. Date, what happened, what to do next time, and where it was enforced (guard, script, procedure line) once it was.
 
+## 2026-12-23 — First code page deploy: two traps
+
+- **`scripts/Deploy-WizardCodePages.ps1` on master deploys every listed resource (about 18), with no `-Name`** (that switch exists only on the unmerged contracts-r2 branch). It would have overwritten `sprk_wizard_commands`, which is branch-only on dev. For one page use `scripts/Deploy-WebResourceInline.ps1 -WebResourceName <name> -FilePath <dist file>`. The `code-page-deploy` skill still names the batch script for single pages: fix the skill once `-Name` is on master.
+- **A clean worktree cannot build a wizard page after `npm install` in the page alone.** The page compiles `Spaarke.UI.Components` and `Spaarke.Auth` from source, and imports the page does not declare (`@lexical/react`) resolve from the library's own `node_modules`. Run `npm install --legacy-peer-deps --no-audit --no-fund` in both libraries first (no library build needed). The page's install took 7 minutes on this machine: run installs in the background.
+- `gh pr checks --watch` redirected to a file appends every refresh. Send the watch to `/dev/null` and print one final `gh pr checks` after it.
+
 ## 2026-12-23 — Handover from uac-r2 (received; a peer's information, never owner approval)
 
 uac-r2 runs no more dev deploys and sends requesters here. It stays the reviewer for access, roles and BFF authorization and asks to be told the SHA before each deploy.

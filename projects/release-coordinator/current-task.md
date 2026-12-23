@@ -4,7 +4,7 @@
 
 ## Status (2026-12-23, first session)
 
-Took the role. Nothing deployed. Read-backs done at about 19:00Z; master was `d58574d0ec` (#4542).
+Took the role. One deploy so far: the `sprk_recorddecisions` page at master `28fa3ef6a6`. No BFF deploy. Read-backs done at about 19:00Z; master was `d58574d0ec` (#4542).
 uac-r2's handover is received and recorded (`notes/lessons.md`, `notes/deploy-log.md`). **Owner decision 2026-12-23 (in this session): hold dev BFF deploys until PR 4397 merges, then deploy master.** No "master + 4397" branch candidates are built from here. The decision is not a go to merge 4397: that session gets the owner's go in its own session.
 
 ## Live on dev (read back 2026-12-23 ~19:00Z, not inferred)
@@ -12,7 +12,7 @@ uac-r2's handover is received and recorded (`notes/lessons.md`, `notes/deploy-lo
 | Surface | Commit / version | Deployed | Rollback target |
 |---|---|---|---|
 | BFF (`spaarke-bff-dev`) | `edd015abb0` = branch `deploy/build97` ("build 97"): master `b52043428c` (#4476) plus unmerged `specialist-legal-agents-contracts-r2` work (PR 4397). **Not on `origin/master`.** healthz 200, healthz/dataverse 200, anonymous /api/me 401, runtime `DOTNETCORE\|10.0`, 245 app settings, the four gate-6 switches at their expected values, three `Finance__FileStore__*` names present | Started 2026-12-23 13:13:26Z by uac-r2; its 30-minute gate passed | Build 96, `677b7e8079`, redeployed from `C:\wtdep96` (kept by uac-r2). No snapshot exists: take one before the first deploy |
-| Code pages and web resources (`spaarkedev1`) | No single commit. 301 Spaarke web resources: 77 match master, 19 match an older master version, 169 match only the solution snapshot, 33 are built artefacts that cannot be attributed, **3 are branch-only** (`sprk_wizard_commands`, `sprk_ipadministration`, `sprk_ipright_form.js`, written 2026-12-10; probably the IP module, not confirmed). `sprk_agentprofile` (2026-12-14) has no source on master (PR 4397) | Newest write: `sprk_spaarkeai` 2026-12-22 19:50Z | The exact live bytes of all 301 were saved by `check-dev-drift.py`, but only in this session's scratchpad (not durable). Take a fresh restore point before any write |
+| Code pages and web resources (`spaarkedev1`) | No single commit. 301 Spaarke web resources: 77 match master, 19 match an older master version, 169 match only the solution snapshot, 33 are built artefacts that cannot be attributed, **3 are branch-only** (`sprk_wizard_commands`, `sprk_ipadministration`, `sprk_ipright_form.js`, written 2026-12-10; probably the IP module, not confirmed). `sprk_agentprofile` (2026-12-14) has no source on master (PR 4397) | Newest writes: `sprk_recorddecisions` 2026-12-23 19:45Z (from here) and `sprk_spaarkeai` 19:36Z (merge workflow), both built from master `28fa3ef6a6` | The exact live bytes of all 301 were saved by `check-dev-drift.py`, but only in this session's scratchpad (not durable). Take a fresh restore point before any write |
 | PCF controls | 24 controls, per-control versions. Newest: CommunicationConversationPanel 1.18.17 (2026-12-22 15:32Z), RecordSection 1.0.4 (12-13), VisualHost 1.4.46 (12-11); 15 controls imported in one batch 2026-12-10 ~14:00Z. Import jobs for these show 100% | See left | Previous solution version per control (none recorded yet) |
 
 How to repeat the read-backs: `notes/lessons.md`, entry "How to read back dev".
@@ -30,6 +30,7 @@ Merged to master after `b52043428c` (the master base of the live BFF build) and 
 | #4480 reminder sweep | BFF | spaarke-rules-engine-r1 |
 | #4499 deploy workflow dev option | `deploy-bff-api.yml` (no server code) | claude-code-autonomy-r1 |
 | #4535 one rule index (merged 2026-12-23, `b98af7b13f`) | BFF | spaarke-rules-engine-r1 |
+| #4534 decision reader rule (`28fa3ef6a6`; pages already live) | BFF | intake-pipeline-r1 |
 | #4513 task 405h | BFF + Dataverse solution files | spaarke-rules-engine-r1 |
 | #4521 405h solution | Dataverse solution / web resources | spaarke-rules-engine-r1 |
 | #4519 document pointer settings | Provisioning control plane service (not the BFF) | customer-provisioning-orchestration-r1 |
@@ -42,7 +43,7 @@ Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; it
 
 ## Queue
 
-1. **#4534 (intake, signals reader rule), pages first.** Told intake on 2026-12-23 to merge when CI on head `40b66fbb23` is clean, without waiting for a next-build commit (uac-r2 agreed that head, per intake). When intake sends the merge SHA: (a) check that `deploy-spaarke-ai.yml` succeeded for it and read back `sprk_spaarkeai`; (b) deploy `sprk_recorddecisions` from that master commit (`scripts/Deploy-WizardCodePages.ps1 -Name`) and read it back; (c) tell intake and uac-r2 both pages are live. **Until (c), no BFF build that contains #4534 goes to dev**: the old decision wizard fails on an answer the new BFF can give. Checked: the Console page on dev is a master build (one type-only file differs from the live branch build), so the merge workflow takes nothing else off dev.
+1. **#4534 (intake): done 2026-12-23.** Merged as `28fa3ef6a6`; both pages are live and read back (`notes/deploy-log.md`), so a BFF build containing it may go to dev. Intake's #4550 (BFF-only fix, open) can ride any later BFF build.
 
 2. **Merge order around #4397** (contracts-r2 asked 2026-12-23). Master does not require up-to-date branches, so only conflicting merges matter. #4525 (rules-engine) and #4506 (ebilling) share guard-test ledger files with #4397: both were asked to merge after it; tell them when it lands. #4534, #4535, #4547, #4543 share no file and may merge. #4397's conflict fix (`projects/INDEX.md`) was not pushed yet; after the push it needs clean CI, the unit verdict, the 606b migration test seen passing in CI, uac-r2's agreement on the new head, and the owner's go in its own session.
 3. **After the first master BFF deploy:** tell contracts-r2 when dev is free for its read-only check of the profile routes and MCP tool list (the deploy first brings the external-caller refusal `7b8aa47543` to dev).
