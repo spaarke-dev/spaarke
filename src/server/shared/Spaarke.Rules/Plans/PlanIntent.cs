@@ -270,9 +270,32 @@ public sealed record EmailDraftIntent : PlanIntent
 }
 
 /// <summary>
+/// The values of <see cref="RaiseRenewalIntent.StandingDecision"/>. Stored in plans and compared by the IP module: a value never changes its text or
+/// its meaning. A fifth value needs its own reader, deployed one build before the value is first written.
+/// </summary>
+public static class RenewalStandingDecision
+{
+    /// <summary>The instruction for the period is to pay automatically.</summary>
+    public const string PayAuto = "PAY_AUTO";
+
+    /// <summary>The instruction for the period is not to renew.</summary>
+    public const string DoNotRenew = "DO_NOT_RENEW";
+
+    /// <summary>The instruction for the period is that another channel pays.</summary>
+    public const string PaidOtherChannel = "PAID_OTHER_CHANNEL";
+
+    /// <summary>No standing instruction for the period: ASK, no level that covers it, a code the engine does not know, or a right whose provider decides (Monitor only).</summary>
+    public const string None = "NONE";
+
+    /// <summary>True for one of the four values, spelled exactly.</summary>
+    public static bool IsKnown(string? value) => value is PayAuto or DoNotRenew or PaidOtherChannel or None;
+}
+
+/// <summary>
 /// Raises the next renewal period for the IP module (W3 <c>WriteIpRenewalPeriod</c>, an in-process seam with no public endpoint; IP fact
-/// contract 1.4.0 §3.3). The engine-only fields of the period: the period, its basis date, its due date, its grace end, its instruction
-/// deadline and the next renewal date. Task 109 fills it; task 405a's RaiseRenewal handler hands it to IP's W3 writer.
+/// contract 1.6.0 §3.3). The engine-only fields of the period (the period, its basis date, its due date, its grace end, its instruction
+/// deadline and the next renewal date) and the standing instruction the planner applied to it. The CycleSchedule evaluator fills it; the
+/// RaiseRenewal handler hands it to IP's W3 writer.
 /// </summary>
 public sealed record RaiseRenewalIntent : PlanIntent
 {
@@ -314,8 +337,19 @@ public sealed record RaiseRenewalIntent : PlanIntent
     /// </summary>
     public LocalDate? NextRenewalDate { get; init; }
 
-    /// <summary>True when the period is due before the renewal service start date and W3 records it as paid by another channel (contract 1.2.0); absent otherwise.</summary>
+    /// <summary>
+    /// True when the rule sets parameter 14b and the period is due before the service start date of the instruction that covers it: W3 records it as
+    /// paid by another channel (contract 1.2.0). Absent otherwise. Not the instruction code: see <see cref="StandingDecision"/>.
+    /// </summary>
     public bool? PaidOtherChannel { get; init; }
+
+    /// <summary>
+    /// Task 405f: the client's standing instruction the planner resolved for <see cref="PeriodNumber"/> (contract 1.6.0 section 1.12), one of
+    /// <see cref="RenewalStandingDecision"/>. It is the instruction code, not what became of it: PAY_AUTO for a period due before the service start
+    /// is still PAY_AUTO. The evaluator always sets it. Null only in a plan stored before this field: it stays null when read, and is not guessed.
+    /// Not part of the intent id or the member key.
+    /// </summary>
+    public string? StandingDecision { get; init; }
 
     // The synthesized PrintMembers would call LocalDate.ToString(), which depends on the thread culture (RulesPurityTests).
     protected override bool PrintMembers(StringBuilder builder)
@@ -326,6 +360,7 @@ public sealed record RaiseRenewalIntent : PlanIntent
             .Append(", PeriodKind = ").Append(PeriodKind)
             .Append(", BasisDateKind = ").Append(BasisDateKind)
             .Append(", PaidOtherChannel = ").Append(PaidOtherChannel)
+            .Append(", StandingDecision = ").Append(StandingDecision)
             .Append(", DesignItem = ").Append(DesignItem)
             .Append(", BasisDate = ").Append(RuleDateText.Iso(BasisDate))
             .Append(", DueDate = ").Append(RuleDateText.Iso(DueDate))

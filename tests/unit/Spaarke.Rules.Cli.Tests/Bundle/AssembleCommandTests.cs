@@ -112,6 +112,37 @@ public sealed class AssembleCommandTests
             .Count(a => a.Kind == ReleaseArtifactKinds.Rule).Should().Be(3);
     }
 
+    [Fact(DisplayName = "405i: assemble leaves out a draft that sets the service-start flag, naming RV069, and includes the same draft without it")]
+    public void Assemble_LeavesOutADraftWithTheServiceStartFlag()
+    {
+        using var content = TempContent.WithValidRule();
+        using var drafts = Drafts();
+        foreach (var (key, flag) in new[] { ("US-PAT-DRAFT-CYCLE", false), ("US-PAT-DRAFT-CYCLE-FLAG", true) })
+        {
+            var rule = JsonNode.Parse(File.ReadAllText(RepoContent.Example("rule.valid.cycle-schedule.json")))!.AsObject();
+            rule["ruleKey"] = key;
+            rule["slot"] = key;
+            if (flag)
+            {
+                rule["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+            }
+
+            drafts.Write("rules/US/PAT/" + key + ".json", rule.ToJsonString());
+        }
+
+        using var output = new TempFolder();
+        var tree = Path.Combine(output.Path, "tree");
+
+        var run = Cli.Run("assemble", content.Root, "--drafts", drafts.Root, "--out", tree, "--label", "test-full");
+
+        run.Exit.Should().Be(ExitCodes.Ok, run.Out + run.Err);
+        var rules = JsonNode.Parse(File.ReadAllText(Path.Combine(tree, "coverage.json")))!["rules"]!.AsArray().Select(r => r!.AsObject()).ToDictionary(r => r["ruleKey"]!.GetValue<string>());
+        rules["US-PAT-DRAFT-CYCLE"]["included"]!.GetValue<bool>().Should().BeTrue(rules["US-PAT-DRAFT-CYCLE"].ToJsonString());
+        rules["US-PAT-DRAFT-CYCLE-FLAG"]["included"]!.GetValue<bool>().Should().BeFalse();
+        rules["US-PAT-DRAFT-CYCLE-FLAG"]["findings"]!.AsArray().Select(f => f!.GetValue<string>()).Should().Contain(f => f.StartsWith("error RV069 ", StringComparison.Ordinal));
+        File.Exists(Path.Combine(tree, "rules", "US", "PAT", "US-PAT-DRAFT-CYCLE-FLAG.json")).Should().BeFalse();
+    }
+
     [Fact(DisplayName = "4352: assemble stops when a draft writes a field and --updatable-field was not given (RV057), and includes the draft when it was")]
     public void Assemble_WithoutTheFieldAllowList_StopsInsteadOfLeavingDraftsOut()
     {

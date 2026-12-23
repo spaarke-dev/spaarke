@@ -67,8 +67,12 @@ internal static class JsonEdit
     private static string[] Segments(string pointer) => pointer.Split('/', StringSplitOptions.RemoveEmptyEntries);
 }
 
-/// <summary>Reference data (catalog, parameters, calendars, field allow-list) generated to fit one rule document.</summary>
-internal sealed record ReferenceData(CatalogSet Catalog, IReadOnlyList<ParametersDocument> Parameters, CalendarSet Calendars, IReadOnlyCollection<string> Fields)
+/// <summary>One content file of a release: its artifact kind (<see cref="ReleaseArtifactKinds"/>) and its text.</summary>
+internal sealed record ReleaseFile(string Kind, string Json);
+
+/// <summary>Reference data (catalog, parameters, calendars, field allow-list) generated to fit one rule document; <c>Files</c> is the text it was loaded from.</summary>
+internal sealed record ReferenceData(
+    CatalogSet Catalog, IReadOnlyList<ParametersDocument> Parameters, CalendarSet Calendars, IReadOnlyCollection<string> Fields, IReadOnlyList<ReleaseFile> Files)
 {
     internal RuleValidationContext Context(RuleValidationStage stage = RuleValidationStage.Load) => new()
     {
@@ -185,7 +189,18 @@ internal static class ReferenceFixtures
             throw new InvalidOperationException("The generated test parameters did not load: " + string.Join("; ", loaded.Diagnostics.Select(d => d.ToString())));
         }
 
-        return new ReferenceData(catalog.Value, [loaded.Value], CalendarsFor(refs), refs.Fields.ToList());
+        var calendars = CalendarSourcesFor(refs);
+        var set = CalendarSet.Load(calendars);
+        return new ReferenceData(
+            catalog.Value,
+            [loaded.Value],
+            set.Value ?? throw new InvalidOperationException("The generated test calendars did not load: " + string.Join("; ", set.Diagnostics.Select(d => d.ToString()))),
+            refs.Fields.ToList(),
+            [
+                new ReleaseFile(ReleaseArtifactKinds.Catalog, catalogJson),
+                new ReleaseFile(ReleaseArtifactKinds.Parameters, parametersJson),
+                .. calendars.Select(c => new ReleaseFile(ReleaseArtifactKinds.Calendar, c.Json)),
+            ]);
     }
 
     /// <summary>One office calendar per calendar the rule names, defining every notification fiction the rule names on it.</summary>
@@ -195,7 +210,7 @@ internal static class ReferenceFixtures
     /// <summary>The code of the fiction every generated calendar defines as deemed up to 2023-10-31 and excess from 2023-11-01.</summary>
     internal const string MixedFictionCode = "TEST.MIXED";
 
-    private static CalendarSet CalendarsFor(Refs refs)
+    private static List<CatalogSource> CalendarSourcesFor(Refs refs)
     {
         var sources = new List<CatalogSource>();
         foreach (var id in refs.Calendars.Order(StringComparer.Ordinal))
@@ -265,8 +280,7 @@ internal static class ReferenceFixtures
             sources.Add(new CatalogSource("test-calendar-" + id + ".json", calendar.ToJsonString()));
         }
 
-        var set = CalendarSet.Load(sources);
-        return set.Value ?? throw new InvalidOperationException("The generated test calendars did not load: " + string.Join("; ", set.Diagnostics.Select(d => d.ToString())));
+        return sources;
     }
 
     private sealed class Refs

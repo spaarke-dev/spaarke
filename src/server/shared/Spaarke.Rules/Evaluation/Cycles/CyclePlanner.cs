@@ -1,7 +1,11 @@
+using System.Globalization;
 using NodaTime;
+using NodaTime.Text;
 using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Dates;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Spaarke.Rules.Validation;
 
 namespace Spaarke.Rules.Evaluation.Cycles;
 
@@ -11,8 +15,14 @@ internal enum CyclePlanKind
     /// <summary>One period is planned.</summary>
     Planned,
 
-    /// <summary>Decided: nothing to plan (abandoned, series complete, the period is outside this rule's cycle-date range).</summary>
-    Nothing,
+    /// <summary>Decided: nothing is planned after an abandoned period. Reported for information (task 405k).</summary>
+    Abandoned,
+
+    /// <summary>Decided: every period of the series is recorded or past. Reported for information (task 405k).</summary>
+    SeriesComplete,
+
+    /// <summary>Decided: the period is outside this rule's cycle-date range. Reported for information (task 405k).</summary>
+    OutsideRuleRange,
 
     /// <summary>Decided: the series does not start, the right is not at a start stage (parameter 10). Reported for information (R4c-7).</summary>
     NotStarted,
@@ -43,6 +53,68 @@ internal sealed class CycleDate(LocalDate computed, LocalDate rolled, RollReason
     internal RollReason Reason { get; } = reason;
 
     internal IReadOnlyList<DateTraceStep> Trace { get; } = trace;
+}
+
+/// <summary>
+/// The client's standing instruction for one period (IP fact contract 1.6.0 section 1.12): the level that covers the period, with the code and
+/// the service start date of that level and no other. A class: no culture-sensitive PrintMembers.
+/// </summary>
+internal sealed class StandingInstruction
+{
+    internal const string AskCode = "ASK";
+
+    /// <summary>The facts of the level that covers the period; null when no level does (the contract's DEFAULT, which is not a level).</summary>
+    internal StandingInstructionLevel? Level { get; init; }
+
+    /// <summary>The covering level's code as the facts give it, also when the engine does not know it; <see cref="AskCode"/> when no level covers the period.</summary>
+    internal string Code { get; init; } = AskCode;
+
+    /// <summary>The covering level's from-period; null when it applies to every period, or no level covers the period.</summary>
+    internal long? FromPeriod { get; init; }
+
+    /// <summary>The covering level's service start date; null when it has none, or no level covers the period.</summary>
+    internal LocalDate? ServiceStart { get; init; }
+
+    /// <summary>The names of the facts the resolution read, in order: what the derivation trace names when the instruction decided the plan.</summary>
+    internal required IReadOnlyList<string> Walked { get; init; }
+
+    /// <summary>The instruction as <see cref="RaiseRenewalIntent.StandingDecision"/> says it: the resolved code, whatever became of it. A code the engine does not know reads as ASK.</summary>
+    internal string Decision =>
+        Code is RenewalStandingDecision.PayAuto or RenewalStandingDecision.DoNotRenew or RenewalStandingDecision.PaidOtherChannel ? Code : RenewalStandingDecision.None;
+
+    /// <summary>The covering level holds a code the engine does not know: read as ASK, and reported so that a person corrects it.</summary>
+    internal bool IsUnknownCode => Level is not null && Code != AskCode && Decision == RenewalStandingDecision.None;
+
+    /// <summary>
+    /// The period is due before the covering level's service start date. The date itself is in service. <paramref name="rolledDue"/> is the date on
+    /// the period's renewal row, the rolled one; with a service start and no due date the service is not shown to have started.
+    /// </summary>
+    internal bool IsBeforeServiceStart(LocalDate? rolledDue) => ServiceStart is { } start && !(rolledDue >= start);
+
+    /// <summary>
+    /// The instruction decides the period, so nobody is asked: DO_NOT_RENEW always, PAY_AUTO from the service start on. ASK, a code the engine does
+    /// not know and PAID_OTHER_CHANNEL decide nothing. The IP module's standing entry gives the same answer (the shared cases,
+    /// <c>tests/fixtures/ip-renewal-instruction-levels</c>).
+    /// </summary>
+    internal bool Decides(LocalDate? rolledDue) => Code switch
+    {
+        RenewalStandingDecision.DoNotRenew => true,
+        RenewalStandingDecision.PayAuto => !IsBeforeServiceStart(rolledDue),
+        _ => false,
+    };
+}
+
+/// <summary>The fact names of one level of the standing instruction. A class: compared by reference.</summary>
+internal sealed class StandingInstructionLevel(string? holder, string code, string fromPeriod, string serviceStart)
+{
+    /// <summary>The fact that holds the level: a null fact when there is no such level. No name for the first level, which every document has.</summary>
+    internal string? Holder { get; } = holder;
+
+    internal string Code { get; } = code;
+
+    internal string FromPeriod { get; } = fromPeriod;
+
+    internal string ServiceStart { get; } = serviceStart;
 }
 
 /// <summary>The planner's decision: the period to materialise and its dates, or why there is none.</summary>
@@ -87,19 +159,22 @@ internal sealed class CyclePlan
     /// <summary>The instruction Task is created (an instruction Task type is set and no standing instruction decides the period).</summary>
     internal bool InstructionTask { get; init; }
 
-    /// <summary>
-    /// The standing instruction that decides this period (<c>PAY_AUTO</c>, <c>DO_NOT_RENEW</c>, <c>PAID_OTHER_CHANNEL</c>), or null when none
-    /// does: ASK, a period below the instruction's first period, or a right whose provider decides (Monitor only).
-    /// </summary>
-    internal string? StandingCode { get; init; }
+    /// <summary>The standing instruction of the selected period; set for Planned, null for a right whose provider decides (Monitor only: it is not read).</summary>
+    internal StandingInstruction? Standing { get; init; }
+
+    /// <summary>What <see cref="RaiseRenewalIntent.StandingDecision"/> says: the resolved code, or <see cref="RenewalStandingDecision.None"/>.</summary>
+    internal string StandingDecision => Standing?.Decision ?? RenewalStandingDecision.None;
 
     /// <summary>
-    /// The client's standing instruction is not to renew this period (task 405c, owner 2026-12-19): its only Task is the closed do-not-pay
-    /// record. A period paid by another channel is not one (parameter 14b goes first: there is nothing to decide).
+    /// The client's standing instruction is not to renew this period (task 405c, owner 2026-12-19), also when the period is due before the service
+    /// start: the plan carries the closed do-not-pay record and, as its alternative, the open Tasks.
     /// </summary>
-    internal bool DoNotRenew => !PaidOtherChannel && string.Equals(StandingCode, CyclePlanner.DoNotRenewCode, StringComparison.Ordinal);
+    internal bool DoNotRenew => string.Equals(StandingDecision, RenewalStandingDecision.DoNotRenew, StringComparison.Ordinal);
 
-    /// <summary>The period is due before the renewal service start date: W3 records it as paid by another channel (parameter 14b).</summary>
+    /// <summary>
+    /// The rule sets parameter 14b and the period is due before the renewal service start date: W3 records it as paid by another channel. Never
+    /// with <see cref="DoNotRenew"/>, which goes first.
+    /// </summary>
     internal bool PaidOtherChannel { get; init; }
 
     /// <summary>The calendar and version the rolls used (<c>USPTO 2027.1</c>); null for no roll.</summary>
@@ -118,10 +193,14 @@ internal sealed class CyclePlan
 /// Off, or a code the engine does not know, plans nothing and says so; Monitor only plans the period, its due Task and its grace Task, but no
 /// instruction Task, and the standing instruction is not read (the provider decides); Engine-managed plans everything. A missing scope is a
 /// missing fact.</para>
-/// <para><b>Standing instruction.</b> Read for every Engine-managed cycle, whether or not the rule declares an instruction Task type: Do not
-/// renew changes the plan of any rule. For a rule with no instruction Task type, neither the scope nor the instruction is in the derivation
-/// trace unless Do not renew decided the plan, so every other plan of it, Monitor only included, is byte for byte the one planned before task
-/// 405c. For a rule that declares one, the trace names Monitor only, which takes the instruction Task away, in place of the instruction.</para>
+/// <para><b>Standing instruction (contract 1.6.0 section 1.12; task 405f).</b> Read for every Engine-managed cycle, whether or not the rule
+/// declares an instruction Task type: Do not renew changes the plan of any rule. The period is matched to the levels right, parent, family by its
+/// first term: a level with no from-period, or one at or below the term, covers it; otherwise the next level (<c>belowFromPeriod</c>) is asked,
+/// at most three; with none left the answer is ASK. The code and the service start date are the covering level's. Pay automatically decides a period
+/// due on or after that date, as rolled; before it, and for paid by another channel, somebody is asked. Do not renew decides either way. A level
+/// the period needs and the facts do not hold is a missing fact; a level it does not need is not read. The derivation trace names the scope only
+/// where it changed the plan, and the levels down to the covering one whenever the instruction is not NONE, also for a rule with no instruction
+/// Task type; the service start date only where it was compared.</para>
 /// <para><b>Which period.</b> The right's own renewal state (IP fact contract 1.3.0, <c>asset.renewal.*</c>) decides:</para>
 /// <list type="number">
 /// <item>Never after an abandon: when the Action is about an abandoned outcome (the LAPSE_INSTRUCTED completion), or the latest
@@ -151,9 +230,6 @@ internal static class CyclePlanner
     internal const string OpenPeriodFact = "asset.renewal.openPeriodNumber";
     internal const string ParentFact = "asset.parent";
     internal const string ParentPaidFact = "asset.parent.lastPaidPeriod";
-    internal const string ServiceStartFact = "asset.renewalInstruction.serviceStartDate";
-    internal const string InstructionCodeFact = "asset.renewalInstruction.code";
-    internal const string InstructionFromFact = "asset.renewalInstruction.fromPeriod";
     internal const string ScopeFact = "asset.renewalScope.code";
 
     /// <summary>The scope code of a right the engine manages (contract 1.5.0; the default).</summary>
@@ -165,15 +241,26 @@ internal static class CyclePlanner
     /// <summary>The scope code of a right with no renewal planning.</summary>
     internal const string ScopeOffCode = "OFF";
 
-    /// <summary>The standing instruction not to renew.</summary>
-    internal const string DoNotRenewCode = "DO_NOT_RENEW";
-
     // A forward roll moves a date over closed days only: never anywhere near a month. Periods whose final day is further before the
     // as-of date are past without rolling them (their years may lie outside the calendar's coverage).
     private const int RollReachDays = 31;
 
-    // Standing instructions that decide a period without an instruction Task (contract 1.2.0: "creates no instruction task").
-    private static readonly HashSet<string> StandingDecisions = new(StringComparer.Ordinal) { "PAY_AUTO", DoNotRenewCode, "PAID_OTHER_CHANNEL" };
+    // The levels of the standing instruction in the order they are asked: right, procedural parent, family (contract 1.6.0: at most three). A
+    // document leaves out the levels that hold no instruction, so a position is not a fixed source.
+    private static readonly StandingInstructionLevel[] InstructionLevels =
+    [
+        new(null, "asset.renewalInstruction.code", "asset.renewalInstruction.fromPeriod", "asset.renewalInstruction.serviceStartDate"),
+        new(
+            "asset.renewalInstruction.belowFromPeriod",
+            "asset.renewalInstruction.belowFromPeriod.code",
+            "asset.renewalInstruction.belowFromPeriod.fromPeriod",
+            "asset.renewalInstruction.belowFromPeriod.serviceStartDate"),
+        new(
+            "asset.renewalInstruction.belowFromPeriod.belowFromPeriod",
+            "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.code",
+            "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod",
+            "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.serviceStartDate"),
+    ];
 
     internal static CyclePlan Plan(EvaluationContext ctx, ParametersCycleSchedule cycle, FactReader facts)
     {
@@ -217,6 +304,17 @@ internal static class CyclePlanner
             facts.TryRead(ScopeFact, out _);
         }
 
+        if (RuleValidator.ServiceStartRefusal(cycle) is { } refusal)
+        {
+            return Defect(DiagnosticCodes.CycleServiceStartRefused + ": " + refusal + ". Nothing is planned for the rule."); // a stored rule (task 405i)
+        }
+
+        return PlanAccepted(ctx, cycle, facts, untraced, monitorOnly, missing);
+    }
+
+    /// <summary>The plan of a rule the planner accepts, for a right whose renewals are planned: everything after the scope and the refusal.</summary>
+    private static CyclePlan PlanAccepted(EvaluationContext ctx, ParametersCycleSchedule cycle, FactReader facts, FactReader untraced, bool monitorOnly, List<string> missing)
+    {
         if (cycle.Granularity != ParametersCycleGranularity.Right)
         {
             // The fact contract carries the renewal state per right only (1.3.0 renewal.*): a series per design item or class has no
@@ -254,18 +352,13 @@ internal static class CyclePlanner
         // Parameter 11: the grant date the accumulated terms are payable after.
         var grant = cycle.AccumulatedAtGrant is not null ? RequiredDate(GrantFact, facts, missing) : null;
 
-        // Parameter 14b: the renewal service start date (null: none).
-        var serviceStart = cycle.PaidOtherChannelBeforeServiceStart ? OptionalDate(ServiceStartFact, facts, missing) : null;
-
-        // The standing instruction decides whether the instruction Task is created, and Do not renew decides the whole period, so it is read
-        // for every rule. Monitor only ignores it: the provider decides.
-        string? instructionCode = null;
-        long? instructionFrom = null;
-        if (!monitorOnly)
+        // The standing instruction decides whether the instruction Task is created, and Do not renew decides the whole period, so its first level
+        // is needed for every rule. Monitor only ignores it: the provider decides. Parameter 14b needs its service start date either way.
+        if (!monitorOnly || cycle.PaidOtherChannelBeforeServiceStart)
         {
-            var instructionFacts = cycle.InstructionTaskType is not null ? facts : untraced;
-            instructionCode = Text(InstructionCodeFact, instructionFacts, missing);
-            instructionFrom = Integer(InstructionFromFact, null, instructionFacts, missing);
+            var instructionFacts = cycle.InstructionTaskType is not null && !monitorOnly ? facts : untraced;
+            Text(InstructionLevels[0].Code, instructionFacts, missing);
+            Integer(InstructionLevels[0].FromPeriod, null, instructionFacts, missing);
         }
 
         if (missing.Count > 0)
@@ -282,7 +375,7 @@ internal static class CyclePlanner
         if (ctx.Action.Regarding?.Outcome == ContentCompletionOutcome.Abandoned
             || (lastRecorded is { } recorded && (lastPaid is not { } paid || paid < recorded)))
         {
-            return Nothing();
+            return new CyclePlan { Kind = CyclePlanKind.Abandoned };
         }
 
         var baseTrace = new List<DateTraceStep> { new(DateTraceStep.AnchorOperator, baseFact, null, baseDate) };
@@ -317,18 +410,27 @@ internal static class CyclePlanner
 
         if (selected is null)
         {
-            return Nothing(); // the series is complete
+            return new CyclePlan { Kind = CyclePlanKind.SeriesComplete };
         }
 
         if (cycle.AppliesWhenCycleDate is { } range
             && ((range.From is { } from && selected.Due < from) || (range.To is { } to && selected.Due > to)))
         {
-            return Nothing(); // another rule (regime) covers this cycle date (legacy G8)
+            return new CyclePlan { Kind = CyclePlanKind.OutsideRuleRange }; // another rule (regime) covers this cycle date (legacy G8)
         }
 
         if (selected.FirstTerm < 1)
         {
             return Defect("The period number " + Diagnostics.Number(selected.FirstTerm) + " cannot be raised: W3 period numbers start at 1.");
+        }
+
+        // The instruction of this period. The lower levels are asked for now, not before: only the period says whether they are needed.
+        var standing = !monitorOnly || cycle.PaidOtherChannelBeforeServiceStart
+            ? InstructionFor(selected.FirstTerm, cycle.PaidOtherChannelBeforeServiceStart, untraced, missing)
+            : null;
+        if (missing.Count > 0)
+        {
+            return new CyclePlan { Kind = CyclePlanKind.Missing, Missing = missing };
         }
 
         var due = Roll(view, selected.Due, selected.Trace, selected);
@@ -348,7 +450,9 @@ internal static class CyclePlanner
             windowOpen = cycle.EndOfMonth ? DateOperators.EndOfMonth(windowOpen.Value) : windowOpen;
         }
 
-        var paidOtherChannel = serviceStart is { } serviceDate && selected.Due < serviceDate;
+        // Parameter 14b, reached only once its refusal is lifted: due before the covering level's service start, unless the period is not renewed.
+        var paidOtherChannel = cycle.PaidOtherChannelBeforeServiceStart && standing!.IsBeforeServiceStart(due.Rolled)
+            && (monitorOnly || standing.Decision != RenewalStandingDecision.DoNotRenew);
 
         CycleDate? instruction = null;
         if (cycle.InstructionLead is { } lead && !paidOtherChannel)
@@ -363,9 +467,6 @@ internal static class CyclePlanner
             instruction = Roll(view, deadline, trace, selected);
         }
 
-        var decidedByStanding = instructionCode is not null && StandingDecisions.Contains(instructionCode)
-            && (instructionFrom is not { } fromPeriod || selected.FirstTerm >= fromPeriod);
-
         var plan = new CyclePlan
         {
             Kind = CyclePlanKind.Planned,
@@ -376,19 +477,106 @@ internal static class CyclePlanner
             GraceEnd = graceEnd,
             WindowOpen = windowOpen,
             Instruction = instruction,
-            InstructionTask = cycle.InstructionTaskType is not null && instruction is not null && !decidedByStanding && !monitorOnly,
-            StandingCode = decidedByStanding ? instructionCode : null,
+            InstructionTask = cycle.InstructionTaskType is not null && instruction is not null && !monitorOnly && !standing!.Decides(due.Rolled),
+            Standing = monitorOnly ? null : standing,
             PaidOtherChannel = paidOtherChannel,
             Calendar = view?.Name,
         };
-        if (plan.DoNotRenew)
+        TraceInstruction(plan, standing, cycle, facts);
+        return plan;
+    }
+
+    /// <summary>
+    /// The standing instruction for the period whose first term is <paramref name="period"/> (contract 1.6.0 section 1.12): from the first level
+    /// down to the one that covers it. <paramref name="needsServiceStart"/>: the caller compares the service start whatever the code; otherwise
+    /// only Pay automatically needs it. A fact that is needed and not there is added to <paramref name="missing"/>, and the answer is not to be used.
+    /// </summary>
+    private static StandingInstruction InstructionFor(int period, bool needsServiceStart, FactReader facts, List<string> missing)
+    {
+        var walked = new List<string>();
+        foreach (var level in InstructionLevels)
         {
-            // It decided the plan, so the trace names it (already read there when the rule declares an instruction Task type).
-            facts.TryRead(InstructionCodeFact, out _);
-            facts.TryRead(InstructionFromFact, out _);
+            if (level.Holder is { } holder)
+            {
+                if (facts.TryRead(holder, out var held) && held.Kind == FactKind.Null)
+                {
+                    walked.Add(holder);
+                    break; // no further level: the periods before the last from-period are the default's
+                }
+
+                if (!facts.TryRead(level.Code, out _))
+                {
+                    missing.Add(holder); // the level is needed and the facts do not hold it: never read as ASK
+                    break;
+                }
+            }
+
+            var code = Text(level.Code, facts, missing);
+            var from = Integer(level.FromPeriod, null, facts, missing);
+            walked.Add(level.Code);
+            walked.Add(level.FromPeriod);
+            if (missing.Count > 0)
+            {
+                break;
+            }
+
+            if (from > period)
+            {
+                continue;
+            }
+
+            // Elsewhere the date decides nothing, so its absence is not a missing fact.
+            var needed = needsServiceStart || code == RenewalStandingDecision.PayAuto;
+            return new StandingInstruction
+            {
+                Level = level,
+                Code = code!,
+                FromPeriod = from,
+                ServiceStart = OptionalDate(level.ServiceStart, facts, needed ? missing : []),
+                Walked = walked,
+            };
         }
 
-        return plan;
+        return new StandingInstruction { Walked = walked };
+    }
+
+    /// <summary>
+    /// Names in the trace the level the standing instruction rests on: whenever <see cref="CyclePlan.StandingDecision"/> is not NONE, where the
+    /// instruction decided whether somebody is asked (a rule with an instruction Task type), and in a period paid by another channel. The service
+    /// start date only when it was compared: for Pay automatically, whether or not the rule asks somebody, and for parameter 14b.
+    /// </summary>
+    private static void TraceInstruction(CyclePlan plan, StandingInstruction? standing, ParametersCycleSchedule cycle, FactReader facts)
+    {
+        var decidesTask = plan.Standing is not null && cycle.InstructionTaskType is not null;
+        var stands = plan.StandingDecision != RenewalStandingDecision.None;
+        if (standing is null || !(stands || decidesTask || plan.PaidOtherChannel))
+        {
+            return;
+        }
+
+        foreach (var name in standing.Walked)
+        {
+            facts.TryRead(name, out _);
+        }
+
+        if (standing is { Level: { } level, ServiceStart: not null }
+            && (plan.PaidOtherChannel || plan.StandingDecision == RenewalStandingDecision.PayAuto))
+        {
+            facts.TryRead(level.ServiceStart, out _);
+        }
+    }
+
+    /// <summary>
+    /// The service start date of the level that covers the period, as the renewal's own trace names it (<see cref="TraceInstruction"/>); null when the
+    /// trace names none. The level is found as the planner finds it, so a fact the trace holds for another reason is not taken for it.
+    /// </summary>
+    internal static LocalDate? TracedServiceStart(RaiseRenewalIntent renewal)
+    {
+        ArgumentNullException.ThrowIfNull(renewal);
+        string? Traced(string name) => renewal.Trace.Facts.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.Ordinal))?.Value;
+        var covering = InstructionLevels.FirstOrDefault(level => Traced(level.Code) is not null
+            && !(long.TryParse(Traced(level.FromPeriod), NumberStyles.None, CultureInfo.InvariantCulture, out var from) && from > renewal.PeriodNumber));
+        return covering is not null && Traced(covering.ServiceStart) is { } text && LocalDatePattern.Iso.Parse(text) is { Success: true } date ? date.Value : null;
     }
 
     /// <summary>With no renewal history: the first period whose final day (grace end, else due date), rolled, is not before the as-of date.</summary>
@@ -635,8 +823,6 @@ internal static class CyclePlanner
             _ => throw Stop.With(Defect("The fact " + fact + " is not an integer.")),
         };
     }
-
-    private static CyclePlan Nothing() => new() { Kind = CyclePlanKind.Nothing };
 
     private static CyclePlan Defect(string message) => new() { Kind = CyclePlanKind.Defect, Defect = message };
 

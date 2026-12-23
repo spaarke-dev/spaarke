@@ -4,7 +4,7 @@
     <title>Close and confirm answer from the row's own engine right, cross-checked with its source Action</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>uac-r2 access review of the diff, then the owner's go, before merge. No deploy.</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and auth: the first production right source on a write path.</rigor-reason>
     <model-tier>opus</model-tier>

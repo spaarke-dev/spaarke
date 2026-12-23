@@ -85,6 +85,8 @@ internal static class TimelineFixtures
         ("asset.renewalScope.code", FactValue.OfText("ENGINE_MANAGED")),
         ("asset.renewalInstruction.code", FactValue.OfText("ASK")),
         ("asset.renewalInstruction.fromPeriod", FactValue.Null),
+        ("asset.renewalInstruction.serviceStartDate", FactValue.Null),
+        ("asset.renewalInstruction.belowFromPeriod", FactValue.Null),
     ]);
 
     private static FactValue Integer(long? value) => value is { } number ? FactValue.OfInteger(number) : FactValue.Null;

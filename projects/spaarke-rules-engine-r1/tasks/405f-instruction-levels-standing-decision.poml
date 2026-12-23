@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405f" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>The planner reads every instruction level and says which standing decision it applied</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405c, 405k and 405i in the base branch (all three change or read CyclePlanner). Lands in one window with IP's 064c-4, which goes live only after 405g. Required before Rules:IpRenewals:Enabled goes on (row 4b of the switch-on list)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Decides which renewal periods get open Tasks; adds a field to a stored plan and to a cross-project seam.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>The planner and IP's W5 must give one answer for every period, and the change touches every stored renewal plan.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>405c, 405i, 405k; IP 064c-1</deps>
+    <tags>bff-api</tags>
+    <estimated-effort>5-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make CyclePlanner resolve the client's renewal instruction for the selected period exactly as IP does (fact contract 1.6.0, section 1.12): start at the first level, go down belowFromPeriod while the period is before that level's from-period, and use the code and the service start date of the level it stops at. Put the decision it applied on RaiseRenewalIntent as StandingDecision. Prove both with the shared case file.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10 and pure rule evaluation.</role>
+  <goal>For every period, the planner and IP's W5 apply the same instruction, from the same level, with the same service start date; and the intent says which one, so that W3 can check it.</goal>
+
+  <context>
+    <background>Until this task the planner reads only the first level (CyclePlanner.cs:265-274 and :371-372), so for a period before that level's from-period it plans as Ask where IP goes on to the next level. The result is open Tasks where IP records the period as decided. Settled with IP on 2026-12-22 and to be checked by uac-r2 with the cases: the rolled due date is compared, DO_NOT_RENEW covers a period before the service start, and PAID_OTHER_CHANNEL is undecided. IP's asks E-1, E-2 and E-5 are in projects/spaarke-ip-module-r1/notes/task-064c-shape.md sections 3.x and 5.1 to 5.3.</background>
+    <relevant-files>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/Cycles/CyclePlanner.cs (StandingDecisions :181; reads :262-274; PaidOtherChannel :356; decision :371-394). Line numbers are of c4406fc40d</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Plans/PlanIntent.cs (RaiseRenewalIntent: the field, PrintMembers, and the stale doc comment IP names in R7)</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/RuleTypes/CycleScheduleEvaluator.cs (builds the intent)</file>
+      <file role="modify">src/server/shared/Spaarke.Rules/Evaluation/Cycles/ExpectedRenewal.cs (405k: the expected period carries the same decision)</file>
+      <file role="read">src/server/api/Sprk.Bff.Api/Services/Ip/IpFactReadModel.cs (IpFactCodes.InstructionFor and InstructionChain: the rule to match; do not edit), RenewalInputsFingerprint.cs (already counts both lower levels)</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Ip/Support/IpRenewalInstructionLevelCases.cs and tests/fixtures/ip-renewal-instruction-levels/cases.json (57 cases; IP's file, used as it is)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="contract 1.6.0, section 1.12">Period N is the first term of the selected period. A level with a null from-period, or one at or below N, is the answer. Otherwise go to its belowFromPeriod; at most three levels; none left means ASK from DEFAULT. An unknown code holds its level and reads as ASK.</constraint>
+    <constraint source="service start (settled with IP)">The date is the one of the level that covers N, never the first level's for a lower one. It is compared with the ROLLED due date, the one on IP's row, and the date itself is inclusive: due on it counts as started. A PAY_AUTO period due before it is undecided: no standing decision applies and the instruction Task is planned when the rule declares one. DO_NOT_RENEW covers a period due before it too. This is read for every engine-managed cycle, whatever the rule's parameter 14b says.</constraint>
+    <constraint source="PAID_OTHER_CHANNEL (settled with IP)">It leaves StandingDecisions: the period is undecided and the instruction Task is planned when the rule declares one.</constraint>
+    <constraint source="parameter 14b">Rules that set paidOtherChannelBeforeServiceStart are refused (405i). Do not remove the parameter. Where the planner still evaluates it, it uses the covering level's date and the rolled due date, and DO_NOT_RENEW goes first.</constraint>
+    <constraint source="StandingDecision (IP 5.1)">string?, one of PAY_AUTO, DO_NOT_RENEW, PAID_OTHER_CHANNEL, NONE. It is the resolved instruction CODE, not what became of it: PAY_AUTO before the service start still says PAY_AUTO, and PAID_OTHER_CHANNEL still says so. NONE for ASK, DEFAULT, an unknown code and Monitor only. Never null in a new intent. Null only in a plan stored before the field existed; it parses, and it is never filled in on reading.</constraint>
+    <constraint source="identity">StandingDecision is not part of the intent id, the member key or any Task key. A stored plan without the field keeps its content hash.</constraint>
+    <constraint source="missing facts">The lower levels are read only when the period is before the covering level's from-period. A level that is needed and not in the document is a missing fact, named; it is never read as ASK.</constraint>
+    <constraint source="trace">The level, code, from-period and service start date go into the derivation trace only where they decided the plan, as 405c does for the code.</constraint>
+    <constraint source="off limits">Do not edit Services/Ip or the shared case file. If a case and this brief differ, stop and report: the case file is agreed by both sides.</constraint>
+    <constraint source="purity and golden files">Spaarke.Rules stays pure. Golden plans change only by the added StandingDecision field; any other golden difference is explained line by line in the notes.</constraint>
+    <constraint source="public repository">Notes, comments and tests say what is required, nothing about protections or their state.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step order="1">Write the case test for the planner over cases.json; see the lower-level, service start and PAID_OTHER_CHANNEL cases fail.</step>
+    <step order="2">Resolve the level in one pure function; use it for the code, the date and StandingDecision.</step>
+    <step order="3">Add the field to the intent, its printing, its JSON and the expected period; regenerate golden plans and read the differences.</step>
+    <step order="4">Verification and notes/task-405f-instruction-levels.md; update row 4b's text on the switch-on list.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every period of all 57 cases, through the planner: the level, code, service start date and standing are the expected ones. The test counts the cases it ran and fails when the file has none.</criterion>
+    <criterion testable="true">A planner that ignores belowFromPeriod, one that uses the first level's date for a lower level, one that compares the unrolled date and one that keeps PAID_OTHER_CHANNEL as a decision: each makes a named case fail (seeded, then restored).</criterion>
+    <criterion testable="true">StandingDecision: one test per value, among them PAY_AUTO before its service start, ASK, an unknown code and Monitor only. No new renewal intent has null.</criterion>
+    <criterion testable="true">Negative: a stored plan without the field parses with null and the same content hash; the intent id is the same with and without the field.</criterion>
+    <criterion testable="true">Negative: a needed lower level that is not in the document gives a missing fact by name and no plan. One that is not needed and not in the document changes nothing.</criterion>
+    <criterion testable="true">DO_NOT_RENEW from a lower level gives the two alternatives of 405c, and one from a level that does not cover the period gives neither.</criterion>
+    <criterion testable="true">The expected period of the daily check (405k) and the planned one carry the same decision for every case.</criterion>
+    <criterion testable="true">Build 0/0 with -warnaserror; Spaarke.Rules.Tests, CLI tests, BFF Rules and Ip tests and the full ArchTests green; publish size recorded.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>A shared case cannot be met without changing IP's side, or contradicts a constraint here.</trigger>
+    <trigger>A golden plan changes in anything but the added field and no constraint here explains it.</trigger>
+    <trigger>The content hash of a stored plan changes on reading.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CyclePlanner resolves one level; IpFactCodes.InstructionFor resolves all of them on IP's side, over IP's own types, and Spaarke.Rules cannot reference it (purity).</existing>
+    <extension>Yes: one pure function in the planner and one field on an existing intent. No new service, column, endpoint or registration.</extension>
+    <cost-of-doing-nothing>For a period before a level's from-period the engine plans open Tasks where IP has the period decided, and W3 cannot tell that the two sides disagree.</cost-of-doing-nothing>
+  </justification>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>
