@@ -83,11 +83,11 @@ Describe 'the script''s table and solution wiring' {
         $homes | Should -Match '(?m)^\s+sprk_signal\s+= @\(''SpaarkeMaster'', ''OntologyPlatformSolution''\)'
         # exactly the three ontology tables, the four eBilling tables (ebilling-r1 task 013), the two Procedure tables and the two
         # policy tables (task 081), the rule set and Procedure assignment (task 090), the Stored File (task 086) and the IP wizard run
-        # and the IP right link (spaarke-ip-module-r1 037b) have solution homes; every other child's
+        # and the IP right link (spaarke-ip-module-r1 037b) and the IP renewal (063) have solution homes; every other child's
         # column stays in SpaarkeCore
         @([regex]::Matches($homes, '(?m)^\s+(sprk_\w+)\s+=') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) |
             Should -Be @('sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_externalidentifier', 'sprk_invoiceapproval',
-                'sprk_invoicecorrection', 'sprk_invoicesubmission', 'sprk_iprightlink', 'sprk_ipwizardrun', 'sprk_policy', 'sprk_policyversion', 'sprk_procedure',
+                'sprk_invoicecorrection', 'sprk_invoicesubmission', 'sprk_iprenewal', 'sprk_iprightlink', 'sprk_ipwizardrun', 'sprk_policy', 'sprk_policyversion', 'sprk_procedure',
                 'sprk_procedureassignment', 'sprk_procedureversion', 'sprk_ruleset', 'sprk_signal', 'sprk_storedfile')
     }
 
@@ -192,7 +192,7 @@ Describe 'a simulated run' {
         # the canonical relationship name).
         $global:SimCpMasterOnlyTables = @('sprk_invoicesubmission', 'sprk_invoiceapproval', 'sprk_externalidentifier', 'sprk_invoicecorrection',
             'sprk_procedure', 'sprk_procedureversion', 'sprk_policy', 'sprk_policyversion', 'sprk_ruleset', 'sprk_procedureassignment',
-            'sprk_storedfile', 'sprk_ipwizardrun', 'sprk_iprightlink')
+            'sprk_storedfile', 'sprk_ipwizardrun', 'sprk_iprightlink', 'sprk_iprenewal')
         # Task 081: the tables a field-permission POST was sent for (the write list records only "POST fieldpermissions"), and no
         # real waiting: Ensure-FieldPermission's retry sleeps are shadowed so a refused grant fails fast instead of after two minutes.
         $global:SimCpPermissionPosts = [System.Collections.Generic.List[string]]::new()

@@ -578,7 +578,8 @@ jobs:
   # tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1 and tests/scripts/Publish-SolutionComponents.Tests.ps1 (theme and record-modal r3).
   # All three read checked-in files only and talk to nothing: fixtures under infrastructure/dataverse/ribbon, the SpaarkeMaster
   # ribbons and Solution.xml, the web resource scripts, RecordTableRules.cs and theme r3's command-bar standard (hence those sparse paths).
-  # Also six IP module suites (spaarke-ip-module-r1, 2026-12-12): Set-IpPartySchema, IpOwnerTeamPlacement, Set-IpRenewalSchema, Set-IpWizardRunSchema, Deploy-IpMatterManagementUi and Merge-IpCreateRibbon; they read checked-in scripts, config, the ribbon fixtures, docs/data-model and IpWizardRunWriter.cs (hence those sparse paths).
+  # Also six IP module suites (spaarke-ip-module-r1, 2026-12-12): Set-IpPartySchema, IpOwnerTeamPlacement, Set-IpRenewalSchema, Set-IpWizardRunSchema, Deploy-IpMatterManagementUi and Merge-IpCreateRibbon; they read checked-in scripts, config, the ribbon fixtures, docs/data-model, IpWizardRunWriter.cs and IpRenewalRowId.cs (hence those sparse paths).
+  # Also tests/scripts/Set-IpImportBatchDelete.Tests.ps1 (notes/import-batch-restrict.md): the five IP schema scripts and the solution source keep sprk_importbatchid Delete = Restrict.
   # --------------------------------------------------------------------------
   owner-teams-script-tests:
     needs: start-delay
@@ -601,6 +602,7 @@ jobs:
             src/client/webresources/js
             src/server/api/Sprk.Bff.Api/Services/RecordCreation
             src/server/api/Sprk.Bff.Api/Services/Ip
+            src/server/shared/Spaarke.Dataverse/Ip
             docs/data-model
             projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review
 
@@ -609,7 +611,7 @@ jobs:
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Set-IpPartySchema.Tests.ps1, tests/scripts/IpOwnerTeamPlacement.Tests.ps1, tests/scripts/Set-IpRenewalSchema.Tests.ps1, tests/scripts/Set-IpWizardRunSchema.Tests.ps1, tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1, tests/scripts/Merge-IpCreateRibbon.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1, tests/scripts/Set-IpPartySchema.Tests.ps1, tests/scripts/IpOwnerTeamPlacement.Tests.ps1, tests/scripts/Set-IpRenewalSchema.Tests.ps1, tests/scripts/Set-IpWizardRunSchema.Tests.ps1, tests/scripts/Deploy-IpMatterManagementUi.Tests.ps1, tests/scripts/Merge-IpCreateRibbon.Tests.ps1, tests/scripts/Set-IpImportBatchDelete.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------

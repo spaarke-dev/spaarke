@@ -5,18 +5,20 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 023 criterion 4 slice B (uac-r2 condition 2, 2026-12-09): a non-routine close is written by the writer identity,
-/// which field-level security does not stop the way it stops the caller. So none of the columns the stage change sets
-/// (<see cref="IpStageChange.StageChangeColumns"/>) may be field-secured (<c>IsSecured</c> = 1) while the stage change runs no caller
-/// field-level check, and the column set itself is pinned (a column added to it is re-reviewed here). Verified in DEV 2026-12-09 (read-only
-/// metadata): all 8 are <c>IsSecured</c> false.
+/// spaarke-ip-module-r1 task 023 criterion 4 slice B (uac-r2 condition 2, 2026-12-09; amended by DEF-40 (c), uac-r2 OQ-2, 2026-12-22): the stage
+/// change writes as the application, and a non-routine close as the writer identity, which field-level security does not stop the way it stops
+/// the caller. So a column the stage change sets (<see cref="IpStageChange.StageChangeColumns"/>) may be field-secured (<c>IsSecured</c> = 1) only while
+/// both writes exist behind the caller's record-rights check and take its result. That is read from the compiled code
+/// (<see cref="IpStageChangeAppWriteGuardTests.WritesRequireTheCallerRecordRightsCheck()"/>), never stated here. The column set itself is pinned (a
+/// column added to it is re-reviewed here). Verified in DEV 2026-12-09 (read-only metadata): all 8 are <c>IsSecured</c> false.
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI).
 /// </summary>
 /// <remarks>
 /// <para><b>Maintenance and limit.</b> The solution source carries the IP tables since task 046, so <see cref="NoStageChangeColumnIsSecured"/>
-/// scans the real <see cref="IpRightEntityXml"/> (the ratchet that failed once when the file landed is deleted). If a column must become
-/// secured, the stage change first needs a caller field-level check (and <see cref="CallerFieldLevelCheckExists"/> set with it), with
-/// uac-r2's sign-off.</para>
+/// scans the real <see cref="IpRightEntityXml"/> (the ratchet that failed once when the file landed is deleted). Securing a column is a live step with its
+/// own order (BFF first, then the lock; notes/def40-c-stage-change-shape.md §11). If the check is changed, this guard and
+/// <see cref="IpStageChangeAppWriteGuardTests"/> fail together: restore the check, or have uac-r2 review the change.</para>
+/// <para>The columns to be secured are three, together (uac-r2, 2026-12-22): the stage, the lifecycle and the closed reason (<see cref="ToBeSecured"/>).</para>
 /// </remarks>
 public class IpStageChangeFieldSecurityGuardTests
 {
@@ -26,8 +28,12 @@ public class IpStageChangeFieldSecurityGuardTests
         "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon",
     ];
 
-    /// <summary>Whether <see cref="IpStageChange"/> checks the caller's field-level access before the writer's update. It does not.</summary>
-    private const bool CallerFieldLevelCheckExists = false;
+    /// <summary>The columns the live step secures in one run.</summary>
+    private static readonly string[] ToBeSecured = ["sprk_closedreasonid", "sprk_lifecycle", "sprk_stageid"];
+
+    /// <summary>The one decision: the columns that are secured although the stage change's writes do not require the caller's record-rights check.</summary>
+    internal static List<string> SecuredWithoutTheCheck(string entityXml, IEnumerable<string> columns, bool writesRequireTheCheck) =>
+        writesRequireTheCheck ? [] : SecuredColumns(entityXml, columns);
 
     private static string IpRightEntityXml =>
         Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", "sprk_ipright", "Entity.xml");
@@ -39,7 +45,7 @@ public class IpStageChangeFieldSecurityGuardTests
         Assert.All(IpStageChange.NonRoutineCloseColumns, c => Assert.Contains(c, IpStageChange.StageChangeColumns));
     }
 
-    [Fact(DisplayName = "IP stage change: no stage-change column is field-secured in the solution source without a caller field-level check")]
+    [Fact(DisplayName = "IP stage change: no stage-change column is field-secured in the solution source unless its writes require the caller's record-rights check")]
     public void NoStageChangeColumnIsSecured()
     {
         Assert.True(File.Exists(IpRightEntityXml), "Entities/sprk_ipright/Entity.xml is missing from the solution source (task 046 put it there).");
@@ -50,10 +56,27 @@ public class IpStageChangeFieldSecurityGuardTests
             "The solution source's sprk_ipright Entity.xml does not define a column the IP stage change writes, so the field-security scan below "
             + "would pass without checking it (renamed, or dropped by a bad export):\n  " + string.Join("\n  ", missing));
 
-        var secured = SecuredColumns(xml, IpStageChange.StageChangeColumns);
-        Assert.True(CallerFieldLevelCheckExists || secured.Count == 0,
-            "A column the IP stage change writes as the writer identity is field-secured, and the change runs no caller field-level check:\n  "
-            + string.Join("\n  ", secured));
+        var secured = SecuredWithoutTheCheck(xml, IpStageChange.StageChangeColumns, IpStageChangeAppWriteGuardTests.WritesRequireTheCallerRecordRightsCheck());
+        Assert.True(secured.Count == 0,
+            "A column the IP stage change writes as the application or the writer identity is field-secured, and those writes do not require the caller's "
+            + "record-rights check:\n  " + string.Join("\n  ", secured));
+    }
+
+    [Fact(DisplayName = "IP stage change field security controls: a secured column fires when the check is removed from the write, not while it is there; an unsecured one never")]
+    public void ASecuredColumnIsAllowedOnlyWithTheCheck()
+    {
+        var secured = EntityXml(ToBeSecured.Select(c => (c, 1)).ToArray());
+        var unsecured = EntityXml(ToBeSecured.Select(c => (c, 0)).ToArray());
+        bool WithTheCheck(string fixture) => IpStageChangeAppWriteGuardTests.FixtureWritesRequireTheCheck(fixture);
+
+        Assert.All(ToBeSecured, c => Assert.Contains(c, IpStageChange.StageChangeColumns));
+        Assert.Equal(ToBeSecured,
+            SecuredWithoutTheCheck(secured, ExpectedColumns, WithTheCheck(nameof(IpStageChangeUncheckedWriteFixture))).OrderBy(c => c, StringComparer.Ordinal));
+        // Each alone fires too (the stage as much as the other two).
+        Assert.All(ToBeSecured, c => Assert.Equal([c],
+            SecuredWithoutTheCheck(EntityXml((c, 1)), ExpectedColumns, WithTheCheck(nameof(IpStageChangeUncheckedWriteFixture)))));
+        Assert.Empty(SecuredWithoutTheCheck(secured, ExpectedColumns, WithTheCheck(nameof(IpStageChangeShippedFixture))));
+        Assert.Empty(SecuredWithoutTheCheck(unsecured, ExpectedColumns, WithTheCheck(nameof(IpStageChangeUncheckedWriteFixture))));
     }
 
     [Fact(DisplayName = "IP stage change field security control (must fire): the scan fails when the right's source lacks a stage-change column, or points at a copy without it")]

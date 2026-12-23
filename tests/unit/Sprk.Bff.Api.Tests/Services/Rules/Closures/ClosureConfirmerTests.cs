@@ -25,7 +25,7 @@ public sealed class ClosureConfirmerTests
     private Entity Held => _rig.Rows[ClosureTestRig.HeldItem];
 
     private Task<ConfirmResult> ConfirmAsync(Guid? by = null) =>
-        _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), by ?? ClosureTestRig.Person, CancellationToken.None);
+        _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(by), CancellationToken.None);
 
     private Task<Guid?> ConfirmerAsync() => _rig.Runs().ConfirmerOfAsync(Intent, CancellationToken.None);
 
@@ -315,7 +315,7 @@ public sealed class ClosureConfirmerTests
         }
 
         var result = how == "right-mismatch"
-            ? await _rig.Service((_, _, _) => Task.FromResult(ActionRightCheck.Mismatch)).ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), ClosureTestRig.Person, CancellationToken.None)
+            ? await _rig.Service((_, _, _) => Task.FromResult(ActionRightCheck.Mismatch)).ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(), CancellationToken.None)
             : await ConfirmAsync();
 
         result.Refusal.Should().NotBeNull();
@@ -392,7 +392,7 @@ public sealed class ClosureConfirmerTests
         await cts.CancelAsync();
         _rig.RunUpdateFault = new OperationCanceledException(cts.Token);
 
-        var act = () => _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), ClosureTestRig.Person, cts.Token);
+        var act = () => _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(), cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }

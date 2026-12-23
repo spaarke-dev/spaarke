@@ -103,9 +103,9 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
 
         var record = preview.Intents.Should().ContainSingle(i => i.Alternative == "DoNotPayRecord").Subject;
         record.MemberKey.Should().EndWith("/do-not-pay");
-        record.Explanation.Should().Contain("created only if the IP record confirms that the renewal is abandoned");
+        record.Explanation.Should().Contain("An execution creates this closed record only if the IP module confirms that the renewal is abandoned");
         var open = preview.Intents.Where(i => i.Alternative == "OpenTasks").ToList();
-        open.Should().NotBeEmpty().And.OnlyContain(i => i.Explanation.Contains("created if the IP record does not confirm that the renewal is abandoned"));
+        open.Should().NotBeEmpty().And.OnlyContain(i => i.Explanation.Contains("An execution creates the open Tasks if the IP module does not confirm that the renewal is abandoned"));
         preview.Intents.Where(i => i.Kind != "CreateTask").Should().OnlyContain(i => i.Alternative == null);
 
         // No RaiseRenewal handler answers here (the switch off): the commit creates the open side and says why the record was not created.

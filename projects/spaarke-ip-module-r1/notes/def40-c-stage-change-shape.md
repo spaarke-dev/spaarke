@@ -80,7 +80,12 @@ Every row a caller's PATCH could be refused on is asked or needs no check, apart
 | Decision Record (non-routine close) | the person (`sprk_confirmedby`) | unchanged |
 | Approval stamp (Approved to file) | the approver | unchanged |
 
-**Who reads Modified By on a right?** No reader found in source:
+**Who reads Modified By on a right?** One reader in source could, and nothing reaches it for a right today:
+- `DecisionRecordWriter.ReadChangedByAsync` reads it on the subject of any Signal that the nightly pass closes because its condition cleared
+  (`SignalReevaluationJob`), to name who changed it. That needs a policy that raises Signals on a right, and none is in the repository today. Once one is, that record
+  says the person is unknown for a right last changed by one of these writes, so settle who it should name before such a policy ships.
+
+Otherwise none was found:
 - The right's forms and views do not name it; the only match in its folder is the column definition.
 - The grid and record-header defaults skip it (`DataGrid/configResolution.ts:427`, `RecordHeader/configResolution.ts:542`), and membership excludes it (`MembershipOptions.cs:268`).
 - The engine and renewal code read it on their own rows (runs, creating Actions, renewals), not on the right.
@@ -218,3 +223,7 @@ These win over the text above where they differ.
 3. **An approver out of reach** gets its own refusal the person can act on. An unknown approver and one they can't use get the same answer.
 4. **The PR states the changed answers** (404 and 429 becoming 500), and the 500's wording tells the person to reload before trying again.
 5. All 12 mutants run before the push; two Opus passes at the head.
+
+**Added 2026-12-22 (uac-r2's later ruling):** the columns to secure are THREE, in one live step: `sprk_stageid`, `sprk_lifecycle` and `sprk_closedreasonid`. Where §10 and §11 name two, read three. What `-Verify` must prove: `def40-c-notes.md` §5.
+
+**Added 2026-12-22 (uac-r2):** the stage, key-field and base-date changes compare the three values the caller read with the application's read of the same version, after the caller's rights are confirmed and before any rule or write. A difference is 500 `ip_check_failed`, a moved version the ordinary 409. Built as `def40-c-notes.md` §1 describes.

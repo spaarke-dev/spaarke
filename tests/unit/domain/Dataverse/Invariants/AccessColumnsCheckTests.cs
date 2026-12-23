@@ -34,7 +34,9 @@ public class AccessColumnsCheckTests
             Guid.Parse("10000000-0000-0000-0000-000000000001"), null),
         "corr-row-2");
 
-    private static readonly RecordInvariantRegistry Registry = new(RecordInvariants.Entries, []);
+    // Slice 4c: every entry, with row 10's taken fact loaded (no event number is taken), so a Create of a number table that
+    // carries a legacy number (Create) is decided by rows 1 and 2 here.
+    private static readonly RecordInvariantRegistry Registry = RecordNumberFixture.Registry;
 
     // ── The per-table inputs, pinned against the BFF ──────────────────────────────────────────────────────────────────
 
@@ -326,10 +328,11 @@ public class AccessColumnsCheckTests
         var row = new Entity(table);
         foreach (var column in columns)
             row[column] = "value";
-        return new InvariantRow(row, InvariantOperation.Create)
+        // Slice 4c: a number table's Create carries a legacy number, as the source must (row 10).
+        return RecordNumberFixture.WithLegacyNumber(new InvariantRow(row, InvariantOperation.Create)
         {
             SuppliedColumns = columns.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
-        };
+        });
     }
 
     private static InvariantRow Update(string table, params string[] columns)

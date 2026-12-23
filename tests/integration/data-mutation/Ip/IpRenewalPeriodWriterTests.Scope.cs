@@ -30,7 +30,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
     private async Task AssertRefusedScopeOffAsync()
     {
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.ScopeOffCode, IpRenewalPeriodStanding.Open));
         IpRenewalPeriodRules.ScopeOffCode.Should().Be("ip_renewal.scope_off", "W5's code, one spelling");
@@ -62,7 +62,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         SetScope(rightScope, IpFactCodes.RenewalScopeOff);
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         _renewals.Should().ContainKey(IdOf(4));
@@ -99,7 +99,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         SetScope(right, family);
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written, "Monitor only still records periods; it only decides nothing");
     }
@@ -107,11 +107,11 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task AnOpenPeriod_ReSentAfterTheScopeTurnsOff_IsRefused_AndNotUpdated()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         SetScope(IpFactCodes.RenewalScopeOff, null);
         _transactions.Clear();
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
 
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.ScopeOffCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();

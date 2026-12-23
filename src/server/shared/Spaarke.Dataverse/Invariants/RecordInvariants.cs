@@ -7,7 +7,10 @@ namespace Spaarke.Dataverse.Invariants;
 /// <see cref="RecordInvariantRegistry"/> runs for the bulk path. Step 4a registers contract row 1
 /// (<see cref="ServerOwnedColumnsCheck"/>) for each table in <see cref="RecordColumnSets.R1TableColumnPolicies"/> (six tables;
 /// <c>sprk_organization</c> waits for its <c>RecordTableRule</c>, Q-F5); slice 4b registers contract row 2
-/// (<see cref="AccessColumnsCheck"/>) for the same tables, after row 1; later slices add their rows here.
+/// (<see cref="AccessColumnsCheck"/>) for the same tables, after row 1; slice 4c registers contract row 9
+/// (<see cref="SearchIndexColumnsCheck"/>) for <see cref="RecordColumnSets.R1SearchIndexedTables"/> and contract row 10
+/// (<see cref="RecordNumberCheck"/>) for the tables in <see cref="RecordColumnSets.R1RecordNumberPrefixes"/>, after row 2; later
+/// slices add their rows here.
 /// </summary>
 /// <remarks>
 /// The BFF does not register these: its single path calls each extracted pure function itself (row 1:
@@ -18,16 +21,29 @@ namespace Spaarke.Dataverse.Invariants;
 public static class RecordInvariants
 {
     /// <summary>
-    /// Every entry: per R1 table, in ordinal table order, the row-1 check then the row-2 check. Immutable (uac-r2 condition iv):
+    /// Every entry: per R1 table, in ordinal table order, the row-1 check, the row-2 check, then (where the table has them) the
+    /// row-9 check and the row-10 check, in their order. Immutable (uac-r2 condition iv):
     /// an <see cref="ImmutableArray{T}"/>, so no caller can cast it back to a list and add, remove or replace an entry.
     /// </summary>
     public static IReadOnlyList<InvariantEntry> Entries { get; } =
         RecordColumnSets.R1TableColumnPolicies
             .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-            .SelectMany(pair => new[]
-            {
-                new InvariantEntry(pair.Key, ServerOwnedColumnsCheck.Order, new ServerOwnedColumnsCheck(pair.Key, pair.Value)),
-                new InvariantEntry(pair.Key, AccessColumnsCheck.Order, new AccessColumnsCheck(pair.Key, pair.Value)),
-            })
+            .SelectMany(pair => EntriesOf(pair.Key, pair.Value))
             .ToImmutableArray();
+
+    /// <summary>One table's entries, in order: rows 1 and 2 always; row 9 on a search-indexed table; row 10 on a number table.</summary>
+    private static IEnumerable<InvariantEntry> EntriesOf(string table, TableColumnPolicy policy)
+    {
+        yield return new InvariantEntry(table, ServerOwnedColumnsCheck.Order, new ServerOwnedColumnsCheck(table, policy));
+        yield return new InvariantEntry(table, AccessColumnsCheck.Order, new AccessColumnsCheck(table, policy));
+        if (RecordColumnSets.R1SearchIndexedTables.Contains(table))
+        {
+            yield return new InvariantEntry(table, SearchIndexColumnsCheck.Order, new SearchIndexColumnsCheck(table));
+        }
+
+        if (RecordColumnSets.R1RecordNumberPrefixes.ContainsKey(table))
+        {
+            yield return new InvariantEntry(table, RecordNumberCheck.Order, new RecordNumberCheck(table, policy));
+        }
+    }
 }

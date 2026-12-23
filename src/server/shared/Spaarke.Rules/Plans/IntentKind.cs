@@ -52,12 +52,15 @@ public enum PlanEventKind
 /// </summary>
 public enum PlanAlternative
 {
-    /// <summary>The closed do-not-pay record (<see cref="CreateTaskIntent.ClosedOutcome"/>): created when IP confirms that the period stands abandoned.</summary>
+    /// <summary>
+    /// The closed do-not-pay record (<see cref="CreateTaskIntent.ClosedOutcome"/>): created when IP confirms that the period stands abandoned and
+    /// no Task of the other side exists yet.
+    /// </summary>
     DoNotPayRecord,
 
     /// <summary>
-    /// The period's ordinary open due and grace Tasks, under their ordinary member keys: created when IP does not confirm it. When IP says the
-    /// period is already finished, neither side is created.
+    /// The period's ordinary open due and grace Tasks, under their ordinary member keys: created when IP does not confirm it, or is not
+    /// asked because renewals are switched off. When IP says the period is already finished, refuses it or cannot answer, neither side is created.
     /// </summary>
     OpenTasks,
 }

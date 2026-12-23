@@ -256,7 +256,7 @@ public class OfficeEmailAttachmentsAddReviewTests
 
         Fixture.EmailCapture.Set(new OfficeVersionSaveOptionalSwapsHost.EmailCaptureArrangement(
             new EmailUploadCaptureService(
-                communications.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
+                communications.Object, resolver, EmailCaptureEnrichmentQueue.Accepting(), EmailCaptureEnrichmentQueue.NoScope, ownership,
                 NullLogger<EmailUploadCaptureService>.Instance)));
         Fixture.Communications.Set(communications.Object);
     }

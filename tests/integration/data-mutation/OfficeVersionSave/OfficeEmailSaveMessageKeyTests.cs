@@ -199,7 +199,7 @@ public class OfficeEmailSaveMessageKeyTests
         Fixture.UseNewWorld();
         Fixture.EmailCapture.Set(new OfficeVersionSaveOptionalSwapsHost.EmailCaptureArrangement(
             new EmailUploadCaptureService(
-                dataverse.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
+                dataverse.Object, resolver, EmailCaptureEnrichmentQueue.Accepting(), EmailCaptureEnrichmentQueue.NoScope, ownership,
                 NullLogger<EmailUploadCaptureService>.Instance),
             resolver,
             dataverse.Object,

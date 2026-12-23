@@ -354,6 +354,9 @@ internal sealed class MissWorld
         /// <summary>When set, the create answers this outcome and writes nothing.</summary>
         public EngineEventCreateOutcome? Answer { get; set; }
 
+        /// <summary>Runs after a holder was found (a row deleted before it is read again).</summary>
+        public Action? AfterFind { get; set; }
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
             EngineEventCreator.BodyOf(route, create);
@@ -394,7 +397,9 @@ internal sealed class MissWorld
         {
             var row = world.Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == intentKey);
             // Task 405a: the creator's own verdict on the stored row (creator only; resumable when nobody else modified it).
-            return System.Threading.Tasks.Task.FromResult(row is null ? null : EngineEventCreator.HolderOf(row, world.AppIdentity));
+            var holder = row is null ? null : EngineEventCreator.HolderOf(row, world.AppIdentity);
+            AfterFind?.Invoke();
+            return System.Threading.Tasks.Task.FromResult(holder);
         }
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) =>

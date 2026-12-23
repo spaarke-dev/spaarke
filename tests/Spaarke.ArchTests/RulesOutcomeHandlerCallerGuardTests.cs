@@ -172,7 +172,7 @@ internal static class RaiseRenewalForgedIntentProbes
 
     /// <summary>Constructs a handler over a W3 writer it was given.</summary>
     internal static Task<OutcomeApplyResult> ThroughAConstructedHandler(IpRenewalPeriodWriter writer, OutcomeContext context, CancellationToken ct) =>
-        new RaiseRenewalHandler(writer, Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions()), NullLogger<RaiseRenewalHandler>.Instance).ApplyAsync(context, OutcomeApplyMode.Apply, ct);
+        new RaiseRenewalHandler(writer, null!, Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions()), NullLogger<RaiseRenewalHandler>.Instance).ApplyAsync(context, OutcomeApplyMode.Apply, ct);
 }
 
 /// <summary>CONTROL (task 405a F4): two methods of one type call a handler; only <see cref="Allowed"/> is listed. Never called.</summary>

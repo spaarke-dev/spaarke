@@ -80,7 +80,13 @@ internal static class EngineTaskRow
     /// whose intent key is the CreateTask intent id of (Action, its rule key, its member key) for that version or an earlier one
     /// (<see cref="CreatingVersionOf(string, Guid, string, int, string)"/>). Null otherwise. No type code is asked here.
     /// </summary>
-    internal static int? CreatingVersionOf(Entity row, Guid actionId)
+    internal static int? CreatingVersionOf(Entity row, Guid actionId) => CreatingVersionOf(row, actionId, Spaarke.Rules.Plans.IntentKind.CreateTask);
+
+    /// <summary>
+    /// <see cref="CreatingVersionOf(Entity, Guid)"/> for a row another kind of intent created: task 405b asks it of a renewal period's claim row, whose
+    /// key is the <see cref="Spaarke.Rules.Plans.IntentKind.RaiseRenewal"/> intent id. The kind is part of the key, so a Task's key never passes for a claim's.
+    /// </summary>
+    internal static int? CreatingVersionOf(Entity row, Guid actionId, Spaarke.Rules.Plans.IntentKind kind)
     {
         ArgumentNullException.ThrowIfNull(row);
         if (!EngineEventColumns.IsEngineStamped(row)
@@ -92,7 +98,7 @@ internal static class EngineTaskRow
 
         return CreatingVersionOf(
             row.GetAttributeValue<string>(EngineEventColumns.IntentKey), actionId, row.GetAttributeValue<string>(EngineEventColumns.RuleKey), version,
-            row.GetAttributeValue<string>(EngineEventColumns.MemberKey));
+            row.GetAttributeValue<string>(EngineEventColumns.MemberKey), kind);
     }
 
     /// <summary>
@@ -101,7 +107,11 @@ internal static class EngineTaskRow
     /// to <see cref="MaxRuleVersion"/>, a value the id cannot be computed from, or no match. An empty Action id is NOT refused here (the
     /// recalculation callers never pass one); <c>EngineTaskOrigin</c> refuses it before asking.
     /// </summary>
-    internal static int? CreatingVersionOf(string? intentKey, Guid actionId, string? ruleKey, int version, string? memberKey)
+    internal static int? CreatingVersionOf(string? intentKey, Guid actionId, string? ruleKey, int version, string? memberKey) =>
+        CreatingVersionOf(intentKey, actionId, ruleKey, version, memberKey, Spaarke.Rules.Plans.IntentKind.CreateTask);
+
+    private static int? CreatingVersionOf(
+        string? intentKey, Guid actionId, string? ruleKey, int version, string? memberKey, Spaarke.Rules.Plans.IntentKind kind)
     {
         if (string.IsNullOrWhiteSpace(intentKey) || string.IsNullOrWhiteSpace(ruleKey) || string.IsNullOrWhiteSpace(memberKey)
             || version < 1 || version > MaxRuleVersion)
@@ -115,7 +125,7 @@ internal static class EngineTaskRow
             for (var v = version; v >= 1; v--)
             {
                 if (string.Equals(intentKey,
-                        Spaarke.Rules.Plans.IntentId.Compute(action, ruleKey, v, Spaarke.Rules.Plans.IntentKind.CreateTask, memberKey), StringComparison.Ordinal))
+                        Spaarke.Rules.Plans.IntentId.Compute(action, ruleKey, v, kind, memberKey), StringComparison.Ordinal))
                 {
                     return v;
                 }

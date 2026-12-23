@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
@@ -27,5 +28,14 @@ public static partial class RulesModule
         // rules.evaluate job it runs in and IP's in-process W3 seam (no endpoint, ADR-052). Its W3 calls are pinned to its ApplyAsync
         // (IpRenewalPeriodWriterCallerGuardTests). Justification (CLAUDE.md section 11) in the type's remarks.
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IOutcomeHandler, RaiseRenewalHandler>());
+
+        // Task 405b: the engine's answer to IP's "was this renewal Task closed as paid?", in place of IP's stub, which confirms nothing (IpModule adds
+        // the stub before this module runs). It answers NotKnown while the renewals switch is off. Justification (section 11) in the type's remarks.
+        services.Replace(ServiceDescriptor.Scoped<IIpRenewalTaskConfirmation, EngineRenewalTaskConfirmation>());
+
+        // Task 405b part 2: the entry IP's gateway calls when a renewal period is recorded as paid, instructed to lapse or lapsed. One concrete class, no
+        // interface (ADR-010); scoped, as the writer and the enqueuer it uses. It answers Unavailable while the renewals switch is off. Its callers are pinned
+        // (IpRenewalCompletionIntakeCallerGuardTests). Placement and justification (CLAUDE.md sections 10 and 11) in the type's remarks.
+        services.AddScoped<IpRenewalCompletionIntake>();
     }
 }

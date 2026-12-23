@@ -97,6 +97,14 @@ public sealed class SharedColumnSetNoCopyGuardTests
             [nameof(RecordColumnSets.OrganizationAccessColumns)] = RecordColumnSets.OrganizationAccessColumns,
             [nameof(RecordColumnSets.OwnerColumns)] = RecordColumnSets.OwnerColumns,
             [nameof(RecordColumnSets.CreatorColumns)] = RecordColumnSets.CreatorColumns,
+
+            // Data-onboarding task 015 slice 4c: the new column refusal set. Not listed, by this guard's scope (column refusal sets,
+            // uac-r2 clarification a): the TABLE sets R1SearchIndexedTables and R1RecordNumberTablesWithoutKey (like
+            // R1SecureRootTables), because any set of table names holding two of matter, project, event and document matches them
+            // (15 such sets in src/server on 2026-12-21: chat contexts, signal tables, share synchronisers), none a copy; they are
+            // pinned to the BFF instead (SearchIndexColumnsCheckTests, RecordNumberCheckTests). R1RecordNumberPrefixes is a
+            // table-to-prefix map, not a set.
+            [nameof(RecordColumnSets.SearchIndexColumns)] = RecordColumnSets.SearchIndexColumns,
         };
         foreach (var (table, columns) in RecordColumnSets.BffOwnedCommunicationColumns.OrderBy(e => e.Key, StringComparer.Ordinal))
             sets[$"{nameof(RecordColumnSets.BffOwnedCommunicationColumns)}[{table}]"] = columns;
@@ -433,6 +441,8 @@ public sealed class SharedColumnSetNoCopyGuardTests
     [InlineData("internal static ISet<string> Columns => new SortedSet<string> { \"sprk_createdbycontact\", \"sprk_requestedby\" };", "CreatorColumns")]
     [InlineData("internal static void M() { IReadOnlySet<string> local = [\"sprk_filepath\", \"sprk_driveitemid\"]; }", "BffOwnedDocumentColumns")]
     [InlineData("internal static void M() { var local = [\"sprk_filepath\", \"sprk_driveitemid\"].ToHashSet(); }", "BffOwnedDocumentColumns")]
+    [InlineData("internal static readonly IReadOnlySet<string> Columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { \"sprk_ai_search_index\", \"SPRK_SearchIndexName\" };", "SearchIndexColumns")]
+    [InlineData("internal static void M() { var local = [\"sprk_ai_search_index\", \"sprk_searchindexname\"].ToHashSet(); }", "SearchIndexColumns")]
     public void TwoLiteralMembers_Fire(string member, string set)
     {
         var fixture = Source("src/server/api/Fixture/Planted.cs", $$"""
@@ -476,6 +486,32 @@ public sealed class SharedColumnSetNoCopyGuardTests
 
         Assert.Contains(copies, c => c.Set == "DocumentLinkColumns");
         Assert.Contains(copies, c => c.Set == "CreatorColumns");
+    }
+
+    [Fact(DisplayName = "Task 015 4c: a planted SET of the two search-index constants fires, as SearchIndexNameResolver names them (must-fire control)")]
+    public void TheSearchIndexConstants_Fire()
+    {
+        var holder = Source("src/server/api/Fixture/Resolver.cs", """
+            namespace Fixture;
+            internal static class SearchIndexNameResolver
+            {
+                internal const string LookupColumn = "sprk_ai_search_index";
+                internal const string LegacyTextColumn = "sprk_searchindexname";
+            }
+            """);
+        var planted = Source("src/server/api/Fixture/Planted.cs", """
+            namespace Fixture;
+            internal static class Planted
+            {
+                internal static readonly IReadOnlySet<string> Index =
+                    new HashSet<string>(StringComparer.OrdinalIgnoreCase) { SearchIndexNameResolver.LookupColumn, SearchIndexNameResolver.LegacyTextColumn };
+            }
+            """);
+
+        var copies = Copies([planted], [holder, planted]);
+
+        Assert.Contains(copies, c => c.Set == "SearchIndexColumns" && c.Members.Count == 2);
+        Assert.Empty(Copies([Planted("internal static readonly IReadOnlySet<string> Columns = [\"sprk_ai_search_index\", \"sprk_name\"];")], [HolderSource]));
     }
 
     [Theory(DisplayName = "Task 015 4b: a single member, a single constant, two members of DIFFERENT sets, or a logger call does not fire (must-not-fire control)")]

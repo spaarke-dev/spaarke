@@ -6,6 +6,7 @@
  *  - three Tasks with one the server refuses: "2 closed, 1 not closed", each row says which, and the failed row gives its plain reason;
  *  - the request carries one item per Task (its own right) and the one outcome;
  *  - NEGATIVE: a call that fails as a whole shows its reason once, no rows and no "closed" count;
+ *  - a Task that is closed and not finished is counted and named on its own and can be retried; a renewal Task that needs a date gets one;
  *  - nothing selected or no outcome in common offers nothing; every control works from the keyboard.
  */
 
@@ -16,7 +17,7 @@ import userEvent from '@testing-library/user-event';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 import { BulkQuickClose, commonOutcomes } from '../BulkQuickClose';
 import type { BulkCloseTask } from '../BulkQuickClose';
-import type { DocketBulkResult } from '../docketClosingService';
+import type { DocketBulkItemResult, DocketBulkResult } from '../docketClosingService';
 import { closed, failed, makeService, renderWithTheme, TASK, TASK_B, TASK_C } from './docketTestKit';
 
 const RIGHT_A = '20000000-0000-4000-8000-00000000000a';
@@ -169,6 +170,104 @@ describe('BulkQuickClose', () => {
     await user.keyboard('{Enter}');
     await screen.findByText(/not closed/);
     expect(service.closeBulk.mock.calls[0][0].every((i: { outcome: string }) => i.outcome === 'Waived')).toBe(true);
+  });
+});
+
+describe('BulkQuickClose: closed, not finished (task 405b)', () => {
+  const item = (taskId: string, errorCode: string | null, status = errorCode === null ? 200 : 503): DocketBulkItemResult => ({
+    taskId,
+    result: errorCode === null ? 'succeeded' : 'failed',
+    status,
+    errorCode,
+    close: errorCode === null ? closed({ taskId }) : null,
+  });
+  const answer = (...items: DocketBulkItemResult[]) => ({
+    ok: true as const,
+    value: { items, succeeded: items.filter(i => i.result === 'succeeded').length, failed: items.filter(i => i.result !== 'succeeded').length },
+  });
+  const rowsOf = () => within(screen.getByRole('list', { name: 'Results for each task' })).getAllByRole('listitem');
+  async function closeAll(service: ReturnType<typeof makeService>, onDone?: jest.Mock) {
+    renderWithTheme(<BulkQuickClose service={service} tasks={tasks} onDone={onDone} today="2027-01-20" />);
+    await pick('Completed');
+    fireEvent.click(screen.getByRole('button', { name: 'Close 3 tasks' }));
+    await screen.findByRole('list', { name: 'Results for each task' });
+  }
+
+  it('counts and names it on its own, and retries only the Tasks a retry can finish', async () => {
+    const service = makeService({});
+    service.closeBulk
+      .mockResolvedValueOnce(answer(item(TASK, 'rules.closure.renewal_not_recorded'), item(TASK_B, 'rules.closure.renewal_refused', 422), item(TASK_C, 'rules.closure.decision_member', 400)))
+      .mockResolvedValueOnce(answer(item(TASK, null)));
+    const onDone = jest.fn();
+    await closeAll(service, onDone);
+
+    expect(screen.getByText('0 closed as Completed, 2 closed, not finished, 1 not closed')).toBeInTheDocument();
+    expect(within(rowsOf()[0]).getByText('Closed, not finished')).toBeInTheDocument();
+    expect(within(rowsOf()[0]).getByText(/isn't recorded as paid yet/)).toBeInTheDocument();
+    expect(within(rowsOf()[1]).getByText('Closed, not finished')).toBeInTheDocument();
+    expect(within(rowsOf()[2]).getByText('Not closed')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry 1 unfinished task' }));
+    expect(await screen.findByText('1 closed as Completed, 1 closed, not finished, 1 not closed')).toBeInTheDocument();
+    expect(service.closeBulk).toHaveBeenLastCalledWith([{ taskId: TASK, outcome: 'Completed', rightId: RIGHT_A }]);
+    expect(within(rowsOf()[0]).getByText('Closed')).toBeInTheDocument();
+    expect(rowsOf()).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull();
+    expect(onDone).toHaveBeenCalledTimes(2);
+  });
+
+  it('a retry that fails as a whole says why, changes no row and can be repeated', async () => {
+    const service = makeService({});
+    service.closeBulk
+      .mockResolvedValueOnce(answer(item(TASK, 'rules.closure.completion_not_enqueued'), item(TASK_B, 'rules.closure.renewal_not_recorded'), item(TASK_C, null)))
+      .mockResolvedValueOnce(failed(null, null, 'The server could not be reached. Check your connection and try again.'));
+    await closeAll(service);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry 2 unfinished tasks' }));
+    expect(within(await screen.findByRole('alert')).getByText(/could not be reached/)).toBeInTheDocument();
+    expect(screen.getByText('1 closed as Completed, 2 closed, not finished, 0 not closed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry 2 unfinished tasks' })).toBeEnabled();
+  });
+
+  it('asks one date for the Tasks that need one, sends it for those only, and retries with the same date', async () => {
+    const service = makeService({});
+    service.closeBulk
+      .mockResolvedValueOnce(answer(item(TASK, null), item(TASK_B, 'rules.closure.completed_date_required', 400), item(TASK_C, 'rules.closure.completed_date_required', 400)))
+      .mockResolvedValueOnce(answer(item(TASK_B, null), item(TASK_C, 'rules.closure.renewal_not_recorded')))
+      .mockResolvedValueOnce(answer(item(TASK_C, null)));
+    await closeAll(service);
+
+    expect(screen.getByText('1 closed as Completed, 2 not closed')).toBeInTheDocument();
+    const send = screen.getByRole('button', { name: 'Close 2 tasks with this date' });
+    expect(send).toBeDisabled();
+    const date = screen.getByLabelText('Completion date');
+    expect(date).toHaveAttribute('max', '2027-01-20');
+    fireEvent.change(date, { target: { value: '2027-01-15' } });
+    fireEvent.click(send);
+    expect(await screen.findByText('2 closed as Completed, 1 closed, not finished, 0 not closed')).toBeInTheDocument();
+    expect(service.closeBulk).toHaveBeenLastCalledWith([
+      { taskId: TASK_B, outcome: 'Completed', rightId: RIGHT_B, completedDate: '2027-01-15' },
+      { taskId: TASK_C, outcome: 'Completed', rightId: RIGHT_C, completedDate: '2027-01-15' },
+    ]);
+    expect(screen.queryByLabelText('Completion date')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry 1 unfinished task' }));
+    expect(await screen.findByText('3 closed as Completed, 0 not closed')).toBeInTheDocument();
+    expect(service.closeBulk).toHaveBeenLastCalledWith([
+      { taskId: TASK_C, outcome: 'Completed', rightId: RIGHT_C, completedDate: '2027-01-15' },
+    ]);
+  });
+
+  it('keeps the date field when the date itself is refused', async () => {
+    const service = makeService({});
+    service.closeBulk
+      .mockResolvedValueOnce(answer(item(TASK, null), item(TASK_B, null), item(TASK_C, 'rules.closure.completed_date_required', 400)))
+      .mockResolvedValueOnce(answer(item(TASK_C, 'rules.closure.completion_before_task', 400)));
+    await closeAll(service);
+    fireEvent.change(screen.getByLabelText('Completion date'), { target: { value: '2020-01-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close 1 task with this date' }));
+    expect(await screen.findByText("A completion date can't be before the Task was created.")).toBeInTheDocument();
+    expect(screen.getByLabelText('Completion date')).toBeEnabled();
   });
 });
 

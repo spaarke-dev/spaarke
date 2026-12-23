@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -7,6 +10,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Xunit;
@@ -15,7 +19,8 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 411c R3, uac-r2 condition 4: <c>sprk_event.sprk_engineright</c> (the right an engine row is about) is set
-/// once, by the engine creator, from a right the caller verified. Three pins, each with must-fire controls:
+/// once, by the engine creator, from a right the caller verified. Three pins, each with must-fire controls (and a fourth on the same create
+/// record, task 405c: who may create a row already closed, section 1c):
 /// <list type="number">
 /// <item><b>Who names the right (IL).</b> Only the four reviewed create sites build an <see cref="EngineEventCreate"/> (whose
 /// <see cref="EngineEventCreate.EngineRightId"/> the creator binds): <see cref="PlanExecutor"/> (the job-verified right),
@@ -92,6 +97,8 @@ public class EngineRightStampGuardTests
     /// <c>NoActionRightSource</c>, which answers Unavailable, so it runs nothing); recalculation's matched Task's own right
     /// (<c>TaskEngineRightAsync</c>, ruling C), passed through <see cref="FieldWriteRequest.EngineRightId"/> to
     /// <see cref="UpdateFieldHandler"/>, the one builder of a held change's request. No code re-points a request's right with a <c>with</c>.
+    /// Task 405b part 2: a renewal period's completion takes its right from the intake (the right its verified claim row carries) or from the
+    /// RaiseRenewal handler (the run's own right).
     /// </summary>
     private static readonly (Type Target, string Member, Type[] Allowed)[] RightOrigins =
     [
@@ -101,6 +108,8 @@ public class EngineRightStampGuardTests
         (typeof(FieldWriteRequest), "set_" + nameof(FieldWriteRequest.EngineRightId), [typeof(RecalculationService)]),
         (typeof(HeldFieldChangeRequest), ".ctor", [typeof(UpdateFieldHandler)]),
         (typeof(HeldFieldChangeRequest), "set_" + nameof(HeldFieldChangeRequest.EngineRightId), []),
+        (typeof(RenewalPeriodCompletion), ".ctor", [typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler)]),
+        (typeof(RenewalPeriodCompletion), "set_" + nameof(RenewalPeriodCompletion.RightId), []),
     ];
 
     [Fact(DisplayName = "411c condition 4: a create site's right is handed to it only from a verified source (the job, the interactive right source, recalculation's Task read)")]
@@ -136,6 +145,79 @@ public class EngineRightStampGuardTests
             .Distinct()
             .ToArray();
 
+    // ── 1c. Who creates a row already closed (task 405c) ──
+
+    /// <summary>
+    /// The one method that may name the closed part of an engine create: <c>PlanExecutor.ClaimOf</c>, compared by metadata identity, so an
+    /// overload or a lambda inside it is another method. The lookup throws when the name is no longer unique.
+    /// </summary>
+    private static readonly MethodInfo ClosedCreateSite =
+        typeof(PlanExecutor).GetMethod(nameof(PlanExecutor.ClaimOf), BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance)!;
+
+    [Fact(DisplayName = "405c: only PlanExecutor.ClaimOf sets EngineEventCreate.Closed or builds an EngineEventClosed (IL)")]
+    public void OnlyTheExecutorsClaim_CreatesARowClosed()
+    {
+        var outside = ClosedCreateUses(BffTypes.Value, ClosedCreateSite);
+        Assert.True(outside.Length == 0,
+            "A row is created already closed only for a Task the plan names closed (CreateTaskIntent.ClosedOutcome), and PlanExecutor.ClaimOf is the one " +
+            "place that decides it. Set nothing closed elsewhere; a Task somebody closes goes through ClosureService. Found:\n" + string.Join("\n", outside));
+
+        // Armed, and not stale: with no method allowed, the claim is the one site found, for both members.
+        Assert.Equal(
+            new[]
+            {
+                $"{typeof(PlanExecutor).FullName}.{nameof(PlanExecutor.ClaimOf)} -> EngineEventClosed..ctor",
+                $"{typeof(PlanExecutor).FullName}.{nameof(PlanExecutor.ClaimOf)} -> EngineEventCreate.set_Closed",
+            },
+            ClosedCreateUses(BffTypes.Value, allowed: null));
+    }
+
+    [Fact(DisplayName = "405c controls: a closed create named by another method of PlanExecutor, an overload, a lambda, another class (an initializer, a with, a constructor, a changed copy) fires; reading or naming it does not")]
+    public void WhoCreatesARowClosed_MustFireAndMustNotFire()
+    {
+        // Another method of PlanExecutor: with one of its other methods as the allowed one, the real claim fires.
+        var sibling = typeof(PlanExecutor).GetMethod(nameof(PlanExecutor.HeldItemColumns), BindingFlags.NonPublic | BindingFlags.Static)!;
+        Assert.Contains(ClosedCreateUses(IlCallScan.WithNested(typeof(PlanExecutor)), sibling), u => u.EndsWith("ClaimOf -> EngineEventCreate.set_Closed", StringComparison.Ordinal));
+
+        // The same shape in a control class: its allowed method is quiet; its sibling, its overload and its lambda fire.
+        var allowed = typeof(ClosedCreateControlExecutor).GetMethod(nameof(ClosedCreateControlExecutor.Claim), BindingFlags.NonPublic | BindingFlags.Static, [typeof(EngineEventCreate), typeof(EngineEventClosed)])!;
+        Assert.Equal(2, ClosedCreateUses(IlCallScan.WithNested(typeof(ClosedCreateControlExecutor)), allowed: null).Count(u => u.Contains("ClosedCreateControlExecutor.Claim ->", StringComparison.Ordinal)));
+        var siblings = ClosedCreateUses(IlCallScan.WithNested(typeof(ClosedCreateControlExecutor)), allowed);
+        Assert.Equal(3, siblings.Length);
+        Assert.Single(siblings, u => u.Contains("ClosedCreateControlExecutor.Claim ->", StringComparison.Ordinal)); // the overload only
+        Assert.Single(siblings, u => u.Contains("ClosedCreateControlExecutor.Sibling ->", StringComparison.Ordinal));
+        Assert.Single(siblings, u => u.Contains("b__", StringComparison.Ordinal)); // the lambda
+
+        // Another class, each shape alone.
+        (Type Control, string Member)[] fire =
+        [
+            (typeof(ClosedCreateControlInitializer), "EngineEventCreate.set_Closed"),
+            (typeof(ClosedCreateControlWith), "EngineEventCreate.set_Closed"),
+            (typeof(ClosedCreateControlConstructor), "EngineEventClosed..ctor"),
+            (typeof(ClosedCreateControlChangedCopy), "EngineEventClosed.set_Outcome"),
+        ];
+        foreach (var (control, member) in fire)
+            Assert.Contains(ClosedCreateUses(IlCallScan.WithNested(control), ClosedCreateSite), u => u.EndsWith("-> " + member, StringComparison.Ordinal));
+
+        Assert.Empty(ClosedCreateUses(IlCallScan.WithNested(typeof(ClosedCreateControlQuiet)), ClosedCreateSite));
+    }
+
+    /// <summary>
+    /// Every method outside <paramref name="allowed"/> that sets a create's closed part, builds one, or changes a copy of one. An object
+    /// initializer and a <c>with</c> are both the init setter in IL. The two records' own compiler-generated members are left out.
+    /// </summary>
+    private static string[] ClosedCreateUses(IEnumerable<Type> types, MethodInfo? allowed) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => (r.Target.DeclaringType == typeof(EngineEventCreate) && r.Target.Name == "set_" + nameof(EngineEventCreate.Closed))
+                        || (r.Target.DeclaringType == typeof(EngineEventClosed)
+                            && (r.Target.Name is ".ctor" or "<Clone>$" || r.Target.Name.StartsWith("set_", StringComparison.Ordinal))))
+            .Where(r => !((r.Caller == typeof(EngineEventCreate) || r.Caller == typeof(EngineEventClosed))
+                          && (r.CallerMethod.Name.StartsWith('<') || r.CallerMethod.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false))))
+            .Where(r => allowed is null || IlCallScan.SourceMethod(r.Caller, r.CallerMethod)?.HasSameMetadataDefinitionAs(allowed) != true)
+            .Select(r => $"{IlCallScan.Outermost(r.Caller).FullName}.{IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)} -> {r.Target.DeclaringType!.Name}.{r.Target.Name}")
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
     // ── 2. Where the column is named ──
 
     /// <summary>
@@ -152,6 +234,7 @@ public class EngineRightStampGuardTests
         "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
         "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
         "Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs",
+        "Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs", // task 405b part 2: reads by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Recalculation/RecalculationService.cs",
         "Services/Rules/Recalculation/RollbackService.cs",
     ];
@@ -352,6 +435,45 @@ public class EngineRightStampGuardTests
             .Distinct()
             .ToArray();
 
+    // ── 2c. Who asks whether a row is about a right (task 405b) ──
+
+    /// <summary>
+    /// The only BFF types that may reference <see cref="EngineEventColumns.OwnerCheckColumns"/> or <see cref="EngineEventColumns.IsTrustedRowAbout"/>. The
+    /// first hands out a read set that includes the column under a name the source pin does not match, as in 2b. Both types select it to check a renewal
+    /// Task against the right its close is about, and write nothing from it. A new reader is a uac-r2 review item.
+    /// </summary>
+    private static readonly Type[] OwnerCheckers =
+        [typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.EngineRenewalTaskConfirmation)];
+
+    [Fact(DisplayName = "405b: only the closure service and the renewal Task confirmation reference the owner check and its read set (IL)")]
+    public void OnlyTheReviewedTypes_UseTheOwnerCheck()
+    {
+        var users = OwnerCheckersIn(BffTypes.Value);
+
+        Assert.True(users.All(OwnerCheckers.Contains),
+            "EngineEventColumns.OwnerCheckColumns carries sprk_engineright past the source pin. Found:\n" +
+            string.Join("\n", users.Where(u => !OwnerCheckers.Contains(u)).Select(u => u.FullName)));
+        Assert.All(OwnerCheckers, reviewed => Assert.Contains(reviewed, users)); // armed, and not stale
+    }
+
+    [Fact(DisplayName = "405b controls: another type using the owner check or its read set fires (a method, a static initializer, a lambda); a name only does not")]
+    public void WhoUsesTheOwnerCheck_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(OwnerCheckControlMethod), typeof(OwnerCheckControlStaticInitializer), typeof(OwnerCheckControlLambda) })
+            Assert.Equal([control], OwnerCheckersIn(IlCallScan.WithNested(control)));
+
+        Assert.Empty(OwnerCheckersIn([typeof(OwnerCheckControlNameOnly)]));
+    }
+
+    private static Type[] OwnerCheckersIn(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(EngineEventColumns)
+                        && r.Target.Name is "get_" + nameof(EngineEventColumns.OwnerCheckColumns) or nameof(EngineEventColumns.IsTrustedRowAbout))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Where(t => t != typeof(EngineEventColumns))
+            .Distinct()
+            .ToArray();
+
     // ── 3. What it files ──
 
     [Fact(DisplayName = "411c condition 4: the engine right files nothing: no filing lookup, family edge, lineage or core-ancestor lookup; it is a citation, never an ownership parent lookup")]
@@ -380,6 +502,30 @@ public class EngineRightStampGuardTests
 
 // Compiled control fixtures for EngineRightStampGuardTests. Never run; only their IL is read.
 
+/// <summary>MUST FIRE (2c): asks the owner check in a method.</summary>
+internal static class OwnerCheckControlMethod
+{
+    internal static bool Ask(Microsoft.Xrm.Sdk.Entity row, Guid app, Guid right) => EngineEventColumns.IsTrustedRowAbout(row, app, right);
+}
+
+/// <summary>MUST FIRE (2c): takes the read set in a static initializer.</summary>
+internal static class OwnerCheckControlStaticInitializer
+{
+    internal static readonly string[] Columns = [.. EngineEventColumns.OwnerCheckColumns];
+}
+
+/// <summary>MUST FIRE (2c): takes the read set in a lambda.</summary>
+internal static class OwnerCheckControlLambda
+{
+    internal static Func<int> Count() => () => EngineEventColumns.OwnerCheckColumns.Count;
+}
+
+/// <summary>MUST NOT FIRE (2c): names the member only.</summary>
+internal static class OwnerCheckControlNameOnly
+{
+    internal static string Name() => nameof(EngineEventColumns.OwnerCheckColumns);
+}
+
 /// <summary>MUST FIRE: a class that is not a reviewed create site builds an engine create.</summary>
 internal static class EngineRightControlOutsideBuilder
 {
@@ -396,7 +542,8 @@ internal static class EngineRightControlRepoint
 /// <summary>MUST FIRE (each origin pin): hands a right to a create site from a class that is no verified source.</summary>
 internal static class EngineRightControlOrigins
 {
-    internal static object[] Build(PlanExecutionRequest request, FieldWriteRequest write, HeldFieldChangeRequest held, EngineEventStamp stamp, Guid right) =>
+    internal static object[] Build(PlanExecutionRequest request, FieldWriteRequest write, HeldFieldChangeRequest held, EngineEventStamp stamp, Guid right,
+        RenewalPeriodCompletion period) =>
     [
         new PlanExecutionRequest(Guid.NewGuid(), Guid.NewGuid(), right, null, "evaluate", default!, default!, default!),
         request with { RightId = right },
@@ -404,6 +551,8 @@ internal static class EngineRightControlOrigins
         write with { EngineRightId = right },
         new HeldFieldChangeRequest(Guid.NewGuid(), right, stamp, Guid.NewGuid(), "c", null, "v", null),
         held with { EngineRightId = right },
+        new RenewalPeriodCompletion(Guid.NewGuid(), right, 1, "t", default, stamp, "r"),
+        period with { RightId = right },
     ];
 }
 
@@ -435,4 +584,52 @@ internal static class EngineReadSetControlLambda
 internal static class EngineReadSetControlNameOnly
 {
     internal static string Name() => nameof(EvaluateActionJobHandler.ClaimsEngineReadColumns);
+}
+
+/// <summary>CONTROL (task 405c): <see cref="Claim(EngineEventCreate, EngineEventClosed)"/> is the allowed method; every other member MUST FIRE.</summary>
+internal static class ClosedCreateControlExecutor
+{
+    internal static EngineEventCreate Claim(EngineEventCreate create, EngineEventClosed closed) => create with { Closed = closed };
+
+    internal static EngineEventCreate Claim(EngineEventCreate create) => create with { Closed = null };
+
+    internal static EngineEventCreate Sibling(EngineEventCreate create, EngineEventClosed closed) => create with { Closed = closed };
+
+    internal static Func<EngineEventCreate, EngineEventCreate> InALambda() => static create => create with { Closed = null };
+}
+
+/// <summary>MUST FIRE: an object initializer sets the closed part.</summary>
+internal static class ClosedCreateControlInitializer
+{
+    internal static EngineEventCreate Build(EngineEventStamp stamp, EngineEventClosed closed) =>
+        new(Guid.NewGuid(), Guid.NewGuid(), "k", stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green) { Closed = closed };
+}
+
+/// <summary>MUST FIRE: a <c>with</c> sets the closed part of a create somebody else built.</summary>
+internal static class ClosedCreateControlWith
+{
+    internal static EngineEventCreate Close(EngineEventCreate create, EngineEventClosed closed) => create with { Closed = closed };
+}
+
+/// <summary>MUST FIRE: builds the closed part, whoever sets it.</summary>
+internal static class ClosedCreateControlConstructor
+{
+    internal static EngineEventClosed Build() => new(ContentCompletionOutcome.Abandoned, new DateOnly(2026, 12, 22));
+}
+
+/// <summary>MUST FIRE: a <c>with</c> on the closed part itself.</summary>
+internal static class ClosedCreateControlChangedCopy
+{
+    internal static EngineEventClosed Change(EngineEventClosed closed) => closed with { Outcome = ContentCompletionOutcome.Completed };
+}
+
+/// <summary>MUST NOT FIRE: reads and names the closed part, and builds and copies a create without it.</summary>
+internal static class ClosedCreateControlQuiet
+{
+    internal static string Name() => nameof(EngineEventCreate.Closed) + nameof(EngineEventClosed);
+
+    internal static bool Read(EngineEventCreate create) => create.Closed is { Outcome: ContentCompletionOutcome.Abandoned };
+
+    internal static EngineEventCreate Open(EngineEventStamp stamp) =>
+        new EngineEventCreate(Guid.NewGuid(), Guid.NewGuid(), "k", stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green) with { MemberKey = "m" };
 }

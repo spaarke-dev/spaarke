@@ -732,13 +732,16 @@ internal static partial class RecordTableRules
         if (Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRules.RefuseNotUserEditable(table, keyList) is { } renewal)
             return renewal;
 
-        if (Find(table) is not { FixedAfterCreateColumns.Count: > 0 } rule)
+        if (Find(table) is not { } rule || (rule.FixedAfterCreateColumns.Count == 0 && rule.AutonumberColumn is null))
             return InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList);
 
         // Trimmed after the normalization too, so a space before the '@' of a bind key ("sprk_corerecordtype @odata.bind")
-        // still names its column.
+        // still names its column. The table's autonumber column (RecordTableRule.AutonumberColumn: the record number the
+        // platform fills at create) is fixed after create too: no generic update path renumbers a record, as no create path
+        // may set the number.
         var named = keyList.Select(k => Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(k).Trim())
-            .FirstOrDefault(rule.FixedAfterCreateColumns.Contains);
+            .FirstOrDefault(c => rule.FixedAfterCreateColumns.Contains(c)
+                                 || string.Equals(c, rule.AutonumberColumn, StringComparison.OrdinalIgnoreCase));
         return named is null
             ? InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList)
             : RecordOwnerResolution.Refused(FixedAfterCreateReasonCode,
@@ -909,8 +912,6 @@ internal static partial class RecordTableRules
     /// <summary>Where a dropped search-index value came from: an adapter's post-mapping default (step 3½).</summary>
     internal const string SearchIndexOriginDefault = "default";
 
-    private const string BindSuffix = "@odata.bind";
-
     /// <summary>
     /// FR-38: whether <paramref name="table"/> has a SERVER-OWNED search index, i.e. its registry entry is
     /// <see cref="RecordTableRule.SearchIndexed"/>. The one question every create and update path asks before it drops.
@@ -919,23 +920,22 @@ internal static partial class RecordTableRules
 
     /// <summary>
     /// FR-38: the index column a payload key names, or <c>null</c> for any other key. Matches the lookup
-    /// (<c>sprk_ai_search_index</c>, its navigation property <c>sprk_AI_Search_Index</c> and either one's
-    /// <c>@odata.bind</c>, in any case) and the legacy text column (<c>sprk_searchindexname</c>). The canonical logical
-    /// name is returned.
+    /// (<c>sprk_ai_search_index</c>, its navigation property <c>sprk_AI_Search_Index</c>) and the legacy text column
+    /// (<c>sprk_searchindexname</c>) in every form row 1's normaliser (<see cref="ServerOwnedColumnRule.NormalizeColumn"/>) reads:
+    /// any case or padding, any suffix after an ASCII <c>@</c> (<c>@odata.bind</c> among them; a fullwidth <c>＠</c> is not split here, and 4b refuses such a key as malformed on the app-only paths) and the read form <c>_{column}_value</c>. The
+    /// canonical logical name is returned. The columns are the shared <see cref="RecordColumnSets.SearchIndexColumns"/>
+    /// (data-onboarding task 015 slice 4c), the set the bulk path's row 9 refuses with the same normaliser, so the drop here and
+    /// the refusal there cannot name different columns or read a key differently. (Slice 4c made the drop stricter: before it,
+    /// a <c>_{column}_value</c> key and an <c>@</c> suffix other than <c>@odata.bind</c> were not dropped.)
     /// </summary>
     internal static string? SearchIndexColumnOf(string? key)
     {
         if (string.IsNullOrWhiteSpace(key))
             return null;
 
-        var name = key.Trim();
-        if (name.EndsWith(BindSuffix, StringComparison.OrdinalIgnoreCase))
-            name = name[..^BindSuffix.Length].TrimEnd();
-
-        if (string.Equals(name, SearchIndexColumns.LookupColumn, StringComparison.OrdinalIgnoreCase))
-            return SearchIndexColumns.LookupColumn;
-        return string.Equals(name, SearchIndexColumns.LegacyTextColumn, StringComparison.OrdinalIgnoreCase)
-            ? SearchIndexColumns.LegacyTextColumn
+        // The set's own member (lower case): the canonical logical name.
+        return RecordColumnSets.SearchIndexColumns.TryGetValue(ServerOwnedColumnRule.NormalizeColumn(key).Trim(), out var column)
+            ? column
             : null;
     }
 
@@ -1262,9 +1262,12 @@ internal sealed record NamedRule
 /// caller may not read is checked to exist app-only and comes back with no values. Null: such a rule fails closed.</param>
 /// <param name="RecordTypes">Task 045d: the APP-ONLY reader of a table's <c>sprk_recordtype_ref</c> row. Null: such a rule
 /// fails closed.</param>
+/// <param name="ActingUser">spaarke-ip-module-r1: the caller's <c>systemuserid</c>, as the create resolved it before step 5, for a rule that
+/// names the caller on the row. Null: such a rule fails closed.</param>
 internal sealed record PreWriteRow(
     IDataverseUserClient Caller, string Table, DataverseWriteItemMapper.MappedItem Item,
-    InvoiceFamilyCoreRecordGuard.RecordLookup? Records = null, InvoiceFamilyCoreRecordGuard.RecordTypeLookup? RecordTypes = null);
+    InvoiceFamilyCoreRecordGuard.RecordLookup? Records = null, InvoiceFamilyCoreRecordGuard.RecordTypeLookup? RecordTypes = null,
+    Guid? ActingUser = null);
 
 /// <summary>
 /// Task 045d (owner ruling Q8 (a)): a pre-write rule's answer — a <see cref="PreWriteRefusal"/> (nothing is created), or the

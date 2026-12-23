@@ -38,11 +38,23 @@ internal static class ClosureCodes
     /// <summary>Decision 2: the close was written but its completion Action was not enqueued. Closing the same Task with the same outcome again retries it.</summary>
     internal const string CompletionNotEnqueued = "rules.closure.completion_not_enqueued";
 
+    /// <summary>
+    /// Task 409c (uac-r2): the close was written but its completion Action was refused for good (the reasonCode says why, <c>rules.completion.*</c>),
+    /// so closing again does not help.
+    /// </summary>
+    internal const string CompletionRefused = "rules.closure.completion_refused";
+
     /// <summary>Decision 2: the Task is already closed with another outcome.</summary>
     internal const string AlreadyClosed = "rules.closure.already_closed";
 
     /// <summary>Decision 3: the caller may not write a sibling the close would close by block (no sibling id is named).</summary>
     internal const string SiblingNotWritable = "rules.closure.sibling_not_writable";
+
+    /// <summary>
+    /// Task 409c (uac-r2 route pass K1): a close or a confirm whose source Action the caller may not read or write, that does not exist (#4436), or
+    /// whose check could not answer. One answer for all; the Action is not named. Nothing is written or enqueued.
+    /// </summary>
+    internal const string SourceActionNotWritable = "rules.closure.source_action_not_writable";
 
     internal const string NotEngineTask = "rules.closure.not_engine_task";
     internal const string NoSourceAction = "rules.closure.no_source_action";
@@ -93,6 +105,70 @@ internal static class ClosureCodes
 
     /// <summary>uac-r2 pre-master ruling (2026-12-13): the run that held the item recorded no fact source this build knows, so it fails closed. Nothing is written.</summary>
     internal const string FactSourceUnknown = "rules.closure.fact_source_unknown";
+
+    /// <summary>Task 405b (R2.4): a renewal due or grace Task is not closed as Abandoned here; the decision flow records it. Nothing is written.</summary>
+    internal const string RenewalDecisionRequired = "rules.closure.renewal_decision_required";
+
+    /// <summary>Task 405b: IP's renewal row of the Task's period could not be read. Nothing is written.</summary>
+    internal const string RenewalStateUnavailable = "rules.closure.renewal_state_unavailable";
+
+    /// <summary>
+    /// Task 405b: the close was written but IP did not record the period as paid now (<c>reasonCode</c>: IP's code). No completion Action. The same close
+    /// again retries it.
+    /// </summary>
+    internal const string RenewalNotRecorded = "rules.closure.renewal_not_recorded";
+
+    /// <summary>Task 405b: the close was written and IP refused to record the period as paid (<c>reasonCode</c>: IP's code). No completion Action.</summary>
+    internal const string RenewalRefused = "rules.closure.renewal_refused";
+
+    /// <summary>
+    /// Task 405b (uac-r2 item 6 and the ruling after it): IP has no renewal row for the Task's right and period, so a close as Completed is refused until the
+    /// renewal record is corrected. Nothing is written. A close as another outcome goes through: this code is logged, the answer says so
+    /// (<see cref="TaskCloseResponse.RenewalRecordNeedsCorrection"/>), and the closure record says so too when the close replaces an open one. Such a close
+    /// opens no record of its own; the log and the answer are enough then (uac-r2 ruling, 2026-12-22).
+    /// </summary>
+    internal const string RenewalMissing = "rules.closure.renewal_missing";
+
+    /// <summary>As <see cref="RenewalMissing"/>, for a row that is there but is not this application's own row of that right and period.</summary>
+    internal const string RenewalUntrusted = "rules.closure.renewal_untrusted";
+
+    /// <summary>Task 405b (uac-r2 item 3): IP already shows the period paid, so its Task is closed as Completed and no other way. Nothing is written.</summary>
+    internal const string RenewalAlreadyPaid = "rules.closure.renewal_already_paid";
+
+    /// <summary>
+    /// Task 405b (uac-r2, 2026-12-22): IP's renewal row of the period has a final outcome that is not a payment, so its Task is not closed as Completed.
+    /// Refused before anything is written.
+    /// </summary>
+    internal const string RenewalEnded = "rules.closure.renewal_ended";
+
+    /// <summary>
+    /// Task 405b (uac-r2 ruling, 2026-12-22): a renewal due or grace Task is closed as Completed with the date the period was paid, and the request names
+    /// none. The server never fills in today, because the date becomes IP's paid date. Nothing is written. A repeat needs no date.
+    /// </summary>
+    internal const string CompletedDateRequired = "rules.closure.completed_date_required";
+
+    /// <summary>
+    /// Task 405b (uac-r2 item 2): the Task is open, but its closure record says it was closed. A person must look at it; there is never a second record.
+    /// Nothing is written.
+    /// </summary>
+    internal const string ClosedTaskReopened = "rules.closure.closed_task_reopened";
+
+    /// <summary>
+    /// Task 405b (uac-r2 item 5 and the ruling after it): a repeat of a close this route wrote without a closure record: renewals were switched off then, or
+    /// IP showed the period paid then and does not now. A Task that is opened again closes with a record. Nothing is recorded.
+    /// </summary>
+    internal const string ClosedWithoutRenewalRecord = "rules.closure.closed_without_renewal_record";
+
+    /// <summary>
+    /// Task 405b: a repeat of a close already written does not match the Task's closure record (outcome, person or date). The record is left as it is.
+    /// </summary>
+    internal const string ClosureRecordMismatch = "rules.closure.record_mismatch";
+
+    /// <summary>Task 405b: the renewal Task is Completed, but has no closure record, and IP does not show its period paid. Nothing is recorded.</summary>
+    internal const string ClosureRecordMissing = "rules.closure.record_missing";
+
+    /// <summary>Task 405b: the row at the closure record's id is not this application's work. Nothing is written.</summary>
+    internal const string ClosureRecordUntrusted = "rules.closure.record_untrusted";
 }
 
 /// <summary>A confirmation of one held Task (<c>POST /api/rules/tasks/{id}/confirm</c>, task 409b).</summary>
@@ -144,7 +220,10 @@ internal static class ConfirmationRunId
 /// <summary>A quick close of one Task (<c>POST /api/rules/tasks/{id}/close</c>).</summary>
 /// <param name="Outcome">The catalog outcome name (<see cref="ContentCompletionOutcome"/>: Completed, Extended, Waived, Abandoned, Missed, NotApplicable).</param>
 /// <param name="RightId">The right the Task is about; the server must confirm it is the Task's source Action's own (decision B2).</param>
-/// <param name="CompletedDate">The completion date; today in the caller's time zone when absent. Never after that day (design 8.7).</param>
+/// <param name="CompletedDate">
+/// The completion date; today in the caller's time zone when absent. Never after that day (design 8.7). Task 405b: a renewal due or grace Task closed as
+/// Completed must name it while renewals are switched on (<see cref="ClosureCodes.CompletedDateRequired"/>).
+/// </param>
 public sealed record TaskCloseRequest(string? Outcome, Guid? RightId, DateOnly? CompletedDate);
 
 /// <summary>A bulk quick close (<c>POST /api/rules/tasks/close-bulk</c>).</summary>
@@ -164,9 +243,16 @@ public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? Righ
 /// <param name="Repeated">True when the Task was already closed with this outcome: nothing was written, the enqueue ran again.</param>
 /// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available.</param>
 /// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/> or <see cref="ClosureCodes.SiblingNotInPlan"/>); null when none was left open.</param>
+/// <param name="RenewalAlreadyPaid">Task 405b: true when IP already showed the renewal's period paid, so its paid date and person were left as they are. Omitted otherwise.</param>
+/// <param name="RenewalRecordNeedsCorrection">
+/// Task 405b: true when a renewal Task was closed as another outcome than Completed while IP's renewal row of its period was missing or not trusted: that
+/// record needs correcting, and the period is still open. Omitted otherwise.
+/// </param>
 public sealed record TaskCloseResponse(
     Guid TaskId, string Outcome, string Status, int SiblingsClosed, int SiblingsAwaitingConfirmation, string Completion, Guid? CompletionActionId, bool Repeated,
-    int SiblingsNotClosed = 0, string? SiblingsNotClosedCode = null);
+    int SiblingsNotClosed = 0, string? SiblingsNotClosedCode = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool RenewalAlreadyPaid = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool RenewalRecordNeedsCorrection = false);
 
 /// <summary>One item's answer in a bulk close.</summary>
 /// <param name="TaskId">The Task the item named.</param>
@@ -199,9 +285,17 @@ internal sealed record ClosureResult(TaskCloseResponse? Value, ClosureRefusal? R
 
 /// <summary>
 /// The person closing: their system user id (the closer recorded in provenance), today in their time zone (the default completion date and the
-/// future-date bound), and their own Write check on another row (the siblings a close would close by block, asked AS THE CALLER, decision 3).
+/// future-date bound), and their own Write check on another row (the Task's source Action, task 409c, and the siblings a close would close by
+/// block, decision 3), asked AS THE CALLER.
 /// </summary>
-internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Guid, CancellationToken, Task<bool>> CanWrite);
+internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Guid, CancellationToken, Task<bool>> CanWrite)
+{
+    /// <summary>
+    /// The source Actions this request was already refused on (task 409c). Refusals only, never an allow: a refusal repeated within one request
+    /// fails closed. One caller is built per request, so it never outlives it.
+    /// </summary>
+    internal HashSet<Guid> RefusedActions { get; } = [];
+}
 
 /// <summary>What a close needs to know about a rule member: its close mode, its class, and its closure group's policy and close gate.</summary>
 internal sealed record ClosureMemberRule(ContentCloseMode CloseMode, ContentTaskClass Class, RuleClosurePolicy Policy, ContentGate CloseGate);

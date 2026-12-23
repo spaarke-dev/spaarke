@@ -1,5 +1,6 @@
 using FluentAssertions;
 using NodaTime;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
@@ -52,13 +53,13 @@ public class IpRenewalPeriodRulesTests
     [Fact]
     public void TheRowId_IsDerivedFromRightDesignItemAndPeriod_Only()
     {
-        var id = IpRenewalPeriodRules.RowIdOf(Right, null, 4);
+        var id = IpRenewalRowId.RowIdOf(Right, null, 4);
 
-        IpRenewalPeriodRules.RowIdOf(Right, null, 4).Should().Be(id);
-        IpRenewalPeriodRules.RowIdOf(Right, null, 5).Should().NotBe(id);
-        IpRenewalPeriodRules.RowIdOf(Guid.NewGuid(), null, 4).Should().NotBe(id);
-        IpRenewalPeriodRules.RowIdOf(Right, Guid.NewGuid(), 4).Should().NotBe(id);
-        IpRenewalPeriodRules.PeriodsById(Right, null).Should().HaveCount(IpRenewalPeriodRules.MaxPeriod).And.Contain(id, 4);
+        IpRenewalRowId.RowIdOf(Right, null, 4).Should().Be(id);
+        IpRenewalRowId.RowIdOf(Right, null, 5).Should().NotBe(id);
+        IpRenewalRowId.RowIdOf(Guid.NewGuid(), null, 4).Should().NotBe(id);
+        IpRenewalRowId.RowIdOf(Right, Guid.NewGuid(), 4).Should().NotBe(id);
+        IpRenewalPeriodRules.PeriodsById(Right, null).Should().HaveCount(IpRenewalRowId.MaxPeriod).And.Contain(id, 4);
     }
 
     [Theory]
@@ -354,7 +355,7 @@ public class IpRenewalPeriodRulesTests
         var otherRight = Guid.Parse("a0630000-0000-4000-8000-0000000000f2");
         var moved = new IpRenewalRow
         {
-            Id = IpRenewalPeriodRules.RowIdOf(otherRight, null, 3),
+            Id = IpRenewalRowId.RowIdOf(otherRight, null, 3),
             CreatedBy = Me,
             ModifiedBy = Person,
             RightId = Right,
@@ -485,7 +486,7 @@ internal static class IpRenewalSamples
     /// <summary>The row W3 writes for <paramref name="p"/>, as stored (open; created and last modified by the application).</summary>
     internal static IpRenewalRow RowFor(IpRenewalPeriod p) => new()
     {
-        Id = IpRenewalPeriodRules.RowIdOf(p.RightId, p.DesignItemId, p.PeriodNumber),
+        Id = IpRenewalRowId.RowIdOf(p.RightId, p.DesignItemId, p.PeriodNumber),
         CreatedBy = Me,
         ModifiedBy = Me,
         RightId = p.RightId,

@@ -1,10 +1,14 @@
+using System.Data;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Xunit;
@@ -15,16 +19,22 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// spaarke-ip-module-r1 task 023 (FR-06, FR-14; owner E1): the typed stage change (<see cref="IpStageChange.ApplyAsync"/>, the handler of
 /// <c>PATCH /api/ip/rights/{id}/stage</c>) over the caller's Dataverse. It reads the right as the caller, runs the classification and
 /// status cores on the right as it will be, derives the lifecycle and ST.27 columns from the stage row (the state of a Closed right
-/// from the closed-reason row), stamps the approval, and writes ONCE conditional on the version it read; a refusal writes nothing.
+/// from the closed-reason row), stamps the approval, and writes ONCE, as the application, conditional on the version it read; a refusal writes
+/// nothing. The caller's access is asked as the caller first (DEF-40 (c): <c>IpStageChangeTests.CallerAccess.cs</c>).
 /// </summary>
-/// <remarks>The caller's client is the module boundary (a scripted <see cref="IDataverseUserClient"/> that answers by path and records
-/// each write); the same script the key-field change tests use.</remarks>
+/// <remarks>The caller's client is the module boundary (a scripted <c>IDataverseUserClient</c> that answers by path); the same script the
+/// key-field change tests use. A write as the user throws. The application's one write is captured in <see cref="_writes"/> and read back through
+/// the real Dataverse mapping (<see cref="Written"/>).</remarks>
 public partial class IpStageChangeTests
 {
     private const long Patent = 100000000;
     private const long Planned = 659490000, Pending = 659490001, InForce = 659490002, Closed = 659490003;
     private const long Active = 659490000, NotActive = 659490001, Terminated = 659490002, Unspecified = 659490003;
     private const long Version = 7;
+
+    // Markers in the caller's reads, so one list holds the order of reads, the access question and the write.
+    private const string ProbeAsked = "[probe: the caller's rights on the right]";
+    private const string ApplicationWrote = "[application write]";
 
     private static readonly Guid RightId = Guid.Parse("a0230000-0000-4000-8000-0000000000d1");
     private static readonly Guid Office = Guid.Parse("a0230000-0000-4000-8000-0000000000d2");
@@ -39,6 +49,7 @@ public partial class IpStageChangeTests
     private static readonly Guid Abandoned = Guid.Parse("a0230000-0000-4000-8000-0000000000f2");
     private static readonly Guid NationalPhaseFiled = Guid.Parse("a0230000-0000-4000-8000-0000000000f3");
     private static readonly Guid ActingUser = Guid.Parse("a0230000-0000-4000-8000-0000000000b1");
+    private static readonly Guid OtherUser = Guid.Parse("a0230000-0000-4000-8000-0000000000b2");
     private static readonly Guid ClientContact = Guid.Parse("a0230000-0000-4000-8000-0000000000b3");
 
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
@@ -46,8 +57,45 @@ public partial class IpStageChangeTests
     private readonly IpKeyFieldChangeTests.ScriptedCaller _caller = new();
     private readonly Mock<IGenericEntityService> _appOnly = new(MockBehavior.Strict);
 
+    private const string CallerToken = "stage-access-token";
+    private const AccessRights WriteAndAppend = AccessRights.Read | AccessRights.Write | AccessRights.Append;
+
+    /// <summary>The application's writes that committed.</summary>
+    private readonly List<(string Table, Guid Id, string Version, Dictionary<string, object> Fields)> _writes = [];
+    private Exception? _writeFault;
+
+    /// <summary>What the caller's probe answers for the right: rights, <c>null</c> (unknown) or <see cref="_probeFault"/>.</summary>
+    private AccessRights? _rightsOnRight = WriteAndAppend;
+    private Exception? _probeFault;
+    private readonly List<(string EntitySet, Guid RecordId)> _asked = [];
+    private readonly Mock<CallerRecordAccessProbe> _probe = new(
+        MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+
+    private IpBaseDateChange.WriteAccess Access => new(_probe.Object, CallerToken);
+
     public IpStageChangeTests()
     {
+        _caller.OnPatch = () => throw new InvalidOperationException("the stage change never writes as the user (DEF-40 (c))");
+        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(CallerToken, It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+            .Returns((string? _, IReadOnlyList<(string, Guid)> targets, CancellationToken _) =>
+            {
+                _asked.AddRange(targets);
+                _caller.Reads.Add(ProbeAsked);
+                if (_probeFault is not null)
+                    throw _probeFault;
+                return Task.FromResult<IReadOnlyList<AccessRights?>>([.. targets.Select(_ => _rightsOnRight)]);
+            });
+        _appOnly.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+            {
+                _caller.Reads.Add(ApplicationWrote);
+                if (_writeFault is not null)
+                    throw _writeFault;
+                _writes.Add((table, id, version, fields));
+                return Task.CompletedTask;
+            });
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
         _caller.Rows[$"sprk_iprights({RightId:D})"] = new Dictionary<string, object?>
         {
             ["_sprk_officeid_value"] = Office.ToString("D"),
@@ -67,6 +115,8 @@ public partial class IpStageChangeTests
         _caller.Rows[$"sprk_countryregion_refs({Office:D})"] = IpKeyFieldChangeTests.OfficeRow("TT");
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = ActingUser.ToString("D") };
+        foreach (var user in new[] { ActingUser, OtherUser })
+            _caller.Rows[$"systemusers({user:D})"] = new Dictionary<string, object?> { ["_businessunitid_value"] = IpKeyFieldChangeTests.ScriptedCaller.RootBusinessUnit.ToString("D") };
 
         Stage(Draft, "DRAFT", Planned, Unspecified, 659490006);
         Stage(Filed, "FILED", Pending, Active, 659490000);
@@ -98,7 +148,7 @@ public partial class IpStageChangeTests
         };
 
     private Task<IResult> Change(object body) =>
-        IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, NullLogger.Instance, "trace-023",
+        IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, Access, NullLogger.Instance, "trace-023",
             CancellationToken.None, new FixedClock(Now));
 
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
@@ -114,30 +164,43 @@ public partial class IpStageChangeTests
         return problem;
     }
 
-    private JsonElement Written()
+    /// <summary>The one write, as Dataverse gets it: the real mapping of the fields the application sent
+    /// (<see cref="DataverseServiceClientImpl.BuildConditionalUpdate"/>: a <c>null</c> is skipped, a <see cref="DBNull"/> clears).</summary>
+    private Entity Written()
     {
-        var (path, json, version) = _caller.Patches.Should().ContainSingle().Subject;
-        path.Should().Be($"sprk_iprights({RightId:D})");
-        version.Should().Be(Version, "a write in between must answer 412, never be overwritten");
-        return JsonDocument.Parse(json).RootElement.Clone();
+        var (table, id, version, fields) = _writes.Should().ContainSingle().Subject;
+        (table, id).Should().Be(("sprk_ipright", RightId));
+        version.Should().Be("7", "the write is conditional on the version the server read before any check, never a later one");
+        fields.Keys.Should().BeSubsetOf(IpStageChange.StageChangeColumns);
+        return DataverseServiceClientImpl.BuildConditionalUpdate(table, id, version, fields).Target;
     }
+
+    private static void ShouldClear(Entity written, string column, string because = "")
+    {
+        written.Attributes.Should().ContainKey(column, because);
+        written[column].Should().BeNull(because);
+    }
+
+    private static long Choice(Entity written, string column) => written.GetAttributeValue<OptionSetValue>(column).Value;
+
+    private static EntityReference Ref(string table, Guid id) => new(table, id);
 
     // =====================================================================================
     // The move: lifecycle and ST.27 derived from the stage row (acceptance 1, 5)
     // =====================================================================================
 
     [Fact]
-    public async Task ApplyAsync_MovingToFiled_WritesTheStage_AndTheDerivedLifecycleAndSt27_InOneConditionalPatch()
+    public async Task ApplyAsync_MovingToFiled_WritesTheStage_AndTheDerivedLifecycleAndSt27_InOneConditionalApplicationWrite()
     {
         (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
 
         var written = Written();
-        written.GetProperty("sprk_StageId@odata.bind").GetString().Should().Be($"/sprk_ipstage_refs({Filed:D})");
-        written.GetProperty("sprk_lifecycle").GetInt64().Should().Be(Pending);
-        written.GetProperty("sprk_st27state").GetInt64().Should().Be(Active);
-        written.GetProperty("sprk_st27stage").GetInt64().Should().Be(659490000);
-        written.GetProperty("sprk_ClosedReasonId@odata.bind").ValueKind.Should().Be(JsonValueKind.Null, "a stage that does not close carries no reason");
-        written.TryGetProperty("sprk_ApprovedByUserId@odata.bind", out _).Should().BeFalse("only Approved to file stamps");
+        written["sprk_stageid"].Should().Be(Ref("sprk_ipstage_ref", Filed));
+        Choice(written, "sprk_lifecycle").Should().Be(Pending);
+        Choice(written, "sprk_st27state").Should().Be(Active);
+        Choice(written, "sprk_st27stage").Should().Be(659490000);
+        ShouldClear(written, "sprk_closedreasonid", "a stage that does not close carries no reason");
+        written.Attributes.Keys.Should().BeEquivalentTo(IpStageChange.NonRoutineCloseColumns, "only Approved to file stamps the approval");
     }
 
     [Fact]
@@ -147,7 +210,7 @@ public partial class IpStageChangeTests
             IpErrorCodes.LifecycleWrittenDirectly);
 
         _caller.Reads.Should().BeEmpty();
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Theory]
@@ -159,11 +222,11 @@ public partial class IpStageChangeTests
     public async Task ApplyAsync_ABadShape_Is400KeyChangeInvalid_BeforeAnyRead(string json)
     {
         var body = JsonDocument.Parse(json).RootElement;
-        var result = await IpStageChange.ApplyAsync(RightId, body, _caller, _appOnly.Object, NullLogger.Instance, "trace-023", CancellationToken.None);
+        var result = await IpStageChange.ApplyAsync(RightId, body, _caller, _appOnly.Object, Access, NullLogger.Instance, "trace-023", CancellationToken.None);
 
         Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid);
         _caller.Reads.Should().BeEmpty();
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact]
@@ -172,7 +235,7 @@ public partial class IpStageChangeTests
         _caller.Rows[$"sprk_ipstage_refs({Filed:D})"]["sprk_iptype"] = 100000001;
 
         Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.StageIpTypeMismatch);
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     // =====================================================================================
@@ -183,7 +246,7 @@ public partial class IpStageChangeTests
     public async Task ApplyAsync_ClosingWithoutAReason_Is400CloseWithoutReason_AndWritesNothing()
     {
         Problem(await Change(new { sprk_stageid = ClosedStage.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.CloseWithoutReason);
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact]
@@ -191,7 +254,7 @@ public partial class IpStageChangeTests
     {
         Problem(await Change(new { sprk_stageid = Filed.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") }),
             StatusCodes.Status400BadRequest, IpErrorCodes.ClosedReasonWithoutClose);
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact]
@@ -200,9 +263,9 @@ public partial class IpStageChangeTests
         (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") })).Should().BeOfType<NoContent>();
 
         var written = Written();
-        written.GetProperty("sprk_lifecycle").GetInt64().Should().Be(Closed);
-        written.GetProperty("sprk_st27state").GetInt64().Should().Be(Unspecified);
-        written.GetProperty("sprk_ClosedReasonId@odata.bind").GetString().Should().Be($"/sprk_ipclosedreason_refs({NotFiled:D})");
+        Choice(written, "sprk_lifecycle").Should().Be(Closed);
+        Choice(written, "sprk_st27state").Should().Be(Unspecified);
+        written["sprk_closedreasonid"].Should().Be(Ref("sprk_ipclosedreason_ref", NotFiled));
     }
 
     [Fact]
@@ -211,18 +274,18 @@ public partial class IpStageChangeTests
         (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NationalPhaseFiled.ToString("D") }))
             .Should().BeOfType<NoContent>();
 
-        Written().GetProperty("sprk_st27state").GetInt64().Should().Be(Terminated);
+        Choice(Written(), "sprk_st27state").Should().Be(Terminated);
     }
 
     [Fact]
     public async Task ApplyAsync_ANonRoutineClose_WithNoCloseWriter_IsRefusedFailClosed_NothingWritten()
     {
-        // Task 023 c4 slice B: a non-routine close is the writer's transaction after a caller access check
-        // (IpStageChangeNonRoutineCloseTests); with no writer wired the access is unverified, so it fails closed.
+        // Task 023 c4 slice B: a non-routine close is the writer's transaction (IpStageChangeNonRoutineCloseTests); with no writer wired it cannot
+        // be recorded as a Decision, so nothing is written, least of all by the routine write.
         Problem(await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Abandoned.ToString("D") }),
-            StatusCodes.Status403Forbidden, IpErrorCodes.CloseAccessUnverified);
+            StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
 
-        _caller.Patches.Should().BeEmpty("a non-routine close is never the caller's PATCH, and never written without its Decision Record");
+        _writes.Should().BeEmpty("a non-routine close is never written without its Decision Record");
     }
 
     [Fact]
@@ -236,8 +299,8 @@ public partial class IpStageChangeTests
         (await Change(new { sprk_stageid = Granted.ToString("D") })).Should().BeOfType<NoContent>();
 
         var written = Written();
-        written.GetProperty("sprk_lifecycle").GetInt64().Should().Be(InForce);
-        written.GetProperty("sprk_ClosedReasonId@odata.bind").ValueKind.Should().Be(JsonValueKind.Null);
+        Choice(written, "sprk_lifecycle").Should().Be(InForce);
+        ShouldClear(written, "sprk_closedreasonid", "a reopened right keeps no reason: a null would be skipped and the old one kept");
     }
 
     // =====================================================================================
@@ -250,14 +313,14 @@ public partial class IpStageChangeTests
         (await Change(new { sprk_stageid = ApprovedToFile.ToString("D") })).Should().BeOfType<NoContent>();
 
         var written = Written();
-        written.GetProperty("sprk_ApprovedByUserId@odata.bind").GetString().Should().Be($"/systemusers({ActingUser:D})");
-        written.GetProperty("sprk_ApprovedByContactId@odata.bind").ValueKind.Should().Be(JsonValueKind.Null);
-        written.GetProperty("sprk_approvedtofileon").GetString().Should().Be("2026-12-09");
-        written.GetProperty("sprk_lifecycle").GetInt64().Should().Be(Planned);
+        written["sprk_approvedbyuserid"].Should().Be(Ref("systemuser", ActingUser));
+        ShouldClear(written, "sprk_approvedbycontactid", "at most one approver");
+        written["sprk_approvedtofileon"].Should().Be(new DateTime(2026, 12, 9));
+        Choice(written, "sprk_lifecycle").Should().Be(Planned);
     }
 
     [Fact]
-    public async Task ApplyAsync_MovingToApprovedToFile_KeepsTheContactAndDateTheCallerGave_AndNeverAsksWhoTheCallerIs()
+    public async Task ApplyAsync_MovingToApprovedToFile_KeepsTheContactAndDateTheCallerGave_AndClearsTheOtherApprover()
     {
         (await Change(new
         {
@@ -267,10 +330,9 @@ public partial class IpStageChangeTests
         })).Should().BeOfType<NoContent>();
 
         var written = Written();
-        written.GetProperty("sprk_ApprovedByContactId@odata.bind").GetString().Should().Be($"/contacts({ClientContact:D})");
-        written.GetProperty("sprk_ApprovedByUserId@odata.bind").ValueKind.Should().Be(JsonValueKind.Null, "at most one approver");
-        written.GetProperty("sprk_approvedtofileon").GetString().Should().Be("2026-12-01");
-        _caller.Reads.Should().NotContain("WhoAmI()");
+        written["sprk_approvedbycontactid"].Should().Be(Ref("contact", ClientContact));
+        ShouldClear(written, "sprk_approvedbyuserid", "at most one approver");
+        written["sprk_approvedtofileon"].Should().Be(new DateTime(2026, 12, 1));
     }
 
     [Fact]
@@ -281,9 +343,7 @@ public partial class IpStageChangeTests
         (await Change(new { sprk_stageid = ApprovedToFile.ToString("D") })).Should().BeOfType<NoContent>();
 
         var written = Written();
-        written.TryGetProperty("sprk_ApprovedByUserId@odata.bind", out _).Should().BeFalse("a retry must not replace the approver");
-        written.TryGetProperty("sprk_approvedtofileon", out _).Should().BeFalse();
-        _caller.Reads.Should().NotContain("WhoAmI()");
+        written.Attributes.Keys.Should().BeEquivalentTo(IpStageChange.NonRoutineCloseColumns, "a retry must not replace the approver or the date");
     }
 
     [Fact]
@@ -295,7 +355,7 @@ public partial class IpStageChangeTests
             sprk_approvedbyuserid = ActingUser.ToString("D"),
             sprk_approvedbycontactid = ClientContact.ToString("D"),
         }), StatusCodes.Status400BadRequest, IpErrorCodes.KeyChangeInvalid);
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     // =====================================================================================
@@ -311,7 +371,7 @@ public partial class IpStageChangeTests
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_creatingactioncode"] = "ASSET.FILING.RECORDED";
 
         Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredLinkMissing);
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
 
         // The same right with the link on it moves.
         _caller.Rows["sprk_iprightlinks"]["value"] = new[]
@@ -343,7 +403,7 @@ public partial class IpStageChangeTests
 
         result.Should().BeOfType<ProblemHttpResult>().Which.StatusCode.Should().BeOneOf(
             StatusCodes.Status500InternalServerError, StatusCodes.Status503ServiceUnavailable);
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact]
@@ -352,14 +412,16 @@ public partial class IpStageChangeTests
         _caller.Denied.Add($"sprk_iprights({RightId:D})");
 
         Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound);
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact]
     public async Task ApplyAsync_AWriteInBetween_Is409ChangeConflict()
     {
-        _caller.PatchStatus = StatusCodes.Status412PreconditionFailed;
+        _writeFault = new DBConcurrencyException("the row version moved");
 
-        Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+        Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict)
+            .ProblemDetails.Detail.Should().Contain("Reload it and try again");
+        _writes.Should().BeEmpty();
     }
 }

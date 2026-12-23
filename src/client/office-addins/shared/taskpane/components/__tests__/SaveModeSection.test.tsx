@@ -76,6 +76,18 @@ describe('resolveSaveMode (task 024)', () => {
     }
   });
 
+  // Task 164: a saved item with no version path (an email) has nothing to send — "a new document" is not a way out.
+  it.each<[SaveModeChoice | null]>([[null], ['version'], ['new']])(
+    'no version path (an email): a resolved identity never produces a save, choice %s',
+    choice => {
+      const resolution = resolveSaveMode(RESOLVED, choice, { versionable: false });
+
+      expect(resolution.view).toBe('version');
+      expect(resolution.target).toBeNull();
+      expect(resolution.effectiveChoice).toBe('version');
+    }
+  );
+
   it('labels the resolved document by name, falling back to its file name', () => {
     expect(resolveSaveMode(RESOLVED, null).documentLabel).toBe('Engagement Letter');
     expect(resolveSaveMode({ ...RESOLVED, documentName: '' }, null).documentLabel).toBe('Engagement Letter.docx');

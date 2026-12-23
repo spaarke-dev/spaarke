@@ -387,13 +387,14 @@ public sealed class TimelineProjectionTests
         Assert.Empty(projection.Diagnostics);
     }
 
-    [Fact(DisplayName = "405k: a complete series, an abandoned period and a rule that does not match project nothing and report no defect, as before")]
+    [Fact(DisplayName = "405k: a complete series, an abandoned period, a period outside the rule's range and a rule that does not match project nothing and report no defect, as before")]
     public void DecidedNothing_ProjectsNothing()
     {
         foreach (var (grant, recorded, paid, rule) in new[]
         {
             ("2016-02-16", 3, 3, Maintenance()),
             ("2020-02-18", 2, 1, Maintenance()),
+            ("2020-02-18", 1, 1, Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", r => r["cycle"]!["appliesWhenCycleDate"] = new System.Text.Json.Nodes.JsonObject { ["to"] = "2026-12-31" }))),
             ("2020-02-18", 1, 1, Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", r => r["scope"]!["offices"] = new System.Text.Json.Nodes.JsonArray("EP")))),
         })
         {
@@ -451,6 +452,21 @@ public sealed class TimelineProjectionTests
             later.Items.Select(i => i.MemberKey).Order(StringComparer.Ordinal));
         Assert.All(later.Items.Where(i => i.MemberKey.StartsWith("period:2", StringComparison.Ordinal)), i => Assert.Null(i.Alternative));
         Assert.All(later.Items.Where(i => !i.MemberKey.EndsWith("/do-not-pay", StringComparison.Ordinal)), i => Assert.Null(i.ClosedOutcome));
+    }
+
+    [Fact(DisplayName = "405c must-fire: a later period the client does not renew ends the projection, although the series has another period inside the horizon")]
+    public void DoNotRenew_FromALaterPeriod_EndsTheProjectionThere()
+    {
+        TimelineProjection Project(string instruction) => TimelineProjector.Project(
+            Context(Instructed(InForce("2025-02-18"), "ENGINE_MANAGED", instruction, 2), [Maintenance()], [RecordedGrant("2025-02-18")]), Settings("P20Y", 20));
+
+        Assert.Contains(Project("ASK").Items, i => i.MemberKey == "period:3"); // the premise: period 3 exists and is inside the horizon
+
+        var projection = Project("DO_NOT_RENEW");
+        Assert.Equal(
+            ["period:1", "period:1/due", "period:1/grace", "period:2", "period:2/do-not-pay", "period:2/due", "period:2/grace"],
+            projection.Items.Select(i => i.MemberKey).Order(StringComparer.Ordinal));
+        Assert.Empty(projection.Diagnostics);
     }
 
     [Fact(DisplayName = "405c: an open period the client does not renew is real, so nothing at all is projected (no later period)")]

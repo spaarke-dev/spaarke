@@ -977,7 +977,8 @@ public static class FieldMappingEndpoints
                 // Task 035: the local fields the person confirmed, and where the ones kept are reported.
                 confirmedOverwrites: request.ConfirmedOverwrites,
                 confirmItems: confirmList,
-                budget: budget);
+                budget: budget,
+                renewals: httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>());
 
             if (notAttemptedChildIds.Count > 0)
             {
@@ -1648,7 +1649,8 @@ public static class FieldMappingEndpoints
         Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null,
         IReadOnlyCollection<PushConfirmedOverwrite>? confirmedOverwrites = null,
         IList<PushConfirmItem>? confirmItems = null,
-        PushChildBudget? budget = null)
+        PushChildBudget? budget = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
         var errors = new List<PushFieldMappingsError>();
         var fieldResults = new List<FieldMappingResultDto>();
@@ -2051,6 +2053,22 @@ public static class FieldMappingEndpoints
                             RecordId = childRecordId,
                             Error = EngineEventLockRefusedMessage(lockRefusal.RefusalCode),
                             ReasonCode = lockRefusal.RefusalCode,
+                        });
+                        continue;
+                    }
+
+                    // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only.
+                    // The child ids are ones the caller read. A refused child is not written; the push goes on to the next child.
+                    if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
+                            appOnlyEntities, renewals, targetEntity, childRecordId, updatePayload, personCanRead: null, logger, ct) is { } renewalRefusal)
+                    {
+                        LogRefileRefusal(logger, "renewal-task check", targetEntity, childRecordId, renewalRefusal);
+                        failed++;
+                        errors.Add(new PushFieldMappingsError
+                        {
+                            RecordId = childRecordId,
+                            Error = $"Not written: {renewalRefusal.Reason} ({renewalRefusal.RefusalCode}).",
+                            ReasonCode = renewalRefusal.RefusalCode,
                         });
                         continue;
                     }

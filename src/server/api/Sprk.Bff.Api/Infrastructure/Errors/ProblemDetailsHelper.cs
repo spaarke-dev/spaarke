@@ -249,6 +249,9 @@ public static partial class ProblemDetailsHelper
                 // rules-engine task 408b: the engine-event lock's read fault is retryable too.
                 || string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable,
                     StringComparison.Ordinal)
+                // rules-engine task 405b: and the renewal-task check's.
+                || string.Equals(refusalCode, Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode,
+                    StringComparison.Ordinal)
                 ? StatusCodes.Status503ServiceUnavailable
                 : StatusCodes.Status409Conflict,
             detail: $"The {noun} was not saved: {reason ?? "no owner could be resolved"}.",
@@ -267,6 +270,11 @@ public static partial class ProblemDetailsHelper
         // rules-engine task 408b: the engine-event lock is not about an owner either.
         Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode => "Event right and type are fixed",
         Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable => "Event lock check unavailable",
+        // rules-engine task 405b: nor is the renewal-task check.
+        Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteCode =>
+            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+        Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode =>
+            Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableTitle,
         _ => "Record owner unresolved",
     };
 

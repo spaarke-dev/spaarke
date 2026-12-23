@@ -66,6 +66,8 @@ public sealed partial class IpBaseDateChangeTests
                 return Task.CompletedTask;
             });
 
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(_app, _caller, RightId);
+
         // B4 engine base-date sync: the creating Action is read by its id (none by default), the application's identity, and the one transaction.
         _app.Setup(a => a.RetrieveMultipleAsync(It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_event"), It.IsAny<CancellationToken>()))
             .Returns((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => Task.FromResult(ActionsAt(query)));
@@ -250,12 +252,30 @@ public sealed partial class IpBaseDateChangeTests
         CodeWasRead.Should().BeFalse();
     }
 
-    [Fact]
-    public async Task ARightWithAStageButNoReadableLifecycle_IsTreatedAsActive_FailClosed()
+    [Theory]
+    [InlineData("""{"sprk_filingdate":null}""")]
+    [InlineData("""{"sprk_filingdate":"2026-04-01"}""")]
+    public async Task ARightWithAStageButNoReadableLifecycle_IsCheckFailed_ForAClearAndForASet_AndNothingIsWritten(string body)
     {
+        // DEF-40 (c): refused at the shared read (IpKeyFieldChange.ReadStoredAsync), before the rule.
         StoredRight["sprk_lifecycle"] = null;
 
-        Problem(await Change("""{"sprk_filingdate":null}"""), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
+        Problem(await Change(body), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().StartWith("The record has a stage but its lifecycle could not be read");
+        CodeWasRead.Should().BeFalse("no rule ran");
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("""{"sprk_filingdate":null}""")]
+    [InlineData("""{"sprk_filingdate":"2026-04-01"}""")]
+    public async Task ARightWithALifecycleButNoReadableStage_IsCheckFailed_ForAClearAndForASet_AndNothingIsWritten(string body)
+    {
+        StoredRight["_sprk_stageid_value"] = null;
+
+        Problem(await Change(body), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().StartWith("The record has a lifecycle but its stage could not be read");
+        CodeWasRead.Should().BeFalse("no rule ran");
         _writes.Should().BeEmpty();
     }
 
@@ -337,10 +357,11 @@ public sealed partial class IpBaseDateChangeTests
     [Fact]
     public async Task AStageChangeCommittedBetweenTheReadAndTheWrite_Is409ChangeConflict_AndNothingIsWritten()
     {
-        // The stage change (itself the caller's version-conditional PATCH) commits while this change is being checked: the right's version moves.
-        _probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync("caller-token", It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+        // The stage change (itself a version-conditional write) commits after the stored status was compared: the write's own condition refuses it.
+        // (One that commits before the comparison is refused there: IpStoredStatusCheckTests.)
+        _app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
             .Callback(() => StoredRight["versionnumber"] = Version + 1)
-            .ReturnsAsync(new AccessRights?[] { AccessRights.Read | AccessRights.Write });
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection());
 
         Problem(await Change("""{"sprk_filingdate":"2026-04-01"}"""), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
         _writes.Should().BeEmpty();

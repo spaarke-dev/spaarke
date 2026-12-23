@@ -42,7 +42,7 @@ Rules for links (applicable right types, required links, at most one parent, no 
 | Source ETag | `sprk_sourceetag` | Text (100) | Landing contract |
 | Source As Of | `sprk_sourceasof` | Date and time | Landing contract |
 
-The four landing columns are optional; the BFF write path never requires them. The lookup `sprk_importbatchid` (to onboarding's `sprk_importbatch`) is **not** present because that table does not exist in dev; it is a later column-only change (`projects/spaarke-ip-module-r1/notes/defer-issues.md`).
+The four landing columns are optional; the BFF write path never requires them. The lookup `sprk_importbatchid` (to onboarding's `sprk_importbatch`) is Delete = Restrict: a batch with links cannot be deleted. The schema script adds it only where that table exists.
 
 A link's date, as the rules engine reads it, is the to-right's filing date, or `sprk_outsidedate` when there is no to-right (fact contract 1.10).
 

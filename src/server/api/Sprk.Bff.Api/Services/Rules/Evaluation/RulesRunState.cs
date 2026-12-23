@@ -62,6 +62,18 @@ public sealed record RunExecution(string State, string? Code = null, IReadOnlyLi
 public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid TaskId, string RuleKey, string RuleVersion, string? PlanHash);
 
 /// <summary>
+/// Task 405b: the close a closure record records: the renewal Task, the member key its intent key binds, the outcome's catalog name, the completion
+/// date (<c>yyyy-MM-dd</c>) and the closer (the checked caller's systemuser, never the request's). The right is <see cref="RulesRunState.RightId"/>.
+/// </summary>
+/// <param name="RenewalRowProblem">
+/// Set when the close went through as another outcome than Completed although IP's renewal row of the period was missing or not trusted: the stable code
+/// that says which (<c>rules.closure.renewal_missing</c>, <c>rules.closure.renewal_untrusted</c>). Such a close says nothing about whether the period is
+/// paid. It is recorded only when that close replaces an open closure record; where no record exists the close's log line and its answer name the code.
+/// Null on a record: the row was read and trusted when the close was recorded.
+/// </param>
+public sealed record RunClosure(Guid TaskId, string MemberKey, string Outcome, string CompletedOn, Guid ClosedBy, string? RenewalRowProblem = null);
+
+/// <summary>
 /// The stored form of one rules run (<c>sprk_processingjob.sprk_result</c>, job type RulesEvaluation; FR-17, task 106's constraint: the
 /// plan's canonical JSON and its <c>sha256:</c> hash are on the run record). Ids, codes, dates, fact names and the plan: never rule
 /// text, fact values beyond what the plan's own trace carries, or document text (ADR-015).
@@ -164,6 +176,12 @@ public sealed class RulesRunState
     /// <see cref="RunRecorder.BeginConfirmationAsync"/>; an evaluation run never holds one.
     /// </summary>
     public RunConfirmation? Confirmation { get; init; }
+
+    /// <summary>
+    /// Task 405b: the close a renewal Task was closed with. Present only on a closure record, which <see cref="RunRecorder"/> alone writes
+    /// (<see cref="RunRecorder.OpenClosureAsync"/>, <see cref="RunRecorder.ClosureCompletion"/>).
+    /// </summary>
+    public RunClosure? Closure { get; set; }
 
     /// <summary>The stable code of the failure, when <see cref="Status"/> is Failed (and the last failed delivery's code while InProgress).</summary>
     public string? ErrorCode { get; set; }

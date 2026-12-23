@@ -32,7 +32,7 @@ public sealed record InteractiveCommitRequest(Guid RightId, string? PlanHash, Gu
 /// MCP tools carry the plan's dates in canonical ISO form, so an answer's dates can be checked against them, task 605).</param>
 /// <param name="FinalDueDate">The planned Task's final (last possible) due date, <c>yyyy-MM-dd</c>, when the rule gives one.</param>
 /// <param name="Alternative">Task 405c: the side of a renewal period the client does not renew (<c>DoNotPayRecord</c> or <c>OpenTasks</c>); both sides are
-/// shown, and one at most is created. Null for every other intent.</param>
+/// shown, and one execution creates one at most. Null for every other intent.</param>
 public sealed record InteractiveIntentView(
     string IntentId, string Kind, string Gate, string RuleKey, int RuleVersion, string? TypeCode, string? MemberKey, string Explanation,
     string? DueDate = null, string? FinalDueDate = null, string? Alternative = null);

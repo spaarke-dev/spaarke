@@ -34,7 +34,7 @@
       sprk_iprenewal_source       source system + source id              (onboarding landing contract, created while empty)
     Right + design item + period number must NOT be an alternate key: the three columns are to be field-secured, and Dataverse
     does not allow column security on an alternate key column. One row per period comes from the row id, computed from the
-    three (IpRenewalPeriodRules.RowIdOf) and written with Create. The design item is optional (a right that renews as a whole
+    three (IpRenewalRowId.RowIdOf) and written with Create. The design item is optional (a right that renews as a whole
     has none). The retired key sprk_iprenewal_rightperiod is never created; where an environment has it, -RemovePeriodKey
     deletes it and -Verify fails until it is gone.
 
@@ -44,6 +44,8 @@
 
     The onboarding lookup sprk_importbatchid (-> sprk_importbatch) is added only when onboarding's sprk_importbatch table
     exists in the environment; otherwise it is reported as DEFERRED (a later column-only change, notes/defer-issues.md).
+    Its relationship is Delete = Restrict (a batch with rows cannot be deleted): -Apply also corrects an existing one and
+    publishes; -Verify fails on any other value.
 
     Solution (ADR-027): everything is created under the -SolutionUniqueName header (default SpaarkeMaster). The unpacked
     source sync and the solution version bump are task 067. The form, subgrid and views are scripts/Deploy-IpMatterManagementUi.ps1.
@@ -70,7 +72,7 @@
 
 .PARAMETER CheckRowIds
     Its own mode, read-only: counts the renewal rows whose id is not the one computed from their right, design item and period
-    number (IpRenewalPeriodRules.RowIdOf). Prints counts only. Exit 0 when there are none, else 1.
+    number (IpRenewalRowId.RowIdOf). Prints counts only. Exit 0 when there are none, else 1.
 
 .PARAMETER Probe
     Writes test rows (a family, rights, a design item and renewal rows), proves the required members, the column types and
@@ -325,7 +327,7 @@ function Remove-RetiredPeriodKey {
 }
 
 # ── Computed row ids ─────────────────────────────────────────────────────────────────────────────────────────────
-# IpRenewalPeriodRules.RowIdOf, step for step (the Pester test compares this function with the C# source).
+# IpRenewalRowId.RowIdOf, step for step (the Pester test compares this function with the C# source).
 function Get-ComputedRowId([guid]$RightId, $DesignItemId, [int]$Period) {
     $design = if ($DesignItemId) { ([guid]$DesignItemId).ToString('D') } else { '-' }
     $text = "ip-renewal-period|$($RightId.ToString('D'))|$design|$($Period.ToString([cultureinfo]::InvariantCulture))"
@@ -466,7 +468,11 @@ function Read-Checks {
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
     if (-not $ib) { Report 'DEFERRED' "$ImportBatchTable does not exist in this environment: $Renewal.sprk_importbatchid not added (notes/defer-issues.md; later column-only change)" }
     elseif ($hasTable) {
-        if (-not (Get-Attr $Renewal 'sprk_importbatchid')) { Report 'MISSING' "$Renewal.sprk_importbatchid (onboarding's $ImportBatchTable exists)" } else { Report 'OK' "$Renewal.sprk_importbatchid" }
+        if (-not (Get-Attr $Renewal 'sprk_importbatchid')) { Report 'MISSING' "$Renewal.sprk_importbatchid (onboarding's $ImportBatchTable exists)" }
+        else {
+            $gap = Get-LookupDeleteGap $Renewal 'sprk_importbatchid' 'Restrict'
+            if ($gap) { Report 'FAIL' $gap } else { Report 'OK' "$Renewal.sprk_importbatchid (delete Restrict)" }
+        }
     }
 
     if (-not $hasTable) { return }
@@ -650,7 +656,7 @@ try {
             foreach ($c in $t.Columns) { Add-SpecColumn $t.Name $c }
             if ($importBatchKnown) {
                 Add-Lookup -Column 'sprk_importbatchid' -SchemaName 'sprk_ImportBatchId' -RelSchema "sprk_importbatch_$($t.Name)_importbatchid" -Target $ImportBatchTable `
-                    -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay
+                    -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay -DeleteBehavior 'Restrict' -EnforceDelete
             }
             else { Write-Host "  DEFERRED $($t.Name).sprk_importbatchid: $ImportBatchTable does not exist yet (notes/defer-issues.md)" -ForegroundColor DarkYellow }
         }

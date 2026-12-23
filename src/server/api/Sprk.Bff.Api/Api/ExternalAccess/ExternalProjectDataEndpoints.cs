@@ -476,6 +476,7 @@ public static class ExternalProjectDataEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapGet("/projects/{id:guid}/assignable-people", GetProjectAssignablePeople)
@@ -3750,6 +3751,20 @@ public static class ExternalProjectDataEndpoints
         var completes = setsCompleted && previousStatus != Spaarke.Dataverse.EventStatusCode.Completed;
         if (completes)
         {
+            // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. After the
+            // read and edit checks above, before the write.
+            if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseCompletionAsync(
+                    entities, httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(), id, logger, ct) is { } renewalRefusal)
+            {
+                return renewalRefusal.RefusalCode == Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableCode
+                    ? EventUnavailable()
+                    : Results.Problem(
+                        statusCode: StatusCodes.Status409Conflict,
+                        title: Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+                        detail: "This renewal task cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.",
+                        extensions: new Dictionary<string, object?> { ["errorCode"] = renewalRefusal.RefusalCode });
+            }
+
             var completedDate = await Sprk.Bff.Api.Services.Events.EventsCapability.CompletionDateForCallerAsync(
                 httpContext, callerResolver, entities, logger, ct);
             Spaarke.Dataverse.EventStateColumns.AddStatus(payload, Spaarke.Dataverse.EventStatusCode.Completed, completedDate);

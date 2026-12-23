@@ -80,7 +80,7 @@ Secured columns use the profile **Spaarke IP Inventor Personal Data**; the rules
 
 ## Landing contract (onboarding)
 
-All three tables carry `sprk_sourcesystem` (text 50), `sprk_sourceid` (text 100, URL-safe), `sprk_sourceetag` (text 100) and `sprk_sourceasof` (date and time), plus an alternate key on source system + source id, created while the tables were empty. The columns are optional (null for records created in Spaarke) and the BFF write path never requires them (ontology ISS-007 / #1381, agreed with `spaarke-data-onboarding-r1`). The `sprk_importbatchid` lookup is not present: `sprk_importbatch` does not exist in dev; it is a later column-only change (see `projects/spaarke-ip-module-r1/notes/defer-issues.md`).
+All three tables carry `sprk_sourcesystem` (text 50), `sprk_sourceid` (text 100, URL-safe), `sprk_sourceetag` (text 100) and `sprk_sourceasof` (date and time), plus an alternate key on source system + source id, created while the tables were empty. The columns are optional (null for records created in Spaarke) and the BFF write path never requires them (ontology ISS-007 / #1381, agreed with `spaarke-data-onboarding-r1`). All three also carry the lookup `sprk_importbatchid` to onboarding's `sprk_importbatch`, Delete = Restrict: a batch with rows here cannot be deleted. The schema script adds it only where that table exists.
 
 ## Relationships
 

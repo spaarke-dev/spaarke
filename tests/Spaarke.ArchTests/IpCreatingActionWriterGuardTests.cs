@@ -81,8 +81,9 @@ public class IpCreatingActionWriterGuardTests
 
     /// <summary>The typed stage change (<c>PATCH /api/ip/rights/{id}/stage</c>).</summary>
     internal static readonly MemberSig StageChangeApply = Sig(StageChange, "ApplyAsync",
-        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, "Microsoft.Extensions.Logging.ILogger", "System.String", Ct,
-        "System.TimeProvider", StageChange + "/NonRoutineCloseWriter", StageChange + "/ConfirmedRaise");
+        "System.Guid", "System.Text.Json.JsonElement", UserClient, Entities, "Sprk.Bff.Api.Services.Ip.IpBaseDateChange/WriteAccess",
+        "Microsoft.Extensions.Logging.ILogger", "System.String", Ct,
+        "System.TimeProvider", "Sprk.Bff.Api.Services.Signals.DecisionRecordWriter", StageChange + "/ConfirmedRaise");
 
     /// <summary>Each entry point and its one allowed caller.</summary>
     internal static readonly IReadOnlyList<(MemberSig Target, MemberSig Caller)> EntryPoints =

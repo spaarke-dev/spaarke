@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Ip;
@@ -55,6 +56,15 @@ public sealed class IpRuleCoreGuardTests
         ("System.DateTimeOffset", "get_Now"), ("System.DateTimeOffset", "get_UtcNow"),
     ];
 
+    /// <summary>
+    /// The one member of a forbidden namespace a core may call: the SHA-256 hash of a byte array, which depends on its input alone (the
+    /// renewal row-id formula, <see cref="IpRenewalRowId.RowIdOf"/>). Every other member of <c>System.Security.Cryptography</c> stays
+    /// forbidden, the stream overload included.
+    /// </summary>
+    private static bool IsHashOfBytes(MethodBase target) =>
+        target.DeclaringType == typeof(SHA256) && target.Name == nameof(SHA256.HashData)
+        && target.GetParameters() is [{ } only] && only.ParameterType == typeof(byte[]);
+
     /// <summary>Spaarke.Dataverse namespaces a core may call: the registry contract and the cores themselves (and the
     /// compiler's own collection-expression types, which the scan still follows into).</summary>
     private static readonly string[] AllowedSharedNamespaces = ["Spaarke.Dataverse.Invariants", CoreNamespace];
@@ -97,6 +107,8 @@ public sealed class IpRuleCoreGuardTests
     [InlineData(nameof(IpCorePurityControls.ReadsTheClockWithOffset), "System.DateTimeOffset::get_UtcNow")]
     [InlineData(nameof(IpCorePurityControls.ReadsAProvider), "System.TimeProvider")]
     [InlineData(nameof(IpCorePurityControls.DrawsRandomness), "System.Random")]
+    [InlineData(nameof(IpCorePurityControls.DrawsCryptographicRandomness), "System.Security.Cryptography.RandomNumberGenerator")]
+    [InlineData(nameof(IpCorePurityControls.HashesAStream), "System.Security.Cryptography.SHA256::HashData")]
     [InlineData(nameof(IpCorePurityControls.MintsAnIdentity), "System.Guid::NewGuid")]
     [InlineData(nameof(IpCorePurityControls.ReadsAFile), "System.IO")]
     [InlineData(nameof(IpCorePurityControls.CallsTheNetwork), "System.Net")]
@@ -112,7 +124,7 @@ public sealed class IpRuleCoreGuardTests
         Assert.Contains(violations, v => v.Contains(expectedFragment, StringComparison.Ordinal));
     }
 
-    [Fact(DisplayName = "Task 029: a pure method, a snapshot read and a regular expression are not flagged (must-not-fire control)")]
+    [Fact(DisplayName = "Task 029: a pure method, a snapshot read, a regular expression and a hash of bytes are not flagged (must-not-fire control)")]
     public void ThePurityGuardDoesNotFireOnAPureControl()
     {
         Assert.Empty(Violations([typeof(IpCorePurityPureControl)], follow: SharedAssembly));
@@ -188,6 +200,61 @@ public sealed class IpRuleCoreGuardTests
             ]),
         ], codes).ToList();
         Assert.Empty(quiet);
+    }
+
+    // ── 2b. One renewal row-id formula ──────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The start of the renewal row-id formula's input text (<see cref="IpRenewalRowId.RowIdOf"/>).</summary>
+    private const string RenewalRowIdPrefix = "ip-renewal-period|";
+
+    /// <summary>Every C# file under <c>src</c>, build output and packages excluded.</summary>
+    private static IEnumerable<(string Name, string[] Lines)> AllSourceFiles()
+    {
+        var pending = new Stack<string>([Path.Combine(SourceScan.RepoRoot, "src")]);
+        while (pending.TryPop(out var folder))
+        {
+            foreach (var file in Directory.EnumerateFiles(folder, "*.cs"))
+            {
+                yield return (SourceScan.Relative(file), SourceScan.ReadLines(file));
+            }
+
+            foreach (var child in Directory.EnumerateDirectories(folder).Where(d => Path.GetFileName(d) is not ("bin" or "obj" or "node_modules")))
+            {
+                pending.Push(child);
+            }
+        }
+    }
+
+    /// <summary>The lines that hold the formula's prefix, comments included: a second copy is refused wherever it is written.</summary>
+    private static List<string> RowIdFormulaUses(IEnumerable<(string Name, string[] Lines)> files) =>
+        files.SelectMany(f => f.Lines.Select((line, i) => (f.Name, Line: line, Number: i + 1)))
+            .Where(l => l.Line.Contains(RenewalRowIdPrefix, StringComparison.Ordinal))
+            .Select(l => $"{l.Name}:{l.Number}")
+            .ToList();
+
+    [Fact(DisplayName = "The renewal row-id formula is written in one C# file under src: Spaarke.Dataverse.Ip.IpRenewalRowId")]
+    public void TheRenewalRowIdFormula_IsWrittenOnce()
+    {
+        var use = Assert.Single(RowIdFormulaUses(AllSourceFiles()));
+
+        Assert.True(use.Replace('\\', '/').StartsWith("src/server/shared/Spaarke.Dataverse/Ip/IpRenewalRowId.cs:", StringComparison.Ordinal),
+            $"The renewal row-id formula is written in {use}. Its one copy is Spaarke.Dataverse.Ip.IpRenewalRowId; call IpRenewalRowId.RowIdOf.");
+    }
+
+    [Fact(DisplayName = "The renewal row-id scan fires on a second copy of the formula (must-fire) and not on a call or another ip- text (must-not-fire)")]
+    public void TheRenewalRowIdScanFires_AndAllowsACall()
+    {
+        Assert.Equal(["Copy.cs:2"], RowIdFormulaUses(
+            [("Copy.cs", ["// a second copy", "        $\"ip-renewal-period|{rightId:D}|{design}|{period}\"));"])]));
+
+        Assert.Empty(RowIdFormulaUses(
+        [
+            ("Caller.cs",
+            [
+                "        var id = IpRenewalRowId.RowIdOf(rightId, designItemId, period);",
+                "        var lease = $\"ip-renewal-write:{rightId:D}\";",
+            ]),
+        ]));
     }
 
     // ── 3. A BFF name of a moved member only forwards (design-4043 §12 decision 2) ─────────────────────────────────
@@ -451,7 +518,7 @@ public sealed class IpRuleCoreGuardTests
     {
         foreach (var (caller, callerMethod, target) in ReachableReferences(types, follow))
         {
-            if (target.DeclaringType is not { } declaring)
+            if (target.DeclaringType is not { } declaring || IsHashOfBytes(target))
             {
                 continue;
             }
@@ -486,6 +553,10 @@ internal static class IpCorePurityControls
 
     internal static int DrawsRandomness() => Random.Shared.Next();
 
+    internal static int DrawsCryptographicRandomness() => RandomNumberGenerator.GetInt32(10);
+
+    internal static byte[] HashesAStream(Stream stream) => SHA256.HashData(stream);
+
     internal static Guid MintsAnIdentity() => Guid.NewGuid();
 
     internal static string ReadsAFile() => File.ReadAllText("held-numbers.txt");
@@ -500,9 +571,11 @@ internal static class IpCorePurityControls
     internal static void Waits() => Thread.Sleep(1);
 }
 
-/// <summary>Must-not-fire control for <see cref="IpRuleCoreGuardTests"/>: decides over a snapshot fact and a regular expression.</summary>
+/// <summary>Must-not-fire control for <see cref="IpRuleCoreGuardTests"/>: decides over a snapshot fact and a regular expression, and hashes bytes.</summary>
 internal static class IpCorePurityPureControl
 {
+    internal static byte[] HashesBytes(byte[] input) => SHA256.HashData(input);
+
     internal static bool Held(IReferenceSnapshot refs, string norm) =>
         IpNumbering.HolderOf(refs.Lookup(IpFacts.HeldNumber, new IpHeldNumberKey(IpNumbering.RightTable, norm)), null) == IpNumberHolder.Other
         && System.Text.RegularExpressions.Regex.IsMatch(norm, "^[A-Z0-9-]+$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));

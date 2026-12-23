@@ -42,8 +42,14 @@ public static class ExpectedRenewalCodes
     /// <summary>Nothing due: the right is not at a start stage, or it has no grant or registration date and is not in force.</summary>
     public const string NotStarted = "not_started";
 
-    /// <summary>Nothing due: the right's renewal scope is off (or a scope the engine does not know, which it treats as off).</summary>
+    /// <summary>Nothing due: the right's renewal scope is off. Said before anything else is asked, whatever else is missing.</summary>
     public const string ScopeOff = "scope_off";
+
+    /// <summary>
+    /// Could not plan: the right's renewal scope is a code the engine does not know. The planner plans nothing on it, as for off; it is not off,
+    /// because nobody decided that.
+    /// </summary>
+    public const string ScopeNotKnown = "scope_not_known";
 
     /// <summary>Could not plan: a fact is missing (<see cref="ExpectedRenewalResult.MissingFacts"/>).</summary>
     public const string MissingFact = "missing_fact";
@@ -149,6 +155,8 @@ public sealed class ExpectedRenewalResult
 /// (<see cref="Milestones"/>). The period then comes from the right's own renewal state, exactly as for a real Action.</para>
 /// <para><b>One evaluator.</b> Each slot is evaluated by <see cref="Evaluator.Evaluate"/> unchanged, over the slot's CycleSchedule rules and the
 /// FieldDerivation rules (as <see cref="TimelineProjector"/> does). Nothing is stored and no intent leaves this class.</para>
+/// <para><b>The scope first.</b> As the planner does, the renewal scope is read before anything else (<see cref="ByScope"/>): off is off whatever
+/// else is missing, and a scope that is not known is never "nothing due".</para>
 /// <para><b>Always a reason.</b> Every result has one code of <see cref="ExpectedRenewalCodes"/>. A right with a stored date that no
 /// rule version's window contains is asked again without the window, so a missing fact is never reported as "nothing due".</para>
 /// </remarks>
@@ -214,11 +222,26 @@ public static class ExpectedRenewal
         if (unknown.Count > 0)
         {
             // The right's country or type is not known, so neither is which rules cover it.
-            return [Milestones.Values.All(fact => NotYet(context.Facts, fact)) ? Nothing(null, ExpectedRenewalCodes.NotStarted) : Missing(null, [.. unknown])];
+            return [ByScope(context.Facts, null) ?? (Milestones.Values.All(fact => NotYet(context.Facts, fact)) ? Nothing(null, ExpectedRenewalCodes.NotStarted) : Missing(null, [.. unknown]))];
         }
 
-        return results.Count > 0 ? results : [Nothing(null, ExpectedRenewalCodes.NoRule)];
+        if (results.Count > 0)
+        {
+            return results;
+        }
+
+        // No rule covers the right, so nothing is expected with the scope on or off; one that is not known is still said.
+        return [ByScope(context.Facts, null) is { Status: ExpectedRenewalStatus.CouldNotPlan } notKnown ? notKnown : Nothing(null, ExpectedRenewalCodes.NoRule)];
     }
+
+    /// <summary>What the right's renewal scope alone decides; null when it is one that is planned, or missing (the planner then names it).</summary>
+    private static ExpectedRenewalResult? ByScope(FactSnapshot facts, string? slot) =>
+        !facts.TryGet(CyclePlanner.ScopeFact, out var stored) ? null : stored.Text switch
+        {
+            null or CyclePlanner.ScopeEngineManagedCode or CyclePlanner.ScopeMonitorOnlyCode => null,
+            CyclePlanner.ScopeOffCode => Nothing(slot, ExpectedRenewalCodes.ScopeOff),
+            _ => CouldNot(slot, ExpectedRenewalCodes.ScopeNotKnown),
+        };
 
     /// <summary>One answer per slot, also when both milestones start it: the one period, else what could not be decided, else why nothing is due.</summary>
     private static ExpectedRenewalResult One(string slot, List<ExpectedRenewalResult> answers) =>
@@ -241,6 +264,11 @@ public static class ExpectedRenewal
 
     private static ExpectedRenewalResult OfSlot(ProjectionContext context, string slot, string code, List<CompiledRule> starts, IReadOnlyList<CompiledRule> rules)
     {
+        if (ByScope(context.Facts, slot) is { } byScope)
+        {
+            return byScope;
+        }
+
         // Whether a rule applies is asked before the date: a rule that does not match has nothing to say about a missing date.
         var probe = Context(context, code, context.AsOf, []);
         var applying = starts.Where(rule => RuleMatcher.MayApply(probe, rule)).ToList();
@@ -364,7 +392,7 @@ public static class ExpectedRenewal
 
     private static ExpectedRenewalResult Nothing(string? slot, string code) => new() { Slot = slot, Status = ExpectedRenewalStatus.NothingDue, Code = code };
 
-    private static ExpectedRenewalResult CouldNot(string slot, string code) => new() { Slot = slot, Status = ExpectedRenewalStatus.CouldNotPlan, Code = code };
+    private static ExpectedRenewalResult CouldNot(string? slot, string code) => new() { Slot = slot, Status = ExpectedRenewalStatus.CouldNotPlan, Code = code };
 
     private static ExpectedRenewalResult Missing(string? slot, IReadOnlyList<string> facts) =>
         new() { Slot = slot, Status = ExpectedRenewalStatus.CouldNotPlan, Code = ExpectedRenewalCodes.MissingFact, MissingFacts = facts };

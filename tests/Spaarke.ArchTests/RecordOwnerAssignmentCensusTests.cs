@@ -546,8 +546,8 @@ public class RecordOwnerAssignmentCensusTests
         // another file (RuleSetService.NewProcedureRuleSet, a two-argument construction) and created through a CreateRequest batch ──
         new UnscannedWriter("ProcedureService.cs",
             "CreateRequest batch of a Procedure and its sprk_ruleset (RuleSetService.NewProcedureRuleSet, caller-chosen id)",
-            "CreateAsync asks IRecordOwnershipResolver two questions before anything is written: the Procedure is the caller's "
-            + "business-unit team's (RuleSetService.CallerOwnerContext) and its rule set is a hard-deny row "
+            "CreateAsync asks IRecordOwnershipResolver two questions before anything is written: the Procedure is the "
+            + "customer's restricted-content owner team's (ProcedureService.OwnerQuestionOf, ISS-080) and its rule set is a hard-deny row "
             + "(RuleSetService.ContentOwnerContext, EB-D-168a: the restricted-content owner team); a refusal of either writes nothing. "
             + "A Procedure rule set names no core record, so it is not a secure child (model 5.2) and falls under the RuleSetService "
             + "waiver's conditions (WaivedRuleFamilyWritersNameNoRecordScope scans this file too)."),
@@ -3200,15 +3200,6 @@ public class RecordOwnerAssignmentCensusTests
                                           + "It only splits the body its caller built: a re-file's is OwnedChildWrite.RefileAsync's (an "
                                           + "UnscannedWriter, ReparentAsync re-derives the owner after it), and the ordinary updates of "
                                           + "ChildRecordEndpoints and DataverseUpdateRecordHandler are PATCHes that file nothing.",
-        ["IpStageChange.cs"] = "spaarke-ip-module-r1 task 023: the caller's own version-conditional PATCH of an IP right's stage, closed "
-                               + "reason, derived status columns (choices) and approver (a user or contact). The stage and closed reason are "
-                               + "lookups to reference rows, not ownership parents, so the PATCH files the right under nothing and decides no owner. "
-                               + "Moved here from UnscannedWriters (it has no resolver call to make; the family move is IpKeyFieldChange's). "
-                               + "Task 023 criterion 4 slice B: a NON-ROUTINE close is not this PATCH but a writer-identity transaction "
-                               + "(DecisionRecordWriter.CommitIpCloseAsync, after the caller's Write/Append/AppendTo are probed as the caller): the "
-                               + "right's update sets the same fixed columns (IpStageChange.NonRoutineCloseColumns: stage, closed reason, derived "
-                               + "status), so it too files the right under nothing and decides no owner; the Decision Record it creates is the "
-                               + "writer's, owned by the resolver's answer (FiledAndOwnedAsync).",
         ["IpAdminService.cs"] = "spaarke-ip-module-r1 task 027: the caller's own version-conditional PATCHes of a filing type's three firm columns "
                                 + "(a name, a flag, a suffix) and of a family's or right's reference number, key copy and alias (text). No lookup is "
                                 + "written, so the PATCHes file the row under nothing and decide no owner.",
@@ -4546,10 +4537,10 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("DataverseServiceClientImpl.cs", "CreateAttachmentArtifactAsync", "seam: maps CreatedByPersonId"),
         new PersonBearingWriter("DataverseWebApiService.cs", "CreateEventLogAsync", "seam: binds createdByPersonId"),
         // ebilling-r1 task 081 (procedure model 13, O-23): the calling admin creates Procedures, their versions and the copied policy
-        // versions, and RuleSetService's uploads and drafts. EB-D-168a: both services ask through RuleSetService's two questions — the
-        // caller's team (a Procedure, its versions, a source document) and a hard-deny row's (a rule set, a policy, a version) — and each
+        // versions, and RuleSetService's uploads and drafts. Two questions: a Procedure's or its version's
+        // (ProcedureService.OwnerQuestionOf, ISS-080) and a hard-deny row's (a rule set, a policy, a version; EB-D-168a). Each
         // names the caller (RequestedBy), which ApplyTo stamps.
-        new PersonBearingWriter("RuleSetService.cs", "CallerOwnerContext", "the calling admin (oid) of a Procedure, version or source-document create"),
+        new PersonBearingWriter("ProcedureService.cs", "OwnerQuestionOf", "the calling admin (oid) of a Procedure or Procedure Version create"),
         new PersonBearingWriter("RuleSetService.cs", "ContentOwnerContext", "the calling admin (oid) of a rule set, policy or policy version create"),
         // ebilling-r1 task 086: every Stored File records the person who asked (none for a job or a contact uploader, model 5.2 K6).
         new PersonBearingWriter("StoredFileService.cs", "StageCreateFlipAsync", "the caller (or the app create's requestedBy) as RequestedBy of the file's owner"),
@@ -4617,6 +4608,8 @@ public class RecordOwnerAssignmentCensusTests
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
         ["IpRenewalPeriodWriter.cs"] = "scheduled renewal periods: nobody asked (the rules engine's W3 output, app-only, no principal; "
             + "spaarke-ip-module-r1 task 063, uac-r2 condition f)",
+        ["IpRenewalCompletionIntake.cs"] = "a renewal period IP recorded (rules engine task 405b): closes that period's engine Tasks and records its completion "
+            + "Action as the system; the payload's actor kind names nobody, so no person is recorded",
         ["SignalReevaluationJob.cs"] = "job-raised Signals (the nightly pass and the event triggers, through the same evaluate-plan-write path): "
             + "nobody asked, so SignalWriteRequest.RequestedBy is null (ontology task 143)",
     };

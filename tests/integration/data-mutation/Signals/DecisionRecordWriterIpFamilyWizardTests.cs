@@ -434,7 +434,7 @@ public sealed class DecisionRecordWriterIpFamilyWizardTests
     [Theory]
     [InlineData("ip_member_duplicate_walled")] // a walled-specific code
     [InlineData("ip_member_duplicate_hidden")] // a hidden-specific code
-    [InlineData("ip_close_access_unverified")] // a declared IP code that is about access, not on the list
+    [InlineData("ip_close_access_unverified")] // an access-specific code, not on the list
     [InlineData("ip_party_row_target_invalid")] // a declared IP code the wizard never stores (no party rows)
     public async Task ARefusalCodeOffTheAllowList_IsRefused_BeforeAnyRead(string code)
     {

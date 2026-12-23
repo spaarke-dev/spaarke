@@ -156,13 +156,17 @@ public static class EventEndpoints
             .WithSummary("Mark an event as completed")
             .WithDescription("Changes the event status to Completed. " +
                 "Can only complete events with status Draft, Open, On Hold or Reassigned. " +
-                "Returns 200 OK with action details on success, 400 if status transition is invalid, 404 if not found.")
+                "Returns 200 OK with action details on success, 400 if status transition is invalid, 404 if not found. " +
+                "A renewal task of the rules engine is 409 rules.close.use_closure_route: it is closed on the closure route; " +
+                "503 when that could not be checked.")
             .Produces<EventActionResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status500InternalServerError);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         // PATCH /api/v1/events/{id}/due-assignee - the event's due date and/or assignee (ontology platform R1 task 044; #29).
         // The ONE narrow event write, in #1312's one-route-per-table family: after task 159 deleted the general PUT nothing
@@ -530,6 +534,16 @@ public static class EventEndpoints
                 statusCode: StatusCodes.Status400BadRequest,
                 title: "Invalid Status Transition",
                 type: "https://tools.ietf.org/html/rfc7231#section-6.5.1"),
+            EventCapabilityStatus.UseClosureRoute => Results.Problem(
+                detail: result.Message,
+                statusCode: StatusCodes.Status409Conflict,
+                title: Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
+                extensions: new Dictionary<string, object?> { ["reasonCode"] = result.ReasonCode, ["traceId"] = httpContext.TraceIdentifier }),
+            EventCapabilityStatus.ClosureRouteCheckUnavailable => Results.Problem(
+                detail: result.Message,
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: Services.Rules.Execution.RenewalTaskCloseGuard.CheckUnavailableTitle,
+                extensions: new Dictionary<string, object?> { ["reasonCode"] = result.ReasonCode, ["traceId"] = httpContext.TraceIdentifier }),
             _ => InternalServerError("An error occurred while completing the event"),
         };
     }

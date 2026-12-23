@@ -1992,9 +1992,10 @@ internal static class OwnedChildWrite
     /// fields, <see cref="InvoiceFamilyResolverFields.ToFields"/>): each column the item already writes, binds or clears is
     /// replaced. A text value is written as is; a choice number (a <see cref="long"/>, task 023) as its option number; the pair type (an <see cref="Microsoft.Xrm.Sdk.EntityReference"/> to its catalog
     /// row) is bound on the table's own navigation property (<see cref="RegardingRecordTypeNavigationPropertyOf"/>, pinned
-    /// against the solution) and listed as a lookup, as the mapper lists one. Pure: no read.
+    /// against the solution) and listed as a lookup, as the mapper lists one; so is the approving user a new IP right carries
+    /// (<see cref="Sprk.Bff.Api.Services.Ip.IpCreateApprovalRule"/>). Pure: no read.
     /// </summary>
-    /// <exception cref="ArgumentException">A lookup other than the pair type, or a value that is neither text nor a reference.</exception>
+    /// <exception cref="ArgumentException">A lookup other than those two, or a value that is neither text nor a reference.</exception>
     internal static DataverseWriteItemMapper.MappedItem WithColumnsSet(
         string table, DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object?> columns)
     {
@@ -2021,6 +2022,11 @@ internal static class OwnedChildWrite
                         JsonSerializer.SerializeToElement($"/{RecordTypeEntitySet}({type.Id:D})");
                     lookups.Add(new DataverseWriteItemMapper.MappedLookup(column, RecordTypeTable, RecordTypeEntitySet, type.Id));
                     break;
+                case Microsoft.Xrm.Sdk.EntityReference approver when Sprk.Bff.Api.Services.Ip.IpCreateApprovalRule.ApproverLookup(table, column, approver) is { } lookup:
+                    body[$"{Sprk.Bff.Api.Services.Ip.IpCreateApprovalRule.UserApproverNavigationProperty}@odata.bind"] =
+                        JsonSerializer.SerializeToElement($"/{lookup.RelatedEntitySet}({lookup.RecordId:D})");
+                    lookups.Add(lookup);
+                    break;
                 case string text:
                     body[column] = JsonSerializer.SerializeToElement(text);
                     break;
@@ -2036,7 +2042,7 @@ internal static class OwnedChildWrite
                     body[column] = JsonSerializer.SerializeToElement<string?>(null); // a clear (option (b): a blank name or number)
                     break;
                 default:
-                    throw new ArgumentException($"'{column}' cannot be set here: only text, a choice number and the pair type are.", nameof(columns));
+                    throw new ArgumentException($"'{column}' cannot be set here: only text, a choice number, the pair type and a new right's approving user are.", nameof(columns));
             }
         }
 
@@ -2502,6 +2508,7 @@ internal static class OwnedChildWrite
     /// write (<see cref="WithServerMarks"/>) after those refusals and are in the PATCH this core sends. When the update turns out
     /// to be no re-file (<see cref="RefileOutcome.NotARefile"/>) the caller writes the item itself and adds the same marks the same
     /// way. Null or empty: nothing is added.</param>
+    /// <param name="renewals">The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>; null asks as if it were on.</param>
     internal static async Task<RefileOutcome> RefileAsync(
         IDataverseUserClient user,
         IRecordOwnershipResolver ownership,
@@ -2517,7 +2524,8 @@ internal static class OwnedChildWrite
         IFieldMappingDataverseService? appOnlyFields = null,
         ILogger? logger = null,
         string? traceId = null,
-        IReadOnlyDictionary<string, object?>? serverMarks = null)
+        IReadOnlyDictionary<string, object?>? serverMarks = null,
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // item's shape alone, before any read or write, so the re-file core holds it for any table a caller passes. Nothing written.
@@ -2575,6 +2583,20 @@ internal static class OwnedChildWrite
                 .ConfigureAwait(false) is { } lockRefusal)
         {
             return new RefileOutcome { OwnerRefusal = lockRefusal };
+        }
+
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. A row the caller
+        // cannot read is not refused here: their own PATCH goes on and Dataverse answers it, as before. An update that completes no event reads nothing.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
+                appOnlyEntities, renewals, table, recordId, Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.FieldsOf(table, item.JsonBody),
+                async token =>
+                {
+                    var asCaller = await user.GetAsync($"{entitySetName}({recordId:D})", token).ConfigureAwait(false);
+                    return Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.CanRead(asCaller.IsSuccess ? StatusCodes.Status200OK : asCaller.StatusCode);
+                },
+                logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, ct).ConfigureAwait(false) is { } renewalRefusal)
+        {
+            return new RefileOutcome { OwnerRefusal = renewalRefusal };
         }
 
         var isChild = RecordOwnershipResolver.IsReparentableChild(table);

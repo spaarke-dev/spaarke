@@ -14,6 +14,8 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.RenewalCheck;
 public sealed class RenewalComparisonTests
 {
     private const string SlotKey = "US-PAT-MAINT-FEE";
+    private const string OtherSlot = "US-TM-RENEWAL";
+    private const string TaskMissing = "task_missing";
     private const int N = 2;
     private static readonly DateTimeOffset Now = new(2026, 12, 8, 6, 0, 0, TimeSpan.Zero);
     private static readonly LocalDate Due = new(2027, 8, 18);
@@ -94,11 +96,11 @@ public sealed class RenewalComparisonTests
 
     private static readonly RenewalRunState Applied = new() { InProgress = false, Created = ["row", "due", "grace", "instruction"] };
 
-    private static RenewalComparisonOutcome Compare(RenewalComparisonInput input) => RenewalComparison.Compare(input, Now);
+    private static RenewalComparisonOutcome Compare(RenewalComparisonInput input, DateTimeOffset? now = null) => RenewalComparison.Compare(input, now ?? Now);
 
-    private static RenewalCheckResult Only(string code, RenewalComparisonInput input)
+    private static RenewalCheckResult Only(string code, RenewalComparisonInput input, DateTimeOffset? now = null)
     {
-        var result = Assert.Single(Compare(input).Results);
+        var result = Assert.Single(Compare(input, now).Results);
         Assert.Equal(code, result.Code);
         return result;
     }
@@ -111,6 +113,8 @@ public sealed class RenewalComparisonTests
 
     private static RenewalTaskRow[] Closed(ContentCompletionOutcome? outcome, params RenewalTaskRow[] tasks) =>
         tasks.Select(t => t with { State = RenewalTaskState.Closed, Outcome = outcome }).ToArray();
+
+    private static RenewalTaskRow Native(RenewalTaskRow task) => task with { State = RenewalTaskState.CompletedNatively };
 
     // ── the results for the expected period ─────────────────────────────────────────────────────────────────────────
 
@@ -147,17 +151,17 @@ public sealed class RenewalComparisonTests
         var tasks = Whole.Tasks.Select(t => t with { RuleKey = "US-PAT-MAINT-FEE-NEXT" }).ToList();
         Only(RenewalCheckCodes.Equal, Whole with { Tasks = tasks });
 
-        // Another slot's Tasks and rows of other periods are not this period's.
-        Only(RenewalCheckCodes.Start, Nothing with { Tasks = [DueTask with { Slot = "US-TM-RENEWAL" }] });
+        // Another slot's Tasks are not this period's: a complete set of them leaves every Task of this one missing.
+        var another = Whole.Tasks.Select(t => t with { Slot = OtherSlot }).ToList();
+        Assert.Equal([TaskMissing, TaskMissing, TaskMissing], Codes(Whole with { Tasks = another }));
     }
 
-    [Fact(DisplayName = "2: no row, no Task and no run is a start; so is a first fee of a right that never had an Action, and a period with one part missing")]
+    [Fact(DisplayName = "2: no row, no Task and no run is a start; so is a first fee of a right that never had an Action, and a period with no row")]
     public void Result2_Start()
     {
         Assert.Equal((N, RenewalCheckNext.Start), (Only(RenewalCheckCodes.Start, Nothing).Period, Only(RenewalCheckCodes.Start, Nothing).Next));
         Only(RenewalCheckCodes.Start, Nothing with { LastRecordedPeriod = null, Remembered = RenewalMemory.None });
         Only(RenewalCheckCodes.Start, Whole with { Rows = [] });
-        Only(RenewalCheckCodes.Start, Whole with { Tasks = [DueTask, InstructionTask] });
     }
 
     [Theory(DisplayName = "3: a run that was refused, skipped or held returns its own code")]
@@ -197,6 +201,53 @@ public sealed class RenewalComparisonTests
         Only(RenewalCheckCodes.Start, Whole with { Rows = [], Run = Applied with { Created = ["due"] } });
     }
 
+    [Theory(DisplayName = "5: a Task that is gone from an open period is a finding of its own: deleted when the run recorded that it created it, missing when no run says so")]
+    [InlineData("due")]
+    [InlineData("grace")]
+    [InlineData("instruction")]
+    [InlineData("due", "grace")]
+    [InlineData("due", "grace", "instruction")]
+    public void TaskGoneFromAnOpenPeriod(params string[] gone)
+    {
+        foreach (var outcome in new[] { RenewalPeriodOutcome.NoOutcome, RenewalPeriodOutcome.OnHold })
+        {
+            var input = Whole with { Tasks = Whole.Tasks.Where(t => !gone.Contains(t.Member)).ToList(), Rows = [Row with { Outcome = outcome }] };
+
+            var deleted = Compare(input with { Run = Applied }).Results;
+            Assert.All(deleted, r => Assert.Equal((RenewalCheckCodes.Deleted, N, RenewalCheckNext.Show), (r.Code, r.Period, r.Next)));
+            Assert.Equal(gone, deleted.Select(r => r.Member));
+
+            // No run, or one that did not record it: that it once was there cannot be told, only that it should be and is not.
+            foreach (var run in new[] { null, Applied with { Created = ["row"] } })
+            {
+                var missing = Compare(input with { Run = run }).Results;
+                Assert.All(missing, r => Assert.Equal((TaskMissing, N, RenewalCheckNext.Show | RenewalCheckNext.Start), (r.Code, r.Period, r.Next)));
+                Assert.Equal(gone, missing.Select(r => r.Member));
+            }
+        }
+
+        // Must not fire: the Tasks are there, cancelled ones included.
+        Only(RenewalCheckCodes.Equal, Whole with { Tasks = [DueTask, GraceTask, .. Cancelled(InstructionTask)], Run = Applied });
+    }
+
+    [Fact(DisplayName = "5: a deleted Task is shown beside the closed ones of its period too, and nothing is made again there")]
+    public void DeletedTask_BesideClosedOnes()
+    {
+        // The due Task was missed and the grace Task, the period's work from then on, is gone.
+        var missed = Whole with { Tasks = [InstructionTask, .. Closed(ContentCompletionOutcome.Missed, DueTask)], Run = Applied };
+        var results = Compare(missed).Results;
+        Assert.Equal([(RenewalCheckCodes.NeedsConfirming, (string?)null), (RenewalCheckCodes.Deleted, "grace")], results.Select(r => (r.Code, r.Member)));
+        Assert.DoesNotContain(results, r => r.Next.HasFlag(RenewalCheckNext.Start));
+
+        // The same when it was cancelled and its date has passed, and when every Task of the period but the row is closed or gone.
+        var passed = new DateTimeOffset(2027, 8, 20, 6, 0, 0, TimeSpan.Zero);
+        Assert.Equal([RenewalCheckCodes.NeedsConfirming, RenewalCheckCodes.Deleted], Compare(missed with { Tasks = [InstructionTask, .. Cancelled(DueTask)] }, passed).Results.Select(r => r.Code));
+        Assert.Equal(["grace", "instruction"], Compare(missed with { Tasks = Cancelled(DueTask) }, passed).Results.Where(r => r.Code == RenewalCheckCodes.Deleted).Select(r => r.Member));
+
+        // Must not fire: no run recorded that it created one.
+        Only(RenewalCheckCodes.NeedsConfirming, missed with { Run = Applied with { Created = ["row", "due", "instruction"] } });
+    }
+
     [Fact(DisplayName = "6: closed Tasks with no outcome in IP need confirming, never a payment and never new Tasks; an engine close is not a native completion")]
     public void Result6_NeedsConfirming()
     {
@@ -210,10 +261,24 @@ public sealed class RenewalComparisonTests
         // A completed due Task is not hidden by the grace Task that is still open.
         Only(RenewalCheckCodes.NeedsConfirming, Whole with { Tasks = [GraceTask, InstructionTask, .. Closed(DueTask)] });
 
-        // Must not fire: a closed instruction Task, a due Task that was cancelled with the grace Task still open, and a period IP has an outcome for.
+        // Must not fire: a closed instruction Task, and a period IP has an outcome for that the Tasks do not contradict.
         Only(RenewalCheckCodes.Equal, Whole with { Tasks = [DueTask, GraceTask, .. Closed(InstructionTask)] });
-        Only(RenewalCheckCodes.Equal, Whole with { Tasks = [GraceTask, InstructionTask, .. Cancelled(DueTask)] });
-        Only(RenewalCheckCodes.Equal, Whole with { Tasks = Closed(DueTask, GraceTask), Rows = [Row with { Outcome = RenewalPeriodOutcome.NotPayable }] });
+        Only(RenewalCheckCodes.Equal, Whole with { Tasks = Closed(ContentCompletionOutcome.NotApplicable, DueTask, GraceTask), Rows = [Row with { Outcome = RenewalPeriodOutcome.NotPayable }] });
+    }
+
+    [Fact(DisplayName = "6: a due Task cancelled before its due date needs confirming while the grace Task is open; once that date has passed the grace Task is the period's work")]
+    public void Result6_CancelledDueTask()
+    {
+        DateTimeOffset On(LocalDate day) => new(day.Year, day.Month, day.Day, 6, 0, 0, TimeSpan.Zero);
+        var cancelled = Whole with { Tasks = [GraceTask, InstructionTask, .. Cancelled(DueTask)] };
+
+        Assert.Equal([Id(1)], Only(RenewalCheckCodes.NeedsConfirming, cancelled).RowIds);
+        Only(RenewalCheckCodes.NeedsConfirming, cancelled, On(Due)); // its due date is still today
+        Only(RenewalCheckCodes.Equal, cancelled, On(Due.PlusDays(1)));
+
+        // Without a due date it cannot have passed. A second due Task that is open is the period's work whatever happened to the first.
+        Only(RenewalCheckCodes.NeedsConfirming, cancelled with { Tasks = [GraceTask, InstructionTask, .. Cancelled(DueTask with { DueDate = null })] }, On(Due.PlusDays(1)));
+        Only(RenewalCheckCodes.Equal, cancelled with { Tasks = [.. cancelled.Tasks, DueTask with { Id = Id(9) }] });
     }
 
     [Fact(DisplayName = "6: a due Task the sweep closed as Missed leaves the period to its open grace Task, and needs confirming once that is closed too")]
@@ -236,6 +301,9 @@ public sealed class RenewalComparisonTests
     {
         Assert.Equal(RenewalCheckNext.Show | RenewalCheckNext.Start, Only(RenewalCheckCodes.CloseRefusedNoRow, Whole with { Rows = [], CloseRefusedNoRow = true }).Next);
         Only(RenewalCheckCodes.Equal, Whole with { CloseRefusedNoRow = true }); // the row is there now
+
+        // The row's id is held by a row this application did not create: that is shown, and nothing is started over it.
+        Only(RenewalCheckCodes.RowIdTaken, Whole with { Rows = [Row with { Trusted = false }], CloseRefusedNoRow = true });
     }
 
     [Fact(DisplayName = "8: a row or a Task with another due date shows both dates")]
@@ -277,6 +345,9 @@ public sealed class RenewalComparisonTests
         Assert.Equal([RenewalCheckCodes.LookAlikeTask], Codes(Whole with { Tasks = [.. Whole.Tasks, lookAlike] }));
         Assert.Equal([RenewalCheckCodes.LookAlikeTask, RenewalCheckCodes.Start], Codes(Nothing with { Tasks = [lookAlike] }));
         Assert.Equal([RenewalCheckCodes.LookAlikeTask, RenewalCheckCodes.Start], Codes(Nothing with { Tasks = [lookAlike with { Seal = RenewalTaskSeal.HasNoSeal }] }));
+
+        // Whatever its seal says it is a look-alike: only an engine Task was changed outside the system.
+        Only(RenewalCheckCodes.LookAlikeTask, Whole with { Tasks = [.. Whole.Tasks, lookAlike with { Seal = RenewalTaskSeal.Mismatch }] });
 
         // Cancelled or completed it is not said any more, and it still never counts.
         foreach (var closed in new[] { Cancelled(lookAlike)[0], Closed(lookAlike)[0], lookAlike with { State = RenewalTaskState.CompletedNatively } })
@@ -383,7 +454,9 @@ public sealed class RenewalComparisonTests
         // A row that is not trusted, open or on hold decides nothing.
         foreach (var row in new[] { decided with { Trusted = false }, decided with { Outcome = RenewalPeriodOutcome.NoOutcome }, decided with { Outcome = RenewalPeriodOutcome.OnHold } })
         {
-            Only(RenewalCheckCodes.PeriodMoved, Whole with { Remembered = before, LastRecordedPeriod = null, Rows = [Row, row] });
+            // An open row of this application beside the expected period's is a second open period, which is said as well.
+            string[] codes = row.Trusted ? [RenewalCheckCodes.TwoOpenPeriods, RenewalCheckCodes.PeriodMoved] : [RenewalCheckCodes.PeriodMoved];
+            Assert.Equal(codes, Codes(Whole with { Remembered = before, LastRecordedPeriod = null, Rows = [Row, row] }));
         }
 
         // The last period ended with no record: also a move.
@@ -398,7 +471,10 @@ public sealed class RenewalComparisonTests
         Assert.Equal(3, Compare(third with { Remembered = one.Remember, LastRecordedPeriod = 2 }).Remember.ExpectedPeriod);
 
         // An earlier period expected again (its outcome was corrected), or an abandoned right: said once.
-        Assert.Equal(N, Compare(Whole with { Remembered = new RenewalMemory { ExpectedPeriod = 3 } }).Remember.ExpectedPeriod);
+        var back = Compare(Whole with { Remembered = new RenewalMemory { ExpectedPeriod = 3 } });
+        var backward = Assert.Single(back.Results);
+        Assert.Equal((RenewalCheckCodes.PeriodMoved, 3, ExpectedRenewalCodes.Planned, Due), (backward.Code, backward.Period, backward.Reason, backward.ExpectedDate));
+        Assert.Equal(N, back.Remember.ExpectedPeriod);
         Assert.Null(Compare(Nothing with { Expected = None(ExpectedRenewalCodes.Abandoned) }).Remember.ExpectedPeriod);
     }
 
@@ -418,7 +494,155 @@ public sealed class RenewalComparisonTests
         Assert.Equal(Whole.Tasks.Select(t => t.Id).Order(), paid.RowIds.Order());
 
         // Must not fire: they are closed.
-        Only(RenewalCheckCodes.NothingDue, abandoned with { Tasks = Closed([.. Whole.Tasks]) });
+        Only(RenewalCheckCodes.NothingDue, abandoned with { Tasks = Closed(ContentCompletionOutcome.Abandoned, [.. Whole.Tasks]) });
+    }
+
+    [Fact(DisplayName = "An open due Task of a period IP records as abandoned is an open Task left, never a contradiction: an open Task claims no payment")]
+    public void OpenTaskUnderAbandoned_IsLeftOpen()
+    {
+        foreach (var outcome in new[] { RenewalPeriodOutcome.Abandoned, RenewalPeriodOutcome.StandingAbandoned })
+        {
+            foreach (var expected in new[] { None(ExpectedRenewalCodes.Abandoned), Usual })
+            {
+                var left = Only(RenewalCheckCodes.OpenTasksLeft, Whole with { Expected = expected, Tasks = [DueTask], Rows = [Row with { Outcome = outcome }] });
+                Assert.Equal([Id(1)], left.RowIds);
+            }
+        }
+    }
+
+    [Theory(DisplayName = "An open engine Task with no seal of a settled period is an open Task left too; a closed one is not, and a changed one keeps its own code")]
+    [InlineData(RenewalTaskSeal.MadeBeforeSeal)]
+    [InlineData(RenewalTaskSeal.HasNoSeal)]
+    public void OpenTasksLeft_WithNoSeal(object seal)
+    {
+        var old = Task("due", new LocalDate(2023, 8, 18), 7, period: 1) with { Seal = (RenewalTaskSeal)seal };
+        var other = Task("grace", new LocalDate(2024, 2, 18), 8, period: 1);
+
+        var left = Only(RenewalCheckCodes.OpenTasksLeft, Whole with { Tasks = [.. Whole.Tasks, old, other] });
+        Assert.Equal((1, RenewalCheckNext.Show), (left.Period, left.Next));
+        Assert.Equal([Id(7), Id(8)], left.RowIds);
+        Only(RenewalCheckCodes.OpenTasksLeft, Nothing with { Tasks = [old], Expected = None(ExpectedRenewalCodes.SeriesComplete), LastRecordedPeriod = N });
+        Only(RenewalCheckCodes.OpenTasksLeft, Whole with { Tasks = [DueTask with { Seal = (RenewalTaskSeal)seal }], Rows = [Row with { Outcome = RenewalPeriodOutcome.Paid }] });
+
+        // Must not fire: closed, not created by this application, or changed outside the system.
+        Only(RenewalCheckCodes.Equal, Whole with { Tasks = [.. Whole.Tasks, .. Closed(old)] });
+        Only(RenewalCheckCodes.Equal, Whole with { Tasks = [.. Whole.Tasks, old with { AppCreated = false }] });
+        Only(RenewalCheckCodes.TaskChangedOutside, Whole with { Tasks = [.. Whole.Tasks, old with { Seal = RenewalTaskSeal.Mismatch }] });
+    }
+
+    [Theory(DisplayName = "A period whose own row is open is never settled, whatever later period is recorded; with no row of its own the history settles it")]
+    [InlineData(RenewalPeriodOutcome.NoOutcome)]
+    [InlineData(RenewalPeriodOutcome.OnHold)]
+    public void OpenRow_IsNeverSettled(RenewalPeriodOutcome outcome)
+    {
+        var later = Whole with { Rows = [Row with { Outcome = outcome }], LastRecordedPeriod = N + 1 };
+        Assert.Null(Only(RenewalCheckCodes.Equal, later).Reason);
+        Assert.Equal(["due", "grace", "instruction"], Compare(later with { Tasks = [], Run = Applied }).Results.Where(r => r.Code == RenewalCheckCodes.Deleted).Select(r => r.Member));
+        Only(RenewalCheckCodes.NeedsConfirming, later with { Tasks = Closed(DueTask, GraceTask) });
+
+        // The same once another period is expected, or none.
+        var ended = later with { Tasks = [], Expected = None(ExpectedRenewalCodes.SeriesComplete) };
+        Assert.Equal(N, Only(RenewalCheckCodes.PeriodMoved, ended).Period);
+
+        // Must not fire: the period has no row of its own (a block payment covers it), or its row has an outcome.
+        Only(RenewalCheckCodes.NothingDue, ended with { Rows = [] });
+        Assert.Equal(RenewalComparison.PeriodDecidedReason, Only(RenewalCheckCodes.Equal, later with { Tasks = [], Rows = [Row with { Outcome = RenewalPeriodOutcome.Paid }] }).Reason);
+    }
+
+    private static ExpectedRenewalResult NoSlot(string code, ExpectedRenewalStatus status = ExpectedRenewalStatus.NothingDue) => new() { Slot = null, Status = status, Code = code };
+
+    [Fact(DisplayName = "With no slot, because no rule covers the right, the Tasks of all its slots are compared, each slot by itself; with a slot only its own")]
+    public void NoSlot_ComparesAllSlots()
+    {
+        var other = DueTask with { Id = Id(11), Slot = OtherSlot };
+        var input = Nothing with { Expected = NoSlot(ExpectedRenewalCodes.NoRule), Tasks = [DueTask, GraceTask, other], Remembered = RenewalMemory.None, LastRecordedPeriod = null };
+        var left = Compare(input).Results;
+        Assert.All(left, r => Assert.Equal((RenewalCheckCodes.OpenTasksLeft, N), (r.Code, r.Period)));
+        Assert.Equal([[Id(1), Id(2)], [Id(11)]], left.Select(r => r.RowIds.Order().ToArray()).OrderBy(ids => ids[0]));
+
+        // A Task with no seal is all that is said of its own slot's period, not of the other slot's.
+        Assert.Equal(
+            [("task_has_no_seal", Id(11)), (RenewalCheckCodes.OpenTasksLeft, Id(1))],
+            Compare(input with { Tasks = [DueTask, other with { Seal = RenewalTaskSeal.HasNoSeal }] }).Results.Select(r => (r.Code, r.RowIds[0])));
+
+        // Closed ones wait for an outcome, also when the country or the type is not known.
+        Assert.Equal(
+            [RenewalCheckCodes.NeedsConfirming, RenewalCheckCodes.CouldNotPlan],
+            Codes(input with { Expected = NoSlot(ExpectedRenewalCodes.MissingFact, ExpectedRenewalStatus.CouldNotPlan), Tasks = Closed(DueTask) }));
+
+        // One contradiction for one period.
+        var against = Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = Closed(ContentCompletionOutcome.Waived, DueTask, other), Rows = [Row with { Outcome = RenewalPeriodOutcome.Paid }] });
+        Assert.Equal([Id(1), Id(11)], against.RowIds.Order());
+
+        // Must not fire: no Task of any slot, and a slot of its own that has none.
+        Only(RenewalCheckCodes.NothingDue, input with { Tasks = [] });
+        Only(RenewalCheckCodes.NothingDue, input with { Expected = None(ExpectedRenewalCodes.NoRule), Tasks = [other] });
+    }
+
+    [Theory(DisplayName = "Two open periods of one right are said on every pass, with the open rows, earliest period first")]
+    [InlineData(N - 1, false)]
+    [InlineData(N + 1, false)]
+    [InlineData(N + 1, true)]
+    public void TwoOpenPeriods_AreShown(int otherPeriod, bool onHold)
+    {
+        var second = Row with { Id = Id(101), Period = otherPeriod, Outcome = onHold ? RenewalPeriodOutcome.OnHold : RenewalPeriodOutcome.NoOutcome };
+        var input = Whole with { Rows = [Row, second] };
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var outcome = Compare(input);
+            var found = Assert.Single(outcome.Results, r => r.Code == RenewalCheckCodes.TwoOpenPeriods);
+            Assert.Equal((Math.Min(N, otherPeriod), null, RenewalCheckNext.Show), (found.Period, found.Member, found.Next));
+            Assert.Equal(otherPeriod < N ? [Id(101), Id(100)] : [Id(100), Id(101)], found.RowIds);
+            Assert.DoesNotContain(outcome.Results, r => r.Code == RenewalCheckCodes.Equal);
+            input = input with { Remembered = outcome.Remember };
+        }
+    }
+
+    [Fact(DisplayName = "Two open periods are said beside the other results, whatever is expected, and once for three open rows")]
+    public void TwoOpenPeriods_BesideTheOthers()
+    {
+        RenewalRowState[] three = [Row, Row with { Id = Id(101), Period = N + 1 }, Row with { Id = Id(102), Period = N + 2 }];
+        Assert.Equal([RenewalCheckCodes.TwoOpenPeriods, RenewalCheckCodes.TaskMissing], Codes(Whole with { Rows = three, Tasks = [DueTask, InstructionTask] }));
+        Assert.Equal(3, Only(RenewalCheckCodes.TwoOpenPeriods, Whole with { Rows = three }).RowIds.Count);
+        Assert.Contains(RenewalCheckCodes.TwoOpenPeriods, Codes(Nothing with { Rows = three, Expected = None(ExpectedRenewalCodes.NoRule) }));
+        Assert.Contains(RenewalCheckCodes.TwoOpenPeriods, Codes(Nothing with { Rows = three, Expected = None(ExpectedRenewalCodes.MissingFact, ExpectedRenewalStatus.CouldNotPlan) }));
+    }
+
+    [Theory(DisplayName = "Two open periods of a right that is closed or whose planning is off are said on every pass, beside its open Tasks")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TwoOpenPeriods_NotPlanned(bool closed)
+    {
+        RenewalRowState other = Row with { Id = Id(101), Period = N + 1 };
+        var input = NotPlanned(closed) with { Rows = [Row, other], Remembered = RememberedN };
+        var first = Compare(input);
+        Assert.Equal([RenewalCheckCodes.TwoOpenPeriods, RenewalCheckCodes.RightNotPlanned], first.Results.Select(r => r.Code));
+        Assert.Equal([Id(100), Id(101)], first.Results[0].RowIds);
+
+        input = input with { Remembered = first.Remember };
+        Assert.Equal([RenewalCheckCodes.TwoOpenPeriods, RenewalCheckCodes.OpenTasksLeft], Codes(input));
+        Only(RenewalCheckCodes.TwoOpenPeriods, input with { Tasks = [] });
+
+        Only(RenewalCheckCodes.NothingDue, input with { Tasks = [], Rows = [Row] });
+        Only(RenewalCheckCodes.NothingDue, input with { Tasks = [], Rows = [Row, other with { Trusted = false }] });
+    }
+
+    [Fact(DisplayName = "One open period is not two: an earlier period with an outcome, a row of another creator, two rows of one period, a history that cannot be read")]
+    public void TwoOpenPeriods_MustNotFire()
+    {
+        var other = Row with { Id = Id(101), Period = N - 1 };
+        foreach (var outcome in Enum.GetValues<RenewalPeriodOutcome>().Where(o => o is not (RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold)))
+        {
+            Assert.DoesNotContain(RenewalCheckCodes.TwoOpenPeriods, Codes(Whole with { Rows = [Row, other with { Outcome = outcome }] }));
+        }
+
+        RenewalComparisonInput both = Whole with { Rows = [Row, other] };
+        Assert.DoesNotContain(RenewalCheckCodes.TwoOpenPeriods, Codes(Whole with { Rows = [Row, other with { Trusted = false }] }));
+        Assert.DoesNotContain(RenewalCheckCodes.TwoOpenPeriods, Codes(Whole with { Rows = [Row, Row with { Id = Id(101) }] }));
+
+        // This period is paid and the next one is not decided yet.
+        Assert.DoesNotContain(RenewalCheckCodes.TwoOpenPeriods, Codes(Whole with { Rows = [Row with { Outcome = RenewalPeriodOutcome.Paid }, Row with { Id = Id(101), Period = N + 1 }] }));
+        Only(RenewalCheckCodes.HistoryUnreadable, both with { UnreadableHistory = [Id(101)] });
     }
 
     [Fact(DisplayName = "The set of results is closed: every code says what to do, and none of them is to close a Task")]
@@ -426,7 +650,7 @@ public sealed class RenewalComparisonTests
     {
         var codes = typeof(RenewalCheckCodes).GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
             .Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
-        Assert.Equal(22, codes.Count);
+        Assert.Equal(24, codes.Count);
         Assert.Equal(codes.Order(StringComparer.Ordinal), RenewalCheckCodes.NextOf.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(["None", "Show", "Start", "LookAgain", "ByRefusalCode", "CountAsFault"], Enum.GetNames<RenewalCheckNext>().AsEnumerable());
     }
@@ -537,7 +761,8 @@ public sealed class RenewalComparisonTests
         Only(RenewalCheckCodes.CloseRefusedNoRow, With(newest with { CloseRefusedNoRow = true }, DueTask, GraceTask, InstructionTask) with { Rows = [] });
     }
 
-    [Theory(DisplayName = "IP says paid and the Task was closed as not applicable, extended or waived: a contradiction, shown; nothing is started")]
+    [Theory(DisplayName = "IP says paid and the Task was closed as not applicable, extended, waived or abandoned: a contradiction, shown; nothing is started")]
+    [InlineData(ContentCompletionOutcome.Abandoned)]
     [InlineData(ContentCompletionOutcome.NotApplicable)]
     [InlineData(ContentCompletionOutcome.Extended)]
     [InlineData(ContentCompletionOutcome.Waived)]
@@ -553,14 +778,137 @@ public sealed class RenewalComparisonTests
         Assert.Equal([Id(7)], result.RowIds);
         Assert.Equal([outcome], result.TaskOutcomes);
         Only(RenewalCheckCodes.ContradictsPayment, With(Closed(outcome, due)) with { Rows = [Row, paid with { Outcome = RenewalPeriodOutcome.PaidOtherChannel }] });
+        Only(RenewalCheckCodes.ContradictsPayment, With(Closed(outcome, due)) with { Rows = [Row, paid with { Outcome = RenewalPeriodOutcome.PaidOtherChannelAtCreation }] });
         Only(RenewalCheckCodes.ContradictsPayment, Nothing with { Tasks = Closed(outcome, due), Rows = [paid], Expected = None(ExpectedRenewalCodes.SeriesComplete), LastRecordedPeriod = N });
 
         // Must not fire: closed as completed, the other Task completed, another outcome in IP, a row or a Task that is not trusted.
         Only(RenewalCheckCodes.Equal, With(Closed(due)));
         Only(RenewalCheckCodes.Equal, With([.. Closed(outcome, grace), .. Closed(due)]));
+        Only(RenewalCheckCodes.Equal, With([.. Closed(outcome, grace), due with { State = RenewalTaskState.CompletedNatively }]));
+        Only(RenewalCheckCodes.Equal, With(Closed(outcome, Task("instruction", new LocalDate(2023, 5, 18), 9, period: 1))));
         Only(RenewalCheckCodes.Equal, With(Closed(outcome, due)) with { Rows = [Row, paid with { Outcome = RenewalPeriodOutcome.NotPayable }] });
         Only(RenewalCheckCodes.NeedsConfirming, With(Closed(outcome, due)) with { Rows = [Row, paid with { Trusted = false }], LastRecordedPeriod = null });
         Only(RenewalCheckCodes.Equal, With(Closed(outcome, due with { AppCreated = false })));
+    }
+
+    [Theory(DisplayName = "A due or grace Task closed as completed while IP says abandoned, not payable, cancelled or lapsed: a contradiction, one for the period, shown; nothing is started")]
+    [InlineData(RenewalPeriodOutcome.Abandoned)]
+    [InlineData(RenewalPeriodOutcome.StandingAbandoned)]
+    [InlineData(RenewalPeriodOutcome.NotPayable)]
+    [InlineData(RenewalPeriodOutcome.Cancelled)]
+    [InlineData(RenewalPeriodOutcome.Lapsed)]
+    public void CompletedTask_ContradictsTheOutcome(RenewalPeriodOutcome outcome)
+    {
+        var decided = Row with { Outcome = outcome };
+        foreach (var expected in new[] { Usual, None(ExpectedRenewalCodes.Abandoned) })
+        {
+            var input = Whole with { Expected = expected, Rows = [decided], Run = Applied, Remembered = RenewalMemory.None };
+            foreach (var task in new[] { DueTask, GraceTask })
+            {
+                var result = Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = Closed(task) });
+                Assert.Equal((N, RenewalCheckNext.Show), (result.Period, result.Next));
+                Assert.Equal([task.Id], result.RowIds);
+                Assert.Equal([ContentCompletionOutcome.Completed], result.TaskOutcomes);
+            }
+
+            Assert.Equal(2, Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = Closed(DueTask, GraceTask) }).RowIds.Count);
+
+            // Must not fire: a Task closed in another way, the instruction Task, and a Task that is not trusted.
+            var fine = expected.Status == ExpectedRenewalStatus.Planned ? RenewalCheckCodes.Equal : RenewalCheckCodes.NothingDue;
+            foreach (var other in new ContentCompletionOutcome?[] { ContentCompletionOutcome.Abandoned, ContentCompletionOutcome.NotApplicable, ContentCompletionOutcome.Missed, null })
+            {
+                Only(fine, input with { Tasks = Closed(other, DueTask, GraceTask) });
+            }
+
+            Only(fine, input with { Tasks = Closed(InstructionTask) });
+            Only(fine, input with { Tasks = Closed(DueTask with { AppCreated = false }) });
+        }
+
+        // A row this application did not create decides nothing, so it contradicts nothing.
+        Assert.Equal([RenewalCheckCodes.RowIdTaken, RenewalCheckCodes.NeedsConfirming], Codes(Whole with { Rows = [decided with { Trusted = false }], Tasks = Closed(DueTask, GraceTask) }));
+    }
+
+    [Theory(DisplayName = "A due or grace Task completed with no engine outcome while IP says abandoned, not payable, cancelled or lapsed: the same contradiction, because the fee may have been paid")]
+    [InlineData(RenewalPeriodOutcome.Abandoned)]
+    [InlineData(RenewalPeriodOutcome.StandingAbandoned)]
+    [InlineData(RenewalPeriodOutcome.NotPayable)]
+    [InlineData(RenewalPeriodOutcome.Cancelled)]
+    [InlineData(RenewalPeriodOutcome.Lapsed)]
+    public void NativeCompletion_ContradictsTheOutcome(RenewalPeriodOutcome outcome)
+    {
+        var native = new[] { Native(DueTask), Native(GraceTask) };
+        foreach (var expected in new[] { Usual, None(ExpectedRenewalCodes.Abandoned) })
+        {
+            var input = Whole with { Expected = expected, Rows = [Row with { Outcome = outcome }], Run = Applied, Remembered = RenewalMemory.None };
+            foreach (var task in native)
+            {
+                var result = Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = [task] });
+                Assert.Equal((N, RenewalCheckNext.Show), (result.Period, result.Next));
+                Assert.Equal([task.Id], result.RowIds);
+                Assert.Equal([null], result.TaskOutcomes);
+            }
+
+            // One result for the period, with the outcome of each Task beside its id; one closed in another way is not named.
+            Assert.Equal([null, null], Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = native }).TaskOutcomes);
+            var both = Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = [native[0], .. Closed(GraceTask)] });
+            Assert.Equal([(Id(1), null), (Id(2), ContentCompletionOutcome.Completed)], both.RowIds.Zip(both.TaskOutcomes));
+            Assert.Equal([Id(1)], Only(RenewalCheckCodes.ContradictsPayment, input with { Tasks = [native[0], .. Closed(ContentCompletionOutcome.Abandoned, GraceTask)] }).RowIds);
+        }
+    }
+
+    [Fact(DisplayName = "A native completion explains a payment IP records, and it contradicts nothing where IP has no outcome, on the instruction Task or on a Task that is not trusted")]
+    public void NativeCompletion_IsNoContradiction()
+    {
+        foreach (var paid in new[] { RenewalPeriodOutcome.Paid, RenewalPeriodOutcome.PaidOtherChannel, RenewalPeriodOutcome.PaidOtherChannelAtCreation })
+        {
+            var input = Whole with { Rows = [Row with { Outcome = paid }] };
+            Only(RenewalCheckCodes.Equal, input with { Tasks = [Native(DueTask), Native(GraceTask)] });
+            Only(RenewalCheckCodes.Equal, input with { Tasks = [Native(DueTask), .. Closed(ContentCompletionOutcome.NotApplicable, GraceTask)] });
+        }
+
+        Assert.Equal([RenewalCheckCodes.CompletedNatively, RenewalCheckCodes.NeedsConfirming], Codes(Whole with { Tasks = [Native(DueTask), GraceTask, InstructionTask] }));
+
+        var abandoned = Whole with { Rows = [Row with { Outcome = RenewalPeriodOutcome.Abandoned }] };
+        Only(RenewalCheckCodes.Equal, abandoned with { Tasks = [Native(InstructionTask)] });
+        Only(RenewalCheckCodes.Equal, abandoned with { Tasks = [Native(DueTask with { AppCreated = false })] });
+        Only(RenewalCheckCodes.TaskChangedOutside, abandoned with { Tasks = [Native(DueTask with { Seal = RenewalTaskSeal.Mismatch })] });
+        Assert.Equal(
+            [RenewalCheckCodes.CompletedNatively, RenewalCheckCodes.RowIdTaken, RenewalCheckCodes.NeedsConfirming],
+            Codes(abandoned with { Rows = [Row with { Trusted = false, Outcome = RenewalPeriodOutcome.Abandoned }], Tasks = [Native(DueTask), Native(GraceTask with { AppCreated = false })] }));
+    }
+
+    [Fact(DisplayName = "Every result says what it is about: the period, the member, the rows, the reason and the dates")]
+    public void EveryResult_SaysWhatItIsAbout()
+    {
+        static (string, int?, string?, string?) About(RenewalCheckResult r) => (r.Code, r.Period, r.Member, r.Reason);
+
+        var moved = Only(RenewalCheckCodes.PeriodMoved, Nothing with { Expected = None(ExpectedRenewalCodes.SeriesComplete) });
+        Assert.Equal((RenewalCheckCodes.PeriodMoved, N, null, ExpectedRenewalCodes.SeriesComplete), About(moved));
+        Assert.Null(moved.ExpectedDate);
+        var next = Only(RenewalCheckCodes.PeriodMoved, Whole with { Remembered = new RenewalMemory { ExpectedPeriod = 1 }, LastRecordedPeriod = null });
+        Assert.Equal((RenewalCheckCodes.PeriodMoved, 1, null, ExpectedRenewalCodes.Planned), About(next));
+        Assert.Equal(Due, next.ExpectedDate);
+
+        var other = Due.PlusDays(9);
+        Assert.Equal([Id(100)], Only(RenewalCheckCodes.OtherDueDate, Whole with { Rows = [Row with { DueDate = other }] }).RowIds);
+        var date = Only(RenewalCheckCodes.OtherDueDate, Whole with { Tasks = [DueTask with { DueDate = other }, GraceTask, InstructionTask] });
+        Assert.Equal((RenewalCheckCodes.OtherDueDate, N, "due", null), About(date));
+        Assert.Equal([Id(1)], date.RowIds);
+
+        var lookAlike = Only(RenewalCheckCodes.LookAlikeTask, Whole with { Tasks = [.. Whole.Tasks, DueTask with { Id = Id(8), AppCreated = false }] });
+        Assert.Equal((RenewalCheckCodes.LookAlikeTask, N, "due", null), About(lookAlike));
+        Assert.Equal([Id(8)], lookAlike.RowIds);
+
+        Assert.Equal((RenewalCheckCodes.RowIdTaken, N, "row", null), About(Only(RenewalCheckCodes.RowIdTaken, Whole with { Rows = [Row with { Trusted = false }] })));
+        Assert.Equal((RenewalCheckCodes.CloseRefusedNoRow, N, "row", null), About(Only(RenewalCheckCodes.CloseRefusedNoRow, Whole with { Rows = [], CloseRefusedNoRow = true })));
+        Assert.Equal((RenewalCheckCodes.Deleted, N, "row", null), About(Only(RenewalCheckCodes.Deleted, Whole with { Rows = [], Run = Applied })));
+        Assert.Equal((RenewalCheckCodes.DuplicateTask, N, "due", null), About(Only(RenewalCheckCodes.DuplicateTask, Whole with { Tasks = [.. Whole.Tasks, DueTask with { Id = Id(9) }] })));
+        Assert.Equal((RenewalCheckCodes.LookAgain, N, null, null), About(Only(RenewalCheckCodes.LookAgain, Nothing with { Run = new RenewalRunState { InProgress = true } })));
+        Assert.Equal((RenewalCheckCodes.RunNotApplied, N, null, "x"), About(Only(RenewalCheckCodes.RunNotApplied, Nothing with { Run = new RenewalRunState { InProgress = false, RefusalCode = "x" } })));
+
+        var native = Compare(Whole with { Tasks = [DueTask with { State = RenewalTaskState.CompletedNatively }, GraceTask, InstructionTask] }).Results;
+        Assert.All(native, r => Assert.Equal([Id(1)], r.RowIds));
+        Assert.Equal([null], native[1].TaskOutcomes);
     }
 
     // ── not findings ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -586,21 +934,22 @@ public sealed class RenewalComparisonTests
     {
         var monitored = Planned(Plan("due", Due), Plan("grace", GraceEnd));
         Only(RenewalCheckCodes.Equal, Whole with { Expected = monitored, Tasks = [DueTask, GraceTask] });
-        Only(RenewalCheckCodes.Start, Whole with { Expected = monitored, Tasks = [DueTask] }); // its due Tasks are still expected
+        Assert.Equal("grace", Only(TaskMissing, Whole with { Expected = monitored, Tasks = [DueTask] }).Member); // its due Tasks are still expected
 
         Only(RenewalCheckCodes.Equal, Whole with { Rows = [Row with { Outcome = RenewalPeriodOutcome.OnHold }] });
-        Only(RenewalCheckCodes.Start, Whole with { Rows = [Row with { Outcome = RenewalPeriodOutcome.OnHold }], Tasks = [] }); // so are those on hold
+        Assert.Equal([TaskMissing, TaskMissing, TaskMissing], Codes(Whole with { Rows = [Row with { Outcome = RenewalPeriodOutcome.OnHold }], Tasks = [] })); // so are those on hold
 
         Only(RenewalCheckCodes.Equal, Whole with { Expected = Planned(), Tasks = [], Rows = [Row with { Outcome = RenewalPeriodOutcome.PaidOtherChannel }] });
     }
 
-    [Fact(DisplayName = "Not a finding: do not renew, with either side (the closed record, or the open Tasks); neither side is a start")]
+    [Fact(DisplayName = "Not a finding: do not renew, with either side (the closed record, or the open Tasks); with neither the period's Task is missing, and it may be of either side")]
     public void DoNotRenew_EitherSide()
     {
         var input = Whole with { Expected = DoNotRenew, Run = Applied };
         Only(RenewalCheckCodes.Equal, input with { Tasks = Closed(Task("do-not-pay", Due, 4)) });
         Only(RenewalCheckCodes.Equal, input with { Tasks = [DueTask, GraceTask] });
-        Only(RenewalCheckCodes.Start, input with { Tasks = [], Run = null });
+        Assert.Null(Only(TaskMissing, input with { Tasks = [], Run = null }).Member);
+        Only(RenewalCheckCodes.Start, input with { Tasks = [], Rows = [], Run = null });
     }
 
     [Fact(DisplayName = "Not a finding: a period IP's own row decides (not payable), said with a reason")]
@@ -610,7 +959,7 @@ public sealed class RenewalComparisonTests
 
     // ── once ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "A closed right, or one whose planning is off, with a remembered period is returned once and not on the next call; with nothing remembered never")]
+    [Fact(DisplayName = "A closed right, or one whose planning is off, with a remembered period is returned once; on the next call its open Tasks are")]
     public void NotPlanned_Once()
     {
         foreach (var (input, reason) in new[]
@@ -625,7 +974,107 @@ public sealed class RenewalComparisonTests
             Assert.Equal(3, result.RowIds.Count);
             Assert.Null(first.Remember.ExpectedPeriod);
 
-            Assert.Equal(reason, Only(RenewalCheckCodes.NothingDue, input with { Remembered = first.Remember }).Reason);
+            Assert.Equal(3, Only(RenewalCheckCodes.OpenTasksLeft, input with { Remembered = first.Remember }).RowIds.Count);
+
+            // It names the open Tasks of its own slot that this application created; with no slot those of every slot.
+            var foreign = DueTask with { Id = Id(12), AppCreated = false };
+            var elsewhere = DueTask with { Id = Id(13), Slot = OtherSlot };
+            var mixed = input with { Tasks = [DueTask, .. Closed(GraceTask), foreign, elsewhere] };
+            Assert.Equal([Id(1)], Only(RenewalCheckCodes.RightNotPlanned, mixed).RowIds);
+            Assert.Equal([Id(1), Id(13)], Only(RenewalCheckCodes.RightNotPlanned, mixed with { Expected = NoSlot(input.Expected.Code, input.Expected.Status) }).RowIds.Order());
+        }
+    }
+
+    /// <summary>A closed right, or one whose planning is off, with nothing remembered.</summary>
+    private static RenewalComparisonInput NotPlanned(bool closed) =>
+        (closed ? Whole with { RightClosed = true } : Whole with { Expected = None(ExpectedRenewalCodes.ScopeOff) }) with { Remembered = RenewalMemory.None };
+
+    [Theory(DisplayName = "A closed right, or one whose planning is off, with nothing remembered: its open Tasks are said on every pass until they are closed")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NotPlanned_OpenTasksLeft(bool closed)
+    {
+        var input = NotPlanned(closed) with { Tasks = [DueTask, GraceTask, .. Closed(InstructionTask)] };
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var outcome = Compare(input);
+            var left = Assert.Single(outcome.Results);
+            Assert.Equal((RenewalCheckCodes.OpenTasksLeft, N, RenewalCheckNext.Show), (left.Code, left.Period, left.Next));
+            Assert.Equal([Id(1), Id(2)], left.RowIds.Order());
+            Assert.Equal(RenewalMemory.None, outcome.Remember);
+            input = input with { Remembered = outcome.Remember };
+        }
+
+        Only(RenewalCheckCodes.NothingDue, input with { Tasks = Closed([.. Whole.Tasks]) });
+
+        // Whatever IP says of the period, and when the seal cannot be asked yet.
+        Only(RenewalCheckCodes.OpenTasksLeft, input with { Rows = [Row with { Outcome = RenewalPeriodOutcome.Paid }] });
+        Only(RenewalCheckCodes.OpenTasksLeft, input with { Rows = [], Tasks = [DueTask with { Seal = null }] });
+    }
+
+    [Theory(DisplayName = "The open Tasks of a right that is not planned are said by slot and period; with a slot only its own")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NotPlanned_BySlotAndPeriod(bool closed)
+    {
+        var input = NotPlanned(closed) with { Tasks = [DueTask, GraceTask, DueTask with { Id = Id(11), Slot = OtherSlot }, Task("grace", new LocalDate(2024, 2, 18), 7, period: 1)] };
+        Assert.Equal([(1, [Id(7)]), (N, [Id(1), Id(2)])], Left(input));
+        Assert.Equal([(1, [Id(7)]), (N, [Id(1), Id(2)]), (N, [Id(11)])], Left(input with { Expected = NoSlot(input.Expected.Code, input.Expected.Status) }));
+
+        static IEnumerable<(int, Guid[])> Left(RenewalComparisonInput input) => Compare(input).Results.Select(r =>
+        {
+            Assert.Equal(RenewalCheckCodes.OpenTasksLeft, r.Code);
+            return (r.Period!.Value, r.RowIds.Order().ToArray());
+        }).OrderBy(r => r.Item1).ThenBy(r => r.Item2[0]);
+    }
+
+    [Theory(DisplayName = "An open Task with no seal of a right that is not planned is one of its open Tasks, with a remembered period and without")]
+    [InlineData(true, RenewalTaskSeal.MadeBeforeSeal)]
+    [InlineData(true, RenewalTaskSeal.HasNoSeal)]
+    [InlineData(false, RenewalTaskSeal.MadeBeforeSeal)]
+    [InlineData(false, RenewalTaskSeal.HasNoSeal)]
+    public void NotPlanned_WithNoSeal(bool closed, object seal)
+    {
+        var input = NotPlanned(closed) with { Tasks = [DueTask with { Seal = (RenewalTaskSeal)seal }, GraceTask] };
+        Assert.Equal([Id(1), Id(2)], Only(RenewalCheckCodes.RightNotPlanned, input with { Remembered = RememberedN }).RowIds.Order());
+        Assert.Equal([Id(1), Id(2)], Only(RenewalCheckCodes.OpenTasksLeft, input).RowIds.Order());
+    }
+
+    [Theory(DisplayName = "A Task of a right that is not planned whose seal does not match has its own code and is not among the open Tasks")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NotPlanned_ChangedOutside(bool closed)
+    {
+        var changed = DueTask with { Seal = RenewalTaskSeal.Mismatch };
+        var input = NotPlanned(closed) with { Tasks = [changed, GraceTask] };
+        foreach (var (memory, code) in new[] { (RememberedN, RenewalCheckCodes.RightNotPlanned), (RenewalMemory.None, RenewalCheckCodes.OpenTasksLeft) })
+        {
+            var results = Compare(input with { Remembered = memory }).Results;
+            Assert.Equal([(RenewalCheckCodes.TaskChangedOutside, "due", Id(1)), (code, null, Id(2))], results.Select(r => (r.Code, r.Member, Assert.Single(r.RowIds))));
+        }
+
+        // Alone it is all that is said, open or closed; one of another slot is not said.
+        Only(RenewalCheckCodes.TaskChangedOutside, input with { Tasks = [changed] });
+        Only(RenewalCheckCodes.TaskChangedOutside, input with { Tasks = Closed(changed) });
+        Assert.Equal([Id(2)], Only(RenewalCheckCodes.OpenTasksLeft, input with { Tasks = [changed with { Slot = OtherSlot }, GraceTask] }).RowIds);
+    }
+
+    [Theory(DisplayName = "Not a finding: a right that is not planned with no open Task of its own; a closed Task, a look-alike and another slot's Task are none")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NotPlanned_NothingLeft(bool closed)
+    {
+        var input = NotPlanned(closed) with { Tasks = [] };
+        var reason = closed ? RenewalComparison.RightClosedReason : ExpectedRenewalCodes.ScopeOff;
+        var lookAlike = DueTask with { AppCreated = false };
+        foreach (var tasks in new RenewalTaskRow[][]
+        {
+            [], Closed(DueTask, GraceTask), Cancelled(DueTask with { Seal = RenewalTaskSeal.HasNoSeal }), [Native(DueTask)], [DueTask with { Slot = OtherSlot }],
+            [lookAlike, lookAlike with { Seal = null }, lookAlike with { Seal = RenewalTaskSeal.HasNoSeal }, lookAlike with { Seal = RenewalTaskSeal.Mismatch }],
+        })
+        {
+            Assert.Equal((reason, RenewalCheckNext.None), (Only(RenewalCheckCodes.NothingDue, input with { Tasks = tasks }).Reason, Only(RenewalCheckCodes.NothingDue, input with { Tasks = tasks }).Next));
+            Assert.Empty(Only(RenewalCheckCodes.RightNotPlanned, input with { Tasks = tasks, Remembered = RememberedN }).RowIds);
         }
     }
 

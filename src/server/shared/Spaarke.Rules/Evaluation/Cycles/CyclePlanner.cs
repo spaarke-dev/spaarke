@@ -196,8 +196,10 @@ internal sealed class CyclePlan
 /// first term: a level with no from-period, or one at or below the term, covers it; otherwise the next level (<c>belowFromPeriod</c>) is asked,
 /// at most three; with none left the answer is ASK. The code and the service start date are the covering level's. Pay automatically decides a period
 /// due on or after that date, as rolled; before it, and for paid by another channel, somebody is asked. Do not renew decides either way. A level
-/// the period needs and the facts do not hold is a missing fact; a level it does not need is not read. The scope, and the instruction of a rule
-/// with no instruction Task type, go into the derivation trace only where they changed the plan; the service start date only where it decided.</para>
+/// the period needs and the facts do not hold is a missing fact; a level it does not need is not read.</para>
+/// <para><b>In the trace.</b> For a rule with no instruction Task type, the scope is never in the derivation trace, and the instruction only where it
+/// decided the plan (Do not renew, or paid by another channel). For a rule that declares one, the trace names Monitor only, which takes the
+/// instruction Task away, in place of the instruction. The service start date is named only where it decided.</para>
 /// <para><b>Which period.</b> The right's own renewal state (IP fact contract 1.3.0, <c>asset.renewal.*</c>) decides:</para>
 /// <list type="number">
 /// <item>Never after an abandon: when the Action is about an abandoned outcome (the LAPSE_INSTRUCTED completion), or the latest
@@ -287,7 +289,7 @@ internal static class CyclePlanner
         var missing = new List<string>();
 
         // The right's renewal scope, before everything else (contract 1.5.0): Off plans nothing, whatever else is missing or wrong. Read
-        // untraced: it is recorded only where it changes the plan (class remarks).
+        // untraced: it is recorded only for Monitor only and a rule with an instruction Task type, the one case it changes (class remarks).
         var untraced = new FactReader(ctx);
         var scope = Text(ScopeFact, untraced, missing);
         if (scope is not null and not ScopeEngineManagedCode and not ScopeMonitorOnlyCode)
@@ -296,7 +298,7 @@ internal static class CyclePlanner
         }
 
         var monitorOnly = scope is ScopeMonitorOnlyCode;
-        if (monitorOnly)
+        if (monitorOnly && cycle.InstructionTaskType is not null)
         {
             facts.TryRead(ScopeFact, out _);
         }

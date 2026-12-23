@@ -43,6 +43,10 @@ export interface DocketCloseResult {
   repeated: boolean;
   siblingsNotClosed?: number;
   siblingsNotClosedCode?: string | null;
+  /** True when the renewal was already recorded as paid, so its payment was left as it is. Absent otherwise. */
+  renewalAlreadyPaid?: boolean;
+  /** True when the Task was closed although the renewal record of its period needs correcting, so the period is still open. Absent otherwise. */
+  renewalRecordNeedsCorrection?: boolean;
 }
 
 /** `TaskConfirmResponse`. */
@@ -87,7 +91,7 @@ export interface DocketCloseRequest {
   outcome: string;
   /** The right the Task is about; the server confirms it is the Task's own source Action's. */
   rightId: string;
-  /** `yyyy-MM-dd`; today in the caller's time zone when absent. */
+  /** `yyyy-MM-dd`; today in the caller's time zone when absent. A renewal Task closed as Completed needs it (`completed_date_required`). */
   completedDate?: string;
 }
 
@@ -135,7 +139,8 @@ export function outcomeLabel(outcome: string): string {
 export const SIGN_IN_MESSAGE = 'Your sign-in has expired. Sign in again and retry.';
 export const NO_ANSWER_MESSAGE = 'The server could not be reached. Check your connection and try again.';
 export const TRY_AGAIN_MESSAGE = 'This could not be done right now. Try again.';
-const NOT_AVAILABLE_MESSAGE = "This item isn't available to you. It may have been removed, or you may not have access to it.";
+const NOT_AVAILABLE_MESSAGE =
+  "This item isn't available to you. It may have been removed, or you may not have access to it.";
 
 /** Plain sentence per documented `errorCode` (the closure routes, task 409). Keys are the server's stable codes. */
 const CODE_MESSAGES: Readonly<Record<string, string>> = {
@@ -143,10 +148,14 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.invalid_request': 'This request is incomplete. Reload the page and try again.',
   'rules.closure.invalid_outcome': 'That outcome is not one a Task can be closed with.',
   'rules.close.outcome_not_in_catalog': "This kind of Task can't be closed with that outcome. Pick another outcome.",
-  'rules.close.task_type_not_in_catalog': "This kind of Task isn't in the rules now in use, so it can't be closed here.",
+  'rules.close.task_type_not_in_catalog':
+    "This kind of Task isn't in the rules now in use, so it can't be closed here.",
   'rules.closure.future_completion': "A completion date can't be in the future.",
   'rules.closure.completion_before_task': "A completion date can't be before the Task was created.",
-  'rules.closure.completed_date_mismatch': 'This Task is already closed with this outcome on another date. Use that date, or leave the date empty.',
+  'rules.closure.completed_date_mismatch':
+    'This Task is already closed with this outcome on another date. Use that date, or leave the date empty.',
+  'rules.closure.completed_date_required':
+    'A renewal Task closed as Completed needs the date the renewal was paid. Enter the completion date and close it again.',
   'rules.closure.bulk_over_cap': 'Too many Tasks were selected for one bulk close. Select fewer and try again.',
   // What a quick close may not do
   'rules.closure.decision_member': 'This Task needs a decision. Open it in the decision flow instead.',
@@ -160,7 +169,10 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.block_plan_untrusted': "This Task's group couldn't be checked, so it can't be closed here.",
   'rules.closure.write_refused': "This item can't be changed right now.",
   // Access
-  'rules.closure.sibling_not_writable': "Closing this Task also closes other Tasks in its group, and you can't change all of them.",
+  'rules.closure.sibling_not_writable':
+    "Closing this Task also closes other Tasks in its group, and you can't change all of them.",
+  'rules.closure.source_action_not_writable':
+    'You need permission to change the Action this item came from. Ask someone who can change that Action.',
   'rules.closure.not_found': NOT_AVAILABLE_MESSAGE,
   // State
   'rules.closure.already_closed': 'This Task is already closed with another outcome.',
@@ -169,12 +181,42 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.not_confirmable': 'This item is waiting for a person to review it, so it is not confirmed here.',
   'rules.closure.plan_not_stored': "This item can't be confirmed because the plan that held it was not kept.",
   'rules.closure.plan_untrusted': "This item can't be confirmed because the plan that held it could not be checked.",
-  'rules.closure.intent_not_in_plan': "This item can't be confirmed because it is no longer part of the plan that held it.",
+  'rules.closure.intent_not_in_plan':
+    "This item can't be confirmed because it is no longer part of the plan that held it.",
   'rules.closure.synthetic_facts': "This item came from sample data and can't be confirmed.",
   'rules.closure.fact_source_unknown': "This item's source could not be verified, so it can't be confirmed.",
+  // Renewal Tasks (task 405b): closing one as Completed records the renewal as paid
+  'rules.closure.renewal_decision_required':
+    "A renewal Task can't be closed as Abandoned here. Record the decision not to renew instead.",
+  'rules.closure.renewal_state_unavailable':
+    "The renewal couldn't be checked right now, so nothing was closed. Try again.",
+  'rules.closure.renewal_missing':
+    "There is no renewal record for this Task's period, so nothing was closed. The renewal record needs correcting before this can be recorded as paid. Ask an administrator to check the renewal.",
+  'rules.closure.renewal_untrusted':
+    "The renewal record for this Task's period couldn't be verified, so nothing was closed. It needs correcting before this can be recorded as paid. Ask an administrator to check the renewal.",
+  'rules.closure.renewal_already_paid':
+    'The fee for this period is already recorded as paid, so this Task can only be closed as Completed.',
+  'rules.closure.renewal_ended':
+    "The renewal of this Task's period has ended without a payment, so nothing was closed. Close the Task with another outcome, or ask an administrator to check the renewal.",
+  'rules.closure.renewal_not_recorded':
+    "The Task was closed, but the renewal isn't recorded as paid yet. Close it again with the same outcome to retry.",
+  'rules.closure.renewal_refused':
+    "The Task was closed, but the renewal wasn't recorded as paid. Ask an administrator to check the renewal.",
+  'rules.closure.record_mismatch':
+    "The Task is already closed, but the renewal isn't recorded as paid, because this doesn't match how the close was started. Ask the person who started it to close it again with the same outcome and date.",
+  'rules.closure.record_missing':
+    "The Task was completed somewhere else, so the renewal isn't recorded as paid. Ask an administrator to check the renewal.",
+  'rules.closure.record_untrusted':
+    "The record of this Task's close couldn't be verified, so this can't be finished here. Ask an administrator to check the renewal.",
+  'rules.closure.closed_task_reopened':
+    'This Task was closed before and then opened again. Ask an administrator to check it before it is closed again.',
+  'rules.closure.closed_without_renewal_record':
+    "This Task was closed without a renewal record, so its payment isn't recorded. Reopen it and close it again, or ask an administrator to check the renewal.",
   // Server side
   'rules.closure.completion_not_enqueued':
     "The Task was closed, but its next steps didn't start. Close it again with the same outcome to retry them.",
+  'rules.closure.completion_refused':
+    "The Task was closed, but its next steps can't be started from it. Closing it again won't help; check the Action it came from.",
   'rules.closure.release_unavailable': 'No set of rules is in use right now, so this cannot be done. Try again later.',
   'rules.closure.not_configured': 'Closing Tasks is not switched on in this environment.',
   'rules.closure.unavailable': 'The server could not finish this right now. Try again.',
@@ -189,8 +231,10 @@ const REASON_MESSAGES: Readonly<Record<string, string>> = {
 
 /** The sentence for a failed answer: the code first, then the status. Never the server's own text. */
 export function messageForFailure(status: number | null, errorCode: string | null, reasonCode: string | null): string {
-  if (errorCode !== null && Object.prototype.hasOwnProperty.call(CODE_MESSAGES, errorCode)) return CODE_MESSAGES[errorCode];
-  if (reasonCode !== null && Object.prototype.hasOwnProperty.call(REASON_MESSAGES, reasonCode)) return REASON_MESSAGES[reasonCode];
+  if (errorCode !== null && Object.prototype.hasOwnProperty.call(CODE_MESSAGES, errorCode))
+    return CODE_MESSAGES[errorCode];
+  if (reasonCode !== null && Object.prototype.hasOwnProperty.call(REASON_MESSAGES, reasonCode))
+    return REASON_MESSAGES[reasonCode];
   switch (status) {
     case null:
       return NO_ANSWER_MESSAGE;
@@ -219,12 +263,22 @@ export function messageForFailure(status: number | null, errorCode: string | nul
 
 const asString = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
 
-function failure(label: string, id: string | null, status: number | null, body: Record<string, unknown> | null): DocketFailure {
+function failure(
+  label: string,
+  id: string | null,
+  status: number | null,
+  body: Record<string, unknown> | null
+): DocketFailure {
   const errorCode = asString(body?.errorCode);
   const reasonCode = asString(body?.reasonCode);
   // ADR-015: ids, the status and the codes only.
   console.warn(`[${label}] refused`, { id, status, errorCode, reasonCode });
-  return { ok: false, status, errorCode: errorCode ?? reasonCode, message: messageForFailure(status, errorCode, reasonCode) };
+  return {
+    ok: false,
+    status,
+    errorCode: errorCode ?? reasonCode,
+    message: messageForFailure(status, errorCode, reasonCode),
+  };
 }
 
 async function post<T>(
@@ -233,7 +287,7 @@ async function post<T>(
   id: string | null,
   address: string,
   body: unknown,
-  accept: (json: unknown) => T | null,
+  accept: (json: unknown) => T | null
 ): Promise<DocketCall<T>> {
   let response: Response;
   try {
@@ -257,7 +311,12 @@ async function post<T>(
   }
 
   if (!response.ok) {
-    return failure(label, id, response.status, typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : null);
+    return failure(
+      label,
+      id,
+      response.status,
+      typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : null
+    );
   }
 
   // A 200 that is not the contract's shape is never shown as a success.
@@ -269,7 +328,13 @@ async function post<T>(
 const isRecord = (json: unknown): json is Record<string, unknown> => typeof json === 'object' && json !== null;
 
 function acceptClose(json: unknown): DocketCloseResult | null {
-  if (!isRecord(json) || typeof json.taskId !== 'string' || typeof json.outcome !== 'string' || typeof json.status !== 'string') return null;
+  if (
+    !isRecord(json) ||
+    typeof json.taskId !== 'string' ||
+    typeof json.outcome !== 'string' ||
+    typeof json.status !== 'string'
+  )
+    return null;
   return json as unknown as DocketCloseResult;
 }
 
@@ -281,6 +346,14 @@ function acceptConfirm(json: unknown): DocketConfirmResult | null {
 function acceptBulk(json: unknown): DocketBulkResult | null {
   if (!isRecord(json) || !Array.isArray(json.items)) return null;
   return json as unknown as DocketBulkResult;
+}
+
+const pad = (n: number): string => (n < 10 ? `0${n}` : String(n));
+
+/** The browser's today as `yyyy-MM-dd`: the upper bound of a completion date field (the server also refuses a later date). */
+export function browserToday(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 /** Builds the closing client over an injected fetch (`@spaarke/auth`'s `authenticatedFetch`, or any fetch that returns failures). */
@@ -299,13 +372,55 @@ export function createDocketClosingService(options: {
         taskId,
         `${base}/${encodeURIComponent(taskId)}/close`,
         completedDate ? { outcome, rightId, completedDate } : { outcome, rightId },
-        acceptClose,
+        acceptClose
       ),
-    closeBulk: items =>
-      post(fetchFn, 'docketClosing.closeBulk', null, `${base}/close-bulk`, { items }, acceptBulk),
+    closeBulk: items => post(fetchFn, 'docketClosing.closeBulk', null, `${base}/close-bulk`, { items }, acceptBulk),
     confirm: ({ itemId, rightId }) =>
-      post(fetchFn, 'docketClosing.confirm', itemId, `${base}/${encodeURIComponent(itemId)}/confirm`, { rightId }, acceptConfirm),
+      post(
+        fetchFn,
+        'docketClosing.confirm',
+        itemId,
+        `${base}/${encodeURIComponent(itemId)}/confirm`,
+        { rightId },
+        acceptConfirm
+      ),
   };
+}
+
+/** Codes that say the Task is closed although a step after the close is not done; `true` when closing it again retries that step. */
+const CLOSED_NOT_FINISHED: Readonly<Record<string, boolean>> = {
+  'rules.closure.renewal_not_recorded': true,
+  'rules.closure.completion_not_enqueued': true,
+  'rules.closure.renewal_refused': false,
+  'rules.closure.completion_refused': false,
+  'rules.closure.record_mismatch': false,
+  'rules.closure.record_missing': false,
+  'rules.closure.record_untrusted': false,
+  'rules.closure.closed_without_renewal_record': false,
+};
+
+/** Codes answered by naming a completion date, or another one. */
+const DATE_CODES: readonly string[] = [
+  'rules.closure.completed_date_required',
+  'rules.closure.future_completion',
+  'rules.closure.completion_before_task',
+];
+
+/** True when the refusal asks the person for a completion date. */
+export function needsCompletionDate(errorCode: string | null | undefined): boolean {
+  return errorCode != null && DATE_CODES.indexOf(errorCode) >= 0;
+}
+
+/**
+ * What one item of a bulk close came to. `unfinished`: the Task is closed, and a step after it (recording the renewal as paid, the next
+ * Action) is not done; `retry` says closing the same Task again with the same outcome and date can finish it.
+ */
+export function bulkItemState(item: DocketBulkItemResult): { state: 'closed' | 'unfinished' | 'notClosed'; retry: boolean } {
+  if (item.result === 'succeeded') return { state: 'closed', retry: false };
+  const code = item.errorCode ?? '';
+  return Object.prototype.hasOwnProperty.call(CLOSED_NOT_FINISHED, code)
+    ? { state: 'unfinished', retry: CLOSED_NOT_FINISHED[code] }
+    : { state: 'notClosed', retry: false };
 }
 
 /** The sentence for one failed item of a bulk close, from its stable code and status. */
@@ -319,21 +434,31 @@ export function messageForBulkItem(item: DocketBulkItemResult): string {
 export function closeNotes(close: DocketCloseResult): string[] {
   const notes: string[] = [];
   if (close.repeated) notes.push('It was already closed with this outcome.');
+  if (close.renewalAlreadyPaid)
+    notes.push('The renewal was already recorded as paid, so its payment date was not changed.');
+  if (close.renewalRecordNeedsCorrection)
+    notes.push(
+      'The renewal record for this period needs correcting, and the period is still open. Ask an administrator to check the renewal.'
+    );
   if (close.siblingsClosed > 0) {
-    notes.push(close.siblingsClosed === 1 ? '1 related Task was closed with it.' : `${close.siblingsClosed} related Tasks were closed with it.`);
+    notes.push(
+      close.siblingsClosed === 1
+        ? '1 related Task was closed with it.'
+        : `${close.siblingsClosed} related Tasks were closed with it.`
+    );
   }
   if (close.siblingsAwaitingConfirmation > 0) {
     notes.push(
       close.siblingsAwaitingConfirmation === 1
         ? '1 related Task was left open until it is confirmed.'
-        : `${close.siblingsAwaitingConfirmation} related Tasks were left open until they are confirmed.`,
+        : `${close.siblingsAwaitingConfirmation} related Tasks were left open until they are confirmed.`
     );
   }
   if ((close.siblingsNotClosed ?? 0) > 0) {
     notes.push(
       close.siblingsNotClosed === 1
         ? '1 related Task was left open because its group could not be checked.'
-        : `${close.siblingsNotClosed} related Tasks were left open because their group could not be checked.`,
+        : `${close.siblingsNotClosed} related Tasks were left open because their group could not be checked.`
     );
   }
   return notes;
