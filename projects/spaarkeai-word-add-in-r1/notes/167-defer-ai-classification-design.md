@@ -1,6 +1,6 @@
 # Task 167 (design): the Outlook save no longer waits for the AI classification
 
-Status: **design, not built.** Owner asked for the design 2026-12-23 ("Yes, design it"). Building needs the owner's go and uac-r2's view (section 6).
+Status: **design, not built.** Owner asked for the design 2026-12-23 ("Yes, design it"). uac-r2 agreed 2026-12-23 with conditions, included below (section 6). Building needs the owner's go.
 Read against master `269ed21b2f`.
 
 ## 1. What takes the time
@@ -12,6 +12,8 @@ It returns labels: category, urgency, obligations, suggested actions, candidate 
 - `AiClassificationRung.MapResult` sets `Target` and `RegardingFieldName` to null on every match.
 - `AssociationStatusMapper.Decide` builds the filing from matches that have both. So the regarding lookups, the status, `AutoFiled`, the conflicts and the confidences are the same with or without rung 5.
 - The owner, the container and the Access Permission are derived from the regarding lookups, so they are the same too.
+
+**One later effect, in the job.** Triage can route an UNFILED email to a team by its category (`AssignOwningTeamAsync`, conditional on the row version). It already runs in the job. If the labels are not stored, that email is not routed and its owner stays as it was.
 
 Only two parts of the stored trail (`sprk_associationprovenance`) differ: `signals` and `rungsFired`.
 
@@ -32,17 +34,19 @@ Without this step before triage, triage is skipped (`RunEmailTriageAsync` return
 
 ## 4. Design
 1. **Save.** `AssociationContext` gets one flag, `DeferClassification` (default false). `EmailUploadCaptureService.BuildContext` sets it on all of its returns. `EvaluateInternalAsync` leaves out the `AiClassification` rung when it is set.
-2. **Job.** `CommunicationPostSendJobHandler`, in the `CapturedIncoming` branch of `EnrichOnceAsync`: after `AsCaptured(message)` and **before** the `:enrich-started` marker, call a new resolver method, `AddDeferredClassificationAsync(communicationId, message, ct)`. Running it before the marker means a crash during the AI call is redelivered instead of losing the whole enrichment.
+2. **Job.** `CommunicationPostSendJobHandler`, in the `CapturedIncoming` branch of `EnrichOnceAsync`: after the already-enriched, already-started and review-row checks and `AsCaptured(message)`, just **before** the `:enrich-started` marker, call a new resolver method, `AddDeferredClassificationAsync(communicationId, message, ct)`. Running it before the marker means a crash during the AI call is redelivered instead of losing the whole enrichment.
 3. **The new method:**
-   - Reads the row's trail and version. Does nothing when the trail already holds an `ai-classify` signal (a redelivery, or a job queued before the deploy).
+   - Reads the row's trail and version in **one read**, again on every attempt. Does nothing when the trail already holds an `ai-classify` signal (a redelivery, or a job queued before the deploy).
    - Runs rung 5 with the same rung, prompt and limits.
-   - Adds its signals and the rung name to the stored JSON. It edits the JSON node, not the typed record: the review panel writes `overrideReason`, `overriddenField` and `overriddenAt` into it, which the typed record does not know and would drop.
+   - Adds its signals and the rung name to the stored JSON. It edits the JSON node, not the typed record: the review panel writes `overrideReason`, `overriddenField` and `overriddenAt` into it, which the typed record does not know and would drop. Only `signals` and `rungsFired` change; `candidates` and `decision` stay as read, also when a filing landed in between.
    - Keeps the column limit: candidates and existing signals stay; a new signal that does not fit is left out, as `SerializeProvenance` does today.
-   - Writes that one column with `UpdateRecordFieldsIfUnchangedAsync` (existing). If the row changed meanwhile, it reads again and retries, three attempts in all.
-   - Never throws for an AI or write fault: one Warning, and enrichment goes on without labels. That is today's result when the AI call fails.
+   - Writes exactly one key, `sprk_associationprovenance`, never the status, a regarding column, the pair or the owner. It uses `UpdateRecordFieldsIfUnchangedAsync` (existing). If the row changed meanwhile, it reads again and retries, three attempts in all.
+   - Stops without a retry when the row no longer exists. Leaves a trail that is not valid JSON as it is, with one Warning.
+   - Never throws for an AI or write fault: one Warning, and enrichment goes on without labels. That is today's result when the AI call fails. The host's own cancellation is the exception: it propagates before the marker, so the job is redelivered.
 4. **Saving an email that is already in Spaarke but unfiled** (`ReconciledEmailFiling`). This path overwrites the stored trail with the new decision's, and queues no job. Without care, deferring would erase the labels the email already has. So:
-   - `ApplyToExistingRecordAsync` carries the row's stored `ai-classify` and `privilege-flag` signals into the trail it writes.
-   - If the row had none, `FileIfUnfiledAsync` calls the same new method after the filing, inside the save. This rare path stays as slow as today and loses nothing.
+   - `ApplyToExistingRecordAsync` carries the row's stored AI signals into the trail it writes, with their `obligations` and `triageCategory`, and the rung name in `rungsFired`. They are selected by the provenance prefix `ai-classify:` (both rung 5 signals start with it), not by category, which is free text from the model. Stored labels that cannot be read never stop the filing. The column limit keeps candidates first.
+   - It also carries `overrideReason`, `overriddenField` and `overriddenAt`, which this path erases today.
+   - After a filing, `FileIfUnfiledAsync` **always** calls the new method, inside the save. The filing's write is not conditional, so labels a job stored between the read and that write would otherwise be lost. The method does nothing when the labels are there; when they are not, this rare path is as slow as today.
 5. **Queue down.** Task 165's fallback runs the job's work inside the save, this step included. Same total as today.
 
 No new endpoint, column, setting, package or DI registration. One new method and one new flag (CLAUDE.md §11: they extend the resolver and the job; without them the save keeps waiting about 3.4 s).
@@ -52,13 +56,14 @@ About 3.4 s per new email save: 16.5 s to about 13 s on the measured save, and a
 
 What is left in the save after this is about 60 Dataverse calls one after another.
 
-## 6. For uac-r2 to check
-- Section 2's claim: owner, shares, container, Access Permission, status and regarding lookups cannot change.
-- The background write touches `sprk_associationprovenance` only, app-only, conditional on the row version. It does not go through the filing writers or the email-document mirror. Is that right for a write that changes no filing?
-- Carrying the stored signals over in `ApplyToExistingRecordAsync` (section 4, item 4).
+## 6. uac-r2's answer (2026-12-23, by reading the code on master `2a786db259`)
+Agreed: (1) the filing, and what is derived from it at the save, cannot change; the semantic search must stay in the save; (2) the one-column, app-only, conditional write needs no `ReparentAsync` and no mirror; (3) carrying the labels over on a re-save. Their conditions are in sections 2, 4, 7 and 8.
+
+**Review:** when built, send uac-r2 the head with a complete run, every test project named. One Opus pass, which can be our own independent review.
 
 ## 7. Known limits
 - For a few seconds after the save (longer if the queue is backed up) the review panel shows no AI labels, the privilege flag included. No access decision reads that flag.
+- A re-save while the first save's job is still pending can make two AI calls for one email.
 - During the deploy, a job picked up by the old version finds no labels and skips triage for that email. Low volume; not worth a payload flag.
 - The panel's override-reason write has no version check (existing). If a person saves a reason from a form loaded before the labels arrived, it overwrites them. Triage has normally read them by then.
 
@@ -67,11 +72,15 @@ What is left in the save after this is about 60 Dataverse calls one after anothe
 - The Outlook save makes no classification call, and still makes the record search.
 - Mailbox intake and the preview endpoints still classify.
 - The job stores the labels before triage reads them; triage gets the same classification as today.
-- A second delivery, and a trail that already has labels, make no AI call.
+- Unfiled email, category mapped to a team: labels stored, routed as today; labels missing, owner unchanged.
+- The job's write holds exactly one key; `candidates` and `decision` are unchanged, also when a filing lands between the read and the write.
+- A deleted row stops without a retry; an unreadable trail is left as it is.
+- Host cancellation during the AI call leaves no marker and the job is redelivered.
+- A second delivery, a delivery that finds the started marker or a review row, and a trail that already has labels, make no AI call.
 - An AI fault, a write fault and three version conflicts each log one Warning, and the remaining enrichment steps run.
 - `overrideReason` written between the read and the write survives.
 - A trail near the column limit keeps every candidate and stays valid JSON.
-- Re-save of an unfiled email: stored labels survive; a row with none gets them.
+- Re-save of an unfiled email: stored labels and the override reason survive; labels stored during the filing are restored; a row with none gets them; unreadable labels do not stop the filing.
 - Existing `EmailUploadCaptureSeamTests`, `EmailTriageSeamTests`, `CommunicationPostSendTests.CapturedEmail` and `ReconciledEmailFilingTests` updated where they pin the old timing.
 
 Then measure one save on dev the same way as build 97 (needs the owner's go).
