@@ -39,5 +39,12 @@ The caller's checks (internal, Write on the Task, 409c's Read/Write on the sourc
 
 rework: fix-round-1 task 408b-1
 
+## Test rig changes (`ClosureTestRig.cs`; for whoever merges 405f, which edits it too)
+- `Service(...)` takes a `ClosureRightSource` (five arguments: row, Action, right, app, token), not an `ActionRightSource`. Its default is production's `ClosureRight.Over(Dataverse.Object)`; `KnownRight` (the always-yes stub) is gone. Keep both when resolving, or the closure tests stop testing the right.
+- The source Action row and `AddOtherAction()`'s row carry `EngineRight` = `Right`. An engine Action row added later needs it too, or a close under it is the 422.
+- `PersonsAction(right)` is new: it turns the source Action into one a person recorded (no engine mark, the right in the link people set).
+- `ProductionService()` is now `UnwiredService()`: a service without a right source. Production has one.
+- Direct writer tests: a close names `ExpectedSourceActionId` and `ExpectedRightId`, or it is refused as malformed.
+
 ## Placement (CLAUDE.md §10)
 In the BFF, in the request that closes the Task: it reads Dataverse app-only after the caller's checks. No endpoint, package, table or column is added.
