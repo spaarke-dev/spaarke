@@ -78,3 +78,13 @@ Owner account, dark theme, read-only: nothing claimed or recorded.
 - Dark theme on both: PASS (dark surfaces, readable text). This is the dark-theme check task 018's UI tests ask for; the page was opened by its address, not from the form's Decisions button.
 - Browser console: 404s, some for matters that no longer exist, and one script fetch error whose source was not traced. Neither page showed an error.
 - Not checked: what a reader who is not internal sees. That needs the BFF with #4534 and such an account.
+
+## A7 (E2E-5), non-NDA to triage, on dev 2026-12-23: PASS (Console door, BFF build 97)
+
+Owner's go in chat; submitted by the intake session in the owner's signed-in browser, request type "Let Spaarke classify".
+- RQST-0028, submitted 21:25:52Z. Run started 21:25:58Z, completed 21:26:13Z with status Completed (not Failed); stages Receive, Store, Classify, Route.
+- Classified as a services agreement, confidence 0.94; triage code `triage.no_harness`. Request stage: Needs triage.
+- Exactly one Work Item: "Intake request needs triage" (Decide lane, Open), regarding RQST-0028. No analysis and no Decision Record.
+- Document: the original in `C:\tmp\intake-a7` no longer exists, so an equivalent synthetic plant-care SOW with the same file name was written for this run.
+- The Console page was opened by its web resource address, not inside the app: the Assistant and the submit work there, the Workspace does not.
+- Not covered: the same document through the Front Door.
