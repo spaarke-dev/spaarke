@@ -111,6 +111,37 @@ public sealed class UpdateRecordToolMustNotLeakTests
     }
 
     [Fact]
+    public async Task GetRecordDraft_TheCallerLosesReadAfterStaging_IsNotFound_AndHoldsNoRecordValue()
+    {
+        await using var host = await RecordUpdateHost.StartWithRecordsAsync();
+        var draftId = Structured(await host.UpdateAsync(Update())).GetProperty("draftId").GetString()!;
+        IsError(await host.GetDraftAsync(draftId)).Should().BeFalse("the caller can read the record, so the proposal is shown");
+        host.World.Probe.Rights.Remove((RecordUpdateHost.Matters, RecordUpdateHost.MatterId));
+        host.World.User.Reads.Clear();
+
+        var result = await host.GetDraftAsync(draftId);
+
+        IsError(result).Should().BeTrue();
+        Code(result).Should().Be(GetRecordDraftTool.NotFound.ReasonCode);
+        result.GetRawText().Should().NotContain("Acme").And.NotContain("2026-0142").And.NotContain("Globex");
+        host.World.User.Reads.Should().BeEmpty("Read is decided before any lookup is resolved");
+    }
+
+    [Fact]
+    public async Task GetRecordDraft_WithNoReadDecisionAvailable_IsUnavailable_AndHoldsNoRecordValue()
+    {
+        await using var host = await RecordUpdateHost.StartWithRecordsAsync();
+        var draftId = Structured(await host.UpdateAsync(Update())).GetProperty("draftId").GetString()!;
+
+        var result = JsonOf(await GetRecordDraftTool.RunAsync(
+            Args(new { draftId }), host.DirectContext(), host.Drafts, CancellationToken.None, host.World.User));
+
+        IsError(result).Should().BeTrue();
+        Code(result).Should().Be(GetRecordDraftTool.Unavailable.ReasonCode);
+        result.GetRawText().Should().NotContain("Acme");
+    }
+
+    [Fact]
     public async Task UpdateRecord_TheSameKeyFromAnotherCaller_IsNotAReplay_OfTheFirstCallersProposal()
     {
         await using var host = await RecordUpdateHost.StartWithRecordsAsync();

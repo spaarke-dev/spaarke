@@ -20,9 +20,11 @@ public partial class RouteAuthorizationGuardTests
             + "tid + oid (RecordDraftStore) and the pre-fill job is queued with the draft id, tid and oid only (RecordPrefillQueue). No "
             + "authorization decision is kept. Its idempotencyKey is per caller (McpIdempotency). Bare [Authorize]."),
         new McpTool("GetRecordDraftTool", "", "RecordDraftStore",
-            "FR-01/FR-03, read-only, app-only (visibility [\"app\"]): one create draft read by RecordDraftStore.GetAsync under the verified "
-            + "token's tid + oid + draft id only; another caller's, another tenant's, an expired or an unknown draft is the one "
-            + "record.draft_not_found. No Dataverse read, no authorization decision in the draft (commit decides again). Bare [Authorize]."),
+            "FR-01/FR-03, read-only, app-only (visibility [\"app\"]): one create draft or update proposal read by RecordDraftStore.GetAsync under the "
+            + "verified token's tid + oid + draft id; another caller's, another tenant's, an expired or an unknown draft is the one "
+            + "record.draft_not_found. An update proposal is shown only after Read on its record is decided again as the caller "
+            + "(RecordToolSupport.ResolveAsync, the record card's decision; no Read is the same not-found), and its file-proposed lookups are "
+            + "searched as the caller. No authorization decision is kept in the draft (commit and save decide again). Bare [Authorize]."),
         // Task 026 (FR-06, FR-15 b): the widget's Create and Cancel.
         new McpTool("CommitRecordCreateTool", "", "RecordCreationService",
             "FR-06/FR-15b, app-only write (visibility [\"app\"]): the caller's draft is read again by RecordDraftStore.GetAsync under the "

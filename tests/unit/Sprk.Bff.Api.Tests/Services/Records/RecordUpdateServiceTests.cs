@@ -149,6 +149,73 @@ public sealed class RecordUpdateServiceTests : TypedToolHandlerTestFixture
         _access.Grants.ActiveRowsOf(Guid.Parse(Matter), contact).Should().ContainSingle("the new assignee gets access although the request was cancelled");
     }
 
+    /// <summary>The ways a PATCH's outcome is unknown, on both paths: no answer (0), a gateway fault (504), a throw (null).</summary>
+    public static TheoryData<bool, int?> UnknownOutcomes => new()
+    {
+        { true, 0 }, { true, 504 }, { true, null },
+        { false, 0 }, { false, 504 }, { false, null },
+    };
+
+    /// <summary>Runs one update whose PATCH answer is lost; checks the caller's answer and that one PATCH was sent.</summary>
+    private async Task ApplyWithALostAnswerAsync(RecordUpdateRequest request, bool copilot, int? status)
+    {
+        _user.Calls.Clear();
+        _user.PatchFault = status is null ? new HttpRequestException("connection reset after the request was sent") : null;
+        _user.PatchResponse = DataverseUserResponse.Fail(status ?? 0, DataverseUserClientErrorCodes.ServiceError, "no usable answer");
+        var concurrency = copilot ? RecordUpdateConcurrency.CopilotVersioned(42) : RecordUpdateConcurrency.ChatUnconditional;
+        using var cts = new CancellationTokenSource();
+        _user.AfterPatch = cts.Cancel; // the caller's token is spent by then: the steps must not depend on it
+
+        var act = () => Service(scopes: AccessScopes()).ApplyAsync(request, concurrency, cts.Token);
+
+        if (status is null)
+        {
+            await act.Should().ThrowAsync<HttpRequestException>("the PATCH's own fault reaches the caller");
+        }
+        else
+        {
+            var outcome = await act();
+            outcome.Kind.Should().Be(RecordUpdateOutcomeKind.Refused);
+            outcome.Message.Should().Be("no usable answer");
+            outcome.OutcomeUnknown.Should().Be(copilot);
+            outcome.Wrote.Should().BeFalse();
+        }
+
+        _user.Calls.Where(c => c.StartsWith("PATCH", StringComparison.Ordinal)).Should().ContainSingle("the PATCH is never sent again");
+    }
+
+    [Theory]
+    [MemberData(nameof(UnknownOutcomes))]
+    public async Task ApplyAsync_TheOutcomeIsUnknown_AndTheRowChanged_TheNewAssigneeGetsAccess(bool copilot, int? status)
+    {
+        ScriptMetadata("EntityDefinitions(LogicalName='sprk_matter')", "sprk_matters", "sprk_matterid");
+        var (request, contact) = AssignAttorney(); // the row holds the new assignee: the PATCH landed
+
+        await ApplyWithALostAnswerAsync(request, copilot, status);
+
+        _access.Grants.ActiveRowsOf(Guid.Parse(Matter), contact).Should().ContainSingle("the access step works from the row as it is now");
+    }
+
+    [Theory]
+    [MemberData(nameof(UnknownOutcomes))]
+    public async Task ApplyAsync_TheOutcomeIsUnknown_AndTheRowDidNotChange_NoAccessChanges(bool copilot, int? status)
+    {
+        ScriptMetadata("EntityDefinitions(LogicalName='sprk_matter')", "sprk_matters", "sprk_matterid");
+        var (first, current) = AssignAttorney();
+        (await Service(scopes: AccessScopes()).ApplyAsync(first, RecordUpdateConcurrency.ChatUnconditional, CancellationToken.None))
+            .Kind.Should().Be(RecordUpdateOutcomeKind.Written);
+        var writesBefore = _access.TotalWrites;
+        var asked = _access.Contact(); // named in the update, but the row still holds the current assignee: the PATCH did not land
+
+        await ApplyWithALostAnswerAsync(
+            Request("sprk_matter", Matter, $$"""{"sprk_assignedattorney1":"{{asked:D}}"}"""), copilot, status);
+
+        _access.Grants.ActiveRowsOf(Guid.Parse(Matter), current).Should().ContainSingle("the current assignee keeps access");
+        _access.Grants.ActiveRowsOf(Guid.Parse(Matter), asked).Should().BeEmpty();
+        _access.TotalWrites.Should().Be(writesBefore);
+        _world.Patches.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task ApplyAsync_CopilotVersioned_AnotherFailure_IsTheCallersOwnError_NotRecordChanged()
     {
@@ -293,6 +360,9 @@ public sealed class RecordUpdateServiceTests : TypedToolHandlerTestFixture
 
         public DataverseUserResponse PatchResponse { get; set; } = DataverseUserResponse.Ok(204, body: null);
 
+        /// <summary>When set, a PATCH is recorded and then throws it (sent, no answer).</summary>
+        public Exception? PatchFault { get; set; }
+
         /// <summary>Runs after a PATCH is recorded (the write has "committed"): a test cancels its token here.</summary>
         public Action? AfterPatch { get; set; }
 
@@ -320,14 +390,14 @@ public sealed class RecordUpdateServiceTests : TypedToolHandlerTestFixture
         {
             Calls.Add($"PATCH {relativePath} {jsonBody}");
             AfterPatch?.Invoke();
-            return Task.FromResult(PatchResponse);
+            return PatchFault is { } fault ? Task.FromException<DataverseUserResponse>(fault) : Task.FromResult(PatchResponse);
         }
 
         public Task<DataverseUserResponse> PatchAsync(string relativePath, string jsonBody, long expectedVersion, CancellationToken cancellationToken)
         {
             Calls.Add($"PATCH(version={expectedVersion}) {relativePath} {jsonBody}");
             AfterPatch?.Invoke();
-            return Task.FromResult(PatchResponse);
+            return PatchFault is { } fault ? Task.FromException<DataverseUserResponse>(fault) : Task.FromResult(PatchResponse);
         }
 
         public Task<DataverseUserResponse> DeleteAsync(string relativePath, CancellationToken cancellationToken) =>

@@ -6,6 +6,7 @@ using ModelContextProtocol.Server;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Decisions;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Records;
 using Sprk.Bff.Api.Services.Records.Jobs;
 using Sprk.Bff.Api.Services.Signals;
@@ -135,19 +136,21 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
         IHttpContextAccessor accessor,
         RecordDraftStore drafts,
         IDataverseUserClient user,
+        CallerRecordAccessProbe probe,
         TimeProvider time,
         ILogger<GetRecordDraftTool> logger,
         CancellationToken cancellationToken) =>
         DecisionToolCall.LogAroundAsync(
             logger, time, ToolName, accessor.HttpContext,
-            () => RunAsync(request.Params?.Arguments, accessor.HttpContext, drafts, cancellationToken, user, logger),
+            () => RunAsync(request.Params?.Arguments, accessor.HttpContext, drafts, cancellationToken, user, logger, probe),
             FileCount);
 
     /// <param name="user">The caller's own Dataverse client: an update proposal's file-proposed lookups are searched with it (task 042 fix 1). Null only for a create draft, which has none.</param>
     /// <param name="logger">The logger the lookup search writes to.</param>
+    /// <param name="probe">Decides the caller's Read on an update proposal's record. Without it an update proposal is not shown.</param>
     internal static async Task<CallToolResult> RunAsync(
         IDictionary<string, JsonElement>? arguments, HttpContext? http, RecordDraftStore drafts, CancellationToken cancellationToken,
-        IDataverseUserClient? user = null, ILogger? logger = null)
+        IDataverseUserClient? user = null, ILogger? logger = null, CallerRecordAccessProbe? probe = null)
     {
         // ADR-028 A10: no caller, no read. The draft is keyed by the caller's tid and oid.
         if (!PlanAndLookupToolSupport.HasCaller(http) || CreateRecordTool.OwnerOf(http!) is not { } owner)
@@ -177,6 +180,28 @@ internal sealed class GetRecordDraftTool : McpToolDefinition
         if (read.Value is not { } draft || (draft.Kind == RecordDraftKind.Update && draft.Proposal is null))
         {
             return DocumentToolSupport.Failure(NotFound, http);
+        }
+
+        // An update proposal holds the record's current values, so Read on the record is decided now, as the caller and as the record card
+        // decides it (RecordToolSupport.ResolveAsync), before anything of the proposal is read. No Read is the same not-found.
+        if (draft.Kind == RecordDraftKind.Update)
+        {
+            if (probe is null)
+            {
+                return DocumentToolSupport.Failure(Unavailable, http);
+            }
+
+            if (RecordFieldSets.Get(draft.RecordType) is not { } recordSet || RecordToolSupport.TryReadId(draft.Proposal!.RecordId) is null)
+            {
+                return DocumentToolSupport.Failure(NotFound, http);
+            }
+
+            var resolution = await RecordToolSupport.ResolveAsync(
+                http!, probe, recordSet, draft.Proposal.RecordId, logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellationToken);
+            if (!resolution.Resolved)
+            {
+                return DocumentToolSupport.Failure(resolution.Fault is null ? NotFound : Unavailable, http);
+            }
         }
 
         // The lookups the pre-fill proposed from a file are resolved here, as the caller (ADR-028 A10: the job has no user token, and an app-only

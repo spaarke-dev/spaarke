@@ -12,8 +12,8 @@
 |-------|-------|
 | **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5), through PR [#4566](https://github.com/spaarke-dev/spaarke/pull/4566) |
 | **Step** | All build tasks are done (001-003, 010-013, 020-030, 040-044). PR open; reviews requested 2026-12-23 (receipt confirmed in all four transcripts). Nothing is deployed. |
-| **Status** | Review and CI fixes committed locally; push held for uac-r2's second half |
-| **Next Action** | Act on review answers and CI. Merge only on the owner's yes, and not before the release coordinator says #4397 is on master (the PR adds a row to projects/INDEX.md). After the merge, ask the release coordinator for the DEV deploy. |
+| **Status** | uac-r2's second half arrived (CHANGES, two fixes, below). Commit 04685f186d is local, NOT pushed; everything goes out as ONE head. |
+| **Next Action** | Write fix 1, fix 2 and the grantorOid change (below), test every project, merge origin/master if needed, push once, send uac-r2 and ai-consolidation-r1 the SHA and the diff from 2ae95ce0c3. Merge the PR only on the owner's yes, and not before the release coordinator says #4397 is on master. After the merge, ask the release coordinator for the DEV deploy. |
 
 ### Reviews requested (answer: AGREE or changes, on the head read)
 
@@ -28,9 +28,12 @@
 - mcp-r2: AGREE on 2ae95ce0c3. Settle #4242 (memory, concurrent large bodies) before any environment beyond DEV. Report the real 5-file/30 MB commit time (039). Test merge with contracts-r2 (47b2ac7756) conflicts in McpToolAuthorization.cs ModelCallableWrites and RouteAuthorizationGuardTests.Mcp.cs area list: keep both sides.
 - field-mapping-r1: AGREE on c4f21ed40c. Deploy condition (now in the PR text): BFF live before any rebuilt wizard bundle.
 - ai-consolidation-r1: CHANGES on 2ae95ce0c3, fixed locally (AI off = not configured). Send the new head to `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`; it re-checks that diff only. Its lock suggestion does not cover a redelivery with the same job id: say so. DEV checks: Console routes hold all uploads in memory (#4242); the widget stops polling at 55 s.
-- uac-r2: create half has no access defect; F1 (unsafe or repeated file names) and K8 (comment) fixed locally; K3 answered in notes/task-023-notes.md. The update/save half is still in review. It asked: PUSH NO CODE until that half arrives, so there is one new head.
+- uac-r2: CHANGES at 2ae95ce0c3; create half fixed (04685f186d), K3 accepted. The caller path, link rights, the port and the 4 h proposal cache are accepted (the cache on condition of fix 2). Commit and PR wording stays neutral: say what the code does now.
+  - Fix 1, `RecordUpdateService.ApplyAsync`: when the PATCH outcome is unknown (MayHaveLanded) or the PATCH throws, still run the after-write steps with CancellationToken.None, then return unknown or rethrow: `_restamp.AfterWriteAsync`, `_rootFiling.SecureAfterWriteAsync`, `AssignedAccessMaterializer.RunAfterWriteAsync`. Read 2026-12-23: all three work from the row's current state. Never PATCH again. Tests: status 0, 504 and a thrown PATCH, each with the row changed and unchanged. Chat path too if the frozen-bytes tests stay green; otherwise tell uac-r2 (it files privately, no public issue).
+  - Fix 2, `GetRecordDraftTool.RunAsync`: for Kind == Update, decide Read on the record as the caller (`RecordToolSupport.ResolveAsync` with `CallerRecordAccessProbe`, as `GetRecordCardTool`) before the body or file lookups; no Read = NotFound, cannot answer = Unavailable. Correct the GetRecordDraftTool text in `RouteAuthorizationGuardTests.Mcp.RecordsCreate.cs`. Test: Read lost after staging gives no record value.
+  - Small: pass the caller's oid as grantorOid on the Copilot path (null today).
 - CI at c4f21ed40c: 11 compile failures (harness in tests/integration/Shared, moved) and client lint (stale suppressions, pruned): fixed locally.
-- All of it is committed locally, NOT pushed. Next: when uac-r2 answers, apply its changes, push once, send the new head and diff from 2ae95ce0c3 to uac-r2 and ai-consolidation-r1.
+- The complete run must name every test project, and CI must be clean at the pushed head.
 
 ### Checks (2026-12-23)
 - 20c90e683d: ArchTests 3,673 passed; MCP/record/email-document/writer-only tests 16,590 passed, 8 skipped; conformance passed; widgets 202 + 108 passed; size 43.61 to 43.78 MB; no vulnerable packages.

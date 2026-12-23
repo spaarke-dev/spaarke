@@ -381,6 +381,8 @@ internal sealed class RecordUpdateService
         }
 
         // (#1616 / task 195: an update that writes a project's pair returned above, through ProjectMatterFiling.)
+        // Who the "Assigned *" grant records as its cause: the caller, for a Copilot save.
+        var grantorOid = concurrency.Mode == RecordUpdateConcurrencyMode.CopilotVersioned ? request.CallerUserId : null;
         if (!refile.Written)
         {
             if (concurrency.Mode == RecordUpdateConcurrencyMode.CopilotVersioned)
@@ -388,9 +390,19 @@ internal sealed class RecordUpdateService
                 // FR-12/FR-13: If-Match on the version the caller read (W/"v"); a 412 is a concurrent change: nothing written, and
                 // none of the after-write steps below runs. A failure that does not say whether Dataverse kept the write is outcome unknown;
                 // any other failure is the caller's own error, as on the chat path.
-                var versioned = await _dataverse.PatchAsync(
-                        $"{entitySetName}({recordId:D})", mapped.Item!.JsonBody, concurrency.ExpectedVersion!.Value, cancellationToken)
-                    .ConfigureAwait(false);
+                DataverseUserResponse versioned;
+                try
+                {
+                    versioned = await _dataverse.PatchAsync(
+                            $"{entitySetName}({recordId:D})", mapped.Item!.JsonBody, concurrency.ExpectedVersion!.Value, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    await FollowCurrentRowAsync(tablename, recordId, mapped.Item!.Columns, grantorOid, correlation).ConfigureAwait(false);
+                    throw;
+                }
+
                 if (!versioned.IsSuccess)
                 {
                     if (versioned.StatusCode == StatusCodes.Status412PreconditionFailed)
@@ -406,6 +418,7 @@ internal sealed class RecordUpdateService
                         _logger.LogWarning(
                             "[record.update] versioned update of {Entity} {RecordId} has an unknown outcome (status {StatusCode}) correlationId={CorrelationId}",
                             tablename, recordId, versioned.StatusCode, correlation);
+                        await FollowCurrentRowAsync(tablename, recordId, mapped.Item!.Columns, grantorOid, correlation).ConfigureAwait(false);
                         return ClientError(versioned) with { OutcomeUnknown = true };
                     }
 
@@ -416,13 +429,28 @@ internal sealed class RecordUpdateService
             {
                 // PATCH carries If-Match: * (update-only) — see IDataverseUserClient.PatchAsync. #2799: a locked invoice-family
                 // column in it is checked as the caller and written as the app (a body without one: the caller's PATCH as before).
-                var response = await InvoiceFamilyLockedWrite.PatchAsCallerAsync(
-                    _dataverse, lockedFields, tablename, entitySetName, recordId,
-                    mapped.Item!.JsonBody,
-                    _logger, traceId: null,
-                    cancellationToken).ConfigureAwait(false);
+                InvoiceFamilyLockedWrite.CallerPatch response;
+                try
+                {
+                    response = await InvoiceFamilyLockedWrite.PatchAsCallerAsync(
+                        _dataverse, lockedFields, tablename, entitySetName, recordId,
+                        mapped.Item!.JsonBody,
+                        _logger, traceId: null,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    await FollowCurrentRowAsync(tablename, recordId, mapped.Item!.Columns, grantorOid, correlation).ConfigureAwait(false);
+                    throw;
+                }
+
                 if (response.Kind == InvoiceFamilyLockedWrite.CallerPatchKind.ClientFailure)
                 {
+                    if (MayHaveLanded(response.ClientFailure!))
+                    {
+                        await FollowCurrentRowAsync(tablename, recordId, mapped.Item!.Columns, grantorOid, correlation).ConfigureAwait(false);
+                    }
+
                     // Privilege-denied update surfaces the USER's own access error — never escalates.
                     return ClientError(response.ClientFailure!);
                 }
@@ -498,7 +526,7 @@ internal sealed class RecordUpdateService
         // materializer rethrows OperationCanceledException, and a write that already landed must not surface as a cancelled call.
         // (Fix round 1, F1.)
         await Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessMaterializer.RunAfterWriteAsync(
-            _scopes, tablename, recordId, mapped.Item!.Columns, grantorOid: null, _logger, CancellationToken.None)
+            _scopes, tablename, recordId, mapped.Item!.Columns, grantorOid, _logger, CancellationToken.None)
             .ConfigureAwait(false);
 
         if (secured is { IsComplete: false })
@@ -516,6 +544,39 @@ internal sealed class RecordUpdateService
         }
 
         return RecordUpdateOutcome.Written(mapped.Item!);
+    }
+
+    /// <summary>
+    /// The after-write steps for a PATCH whose outcome is unknown (its answer was lost, or it threw): the core-ancestor re-stamp, the
+    /// securing under a secure parent and the "Assigned *" access. Each works from the row as it is now, so a PATCH that landed takes full
+    /// effect and one that did not changes nothing. The PATCH is never sent again and the caller's answer stays the same: a step that fails is
+    /// logged and left to its reconciliation job, as is a PATCH that commits after the row was read here. No caller token: the caller's may
+    /// be the reason the answer was lost.
+    /// </summary>
+    private async Task FollowCurrentRowAsync(
+        string tablename, Guid recordId, IReadOnlyCollection<string> columns, string? grantorOid, string correlation)
+    {
+        try
+        {
+            var restamp = await _restamp.AfterWriteAsync(tablename, recordId, columns).ConfigureAwait(false);
+            if (!restamp.Complete)
+            {
+                _logger.LogWarning(
+                    "[record.update] the core-ancestor re-stamp of {Entity} {RecordId} after an unknown outcome did not finish; the "
+                    + "reconciliation job completes it correlationId={CorrelationId}", tablename, recordId, correlation);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "[record.update] the core-ancestor re-stamp of {Entity} {RecordId} after an unknown outcome failed; the reconciliation job "
+                + "completes it correlationId={CorrelationId}", tablename, recordId, correlation);
+        }
+
+        // Neither throws: a failure is logged by the step and completed by its job.
+        await _rootFiling.SecureAfterWriteAsync(tablename, recordId, columns, correlation).ConfigureAwait(false);
+        await Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessMaterializer.RunAfterWriteAsync(
+            _scopes, tablename, recordId, columns, grantorOid, _logger, CancellationToken.None).ConfigureAwait(false);
     }
 
     // ── inquiry To Do close (task 234) ─────────────────────────────────────────
