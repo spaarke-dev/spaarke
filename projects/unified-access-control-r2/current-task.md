@@ -16,20 +16,20 @@
 | **Uncommitted, not mine to touch** | See "Leave alone". |
 
 ## Agents running (2 of 2)
-- Rules 405b part 1 pass 1 (production code, b5a10e2ea5): agent running since 2026-12-22 evening. Hold its result; pass 2 (tests) next. Send both to local_4d54f7e0.
-- ebilling #4460 pass 2 `ac39e12e06e93bce7` (tests, b304dcc364). Result to local_30cf05b5.
+- Rules 405b part 1 pass 1 (production code, b5a10e2ea5): agent `a15f3b8f6fbb8d946` running. Hold its result; pass 2 (tests) next. Send both to local_4d54f7e0.
+- Onboarding 4d-2 #4486, c498025e5c: the one pass, `a5ddb58a9632d9cfb`. Result to local_88c89de6 (AGREE for the exact SHA, or the list).
 
 ## Review queue, in order
 1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): pass 1 running, then pass 2; 408b waits for it.
 2. **Rules 405c with IP PeriodStanding**, 37fcbddfa0 (contains IP 52ed27911a; export `r405cc`, `r405c-rules.diff`, `r405c-ip.diff`): two passes on this one head; start with DoNotRenewExecutionTests.RealStanding.cs.
-3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): CI GREEN (checked); two passes. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
+3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes; read the job logs first. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
-5. **Onboarding 4d-2 #4486**: one pass on the NEW head (c07196bfeb read once; asked to refuse a pair whose type differs from its lookup, and a supplied IP lookup). Export must be refreshed (`r4d2` incomplete); compare the moved resolver code. May go before 405c if it arrives, being one pass.
-6. **Rules 405k**, 37fcbddfa0..c4406fc40d (`r405k.diff`, export still to make): one pass after 405c. Look at: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the two lower instruction levels in the fingerprint.
+5. **Rules 405k**, 37fcbddfa0..c4406fc40d (`r405k.diff`, export still to make): one pass after 405c. Look at: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the two lower instruction levels in the fingerprint.
 - **Reader-first PR (rules, from master, coming):** one pass, goes ahead of the long reviews. It must be LIVE one build before the IP module (405c/f/k writers); afterwards rollback goes no further back than that build.
-- #4460 CI is green at b304dcc364 (checked by name, "rest" included). For #4470 confirm the same.
+- **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Checking #4463, #4480, #4443, #4437 (output of the background check).
 
 ## Waiting for a peer (I check only the fix diff)
+- **ebilling #4460** (b304dcc364): both passes done, CHANGES: golden file not regenerated (test fails in CI too), the "same reads" test proves nothing, `Faulted` in the finance filter; check the diff only.
 - **IP DEF-40 (c)** (557bf227b7): both passes done, CHANGES sent (approver cleared on a re-send, create with a secured stage column, a missing log line, two older key-field points, tests). Check the diff from 557bf227b7, closely the create exemption. The live step for `sprk_stageid` waits for it.
 - **Word-add-in 166 step 1:** AGREE at 3b43d6dbfd; PR, then merge on the owner go in their session (build 97; compare the filing route times at that gate). Step 2 (two passes) and the task 165 guard line to come.
 - **IP:** full suites for 6c132b846e; size delta for 52ed27911a.

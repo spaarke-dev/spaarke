@@ -2879,3 +2879,6 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 word-add-in 166 step 1: AGREE at 3b43d6dbfd (own read of the fix diff). #4485 accepted as a follow-up.
 - 2026-12-22 IP DEF-40 (c), both passes done: CHANGES sent, no lost update or partial close found. The live step that secures the stage column waits until creates that name a stage are handled (create-only exemption, with the create path deciding the allowed start stages).
 - 2026-12-22 IP create with a stage: the existing create rule is accepted (no closing stage, own IP type, dates for an active stage, AppendTo as the caller, lifecycle from the stage row), so the create exemption for the stage column goes in. Condition: a create at a stage whose change stamps something (Approved to file) stamps and checks the same, or is refused; one test per stamping stage and create path.
+- 2026-12-22 onboarding 4d-2 (#4486) ready at c498025e5c with both rules; one pass, next free slot.
+- 2026-12-22 CI: the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests; a CI claim now needs the job log read. This corrects the green entry for #4460 at b304dcc364.
+- 2026-12-22 ebilling #4460 pass 2: CHANGES (golden file, one test, one older answer in the finance filter). Check the diff only.
