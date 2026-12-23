@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 96 677b7e8079** (started 2026-12-23T06:20:57Z; **GATE PASS**, all notices sent). Rollback = 95 (e78fd50b83, `C:/wtdep95`).
+> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 97 edd015abb0** (started 2026-12-23T13:13:26Z; health 200, LIVE notices sent; gate runs from 13:43Z). Rollback = 96 (677b7e8079, `C:/wtdep96`).
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. The PC is at 100% CPU: pushes can time out, run them in the background.
 
@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); I don't merge theirs. |
 | **Owner go, given 2026-12-23 in this session** | "Yes merge #4511 and deploy build 97 and add new events column" (update permissions and build 96 were done before). #4511 MERGED dd3849aa92. |
-| **NEXT ACTION** | Build 97 DEPLOY RUNS since the time in S/t0-97.txt (log S/deploy97.log; `edd015abb0c1fac77d3c6f6c417f3f0976f97261`, `C:/wtdep97`; BEFORE notices sent). Then: health and "Application started" after t0, LIVE notices, then the event column from `C:/wt405h` (run sheet steps 2 to 4: -Apply, -Apply, -Verify), then the 30-minute gate, GATE notices, record. Afterwards ask for the ebilling rate card role step. |
+| **NEXT ACTION** | (1) Event column step runs from `C:/wt405h` (outputs S/405h-a1.txt, a2, v; right is created 3, then created 0, then verify exit 1 with only the start-of-sealing line); send steps 2 to 4 to local_4d54f7e0 without member lines. (2) Gate of build 97 with -Start 2026-12-23T13:13:26Z, compare p95 with 138 ms at 96, GATE notices, record. (3) Then ask the owner for the ebilling rate card role step. |
 | **Owner answers 2026-12-23 in this session** | (1) "Delete should come with the permissions assigned to user": the Delete right in the roles decides; roles stay as they are; the shared grid must offer Delete only to holders (MINE to design next, with "delete an Action with its Tasks"). (2) All project sessions merge without asking when checks are green, test logs are read and my AGREE stands; a relevant failing test is fixed in the same merge, an irrelevant one deleted. Sent to all sessions. NO open owner questions. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
