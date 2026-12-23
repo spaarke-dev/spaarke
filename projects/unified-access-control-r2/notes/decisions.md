@@ -3069,3 +3069,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 draft design "Delete is offered only to people who may delete" written: `delete-offered-to-holders-design.md`. Next: the read-only check on dev of the request form for row rights.
 - 2026-12-23 contracts-r2 #4397: AGREE stands at 5a3cf7733d (docs only since 7b8aa47543; one conflict, resolved right). Dev builds are cut from this branch merged with master until it is on master: build 98 must hold it either way.
 - 2026-12-23 ebilling checklist AT passed on DEV, build 97; two TEST AT Procedures stay, assigned to nothing. Asked whether the temporary DEV test role is still needed; removal needs the owner's go.
+- 2026-12-23 contracts-r2 #4397: the earlier merge d41f9f777f checked as well (it was in the agreed head); role files differ from master only by the four agent profile Read entries at Basic. AGREE stands at 5a3cf7733d.
+- 2026-12-23 ebilling: the temporary DEV test role stays until import, publish and delete of rates are checked on the new Procedures page (after build 98 and the page deploy).
