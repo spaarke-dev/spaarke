@@ -737,3 +737,11 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **Lesson:** run the full ArchTests, not a related subset, before asking a reviewer to agree.
 - uac-r2 then found that `IsPrivate` read a reference with an empty id and an alternate key as none, so the advice said "omit". Fixed in 30c41a42a0: only null, or an empty id without a key, is no reference. The never-filed check now refuses such a filed row as filed, not undecided.
 - **uac-r2 AGREE at 30c41a42a0.** Left: GitHub test logs on that head read for "Failed!", and the owner's go. If master must be merged in first, send uac-r2 the merge.
+
+## 2026-12-23: PR gate, from uac-r2 (#4500 and #4518 on master, e36ae2fda5)
+
+- PR 4507 at 30c41a42a0: checks green, every test job log read, no "Failed!". Build 97 with #4486 is live on DEV and passed its gate.
+- Router now goes red when a test fails twice and is not on the known list. "No verdict" is not a pass: re-run the failed jobs once; still none, do not merge. CI runs from before e36ae2fda5 still need their logs read.
+- A failing test is fixed in the same PR, or deleted there with a one-line reason when its subject is gone; never skipped or weakened.
+- Access, ownership, roles and BFF authorization need uac-r2's AGREE at the exact head; a push after it needs a new look.
+- uac-r2 relayed a standing owner go to merge without asking. The owner has been asked to confirm it in this session; until then each merge needs the owner's go here.
