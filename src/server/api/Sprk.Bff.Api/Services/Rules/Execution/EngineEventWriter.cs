@@ -243,7 +243,7 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
 
     /// <summary>
     /// Task 408b B1, a close only: the right the close confirmed the row is about. Required on a close (<see langword="null"/> is a malformed one). A row that is not trusted to be about
-    /// it (<see cref="EngineEventColumns.IsTrustedRowAbout"/>) in the read the write is bound to is refused <see cref="EngineEventWriter.MatchKeyChangedCode"/>.
+    /// it (<see cref="EngineEventColumns.StillNames"/>) in the read the write is bound to is refused <see cref="EngineEventWriter.MatchKeyChangedCode"/>.
     /// </summary>
     public Guid? ExpectedRightId { get; init; }
 
@@ -355,7 +355,8 @@ internal sealed record EngineHeldField(string Column, string? ReasonCode);
 /// <see cref="AcceptWithoutPersonCode"/> (task 404); (2) the stamp carries the four required values, well formed, else <see cref="StampIncompleteCode"/>;
 /// (3) the row is read app-only with its row version; absent is <see cref="EngineEventWriteOutcome.NotFound"/>; (4) the row is an engine Task
 /// (<see cref="EngineEventColumns.IsEngineStamped"/>), else <see cref="NotEngineEventCode"/>: the final due date of a person's Task is never
-/// the engine's; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (5a) task
+/// the engine's; task 405h: and it is verified (<see cref="EngineRowSeal.Verify"/>), else <see cref="NotEngineTaskCode"/> or
+/// <see cref="Core.ExecutorCodes.SealRefused"/>; (5) the stamp names the row's own rule key (identity stamps never change), else <see cref="RuleKeyMismatchCode"/>; (5a) task
 /// 413a-3: when the caller asks, the row is still open work (<see cref="NotOpenWorkCode"/>), still carries the source Action and member key it
 /// was matched on (<see cref="MatchKeyChangedCode"/>), and was last written by the expected run or this one (<see cref="RunSupersededCode"/>); (6) on an
 /// acceptance, each field still holds the value its held change was raised over (<see cref="EngineEventUpdate.RaisedOver"/>), else refused
@@ -366,6 +367,11 @@ internal sealed record EngineHeldField(string Column, string? ReasonCode);
 /// fields (the working due date, task 413a-1, only when it changes, with its reschedule stamp through <see cref="EventStateColumns.AddDueDate"/>)
 /// and their provenance (<c>sprk_fieldprovenance</c>, task 404: only for a value that changes), applied only while the row version is the one read, so a person's edit in between is a <see cref="EngineEventWriteOutcome.Conflict"/>,
 /// never overwritten, and a row deleted in between (Dataverse <c>0x80040217</c>) is <see cref="EngineEventWriteOutcome.NotFound"/> (task 404).</para>
+/// <para><b>The seal (task 405h).</b> Every write here verifies the row in the read its conditional write is bound to, and writes nothing to one that is
+/// not verified. The two that change a sealed value (<see cref="UpdateAsync"/>, <see cref="ConfirmAsync"/>) put the new seal in that same write, computed
+/// from the values just verified and the values the write stores (<see cref="EngineRowSeal.Reseal"/>): a field held back keeps its stored value in the
+/// seal, and a row that changed in between gets neither. A close and a miss change no sealed value and write no seal. This class is the only one that
+/// reseals a stored row.</para>
 /// <para><b>Creates.</b> The engine create (task 403) takes its stamp columns from <see cref="CreateStampColumns"/>, so the create and the
 /// update stamp one way. <b>DI.</b> Not registered by task 305 (it owns no <c>RulesModule</c> area); the executor area registers it with
 /// task 404's guard, or with <see cref="FailClosedManualValueGuard"/> until then.</para>
@@ -543,24 +549,15 @@ internal sealed class EngineEventWriter
         if (row is null)
             return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
 
-        if (!EngineEventColumns.IsEngineStamped(row))
-        {
-            _logger.LogWarning("[RULES-WRITE] Refused an engine write to an event that is not an engine Task: event {EventId}, run {RunId}.",
-                update.EventId, route.RunId);
-            return EngineEventWriteResult.Refused(NotEngineEventCode);
-        }
+        // Task 405h: the row is verified in THIS read, the one the conditional update below is bound to, before anything of it is used; a row that is not
+        // is written nothing and is never resealed.
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var (verified, problem) = Verify(row, app, route, update.Stamp.RuleKey, update.ExpectedMatch?.SourceActionId, right: null, update.ExpectedMatch?.MemberKey);
+        if (verified is null)
+            return EngineEventWriteResult.Refused(problem!);
 
-        if (!string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), update.Stamp.RuleKey, StringComparison.Ordinal))
-        {
-            _logger.LogWarning("[RULES-WRITE] Refused an engine write whose rule key is not the event's: event {EventId}, run {RunId}.",
-                update.EventId, route.RunId);
-            return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
-        }
-
-        // Task 413a-3 (uac-r2 pass 1 F1-1..F1-3): what the caller decided on at compute must still hold in THIS read, the one the conditional
-        // update below is bound to; otherwise nothing is written.
-        var app = update.ExpectedMatch is null ? Guid.Empty : await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-        if (RefusalOfCallerExpectations(route, update, row, app) is { } refusal)
+        // Task 413a-3 (uac-r2 pass 1 F1-1..F1-3): what the caller decided on at compute must still hold in the same read; otherwise nothing is written.
+        if (RefusalOfCallerExpectations(route, update, verified) is { } refusal)
         {
             _logger.LogInformation("[RULES-WRITE] Refused an engine write: the event is no longer what the caller decided on ({Code}): event {EventId}, run {RunId}.",
                 refusal, update.EventId, route.RunId);
@@ -652,6 +649,9 @@ internal sealed class EngineEventWriter
             }
         }
 
+        // Task 405h: last, over the values just verified and the ones this write stores (a held field is not among them).
+        fields[EngineEventColumns.EngineSeal] = EngineRowSeal.Reseal(verified, fields);
+
         try
         {
             await _dataverse.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, update.EventId, version, fields, ct).ConfigureAwait(false);
@@ -708,8 +708,8 @@ internal sealed class EngineEventWriter
     /// (<see cref="ClosureStatusFor"/>), a completed date exactly with Completed, and no field member, else <see cref="CloseShapeCode"/>; (3) each
     /// stamp is complete, else <see cref="StampIncompleteCode"/>; (4) each row is read app-only with its row version: absent is
     /// <see cref="EngineEventWriteOutcome.NotFound"/>, not an engine Task is <see cref="NotEngineEventCode"/>, another rule key is
-    /// <see cref="RuleKeyMismatchCode"/>, not open work is <see cref="NotOpenCode"/>, another source Action or right than expected is
-    /// <see cref="MatchKeyChangedCode"/>; (5) one conditional write of every row, applied only while
+    /// <see cref="RuleKeyMismatchCode"/>, another source Action or right than expected is <see cref="MatchKeyChangedCode"/>, not verified is
+    /// <see cref="NotEngineTaskCode"/> or <see cref="Core.ExecutorCodes.SealRefused"/> (task 405h), not open work is <see cref="NotOpenCode"/>; (5) one conditional write of every row, applied only while
     /// every row is at the version read: a change in between is <see cref="EngineEventWriteOutcome.Conflict"/>, a row deleted in between is
     /// <see cref="EngineEventWriteOutcome.NotFound"/>, and either way NO row is written.</para>
     /// </remarks>
@@ -744,6 +744,7 @@ internal sealed class EngineEventWriter
         if (closes.Any(c => c.Stamp is null || c.Stamp.Problem() is not null))
             return EngineEventWriteResult.Refused(StampIncompleteCode);
 
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         var updates = new List<(Guid id, Dictionary<string, object> fields, long rowVersion)>(closes.Count);
         foreach (var close in closes)
         {
@@ -751,31 +752,15 @@ internal sealed class EngineEventWriter
             if (row is null)
                 return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
 
-            if (!EngineEventColumns.IsEngineStamped(row))
-            {
-                _logger.LogWarning("[RULES-WRITE] Refused a close of an event that is not an engine Task: event {EventId}, run {RunId}.", close.EventId, route.RunId);
-                return EngineEventWriteResult.Refused(NotEngineEventCode);
-            }
-
-            if (!string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), close.Stamp.RuleKey, StringComparison.Ordinal))
-                return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
+            // Task 409c and 408b B1: also the source Action and the right the closing person was checked on, in the read the write is bound to.
+            var (verified, refusal) = Verify(row, app, route, close.Stamp.RuleKey, close.ExpectedSourceActionId, close.ExpectedRightId, member: null);
+            if (verified is null)
+                return EngineEventWriteResult.Refused(refusal!);
 
             if (row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value is not { } status || !EventStatusCode.IsOpenWork(status))
             {
                 _logger.LogInformation("[RULES-WRITE] Refused a close of an event that is not open work: event {EventId}, run {RunId}.", close.EventId, route.RunId);
                 return EngineEventWriteResult.Refused(NotOpenCode);
-            }
-
-            if (close.ExpectedSourceActionId is { } expectedAction && row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != expectedAction)
-            {
-                _logger.LogWarning("[RULES-WRITE] Refused a close of an event whose source Action changed: event {EventId}, run {RunId}.", close.EventId, route.RunId);
-                return EngineEventWriteResult.Refused(MatchKeyChangedCode);
-            }
-
-            if (close.ExpectedRightId is { } expectedRight && !await IsStillAboutAsync(row, expectedRight, ct).ConfigureAwait(false))
-            {
-                _logger.LogWarning("[RULES-WRITE] Refused a close of an event whose right changed: event {EventId}, run {RunId}.", close.EventId, route.RunId);
-                return EngineEventWriteResult.Refused(MatchKeyChangedCode);
             }
 
             if (!TryRowVersion(row, out var version))
@@ -800,7 +785,7 @@ internal sealed class EngineEventWriter
     /// <see cref="InvalidEventCode"/> / <see cref="StampIncompleteCode"/>; (3) the application's systemuser is read, else <see cref="MissActorUnknownCode"/>;
     /// (4) the row is read app-only with its row version: absent is <see cref="EngineEventWriteOutcome.NotFound"/>; not engine-stamped is
     /// <see cref="NotEngineEventCode"/>; not created by this application for nobody (<see cref="EngineTaskRow.IsAppCreated"/>, the K3 trust rule
-    /// <c>ReadOfficeTimeZone</c> asks) is <see cref="NotEngineTaskCode"/>; another rule key is <see cref="RuleKeyMismatchCode"/>; not open work
+    /// <c>ReadOfficeTimeZone</c> asks) is <see cref="NotEngineTaskCode"/>; not verified (task 405h) is <see cref="Core.ExecutorCodes.SealRefused"/>; another rule key is <see cref="RuleKeyMismatchCode"/>; not open work
     /// (<see cref="EngineTaskRow.IsOpenWork"/>: Active, an open status, not Pending) is <see cref="NotOpenCode"/>; a watch item is
     /// <see cref="MissWatchItemCode"/>; a due date other than <see cref="EngineEventMiss.DueDate"/> is <see cref="MissDueDateChangedCode"/>;
     /// (5) one conditional write bound to the version read: a change in between is a <see cref="EngineEventWriteOutcome.Conflict"/>.</para>
@@ -829,11 +814,10 @@ internal sealed class EngineEventWriter
         if (row is null)
             return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
 
-        var problem = !EngineEventColumns.IsEngineStamped(row) ? NotEngineEventCode
-            : !EngineTaskRow.IsAppCreated(row, app) ? NotEngineTaskCode
-            : !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), miss.Stamp.RuleKey, StringComparison.Ordinal) ? RuleKeyMismatchCode
+        var (verified, refusal) = Verify(row, app, route, miss.Stamp.RuleKey, action: null, right: null, member: null);
+        var problem = verified is null ? refusal
             : !EngineTaskRow.IsOpenWork(row) ? NotOpenCode
-            : string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), WatchMemberKey, StringComparison.Ordinal) ? MissWatchItemCode
+            : string.Equals(verified.MemberKey, WatchMemberKey, StringComparison.Ordinal) ? MissWatchItemCode
             : (row.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is { } due ? DateOnly.FromDateTime(due) : (DateOnly?)null) != miss.DueDate ? MissDueDateChangedCode
             : !TryRowVersion(row, out _) ? RowVersionUnknownCode
             : null;
@@ -868,8 +852,8 @@ internal sealed class EngineEventWriter
     /// route, else <see cref="RouteUnknownCode"/> / <see cref="ActionCloseRouteCode"/>; (2) the close names a row, an Action, a day and Completed or
     /// Abandoned, else <see cref="CloseShapeCode"/>, with a complete stamp, else <see cref="StampIncompleteCode"/>; (3) the application's systemuser is
     /// read, else <see cref="ActionCloseActorUnknownCode"/>; (4) the row is read app-only: absent is <see cref="EngineEventWriteOutcome.NotFound"/>, and a
-    /// version other than the caller's is a <see cref="EngineEventWriteOutcome.Conflict"/>; then the engine's stamps and creator
-    /// (<see cref="NotEngineEventCode"/>, <see cref="NotEngineTaskCode"/>), the rule key, open work (<see cref="NotOpenCode"/>), a renewal period's
+    /// version other than the caller's is a <see cref="EngineEventWriteOutcome.Conflict"/>; then the engine's stamps, creator and seal
+    /// (<see cref="NotEngineEventCode"/>, <see cref="NotEngineTaskCode"/>, <see cref="Core.ExecutorCodes.SealRefused"/>), the rule key, open work (<see cref="NotOpenCode"/>), a renewal period's
     /// member key (<see cref="ActionCloseNotRenewalTaskCode"/>) and the intent key's own Action and member (<see cref="MatchKeyChangedCode"/>); (5) one
     /// conditional write bound to that version.</para>
     /// <para><b>Idempotent.</b> A repeat finds the row closed (<see cref="NotOpenCode"/>, or another version) and writes nothing.</para>
@@ -903,13 +887,11 @@ internal sealed class EngineEventWriter
         if (!TryRowVersion(row, out var version) || version != close.RowVersion)
             return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], []);
 
-        var problem = !EngineEventColumns.IsEngineStamped(row) ? NotEngineEventCode
-            : !EngineTaskRow.IsAppCreated(row, app) ? NotEngineTaskCode
-            : !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), close.Stamp.RuleKey, StringComparison.Ordinal) ? RuleKeyMismatchCode
+        var (verified, refusal) = Verify(row, app, route, close.Stamp.RuleKey, close.SourceActionId, right: null, member: null);
+        var problem = verified is null ? refusal
             : !EngineTaskRow.IsOpenWork(row) ? NotOpenCode
-            : RenewalTaskMember.TaskPeriodOf(row.GetAttributeValue<string>(EngineEventColumns.MemberKey)) is null ? ActionCloseNotRenewalTaskCode
-            : row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != close.SourceActionId
-              || !Outcomes.Events.EngineTaskOrigin.IsCreateTaskRowOf(row, close.SourceActionId) ? MatchKeyChangedCode
+            : RenewalTaskMember.TaskPeriodOf(verified.MemberKey) is null ? ActionCloseNotRenewalTaskCode
+            : !Outcomes.Events.EngineTaskOrigin.IsCreateTaskRowOf(verified, close.SourceActionId) ? MatchKeyChangedCode
             : null;
         if (problem is not null)
         {
@@ -1010,7 +992,8 @@ internal sealed class EngineEventWriter
     /// route, else <see cref="RouteUnknownCode"/> / <see cref="ConfirmRouteCode"/>; (2) the confirmation names a person, a Task type, and the dates its
     /// kind needs, else <see cref="ConfirmShapeCode"/>; (3) the stamp is complete, else <see cref="StampIncompleteCode"/>; (4) the row is read app-only
     /// with its row version: absent is <see cref="EngineEventWriteOutcome.NotFound"/>, not an engine row is <see cref="NotEngineEventCode"/>, another
-    /// rule key is <see cref="RuleKeyMismatchCode"/>, another source Action or right is <see cref="MatchKeyChangedCode"/>; (5) the row is still a held item in this read, the one the write is bound to
+    /// rule key is <see cref="RuleKeyMismatchCode"/>, another source Action or right is <see cref="MatchKeyChangedCode"/>, not verified is
+    /// <see cref="NotEngineTaskCode"/> or <see cref="Core.ExecutorCodes.SealRefused"/> (task 405h); (5) the row is still a held item in this read, the one the write is bound to
     /// (<see cref="NotHeldItemCode"/>): Pending, the Confirm gate's Yellow band, open work, and carrying none of the columns the confirmation writes
     /// (a value a person entered is never overwritten, FR-17); (6) one conditional write, applied only while the row is at the version read: a change in
     /// between is <see cref="EngineEventWriteOutcome.Conflict"/>, a deletion <see cref="EngineEventWriteOutcome.NotFound"/>.</para>
@@ -1038,27 +1021,11 @@ internal sealed class EngineEventWriter
         if (row is null)
             return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
 
-        if (!EngineEventColumns.IsEngineStamped(row))
-        {
-            _logger.LogWarning("[RULES-WRITE] Refused a confirmation of an event that is not an engine row: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
-            return EngineEventWriteResult.Refused(NotEngineEventCode);
-        }
-
-        if (!string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), confirm.Stamp.RuleKey, StringComparison.Ordinal))
-            return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
-
-        // Task 409c: the source Action the confirming person was checked on, in the read the write is bound to.
-        if (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != confirm.SourceActionId)
-        {
-            _logger.LogWarning("[RULES-WRITE] Refused a confirmation of an event whose source Action changed: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
-            return EngineEventWriteResult.Refused(MatchKeyChangedCode);
-        }
-
-        if (!await IsStillAboutAsync(row, confirm.ExpectedRightId, ct).ConfigureAwait(false))
-        {
-            _logger.LogWarning("[RULES-WRITE] Refused a confirmation of an event whose right changed: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
-            return EngineEventWriteResult.Refused(MatchKeyChangedCode);
-        }
+        // Task 409c and 408b B1: also the source Action and the right the confirming person was checked on, in the read the write is bound to.
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var (verified, refusal) = Verify(row, app, route, confirm.Stamp.RuleKey, confirm.SourceActionId, confirm.ExpectedRightId, member: null);
+        if (verified is null)
+            return EngineEventWriteResult.Refused(refusal!);
 
         if (!Outcomes.Events.EngineTaskOrigin.IsHeldItem(row))
         {
@@ -1108,6 +1075,9 @@ internal sealed class EngineEventWriter
                 ConfirmedBy = confirm.ConfirmedBy.ToString("D"),
             }));
         fields[EngineEventColumns.FieldProvenance] = Outcomes.Fields.FieldProvenance.With(row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance), entries);
+
+        // Task 405h: last, over the values just verified and the type and base date this write gives the row.
+        fields[EngineEventColumns.EngineSeal] = EngineRowSeal.Reseal(verified, fields);
 
         try
         {
@@ -1190,27 +1160,39 @@ internal sealed class EngineEventWriter
     }
 
     /// <summary>
-    /// Task 408b B1: whether <paramref name="row"/>, in the read the write is bound to, is still a trusted engine row about <paramref name="right"/>. The one
-    /// comparison of the close and the confirm (task 405h replaces it with the seal check).
+    /// Task 405h: the verified row of <paramref name="row"/>, the read a write is bound to, or the code that refuses the write. Two questions, one answer:
+    /// is the row the one the caller was checked on (its rule key, and the source Action, right and member key the caller names; tasks 409c, 408b B1,
+    /// 413a-3), and are its stamps the engine's (<see cref="EngineRowSeal.Verify"/>). Both must hold. When both fail, the code names the first: the caller
+    /// must check its person again on the row as it is now.
     /// </summary>
-    private async Task<bool> IsStillAboutAsync(Entity row, Guid right, CancellationToken ct) =>
-        EngineEventColumns.IsTrustedRowAbout(row, await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false), right);
+    private (VerifiedEngineRow? Verified, string? Refusal) Verify(
+        Entity row, Guid app, EngineRunRoute route, string ruleKey, Guid? action, Guid? right, string? member)
+    {
+        var verdict = EngineRowSeal.VerifyAndLog(row, app, _logger, "engine write");
+        var refusal = verdict.Reason == EngineRowSeal.NotEngine ? NotEngineEventCode
+            : !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), ruleKey, StringComparison.Ordinal) ? RuleKeyMismatchCode
+            : !EngineEventColumns.StillNames(row, action, right)
+              || member is not null && !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), member, StringComparison.Ordinal) ? MatchKeyChangedCode
+            : verdict.Reason == EngineRowSeal.NotAppCreated ? right is null ? NotEngineTaskCode : MatchKeyChangedCode
+            : verdict.Verified is null ? Core.ExecutorCodes.SealRefused
+            : null;
+        if (refusal is null)
+            return (verdict.Verified, null);
 
-    /// <summary>The columns <see cref="IsStillAboutAsync"/> reads that <paramref name="selected"/> does not already hold (each column once).</summary>
-    private static string[] WithOwnerCheck(params string[] selected) =>
-        [.. selected, .. EngineEventColumns.OwnerCheckColumns.Except(selected, StringComparer.Ordinal)];
+        if (refusal != Core.ExecutorCodes.SealRefused)
+            _logger.LogWarning("[RULES-WRITE] Refused an engine write ({Code}): event {EventId}, run {RunId}.", refusal, row.Id, route.RunId);
+        return (null, refusal);
+    }
 
     /// <summary>The row a confirmation checks, with its gate state and the columns it would write; <see langword="null"/> when it does not exist.</summary>
     private async Task<Entity?> ReadForConfirmAsync(Guid eventId, CancellationToken ct)
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(WithOwnerCheck(
+            ColumnSet = new ColumnSet(EngineRowSeal.With(
             [
-                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
-                EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
-                EventStateColumns.StatusCode, EventStateColumns.StateCode, Outcomes.Events.CreateTaskHandler.TypeCodeColumn, EventStateColumns.DueDate,
-                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate, VersionNumberColumn, EngineEventColumns.SourceAction,
+                EngineEventColumns.FieldProvenance, EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
+                EventStateColumns.StatusCode, EventStateColumns.StateCode, EventStateColumns.DueDate, EngineEventColumns.FinalDueDate, VersionNumberColumn,
                 // The three assignee slots (task 421 K3): an unread slot would look blank and be overwritten.
                 .. TaskAssigneeRoles.Slots.Select(s => s.Column),
             ])),
@@ -1257,18 +1239,10 @@ internal sealed class EngineEventWriter
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(WithOwnerCheck(
-            [
-                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
-                EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.CompletionOutcome,
-                EventStateColumns.StatusCode, EventStateColumns.StateCode, VersionNumberColumn,
-                // Task 411a: what a miss also checks in this read (the K3 trust rule, Pending, the watch member, the decided due date).
-                EngineEventColumns.ConfirmationState, EngineEventColumns.MemberKey, EventStateColumns.DueDate, .. EngineTaskRow.CreatorColumns,
-                // Task 409c: the source Action the closing person was checked on.
-                EngineEventColumns.SourceAction,
-                // Task 405b: what binds a renewal Task to its Action and its period.
-                EngineEventColumns.IntentKey,
-            ])),
+            ColumnSet = new ColumnSet(EngineRowSeal.With(
+                EngineEventColumns.FieldProvenance, EngineEventColumns.CompletionOutcome, EventStateColumns.StatusCode, EventStateColumns.StateCode, VersionNumberColumn,
+                // Task 411a: what a miss also checks in this read (Pending, the decided due date).
+                EngineEventColumns.ConfirmationState, EventStateColumns.DueDate)),
             TopCount = 1,
             NoLock = false,
         };
@@ -1365,17 +1339,12 @@ internal sealed class EngineEventWriter
     /// only as not open work, so a row that is BOTH re-pointed and completed must be refused for its key, never claimed for an Action it no
     /// longer belongs to.
     /// </remarks>
-    private static string? RefusalOfCallerExpectations(EngineRunRoute route, EngineEventUpdate update, Entity row, Guid app)
+    private static string? RefusalOfCallerExpectations(EngineRunRoute route, EngineEventUpdate update, VerifiedEngineRow verified)
     {
-        if (update.ExpectedMatch is { } match
-            && (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != match.SourceActionId
-                || !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), match.MemberKey, StringComparison.Ordinal)))
-        {
-            return MatchKeyChangedCode;
-        }
-
-        // uac-r2 K3 ruling: the row must still be a plan's Task of that Action (its intent key) that this application created.
-        if (update.ExpectedMatch is { } selected && (!EngineTaskRow.IsCreateTaskRowOf(row, selected.SourceActionId) || !EngineTaskRow.IsAppCreated(row, app)))
+        // The source Action and member key the row was matched on are compared where it is verified (Verify). uac-r2 K3 ruling: the row must still be a
+        // plan's Task of that Action (its intent key).
+        var row = verified.Row;
+        if (update.ExpectedMatch is { } selected && !EngineTaskRow.IsCreateTaskRowOf(verified, selected.SourceActionId))
             return NotEngineTaskCode;
 
         if (update.RequireOpenWork && !EngineTaskRow.IsOpenWork(row))
@@ -1396,18 +1365,12 @@ internal sealed class EngineEventWriter
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(
-                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
-                EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
-                EventStateColumns.DueDate, VersionNumberColumn,
+            // Task 405h: the check's own columns (the stamps, the seal, who created the row) in the same row-versioned read.
+            ColumnSet = new ColumnSet(EngineRowSeal.With(
+                EngineEventColumns.FieldProvenance, EngineEventColumns.FinalDueDate, EventStateColumns.DueDate, VersionNumberColumn,
                 "modifiedby", "modifiedon",
-                // Task 413a-3 F1-1..F1-3: the caller's expectations, read in the same row-versioned read.
-                EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState,
-                EngineEventColumns.SourceAction, EngineEventColumns.MemberKey, EngineEventColumns.RunId,
-                // uac-r2 K3 ruling: the selection re-read (IsCreateTaskRowOf, IsAppCreated).
-                // uac-r2 pass 2 F1: and sprk_createdbyperson (a row the BFF created FOR a person is not an engine row).
-                EngineEventColumns.IntentKey, Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn,
-                RecordCreatorPersonColumn.LogicalName, Outcomes.Events.CreateTaskHandler.TypeCodeColumn),
+                // Task 413a-3 F1-1..F1-3: the caller's expectations.
+                EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState, EngineEventColumns.RunId)),
             TopCount = 1,
             NoLock = false,
         };

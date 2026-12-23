@@ -260,6 +260,12 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// <summary>Task 405c: the application's own systemuser could not be read, so a row that is created closed has no closer: nothing written, retryable.</summary>
     internal const string CloserUnknownCode = "rules.create.closer_unknown";
 
+    /// <summary>
+    /// Task 405h: a stamp starts or ends with a space, or has no UTF-8 form, so it may not be stored exactly as sent and cannot be sealed. Nothing written;
+    /// a retry sends the same stamp, so it is a refusal.
+    /// </summary>
+    internal const string StampNotSealableCode = "rules.create.stamp_not_sealable";
+
     private readonly RecordCreationService _records;
     private readonly IGenericEntityService _dataverse;
     private readonly ILogger<EngineEventCreator> _logger;
@@ -442,6 +448,17 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             }
         }
 
+        // Task 405h: the seal is the last column of the finished body, over the id chosen here, so the row and its seal are one create.
+        var id = FreshRecordId.Create();
+        if (EngineRowSeal.ForCreate(id.Value, body) is not { } seal)
+        {
+            _logger.LogError("[RULES-EXEC] Engine create for run {RunId} refused: a stamp cannot be sealed ({Code}); source Action {ActionId}.",
+                route.RunId, StampNotSealableCode, create.SourceActionId);
+            return new EngineEventCreateResult(EngineEventCreateOutcome.Refused, null, StampNotSealableCode);
+        }
+
+        body[EngineEventColumns.EngineSeal] = seal;
+
         var request = new RecordCreationRequest(
             EngineEventColumns.Table,
             new RecordCreationPayload.Mapped(new DataverseWriteItemMapper.MappedItem(
@@ -452,6 +469,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         {
             CorrelationId = correlationId,
             EngineRoute = route,
+            PreChosenId = id,
             // A system run has no person to invite or record (C4): the reason the parent is in scope is that the run evaluates it.
             Grantor = AssignedAccessGrantor.None,
         };
@@ -762,9 +780,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         ArgumentException.ThrowIfNullOrWhiteSpace(intentKey);
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(EngineEventColumns.RunId, EngineEventColumns.ConfirmationState, EngineEventColumns.Source, EngineEventColumns.EngineRight,
-                Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.ModifiedByColumn,
-                Evaluation.RunRecorder.CreatedOnBehalfByColumn, Evaluation.RunRecorder.ModifiedOnBehalfByColumn),
+            ColumnSet = new ColumnSet(EngineRowSeal.With(EngineEventColumns.RunId, EngineEventColumns.ConfirmationState,
+                Evaluation.RunRecorder.ModifiedByColumn, Evaluation.RunRecorder.ModifiedOnBehalfByColumn)),
             TopCount = 1,
         };
         query.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.Equal, intentKey);
@@ -772,32 +789,34 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         if (row is null)
             return null;
 
-        return HolderOf(row, await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false));
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        EngineRowSeal.VerifyAndLog(row, app, _logger, "claim holder");
+        return HolderOf(row, app);
     }
 
     /// <summary>
     /// Task 405a (uac-r2 pass 1, and its ruling on modifiedby): the holder <paramref name="row"/> is, judged against <paramref name="app"/>.
-    /// Verified on the creator only: origin Engine and <see cref="Evaluation.RunRecorder.CreatedByApp"/> (people legitimately edit engine Tasks,
-    /// for example a due date). Resumable only when, besides, nobody else has modified it (<see cref="Evaluation.RunRecorder.IntegrityOf"/>
+    /// Verified on the creator and the seal: <see cref="Evaluation.RunRecorder.CreatedByApp"/> and, task 405h, <see cref="EngineRowSeal.Verify"/>
+    /// (people legitimately edit engine Tasks, for example a due date, which the seal does not cover). Resumable only when, besides, nobody else has modified it (<see cref="Evaluation.RunRecorder.IntegrityOf"/>
     /// Intact, the run row's own check). Pure; <see cref="FindClaimAsync"/> is its production caller.
     /// </summary>
     internal static EngineClaimHolder HolderOf(Entity row, Guid app)
     {
         ArgumentNullException.ThrowIfNull(row);
-        var verified = row.GetAttributeValue<OptionSetValue>(EngineEventColumns.Source)?.Value == EngineEventColumns.EngineSourceValue
-                       && Evaluation.RunRecorder.CreatedByApp(row, app);
+        var sealedRow = Evaluation.RunRecorder.CreatedByApp(row, app) ? EngineRowSeal.Verify(row, app).Verified : null;
+        var verified = sealedRow is not null;
         return new EngineClaimHolder(row.Id, row.GetAttributeValue<string>(EngineEventColumns.RunId),
             row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value)
         {
             Verified = verified,
             Resumable = verified && Evaluation.RunRecorder.IntegrityOf(row, app) == Evaluation.RunIntegrity.Intact,
-            RightId = verified ? row.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight)?.Id : null,
+            RightId = sealedRow?.RightId,
         };
     }
 
     /// <summary>
     /// Deletes a claim row THIS delivery created (compensation: its intent failed after the claim, so the retry must be able to claim it again).
-    /// Only a row that still holds the given intent key and the given run is deleted; anything else is left and reported false.
+    /// Only a verified row (task 405h) that still holds the given intent key and the given run is deleted; anything else is left and reported false.
     /// </summary>
     public async Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct)
     {
@@ -806,7 +825,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             return false;
 
         var holder = await FindClaimAsync(intentKey, ct).ConfigureAwait(false);
-        if (holder is null || holder.EventId != eventId || !string.Equals(holder.RunId, route.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase))
+        if (holder is not { Verified: true } || holder.EventId != eventId || !string.Equals(holder.RunId, route.RunId.ToString("D"), StringComparison.OrdinalIgnoreCase))
             return false;
 
         await _dataverse.DeleteAsync(EngineEventColumns.Table, eventId, ct).ConfigureAwait(false);
@@ -865,8 +884,8 @@ internal sealed record TaskAssigneeDecision(IReadOnlyDictionary<TaskAssigneeSlot
 internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState)
 {
     /// <summary>
-    /// Task 405a (uac-r2 pass 1; ruling on modifiedby): the engine created the holder: origin Engine, created by this application, never on
-    /// anyone's behalf. The creator only: a person who later edits it (an engine Task's due date) does not unverify it. Required, so every
+    /// Task 405a (uac-r2 pass 1; ruling on modifiedby) and task 405h: the engine created the holder and its stamps are the engine's
+    /// (<see cref="EngineRowSeal.Verify"/>). A person who later edits a column the seal does not cover (an engine Task's due date) does not unverify it. Required, so every
     /// construction states it (fail closed: never a default); <see cref="EngineEventCreator.HolderOf"/> is the one production constructor. Every
     /// consumer refuses (or, the TaskMissed sweep, treats as a squatter) an unverified holder.
     /// </summary>
