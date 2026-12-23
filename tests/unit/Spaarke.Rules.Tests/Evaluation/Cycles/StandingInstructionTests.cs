@@ -1,0 +1,381 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using NodaTime;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Xunit;
+using static Spaarke.Rules.Tests.Evaluation.Fixtures.EvaluationFixtures;
+
+namespace Spaarke.Rules.Tests.Evaluation.Cycles;
+
+/// <summary>
+/// Task 405f (IP fact contract 1.6.0 section 1.12): the planner applies to every period the instruction of the level that covers it, with that
+/// level's service start date, as the IP module does, and the renewal says which instruction that was.
+/// </summary>
+public sealed class StandingInstructionTests
+{
+    private const string Below = "asset.renewalInstruction.belowFromPeriod";
+
+    private static readonly InstructionLevelCases.Period Fourth = new(4, "2026-06-02", new("ASK", "DEFAULT", null, InstructionLevelCases.Undecided));
+
+    // ── the shared cases ────────────────────────────────────────────────────────────────────────────────────────────
+
+    public static TheoryData<string> CaseIds() => new(InstructionLevelCases.All.Select(c => c.Id));
+
+    [Theory(DisplayName = "405f: every period of the shared case has, through the planner, the expected level, code, service start date and standing, and the daily check expects the same")]
+    [MemberData(nameof(CaseIds))]
+    public void SharedCase(string id) => Assert.Empty(Wrong(InstructionLevelCases.All.Single(c => c.Id == id)).SelectMany(p => p));
+
+    [Fact(DisplayName = "405f: the shared table is not empty, and every case and period it holds is run")]
+    public void TheWholeTableIsRun()
+    {
+        var table = JsonNode.Parse(InstructionLevelCases.Text)!["cases"]!.AsArray();
+        var periods = table.Sum(c => c!["periods"]!.AsArray().Count);
+
+        Assert.NotEmpty(table);
+        Assert.All(table, c => Assert.NotEmpty(c!["periods"]!.AsArray()));
+        Assert.Equal(table.Count, InstructionLevelCases.All.Count);
+        Assert.Equal(periods, InstructionLevelCases.All.Sum(c => Wrong(c).Count()));
+    }
+
+    /// <summary>What each period of the case gets wrong, one entry a period, empty when nothing.</summary>
+    private static IEnumerable<IReadOnlyList<string>> Wrong(InstructionLevelCases.Case c)
+    {
+        foreach (var period in c.Periods)
+        {
+            var wrong = new List<string>();
+            void Check(string what, object? expected, object? actual)
+            {
+                if (!Equals(expected, actual))
+                {
+                    wrong.Add($"{c.Id} period {period.Number}: {what} is {actual ?? "none"}, expected {expected ?? "none"}");
+                }
+            }
+
+            var (rule, expected) = (InstructionLevelCases.Rule(period), period.Expected);
+            var context = InstructionLevelCases.Context(rule, InstructionLevelCases.Facts(c.ExpectedDocument, period), period);
+            var plan = Evaluator.Evaluate(context);
+            var raise = Assert.Single(plan.Intents.OfType<RaiseRenewalIntent>());
+            Check("the period", period.Number, raise.PeriodNumber);
+            Check("the due date", InstructionLevelCases.DueOf(period), raise.DueDate);
+
+            // The level, its code and its date, from the planner; the level is the member of the document the planner stopped at.
+            var probe = PlannerProbe.Plan(context, context.Rules[0].Document.Cycle!);
+            Check("the level", expected.Source, InstructionLevelCases.Node(c.ExpectedDocument, probe.LevelCodeFact)?.GetProperty("source").GetString() ?? "DEFAULT");
+            Check("the code", expected.Code, probe.Code);
+            Check("the service start date", expected.ServiceStartDate, probe.ServiceStart is { } start ? Iso(start) : null);
+
+            // What the plan says and does. A row with no due date is the one state no plan can show, because the engine dates every period it raises:
+            // there the planner's rule is asked directly.
+            Check("StandingDecision", expected.Code == "ASK" ? "NONE" : expected.Code, raise.StandingDecision);
+            var decided = expected.Standing != InstructionLevelCases.Undecided;
+            if (period.DueDate is null)
+            {
+                Check("decided with no due date", decided, probe.Decides(null));
+            }
+            else
+            {
+                Check("the Tasks", string.Join(" ", expected.Standing switch
+                {
+                    "DO_NOT_RENEW" => ["do-not-pay:DoNotPayRecord", "due:OpenTasks"],
+                    "PAY_AUTO" => ["due:"],
+                    _ => new[] { "instruction:", "due:" },
+                }), string.Join(" ", plan.Intents.OfType<CreateTaskIntent>().Select(t => t.MemberKey.Split('/')[1] + ":" + t.Alternative)));
+            }
+
+            // The daily check expects the same period, date, Tasks and decision.
+            var check = Assert.Single(ExpectedRenewal.For(InstructionLevelCases.CheckContext(context)));
+            Check("the check's period", raise.PeriodNumber, check.Period);
+            Check("the check's due date", raise.DueDate, check.DueDate);
+            Check("the check's decision", raise.StandingDecision, check.StandingDecision);
+            Check("the check's Tasks", string.Join(" ", plan.Intents.OfType<CreateTaskIntent>().Select(t => t.MemberKey)), string.Join(" ", check.Tasks.Select(t => t.MemberKey)));
+            yield return wrong;
+        }
+    }
+
+    // ── StandingDecision ────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "405f: StandingDecision is the resolved instruction code, whatever became of it, and NONE when there is none; never absent")]
+    [InlineData("PAY_AUTO", null, "ENGINE_MANAGED", "PAY_AUTO", false)]
+    [InlineData("PAY_AUTO", "2099-01-01", "ENGINE_MANAGED", "PAY_AUTO", true)] // before its service start: somebody is asked, and it is still the instruction
+    [InlineData("DO_NOT_RENEW", null, "ENGINE_MANAGED", "DO_NOT_RENEW", false)]
+    [InlineData("DO_NOT_RENEW", "2099-01-01", "ENGINE_MANAGED", "DO_NOT_RENEW", false)]
+    [InlineData("PAID_OTHER_CHANNEL", null, "ENGINE_MANAGED", "PAID_OTHER_CHANNEL", true)]
+    [InlineData("ASK", null, "ENGINE_MANAGED", "NONE", true)]
+    [InlineData("ASK_LATER", null, "ENGINE_MANAGED", "NONE", true)] // a code the engine does not know reads as ASK
+    [InlineData("pay_auto", null, "ENGINE_MANAGED", "NONE", true)]
+    [InlineData("PAY_AUTO", null, "MONITOR_ONLY", "NONE", false)]
+    [InlineData("DO_NOT_RENEW", null, "MONITOR_ONLY", "NONE", false)]
+    public void StandingDecision_Values(string code, string? serviceStart, string scope, string expected, bool asked)
+    {
+        var plan = Plan(Level(code, null, serviceStart), scope);
+
+        Assert.Equal(expected, Raise(plan).StandingDecision);
+        Assert.Equal(asked, plan.Intents.Any(i => i.MemberKey == "period:4/instruction"));
+        Assert.Equal(expected == "DO_NOT_RENEW", plan.Intents.Any(i => i.MemberKey == "period:4/do-not-pay"));
+        Assert.Contains("\"standingDecision\":\"" + expected + "\"", Json(plan), StringComparison.Ordinal);
+        Assert.Contains("StandingDecision = " + expected, Raise(plan).ToString(), StringComparison.Ordinal);
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(Json(plan))));
+    }
+
+    [Fact(DisplayName = "405f: an unknown code holds its level, so the levels below it are not asked")]
+    public void AnUnknownCode_HoldsItsLevel()
+    {
+        Assert.Equal("NONE", Raise(Plan(Level("ASK_LATER", 4, null, Level("DO_NOT_RENEW")))).StandingDecision);
+        Assert.Equal("DO_NOT_RENEW", Raise(Plan(Level("ASK_LATER", 5, null, Level("DO_NOT_RENEW")))).StandingDecision);
+    }
+
+    [Fact(DisplayName = "405f: a rule with no instruction Task type resolves the same instruction")]
+    public void ARuleThatAsksNobody_SaysTheSame()
+    {
+        var silent = AsksNobody(InstructionLevelCases.Rule(Fourth));
+        foreach (var code in new[] { "PAY_AUTO", "DO_NOT_RENEW", "PAID_OTHER_CHANNEL" })
+        {
+            Assert.Equal(code, Raise(Plan(Level("ASK", 9, null, Level(code)), rule: silent)).StandingDecision);
+        }
+    }
+
+    // ── a stored plan ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "405f negative: a plan stored without the field is read with none, keeps its bytes and hash, and has the same intent ids")]
+    public void AStoredPlanWithoutTheField_KeepsItsHash()
+    {
+        var plan = Plan(Level("PAY_AUTO"));
+        var node = JsonNode.Parse(Json(plan))!;
+        Assert.True(node["intents"]!.AsArray().Single(i => i!["kind"]!.GetValue<string>() == "RaiseRenewal")!.AsObject().Remove("standingDecision"));
+        var stored = node.ToJsonString();
+        var hash = Spaarke.Rules.Canonical.ContentHash.OfCanonicalBytes(Spaarke.Rules.Canonical.CanonicalJson.Canonicalize(Encoding.UTF8.GetBytes(stored)));
+
+        var read = PlanJson.Parse(stored);
+
+        Assert.Null(Raise(read).StandingDecision);
+        Assert.Equal(hash, PlanJson.Hash(read));
+        Assert.DoesNotContain("standingDecision", Json(read), StringComparison.Ordinal);
+        Assert.Equal(plan.Intents.Select(i => (i.IntentId, i.MemberKey)), read.Intents.Select(i => (i.IntentId, i.MemberKey)));
+    }
+
+    [Theory(DisplayName = "405f negative: a value that is not one of the four, or an explicit null, is refused at its place")]
+    [InlineData("\"ASK\"")]
+    [InlineData("\"none\"")]
+    [InlineData("\"\"")]
+    [InlineData("null")]
+    [InlineData("1")]
+    public void AnUnknownValue_IsRefused(string value)
+    {
+        var json = Json(Plan(Level("PAY_AUTO"))).Replace("\"standingDecision\":\"PAY_AUTO\"", "\"standingDecision\":" + value, StringComparison.Ordinal);
+
+        Assert.False(PlanJson.TryParse(json, out _, out var error));
+        Assert.Equal("/intents/0/standingDecision", error!.Pointer);
+    }
+
+    // ── missing facts ───────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "405f negative: a level the period needs and the document does not hold is a missing fact by name, with no plan")]
+    [InlineData(1, Below)]
+    [InlineData(2, Below + ".belowFromPeriod")]
+    public void ANeededLevelThatIsAbsent_IsMissing(int depth, string missing)
+    {
+        var levels = depth == 1 ? Level("DO_NOT_RENEW", 5) : Level("DO_NOT_RENEW", 6, null, Level("PAY_AUTO", 5));
+        Innermost(levels).Remove("belowFromPeriod");
+
+        var plan = Plan(levels);
+
+        Assert.Empty(plan.Intents);
+        var diagnostic = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.MissingFact, diagnostic.Kind);
+        Assert.Equal([missing], diagnostic.MissingFacts);
+
+        // The daily check: could not plan, with the same fact. Never "nothing due".
+        var check = Assert.Single(ExpectedRenewal.For(InstructionLevelCases.CheckContext(ContextOf(levels))));
+        Assert.Equal((ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.MissingFact), (check.Status, check.Code));
+        Assert.Equal([missing], check.MissingFacts);
+        Assert.Null(check.StandingDecision);
+    }
+
+    [Theory(DisplayName = "405f negative: a member of a needed level that is absent is a missing fact by name; the service start date only for PAY_AUTO")]
+    [InlineData("PAY_AUTO", "fromPeriod", true)]
+    [InlineData("PAY_AUTO", "serviceStartDate", true)]
+    [InlineData("DO_NOT_RENEW", "serviceStartDate", false)]
+    [InlineData("ASK", "serviceStartDate", false)]
+    [InlineData("PAID_OTHER_CHANNEL", "serviceStartDate", false)]
+    public void AMemberOfANeededLevelThatIsAbsent(string code, string member, bool isMissing)
+    {
+        foreach (var nested in new[] { false, true })
+        {
+            var levels = nested ? Level("ASK", 5, null, Level(code)) : Level(code);
+            Assert.True(Innermost(levels).Remove(member));
+
+            var plan = Plan(levels);
+
+            if (isMissing)
+            {
+                Assert.Empty(plan.Intents);
+                Assert.Equal([(nested ? Below : "asset.renewalInstruction") + "." + member], Assert.Single(plan.Diagnostics).MissingFacts);
+            }
+            else
+            {
+                Assert.Empty(plan.Diagnostics);
+                Assert.NotEmpty(plan.Intents);
+            }
+        }
+    }
+
+    [Fact(DisplayName = "405f negative: a level the period does not need changes nothing, absent or present, whatever it says")]
+    public void ALevelThatIsNotNeeded_ChangesNothing()
+    {
+        foreach (var from in new int?[] { null, 1, 4 })
+        {
+            var absent = Level("PAY_AUTO", from);
+            absent.Remove("belowFromPeriod");
+            var expected = Json(Plan(absent));
+
+            Assert.Contains("RaiseRenewal", expected, StringComparison.Ordinal);
+            Assert.Equal(expected, Json(Plan(Level("PAY_AUTO", from))));
+            Assert.Equal(expected, Json(Plan(Level("PAY_AUTO", from, null, Level("DO_NOT_RENEW", 2, "2099-01-01")))));
+        }
+    }
+
+    [Fact(DisplayName = "405f: a right with nothing to plan is said so, also when a lower level is absent: no period, no level needed")]
+    public void NoPeriod_NeedsNoLevel()
+    {
+        var levels = Level("DO_NOT_RENEW", 5);
+        levels.Remove("belowFromPeriod");
+        var context = ContextOf(levels, change: facts => [
+            ("asset.renewal.openPeriodNumber", FactValue.Null), ("asset.renewal.lastRecordedPeriod", FactValue.OfInteger(3)), ("asset.renewal.lastPaidPeriod", FactValue.OfInteger(2))]);
+
+        Assert.Equal(PlanDiagnosticKind.Abandoned, Assert.Single(Evaluator.Evaluate(context).Diagnostics).Kind);
+    }
+
+    // ── do not renew from a lower level; the trace ──────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "405f: Do not renew from a lower level gives the two alternatives of task 405c; from a level that does not cover the period, neither")]
+    public void DoNotRenew_FromALowerLevel()
+    {
+        foreach (var levels in new[] { Level("PAY_AUTO", 5, null, Level("DO_NOT_RENEW")), Level("PAY_AUTO", 9, null, Level("ASK", 5, null, Level("DO_NOT_RENEW", 4))) })
+        {
+            var plan = Plan(levels);
+            Assert.Equal(
+                [("period:4/do-not-pay", (PlanAlternative?)PlanAlternative.DoNotPayRecord, (ContentCompletionOutcome?)ContentCompletionOutcome.Abandoned), ("period:4/due", PlanAlternative.OpenTasks, null)],
+                plan.Intents.OfType<CreateTaskIntent>().Select(t => (t.MemberKey, t.Alternative, t.ClosedOutcome)));
+        }
+
+        foreach (var levels in new[] { Level("DO_NOT_RENEW", 5), Level("PAY_AUTO", 4, null, Level("DO_NOT_RENEW")), Level("ASK", 9, null, Level("DO_NOT_RENEW", 5, null, Level("PAY_AUTO"))) })
+        {
+            Assert.All(Plan(levels).Intents.OfType<CreateTaskIntent>(), t => Assert.Equal((null, null), (t.Alternative, t.ClosedOutcome)));
+        }
+    }
+
+    [Fact(DisplayName = "405f: the trace names the levels down to the covering one, and its service start date only where that date was compared")]
+    public void TheTrace_NamesWhatDecided()
+    {
+        List<string> Traced(JsonObject levels, bool asks = true, string scope = "ENGINE_MANAGED")
+        {
+            var rule = InstructionLevelCases.Rule(Fourth);
+            return Raise(Plan(levels, scope, asks ? rule : AsksNobody(rule))).Trace.Facts.Where(f => f.Name.StartsWith("asset.renewalInstruction", StringComparison.Ordinal))
+                .Select(f => f.Name["asset.renewalInstruction.".Length..] + "=" + (f.Value ?? "null")).ToList();
+        }
+
+        Assert.Equal(["code=PAY_AUTO", "fromPeriod=null"], Traced(Level("PAY_AUTO")));
+        Assert.Equal(["code=PAY_AUTO", "fromPeriod=null", "serviceStartDate=2099-01-01"], Traced(Level("PAY_AUTO", null, "2099-01-01")));
+        Assert.Equal(["code=ASK", "fromPeriod=null"], Traced(Level("ASK", null, "2099-01-01")));
+        Assert.Equal(["code=ASK", "fromPeriod=5", "belowFromPeriod=null"], Traced(Level("ASK", 5)));
+        Assert.Equal(
+            ["code=ASK", "fromPeriod=5", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=2", "belowFromPeriod.serviceStartDate=2020-01-01"],
+            Traced(Level("ASK", 5, "2099-01-01", Level("PAY_AUTO", 2, "2020-01-01"))));
+
+        // A rule that asks nobody: only Do not renew changed its plan.
+        Assert.Empty(Traced(Level("PAY_AUTO", 5, null, Level("PAY_AUTO", null, "2099-01-01")), asks: false));
+        Assert.Equal(["code=PAY_AUTO", "fromPeriod=5", "belowFromPeriod.code=DO_NOT_RENEW", "belowFromPeriod.fromPeriod=null"], Traced(Level("PAY_AUTO", 5, null, Level("DO_NOT_RENEW", null, "2099-01-01")), asks: false));
+        Assert.Empty(Traced(Level("DO_NOT_RENEW"), scope: "MONITOR_ONLY"));
+    }
+
+    // ── parameter 14b, behind its refusal ───────────────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "405f (P14b): past its refusal, the flag compares the covering level's date with the rolled due date, and Do not renew goes first")]
+    [InlineData("ASK", "2026-06-09", true, "NONE")] // due Saturday 6 June, rolled to Monday 8 June
+    [InlineData("ASK", "2026-06-08", false, "NONE")]
+    [InlineData("ASK", "2026-06-07", false, "NONE")] // between the computed and the rolled date
+    [InlineData("ASK", null, false, "NONE")]
+    [InlineData("PAY_AUTO", "2026-06-09", true, "PAY_AUTO")]
+    [InlineData("PAY_AUTO", "2026-06-07", false, "PAY_AUTO")]
+    [InlineData("PAID_OTHER_CHANNEL", "2026-06-09", true, "PAID_OTHER_CHANNEL")]
+    [InlineData("DO_NOT_RENEW", "2026-06-09", false, "DO_NOT_RENEW")]
+    public void ServiceStartFlag_PastItsRefusal(string code, string? serviceStart, bool paidElsewhere, string decision)
+    {
+        var period = Fourth with { DueDate = "2026-06-08" };
+        var rule = InstructionLevelCases.Rule(period);
+        rule["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+
+        // The first level holds the opposite date, so using it for the level below gives the opposite answer.
+        var opposite = paidElsewhere ? "2020-01-01" : "2099-01-01";
+        var levels = Level("ASK", 5, opposite, Level(code, null, serviceStart));
+        var context = InstructionLevelCases.Context(rule, InstructionLevelCases.Facts(Element(levels), period), period);
+        var cycle = context.Rules[0].Document.Cycle!;
+
+        // The refusal stands: the rule plans nothing.
+        Assert.Equal("Defect", PlannerProbe.Plan(context, cycle).Kind);
+        Assert.Empty(Evaluator.Evaluate(context).Intents);
+
+        var probe = PlannerProbe.PlanAccepted(context, cycle);
+        Assert.Equal("Planned", probe.Kind);
+        Assert.Equal((paidElsewhere, decision), (probe.PaidOtherChannel, probe.StandingDecision));
+        Assert.Equal(code == "DO_NOT_RENEW", probe.DoNotRenew);
+        Assert.False(paidElsewhere && probe.InstructionTask);
+        Assert.Equal(paidElsewhere || (code == "PAY_AUTO" && serviceStart is not null), probe.Traced.Contains(Below + ".serviceStartDate"));
+
+        // Needed for every code when the flag is set, so never guessed when it is absent.
+        Assert.True(Innermost(levels).Remove("serviceStartDate"));
+        var absent = PlannerProbe.PlanAccepted(InstructionLevelCases.Context(rule, InstructionLevelCases.Facts(Element(levels), period), period), cycle);
+        Assert.Equal("Missing", absent.Kind);
+        Assert.Equal([Below + ".serviceStartDate"], absent.Missing);
+    }
+
+    // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>One level as the fact document gives it, all five members present.</summary>
+    private static JsonObject Level(string code, int? from = null, string? serviceStart = null, JsonObject? below = null) => new()
+    {
+        ["code"] = code,
+        ["source"] = "RIGHT",
+        ["fromPeriod"] = from,
+        ["serviceStartDate"] = serviceStart,
+        ["belowFromPeriod"] = below,
+    };
+
+    /// <summary>The rule without an instruction Task.</summary>
+    private static JsonObject AsksNobody(JsonObject rule)
+    {
+        foreach (var member in new[] { "instructionTaskType", "instructionLead", "instructionCloseMode" })
+        {
+            Assert.True(rule["cycle"]!.AsObject().Remove(member));
+        }
+
+        return rule;
+    }
+
+    private static JsonObject Innermost(JsonObject level) => level["belowFromPeriod"] is JsonObject below ? Innermost(below) : level;
+
+    private static JsonElement Element(JsonObject node) => JsonSerializer.SerializeToElement(node);
+
+    private static EvaluationContext ContextOf(JsonObject levels, string scope = "ENGINE_MANAGED", JsonObject? rule = null, Func<FactSnapshot, IEnumerable<(string Name, FactValue Value)>>? change = null)
+    {
+        var facts = InstructionLevelCases.Facts(Element(levels), Fourth, scope);
+        if (change is not null)
+        {
+            var changed = change(facts).ToList();
+            facts = Facts(facts.Names.Where(n => changed.All(x => x.Name != n)).Select(n => (n, facts.TryGet(n, out var value) ? value : FactValue.Null)).Concat(changed));
+        }
+
+        return InstructionLevelCases.Context(rule ?? InstructionLevelCases.Rule(Fourth), facts, Fourth);
+    }
+
+    /// <summary>The plan of period 4, due 2026-06-02, under these levels.</summary>
+    private static OutcomePlan Plan(JsonObject levels, string scope = "ENGINE_MANAGED", JsonObject? rule = null) => Evaluator.Evaluate(ContextOf(levels, scope, rule));
+
+    private static RaiseRenewalIntent Raise(OutcomePlan plan) => Assert.Single(plan.Intents.OfType<RaiseRenewalIntent>());
+
+    private static string Json(OutcomePlan plan) => Encoding.UTF8.GetString(PlanJson.Canonical(plan));
+}

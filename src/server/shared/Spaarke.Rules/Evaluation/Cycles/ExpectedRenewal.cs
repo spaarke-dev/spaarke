@@ -119,6 +119,12 @@ public sealed class ExpectedRenewalResult
     /// <summary>The date by which the client must instruct (rolled), when the rule sets one.</summary>
     public LocalDate? InstructionDeadline { get; init; }
 
+    /// <summary>
+    /// The client's standing instruction the plan applied to the period, one of <see cref="RenewalStandingDecision"/>
+    /// (<see cref="RaiseRenewalIntent.StandingDecision"/>); set when planned.
+    /// </summary>
+    public string? StandingDecision { get; init; }
+
     /// <summary>The period is due before the renewal service start date: the row is raised as paid elsewhere, with no Task.</summary>
     public bool PaidOtherChannel { get; init; }
 
@@ -332,6 +338,7 @@ public static class ExpectedRenewal
         DueDate = raise.DueDate,
         GraceEnd = raise.GraceEnd,
         InstructionDeadline = raise.InstructionDeadline,
+        StandingDecision = raise.StandingDecision,
         PaidOtherChannel = raise.PaidOtherChannel == true,
         Tasks = plan.Intents.OfType<CreateTaskIntent>()
             .Where(task => task.DueDate is not null)

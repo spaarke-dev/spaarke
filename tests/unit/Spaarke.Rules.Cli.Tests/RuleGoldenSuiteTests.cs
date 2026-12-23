@@ -333,7 +333,7 @@ public sealed class RuleGoldenSuiteTests
         var run = Cli.Run("golden", content.Root);
 
         run.Exit.Should().Be(ExitCodes.Errors);
-        run.Out.Should().Contain("US-PAT-MAINT-FEE/p1: renewals [renewal period:1 period 1 through - MAINTENANCE design - basis 2023-06-13 GRANT due 2026-12-14 grace 2027-06-14 window 2026-06-13 instruction - next 2026-12-14 -], expected []");
+        run.Out.Should().Contain("US-PAT-MAINT-FEE/p1: renewals [renewal period:1 period 1 through - MAINTENANCE design - basis 2023-06-13 GRANT due 2026-12-14 grace 2027-06-14 window 2026-06-13 instruction - next 2026-12-14 - standing NONE], expected []");
     }
 
     [Fact(DisplayName = "rule golden (negative): a renewal the case lists but the rule does not raise exits 1")]
@@ -362,6 +362,7 @@ public sealed class RuleGoldenSuiteTests
     [InlineData("period", null)]
     [InlineData("graceEnd", null)]
     [InlineData("nextRenewal", null)]
+    [InlineData("standingDecision", "PAY_AUTO")]
     public void WrongRenewalField_ExitsOne(string field, string? value)
     {
         using var content = WithCycleRule();
@@ -504,6 +505,7 @@ public sealed class RuleGoldenSuiteTests
         {
             var item = root["cases"]![0]!.AsObject();
             item["facts"]!["asset.renewalInstruction.code"] = "DO_NOT_RENEW";
+            ExpectedRenewal(root)["standingDecision"] = "DO_NOT_RENEW";
             var tasks = item["expect"]!["tasks"]!.AsArray();
             var record = tasks[0]!.DeepClone().AsObject();
             record["member"] = "period:1/do-not-pay";
