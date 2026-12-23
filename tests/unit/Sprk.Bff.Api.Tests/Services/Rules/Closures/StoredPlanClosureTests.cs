@@ -52,6 +52,7 @@ public sealed class StoredPlanClosureTests
     [Theory(DisplayName = "A confirmation of an item on the open side of a renewal's alternatives makes it the Task that plan describes")]
     [InlineData("405c-do-not-renew")]
     [InlineData("405k-do-not-renew")]
+    [InlineData("405f-do-not-renew")]
     public async Task Confirm_AnItemOfTheOpenAlternative(string fixture)
     {
         var plan = PlanJson.Parse(StoredPlanFixtures.Json(fixture));

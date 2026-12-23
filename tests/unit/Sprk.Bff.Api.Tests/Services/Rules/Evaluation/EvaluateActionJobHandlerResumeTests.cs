@@ -221,9 +221,9 @@ public class EvaluateActionJobHandlerResumeTests
         }
     }
 
-    [Theory(DisplayName = "A stored plan whose only new content is a diagnostic kind is resumed and executed")]
-    [MemberData(nameof(StoredPlanFixtures.DiagnosticsOnly), MemberType = typeof(StoredPlanFixtures))]
-    public async Task A_stored_plan_with_a_new_diagnostic_kind_is_executed_on_resume(string fixture)
+    [Theory(DisplayName = "A stored plan whose new content needs no newer build to execute is resumed and executed")]
+    [MemberData(nameof(StoredPlanFixtures.Resumed), MemberType = typeof(StoredPlanFixtures))]
+    public async Task A_stored_plan_with_new_content_that_needs_no_newer_build_is_executed_on_resume(string fixture)
     {
         var (rig, payload, runId) = await RigWithStoredPlanAsync(PlanJson.Parse(StoredPlanFixtures.Json(fixture)));
 

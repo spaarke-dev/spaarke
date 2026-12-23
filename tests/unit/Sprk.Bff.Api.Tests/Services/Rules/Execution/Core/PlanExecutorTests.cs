@@ -403,6 +403,29 @@ public sealed class PlanExecutorTests
         handler.Applied.Should().Equal(plan.Intents.Where(i => i.Gate == ContentGate.Auto).Select(i => i.IntentId));
     }
 
+    [Theory(DisplayName = "405f: standingDecision changes nothing this build does with a plan: it is executed as the same plan without it")]
+    [MemberData(nameof(StoredPlanFixtures.StandingDecision), MemberType = typeof(StoredPlanFixtures))]
+    public async Task APlanWithAStandingDecision_IsExecutedAsThePlanWithoutIt(string fixture)
+    {
+        var plan = PlanJson.Parse(StoredPlanFixtures.Json(fixture));
+        var without = plan with { Intents = plan.Intents.Select(i => i is RaiseRenewalIntent renewal ? renewal with { StandingDecision = null } : i).ToList() };
+        plan.Intents.OfType<RaiseRenewalIntent>().Single().StandingDecision.Should().NotBeNull();
+        var handler = new RecordingHandler(IntentKind.CreateTask);
+        var otherHandler = new RecordingHandler(IntentKind.CreateTask);
+        var otherStore = new ClaimStore();
+        var other = new PlanExecutor(new OutcomeHandlerRegistry([otherHandler]), otherStore, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+
+        var result = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+        var expected = await other.ExecuteAsync(Request(without, RunA), CancellationToken.None);
+
+        // Each claim generates its own row id; everything else is the same, the held renewal included.
+        result.Should().BeEquivalentTo(expected, options => options.Excluding(info => info.Path.EndsWith("EventId")));
+        result.Intents!.Should().ContainSingle(o => o.State == nameof(IntentState.HeldNoHandler));
+        _store.Rows.Should().NotBeEmpty();
+        _store.Rows.Values.Select(r => r.Create).Should().BeEquivalentTo(otherStore.Rows.Values.Select(r => r.Create));
+        handler.Applied.Should().Equal(otherHandler.Applied);
+    }
+
     private PlanExecutor Executor(IOutcomeHandler handler, GateSettings? settings = null) =>
         new(new OutcomeHandlerRegistry([handler]), _store, settings ?? GateSettings.None, NullLogger<PlanExecutor>.Instance);
 

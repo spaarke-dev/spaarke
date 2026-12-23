@@ -21,12 +21,12 @@ public sealed class PlanReaderBeforeWriterTests
         "A new diagnostic kind, intent kind, closed-set value or stored member of the plan needs a fixture in tests/fixtures/rules-plans, and its reader " +
         "ships one build before its writer (PlanJson remarks). Do not add it to read-before.txt. Without a fixture: ";
 
-    /// <summary>What the first fixtures of the folder show: none of it is on the frozen list.</summary>
+    /// <summary>What the fixtures of the folder show: none of it is on the frozen list.</summary>
     private static readonly string[] FirstFixtures =
     [
         "CreateTaskIntent.alternative", "CreateTaskIntent.closedOutcome", "PlanAlternative=DoNotPayRecord", "PlanAlternative=OpenTasks",
         "PlanDiagnosticKind=Abandoned", "PlanDiagnosticKind=OutsideRuleRange", "PlanDiagnosticKind=RuleNotMatched", "PlanDiagnosticKind=ScopeOff",
-        "PlanDiagnosticKind=SeriesComplete",
+        "PlanDiagnosticKind=SeriesComplete", "RaiseRenewalIntent.standingDecision",
     ];
 
     [Fact(DisplayName = "Every kind, value and member a stored plan can hold has a fixture, or was there before the fixtures")]

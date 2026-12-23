@@ -420,6 +420,12 @@ public sealed record OutcomePlan
 
                 RequireOptionalText(renewal.BasisDateKind, pointer + "/basisDateKind");
 
+                // Task 405f. Absent is a plan stored before the field: it loads as it is, and the evaluator always writes one of the four.
+                if (renewal.StandingDecision is { } standing && !RenewalStandingDecision.IsKnown(standing))
+                {
+                    throw new PlanModelException(pointer + "/standingDecision", "standingDecision is PAY_AUTO, DO_NOT_RENEW, PAID_OTHER_CHANNEL or NONE.");
+                }
+
                 break;
 
             case HoldChangeIntent hold:

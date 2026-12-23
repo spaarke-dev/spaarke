@@ -57,10 +57,25 @@ public sealed class DualPathPlanTests
         var other = new ProposedPlan(StoredPlanFixtures.Json("405c-scope-off"), StoredPlanFixtures.Hash("405c-scope-off"), "test-release.1");
 
         DualPathPlanComparer.Compare(stored, stored).Should().BeEmpty();
-        DualPathPlanComparer.Compare(stored, other).Should().BeEquivalentTo(fixture.EndsWith("do-not-renew", StringComparison.Ordinal)
-            ? new[] { "RaiseRenewal:US-PAT-MAINTENANCE:period:1", "CreateTask:US-PAT-MAINTENANCE:period:1/do-not-pay", "CreateTask:US-PAT-MAINTENANCE:period:1/due", "CreateTask:US-PAT-MAINTENANCE:period:1/grace" }
-                .Select(i => new DualPathDifference("plan:" + i, DualPathPlanComparer.Present, DualPathPlanComparer.Absent)).ToArray()
-            : [], "only the renewal's own intents differ; a diagnostic is no computed date");
+        DualPathPlanComparer.Compare(stored, other).Should().BeEquivalentTo(
+            RenewalIntents(fixture).Select(i => new DualPathDifference("plan:" + i, DualPathPlanComparer.Present, DualPathPlanComparer.Absent)).ToArray(),
+            "only the renewal's own intents differ; a diagnostic is no computed date");
+    }
+
+    /// <summary>The intents of the renewal period a stored plan holds; none where the fixture plans no renewal.</summary>
+    private static IEnumerable<string> RenewalIntents(string fixture)
+    {
+        string[] tasks = fixture switch
+        {
+            "405c-do-not-renew" or "405k-do-not-renew" or "405f-do-not-renew" => ["do-not-pay", "due", "grace"],
+            "405f-pay-auto" => ["due", "grace"],
+            "405f-none" or "405f-paid-other-channel" => ["instruction", "due", "grace"],
+            _ => [],
+        };
+
+        return tasks.Length == 0
+            ? []
+            : tasks.Select(t => "CreateTask:US-PAT-MAINTENANCE:period:1/" + t).Prepend("RaiseRenewal:US-PAT-MAINTENANCE:period:1");
     }
 
     [Theory(DisplayName = "510: a plan with an unknown kind or member is still unreadable")]
