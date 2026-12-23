@@ -285,6 +285,7 @@ CLAUDE.md §11 applies: every entry must name a concrete behavior or contract th
 > Owner decisions with rationale stay in "Decisions Made" above.
 
 ### Owner directives
+- **Merging our own PRs** (owner, 2026-12-23, "Yes both merges"): merge without asking when checks are green, the test logs show no failure, and uac-r2 has agreed at the exact head where access, ownership, roles or BFF authorization are touched. A failing test that still matters is fixed in the same PR; one whose subject is gone is deleted there with the reason. Deploys, live changes, dev data and test emails still need the owner's own yes.
 - **Fix findings here, don't defer them** (2026-09-19 / 2026-09-21): divergence and review findings are addressed in this project. Defer only with a good technical reason OR an ACTIVE hand-off note the other project is told to read — a GitHub issue alone is not a hand-off (2026-09-09).
 - **Live-environment changes need the owner's go** (2026-10-01): Dataverse role/privilege config and data changes. A dry run comes first; owner-run scripts (e.g. backfill `-Apply`) stay the owner's.
 - **Platform rules** (owner, standing): no Dataverse plugins and no form-event `.js` (ADR-002); records are always **team-owned**; `TargetEntity` is never required; access is **BU-assigned, never org-wide**.

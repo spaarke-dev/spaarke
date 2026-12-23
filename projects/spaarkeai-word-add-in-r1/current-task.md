@@ -1,22 +1,21 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-22 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-23 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | 164 merged and live on the dev add-in site (#4467). 165 merged (#4462), in dev build 96 candidate `677b7e8079`, LIVE on dev since 2026-12-23 06:20:57 UTC per uac-r2 (no signed-in probe by us; gate PASSED, build 97 with 166 step 1 being prepared). 166 step 1 merged (#4488, 1411adf3a6), not deployed; step 2 agreed by uac-r2, PR 4515 open, not merged |
-| **Next Action** | 166 step 2 is PR https://github.com/spaarke-dev/spaarke/pull/4515, head a6c9f94434 (`C:\wt166b`, branch `task/wai-166b-change-filing-one-walk`; keep it still). uac-r2 agrees, both passes done. All checks done: BFF 68,595 passed, 1 known time-out (fixed by PR 4511), ArchTests 3,636, size +0.005 MB; the PR's checks pass and their logs are read; numbers are in the PR. WAITING for the owner's merge go (asked 2026-12-23): `gh pr merge 4515 --merge`. It goes into build 98. Build 97 (166 step 1) waits for the owner's go in uac-r2's session. Open owner question: may I save one test email on dev and change its matter three times on builds 96 and 97 to time it. Outlook check of 164 (owner) |
+| **Status** | All merged. 164 live on the dev add-in site (#4467). 165 (#4462) live on dev since build 96. 166 step 1 (#4488) live on dev in build 97 (edd015abb0, 2026-12-23T13:13:26Z, gate PASSED per uac-r2). 166 step 2 merged 2026-12-23 (#4515, merge commit 27419ebfea), not deployed: goes into build 98 |
+| **Next Action** | Wait for the owner: may I save one test email on dev, signed in, and change its matter three times on build 97 (and again on 98)? "Yes both merges" (2026-12-23) covered merging only. If yes: compare with 21.8 s (save) and 28.2 s / 264 calls (Change), send uac-r2 the email id and counts. After build 98 is LIVE (uac-r2 tells us; owner's go there), time Change again |
 
 ## Lanes
-- **165** — merged (4bddecfae8). Owed: time a new email save on build 96 (was 21.8 s), with the owner's go (asked 2026-12-23, with a few Change filings before and after build 97 for uac-r2's comparison).
+- **165** — merged (4bddecfae8), live on dev. Owed: time a new email save (was 21.8 s), with the owner's go.
 - **164** — merged (6cca022eba), confirmed live on the dev site 2026-12-22. Owed: the owner's Outlook check.
-- **166 step 1** — merged 2026-12-23 (#4488, 1411adf3a6; uac-r2 has the SHA). Goes to dev with the build after 96; uac-r2 compares the route's times there. Five rare hand-ons untested: #4485 (ISS-055). Pinned read counts unchanged after onboarding #4486; if they change after the IP module lands, check the extra reads are the new lookups before updating them. `C:\wt166` can be removed.
-  - R3 reader test: edit in step 2 only, under uac-r2's B4 limits.
-- **166 step 2** — source done except the parts left out on purpose (S19, the record-type repeat); reads per Change 159→118 (ordinary), 220→204, 226→204, 225→178 in the tests. Own PR; merge needs the owner's go. Rulings, inventory, progress and owed tests: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).
-- Expected Change time after both steps: about 18-20 s, from 28 s.
+- **166 step 1** — merged (#4488), live on dev in build 97. Five rare hand-ons untested: #4485 (ISS-055). Pinned read counts: if they change after the IP module lands, check the extra reads are the new lookups before updating them.
+- **166 step 2** — merged (#4515, 27419ebfea) for build 98. Trial merge with master df2e6583fb: 4,301 closest BFF tests and 3,638 ArchTests passed. Rulings, inventory, results: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).
+- Expected Change (estimates): build 97 about 244 calls; build 98 about 195-205 calls, 18-20 s, from 264 calls / 28.2 s.
 
 ## Open owner questions (none answered yet)
 1. Change: finish part of the work after the user sees "done"? (recommended: yes, design it; uac-r2 must agree too)
@@ -28,18 +27,19 @@
 7. #4453 item 2: tell the user when the first "already saved?" check fails? (recommended: message + Retry, saving still possible)
 
 ## Owner decisions
+- 2026-12-23 ("Yes both merges"): merge our own PRs without asking when checks are green, the test logs show no failure, and uac-r2 agrees at the exact head where access, ownership, roles or BFF authorization are touched. Fix a failing test that still matters in the same PR; delete one whose subject is gone, with the reason. Deploys, dev data and test emails still need a separate yes.
 - 2026-12-22: fix the slow save and Change here; remove "Save again" for emails (Word keeps its own).
 
 ## Filed 2026-12-22
 #4448 (ISS-052), #4451 (ISS-053, customer staging slot takes queue jobs; check before a stamp takes 165), #4453 (ISS-054, Outlook re-save gaps).
 
 ## Dev state
-- Dev BFF build 95 (e78fd50b83) is live, gate PASS (uac-r2). Signed-in identity probe not run on 95 (owner's go per build). Dev has no deployment slots.
+- Dev BFF build 97 (edd015abb0) is live, gate PASS (uac-r2). No signed-in probe by us on 95-97. Dev has no deployment slots.
 - Add-in site manifest 1.0.22; "Save again" removal live 2026-12-22 19:52 UTC.
 
 ## Other state
 - Housekeeping owed: POML 163 + TASK-INDEX row for #3880 (merged #4320).
-- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt157`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms), then 164-166 after their merges. `C:\wt160e` is not ours.
+- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt157`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms), then `C:\wt164`, `C:\wt165`, `C:\wt166`, `C:\wt166b` (all merged). `C:\wt160e` is not ours.
 - Uncommitted here, leave alone: `.claude/agent-memory/researcher/*`. Stray copies, never commit, delete before merging master: `src/server/api/Sprk.Bff.Api/Api/DocumentPutEmailRefile.cs`, `tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs`, `tests/integration/contract/Api/Documents/DocumentEmailIdentityCommunicationOnlyContractTests.cs`.
 - This branch is about 8,300 commits behind master: build code only in fresh master worktrees.
 

@@ -3,7 +3,7 @@
   <metadata>
     <title>Change filing: stop repeating Dataverse reads</title>
     <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <model-tier>opus</model-tier>
     <effort>high</effort>
@@ -42,4 +42,11 @@
     <criterion testable="true">uac-r2 agrees on the final diff.</criterion>
   </acceptance-criteria>
   <escalation><trigger>A saving needs a security-relevant re-read to be dropped, or access work to run after the response.</trigger></escalation>
+  <notes>
+    Merged on the owner's go: step 1 PR #4488 (1411adf3a6, live on dev in build 97, 2026-12-23), step 2 PR #4515 (27419ebfea, 2026-12-23, for build 98).
+    uac-r2 agreed at a6c9f94434 after two passes. Time saved NOT measured yet: estimate 18-20 s from 28.2 s.
+    Known limits: after a fault a removal under a waiting document can wait for the two-minute share job (a Warning names it); a capped email costs one walk more.
+    Filed: #4485 (rare hand-ons and two speed-only switches without a test).
+    rework: fix-round-2 task 166
+  </notes>
 </task>
