@@ -16,7 +16,7 @@
 
 ## Open work
 
-- **#4531 (ISS-090) is PR #4567**, open, head 0ce77b5292232c511e9c69b09ccd63d4210ae5ff, worktree `C:/wt4531`, `src/solutions/RuleReview` only. 303 page tests, typecheck, lint, build pass; CI not read. Reviews asked 2026-12-23 of ontology-r1 and uac-r2 (AGREE or "no look needed"). After the merge: ask the release coordinator to deploy `sprk_rulereviewpage` to dev, then check a Procedure's rules and the list there.
+- **#4531 (ISS-090) is MERGED**: PR #4567, merge commit 1d7c008fdf23980a0c3b759240c9327139d16937, both reviewers AGREE, CI clean. Dev request for `sprk_rulereviewpage` sent to the release coordinator 2026-12-23. When live, check a Procedure's rules and the list. Known limit: a list row whose Procedure link was not returned (created between two reads, or not readable in Dataverse) shows the older scope. Worktree `C:/wt4531` can be removed.
 - **Next small issues:** #4533 (server, after #4506 merges), #4532 (Procedures page, after #4506 merges).
 - **PR #4460 (ISS-082, #4452)** MERGED as 603949dc896408e9b42c3c72fe55aa2b076eb0b8 on the owner's go; LIVE in build 97. #4452 closed 2026-12-23, checked on DEV.
 - **PR #4470 (ISS-084, #4466)** MERGED as ca078b4984db2016b05ecf451d63fc56c8705fd5 by ontology-r1, on the owner's go given in its session; LIVE in build 97. #4466 stays open until it is checked on DEV.
