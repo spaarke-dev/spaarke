@@ -33,6 +33,8 @@ public sealed partial class IpBaseDateChangeTests
     private static readonly Guid FilingType = Guid.Parse("0b400000-0000-4000-8000-0000000000d3");
     private static readonly Guid Stage = Guid.Parse("0b400000-0000-4000-8000-0000000000e2");
 
+    private static readonly Guid ActingUser = Guid.Parse("0b400000-0000-4000-8000-0000000000b1");
+
     private readonly IpKeyFieldChangeTests.ScriptedCaller _caller = new();
     private readonly Mock<IGenericEntityService> _app = new(MockBehavior.Strict);
     private readonly Mock<CallerRecordAccessProbe> _probe = new(
@@ -53,6 +55,7 @@ public sealed partial class IpBaseDateChangeTests
             ["sprk_nationalphaseentrydate"] = "2026-05-01",
         };
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = new Dictionary<string, object?> { ["sprk_creatingactioncode"] = FilingCode };
+        _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = ActingUser.ToString("D") };
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         Rights(AccessRights.Read | AccessRights.Write);
 
@@ -144,7 +147,11 @@ public sealed partial class IpBaseDateChangeTests
 
         (await Change("""{"sprk_filingdate":"1753-01-01"}""")).Should().BeOfType<NoContent>();
 
-        Written().Should().BeEquivalentTo(new Dictionary<string, object> { ["sprk_filingdate"] = new DateTime(1753, 1, 1, 0, 0, 0, DateTimeKind.Unspecified) });
+        Written().Should().BeEquivalentTo(new Dictionary<string, object>
+        {
+            ["sprk_filingdate"] = new DateTime(1753, 1, 1, 0, 0, 0, DateTimeKind.Unspecified),
+            [IpKeyChangePerson.Column] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", ActingUser),
+        });
     }
 
     // ── Set and correct: always allowed ──────────────────────────────────────────────────────────────────────────────────────────
@@ -156,7 +163,11 @@ public sealed partial class IpBaseDateChangeTests
 
         (await Change("""{"sprk_filingdate":"2026-04-01"}""")).Should().BeOfType<NoContent>();
 
-        Written().Should().BeEquivalentTo(new Dictionary<string, object> { ["sprk_filingdate"] = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Unspecified) });
+        Written().Should().BeEquivalentTo(new Dictionary<string, object>
+        {
+            ["sprk_filingdate"] = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Unspecified),
+            [IpKeyChangePerson.Column] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", ActingUser),
+        });
         _asked.Should().ContainSingle().Which.Should().Equal(("sprk_iprights", RightId));
         _caller.Patches.Should().BeEmpty("the caller's client never writes");
         CodeWasRead.Should().BeFalse("a set needs no rule");
@@ -167,7 +178,7 @@ public sealed partial class IpBaseDateChangeTests
     {
         (await Change("""{"sprk_filingdate":"2026-03-15","sprk_nationalphaseentrydate":"2026-06-01"}""")).Should().BeOfType<NoContent>();
 
-        Written().Keys.Should().BeEquivalentTo(["sprk_filingdate", "sprk_nationalphaseentrydate"]);
+        Written().Keys.Should().BeEquivalentTo(["sprk_filingdate", "sprk_nationalphaseentrydate", IpKeyChangePerson.Column]);
         CodeWasRead.Should().BeFalse();
     }
 
@@ -214,7 +225,11 @@ public sealed partial class IpBaseDateChangeTests
 
         (await Change($$"""{"{{other}}":null}""")).Should().BeOfType<NoContent>();
 
-        Written().Should().BeEquivalentTo(new Dictionary<string, object> { [other] = DBNull.Value });
+        Written().Should().BeEquivalentTo(new Dictionary<string, object>
+        {
+            [other] = DBNull.Value,
+            [IpKeyChangePerson.Column] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", ActingUser),
+        });
     }
 
     [Fact]
@@ -248,7 +263,12 @@ public sealed partial class IpBaseDateChangeTests
 
         (await Change("""{"sprk_filingdate":null,"sprk_nationalphaseentrydate":null}""")).Should().BeOfType<NoContent>();
 
-        Written().Should().BeEquivalentTo(new Dictionary<string, object> { ["sprk_filingdate"] = DBNull.Value, ["sprk_nationalphaseentrydate"] = DBNull.Value });
+        Written().Should().BeEquivalentTo(new Dictionary<string, object>
+        {
+            ["sprk_filingdate"] = DBNull.Value,
+            ["sprk_nationalphaseentrydate"] = DBNull.Value,
+            [IpKeyChangePerson.Column] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", ActingUser),
+        });
         CodeWasRead.Should().BeFalse();
     }
 

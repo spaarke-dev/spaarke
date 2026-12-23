@@ -107,6 +107,7 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 | Office Status Date | `sprk_officestatusdate` | Date | Import / feed | |
 | ST.27 State | `sprk_st27state` | Choice (global `sprk_ipst27state`) | BFF | From the stage; from the closed reason for a Closed right |
 | ST.27 Stage | `sprk_st27stage` | Choice (global `sprk_ipst27stage`) | BFF | |
+| Key Change By | `sprk_keychangebyid` | Lookup to `systemuser` | **BFF only** (`IpKeyChangePerson`) | Audited. The person whose change of the stage, key details or dates the application wrote, set in the same write; cleared when an automatic change makes it; empty after an import. A create or a field mapping cannot set it. A change written as the user is named by its audit row instead |
 
 ### Type-specific facts
 
