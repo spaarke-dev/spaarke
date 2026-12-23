@@ -107,6 +107,7 @@ public sealed class EngineTaskCommunicationApplyTests
     [InlineData(EngineEventColumns.RuleKey)]
     [InlineData(EngineEventColumns.IntentKey)]
     [InlineData(EngineEventColumns.ConfirmationState)]
+    [InlineData(EngineEventColumns.EngineSeal)] // task 405h
     public async Task ASeamPayloadNamingAStamp_IsRefused(string stamp)
     {
         var result = await ForwardingSeam().UpdateRecordAsync(new UpdateRecordRequest

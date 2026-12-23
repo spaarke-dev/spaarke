@@ -78,20 +78,22 @@ public sealed partial class SecureChildOwnershipAiToolTests
         reads.Should().BeEmpty("the refusal is decided on the item's shape alone, before any read");
     }
 
-    [Fact(DisplayName = "411c condition 3 must-fire: POST /api/v1/child-records/sprk_event naming the engine right is 403 with the writer-only code, nothing created")]
-    public async Task ChildCreate_AnEventNamingTheEngineRight_Is403_AndNothingIsCreated()
+    [Theory(DisplayName = "411c condition 3 must-fire: POST /api/v1/child-records/sprk_event naming the engine right, or the seal (task 405h), is 403 with the writer-only code, nothing created")]
+    [InlineData("sprk_EngineRight@odata.bind")]
+    [InlineData("sprk_engineseal")]
+    public async Task ChildCreate_AnEventNamingTheEngineRight_Is403_AndNothingIsCreated(string key)
     {
         var result = await CreateChild("sprk_event", new Dictionary<string, object?>
         {
             ["sprk_eventname"] = "Respond",
             ["sprk_RegardingMatter@odata.bind"] = $"/sprk_matters({OrdinaryMatter:D})",
-            ["sprk_EngineRight@odata.bind"] = $"/sprk_iprights({SomeEngineRight:D})",
+            [key] = $"/sprk_iprights({SomeEngineRight:D})",
         });
 
         // The create route answers every blocked column with its one 403 code (ChildRecordEndpoints: BlockedColumn -> DeniedCode), naming the column.
         Status(result).Should().Be(StatusCodes.Status403Forbidden, Detail(result));
         ReasonCode(result).Should().Be(Sprk.Bff.Api.Api.ChildRecordEndpoints.DeniedCode);
-        Detail(result).Should().Contain("sprk_engineright");
+        Detail(result).Should().Contain(ColumnOf(key));
         _appCreates.Should().BeEmpty();
         _user.Posts.Should().BeEmpty();
     }

@@ -288,11 +288,18 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             new RecordCreationPayload.Mapped(item)), item, "event") is not null).Should().Be(refused, body);
     }
 
-    [Fact]
-    public async Task NonEngineSystemCreate_NamingAStamp_IsRefusedAsWriterOnly()
+    [Theory]
+    [InlineData("sprk_rulekey")]
+    [InlineData("sprk_engineseal")] // task 405h
+    public async Task NonEngineSystemCreate_NamingAStamp_IsRefusedAsWriterOnly(string stamp)
     {
         TheSourceActionUnder(OrdinaryMatter);
-        var request = await MappedRequest("sprk_event", new { sprk_eventname = "Forged", sprk_rulekey = "X", sprk_regardingevent = Lookup("sprk_event", ParentEvent) });
+        var request = await MappedRequest("sprk_event", new Dictionary<string, object?>
+        {
+            ["sprk_eventname"] = "Forged",
+            [stamp] = "X",
+            ["sprk_regardingevent"] = Lookup("sprk_event", ParentEvent),
+        });
 
         var outcome = await Service().CreateAsync(request, RecordCreationPrincipal.ForSystem(), CancellationToken.None);
 
