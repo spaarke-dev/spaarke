@@ -5,7 +5,7 @@ namespace Spaarke.Dataverse.Invariants;
 /// <summary>
 /// The derivation of contract row 7, invariant I-16 (spaarke-data-onboarding-r1 task 015 slice 4d-3): it fills the Access Permission
 /// of a new event, communication or document from the records it is filed under, and on the last two the access record beside it. On
-/// an Update it fills nothing.
+/// an Update it only raises the level of a row that was filed under nothing (<see cref="RaisedAccessPermission"/>).
 /// </summary>
 /// <remarks>
 /// <para><b>Values only.</b> The rule is <c>InheritedAccessPermissionJudgment</c>. This proposes values only when the judgment

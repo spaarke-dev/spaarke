@@ -335,7 +335,8 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
                     }
 
                     derived[column] = value;
-                    working[column] = value;
+                    // A raise is conditional: the checks see its level, the decision keeps the condition.
+                    working[column] = value is RaisedAccessPermission raised ? raised.ForChecks() : value;
                     if (!proposers.TryGetValue(column, out var by))
                     {
                         proposers[column] = by = [];

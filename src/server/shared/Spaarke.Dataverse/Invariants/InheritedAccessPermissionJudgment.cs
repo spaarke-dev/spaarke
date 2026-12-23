@@ -21,11 +21,13 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>Create.</b> The level is derived, Standard included, and on a table whose rows record their own narrowing
 /// (<see cref="RecordColumnSets.NarrowingRecordTables"/>) the plain inherited record with it
 /// (<see cref="AccessInheritanceText.PlainInherited"/>).</para>
-/// <para><b>Update.</b> Judged only when the payload can move the filing, and it only checks: the level and the record are written
-/// on a Create alone. A stored level below what the parents give is refused; one at or above it is accepted, and the reconcile job
-/// settles the value and its record, which hold the row's own narrowing. An empty stored level ranks as Standard. The refusal is met
-/// by ordinary rows too: the column's default is Standard, so a row created under nothing and filed later under a stricter record
-/// is refused until it is filed in Spaarke.</para>
+/// <para><b>Update.</b> Judged only when the payload can move the filing. A stored level at or above what the parents give is
+/// accepted, and the reconcile job settles the value and its record, which hold the row's own narrowing. An empty stored level ranks
+/// as Standard. A lower one is refused, with one exception (uac-r2 ruling R1): the column's default is Standard, so a row that was
+/// filed under nothing and holds Standard was never narrowed, and it is RAISED (<see cref="RaisedAccessPermission"/>), conditional
+/// on the row version judged. Its access record is never written on an Update: the reconcile job adds it.</para>
+/// <para><b>Known limit.</b> A communication's record is field-secured, so a load may not see that an unfiled one already holds a
+/// record from an earlier filing. The raised level then counts later as the row's own: too strict, never too loose.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the BFF's <c>InheritedAccessPermission.ResolveAsync</c> and
 /// <c>DecideDocument</c>. Extension: they read Dataverse and live where the job cannot reference them; the ranking, the filing map
 /// and the record's text are shared with them. Cost of doing nothing: a record filed under a Restricted matter would load as
@@ -146,7 +148,7 @@ internal sealed class InheritedAccessPermissionJudgment
 
     /// <summary>What the row must hold, given that its parents give it <paramref name="level"/>.</summary>
     private InheritedOutcome Settle(InvariantRow row, Filed filed, int level) =>
-        row.Operation.Kind == InvariantOperationKind.Create ? SettleCreate(row, filed, level) : JudgeStored(row, level);
+        row.Operation.Kind == InvariantOperationKind.Create ? SettleCreate(row, filed, level) : SettleStored(row, level);
 
     /// <summary>A new row holds the level its parents give and, where rows record their own narrowing, the record that says so.</summary>
     private InheritedOutcome SettleCreate(InvariantRow row, Filed filed, int level)
@@ -177,12 +179,17 @@ internal sealed class InheritedAccessPermissionJudgment
         return InheritedOutcome.Accepted(derived);
     }
 
-    /// <summary>A stored row is only checked: its level is at least what its new parents give it.</summary>
-    private InheritedOutcome JudgeStored(InvariantRow row, int level)
+    /// <summary>A stored row holds at least what its new parents give it; one never filed and never narrowed is raised to it.</summary>
+    private InheritedOutcome SettleStored(InvariantRow row, int level)
     {
+        var raise = MayRaise(row.Operation) ? RaisedAccessPermission.Of(row.Operation, level) : null;
         if (Supplies(row, RecordColumnSets.AccessPermissionColumn))
         {
-            return InheritedOutcome.Of(NotFromSource(RecordColumnSets.AccessPermissionColumn));
+            // The raise itself on the second reading. No source supplies one (ColumnSupplyCheck).
+            return raise is not null
+                   && row.Row[RecordColumnSets.AccessPermissionColumn] is OptionSetValue { Value: var supplied } && supplied == level
+                ? InheritedOutcome.Accepted([])
+                : InheritedOutcome.Of(NotFromSource(RecordColumnSets.AccessPermissionColumn));
         }
 
         var stored = row.Operation.ReadStored(RecordColumnSets.AccessPermissionColumn);
@@ -198,12 +205,41 @@ internal sealed class InheritedAccessPermissionJudgment
                 $"the stored value of '{RecordColumnSets.AccessPermissionColumn}' was not read, or is no known level"));
         }
 
-        return rank >= AccessPermissionLevels.RankOf(level)
-            ? InheritedOutcome.Accepted([])
-            : InheritedOutcome.Of(CheckResult.Reject(InheritedAccessPermissionCheck.DiffersCode, RecordColumnSets.AccessPermissionColumn,
+        if (rank >= AccessPermissionLevels.RankOf(level))
+        {
+            return InheritedOutcome.Accepted([]);
+        }
+
+        if (raise is null)
+        {
+            return InheritedOutcome.Of(CheckResult.Reject(InheritedAccessPermissionCheck.DiffersCode, RecordColumnSets.AccessPermissionColumn,
                 $"The stored '{RecordColumnSets.AccessPermissionColumn}' of a {_table} is less strict than the records this load files "
-                + "it under give it, and a load never overwrites it. File the record in Spaarke, which sets the level; do not change "
-                + "the level by hand."));
+                + "it under give it, and a load raises it only on a record that was filed under nothing and never narrowed. File the "
+                + "record in Spaarke, which sets the level; do not change the level by hand."));
+        }
+
+        var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
+        derived[RecordColumnSets.AccessPermissionColumn] = raise;
+        return InheritedOutcome.Accepted(derived);
+    }
+
+    /// <summary>Whether the stored row was filed under nothing and holds no narrowing of its own: every filing lookup and the pair
+    /// were read and are empty, the level is Standard or empty, and there is no access record. An unread record is a known limit on
+    /// a communication, whose record is field-secured, and refuses a document.</summary>
+    private bool MayRaise(InvariantOperation operation)
+    {
+        bool Empty(string column) => operation.ReadStored(column).State == StoredValueState.KnownEmpty;
+
+        var level = operation.ReadStored(RecordColumnSets.AccessPermissionColumn);
+        var standard = level.State == StoredValueState.KnownEmpty
+                       || level.Value is OptionSetValue { Value: AccessPermissionLevels.Standard };
+        var record = operation.ReadStored(RecordColumn).State;
+        return standard
+               && _filing.All(l => Empty(l.Column))
+               && (!_holdsPair || (Empty(TypeColumn) && Empty(IdColumn)))
+               && (!_recordsOwnNarrowing
+                   || record == StoredValueState.KnownEmpty
+                   || (record == StoredValueState.Unread && _table == "sprk_communication"));
     }
 
     /// <summary>What was loaded for <paramref name="parent"/>, under its table and id or under the pair that names it.</summary>

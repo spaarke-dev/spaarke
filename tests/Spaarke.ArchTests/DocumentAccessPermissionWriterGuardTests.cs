@@ -124,6 +124,12 @@ public class DocumentAccessPermissionWriterGuardTests
             "stored one. It does not call DecideDocument, which the load cannot reference. The value is the inherited one, with the " +
             "plain inherited record (AccessInheritanceText.PlainInherited) in the same create, and a load carries no own narrowing. " +
             "InheritedAccessPermissionTests holds that DecideDocument over the loaded row writes neither the value nor the record."),
+        new Writer("src/server/shared/Spaarke.Dataverse/Invariants/InheritedAccessPermissionJudgment.cs", "SettleStored",
+            "data-onboarding task 015 slice 4d-3 (uac-r2 ruling R1, 2026-12-23): the bulk load RAISES a stored row, never lowers one, " +
+            "and only one that was filed under nothing, holds Standard or nothing, and has no access record it can see. The value " +
+            "alone: with no record the reconcile job reads it as inherited and adds the plain record. RaisedAccessPermission gives " +
+            "the value only for the row version judged, so an unconditional update cannot send it. InheritedAccessPermissionTests " +
+            "holds it equal to DecideDocument's own raise."),
     };
 
     private static readonly IReadOnlyList<Writer> NonDocumentWriters = new[]

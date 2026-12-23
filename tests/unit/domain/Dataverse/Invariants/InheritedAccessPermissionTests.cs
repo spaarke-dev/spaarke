@@ -33,6 +33,8 @@ public class InheritedAccessPermissionTests
     private const string Differs = InheritedAccessPermissionCheck.DiffersCode;
     private const string Undecided = InheritedAccessPermissionCheck.UndecidedCode;
 
+    private const string JudgedVersion = "1";
+
     private static readonly Guid MatterId = Guid.Parse("a0000000-0000-0000-0000-00000000000a");
     private static readonly Guid ProjectId = Guid.Parse("c0000000-0000-0000-0000-00000000000c");
     private static readonly Guid InvoiceId = Guid.Parse("abcdefab-1111-2222-3333-abcdefabcdef");
@@ -394,37 +396,175 @@ public class InheritedAccessPermissionTests
 
     [Theory]
     [MemberData(nameof(Tables))]
-    public async Task AReFiledRow_BelowItsNewParents_IsRefused_AndOneAtOrAboveThemIsLeftForTheJob(string table)
+    public async Task AStoredLevelAtOrAboveTheParents_IsLeftForTheJob(string table)
     {
         var world = new World().Gives("sprk_matter", MatterId, Limited);
         (string, object?)[] payload = [(Matter(table), Ref("sprk_matter", MatterId))];
 
-        InvariantRow Moved(params (string, object?)[] stored) => Update(table, payload, stored);
         foreach (var level in new[] { Limited, Restricted })
         {
             // The access record is not needed, so it need not be readable.
             var kept = await world.DecideRowSeven(
                 table, Update(table, payload, [(Level, new OptionSetValue(level))], ReadAllBut(table, Record)));
             kept.Code.Should().BeNull();
-            kept.DerivedValues.Should().BeEmpty("a load never writes the level or the record of a stored row");
+            kept.DerivedValues.Should().BeEmpty();
         }
 
-        // Standard is the column's default, so this is an ordinary row created under nothing; an empty one ranks the same.
-        foreach (var row in new[] { Moved((Level, new OptionSetValue(Standard))), Moved() })
-        {
-            var below = await world.DecideRowSeven(table, row);
-            below.Code.Should().Be(Differs);
-            below.Column.Should().Be(Level);
-            below.Reason.Should().Contain("File the record in Spaarke").And.Contain("do not change the level by hand");
-            below.DerivedValues.Should().BeEmpty();
-        }
-
-        (await world.DecideRowSeven(table, Moved((Level, new OptionSetValue(7))))).Code.Should().Be(Undecided);
+        (await world.DecideRowSeven(table, Update(table, payload, [(Level, new OptionSetValue(7))]))).Code.Should().Be(Undecided);
         (await world.DecideRowSeven(table, Update(table, payload, [], ReadAllBut(table, Level)))).Code.Should().Be(Undecided);
 
         var standard = new World().Gives("sprk_matter", MatterId, Standard);
-        foreach (var row in new[] { Moved((Level, new OptionSetValue(Standard))), Moved() })
-            (await standard.DecideRowSeven(table, row)).Should().Match<InvariantRowDecision>(d => d.IsAccepted && d.DerivedValues.Count == 0);
+        foreach (var stored in new (string, object?)[][] { [(Level, new OptionSetValue(Standard))], [] })
+        {
+            (await standard.DecideRowSeven(table, Update(table, payload, stored)))
+                .Should().Match<InvariantRowDecision>(d => d.IsAccepted && d.DerivedValues.Count == 0, "nothing stricter to give");
+        }
+    }
+
+    // ── The raise (uac-r2 ruling R1) ──────────────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(Event, Standard, Limited)]
+    [InlineData(Event, null, Restricted)]
+    [InlineData(Communication, Standard, Restricted)]
+    [InlineData(Communication, null, Limited)]
+    [InlineData(Document, Standard, Restricted)]
+    [InlineData(Document, null, Limited)]
+    public async Task ARowFiledUnderNothingBefore_IsRaised_ByItsValueAlone_AsDecideDocumentRaisesIt(string table, int? stored, int inherited)
+    {
+        var world = new World().Gives("sprk_matter", MatterId, inherited);
+        (string, object?)[] held = stored is { } level ? [(Level, new OptionSetValue(level))] : [];
+
+        var decision = await world.Decide(table, Update(table, [(Matter(table), Ref("sprk_matter", MatterId))], held));
+
+        decision.Code.Should().BeNull();
+        decision.DerivedValues.Keys.Should().Equal([Level], "the record is never written on an Update");
+        var raised = decision.DerivedValues[Level].Should().BeOfType<RaisedAccessPermission>().Subject.For(JudgedVersion);
+        raised.Value.Should().Be(inherited);
+
+        var bff = InheritedAccessPermission.DecideDocument(stored, null, [("sprk_matter", MatterId)], inherited);
+        bff.WriteValue.Should().BeTrue();
+        bff.Target.Should().Be(raised.Value);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task ARowFiledUnderAnythingBefore_IsRefused_WhicheverColumnHoldsIt(string table)
+    {
+        var world = new World().Gives("sprk_matter", MatterId, Restricted);
+        var standard = (Level, (object?)new OptionSetValue(Standard));
+        foreach (var (column, target) in RecordFilingLookups.ByTable[table])
+        {
+            var id = Guid.Parse("70000000-0000-0000-0000-000000000007");
+            world.Gives(target, id, Standard);
+            await RefusedRaise(world, table, [standard, (column, Ref(target, id))], StoredColumns.All);
+            await RefusedRaise(world, table, [standard], ReadAllBut(table, column));
+        }
+
+        if (table == Document)
+            return;
+        foreach (var half in new (string, object?)[] { (IdColumn, ProjectId.ToString("D")), (TypeColumn, Type()) })
+        {
+            await RefusedRaise(world, table, [standard, half], StoredColumns.All);
+            await RefusedRaise(world, table, [standard], ReadAllBut(table, half.Item1));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AStoredLimited_IsSomebodysOwn_AndIsNeverRaised(string table)
+    {
+        var world = new World().Gives("sprk_matter", MatterId, Restricted);
+
+        await RefusedRaise(world, table, [(Level, new OptionSetValue(Limited))], StoredColumns.All);
+    }
+
+    [Fact]
+    public async Task ARecordAlreadyThere_RefusesTheRaise_AndAnUnreadOneDoesOnADocumentOnly()
+    {
+        var world = new World().Gives("sprk_matter", MatterId, Restricted);
+        var standard = (Level, (object?)new OptionSetValue(Standard));
+        foreach (var table in new[] { Communication, Document })
+        {
+            await RefusedRaise(
+                world, table, [standard, (Record, AccessInheritance.OwnNarrowing(Limited).Serialize())], StoredColumns.All);
+        }
+
+        await RefusedRaise(world, Document, [standard], ReadAllBut(Document, Record));
+
+        // Known limit: a communication's record is field-secured, so a load cannot see it.
+        foreach (var table in new[] { Communication, Event })
+        {
+            (await world.DecideRowSeven(
+                    table, Update(table, [(Matter(table), Ref("sprk_matter", MatterId))], [standard], ReadAllBut(table, Record))))
+                .DerivedValues[Level].Should().BeOfType<RaisedAccessPermission>();
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AnUndecidedParent_NeverRaises(string table)
+    {
+        var world = new World().Gives("sprk_matter", MatterId, Restricted).Files("sprk_project", ProjectId, InheritedPermission.Undetermined);
+        var row = Update(table, [(Matter(table), Ref("sprk_matter", MatterId)), (Project(table), Ref("sprk_project", ProjectId))],
+            [(Level, new OptionSetValue(Standard))]);
+
+        var decision = await world.DecideRowSeven(table, row);
+
+        decision.Code.Should().Be(Undecided);
+        decision.DerivedValues.Should().BeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task TheRace_ALevelSetAfterTheRead_IsNeverLowered(string table)
+    {
+        var world = new World().Gives("sprk_matter", MatterId, Limited);
+        (string, object?)[] payload = [(Matter(table), Ref("sprk_matter", MatterId))];
+        var raise = (RaisedAccessPermission)(await world.DecideRowSeven(
+            table, Update(table, payload, [(Level, new OptionSetValue(Standard))]))).DerivedValues[Level]!;
+
+        // Somebody sets Restricted: the row has a new version, for which the raise gives no value.
+        FluentActions.Invoking(() => raise.For("2")).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => raise.For(null!)).Should().Throw<InvalidOperationException>();
+        raise.ToString().Should().NotContain("10000000");
+
+        // Read and judged again, the row keeps what that person set.
+        (await world.DecideRowSeven(table, Update(table, payload, [(Level, new OptionSetValue(Restricted))], version: "2")))
+            .Should().Match<InvariantRowDecision>(d => d.IsAccepted && d.DerivedValues.Count == 0);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task ARowWithNoVersion_IsRefused_AndTheVersionColumnCounts(string table)
+    {
+        var world = new World().Gives("sprk_matter", MatterId, Restricted);
+        (string, object?)[] payload = [(Matter(table), Ref("sprk_matter", MatterId))];
+        var standard = (Level, (object?)new OptionSetValue(Standard));
+
+        (await world.DecideRowSeven(table, Update(table, payload, [standard], version: null))).Code.Should().Be(Differs);
+        ((RaisedAccessPermission)(await world.DecideRowSeven(
+                table, Update(table, payload, [standard, ("versionnumber", 42L)], version: null))).DerivedValues[Level]!)
+            .For("42").Value.Should().Be(Restricted);
+    }
+
+    [Theory]
+    [InlineData(Communication)]
+    [InlineData(Document)]
+    public void AfterTheJobAddsTheRecord_TheRaisedRowFollowsItsParentDown(string table)
+    {
+        InheritedAccessPermission.RecordsOwnNarrowing(table).Should().BeTrue();
+        (string, Guid)[] parents = [("sprk_matter", MatterId)];
+
+        // The raised value, no record: the job takes it as inherited and adds the plain record.
+        var job = InheritedAccessPermission.DecideDocument(Restricted, null, parents, Restricted);
+        job.WriteValue.Should().BeFalse();
+        job.Record!.Serialize().Should().Be(AccessInheritanceText.PlainInherited(parents, Restricted));
+
+        // The matter loosens: the row follows.
+        var loosened = InheritedAccessPermission.DecideDocument(Restricted, job.Record!.Serialize(), parents, Standard);
+        loosened.WriteValue.Should().BeTrue();
+        loosened.Target.Should().Be(Standard);
     }
 
     [Theory]
@@ -488,6 +628,18 @@ public class InheritedAccessPermissionTests
             r.OwnPermission == null && !r.OwnProvisional && !r.OwnUntilReturn && !r.FloorSecure && !r.OwnSecure);
     }
 
+    private static async Task RefusedRaise(World world, string table, (string, object?)[] stored, StoredColumns read)
+    {
+        // Row 7 alone. The supplied matter replaces a stored one.
+        var decision = await world.DecideRowSeven(table, Update(table, [(Matter(table), Ref("sprk_matter", MatterId))], stored, read));
+
+        decision.IsAccepted.Should().BeFalse();
+        decision.Code.Should().BeOneOf(Differs, Undecided);
+        decision.DerivedValues.Should().BeEmpty();
+        if (decision.Code == Differs)
+            decision.Reason.Should().Contain("File the record in Spaarke").And.Contain("do not change the level by hand");
+    }
+
     private static async Task Refused(string table, InvariantRow row, World world, string code, string column)
     {
         var decision = await world.Decide(table, row);
@@ -520,9 +672,10 @@ public class InheritedAccessPermissionTests
         new(Row(table, values), InvariantOperation.Create);
 
     private static InvariantRow Update(
-        string table, (string, object?)[] payload, (string, object?)[] stored, StoredColumns? read = null)
+        string table, (string, object?)[] payload, (string, object?)[] stored, StoredColumns? read = null, string? version = JudgedVersion)
     {
         var held = Row(table, stored);
+        held.RowVersion = version;
         held.Id = Guid.Parse("90000000-0000-0000-0000-000000000009");
         return new(Row(table, payload), InvariantOperation.Update(held, read ?? StoredColumns.All));
     }
