@@ -51,7 +51,8 @@ public sealed partial class DecisionCapability : IDecisionCapability
     private readonly DecisionParameterSources? _parameterSources;
     private readonly IReadOnlyList<IWorkItemClaimHandler> _claimHandlers;
 
-    /// <param name="suppressionLogger">The suppression route's logger, kept so its log category is unchanged by the move.</param>
+    /// <param name="suppressionLogger">The suppression route's logger, kept so its log category is unchanged by the move. Also carries the
+    /// one line of a plan that is unavailable because the caller lookup failed (#4478).</param>
     /// <param name="commits">The single owner of completion (task 014); <see cref="CommitAsync"/> delegates to it unchanged.</param>
     /// <param name="privilege">FR-04's derivation (task 018): the Decide-lane page's privilege flags, read as the caller.</param>
     /// <param name="planReadStamp">Optional exactly as it was on the plan route: without it no stamp is written.</param>
@@ -212,11 +213,17 @@ public sealed partial class DecisionCapability : IDecisionCapability
             }
         }
 
+        // #4478: whether this caller is a resolved internal systemuser, asked at most once for the whole plan and only by a part of it that
+        // depends on the answer: the refused edits, the currency default, the rule description and an unfinished review. A lookup that
+        // fails narrows the last three; it makes the plan unavailable only where the refused edits need the answer.
+        var reader = _signalRead.CallerOf(http.User, ct);
+
         // spaarke-intake-pipeline-r1 task 025: the claim prerequisite, from the SAME fact as the worklist row's claim (the core table's
         // claim handler describing the Signal's own core record, read as the caller). A read that cannot be answered offers nothing (503):
         // a plan that needs a claim is never shown without it.
         IReadOnlyList<DecisionPlanPrerequisite>? prerequisites = null;
         DecisionPlanRefusedEdits? refusedEdits = null;
+        var refusedEditsNotListed = false;
         if (WorkItemClaims.HandlerFor(_claimHandlers, lane, decision.CoreTable) is { } claims && decision.CoreId is { } claimedCore)
         {
             var claimFacts = await claims.DescribeAsync(_caller, [claimedCore], ct);
@@ -233,13 +240,34 @@ public sealed partial class DecisionCapability : IDecisionCapability
                 // the same record the caller was just authorized to read, so it does not wait for a claim. Only for an item the handler
                 // described (an item that needs a claim is an intake item); a read that cannot be answered offers nothing (503), because
                 // a plan that hides refused edits would let the attorney approve a copy that lacks them without knowing it.
-                var refused = await claims.ReadRefusedEditsAsync(claimedCore, ct);
-                if (!refused.Answered)
+                // #4478: for an external or unresolved caller they are not read; the plan says they are not listed, on every item of a
+                // kind that can have them (the same line whether or not this one does). A caller lookup that FAILS is no answer: the
+                // plan is unavailable (503), as when the edits cannot be read, so an internal attorney is never told only that they are
+                // not listed because of a fault. A kind that cannot have them has nothing to read and asks nothing about the caller.
+                if (claims.CanHaveRefusedEdits)
                 {
-                    return DecisionPlanReadResult.AccessUnavailable;
-                }
+                    try
+                    {
+                        refusedEditsNotListed = await reader.ExternalOrUnknown.Value;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        _suppressionLogger.LogWarning(
+                            "Decision plan: whether the caller is internal could not be read ({ExceptionType}); answering 503.", ex.GetType().Name);
+                        return DecisionPlanReadResult.AccessUnavailable;
+                    }
 
-                refusedEdits = refused.Edits;
+                    if (!refusedEditsNotListed)
+                    {
+                        var refused = await claims.ReadRefusedEditsAsync(claimedCore, ct);
+                        if (!refused.Answered)
+                        {
+                            return DecisionPlanReadResult.AccessUnavailable;
+                        }
+
+                        refusedEdits = refused.Edits;
+                    }
+                }
             }
         }
 
@@ -257,11 +285,15 @@ public sealed partial class DecisionCapability : IDecisionCapability
             ? DecisionParameterFacts.None
             : await _parameterSources.ForPlanAsync(
                 http, plan,
-                string.Equals(decision.CoreTable, "sprk_matter", StringComparison.OrdinalIgnoreCase) ? decision.CoreId : null, ct);
+                string.Equals(decision.CoreTable, "sprk_matter", StringComparison.OrdinalIgnoreCase) ? decision.CoreId : null, reader.Narrowed, ct);
 
         // "How this was determined" (task 026). A body that cannot be described is shown without the description, never
-        // as a guess; it does not stop the decision from being taken.
-        var described = await _describer.DescribeAsync(resolution.RuleBodyJson, ct);
+        // as a guess; it does not stop the decision from being taken. #4478: it is for a resolved internal systemuser only, so for any
+        // other caller nothing is described; a version with no body has nothing to describe and asks nothing about the caller.
+        var description = !string.IsNullOrWhiteSpace(resolution.RuleBodyJson)
+            && await reader.Narrowed.Value
+                ? null
+                : (await _describer.DescribeAsync(resolution.RuleBodyJson, ct)).Description;
 
         // Task 043 (K4): the server's own record of when this caller read this plan, so the commit route never trusts a client
         // time to decide whether a system closure happened during the review. Best effort; it never fails the read.
@@ -272,10 +304,11 @@ public sealed partial class DecisionCapability : IDecisionCapability
 
         // Task 191 fix round 1 (criterion 134): this caller's unfinished review of the item (a failure after writes landed), so the
         // wizard resumes it instead of starting a new review that would run those writes again. Best effort; it never fails the read.
-        var unfinished = await _commits.ReadUnfinishedAsync(http, signalId, ct);
+        var unfinished = await _commits.ReadUnfinishedAsync(http, signalId, reader, ct);
 
         return DecisionPlanReadResult.Ok(
-            DecisionPlanResponse.From(signalId, lane, versionId, plan, described.Description, inquiryRecipient, parameterFacts, unfinished, prerequisites, refusedEdits));
+            DecisionPlanResponse.From(signalId, lane, versionId, plan, description, inquiryRecipient, parameterFacts, unfinished, prerequisites, refusedEdits,
+                refusedEditsNotListed));
     }
 
     /// <inheritdoc />

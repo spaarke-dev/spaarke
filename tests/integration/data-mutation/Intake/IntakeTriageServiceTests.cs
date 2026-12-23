@@ -114,7 +114,7 @@ public sealed class IntakeTriageServiceTests
 
         outcome.Status.Should().Be(DecisionActionStatus.Done);
         outcome.Warning.Should().BeNull();
-        outcome.Written.Should().ContainSingle().Which.Should().Be(new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
+        outcome.Written.Should().ContainSingle().Which.Should().Be(new DecisionRecordRef(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId) { Writer = DecisionRefWriter.Application },
             "the commit route's follow-up keys the re-evaluation on this landed write");
         executor.Code.Should().Be(DecisionActionCatalog.CompleteTriageCode);
         Stage(bed).Should().Be(IntakeRequestStages.InReview);
