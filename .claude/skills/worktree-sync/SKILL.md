@@ -144,7 +144,7 @@ IF uncommitted changes:
     IF any found:
       WARN: "⚠️ {N} untracked source files found — these will be LOST if not committed:"
       LIST files
-      ASK: "Include these files? [y/n]"
+      INCLUDE the ones this branch's work created; leave the others untracked and list them (do not ask).
 
   STAGE changes:
     git add {files}  # Specific files, not git add -A
@@ -372,8 +372,8 @@ CHECK divergence:
     SKIP to Step 6
 
 STRATEGY (default: merge; rebase if user requests):
-  ASK: "Branch is {behind} commits behind master. Merge or rebase? [merge/rebase]"
-    Default: merge (safer, no force-push needed)
+  REPORT: "Branch is {behind} commits behind master. Merging master in."
+    Merge without asking (safer, no force-push needed); rebase only when the user asked for it.
 
   IF merge:
     git merge origin/master --no-edit
