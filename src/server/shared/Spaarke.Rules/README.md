@@ -19,6 +19,7 @@ Facts and a `LocalDate` or `Instant` go in; a deterministic plan comes out. The 
 
 | Folder | Holds |
 |---|---|
+| `Bundles/` | A release bundle read as a whole, and the index a host evaluates it with |
 | `Model/` | Rule, trigger, outcome and fact model types |
 | `Canonical/` | Canonical JSON and content hashing |
 | `Dates/` | Date arithmetic on `LocalDate` |

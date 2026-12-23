@@ -1,4 +1,5 @@
 using System.Globalization;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Model;
