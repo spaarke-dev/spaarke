@@ -85,3 +85,10 @@ Each was one change to the source, built, run over the filtered tests (1,104) an
 - No run against a real Dataverse. The tests use a scripted one that holds rows, versions and all-or-nothing transactions.
 - `versionnumber` as the only column of the state read is asserted on the query, not on a live answer.
 - The full test suites were not run, only the filtered ones.
+
+## A create that commits but loses its answer
+
+The row is found at its id, so the call answers `ip_renewal.changed`. On an earlier delivery the next one finds the period AlreadyWritten and goes on. On the final delivery the period row and the
+right's next renewal date are stored, the run ends Failed with `ip_renewal.changed`, and the period's Tasks wait. The same run taken up again finds the period AlreadyWritten, adds the Tasks and ends
+Executed, with no second row (`ACommittedCreate_WhoseAnswerIsLost_OnTheFinalDelivery_IsFinishedByTheNextRun`). Nothing takes the run up again until the engine's daily check is live (405k to 405o),
+which is required before the switch goes on; its table of refusal codes must map `ip_renewal.changed` to "start again".

@@ -620,6 +620,33 @@ public sealed class RaiseRenewalHandlerTests
         await AssertOwedOnTheFinalDelivery("ip_renewal.changed");
     }
 
+    [Fact(DisplayName = "Row state: a create that commits but loses its answer on the FINAL delivery fails the run with ip_renewal.changed and its Tasks wait; the same run taken up again finds the period written and adds only its Tasks")]
+    public async Task ACommittedCreate_WhoseAnswerIsLost_OnTheFinalDelivery_IsFinishedByTheNextRun()
+    {
+        _dataverse.AfterCommit = () => throw new TimeoutException("the answer was lost");
+        var period = Intent(4);
+        var request = Request(Plan(period, TaskOf(period, "due"), TaskOf(period, "due", OtherRule)), finalDelivery: true);
+
+        var last = await Executor().ExecuteAsync(request, CancellationToken.None);
+
+        last.State.Should().Be(PlanExecutionState.Failed);
+        last.Code.Should().Be("ip_renewal.changed");
+        last.Intents!.Select(o => (o.State, o.Code)).Should().Equal(
+            (nameof(IntentState.Failed), "ip_renewal.changed"), (nameof(IntentState.NotReached), "ip_renewal.changed"), (nameof(IntentState.Applied), null));
+        var row = _dataverse.Renewals.Should().ContainSingle("the create committed").Subject;
+        row.Key.Should().Be(IpRenewalPeriodRules.RowIdOf(Right, null, 4));
+        _dataverse.Rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().NotBe(new DateTime(2025, 6, 1), "the right's date is in the same transaction");
+
+        _dataverse.AfterCommit = null;
+        var again = await Executor().ExecuteAsync(request, CancellationToken.None);
+
+        again.State.Should().Be(PlanExecutionState.Executed);
+        again.Code.Should().BeNull();
+        again.Intents!.Should().OnlyContain(o => o.State == nameof(IntentState.Applied) || o.State == nameof(IntentState.AlreadyApplied));
+        _dataverse.Renewals.Should().ContainSingle("no second row");
+        _dataverse.Transactions.Should().ContainSingle("the period is AlreadyWritten");
+    }
+
     private async Task AssertOwedOnTheFinalDelivery(string code)
     {
         var period = Intent(4);
@@ -950,10 +977,14 @@ public sealed class RaiseRenewalHandlerTests
                     BeforeApply?.Invoke(requests);
                     Apply(requests);
                     Transactions.Add(requests);
+                    AfterCommit?.Invoke();
                     return Task.CompletedTask;
                 });
             Standing = new Integration.DataMutation.Ip.IpRenewalDecisionWriterTests.StandingRecords(Records, RecordWriter);
         }
+
+        /// <summary>Runs after a transaction has committed: a throw is a commit whose answer is lost.</summary>
+        public Action? AfterCommit { get; set; }
 
         /// <summary>W5's keyed standing records (IP's own stand-in for the Decision Record writer).</summary>
         public Dictionary<Guid, Entity> Records { get; } = [];
