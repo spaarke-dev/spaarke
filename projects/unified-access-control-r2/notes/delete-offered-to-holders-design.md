@@ -23,8 +23,12 @@ The button is a help for the user, not the protection. The server's check stays 
 
 ## 3. How
 - One shared helper answers "may this person delete these rows", as the signed-in user: the table right once per table, then the rows when the selection changes (at most 50 at a time, the answer kept while the selection stands).
-- **Check first, read-only on dev:** the exact request form for a row's rights, and its cost for 50 rows. If the browser can't ask reliably, the BFF answers instead: `RecordAccessGateEndpoint` is the pattern to extend.
-- `PrivilegeService.ts` is repaired and used, or removed. Not two helpers.
+- **Checked on dev, 2026-12-23, read-only, as an administrator:**
+  - Rights on a row: `RetrievePrincipalAccess` bound to the **user**, with the row as `Target`: 200, 0.24 s.
+  - 50 rows in one `$batch`: 200, all 50 answered, 1.0 s. So the browser can ask, and no BFF change is needed for screens inside Dataverse.
+  - The table right by name: `RetrieveUserPrivilegeByPrivilegeName`: 200, 0.33 s. The name uses the table's schema name.
+  - **Still to check:** the same requests as an ordinary user without the Delete right, and on a row they can't read.
+- `PrivilegeService.ts` binds the function to the **record**, which answers 404, so it always says "no rights". It is repaired and used, or removed. Not two helpers.
 - Deletes run one after another, or in small groups, and each answer is kept.
 
 ## 4. Tables with their own delete
@@ -45,7 +49,7 @@ Same rule, same helper: the document lists (`SemanticSearchControl`, `DocumentRe
 ## 6. Tests and guard
 - The six cases of section 2, each failing when its check is removed.
 - A source-scan guard: a client file that calls `deleteRecord` uses the helper or stands on a reviewed list with a reason. It starts from today's list.
-- Deploy: web resources only, on the owner's go. No role, no schema, and no BFF change unless section 3's check says so.
+- Deploy: web resources only, on the owner's go. No role, no schema, and no BFF change.
 
 ## 7. Order
-1. The read-only check on dev. 2. Helper and grid. 3. The other screens. 4. The Action delete, its own task.
+1. The check as an ordinary user. 2. Helper and grid. 3. The other screens. 4. The Action delete, its own task.
