@@ -4,7 +4,7 @@
 
 > **Last Updated**: 2026-12-23 (uac-r2). **LIVE 97 edd015abb0** (started 2026-12-23T13:13:26Z; GATE PASSED, p95 124 ms, all notices sent). Rollback = 96 (677b7e8079, `C:/wtdep96`).
 >
-> **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. The PC is at 100% CPU: pushes can time out, run them in the background.
+> **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. PC busy: pushes can time out.
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -24,7 +24,7 @@
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1): AGREED ed61ce8528, waits for the owner's yes there (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed (its switch-off test exists) plus the same case through the real close route.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
-- Intake #4478 is PR #4534: WAIT for their final head, then two passes (local_2df7a54d). They also fix the red "Dependencies audit" on every PR (Scriban.Signed, tests only; branch fix/scriban-ghsa-7jvp): don't start another.
+- Intake #4478 is PR #4534: WAIT for their final head, then two passes (local_2df7a54d). RELEASE ORDER: Decision wizard pages before any BFF build with it; they ask me before merging. They also fix the red "Dependencies audit" on every PR (Scriban.Signed, tests only; branch fix/scriban-ghsa-7jvp): don't start another.
 - Rules: 405n part 1 AGREED 4a787d0e35, its merge head after 405f (PlannerNumber 2); then part 2 (two).
 
 ## Merge heads AGREED, to land on the IP branch in this order
@@ -36,7 +36,7 @@
 
 ## Waiting for a peer (I check only the fix diff)
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
-- Rules 405n: the conflict texts already in base 9fabe1bed0 are read when the final heads of 405b part 2, 405f and 405i are merged in (compare with a clean merge).
+- Rules 405n: compare its final merge with a clean one.
 
 ## AGREED, waiting for their merge (owner's go in their session)
 rules script id lines 309a554240; one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP closing role LANDED on the IP branch 56d708c310 (live after DEF-40); IP row state 023114ad53; IP scope, zone and lease bce6068888 (follow-up read); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
