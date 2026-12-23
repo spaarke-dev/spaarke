@@ -26,10 +26,11 @@ When BOTH are in: one combined list to local_4d54f7e0, the IP part also to local
 1. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`; CI logs clean): two passes. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 2. **ebilling #4470**, d61a28b55f (export `r4470`; CI logs clean): one pass, incl. H11c, the workflow line, Write on the Procedure when adding a version.
 3. **Rules 405k** (37fcbddfa0..c4406fc40d, `r405k.diff`) with **405i** (37fcbddfa0..4ac972c75b, `r405i.diff`): one pass together, export to make. 405k: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the lower instruction levels in the fingerprint; the 405k fixtures of #4487 against c4406fc40d. 405i: source read, no objection.
-4. **IP W3 row state** (37fcbddfa0..11370648dc, `rrowstate.diff`, branch ip-r1/renewal-row-state): one pass; source read, no objection; full suites clean, size to come.
+4. **IP W3 row state** (37fcbddfa0..11370648dc, `rrowstate.diff`, branch ip-r1/renewal-row-state): one pass; source read, no objection; full suites clean, size +0.004 MB.
 5. **Rules 405f** (0d43e5b195..54c519af22, `r405f.diff`): one pass after 405k and 405i.
 6. **IP renewal history slice 2** (c9e480adf9..ef5f016c61, `rhist2.diff`, branch ip-r1/renewal-history): two passes, after 405c and the row state. W3 order; W5 judging only its own row (nothing from an unreadable row); the one Or query.
 7. **Rules 405b part 2**: two passes, only on the NEW head on top of the corrected part 1 (ignore f6fcbe6037).
+8. **Rules 405t** (import checks, 4ac972c75b..efb5c245d8 plus a coming fix: a repair post of identical content is reported, not refused): one pass after item 3.
 Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
@@ -46,7 +47,7 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 intake #4463 at 5d6fabbd80 (PR text edited first; send the SHA); rules #4476 at 19008bed15; IP history slice 1 at 6c132b846e; IP base-date check 50fc70db1b; IP import batch links 347c180f01; IP 064c-1 at 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Designs agreed, builds coming
-- **Rules:** 405s (two passes on s1 and s2, one on s3); 405k (one for slices 1, 3, 4; two for 5, 6, 6a, 7); 405h (two); 405m, 405n, 405o, 405q, 405r; 405t import checks (one); 405u confirm a held renewal (short shape first, then two, after 405n); 408b B1 (two); 412 routes PR #4473 (two). #4479 (four checks on the state code) must be live before "Cancelled" becomes active; tell rules-engine-r1 the owner's decision on question 2.
+- **Rules:** 405s (two passes on s1 and s2, one on s3); 405k (one for slices 1, 3, 4; two for 5, 6, 6a, 7); 405h (two); 405m, 405n, 405o, 405q, 405r; 405u confirm a held renewal (short shape first, then two, after 405n); 408b B1 (two); 412 routes PR #4473 (two). #4479 (four checks on the state code) must be live before "Cancelled" becomes active; tell rules-engine-r1 the owner's decision on question 2.
 - **IP:** field-security script (one); 064c-2 to -4; 064g-2; 064f; history slice 4 (two); a one-row read in `IpRenewalHistorySource` (small diff, after the slice 2 passes); date slices 1 (two) and 2 (one); DEF-46 and DEF-47 short shapes.
 - **Onboarding:** 4d-3, 4d-4 (two each); 4e owner derivation; 4f; task 049 script (two).
 - **Others:** intake #4439 shape, #4478; ebilling #4465 PR (one).
