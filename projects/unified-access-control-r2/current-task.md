@@ -32,13 +32,12 @@
 - Rules 405i + 405t (c487939c0b): 405t AGREE, 405i CHANGES (one finding), list sent; one new head.
 - IP history slice 2 (92e7dceba8): both passes done (pass 1 two findings, pass 2 AGREE), full list sent; one new head, fix diff only, then full suites and size.
 - Rules 405h slice 1 (050baccce7): CHANGES, three small fixes (repair procedure, names in the output, one test); one new head.
-- Rules 405f (54c519af22): CHANGES, one finding (the plan must name the level and service start of a standing instruction); one new head.
 - Rules 405b part 1 (b5a10e2ea5): CHANGES sent, new head coming.
 - Rules 405n: rulings given; two passes on the pushed head.
 - IP: full unit run on the four merges (4894fb7cd5, pushed on their branch, not on master).
 
 ## AGREED, waiting for their merge (owner's go in their session)
-rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; IP row state at 023114ad53; intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405f at a5cb698060 (its full ArchTests and size open); one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP row state at 023114ad53; intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Build 97
 Holds: onboarding 4d-1 8cfee13198, 4d-2 1ac46faa10; ebilling #4460 603949dc89, #4470 ca078b4984; rules #4487 c76d5cd3de, #4490 4e04483487 (live before the IP module), #4476 b52043428c; word-add-in #4488 1411adf3a6 (compare filing route times at the gate); Ontology asked for a BEFORE notice.
