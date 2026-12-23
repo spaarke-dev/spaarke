@@ -102,15 +102,15 @@ public class InheritedAccessPermissionTests
         // from the intermediate reaches the same core record.
         var checkedAny = 0;
         foreach (var table in RecordColumnSets.R1CoreAncestorColumns.Keys)
-        foreach (var (_, intermediate) in CoreAncestorTaxonomy.StampSourceColumns[table])
-        foreach (var (column, root) in CoreAncestorResolver.IntermediateRootColumns[intermediate])
-        {
-            if (!SecureChildLineage.IsRoot(root))
-                continue;
-            ParentLineage.ChildFiling[intermediate].Should().Contain(column, root, intermediate);
-            ParentLineage.ChildFiling.Should().NotContainKey(root, "a core record is always a top");
-            checkedAny++;
-        }
+            foreach (var (_, intermediate) in CoreAncestorTaxonomy.StampSourceColumns[table])
+                foreach (var (column, root) in CoreAncestorResolver.IntermediateRootColumns[intermediate])
+                {
+                    if (!SecureChildLineage.IsRoot(root))
+                        continue;
+                    ParentLineage.ChildFiling[intermediate].Should().Contain(column, root, intermediate);
+                    ParentLineage.ChildFiling.Should().NotContainKey(root, "a core record is always a top");
+                    checkedAny++;
+                }
 
         checkedAny.Should().BeGreaterThan(5);
     }
@@ -140,6 +140,7 @@ public class InheritedAccessPermissionTests
         InheritedPermission.FromTops([Standard, Limited, null]).Level.Should().Be(Limited);
         default(InheritedPermission).State.Should().Be(InheritedPermissionState.Undetermined);
         FluentActions.Invoking(() => InheritedPermission.NoParent.Level).Should().Throw<InvalidOperationException>();
+        InheritedPermission.NoParent.ToString().Should().Be("NoParent");
     }
 
     // ── The access record's text ──────────────────────────────────────────────────────────────────────────────────────
@@ -310,20 +311,32 @@ public class InheritedAccessPermissionTests
     }
 
     [Theory]
-    [MemberData(nameof(PairTables))]
-    public async Task AFilledLookupNoAnswerCovers_IsUndecided(string table)
+    [InlineData(Event, "sprk_matter", true)]
+    [InlineData(Communication, "sprk_matter", true)]
+    [InlineData(Event, "sprk_matter", false)]
+    [InlineData(Communication, "sprk_matter", false)]
+    [InlineData(Event, "sprk_project", true)]
+    public async Task AFilledLookupNoAnswerCovers_IsUndecided(string table, string stampType, bool anotherRecord)
     {
-        // A derivation other than the stamp fills a lookup: nothing was asked for the record it names.
+        // A derivation other than the stamp fills the matter. The invoice's own rows were loaded, but it names another matter, a
+        // project with the same id, or the same matter without being derived.
         var world = new World().Gives("sprk_invoice", InvoiceId, Standard);
+        world.Rows[new("sprk_invoice", InvoiceId)] = new(
+            anotherRecord ? CoreAncestorRowKind.Derived : CoreAncestorRowKind.ConflictingRoot,
+            [new CoreAncestorStamp(stampType, "sprk_regardingmatter", anotherRecord && stampType == "sprk_matter" ? ProjectId : MatterId)]);
         var registry = new RecordInvariantRegistry(
-            World.RowSevenEntries().Append(new InvariantEntry(table, 1, new Fills("sprk_regardingmatter", Ref("sprk_matter", MatterId)))),
+            World.RowSevenEntries().Concat(
+            [
+                new InvariantEntry(table, 1, new Fills("sprk_regardingmatter", Ref("sprk_matter", MatterId))),
+                new InvariantEntry(table, 1, new AsksForTheInvoice()),
+            ]),
             world.Loaders);
 
         var decision = (await registry.EvaluateAsync(
             table, [Create(table, ("sprk_regardinginvoice", Ref("sprk_invoice", InvoiceId)))], Context)).Single();
 
-        decision.IsAccepted.Should().BeFalse();
-        decision.DerivedValues.Should().BeEmpty();
+        decision.Code.Should().Be(Undecided);
+        decision.Column.Should().Be("sprk_regardingmatter");
     }
 
     [Theory]
@@ -389,37 +402,41 @@ public class InheritedAccessPermissionTests
         InvariantRow Moved(params (string, object?)[] stored) => Update(table, payload, stored);
         foreach (var level in new[] { Limited, Restricted })
         {
+            // The access record is not needed, so it need not be readable.
             var kept = await world.DecideRowSeven(
-                table, Moved((Level, new OptionSetValue(level)), (Record, AccessInheritance.OwnNarrowing(Restricted).Serialize())));
+                table, Update(table, payload, [(Level, new OptionSetValue(level))], ReadAllBut(table, Record)));
             kept.Code.Should().BeNull();
-            kept.DerivedValues.Should().BeEmpty("a load never overwrites a stored value");
+            kept.DerivedValues.Should().BeEmpty("a load never writes the level or the record of a stored row");
         }
 
-        var below = await world.DecideRowSeven(table, Moved((Level, new OptionSetValue(Standard))));
-        below.Code.Should().Be(Differs);
-        below.Column.Should().Be(Level);
+        // Standard is the column's default, so this is an ordinary row created under nothing; an empty one ranks the same.
+        foreach (var row in new[] { Moved((Level, new OptionSetValue(Standard))), Moved() })
+        {
+            var below = await world.DecideRowSeven(table, row);
+            below.Code.Should().Be(Differs);
+            below.Column.Should().Be(Level);
+            below.Reason.Should().Contain("File the record in Spaarke").And.Contain("do not change the level by hand");
+            below.DerivedValues.Should().BeEmpty();
+        }
+
         (await world.DecideRowSeven(table, Moved((Level, new OptionSetValue(7))))).Code.Should().Be(Undecided);
         (await world.DecideRowSeven(table, Update(table, payload, [], ReadAllBut(table, Level)))).Code.Should().Be(Undecided);
 
-        var empty = await world.DecideRowSeven(table, Moved());
-        empty.DerivedValues[Level].Should().Be(new OptionSetValue(Limited));
-        AssertTheBffChangesNothing(table, empty, [("sprk_matter", MatterId)], Limited);
+        var standard = new World().Gives("sprk_matter", MatterId, Standard);
+        foreach (var row in new[] { Moved((Level, new OptionSetValue(Standard))), Moved() })
+            (await standard.DecideRowSeven(table, row)).Should().Match<InvariantRowDecision>(d => d.IsAccepted && d.DerivedValues.Count == 0);
     }
 
     [Theory]
     [InlineData(Communication)]
     [InlineData(Document)]
-    public async Task AnEmptyStoredRecord_IsFilledOnlyBesideTheInheritedLevel(string table)
+    public async Task AStoredRowsOwnNarrowing_BesideAnEmptyLevel_IsNeverReplacedByTheInheritedOne(string table)
     {
-        var world = new World().Gives("sprk_matter", MatterId, Limited);
-        (string, object?)[] payload = [(Matter(table), Ref("sprk_matter", MatterId))];
+        var world = new World().Gives("sprk_matter", MatterId, Standard);
 
-        (await world.DecideRowSeven(table, Update(table, payload, [(Level, new OptionSetValue(Limited))])))
-            .DerivedValues.Keys.Should().Equal(Record);
-        (await world.DecideRowSeven(table, Update(table, payload, [(Level, new OptionSetValue(Restricted))])))
-            .DerivedValues.Should().BeEmpty("the stricter level may be the row's own, which only the job decides");
-        (await world.DecideRowSeven(table, Update(table, payload, [(Level, new OptionSetValue(Limited))], ReadAllBut(table, Record))))
-            .Code.Should().Be(Undecided);
+        (await world.DecideRowSeven(table, Update(table, [(Matter(table), Ref("sprk_matter", MatterId))],
+                [(Record, AccessInheritance.OwnNarrowing(Restricted).Serialize())])))
+            .DerivedValues.Should().BeEmpty();
     }
 
     [Theory]
@@ -429,8 +446,10 @@ public class InheritedAccessPermissionTests
         var world = new World().Gives("sprk_matter", MatterId, Standard).Gives("sprk_project", ProjectId, Restricted);
         (string, object?)[] payload = [(Matter(table), Ref("sprk_matter", MatterId))];
 
-        (await world.DecideRowSeven(table, Update(table, payload, [(Project(table), Ref("sprk_project", ProjectId))])))
-            .DerivedValues[Level].Should().Be(new OptionSetValue(Restricted));
+        (string, object?) limited = (Level, new OptionSetValue(Limited));
+        (await world.DecideRowSeven(table, Update(table, payload, [limited]))).Code.Should().BeNull();
+        (await world.DecideRowSeven(table, Update(table, payload, [limited, (Project(table), Ref("sprk_project", ProjectId))])))
+            .Code.Should().Be(Differs, "the stored project gives Restricted");
         var unread = await world.DecideRowSeven(table, Update(table, payload, [], ReadAllBut(table, Project(table))));
         unread.Code.Should().Be(Undecided);
         unread.Column.Should().Be(Project(table));
@@ -442,13 +461,9 @@ public class InheritedAccessPermissionTests
         // The stamp derivation reads the party lookups too, so supplying one can move the filing.
         var world = new World().GivesPair(MatterType, MatterId, Restricted);
         var row = Update(Event, [("sprk_regardingcontact", Ref("contact", ProjectId))],
-            [(IdColumn, MatterId.ToString("D")), (TypeColumn, Type())]);
+            [(IdColumn, MatterId.ToString("D")), (TypeColumn, Type()), (Level, new OptionSetValue(Limited))]);
 
-        var decision = await world.Decide(Event, row);
-
-        decision.Code.Should().BeNull();
-        decision.DerivedValues["sprk_regardingmatter"].Should().Be(Ref("sprk_matter", MatterId));
-        decision.DerivedValues[Level].Should().Be(new OptionSetValue(Restricted));
+        (await world.Decide(Event, row)).Code.Should().Be(Differs, "the filled matter gives Restricted");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -518,6 +533,16 @@ public class InheritedAccessPermissionTests
 
         public DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
             DerivationResult.Propose(new Dictionary<string, object?> { [column] = value });
+    }
+
+    private sealed class AsksForTheInvoice : IRowCheck
+    {
+        public string Name => "asks";
+
+        public IEnumerable<ReferenceFactRequest> FactsNeeded(InvariantRow row, InvariantWriteContext context) =>
+            [CoreAncestorStampCheck.IntermediateRow.For(CoreAncestorStampCheck.IntermediateKey("sprk_invoice", InvoiceId))];
+
+        public CheckResult Check(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) => CheckResult.Accept;
     }
 
     private sealed class World

@@ -24,6 +24,8 @@ public enum InheritedPermissionState
 /// records' values. A <see cref="RecordFilingLookups.ThreadTable"/> row with no regarding record is <see cref="NoParent"/>. A walk
 /// that cannot finish is <see cref="Undetermined"/>. A parent that does not exist is not an answer: the loader returns no entry, so
 /// the fact is absent.</para>
+/// <para><b>Every key gets an answer.</b> A pair can name a record that files nothing (a contact, an organization, a service
+/// request): the loader answers for it, and never throws, because a throw ends the whole call.</para>
 /// <para><b>An unknown level</b> at any top is <see cref="Undetermined"/>, never Standard.</para>
 /// </remarks>
 public readonly record struct InheritedPermission
@@ -64,6 +66,10 @@ public readonly record struct InheritedPermission
             ? new InheritedPermission(InheritedPermissionState.Found, level)
             : Undetermined;
     }
+
+    /// <summary>The state, and the level when there is one (the generated text would read <see cref="Level"/> and throw).</summary>
+    public override string ToString() =>
+        State == InheritedPermissionState.Found ? $"{State} {_level}" : State.ToString();
 }
 
 /// <summary>

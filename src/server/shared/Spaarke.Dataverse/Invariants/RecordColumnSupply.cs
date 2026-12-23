@@ -66,12 +66,13 @@ public static class RecordColumnSupply
                 ]),
                 (SourceOrStamp, [.. RecordColumnSets.CommunicationCoreAncestorColumns])),
             [RecordColumnSets.DocumentTable] = Of(
-                (Nobody, [ContainerColumn, .. RecordColumnSets.DocumentLinkColumns]),
+                (Nobody, [ContainerColumn, .. RecordColumnSets.DocumentLinkColumns, .. LinksWithNoFilingYet]),
                 (Inherited, [RecordColumnSets.AccessPermissionColumn, RecordColumnSets.DocumentAccessRecordColumn]),
                 (Source,
                 [
                     "sprk_assignedtoexternal", "sprk_assignedtointernal",
-                    .. FilingOnly(RecordColumnSets.DocumentTable).Except(RecordColumnSets.DocumentLinkColumns, StringComparer.OrdinalIgnoreCase),
+                    .. DocumentLinkFields.LogicalNames.Union(FilingOnly(RecordColumnSets.DocumentTable), StringComparer.OrdinalIgnoreCase)
+                        .Except(RecordColumnSets.DocumentLinkColumns, StringComparer.OrdinalIgnoreCase),
                 ])),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
@@ -82,6 +83,12 @@ public static class RecordColumnSupply
         ArgumentNullException.ThrowIfNull(column);
         return ByTable.TryGetValue(table, out var columns) && columns.TryGetValue(column, out var suppliers) ? suppliers : null;
     }
+
+    /// <summary>The document's links to an IP right and an IP family. No filing definition holds them yet, so what they give a
+    /// document cannot be told and a load refuses them, as on an event and a communication. Adding them to
+    /// <see cref="DocumentLinkFields"/> opens them.</summary>
+    private static IEnumerable<string> LinksWithNoFilingYet =>
+        new[] { "sprk_relatedipright", "sprk_relatedipfamily" }.Except(DocumentLinkFields.LogicalNames, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The communication columns only Spaarke sets, its thread among them (row 1 refuses them from a source).</summary>
     private static IReadOnlySet<string> OwnedCommunicationColumns =>
@@ -170,6 +177,6 @@ public sealed class ColumnSupplyCheck : IRowCheck
         return refused is null
             ? CheckResult.Accept
             : CheckResult.Reject(NotFromSourceCode, refused,
-                $"Column '{refused}' of a {_table} is never taken from a source row; omit it.");
+                $"Column '{refused}' of a {_table} is not taken from a source row; omit it.");
     }
 }

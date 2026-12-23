@@ -12,7 +12,8 @@ namespace Spaarke.ArchTests;
 /// <remarks>
 /// A source scan of <c>src/server/**</c> code text (line comments stripped): <c>AccessInheritanceFacts</c> is constructed only in
 /// the shared file and in the BFF record's <c>Serialize</c>; no other file calls <c>AccessInheritanceText.Write</c>; a
-/// target-typed <c>new(…)</c> passed to it is a call of it, so it is seen. A load calls <c>PlainInherited</c>, which takes no
+/// target-typed <c>new(…)</c> passed to it is a call of it, so it is seen, and so is a <c>using static</c> or an alias of either
+/// type, which would hide the call. A load calls <c>PlainInherited</c>, which takes no
 /// marker.
 /// </remarks>
 public sealed class AccessInheritanceTextWriterGuardTests
@@ -21,6 +22,7 @@ public sealed class AccessInheritanceTextWriterGuardTests
     private const string RecordFile = "src/server/api/Sprk.Bff.Api/Services/Access/SecureRootInheritance.Cascade.cs";
 
     private static readonly Regex Use = new(
+        @"\busing\s+(?:static\s+|\w+\s*=\s*)[\w.:]*\bAccessInheritance(?:Text|Facts)\s*;|" +
         @"\bAccessInheritanceText\s*\.\s*Write\b|\bnew\s+(?:[\w.]+\.)?AccessInheritanceFacts\b|\bAccessInheritanceFacts\b[^;{}]*\bwith\s*\{",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -60,6 +62,9 @@ public sealed class AccessInheritanceTextWriterGuardTests
     {
         Assert.Equal(1, UsesOutside("void M()\n{\n    var t = AccessInheritanceText.Write(new(p, false, f, false, o, true, false));\n}\n", null));
         Assert.Equal(1, UsesOutside("void M()\n{\n    var f = new Spaarke.Dataverse.Invariants.AccessInheritanceFacts(p, false, f, false, o, true, false);\n}\n", null));
+        Assert.Equal(1, UsesOutside("using static Spaarke.Dataverse.Invariants.AccessInheritanceText;\n", null));
+        Assert.Equal(1, UsesOutside("using Text = Spaarke.Dataverse.Invariants.AccessInheritanceText;\n", null));
+        Assert.Equal(0, UsesOutside("using Spaarke.Dataverse.Invariants;\n", null));
         Assert.Equal(0, UsesOutside("void M()\n{\n    // AccessInheritanceText.Write(facts);\n    var t = AccessInheritanceText.PlainInherited(p, f);\n    var (v, u) = AccessInheritanceText.Parse(t);\n}\n", null));
     }
 }

@@ -448,7 +448,7 @@ internal sealed class CoreAncestorStampJudgment
                     $"'{column}' of a {_table} does not match the record it is filed under ('{source.Column}'); "
                     + (want is null
                         ? "that record gives it none, so omit it; a stored value is corrected in Spaarke, not by a load."
-                        : "omit it and Spaarke fills it.")));
+                        : "omit it: Spaarke fills an empty one, and a different stored value is corrected in Spaarke, not by a load.")));
             }
 
             return StampOutcome.Of(Refuse(CoreAncestorStampCheck.StoredStampDiffersCode, column,

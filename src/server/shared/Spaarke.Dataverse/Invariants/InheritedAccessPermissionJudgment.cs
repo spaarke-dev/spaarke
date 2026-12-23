@@ -21,10 +21,11 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>Create.</b> The level is derived, Standard included, and on a table whose rows record their own narrowing
 /// (<see cref="RecordColumnSets.NarrowingRecordTables"/>) the plain inherited record with it
 /// (<see cref="AccessInheritanceText.PlainInherited"/>).</para>
-/// <para><b>Update.</b> Judged only when the payload can move the filing. A load never overwrites a stored value: an empty level is
-/// filled; a stored level below what the parents give is refused; one at or above it stays, because it may be the row's own
-/// narrowing, and the reconcile job settles it. A stored access record always stays; an empty one is filled only beside the level
-/// the parents give.</para>
+/// <para><b>Update.</b> Judged only when the payload can move the filing, and it only checks: the level and the record are written
+/// on a Create alone. A stored level below what the parents give is refused; one at or above it is accepted, and the reconcile job
+/// settles the value and its record, which hold the row's own narrowing. An empty stored level ranks as Standard. The refusal is met
+/// by ordinary rows too: the column's default is Standard, so a row created under nothing and filed later under a stricter record
+/// is refused until it is filed in Spaarke.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the BFF's <c>InheritedAccessPermission.ResolveAsync</c> and
 /// <c>DecideDocument</c>. Extension: they read Dataverse and live where the job cannot reference them; the ranking, the filing map
 /// and the record's text are shared with them. Cost of doing nothing: a record filed under a Restricted matter would load as
@@ -32,8 +33,6 @@ namespace Spaarke.Dataverse.Invariants;
 /// </remarks>
 internal sealed class InheritedAccessPermissionJudgment
 {
-    private const string LevelColumn = RecordColumnSets.AccessPermissionColumn;
-
     private const string RecordColumn = RecordColumnSets.DocumentAccessRecordColumn;
 
     private const string TypeColumn = RecordColumnSets.RegardingPairTypeColumn;
@@ -72,7 +71,7 @@ internal sealed class InheritedAccessPermissionJudgment
     }
 
     /// <summary>The columns this rule derives on the table.</summary>
-    internal IReadOnlyList<string> DerivedColumns => _recordsOwnNarrowing ? [LevelColumn, RecordColumn] : [LevelColumn];
+    internal IReadOnlyList<string> DerivedColumns => _recordsOwnNarrowing ? [RecordColumnSets.AccessPermissionColumn, RecordColumn] : [RecordColumnSets.AccessPermissionColumn];
 
     /// <summary>The facts <see cref="Judge"/> reads for <paramref name="row"/>, as handed in.</summary>
     internal IReadOnlyList<ReferenceFactRequest> FactsNeeded(InvariantRow row)
@@ -142,73 +141,69 @@ internal sealed class InheritedAccessPermissionJudgment
 
         return AccessPermissionLevels.MostRestrictive(levels) is { } level
             ? Settle(row, filed, level)
-            : InheritedOutcome.Of(Undecided(LevelColumn, "a record it is filed under gives it no known level"));
+            : InheritedOutcome.Of(Undecided(RecordColumnSets.AccessPermissionColumn, "a record it is filed under gives it no known level"));
     }
 
     /// <summary>What the row must hold, given that its parents give it <paramref name="level"/>.</summary>
-    private InheritedOutcome Settle(InvariantRow row, Filed filed, int level)
+    private InheritedOutcome Settle(InvariantRow row, Filed filed, int level) =>
+        row.Operation.Kind == InvariantOperationKind.Create ? SettleCreate(row, filed, level) : JudgeStored(row, level);
+
+    /// <summary>A new row holds the level its parents give and, where rows record their own narrowing, the record that says so.</summary>
+    private InheritedOutcome SettleCreate(InvariantRow row, Filed filed, int level)
     {
         var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
-        var held = level;
-        if (Supplies(row, LevelColumn))
+        if (!Supplies(row, RecordColumnSets.AccessPermissionColumn))
         {
-            // The derivation's own value on the second reading. No source supplies one (ColumnSupplyCheck).
-            if (row.Row[LevelColumn] is not OptionSetValue { Value: var supplied } || supplied != level)
+            derived[RecordColumnSets.AccessPermissionColumn] = new OptionSetValue(level);
+        }
+        else if (row.Row[RecordColumnSets.AccessPermissionColumn] is not OptionSetValue { Value: var supplied } || supplied != level)
+        {
+            return InheritedOutcome.Of(NotFromSource(RecordColumnSets.AccessPermissionColumn));
+        }
+
+        if (_recordsOwnNarrowing)
+        {
+            var plain = AccessInheritanceText.PlainInherited(filed.Parents.Select(p => (p.Table, p.Id)).ToList(), level);
+            if (!Supplies(row, RecordColumn))
             {
-                return InheritedOutcome.Of(Differs($"'{LevelColumn}' of a {_table} is not the level the records it is filed under give it; "
-                    + "omit it."));
-            }
-        }
-        else
-        {
-            var stored = row.Operation.ReadStored(LevelColumn);
-            switch (stored.State)
-            {
-                case StoredValueState.KnownEmpty:
-                    derived[LevelColumn] = new OptionSetValue(level);
-                    break;
-                case StoredValueState.Known when stored.Value is OptionSetValue { Value: var current }
-                                                 && AccessPermissionLevels.RankOf(current) >= 0:
-                    if (AccessPermissionLevels.RankOf(current) < AccessPermissionLevels.RankOf(level))
-                    {
-                        return InheritedOutcome.Of(Differs(
-                            $"The stored '{LevelColumn}' of a {_table} is less strict than the records it is now filed under give it, "
-                            + "and a load never overwrites it; correct the stored record in Spaarke first."));
-                    }
-
-                    held = current;
-                    break;
-                case StoredValueState.Known:
-                    return InheritedOutcome.Of(Undecided(LevelColumn, $"its stored '{LevelColumn}' is no known level"));
-                default:
-                    return InheritedOutcome.Of(Undecided(LevelColumn, $"the stored value of '{LevelColumn}' was not read"));
-            }
-        }
-
-        if (!_recordsOwnNarrowing)
-        {
-            return InheritedOutcome.Accepted(derived);
-        }
-
-        var plain = AccessInheritanceText.PlainInherited(filed.Parents.Select(p => (p.Table, p.Id)).ToList(), level);
-        if (Supplies(row, RecordColumn))
-        {
-            return row.Row[RecordColumn] is string text && text == plain
-                ? InheritedOutcome.Accepted(derived)
-                : InheritedOutcome.Of(CheckResult.Reject(InheritedAccessPermissionCheck.DiffersCode, RecordColumn,
-                    $"'{RecordColumn}' of a {_table} is not the record Spaarke writes for a row that only inherits; omit it."));
-        }
-
-        switch (row.Operation.ReadStored(RecordColumn).State)
-        {
-            case StoredValueState.Unread:
-                return InheritedOutcome.Of(Undecided(RecordColumn, $"the stored value of '{RecordColumn}' was not read"));
-            case StoredValueState.KnownEmpty when held == level:
                 derived[RecordColumn] = plain;
-                break;
+            }
+            else if (row.Row[RecordColumn] is not string text || text != plain)
+            {
+                return InheritedOutcome.Of(NotFromSource(RecordColumn));
+            }
         }
 
         return InheritedOutcome.Accepted(derived);
+    }
+
+    /// <summary>A stored row is only checked: its level is at least what its new parents give it.</summary>
+    private InheritedOutcome JudgeStored(InvariantRow row, int level)
+    {
+        if (Supplies(row, RecordColumnSets.AccessPermissionColumn))
+        {
+            return InheritedOutcome.Of(NotFromSource(RecordColumnSets.AccessPermissionColumn));
+        }
+
+        var stored = row.Operation.ReadStored(RecordColumnSets.AccessPermissionColumn);
+        var rank = stored.State switch
+        {
+            StoredValueState.KnownEmpty => AccessPermissionLevels.RankOf(null),
+            StoredValueState.Known when stored.Value is OptionSetValue { Value: var current } => AccessPermissionLevels.RankOf(current),
+            _ => -1,
+        };
+        if (rank < 0)
+        {
+            return InheritedOutcome.Of(Undecided(RecordColumnSets.AccessPermissionColumn,
+                $"the stored value of '{RecordColumnSets.AccessPermissionColumn}' was not read, or is no known level"));
+        }
+
+        return rank >= AccessPermissionLevels.RankOf(level)
+            ? InheritedOutcome.Accepted([])
+            : InheritedOutcome.Of(CheckResult.Reject(InheritedAccessPermissionCheck.DiffersCode, RecordColumnSets.AccessPermissionColumn,
+                $"The stored '{RecordColumnSets.AccessPermissionColumn}' of a {_table} is less strict than the records this load files "
+                + "it under give it, and a load never overwrites it. File the record in Spaarke, which sets the level; do not change "
+                + "the level by hand."));
     }
 
     /// <summary>What was loaded for <paramref name="parent"/>, under its table and id or under the pair that names it.</summary>
@@ -305,8 +300,9 @@ internal sealed class InheritedAccessPermissionJudgment
 
     private static InheritedPermissionKey KeyOf(RegardingPair pair) => InheritedPermissionKey.OfPair(pair.TypeId, pair.RecordId);
 
-    private static CheckResult Differs(string reason) =>
-        CheckResult.Reject(InheritedAccessPermissionCheck.DiffersCode, LevelColumn, reason);
+    private CheckResult NotFromSource(string column) =>
+        CheckResult.Reject(InheritedAccessPermissionCheck.DiffersCode, column,
+            $"'{column}' of a {_table} comes from the records it is filed under, never from a load; omit it.");
 
     private CheckResult Undecided(string column, string why) =>
         CheckResult.Reject(InheritedAccessPermissionCheck.UndecidedCode, column,

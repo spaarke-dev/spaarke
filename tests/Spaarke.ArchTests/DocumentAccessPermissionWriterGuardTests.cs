@@ -119,6 +119,11 @@ public class DocumentAccessPermissionWriterGuardTests
             "DecideNewDocumentAccessPermissionAsync (as BindInCreateAccessPermission), over the document's own staged value and its " +
             "staged parents, and is written with that decision's record in the same create; an undecided value leaves the document " +
             "unfiled with none of it written (condition 5)."),
+        new Writer("src/server/shared/Spaarke.Dataverse/Invariants/InheritedAccessPermissionJudgment.cs", "SettleCreate",
+            "data-onboarding task 015 slice 4d-3 (contract row 7; uac-r2 reviews): the bulk load's value for a NEW row, never a " +
+            "stored one. It does not call DecideDocument, which the load cannot reference. The value is the inherited one, with the " +
+            "plain inherited record (AccessInheritanceText.PlainInherited) in the same create, and a load carries no own narrowing. " +
+            "InheritedAccessPermissionTests holds that DecideDocument over the loaded row writes neither the value nor the record."),
     };
 
     private static readonly IReadOnlyList<Writer> NonDocumentWriters = new[]

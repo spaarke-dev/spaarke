@@ -20,8 +20,12 @@ public class RecordColumnSupplyTests
 
     private static readonly IReadOnlyDictionary<string, string> Folders = new Dictionary<string, string>
     {
-        ["contact"] = "Contact", ["sprk_matter"] = "sprk_Matter", ["sprk_project"] = "sprk_Project", ["sprk_event"] = "sprk_Event",
-        ["sprk_communication"] = "sprk_Communication", ["sprk_document"] = "sprk_Document",
+        ["contact"] = "Contact",
+        ["sprk_matter"] = "sprk_Matter",
+        ["sprk_project"] = "sprk_Project",
+        ["sprk_event"] = "sprk_Event",
+        ["sprk_communication"] = "sprk_Communication",
+        ["sprk_document"] = "sprk_Document",
     };
 
     public static TheoryData<string> Tables()
@@ -50,6 +54,8 @@ public class RecordColumnSupplyTests
         var governed = SchemaColumns(table).Where(column =>
             column is Level or RecordColumnSets.DocumentAccessRecordColumn or RecordColumnSupply.ContainerColumn
             || column.StartsWith("sprk_assigned", StringComparison.Ordinal)
+            || (table == RecordColumnSets.DocumentTable
+                && (column.StartsWith("sprk_related", StringComparison.Ordinal) || DocumentLinkFields.LogicalNames.Contains(column)))
             || (RecordColumnSets.R1RegardingPairTables.Contains(table)
                 && column is RecordColumnSets.RegardingPairIdColumn or RecordColumnSets.RegardingPairTypeColumn)
             || (RecordFilingLookups.ByTable.TryGetValue(table, out var filing) && filing.Any(l => l.Column == column))
@@ -109,6 +115,14 @@ public class RecordColumnSupplyTests
             .IsAccepted.Should().BeTrue();
     }
 
+    [Fact]
+    public void ADocumentsIpLinks_AreRefused_WhileNoFilingDefinitionHoldsThem()
+    {
+        foreach (var column in new[] { "sprk_relatedipright", "sprk_relatedipfamily" })
+            RecordColumnSupply.For("sprk_document", column)!.FromSource.Should().Be(DocumentLinkFields.LogicalNames.Contains(column));
+        RecordColumnSupply.For("sprk_document", "sprk_relatedservicerequest")!.FromSource.Should().BeTrue();
+    }
+
     [Theory]
     [InlineData("sprk_event", Level, "InheritedAccessPermission", true)]
     [InlineData("sprk_event", Level, "SomethingElse", false)]
@@ -119,6 +133,8 @@ public class RecordColumnSupplyTests
     [InlineData("sprk_event", "sprk_regardinginvoice", "CoreAncestorStamp", false)]
     [InlineData("sprk_event", RecordColumnSets.RegardingPairIdColumn, "CoreAncestorStamp", false)]
     [InlineData("sprk_document", "sprk_matter", "CoreAncestorStamp", false)]
+    [InlineData("sprk_document", "sprk_relatedservicerequest", "SomethingElse", false)]
+    [InlineData("sprk_document", "sprk_relatedipright", "SomethingElse", false)]
     [InlineData("sprk_document", Level, "InheritedAccessPermission", true)]
     [InlineData("sprk_document", Level, "SomethingElse", false)]
     [InlineData("sprk_matter", Level, "InheritedAccessPermission", false)]

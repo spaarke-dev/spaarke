@@ -822,7 +822,7 @@ public class CoreAncestorStampTests
 
         var other = await Refused(
             table, Create(table, source, (MatterColumn, Ref("sprk_matter", MatterB))), world, Mismatch, MatterColumn);
-        other.Reason.Should().Contain("omit it and Spaarke fills it").And.NotContain("gives it none");
+        other.Reason.Should().Contain("omit it: Spaarke fills an empty one").And.NotContain("gives it none");
         var none = await Refused(table,
             Create(table, source, (ServiceRequestColumn, Ref("sprk_servicerequest", ServiceRequestA))),
             world, Mismatch, ServiceRequestColumn);

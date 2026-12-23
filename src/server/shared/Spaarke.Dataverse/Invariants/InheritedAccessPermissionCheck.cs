@@ -9,8 +9,8 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>Stated differences from the BFF.</b></para>
 /// <list type="bullet">
 /// <item>What cannot be told is refused. The BFF writes nothing and the reconcile job looks again.</item>
-/// <item>A stored level is never overwritten: one below what the new parents give is refused, one above it waits for the reconcile
-/// job. The BFF writes the new one.</item>
+/// <item>An Update writes neither the level nor the record: a stored level below what the new parents give is refused, and one at or
+/// above it waits for the reconcile job. The BFF writes the new one.</item>
 /// <item>A row is judged against its parents as stored before the chunk, so parents load first, in an earlier chunk.</item>
 /// </list>
 /// <para><b>Component justification (CLAUDE.md §11).</b> As the judgment's.</para>
