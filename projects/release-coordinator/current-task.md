@@ -29,6 +29,7 @@ Merged to master after `b52043428c` (the master base of the live BFF build) and 
 | #4463, #4450 signals fixes | BFF | intake-pipeline-r1 session (signals) |
 | #4480 reminder sweep | BFF | spaarke-rules-engine-r1 |
 | #4499 deploy workflow dev option | `deploy-bff-api.yml` (no server code) | claude-code-autonomy-r1 |
+| #4535 one rule index (merged 2026-12-23, `b98af7b13f`) | BFF | spaarke-rules-engine-r1 |
 | #4513 task 405h | BFF + Dataverse solution files | spaarke-rules-engine-r1 |
 | #4521 405h solution | Dataverse solution / web resources | spaarke-rules-engine-r1 |
 | #4519 document pointer settings | Provisioning control plane service (not the BFF) | customer-provisioning-orchestration-r1 |
