@@ -7,8 +7,11 @@ namespace Sprk.Bff.Api.Services.Access;
 /// <c>CommunicationEndpoints.RefileCommunicationAsync</c>, handed down the re-file explicitly; never kept past it.
 /// </summary>
 /// <remarks>
-/// <para><b>A removal never waits.</b> A document is added only when it is shared with nobody and the re-stamp just before listed
-/// what is filed under it and found nothing (<see cref="SecureChildReconciler"/>), so the only thing left for later is a grant.</para>
+/// <para><b>Without a fault no removal waits past this change.</b> A document is added only when it is shared with nobody and the
+/// re-stamp just before listed what is filed under it and found nothing (<see cref="SecureChildReconciler"/>), so on the document
+/// itself only a grant waits. The re-stamp does not read every table (file versions, for one), so a row under it can hold a share
+/// that must come off; the later walk removes it, and walks each document on its own when the shared walk stopped at its row cap.
+/// After a fault such a removal can wait for the two-minute share job.</para>
 /// <para><b>Never lost.</b> The walk after the communication's re-file takes them (<see cref="TakeAll"/>); whatever is still here
 /// when the handler ends, by any path, is walked in its <c>finally</c>
 /// (<see cref="SecureChildReconciler.WalkDeferredFamiliesAsync"/>). Known limit: a row filed under such a document in a table the
@@ -21,7 +24,12 @@ internal sealed class DeferredFamilyWalks
 {
     private readonly List<(string Table, Guid Id)> _rows = [];
 
-    public void Add(string table, Guid id) => _rows.Add((table, id));
+    /// <summary>Adds a row once, however often the change files it again before the walk.</summary>
+    public void Add(string table, Guid id)
+    {
+        if (!_rows.Contains((table, id)))
+            _rows.Add((table, id));
+    }
 
     /// <summary>The rows added since the last call; they are the caller's to walk now.</summary>
     public IReadOnlyList<(string Table, Guid Id)> TakeAll()

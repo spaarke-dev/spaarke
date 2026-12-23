@@ -569,6 +569,150 @@ public sealed class FilingRouteOwnerLookupCacheTests
             .Should().BeEquivalentTo(documents.Where(d => d != unread));
     }
 
+    /// <summary>A hundred versions under a waiting document fill the shared walk: what is filed under the email is still brought
+    /// into line in the same change, its removal included.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManyRowsUnderAWaitingDocument_DoNotHoldBackARemovalUnderTheEmail(bool asTheRoute)
+    {
+        var filing = new Filing(OldMatter);
+        var todo = Row(1);
+        filing.World.Shares.Add("sprk_todo", todo, ("sprk_regardingcommunication", new EntityReference("sprk_communication", CommunicationId)));
+        filing.SharedButHidden("sprk_todo", todo);
+        for (var i = 0; i < ExternalTeamShareSynchronizer.MaxInlineFamilyRows; i++)
+            filing.World.Shares.Add("sprk_fileversion", Row(1000 + i), ("sprk_document", new EntityReference("sprk_document", Eml)));
+
+        Status(await filing.ChangeToAsync(NewMatter, asTheRoute)).Should().Be(StatusCodes.Status204NoContent);
+
+        filing.IsStillShared("sprk_todo", todo).Should().BeFalse();
+        filing.ReconcilerLog.Should().NotContain(l => l.Contains("RowFaulted", StringComparison.Ordinal), "a cap is not a fault");
+    }
+
+    /// <summary>A hundred participants of the email fill the shared walk: a version under each document that waited still loses the
+    /// share it must lose. Each document's own walk is capped too, as before, and that uses up nothing of the bound after a fault.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManyRowsUnderTheEmail_DoNotHoldBackARemovalUnderAWaitingDocument(bool asTheRoute)
+    {
+        var filing = new Filing(OldMatter).WithAttachments(Attachments);
+        Guid[] documents = [Eml, .. Attachments];
+        var under = documents.Select((document, i) => (Document: document, Version: Row(2 + i))).ToArray();
+        foreach (var (document, version) in under)
+        {
+            filing.World.Shares.Add("sprk_fileversion", version, ("sprk_document", new EntityReference("sprk_document", document)));
+            filing.SharedButHidden("sprk_fileversion", version);
+            for (var i = 0; i < ExternalTeamShareSynchronizer.MaxInlineFamilyRows; i++)
+                filing.World.Shares.Add("sprk_fileversion", Guid.NewGuid(), ("sprk_document", new EntityReference("sprk_document", document)));
+        }
+
+        for (var i = 0; i < ExternalTeamShareSynchronizer.MaxInlineFamilyRows; i++)
+        {
+            filing.World.Shares.Add("sprk_communicationparticipant", Row(2000 + i),
+                ("sprk_communication", new EntityReference("sprk_communication", CommunicationId)));
+        }
+
+        Status(await filing.ChangeToAsync(NewMatter, asTheRoute)).Should().Be(StatusCodes.Status204NoContent);
+
+        under.Where(u => filing.IsStillShared("sprk_fileversion", u.Version)).Should().BeEmpty();
+    }
+
+    /// <summary>Known limit (uac-r2): a table under the document stops answering after the document's own step. The removal under it
+    /// is not made in the change; a Warning names the document, and the share job's walk of it removes the share.</summary>
+    [Fact]
+    public async Task AFaultAfterTheDocumentsStep_LeavesARemovalUnderIt_ToTheShareJob_AndSaysSo()
+    {
+        var filing = new Filing(OldMatter);
+        var version = Row(3);
+        filing.World.Shares.Add("sprk_fileversion", version, ("sprk_document", new EntityReference("sprk_document", Eml)));
+        filing.SharedButHidden("sprk_fileversion", version);
+        filing.OnShareRead = () => filing.World.Shares.FailingQueriesOf("sprk_agreement");
+
+        await filing.ChangeToAsync(NewMatter, asTheRoute: true);
+
+        filing.IsStillShared("sprk_fileversion", version).Should().BeTrue("the limit: the change could not walk what is under the document");
+        filing.ReconcilerLog.Should().Contain(l => l.StartsWith("Warning ", StringComparison.Ordinal)
+            && l.Contains(Eml.ToString(), StringComparison.Ordinal) && l.Contains("the two-minute share job finishes them", StringComparison.Ordinal));
+
+        filing.OnShareRead = null;
+        filing.World.Shares.ClearQueryFaults();
+        await filing.WalkAsTheShareJobAsync("sprk_document", Eml);
+        filing.IsStillShared("sprk_fileversion", version).Should().BeFalse();
+    }
+
+    /// <summary>The email's removal fails once in the shared walk: the email is walked again on its own, and the share is gone.</summary>
+    [Fact]
+    public async Task TheEmailsFailedRemoval_IsMadeByItsOwnWalk()
+    {
+        var filing = new Filing(OldMatter).WithAttachments(Attachments);
+        filing.SharedButHidden("sprk_communication", CommunicationId);
+        filing.FailsOnce = $"RevokeAccessAsync sprk_communications {CommunicationId}";
+
+        await filing.ChangeToAsync(NewMatter, asTheRoute: true);
+
+        filing.FailsOnce.Should().BeNull("the first removal failed");
+        filing.IsStillShared("sprk_communication", CommunicationId).Should().BeFalse();
+    }
+
+    /// <summary>A document whose shares cannot be read may hold one that must come off: it never waits for the email's walk.</summary>
+    [Fact]
+    public async Task ADocumentWhoseSharesCannotBeRead_NeverJoinsTheEmailsWalk()
+    {
+        var filing = new Filing(OldMatter);
+        filing.World.ShareTable.FailBatchReadsOf = "sprk_document";
+
+        var rounds = await filing.WalkRoundsOfAsync(NewMatter, asTheRoute: true);
+
+        rounds.Should().NotContain(r => r.Below.SetEquals(new[] { CommunicationId, Eml }));
+    }
+
+    [Fact]
+    public void ADocumentThatIsFiledTwice_WaitsOnce()
+    {
+        var waiting = new DeferredFamilyWalks();
+        waiting.Add("sprk_document", Eml);
+        waiting.Add("sprk_document", Eml);
+
+        waiting.TakeAll().Should().Equal(("sprk_document", Eml));
+        waiting.TakeAll().Should().BeEmpty();
+    }
+
+    /// <summary>The check that a change may leave a Secure record goes over the same rows more than once and keeps the ones it found.
+    /// A row that was missing is not kept: each pass over the email's own former filing asks for it again.</summary>
+    [Theory]
+    [InlineData("sprk_matter", "sprk_regardingmatter")]
+    [InlineData("sprk_invoice", "sprk_regardinginvoice")]
+    public async Task TheExitCheck_AsksAgainForARowThatWasMissing(string table, string column)
+    {
+        var missing = Row(77);
+        var filing = new Filing(OldMatter);
+        filing.World.Directory.Write("sprk_communication", CommunicationId, new() { [column] = new EntityReference(table, missing) });
+
+        Status(await filing.ChangeToWithoutAnInvoiceAsync(NewMatter)).Should().Be(StatusCodes.Status204NoContent);
+
+        filing.ResolverReads.Count(r => r.StartsWith($"{table} where {table}id Equal {missing}", StringComparison.Ordinal))
+            .Should().Be(2, "once for all that files the email, once for the email's own lookups");
+    }
+
+    /// <summary>What the later walk saves for an ordinary email with five attachments: each of its six documents had a walk of its
+    /// own, and the email's went over them again.</summary>
+    [Fact]
+    public async Task TheFilingPatch_OfAnEmailWithFiveAttachments_WalksOnce()
+    {
+        (await Of(asTheRoute: false)).Should().Be((7, 449));
+        (await Of(asTheRoute: true)).Should().Be((1, 243));
+
+        static async Task<(int Walks, int Reads)> Of(bool asTheRoute)
+        {
+            var filing = new Filing(OldMatter).WithAttachments([.. Attachments, Row(8), Row(9)]);
+            await filing.ChangeToAsync(NewMatter, asTheRoute);
+            return (filing.Reads.Count(r => r == "businessunit where name Equal External Collaborators"), filing.Reads.Count);
+        }
+    }
+
+    private static Guid Row(int n) => Guid.Parse($"16616616-0000-4000-9000-{n:D12}");
+
     private const string SharesFault = "Test: this document's shares could not be read.";
 
     /// <summary>A confirm alone moves no parent of the email, so no walk of the email's family follows: the document it files is
@@ -812,7 +956,7 @@ public sealed class FilingRouteOwnerLookupCacheTests
         /// <summary>Rows the external visibility decision hides, wherever they are filed.</summary>
         public HashSet<Guid> HiddenFromTheExternalTeam { get; } = new();
 
-        /// <summary>What the reconciler logged, without the exceptions it attached.</summary>
+        /// <summary>What the reconciler logged, each line after its level, without the exceptions it attached.</summary>
         public List<string> ReconcilerLog { get; } = new();
 
         /// <summary>A warning with this text faults the route's logger: a step that throws there.</summary>
@@ -1004,6 +1148,12 @@ public sealed class FilingRouteOwnerLookupCacheTests
             PatchAsync(
                 new() { ["sprk_RegardingMatter@odata.bind"] = matter is { } to ? $"/sprk_matters({to:D})" : null }, asTheRoute, cache);
 
+        /// <summary>The change, taking the email off any invoice too.</summary>
+        public Task<IResult> ChangeToWithoutAnInvoiceAsync(Guid matter) =>
+            PatchAsync(
+                new() { ["sprk_RegardingMatter@odata.bind"] = $"/sprk_matters({matter:D})", ["sprk_RegardingInvoice@odata.bind"] = null },
+                asTheRoute: true);
+
         /// <summary>The change as the pane sends it: the matter with the record pair (its type and id) that names it.</summary>
         public Task<IResult> ChangeWithItsPairToAsync(Guid matter, bool asTheRoute)
         {
@@ -1125,6 +1275,19 @@ public sealed class FilingRouteOwnerLookupCacheTests
             World.Shares.Set("sprk_document", Eml, "sprk_matter", null);
             return this;
         }
+
+        /// <summary>The external team holds a share on this row, and the decision hides the row: the share must come off.</summary>
+        public void SharedButHidden(string table, Guid id)
+        {
+            World.ShareTable.Seed(table, id, DataversePrincipalRef.Team(ExternalTeam), 1);
+            HiddenFromTheExternalTeam.Add(id);
+        }
+
+        public bool IsStillShared(string table, Guid id) =>
+            World.ShareTable.MaskOf(table, id, DataversePrincipalRef.Team(ExternalTeam)) is > 0;
+
+        /// <summary>The walk the two-minute share job makes of a changed row: the same engine, with the job's own cap and no cache.</summary>
+        public Task WalkAsTheShareJobAsync(string table, Guid id) => _external.SyncFamiliesAsync([(table, id)], "job", CancellationToken.None);
 
         /// <summary>More documents of the email, attachments of it, filed where it is.</summary>
         public Filing WithAttachments(params Guid[] documents)
@@ -1361,7 +1524,7 @@ public sealed class FilingRouteOwnerLookupCacheTests
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            lines.Add(formatter(state, exception));
+            lines.Add(level + " " + formatter(state, exception));
     }
 
     private sealed class FaultingLogger(string text, Action before) : ILogger

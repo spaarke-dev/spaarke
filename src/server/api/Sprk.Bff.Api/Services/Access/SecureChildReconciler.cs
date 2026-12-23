@@ -618,13 +618,16 @@ public sealed class SecureChildReconciler
     /// <summary>
     /// Task 166: <see cref="SyncExternalTeamFamilyAsync"/> for a re-filed communication (<paramref name="moved"/>; null: the walk in
     /// the handler's <c>finally</c>) and the documents that waited for it, in one walk. One walk reads several rows of a table in one
-    /// question, so a row that faults takes the others with it: after such a fault each row is walked on its own, up to a bound.
+    /// question, so a row that faults takes the others with it; and one walk has one cap on the rows it finds, so a large family
+    /// under one row can keep it from what is filed under another. After either, each row is walked on its own.
     /// </summary>
     /// <remarks>
-    /// <para><b>The bound</b> (uac-r2): no further walk after a prerequisite could not be read, which is no single row's fault; else
-    /// none after the second waiting document that faults. The two-minute share job takes the rest. It rests on what may wait: a
-    /// document joins only when the strict share read showed it shared with nobody and nothing is filed under it
-    /// (<see cref="DeferredFamilyWalks"/>), so what the job is left is a grant, never a removal.</para>
+    /// <para><b>The bound after a fault</b> (uac-r2): no further walk after a prerequisite could not be read, which is no single
+    /// row's fault; else none after the second waiting document that faults. The two-minute share job takes the rest.</para>
+    /// <para><b>Without a fault no removal waits; after a fault, one under a waiting document can.</b> The document itself is shared
+    /// with nobody, so only a grant waits on it. But the re-stamp that found nothing under it does not read every table (a file
+    /// version is one it does not), so a row under it can hold a share that must come off. When the walks fault, the share job
+    /// removes it. That limit is accepted; the Warning of the walk names the row it started from.</para>
     /// <para><b>The communication is not bounded by its documents.</b> It can hold shares to remove, so it comes first, and its own
     /// fault does not count: its walk reads the same documents, so one bad document faults both.</para>
     /// </remarks>
@@ -639,32 +642,40 @@ public sealed class SecureChildReconciler
         var outcome = await SyncInOneWalkAsync(all, trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
         if (outcome == FamilyWalk.Done || all.Length == 1)
             return;
-        if (outcome == FamilyWalk.RowFaulted && moved is { } row)
+        if (outcome != FamilyWalk.PrerequisiteUnread && moved is { } row)
             outcome = await SyncInOneWalkAsync([row], trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
 
         var walked = 0;
         for (var faults = 0; outcome != FamilyWalk.PrerequisiteUnread && faults < MaxFaultingWaitingDocuments && walked < waiting.Count; walked++)
         {
             outcome = await SyncInOneWalkAsync([waiting[walked]], trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
-            if (outcome != FamilyWalk.Done)
+            if (outcome == FamilyWalk.RowFaulted)
                 faults++;
         }
 
         if (walked < waiting.Count)
         {
             _logger.LogWarning("[SECURE-CHILD-RECONCILE] ({Trigger}): {Count} document(s) were not walked on their own after {Outcome}; " +
-                "the two-minute share job grants what they are due.", trigger, waiting.Count - walked, outcome);
+                "the two-minute share job finishes them, removals under them included: {Documents}.", trigger, waiting.Count - walked,
+                outcome, string.Join(",", waiting.Skip(walked).Take(MaxDocumentsNamed).Select(d => d.Id.ToString("D"))));
         }
     }
 
     /// <summary>The waiting documents that may fault on their own before the rest are left to the two-minute share job.</summary>
     private const int MaxFaultingWaitingDocuments = 2;
 
+    /// <summary>The most documents one log line names.</summary>
+    private const int MaxDocumentsNamed = 20;
+
     /// <summary>How one walk ended, for <see cref="SyncWithWaitingDocumentsAsync"/>.</summary>
     private enum FamilyWalk
     {
-        /// <summary>No fault (a walk that only stopped at its row cap is not one).</summary>
+        /// <summary>Every row found was brought into line.</summary>
         Done,
+
+        /// <summary>No fault, but the walk stopped at its row cap, so rows filed under its starting rows were not looked at. For one
+        /// starting row that is as before task 166: the share job walks the rest.</summary>
+        Capped,
 
         /// <summary>A read or write of some row faulted.</summary>
         RowFaulted,
@@ -696,6 +707,7 @@ public sealed class SecureChildReconciler
 
             return result.Status == ExternalTeamShareStatus.Failed ? FamilyWalk.PrerequisiteUnread
                 : result.Failures > 0 ? FamilyWalk.RowFaulted
+                : result.WalkAgain.Count > 0 ? FamilyWalk.Capped
                 : FamilyWalk.Done;
         }
         catch (Exception ex) // never throws, not even for cancellation: the caller's next step (the gate) must run (F4)
@@ -1475,7 +1487,7 @@ public sealed class SecureChildReconciler
     /// <see langword="null"/> and <see langword="false"/> are exactly the overload above.
     /// <para><paramref name="deferredWalks"/>: that change's documents walked with the communication's own family. A document joins
     /// them instead of being walked here only when <paramref name="nothingFiledUnder"/> (the re-stamp just before looked and found
-    /// nothing) and, read here, it is shared with nobody: a share that must come off never waits for the later walk.</para>
+    /// nothing) and, read here, it is shared with nobody: a share on the document that must come off never waits for the later walk.</para>
     /// </summary>
     internal Task<SecureChildReconcileReport?> AfterRefileAsync(
         string childLogicalName, Guid childId, Func<Task<bool>> wasIsolated, RefileThreadStep thread,
