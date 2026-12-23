@@ -25,13 +25,13 @@
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met when 405n part 1 lands. A build with this branch still needs IP's live steps and a master merge I read.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
-- Intake #4534: AGREED 40b66fbb23; merge only after the coordinator fixes the build 98 commit. RELEASE ORDER: merge, wizard pages, then a BFF build. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
+- Intake #4534: AGREED 40b66fbb23; merge when CI is clean. RELEASE ORDER: merge, wizard pages, then a BFF build. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
 - Rules 405n part 1: AGREED 39c1b77da7 if the run is clean, every test project named (local_4d54f7e0); then part 2 (two passes).
 
 ## Merge heads AGREED, to land on the IP branch in this order
 LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 34f916883f landed. Next: 405n part 1. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
-**Build 98 = master plus contracts-r2's branch** (#4397, AGREED c74cfd9167; dev has carried it since 89; from master alone once it is merged). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
+**Build 98 = master only, after #4397 is merged** (AGREED c74cfd9167; its master merge head comes to me). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
 **CI rule:** since #4518 (e36ae2fda5) read the unit-test verdict in Router; "no verdict" is not a pass. For older CI runs read each "Full Unit Tests" job LOG for "Failed!". PRs on the IP branch have no CI.
 
