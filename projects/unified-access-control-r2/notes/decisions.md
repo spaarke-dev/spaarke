@@ -2883,3 +2883,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 CI: the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests; a CI claim now needs the job log read. This corrects the green entry for #4460 at b304dcc364.
 - 2026-12-22 ebilling #4460 pass 2: CHANGES (golden file, one test, one older answer in the finance filter). Check the diff only.
 - 2026-12-22 CI job logs read for #4463, #4480, #4443 and #4437: no failing test. Build 96 was tested in full locally and does not depend on this.
+- 2026-12-22 IP W3 expected row state (91f1b07f8e, on 405c): shape accepted (state compared under the lease, before the row is judged; a difference is retryable and writes nothing; a failed state read is Unavailable; a row without a version is Unavailable). One pass after 405c. The 405n guard reads the state BEFORE its own facts and hands that same state to the write.
