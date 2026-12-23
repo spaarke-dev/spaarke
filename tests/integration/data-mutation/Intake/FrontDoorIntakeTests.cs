@@ -309,6 +309,35 @@ public sealed class FrontDoorIntakeTests
     }
 
     [Fact]
+    public async Task Submit_AConcurrentSubmitWithOtherDocumentsCreatedTheRunAndThisOneTimesOut_IsUnavailable_AndLeavesThatRunAlone()
+    {
+        // #4546: the run at the id holds the other submit's documents. Accepted would drop this submit's documents without a word.
+        var bed = Bed();
+        using var caller = new CancellationTokenSource();
+        bed.Dataverse.Mock
+            .Setup(s => s.CreateAsync(It.Is<Entity>(e => e.LogicalName == IntakeRunStore.RunEntity), It.IsAny<CancellationToken>()))
+            .Returns((Entity entity, CancellationToken _) =>
+            {
+                entity[IntakeRunStore.RunState] = entity.GetAttributeValue<string>(IntakeRunStore.RunState).Replace($"{First:D}", $"{Second:D}");
+                bed.Dataverse.Seed(entity);
+                caller.Cancel();
+                throw new OperationCanceledException(caller.Token);
+            });
+
+        var result = await Submit(bed, [First], ct: caller.Token);
+
+        result.Outcome.Should().Be(FrontDoorSubmitOutcome.Unavailable);
+        bed.Run(RunId).State.SubjectDocumentIds.Should().Equal(Second);
+        bed.Run(RunId).State.Held.Should().BeNull();
+        bed.Run(RunId).State.Claim.Should().BeNull();
+        bed.Enqueued.Should().BeEmpty();
+        (await bed.Store.ReadRequestAsync(IntakeRunTestBed.RequestId, CancellationToken.None))!.CurrentRunId.Should().BeNull();
+
+        // The retry gets the honest answer.
+        (await Submit(bed, [First])).Outcome.Should().Be(FrontDoorSubmitOutcome.AlreadySubmitted);
+    }
+
+    [Fact]
     public async Task Submit_TheRequestCannotBeRead_IsUnavailable_AndWritesNothing()
     {
         var bed = Bed();
