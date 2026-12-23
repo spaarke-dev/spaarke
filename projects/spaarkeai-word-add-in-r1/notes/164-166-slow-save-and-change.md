@@ -45,5 +45,6 @@ Expected after steps 1 and 2: a Change of about 18-20 s. Going lower needs finis
 ## Task 166 step 2: known limits after a fault (agreed with uac-r2, 2026-12-23)
 
 - **A prerequisite team cannot be read** (the Secure Record owner team or the External Collaborators unit or team): nothing can be decided, so nothing is retried in the request. The two-minute share job finishes the email's step too, a removal included. This is how it was before step 2.
-- **Documents that fault:** after a shared walk with a fault, each waiting document is walked on its own until the second one faults. The share job takes the rest. Only a grant can be waiting there: a document waits only when the strict share read showed it shared with nobody and nothing is filed under it.
+- **Documents that fault:** after a shared walk with a fault, each waiting document is walked on its own until the second one faults. The share job takes the rest. On the document itself only a grant can wait. On a row filed under it in a table the re-stamp does not read (a file version, for one) a removal can wait; a warning names the document.
+- **Without a fault no removal waits.** A shared walk that stops at its cap of 100 rows is followed by one walk of the email and one of each document.
 - **The email** comes first, and its own fault does not count toward that bound.
