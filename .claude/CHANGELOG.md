@@ -7,6 +7,13 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-23 — A blocked task no longer ends the wave (prune group 3)
+
+- **`task-create`** (Step 3.5.5c, POML template, checklist): an `<escalation><trigger>` names an approval boundary from root `CLAUDE.md` §6 and is worded "ask for approval before X, because Y", not "STOP and escalate". A choice §6 leaves to the executor gets no trigger.
+- **`task-create/references/goal-condition.md`**, **`task-execute/references/goal-wave-loop.md`**, **`project-pipeline`** Step 5: a fired trigger blocks its task and the tasks that depend on it; the wave runs on until every other task is complete. The owner gets the question when it arises. `BLOCKED.md` has one section per blocked task.
+- Existing POMLs keep their old trigger wording; root §6 governs how they are read. Root `CLAUDE.md` unchanged.
+- Enforced by: prose — a judgment about when to ask cannot be checked mechanically.
+
 ###### 2026-12-23 — Prune group 2; §6 states what is checked before auto-merge
 
 `uac-r2` pointed out that "the required checks decide" was wrong: the unit-test job shows green when tests fail. Root `CLAUDE.md` +649 bytes, no new lines.
