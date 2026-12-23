@@ -1,5 +1,4 @@
 using Microsoft.Xrm.Sdk;
-using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
@@ -43,7 +42,7 @@ internal readonly record struct IpRenewalRowRead(
 /// what its row says, never what the right's last paid or last recorded period says, because a later period can be paid while this one was abandoned.
 /// </summary>
 /// <remarks>
-/// <para>Read app-only at the id the engine's own write gave the row. It counts only when this application created it for nobody, at that id, about this
+/// <para>Read app-only at the id the engine's own write gave the row, through the shared read of one row (<see cref="IpRenewalHistorySource.ReadRowAsync"/>). It counts only when this application created it for nobody, at that id, about this
 /// right (<see cref="IpRenewalHistory.CountedPeriod"/>, W5's own check: a row whose outcome is not a known value is untrusted too). The one engine file that names W5 columns: the outcome, the paid date and the
 /// decision time, read and never written (<c>IpRenewalW5ColumnGuardTests</c>); the office zone W3 stored likewise
 /// (<c>IpRenewalOfficeZoneColumnGuardTests</c>). Its callers are pinned there too: the close and the RaiseRenewal handler, which use the outcome
@@ -56,6 +55,12 @@ internal static class IpRenewalRowReader
     /// <summary>The <see cref="IpRenewalRowRead.FaultType"/> of a read asked without this application's own id: no row could be trusted or refused.</summary>
     internal const string NoApplicationIdentity = "NoApplicationIdentity";
 
+    /// <summary>What the callers use of a trusted row; the columns that judge it come with <see cref="IpRenewalHistorySource.ReadRowAsync"/>.</summary>
+    private static readonly IReadOnlyList<string> ValueColumns =
+    [
+        IpRenewalDecisionRules.PaidOnColumn, IpRenewalDecisionRules.DecidedOnColumn, IpRenewalPeriodWriter.DueDateColumn, IpRenewalPeriodWriter.OfficeZoneColumn,
+    ];
+
     /// <summary>Reads the row. Only the caller's own cancellation is thrown; any other fault is <see cref="IpRenewalRowState.Unreadable"/>.</summary>
     internal static async Task<IpRenewalRowRead> ReadAsync(IGenericEntityService dataverse, Guid rightId, int period, Guid app, CancellationToken ct)
     {
@@ -64,18 +69,8 @@ internal static class IpRenewalRowReader
 
         try
         {
-            var query = new QueryExpression(IpRenewalPeriodWriter.Table)
-            {
-                ColumnSet = new ColumnSet(IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn,
-                    IpRenewalPeriodWriter.RightColumn, IpRenewalPeriodWriter.DesignItemColumn, IpRenewalPeriodWriter.PeriodColumn, IpRenewalDecisionRules.OutcomeColumn,
-                    IpRenewalDecisionRules.PaidOnColumn, IpRenewalDecisionRules.DecidedOnColumn, IpRenewalPeriodWriter.DueDateColumn,
-                    IpRenewalPeriodWriter.OfficeZoneColumn),
-                TopCount = 1,
-            };
-            query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, IpRenewalRowId.RowIdOf(rightId, designItemId: null, period));
-            var answer = await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
-                         ?? throw new InvalidOperationException("The renewal row read answered no result.");
-            if (answer.Entities.FirstOrDefault() is not { } row)
+            if (await IpRenewalHistorySource.ReadRowAsync(dataverse, IpRenewalRowId.RowIdOf(rightId, designItemId: null, period), ValueColumns, ct)
+                    .ConfigureAwait(false) is not { } row)
                 return new IpRenewalRowRead(IpRenewalRowState.Missing);
 
             var stored = new IpRenewalDecisionRow

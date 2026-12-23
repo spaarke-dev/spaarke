@@ -860,7 +860,7 @@ public sealed class IpRenewalCompletionIntakeTests
         (await RaiseAsync(Raise())).Code.Should().Be(IpRenewalCompletionCodes.RenewalUnavailable, "a time-out that is not the caller's is a fault");
     }
 
-    [Theory(DisplayName = "405b part 2: of IP's data a raise reads the period's own row, ten columns, and for Lapsed alone the right's lifecycle; nothing else")]
+    [Theory(DisplayName = "405b part 2: of IP's data a raise reads the period's own row, eleven columns, and for Lapsed alone the right's lifecycle; nothing else")]
     [InlineData(nameof(IpRenewalOutcomeKind.Completed))]
     [InlineData(nameof(IpRenewalOutcomeKind.LapseInstructed))]
     [InlineData(nameof(IpRenewalOutcomeKind.Lapsed))]
@@ -872,7 +872,7 @@ public sealed class IpRenewalCompletionIntakeTests
         await RaiseAsync(Raise(kind));
 
         var row = (IpRenewalPeriodWriter.Table, IpRenewalRowId.RowIdOf(Right, null, N),
-            "createdby,createdonbehalfby,sprk_decidedon,sprk_designitemid,sprk_duedate,sprk_officetimezone,sprk_outcome,sprk_paidon,sprk_periodnumber,sprk_rightid");
+            "createdby,createdonbehalfby,sprk_decidedon,sprk_designitemid,sprk_duedate,sprk_officetimezone,sprk_outcome,sprk_paidon,sprk_periodnumber,sprk_periodscovered,sprk_rightid");
         _ip.Reads.Should().Equal(kind == IpRenewalOutcomeKind.Lapsed ? [row, ("sprk_ipright", Right, "sprk_lifecycle")] : [row]);
     }
 

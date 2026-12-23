@@ -80,7 +80,7 @@ internal readonly record struct IpRenewalUnreadableRow(Guid RowId, IpRenewalRowK
 
 /// <summary>An ignored row of kind <see cref="IpRenewalRowKind.PersonWithApplication"/>, and what its on-behalf-of user is
 /// (<see cref="IpRenewalCreatorKind.Application"/> or <see cref="IpRenewalCreatorKind.NotKnown"/>).</summary>
-internal readonly record struct IpRenewalPersonRow(Guid RowId, IpRenewalCreatorKind OnBehalfOf);
+internal readonly record struct IpRenewalPersonRow(Guid RowId, IpRenewalCreatorKind DelegateKind);
 
 /// <summary>
 /// The answer about one right's renewal history: <see cref="Readable"/> (these rows) or <see cref="Unreadable"/> (because of these rows). Made

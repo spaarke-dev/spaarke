@@ -157,6 +157,6 @@ internal static class IpRenewalHistorySource
         if (history.PersonRowsWithApplication.Count == 0)
             return;
         logger.LogWarning("[IP-RENEWAL] rows of a person with an application | RightId: {RightId} | Code: {Code} | Rows: {Rows}",
-            rightId, PersonRowsWithApplicationCode, string.Join(", ", history.PersonRowsWithApplication.Select(r => $"{r.RowId:D}={r.OnBehalfOf}")));
+            rightId, PersonRowsWithApplicationCode, string.Join(", ", history.PersonRowsWithApplication.Select(r => $"{r.RowId:D}={r.DelegateKind}")));
     }
 }
