@@ -18,7 +18,8 @@
  *   - "Rule Review" (Rule Set form, an existing record; DEF-069, #3112) opens the Rule Review code page (web resource
  *     sprk_rulereviewpage) in a dialog on the open rule set (openRuleReview), so an administrator need not find it in the list again.
  *   - "Manage in Procedures page" (Procedure form, an existing record; ebilling-r1 task 196) opens the Procedures code page (web resource
- *     sprk_procedurespage) in a dialog on the open procedure (openProceduresPage).
+ *     sprk_procedurespage) in a dialog on the open procedure (openProceduresPage). The Procedure Version form has the same command
+ *     (openProceduresPageFromVersion): it opens the page on the version's procedure. Both forms are read-only, so the page is where they change.
  *
  * DISPLAY ONLY: the enable rules below only decide when a button is offered. The server decides every export, payment and
  * download (FR-41, FR-42): a selection that slips past a rule is refused by the server, per invoice, in the dialog.
@@ -41,7 +42,7 @@ Spaarke.ApExport = Spaarke.ApExport || {};
 Spaarke.ApExport.Ribbon = Spaarke.ApExport.Ribbon || {};
 
 (function (ns) {
-    ns.VERSION = "1.3.0";
+    ns.VERSION = "1.4.0";
 
     var LOG = "[ApExport.Ribbon v" + ns.VERSION + "]";
 
@@ -378,25 +379,57 @@ Spaarke.ApExport.Ribbon = Spaarke.ApExport.Ribbon || {};
                 alert(ns.PROCEDURES_TITLE, "Save this procedure first.");
                 return Promise.resolve();
             }
-            var onClose = function () {
-                try {
-                    var refreshed = primaryControl.data && primaryControl.data.refresh ? primaryControl.data.refresh(false) : null;
-                    Promise.resolve(refreshed).then(function () {
-                        if (primaryControl.ui && primaryControl.ui.refreshRibbon) primaryControl.ui.refreshRibbon();
-                    });
-                } catch (error) {
-                    console.warn(LOG, "The form could not be refreshed:", error);
-                }
-            };
-            return Xrm.Navigation.navigateTo(
-                { pageType: "webresource", webresourceName: ns.PROCEDURES_PAGE, data: ns.proceduresLaunchData(id) },
-                Object.assign({}, ns.RULE_REVIEW_DIALOG_OPTIONS, { title: ns.PROCEDURES_TITLE })
-            ).then(onClose, onClose);
+            return launchProcedures(primaryControl, id);
         } catch (error) {
             console.error(LOG, "openProceduresPage failed:", error);
             return Promise.resolve();
         }
     };
+
+    /**
+     * Command on the Procedure Version form (ebilling-r1 task 196 step 6): open the Procedures page on the version's PROCEDURE (its
+     * sprk_procedure lookup; the page shows a version inside its procedure). A lookup that is empty or cannot be read shows a message and
+     * opens nothing.
+     */
+    ns.openProceduresPageFromVersion = function (primaryControl) {
+        try {
+            if (!recordIdOf(primaryControl)) {
+                alert(ns.PROCEDURES_TITLE, "Save this procedure version first.");
+                return Promise.resolve();
+            }
+            return recordValue(primaryControl, "sprk_procedureversion", "_sprk_procedure_value").then(function (procedureId) {
+                if (!procedureId) {
+                    alert(ns.PROCEDURES_TITLE, "This version is not linked to a procedure.");
+                    return undefined;
+                }
+                return launchProcedures(primaryControl, procedureId);
+            }).catch(function (error) {
+                console.error(LOG, "The version's procedure could not be opened:", error);
+                alert(ns.PROCEDURES_TITLE, "This version's procedure could not be opened. Open the Procedures page from the menu instead.");
+            });
+        } catch (error) {
+            console.error(LOG, "openProceduresPageFromVersion failed:", error);
+            return Promise.resolve();
+        }
+    };
+
+    /** Open the Procedures page on `procedureId` in a dialog, then refresh the form and its ribbon. */
+    function launchProcedures(primaryControl, procedureId) {
+        var onClose = function () {
+            try {
+                var refreshed = primaryControl.data && primaryControl.data.refresh ? primaryControl.data.refresh(false) : null;
+                Promise.resolve(refreshed).then(function () {
+                    if (primaryControl.ui && primaryControl.ui.refreshRibbon) primaryControl.ui.refreshRibbon();
+                });
+            } catch (error) {
+                console.warn(LOG, "The form could not be refreshed:", error);
+            }
+        };
+        return Xrm.Navigation.navigateTo(
+            { pageType: "webresource", webresourceName: ns.PROCEDURES_PAGE, data: ns.proceduresLaunchData(procedureId) },
+            Object.assign({}, ns.RULE_REVIEW_DIALOG_OPTIONS, { title: ns.PROCEDURES_TITLE })
+        ).then(onClose, onClose);
+    }
 
     function helpersLoaded() {
         return typeof Spaarke.BffAuth !== "undefined" && !!Spaarke.BffAuth.getToken &&
