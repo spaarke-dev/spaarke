@@ -3627,3 +3627,9 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 ## ISS-088 — when Dataverse does not answer the first rights question, finance routes say the right is missing
 
 - **GitHub:** #4489. `FinanceAuthorizationFilter`, default 403 mode (about 80 routes). Found by uac-r2 in pass 2 of PR #4460. Own PR, together with #4351.
+
+**Known limit of ISS-084 (PR #4470), accepted by uac-r2 2026-12-23:** a version retired between the status check and the last publish write still gets its card published. The resolver never uses a Retired version, so the card has no effect.
+
+## ISS-089 — publishing a rate card says "retired" for a version that is gone or has no status
+
+- **GitHub:** #4496. `RateCardImportService.PublishAsync`, 409 `ratecard.version_retired`. The refusal is right, the text is not. Found by uac-r2 reviewing PR #4470; do it the next time that text is changed.
