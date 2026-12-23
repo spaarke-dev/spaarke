@@ -107,7 +107,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         {
             // Not refusals: the write's results, its retryable codes and its warnings.
             IpRenewalPeriodRules.WrittenCode, IpRenewalPeriodRules.UpdatedCode, IpRenewalPeriodRules.AlreadyWrittenCode, IpRenewalPeriodRules.BusyCode,
-            IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodRules.ChangedCode, IpRenewalPeriodRules.StandingPendingCode,
+            IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodRules.ChangedCode, IpRenewalPeriodRules.LeaseLostCode, IpRenewalPeriodRules.StandingPendingCode,
             IpRenewalPeriodRules.EngineValueRestoredCode, IpRenewalPeriodRules.ClosedPeriodReplannedCode,
             // About the caller's state, which the read takes none of; and the owner, resolved only at the write.
             IpRenewalPeriodRules.RowStateMismatchCode, IpRenewalPeriodRules.OwnerUnresolvedCode,

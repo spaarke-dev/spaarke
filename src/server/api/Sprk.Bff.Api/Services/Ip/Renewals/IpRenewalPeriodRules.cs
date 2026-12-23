@@ -131,6 +131,10 @@ internal static class IpRenewalPeriodRules
     /// <summary>Final: the row state handed to the write is another period's row, so nothing can be compared. Nothing was read or written.</summary>
     internal const string RowStateMismatchCode = "ip_renewal.row_state_mismatch";
 
+    /// <summary>Retryable: the right's lease was no longer held when W3 renewed it just before a transaction; that transaction was not sent. W5's
+    /// code, one spelling (<see cref="IpRenewalDecisionRules.LeaseLostCode"/>).</summary>
+    internal const string LeaseLostCode = IpRenewalDecisionRules.LeaseLostCode;
+
     /// <summary>Retryable (task 064a, uac-r2 U6): the row is not, or is no longer, in the state read before it (W3: it appeared, went or moved after
     /// the caller's <see cref="IpRenewalRowState"/>, or a create met a row at its id; W3 and W5: a version-conditional update met another version);
     /// nothing was written, and the retry reads and judges the row again.</summary>
