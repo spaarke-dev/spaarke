@@ -69,6 +69,7 @@
       - The existing profile "Spaarke Rules Engine Field Writers" gets Read, Create and Update. Its only members are the BFF
         application users (-BffApplicationIds). Deploy-RulesPolicyStoreSchema.ps1 creates the profile; this script never creates it
         and never changes its members or an existing permission. No reader profile gets the column.
+      - The column is not shared on any single record (table principalobjectattributeaccess, by the column's own metadata id).
       - IF THE GRANT FAILS THE COLUMN STAYS SECURED: the run stops and reports, and a re-run grants what is missing. (Not as
         Invoke-ColumnSecurity in Deploy-RulesPolicyStoreSchema.ps1, which sets its column back.) Without the grant the engine treats
         every row as not verified, which is the safe direction. Never un-secure the column.
@@ -77,7 +78,10 @@
     Start of sealing (task 405h): the environment variable sprk_RulesSealStartedOn holds the UTC instant at which sealing started in
     this environment. -Apply creates its definition with no default value. -RecordSealStart writes the value, once: the time comes from
     Dataverse's own response, and an environment that has a value keeps it. The value belongs to the environment, not to the build: a
-    rollback, a redeploy or a later sealing build does not change it. Nothing else writes it.
+    rollback, a redeploy or a later sealing build does not change it. Nothing else writes it. One start, recorded once: a start is VALID
+    only when there is one definition and one value row, the row has the fixed id this script gives it and was not modified since it was
+    created, the value is a UTC instant in the form yyyy-MM-ddTHH:mm:ssZ, it is not later than Dataverse's own time, and it is at most
+    one minute from the time the row was created. -Verify and -RecordSealStart use the same rule (Get-SealStartGaps).
 
     sprk_source gains ONE option: Engine = 5. Value 4 belongs to spaarke-data-onboarding-r1 (Migration): this script never inserts,
     relabels or reuses it, and leaves it alone whether or not it exists yet. Engine = 5 present under another label, or the label
@@ -89,7 +93,7 @@
 
     CONFLICTS (exit 2, nothing further changed): a same-name column of another type, a choice with other options, a lookup to
     another table, an alternate key named sprk_event_intentkey on other columns, the sprk_source conflicts above, a SECURED column
-    that is not secured, a writer profile, member or permission that is not as "Field security" says, or a sprk_RulesSealStartedOn
+    that is not secured, a writer profile, member, permission or share that is not as "Field security" says, or a sprk_RulesSealStartedOn
     definition of another type or with a default value.
 
     Publish is entity-scoped (PublishXml for sprk_event only, never the tenant-wide publish). Every -Apply run publishes, also when
@@ -115,7 +119,8 @@
 .PARAMETER RecordSealStart
     Write: record the start of sealing, once. Runs the column checks of -Verify first and is refused until they pass. Run it after the
     BFF that writes and requires the seal is deployed and the old process has stopped, and before the engine jobs start. A second run
-    reports the stored time and changes nothing. Cannot be combined with another mode.
+    reports the stored time and changes nothing. It reports success only for a valid start (see "Start of sealing"); otherwise it names
+    what is wrong and exits 1, and never replaces or deletes a value. Cannot be combined with another mode.
 
 .PARAMETER Verify
     Read-only check with a pass / fail exit code; names every gap. Two parts, each reported on its own: 1 the column checks (columns,
@@ -184,6 +189,7 @@ $SealColumn = 'sprk_engineseal'
 $SealStartVariable = 'sprk_RulesSealStartedOn'
 $SealStartValueId = '405b5ea1-0000-4000-8000-000000000001'
 $EnvironmentVariableString = 100000000
+$SealStartTolerance = [timespan]::FromMinutes(1)
 
 # The closed list of columns. One source for -PlanOnly, -WhatIf / -Apply and -Verify.
 # Kind: String (Max), Memo (Max), Choice (Labels, values 100000000 upward in this order), Lookup (self-lookup to sprk_event).
@@ -471,7 +477,16 @@ function Get-ColumnGrantState([string]$Column, [string]$WriterId) {
     return @{ Granted = $granted; Problems = $problems }
 }
 
-function Get-SecurityState([string]$Column) { return Get-Attr $Table $Column 'LogicalName,AttributeType,IsSecured,IsAuditEnabled' }
+function Get-SecurityState([string]$Column) { return Get-Attr $Table $Column 'LogicalName,AttributeType,IsSecured,IsAuditEnabled,MetadataId' }
+
+# Whether the column is shared on single records, or $null when it is not. A share names the column by its metadata id (attributeid). Read
+# only; a failed read throws.
+function Get-ColumnShareGap([string]$Column, $Attribute) {
+    if (-not $Attribute.MetadataId) { throw "the metadata id of $Table.$Column could not be read, so its shares cannot be checked" }
+    $shares = @((Invoke-Dv "principalobjectattributeaccessset?`$select=principalobjectattributeaccessid&`$filter=attributeid eq $($Attribute.MetadataId)").value)
+    if ($shares.Count -gt 0) { return "$Table.$Column is shared on single records ($($shares.Count) principalobjectattributeaccess row(s)), expected none" }
+    return $null
+}
 
 # Before any write: the profile, its members and what already exists of each secured column must be as required (exit 2, an owner
 # decision). A missing column or a missing permission of the writer profile is what -Apply adds, so neither is a problem here.
@@ -481,9 +496,10 @@ function Assert-FieldSecurityReady {
     foreach ($s in $SecuredSpecs) {
         $attr = Get-SecurityState $s.Column
         if ($attr -and $attr.IsSecured -ne $true) { $problems += "$Table.$($s.Column) exists and is not field-secured; it must be secured from the moment it is created" }
+        if ($attr) { $shareGap = Get-ColumnShareGap $s.Column $attr; if ($shareGap) { $problems += $shareGap } }
         $problems += @((Get-ColumnGrantState $s.Column $writer.Id).Problems)
     }
-    if ($problems.Count -gt 0) { throw [EscalationException]::new("The field security of $(($SecuredSpecs | ForEach-Object { $_.Column }) -join ', ') cannot be set as required:`n    - $($problems -join "`n    - ")`n    This script never changes a profile, its members, an existing permission or an existing column. Owner decision needed.") }
+    if ($problems.Count -gt 0) { throw [EscalationException]::new("The field security of $(($SecuredSpecs | ForEach-Object { $_.Column }) -join ', ') cannot be set as required:`n    - $($problems -join "`n    - ")`n    This script never changes a profile, its members, an existing permission, a share or an existing column. Owner decision needed.") }
     $script:WriterId = $writer.Id
 }
 
@@ -522,25 +538,47 @@ function Grant-SecuredColumn($Spec) {
 
 # -- Start of sealing (task 405h) ---------------------------------------------------------------------------------------------
 
-# What the environment holds: the definition rows and, when there is exactly one, its value rows. Read only; a failed read throws.
-function Get-SealStartState {
-    $definitions = @((Invoke-Dv "environmentvariabledefinitions?`$select=environmentvariabledefinitionid,schemaname,type,defaultvalue&`$filter=schemaname eq '$SealStartVariable'").value)
-    $values = @()
-    if ($definitions.Count -eq 1) { $values = @((Invoke-Dv "environmentvariablevalues?`$select=environmentvariablevalueid,value,createdon&`$filter=_environmentvariabledefinitionid_value eq $($definitions[0].environmentvariabledefinitionid)").value) }
-    return @{ Definitions = $definitions; Values = $values }
+# One request, sent once (a POST when there is a body). Its answer is needed as it was sent: the Date header (Dataverse's own time, RFC
+# 9110: UTC, whole seconds) and the body's text. Invoke-Dv gives neither (no headers, and its JSON reader turns a text that looks like an
+# instant into a DateTime), and it repeats a failed create after a wait, by which time the start in the body would be old.
+function Invoke-DvOnce([string]$Path, $Body = $null) {
+    $request = @{
+        Uri = "$($State.ApiBase)/$Path"; Method = 'GET'
+        Headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; 'Cache-Control' = 'no-cache' }
+    }
+    if ($null -ne $Body) { $request.Method = 'POST'; $request.Body = ($Body | ConvertTo-Json -Compress); $request.ContentType = 'application/json; charset=utf-8' }
+    try { $response = Invoke-WebRequest @request }
+    catch { throw "API error ($($request.Method) $Path): $($_.Exception.Message) $($_.ErrorDetails.Message)" }
+    $now = [datetimeoffset]::MinValue
+    if (-not [datetimeoffset]::TryParseExact("$(@($response.Headers['Date'])[0])", 'r', [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$now)) { throw 'the response of Dataverse carries no readable Date header' }
+    return @{ Now = $now; Content = "$($response.Content)" }
 }
 
-# Pure. A stored value as a UTC instant in the one form this script writes, or $null when it is not one. The JSON reader hands a string
-# that looks like an instant over as a DateTime, and only one that ended in Z has Kind Utc, so both forms are read here.
-function ConvertTo-SealStart($Value) {
-    $utc = $null
-    if ($Value -is [datetime]) { if ($Value.Kind -eq [System.DateTimeKind]::Utc) { $utc = $Value } }
-    elseif ("$Value" -cmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z\z') {
-        $parsed = [datetimeoffset]::MinValue
-        if ([datetimeoffset]::TryParse("$Value", [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) { $utc = $parsed.UtcDateTime }
+function Get-SealStartDefinitions {
+    return , @((Invoke-Dv "environmentvariabledefinitions?`$select=environmentvariabledefinitionid,schemaname,type,defaultvalue&`$filter=schemaname eq '$SealStartVariable'").value)
+}
+
+# What the environment holds: the definition rows and, when there is exactly one, its value rows (every column as text, '' when it has no
+# value) with Dataverse's own time at that read. Read only; a failed read throws.
+function Get-SealStartState {
+    $startState = @{ Definitions = (Get-SealStartDefinitions); Values = @(); Now = $null }
+    if ($startState.Definitions.Count -eq 1) {
+        $answer = Invoke-DvOnce "environmentvariablevalues?`$select=environmentvariablevalueid,value,createdon,modifiedon&`$filter=_environmentvariabledefinitionid_value eq $($startState.Definitions[0].environmentvariabledefinitionid)"
+        $startState.Now = $answer.Now
+        $startState.Values = @(foreach ($row in [System.Text.Json.JsonDocument]::Parse($answer.Content).RootElement.GetProperty('value').EnumerateArray()) {
+                $columns = @{}
+                foreach ($property in $row.EnumerateObject()) { $columns[$property.Name] = $property.Value.ToString() }
+                $columns
+            })
     }
-    if ($null -eq $utc) { return $null }
-    return $utc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [cultureinfo]::InvariantCulture)
+    return $startState
+}
+
+# Pure. A text as a UTC instant, or $null when it is not in the one form this script writes and Dataverse returns: yyyy-MM-ddTHH:mm:ssZ.
+function ConvertTo-Instant([string]$Text) {
+    $instant = [datetimeoffset]::MinValue
+    if ([datetimeoffset]::TryParseExact($Text, "yyyy-MM-dd'T'HH:mm:ss'Z'", [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$instant)) { return $instant }
+    return $null
 }
 
 # Pure. What is wrong with an existing definition, or $null (also when there is none).
@@ -552,18 +590,30 @@ function Get-SealStartDefinitionGap($StartState) {
     return $null
 }
 
-# Pure. Why the start of sealing is not in order, or $null when one valid time is recorded.
-function Get-SealStartGap($StartState) {
-    $gap = Get-SealStartDefinitionGap $StartState
-    if ($gap) { return $gap }
-    if ($StartState.Values.Count -eq 0) { return "the start of sealing is not recorded ($SealStartVariable has no value$(if ($StartState.Definitions.Count -eq 0) { ' and no definition' }))" }
-    if ($StartState.Values.Count -gt 1) { return "$SealStartVariable has $($StartState.Values.Count) values, expected 1" }
-    if (-not (ConvertTo-SealStart $StartState.Values[0].value)) { return "the value of $SealStartVariable is not a valid UTC instant (yyyy-MM-ddTHH:mm:ssZ)" }
-    return $null
+# Pure. THE rule for a valid start of sealing, for -Verify and for -RecordSealStart: every way the state differs from one start, recorded
+# once; empty when the start is valid.
+function Get-SealStartGaps($StartState) {
+    $gaps = [System.Collections.Generic.List[string]]::new()
+    $definitionGap = Get-SealStartDefinitionGap $StartState
+    if ($definitionGap) { $gaps.Add($definitionGap); return , $gaps }
+    if ($StartState.Values.Count -eq 0) { $gaps.Add("the start of sealing is not recorded ($SealStartVariable has no value$(if ($StartState.Definitions.Count -eq 0) { ' and no definition' }))"); return , $gaps }
+    if ($StartState.Values.Count -gt 1) { $gaps.Add("$SealStartVariable has $($StartState.Values.Count) values, expected 1"); return , $gaps }
+    $row = $StartState.Values[0]
+    $start = ConvertTo-Instant $row.value
+    $created = ConvertTo-Instant $row.createdon
+    $modified = ConvertTo-Instant $row.modifiedon
+    if ($row.environmentvariablevalueid -ne $SealStartValueId) { $gaps.Add("the value row of $SealStartVariable does not have the id -RecordSealStart gives it") }
+    if ($null -eq $created) { $gaps.Add("the value row of $SealStartVariable has no readable createdon") }
+    if ($null -eq $modified) { $gaps.Add("the value row of $SealStartVariable has no readable modifiedon") }
+    if ($null -ne $created -and $null -ne $modified -and $modified -ne $created) { $gaps.Add("the value row of $SealStartVariable was modified after it was created") }
+    if ($null -eq $start) { $gaps.Add("the value of $SealStartVariable is not a valid UTC instant (yyyy-MM-ddTHH:mm:ssZ)"); return , $gaps }
+    if ($start -gt $StartState.Now) { $gaps.Add("the value of $SealStartVariable is in the future, compared with Dataverse's own time") }
+    if ($null -ne $created -and ($start - $created).Duration() -gt $SealStartTolerance) { $gaps.Add("the value of $SealStartVariable is more than one minute from the time its row was created") }
+    return , $gaps
 }
 
 function Add-SealStartDefinition {
-    if ((Get-SealStartState).Definitions.Count -gt 0) { $script:Skipped.Add($SealStartVariable); Write-Host "  skipped  $SealStartVariable (exists)" -ForegroundColor Yellow; return }
+    if ((Get-SealStartDefinitions).Count -gt 0) { $script:Skipped.Add($SealStartVariable); Write-Host "  skipped  $SealStartVariable (exists)" -ForegroundColor Yellow; return }
     if ($DryRun) { $script:Created.Add($SealStartVariable); Write-Host "  WOULD CREATE environment variable definition $SealStartVariable (text, no default value)" -ForegroundColor Cyan; return }
     Invoke-Dv -Path 'environmentvariabledefinitions' -Method POST -ExtraHeaders $State.SolutionHeader -Body @{
         schemaname = $SealStartVariable; displayname = 'Rules Seal Started On'; type = $EnvironmentVariableString
@@ -572,25 +622,17 @@ function Add-SealStartDefinition {
     $script:Created.Add($SealStartVariable); Write-Host "  CREATED  environment variable definition $SealStartVariable (text, no default value)" -ForegroundColor Green
 }
 
-# The current time as Dataverse gives it: the Date header of its answer to WhoAmI (RFC 9110: UTC, whole seconds). Never this PC's clock.
-function Get-DataverseTime {
-    $response = Invoke-WebRequest -Uri "$($State.ApiBase)/WhoAmI" -Headers @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'Cache-Control' = 'no-cache' }
-    $date = "$(@($response.Headers['Date'])[0])"
-    $parsed = [datetimeoffset]::MinValue
-    if (-not [datetimeoffset]::TryParseExact($date, 'r', [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsed)) { throw 'the response of Dataverse carries no readable Date header' }
-    return ConvertTo-SealStart ([datetime]::SpecifyKind($parsed.UtcDateTime, [System.DateTimeKind]::Utc))
-}
-
-# Records the start of sealing when the environment has none. Returns nothing; throws when there is no single valid time afterwards.
+# Records the start of sealing when the environment has none. Reports success only for a valid start (Get-SealStartGaps); otherwise throws
+# with every gap. Never replaces or deletes a value.
 function Set-SealStart {
     $before = Get-SealStartState
-    if ($before.Definitions.Count -ne 1) { throw "$($before.Definitions.Count) environment variable definitions are named $SealStartVariable, expected 1. Run -Apply first, which creates it" }
+    if ($before.Definitions.Count -eq 0) { throw "there is no environment variable definition $SealStartVariable. Run -Apply first, which creates it" }
     $wrote = $false
-    if ($before.Values.Count -eq 0) {
-        $now = Get-DataverseTime
+    if ($before.Values.Count -eq 0 -and -not (Get-SealStartDefinitionGap $before)) {
+        $now = (Invoke-DvOnce 'WhoAmI').Now.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", [cultureinfo]::InvariantCulture)
         try {
             # No solution header: the value belongs to the environment and is never part of a solution.
-            Invoke-Dv -Path 'environmentvariablevalues' -Method POST -Body @{
+            Invoke-DvOnce 'environmentvariablevalues' @{
                 environmentvariablevalueid = $SealStartValueId; value = $now
                 'EnvironmentVariableDefinitionId@odata.bind' = "/environmentvariabledefinitions($($before.Definitions[0].environmentvariabledefinitionid))"
             } | Out-Null
@@ -601,11 +643,10 @@ function Set-SealStart {
         }
     }
     $after = Get-SealStartState
-    if ($after.Values.Count -ne 1) { throw "$SealStartVariable has $($after.Values.Count) values, expected 1. $(if (-not $wrote) { 'Nothing was written. ' })Owner decision needed" }
-    $stored = ConvertTo-SealStart $after.Values[0].value
-    if (-not $stored) { throw "the value of $SealStartVariable is not a valid UTC instant. $(if (-not $wrote) { 'Nothing was written: ' })this script never replaces a value. Owner decision needed" }
-    if ($wrote) { Write-Host "RECORDED: sealing started on $stored in this environment (value row created on $(ConvertTo-SealStart $after.Values[0].createdon))." -ForegroundColor Green }
-    else { Write-Host "ALREADY RECORDED: sealing started on $stored in this environment. Nothing was changed." -ForegroundColor Green }
+    $startGaps = Get-SealStartGaps $after
+    if ($startGaps.Count -gt 0) { throw "there is no valid start of sealing:`n    - $($startGaps -join "`n    - ")`n    $(if (-not $wrote) { 'Nothing was written. ' })This script never replaces or deletes a value. Owner decision needed" }
+    if ($wrote) { Write-Host "RECORDED: sealing started on $($after.Values[0].value) in this environment (value row created on $($after.Values[0].createdon))." -ForegroundColor Green }
+    else { Write-Host "ALREADY RECORDED: sealing started on $($after.Values[0].value) in this environment. Nothing was changed." -ForegroundColor Green }
 }
 
 # Every way the environment differs from the plan; empty when it matches. Read only. These are the COLUMN CHECKS of -Verify, on which
@@ -659,6 +700,8 @@ function Get-SchemaGaps {
         $grants = Get-ColumnGrantState $s.Column $writer.Id
         if ($writer.Id -and -not $grants.Granted) { $gaps.Add("'$WriterProfileName' has no permission on $Table.$($s.Column)") }
         foreach ($p in $grants.Problems) { $gaps.Add($p) }
+        $shareGap = Get-ColumnShareGap $s.Column $attr
+        if ($shareGap) { $gaps.Add($shareGap) }
     }
     return , $gaps
 }
@@ -709,9 +752,9 @@ if ($Verify -or $RecordSealStart) {
         if (-not $sealExists) { Write-Host "Part 2, start of sealing: NOT JUDGED. $Table.$SealColumn does not exist." -ForegroundColor Yellow }
         else {
             $start = Get-SealStartState
-            $startGap = Get-SealStartGap $start
-            if ($startGap) { Write-Host "Part 2, start of sealing: FAIL. $startGap" -ForegroundColor Red }
-            else { $startPass = $true; Write-Host "Part 2, start of sealing: PASS. Recorded: $(ConvertTo-SealStart $start.Values[0].value)" -ForegroundColor Green }
+            $startGaps = Get-SealStartGaps $start
+            foreach ($g in $startGaps) { Write-Host "Part 2, start of sealing: FAIL. $g" -ForegroundColor Red }
+            if ($startGaps.Count -eq 0) { $startPass = $true; Write-Host "Part 2, start of sealing: PASS. Recorded: $($start.Values[0].value)" -ForegroundColor Green }
         }
     } catch {
         Write-Host "Part 2, start of sealing: FAIL. It could not be read: $($_.Exception.Message)" -ForegroundColor Red
@@ -733,7 +776,7 @@ try {
 
     Assert-ExistingChoicesMatch
     Assert-FieldSecurityReady
-    $startDefinitionGap = Get-SealStartDefinitionGap (Get-SealStartState)
+    $startDefinitionGap = Get-SealStartDefinitionGap @{ Definitions = (Get-SealStartDefinitions) }
     if ($startDefinitionGap) { throw [EscalationException]::new("$startDefinitionGap. Owner decision needed.") }
 
     $step = 0

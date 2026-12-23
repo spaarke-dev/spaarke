@@ -16,13 +16,31 @@ Files:
 ### What is required
 
 - `sprk_event.sprk_engineseal`: text 100, audited, field-secured from the moment it exists.
-- Read, Create and Update on it belong to "Spaarke Rules Engine Field Writers" only. The members of that profile are the BFF application users only. The platform's System Administrator profile is the one exception, matched by its fixed id.
+- Read, Create and Update on it belong to "Spaarke Rules Engine Field Writers" only. The members of that profile are the BFF application users only. The platform's System Administrator profile is the one exception, matched by its fixed id. The column is not shared on any single record.
 - The start of sealing is one value per environment, `sprk_RulesSealStartedOn`: a UTC instant, recorded once, taken from Dataverse's own response.
 - No script writes a seal, and rows without one are not backfilled.
 
+### A valid start of sealing
+
+One start, recorded once. A start is valid only when all of these hold:
+
+1. there is exactly one definition of `sprk_RulesSealStartedOn` (text, no default value);
+2. it has exactly one value row;
+3. that row has the fixed id `405b5ea1-0000-4000-8000-000000000001`;
+4. the row's `modifiedon` equals its `createdon`, and both are there;
+5. the value is a UTC instant in the one form `yyyy-MM-ddTHH:mm:ssZ`;
+6. it is not later than Dataverse's own time at the read;
+7. it differs from the row's `createdon` by at most one minute, either way.
+
+`-Verify` and `-RecordSealStart` use one function for this, `Get-SealStartGaps`, which names each point that does not hold.
+
+Requirement for every reader in slices 2 to 4: use the same seven points. Without a valid start (also when it cannot be read), the reader fails closed with its own code and logs an error. Rows older than the start are then not treated as fine.
+
+The daily check shows the start, and reports when it differs from the one it last saw.
+
 ### What `-Apply` does, in order
 
-1. Checks, before any write: the existing choices; the writer profile and its members; what already exists of the column and its permissions; the environment variable definition. A conflict is exit 2 with nothing written.
+1. Checks, before any write: the existing choices; the writer profile and its members; what already exists of the column, its permissions and its shares; the environment variable definition. A conflict is exit 2 with nothing written.
 2. Creates the columns that are missing. `sprk_engineseal` comes last, and its create request sets `IsSecured` and `IsAuditEnabled`.
 3. Reads the column back until it reads as secured, then grants the writer profile read, create and update.
 4. Alternate key, then the `sprk_source` option.
@@ -31,7 +49,7 @@ Files:
 
 If the grant fails, the run stops with exit 1 and the column stays secured. A re-run grants what is missing. This differs on purpose from `Invoke-ColumnSecurity` in `Deploy-RulesPolicyStoreSchema.ps1`.
 
-The script does not create the profile, change its members, change an existing permission, or secure a column that already exists. Each of these is an owner decision (exit 2).
+The script does not create the profile, change its members, change an existing permission or share, or secure a column that already exists. Each of these is an owner decision (exit 2).
 
 In a new environment `Deploy-RulesPolicyStoreSchema.ps1 -Apply` therefore runs before this script, because it creates the profile.
 
@@ -40,11 +58,11 @@ In a new environment `Deploy-RulesPolicyStoreSchema.ps1 -Apply` therefore runs b
 | Part | Passes when | Fails when |
 |---|---|---|
 | 1, column checks | every column, the key and the option are as planned, and the field security is exactly as required above | anything differs, or a read fails |
-| 2, start of sealing | exactly one definition (text, no default) with exactly one value, a UTC instant that ends in `Z` | the value is missing, not valid, there is more than one, the definition is wrong, or a read fails |
+| 2, start of sealing | the start is valid, as defined above | any of the seven points does not hold (each is named), or a read fails |
 
 Part 2 is judged only when the column exists. Each part is reported on its own line. The exit code is 0 only when both pass.
 
-`-RecordSealStart` runs part 1 itself and is refused until it passes. It does not depend on part 2.
+`-RecordSealStart` runs part 1 itself and is refused until it passes. It does not depend on part 2. It says `RECORDED` or `ALREADY RECORDED` only when the stored start is valid; otherwise it names what is wrong and exits 1. It never replaces or deletes a value. It sends the create once: after a failure, run it again, and it takes the time of that moment.
 
 ### Criteria and tests
 
@@ -55,7 +73,10 @@ All in `tests/scripts/Deploy-RulesEventSchema.Tests.ps1`, against an in-memory D
 | `-Verify` passes on a correct setup; System Administrator does not fail it | "passes on a correct setup, with the System Administrator profile holding its own permission" |
 | Column missing | "fails when the column is missing, and does not judge the start then" |
 | Wrong shape, not secured, writers' grant missing or incomplete, granted by another profile, a member that is not a BFF application user | "fails in part 1 only, and names it", one case each |
-| Start missing, not valid, or cannot be read | "fails while part 1 passes, and changes nothing", one case each |
+| Start missing, not valid (each of the seven points), or cannot be read; `-RecordSealStart` then reports no success | "fails while part 1 passes, and changes nothing", one case each |
+| Exactly one minute passes, one second more does not | "passes a start exactly one minute from its row ...", and the two 61-second cases of the test above |
+| `-RecordSealStart` applies the rule to its own write | "reports no success for its own write when the stored start is not valid ..." |
+| The column shared on a record, or shares not readable | "fails in part 1 only, and names it"; before a write: "checks the field security before the first write" and "asks for shares before the first write only when the column exists ..." |
 | Only the start missing: column checks pass and `-RecordSealStart` works | "runs when the missing start is the only thing -Verify reports ..." |
 | A failed grant leaves the column secured | "a failed grant stops with exit 1 and leaves the column secured ..." |
 | Created already secured | "the create request itself secures and audits the column ..." |
@@ -73,16 +94,18 @@ All in `tests/scripts/Deploy-RulesEventSchema.Tests.ps1`, against an in-memory D
 | The System Administrator profile has the fixed id `572329c1-a042-4e22-be47-367c6374ea45` | same page; it is system managed (Learn, "Use field security to control access to field values") |
 | A grant right after the create can be refused for a short time, as "is NOT secured" (0x8004f508) or "doesn't contain attribute" | `scripts/Set-AccessInheritanceSchema.ps1`, from earlier runs on DEV. Retried 12 times, 5 seconds apart. |
 | A definition needs no default value; type 100000000 is text; a value is a separate row | Learn, "Environment variables overview" and the `environmentvariabledefinition` and `environmentvariablevalue` table references |
-| Only the maker portal limits a definition to one value | Learn, "Environment variables overview". The script therefore creates the value under one fixed row id, so that a second create is refused (`0x80040237`, Learn, "Web service error codes"). |
+| A second create with the same row id is refused (`0x80040237`) | Learn, "Web service error codes". The value row has one fixed id, so there is one start. |
 | The id of a new row can be chosen by the caller | Learn, "Create a table row using the Web API"; the value table lists `EnvironmentVariableValueId` as writable |
-| `Invoke-RestMethod` returns a JSON text that looks like an instant as a `DateTime`; only one that ended in `Z` has kind Utc | measured on PowerShell 7.6 against a local listener; the test stand-in goes through JSON for the same reason |
+| `Invoke-RestMethod` returns a JSON text that looks like an instant as a `DateTime`, which hides its form | measured on PowerShell 7.6 against a local listener. The value row is therefore read as text, and the test stand-in answers with text. |
+| A share of a secured column on one record is a row of `principalobjectattributeaccess` (entity set `principalobjectattributeaccessset`); `attributeid` holds the column's `MetadataId` | Learn, "Column-level security by using code" and the table reference |
+| `createdon` and `modifiedon` of a value row are read-only | Learn, `environmentvariablevalue` table reference. That both are equal right after a create is live check L2. |
 
 ### Checks that need the live environment
 
 - L1: the new column reads `IsSecured = true` straight after its create. The script checks this and stops with exit 2 if it does not hold.
-- L2: Dataverse accepts the fixed id for the value row, and a second `-RecordSealStart` reports the stored time.
-- L3: the recorded time and the value row's own creation time, both printed by the script, are within a minute of each other. This shows that the `Date` header is Dataverse's current time.
-- L4: after the first sealed row exists (deployment step 7), a Core User sees the seal neither on the row nor in its audit history.
+- L2: Dataverse accepts the fixed id for the value row, the new row's `modifiedon` equals its `createdon`, and a second `-RecordSealStart` reports the stored time.
+- L3: the recorded time and the row's `createdon`, both printed by the script, are at most one minute apart. The script checks this.
+- L4: after the first sealed row exists (deployment step 7), an ordinary user who may see audit history, not an administrator, sees the seal neither on the row nor in its audit history. If the seal shows there, stop and ask uac-r2.
 - L5: the solution export holds the definition with no default and no value, the column with `IsSecured` 1, and the writers' permission.
 
 ### Live commands
@@ -98,7 +121,7 @@ Run from the repository root, signed in with `az login` as a System Administrato
 | 3 | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Verify` | exit 1. `Part 1, column checks: PASS`, and `Part 2, start of sealing: FAIL. the start of sealing is not recorded`. Any other failure stops the rollout. |
 | 4, 5 | Stop the engine jobs; deploy the sealing build (slices 2 to 4) | the old process has stopped |
 | 6a | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -RecordSealStart` | exit 0, `RECORDED: sealing started on <UTC time>` |
-| 6b | the same command again | exit 0, `ALREADY RECORDED`, the same time |
+| 6b | the same command again | exit 0, `ALREADY RECORDED`, the same time. If 6a or 6b ends with exit 1 and `there is no valid start of sealing`, stop: the named points need an owner decision. The one exception is `is in the future` straight after 6a: wait a few seconds and run it again. |
 | 6c | `-Verify` | exit 0, both parts PASS |
 | 7, 8 | Create and check one engine row (L4); start the jobs | see the task's deployment order |
 
@@ -112,7 +135,7 @@ After step 3, export the solution source and review it as a separate change.
 
 ### Proof
 
-- `tests/scripts/Deploy-RulesEventSchema.Tests.ps1` (Pester 5.7.1): 97 passed, 0 failed.
-- The same tests against the script as it was before this task: 63 failed, 34 passed.
-- 21 seeded defects, one at a time: each made at least one test fail. They cover the secured create, the read-back, the checks before the first write, the grant and what follows when it fails (two), each column check, the exemption by id, the start of sealing (missing, wrong zone, a failed part 2), and `-RecordSealStart` (without the checks, a second write, the clock of the PC, dependence on part 2, a value put in a solution).
-- `ScriptMetadataStrongConsistencyGuardTests` covers scripts that read `IsSecured`; this script sends its requests through `EbillingSchema.psm1`, which asks for strongly consistent reads.
+- `tests/scripts/Deploy-RulesEventSchema.Tests.ps1` (Pester 5.7.1): 119 passed, 0 failed.
+- First version of slice 1, against the script as it was before this task: 63 of its 97 tests failed.
+- Seeded defects, one at a time, each caught by at least one test: 21 for the first version (secured create, read-back, checks before the first write, the grant, each column check, the start of sealing, `-RecordSealStart`) and 21 for the rule for a valid start and the shares (each point left out, the limits of one minute and of Dataverse's own time from both sides, the create sent more than once, shares ignored by `-Verify` or by `-Apply`, shares not filtered on the column).
+- `ScriptMetadataStrongConsistencyGuardTests` (2 tests) passes; it covers scripts that read `IsSecured`.
