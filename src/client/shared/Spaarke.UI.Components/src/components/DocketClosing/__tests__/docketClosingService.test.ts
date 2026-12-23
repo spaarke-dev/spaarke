@@ -13,7 +13,15 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { createDocketClosingService, messageForFailure, outcomeLabel, closeNotes } from '../docketClosingService';
+import {
+  bulkItemState,
+  createDocketClosingService,
+  messageForBulkItem,
+  messageForFailure,
+  outcomeLabel,
+  closeNotes,
+} from '../docketClosingService';
+import type { DocketBulkItemResult } from '../docketClosingService';
 
 const BASE = 'https://bff.example.test/';
 const TASK = '10000000-0000-4000-8000-000000000001';
@@ -169,6 +177,7 @@ describe('documented codes', () => {
     'future_completion',
     'completion_before_task',
     'completed_date_mismatch',
+    'completed_date_required',
     'bulk_over_cap',
     'decision_member',
     'needs_confirm',
@@ -202,6 +211,7 @@ describe('documented codes', () => {
     'renewal_missing',
     'renewal_untrusted',
     'renewal_already_paid',
+    'renewal_ended',
     'renewal_not_recorded',
     'renewal_refused',
     'record_mismatch',
@@ -261,6 +271,31 @@ describe('documented codes', () => {
       expect(message).toMatch(/needs correcting before this can be recorded as paid/);
     }
   );
+
+  it('a period that ended without a payment, and a missing date, each say what the person can do', () => {
+    expect(messageForFailure(409, 'rules.closure.renewal_ended', null)).toMatch(
+      /nothing was closed.*another outcome, or ask an administrator/
+    );
+    expect(messageForFailure(400, 'rules.closure.completed_date_required', null)).toMatch(/Enter the completion date/);
+  });
+
+  // Each code whose sentence says the Task is closed is shown as closed and not finished, and no other code is.
+  it.each(closureCodes)('%s: a bulk row says "closed, not finished" exactly when its sentence says the Task is closed', code => {
+    const item: DocketBulkItemResult = { taskId: 't', result: 'failed', status: 409, errorCode: code };
+    const saysClosed =
+      /^The Task (was|is already) (closed|completed)|^This Task was closed without|^The record of this Task's close/.test(
+        messageForBulkItem(item)
+      );
+    expect(bulkItemState(item).state).toBe(saysClosed ? 'unfinished' : 'notClosed');
+  });
+
+  it('only the two codes whose sentence offers a retry can be retried', () => {
+    const retried = closureCodes.filter(
+      code => bulkItemState({ taskId: 't', result: 'failed', status: 503, errorCode: code }).retry
+    );
+    expect(retried).toEqual(['rules.closure.completion_not_enqueued', 'rules.closure.renewal_not_recorded']);
+    for (const code of retried) expect(messageForFailure(503, code, null)).toMatch(/Close it again .* to retry/);
+  });
 
   it('a paid period says so, and that the Task can only be closed as Completed', () => {
     expect(messageForFailure(409, 'rules.closure.renewal_already_paid', null)).toBe(

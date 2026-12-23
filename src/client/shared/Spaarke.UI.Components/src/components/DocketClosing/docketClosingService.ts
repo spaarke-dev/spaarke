@@ -91,7 +91,7 @@ export interface DocketCloseRequest {
   outcome: string;
   /** The right the Task is about; the server confirms it is the Task's own source Action's. */
   rightId: string;
-  /** `yyyy-MM-dd`; today in the caller's time zone when absent. */
+  /** `yyyy-MM-dd`; today in the caller's time zone when absent. A renewal Task closed as Completed needs it (`completed_date_required`). */
   completedDate?: string;
 }
 
@@ -154,6 +154,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.completion_before_task': "A completion date can't be before the Task was created.",
   'rules.closure.completed_date_mismatch':
     'This Task is already closed with this outcome on another date. Use that date, or leave the date empty.',
+  'rules.closure.completed_date_required':
+    'A renewal Task closed as Completed needs the date the renewal was paid. Enter the completion date and close it again.',
   'rules.closure.bulk_over_cap': 'Too many Tasks were selected for one bulk close. Select fewer and try again.',
   // What a quick close may not do
   'rules.closure.decision_member': 'This Task needs a decision. Open it in the decision flow instead.',
@@ -194,6 +196,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
     "The renewal record for this Task's period couldn't be verified, so nothing was closed. It needs correcting before this can be recorded as paid. Ask an administrator to check the renewal.",
   'rules.closure.renewal_already_paid':
     'The fee for this period is already recorded as paid, so this Task can only be closed as Completed.',
+  'rules.closure.renewal_ended':
+    "The renewal of this Task's period has ended without a payment, so nothing was closed. Close the Task with another outcome, or ask an administrator to check the renewal.",
   'rules.closure.renewal_not_recorded':
     "The Task was closed, but the renewal isn't recorded as paid yet. Close it again with the same outcome to retry.",
   'rules.closure.renewal_refused':
@@ -344,6 +348,14 @@ function acceptBulk(json: unknown): DocketBulkResult | null {
   return json as unknown as DocketBulkResult;
 }
 
+const pad = (n: number): string => (n < 10 ? `0${n}` : String(n));
+
+/** The browser's today as `yyyy-MM-dd`: the upper bound of a completion date field (the server also refuses a later date). */
+export function browserToday(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 /** Builds the closing client over an injected fetch (`@spaarke/auth`'s `authenticatedFetch`, or any fetch that returns failures). */
 export function createDocketClosingService(options: {
   fetch: ResponseFetchFn;
@@ -373,6 +385,42 @@ export function createDocketClosingService(options: {
         acceptConfirm
       ),
   };
+}
+
+/** Codes that say the Task is closed although a step after the close is not done; `true` when closing it again retries that step. */
+const CLOSED_NOT_FINISHED: Readonly<Record<string, boolean>> = {
+  'rules.closure.renewal_not_recorded': true,
+  'rules.closure.completion_not_enqueued': true,
+  'rules.closure.renewal_refused': false,
+  'rules.closure.completion_refused': false,
+  'rules.closure.record_mismatch': false,
+  'rules.closure.record_missing': false,
+  'rules.closure.record_untrusted': false,
+  'rules.closure.closed_without_renewal_record': false,
+};
+
+/** Codes answered by naming a completion date, or another one. */
+const DATE_CODES: readonly string[] = [
+  'rules.closure.completed_date_required',
+  'rules.closure.future_completion',
+  'rules.closure.completion_before_task',
+];
+
+/** True when the refusal asks the person for a completion date. */
+export function needsCompletionDate(errorCode: string | null | undefined): boolean {
+  return errorCode != null && DATE_CODES.indexOf(errorCode) >= 0;
+}
+
+/**
+ * What one item of a bulk close came to. `unfinished`: the Task is closed, and a step after it (recording the renewal as paid, the next
+ * Action) is not done; `retry` says closing the same Task again with the same outcome and date can finish it.
+ */
+export function bulkItemState(item: DocketBulkItemResult): { state: 'closed' | 'unfinished' | 'notClosed'; retry: boolean } {
+  if (item.result === 'succeeded') return { state: 'closed', retry: false };
+  const code = item.errorCode ?? '';
+  return Object.prototype.hasOwnProperty.call(CLOSED_NOT_FINISHED, code)
+    ? { state: 'unfinished', retry: CLOSED_NOT_FINISHED[code] }
+    : { state: 'notClosed', retry: false };
 }
 
 /** The sentence for one failed item of a bulk close, from its stable code and status. */
