@@ -31,7 +31,7 @@ When a slot is free: next queue item below.
 6. **IP renewal history slice 2** (c9e480adf9..ef5f016c61, `rhist2.diff`, branch ip-r1/renewal-history): two passes, after 405c and the row state. W3 order; W5 judging only its own row (nothing from an unreadable row); the one Or query.
 7. **Rules 405b part 2**: two passes, only on the NEW head on top of the corrected part 1 (ignore f6fcbe6037). Also: `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule (decisions.md).
 8. **Rules 405t** (import checks, 4ac972c75b..efb5c245d8 plus a coming fix: a repair post of identical content is reported, not refused): one pass after item 3.
-9. **Rules 405h slice 1** (schema script, no C#; branch work/spaarke-rules-engine-r1-t405h, 55111128bc..79d0058251 plus one small commit coming): one pass. Read by me, no objection; look at the single request without retry and the eight start conditions.
+9. **Rules 405h slice 1** (schema script, no C#; branch work/spaarke-rules-engine-r1-t405h, 55111128bc..050baccce7): one pass. Read by me, no objection; look at the single request without retry and the eight start conditions.
 Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
