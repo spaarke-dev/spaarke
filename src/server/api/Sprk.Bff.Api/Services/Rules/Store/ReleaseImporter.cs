@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Canonical;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Validation;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Finance.Files;
@@ -230,6 +231,15 @@ public sealed class ReleaseImporter
                 ReleaseImportErrors.HeldChangeUnsafe,
                 "An UpdateField outcome writes a final due date or a base date, which this release of the engine cannot hold safely (rule " +
                 string.Join(", ", unsafeRules.Take(5)) + "). Nothing was written.");
+        }
+
+        // Task 405i: the validator's own check (RV069). Asked here and not in ReleaseBundleReader, so that a stored release still loads and the
+        // planner refuses that one rule.
+        if (ServiceStartRefusals(content) is { Count: > 0 } refusals)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: {Count} rule(s) are refused; nothing was written ({Code})",
+                manifest.ReleaseId, refusals.Count, DiagnosticCodes.CycleServiceStartRefused);
+            return ReleaseImportResult.Refused(ReleaseImportErrors.ContentInvalid, string.Join(" | ", refusals.Take(ReleaseBundleReader.MaxProblems)));
         }
 
         var domain = RuleDomains.PolicyDomainDocketing;
@@ -611,6 +621,14 @@ public sealed class ReleaseImporter
             .Where(rule => rule.Document.Outcomes?.Any(o => o is UpdateFieldOutcome update
                 && FieldAllowList.Find(update.Field) is { Target: FieldTarget.EngineEvent }) == true)
             .Select(rule => rule.Document.RuleKey + " v" + rule.Document.Version.ToString(CultureInfo.InvariantCulture))
+            .ToList();
+
+    /// <summary>The rules of the release that set the service-start flag (<see cref="RuleValidator.ServiceStartRefusal"/>): code, rule key, version and reason of each.</summary>
+    private static IReadOnlyList<string> ServiceStartRefusals(ReleaseBundleContent content) =>
+        content.Rules
+            .Select(rule => (rule.Document, Refusal: RuleValidator.ServiceStartRefusal(rule.Document.Cycle)))
+            .Where(r => r.Refusal is not null)
+            .Select(r => DiagnosticCodes.CycleServiceStartRefused + " rule " + r.Document.RuleKey + " v" + r.Document.Version.ToString(CultureInfo.InvariantCulture) + ": " + r.Refusal)
             .ToList();
 
     private static bool TryReadEffectiveFrom(string? text, out DateTime? date)

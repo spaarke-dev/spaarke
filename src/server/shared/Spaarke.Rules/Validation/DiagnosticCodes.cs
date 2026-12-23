@@ -188,6 +188,13 @@ public static class DiagnosticCodes
     /// </summary>
     public const string MemberKeyReserved = "RV068";
 
+    /// <summary>
+    /// A cycle sets <c>paidOtherChannelBeforeServiceStart</c> (parameter 14b), which is refused until the conditions in the 405i brief are met
+    /// (spaarke-rules-engine-r1, uac-r2 2026-12-22). One check, <see cref="RuleValidator.ServiceStartRefusal"/>, gives it when a rule is saved,
+    /// published, imported with a release, and planned.
+    /// </summary>
+    public const string CycleServiceStartRefused = "RV069";
+
     // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An outcome has the wrong gate: CreateRecord and CreateFamilyMembers are Confirm, Email is Draft (R1 sends no external mail without a human).</summary>
@@ -273,6 +280,7 @@ public static class DiagnosticCodes
         Info(MemberDateCycle, nameof(MemberDateCycle), ContentSeverity.Error, "Trigger members read each other's dates in a cycle."),
         Info(CycleDueDaysWithMonthPeriod, nameof(CycleDueDaysWithMonthPeriod), ContentSeverity.Error, "A cycle's due offset carries days and its grace or window, in months, counts from the anchor."),
         Info(MemberKeyReserved, nameof(MemberKeyReserved), ContentSeverity.Error, "A DeadlineFamily member is keyed 'watch', the key the miss sweep reads as a watch item."),
+        Info(CycleServiceStartRefused, nameof(CycleServiceStartRefused), ContentSeverity.Error, "A cycle sets paidOtherChannelBeforeServiceStart, which is refused until its conditions are met."),
         Info(OutcomeGateInvalid, nameof(OutcomeGateInvalid), ContentSeverity.Error, "The outcome has the wrong gate."),
         Info(UpdateFieldValueInvalid, nameof(UpdateFieldValueInvalid), ContentSeverity.Error, "The UpdateField value does not fit its value kind."),
         Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),

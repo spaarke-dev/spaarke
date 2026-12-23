@@ -106,6 +106,31 @@ internal static class RulesReleaseFiles
         return (bundle, manifest);
     }
 
+    /// <summary>
+    /// The committed release with the service-start flag set on the cycle of the named rule (task 405i), under the same release id with its own
+    /// manifest: a release the engine loads and the import refuses.
+    /// </summary>
+    public static (byte[] Bundle, byte[] Manifest) WithServiceStartFlag(string ruleKey)
+    {
+        string path = "", hash = "";
+        var bundle = Edited(root =>
+        {
+            var artifact = root["artifacts"]!.AsArray().Select(a => a!.AsObject())
+                .Single(a => a["kind"]!.GetValue<string>() == "rule" && a["content"]!["ruleKey"]!.GetValue<string>() == ruleKey);
+            artifact["content"]!["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+            hash = ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(Encoding.UTF8.GetBytes(artifact["content"]!.ToJsonString())));
+            artifact["hash"] = hash;
+            path = artifact["path"]!.GetValue<string>();
+        });
+        var manifest = EditedManifest(root =>
+        {
+            root["artifacts"]!.AsArray().Select(a => a!.AsObject()).Single(a => a["path"]!.GetValue<string>() == path)["hash"] = hash;
+            root["bundleHash"] = ContentHash.OfCanonicalBytes(bundle);
+            root["bundleBytes"] = bundle.Length;
+        });
+        return (bundle, manifest);
+    }
+
     private static string FindRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
