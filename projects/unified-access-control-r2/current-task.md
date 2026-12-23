@@ -21,6 +21,7 @@
 - Not an agent: rules 405n part 1: both passes done, CHANGES sent (b673e8e57a); one fix commit comes, I read only its diff, then AGREE with full ArchTests, size and Linux hashes.
 
 ## Review queue, in order
+- NEXT when an agent slot is free: IP last changed by slice 1, ff27cade44 (export `iplcb`, diff `iplcb.diff`, base 47204fb1a4), one Opus pass, result to local_81160a7a.
 - On master for build 98: #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4521 (no server code).
 - Rules #4525 (reminder routes) at ad45e409ee: one Opus pass running (export `pr4525`), result to local_52bf83b9.
 - Messaging #4501: one pass when the pushed head comes (result to local_200a8a1d). Ebilling #4506: CHANGES sent, fix diff to come. 405n part 1 AGREED 20b3557fe7, 405c merge AGREED 5fa54496b1: compare the landed heads.
