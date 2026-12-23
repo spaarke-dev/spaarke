@@ -12,13 +12,13 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
 | **Owner go, given 2026-12-23** | "1. yes update permissions 2. yes deploy build 96 when ready". Both DONE. |
-| **NEXT ACTION** | Build 97 candidate `edd015abb0c1fac77d3c6f6c417f3f0976f97261` (`C:/wtdep97`, local branch deploy/build97 = 677b7e8079 + master b52043428c; one conflict in FeatureRolePrivilegeGuardTests, both entries kept). Builds clean, ArchTests 3,721/0. Full unit suite in six parts runs in the background (`S/b97-run.sh`, results `S/b97-<part>.log`): four done, 15,885/0; api-seam and rest open. Then: rerun load time-outs alone, push the branch, ask the owner for the go with this exact SHA, BEFORE notices, deploy. It carries contracts-r2 work that is not on master, so master CI does not cover it. If #4480 merges first, it waits for build 98. |
+| **NEXT ACTION** | Build 97 is READY and WAITS FOR THE OWNER GO: `edd015abb0c1fac77d3c6f6c417f3f0976f97261` (`C:/wtdep97`, branch deploy/build97, pushed) = 677b7e8079 + master b52043428c. ArchTests 3,721/0; unit suite 70,414 passed, 1 load time-out (ProvisionProjectIdempotencyTests) whose class passes alone 55/55. After the go: BEFORE notices, then the deploy procedure below. |
 | **Owner questions OPEN (repeat both in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
 ## Agents running (2 of 2; don't duplicate)
 - Onboarding 4d-3 #4507, pass 1 of 2 (6eec8fe881, copy `r4507-p1`). Result to local_88c89de6; then pass 2.
-- Word-add-in 166 step 2, pass 1 of 2 (e35269b9a9, copy `r166b-p1`). Result to local_d857e298 (hold their head still); then pass 2 (behaviour, tests).
+- Word-add-in 166 step 2, pass 1 of 2 (e35269b9a9, copy `r166b-p1`; full suite 68,573 with 3 load time-outs that pass alone, ArchTests 3,636/0, +0.005 MB). Result to local_d857e298 (hold their head still); then pass 2 (behaviour, tests).
 
 ## Review queue, in order
 1. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
