@@ -42,6 +42,8 @@ public class ChildRowOwnershipBuilderGuardTests
             "spaarke-rules-engine-r1 Q-700-1: an Official rules release row names no parent at all (the root's product content team owns it; the resolver refuses the question if it gains one), so no filing order exists. Callers pinned by OfficialRulesReleaseOwnerCallerGuardTests."),
         new(Bff("Services.Dataverse.RecordOwnershipContext"), "ForRulesChangeSet",
             "spaarke-rules-engine-r1 413a-2b (D6): a rules change set row names no parent at all (the customer's restricted-content team above the application user's own unit owns it; the resolver refuses the question if it gains one), so no filing order exists. Callers pinned by RulesChangeSetOwnerCallerGuardTests."),
+        new(Bff("Services.Dataverse.RecordOwnershipContext"), "ForRulesReminder",
+            "spaarke-rules-engine-r1 task 412 (uac-r2 ruling 2026-12-22): a reminder row's question names no parent at all (owned as a rules change set is; the resolver refuses the question if it gains one), so no filing order exists. Caller pinned by RulesChangeSetOwnerCallerGuardTests."),
         new(Bff("Services.Signals.GateDecisionRecordSharing"), "AskOwnerAsync",
             "Whether a Decision Record may be shared, not which owner a child row gets."),
         new(Bff("Services.Access.SecureRootInheritance"), "UnsecureOwnerQuestionOf",

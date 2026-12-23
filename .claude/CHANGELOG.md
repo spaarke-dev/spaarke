@@ -14,6 +14,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 - **Root `CLAUDE.md` §6** and **`merge-to-master` Path A step A.4**: auto-merge only when every check is green, the unit-test verdict reads pass, and a review another project owns for the touched paths is done at the head commit.
 - **`task-execute`** (Step 9.7, Step 11 overlap, `references/ui-testing.md`, worked example), **`project-continue`**, **`push-to-github`**, **`context-handoff`**: UI tests, conflict resolution, pre-commit quality checks, the checkpoint commit and an ambiguous resume point no longer ask.
 - Enforced by: prose; making the unit-test verdict part of `Router` is planned (`projects/claude-code-autonomy-r1/plan.md` step 4a).
+###### 2026-12-23 — `deploy-bff-api.yml` dev runs deployed to production
+
+- **`constraints/bff-extensions.md`** dev-deploy rule 2 told sessions to prefer `gh workflow run deploy-bff-api.yml -f environment=dev`. Every job in that workflow targets `spaarke-bff-prod`. The rule now names `scripts/Deploy-BffApi.ps1`; the workflow's `dev` option is removed.
 
 ###### 2026-12-23 — Decision authority replaces stop-and-ask (prune group 1)
 
