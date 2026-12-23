@@ -2984,3 +2984,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 rules 405b part 2 pushed at bba0a9099e, first in the queue. Rulings: the deleted-source text says "deleted or removed"; a close that already stands with another date is not shown as "Not closed" and has no Retry; a timed-out write says "could not confirm", with a test that a repeat raises the completion once. 405k `two_open_periods`: agreed, also shown with planning off.
 - 2026-12-23 #4511 opened (container-record test: passed in 65 s in a full run on a busy PC). Five other tests hit the 100 s client default in that run, pass alone; filed as an issue.
 - 2026-12-23 rules 405h slice 1 complete at 4efadb75a9 (ArchTests 3,930/0, 45,052,150 bytes). 405k `two_open_periods` is said for closed rights too; d5108920de, diff to read when its ArchTests are through.
+- 2026-12-23 IP scope, zone and lease: AGREE at bce6068888 (follow-up commit read). Full suites on the final head.
