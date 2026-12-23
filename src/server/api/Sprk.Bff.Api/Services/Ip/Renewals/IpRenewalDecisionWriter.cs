@@ -47,9 +47,10 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// <c>sprk_confirmedby</c>, never from the payload.</para>
 /// <para><b>Checks, in order</b> (task-064-notes.md §2): (1) the per-right lease (W3's, <see cref="IpRenewalPeriodWriter.LeaseIdOf"/>; held:
 /// Unavailable <c>ip_renewal.busy</c>); (2) the row, read app-only and judged by the history's own per-row check
-/// (<see cref="IpRenewalHistory.KindOf"/>): it must count, and its right be active. A row that would make a history unreadable is Refused
-/// <c>ip_renewal.history_unreadable</c>; no row, a person's row or an inactive right is Refused <c>ip_renewal.not_found</c>. The right's other
-/// rows are not read: a decision on a sound row stands whatever they are; (3) closure: the Decision Record at the id RECOMPUTED by
+/// (<see cref="IpRenewalHistory.KindOf"/>): it must count, name the leased right, and that right be active. A row that would make a history
+/// unreadable is Refused <c>ip_renewal.history_unreadable</c>; a sound row that names another right than the one leased (it changed between the
+/// two reads) is Unavailable <c>ip_renewal.changed</c>, and the retry takes that right's lease; no row, a person's row or an inactive right is
+/// Refused <c>ip_renewal.not_found</c>. The right's other rows are not read: a decision on a sound row stands whatever they are; (3) closure: the Decision Record at the id RECOMPUTED by
 /// <see cref="IpRenewalDecisionKey"/>; outcome: the engine's confirmation of the Task; (4)-(6) <see cref="IpRenewalDecisionRules.Decide"/>;
 /// (7) one transaction, the row update conditional on the version read in (2) (a mismatch is Unavailable <c>ip_renewal.changed</c>).</para>
 /// <para><b>Will lapse (owner 2026-12-19).</b> An ABANDON also moves the right to the "Will lapse" stage in the same transaction and records
@@ -265,7 +266,10 @@ internal sealed class IpRenewalDecisionWriter
                 var read = await RowAsync(input.RenewalId, ct).ConfigureAwait(false);
                 if (read is not null && await RowProblemAsync(read, me, ct).ConfigureAwait(false) is { } rowProblem)
                     return Unapplied(standingRecord, Refused(input, rowProblem));
-                if (read is null || read.RightId != rightId || IpRenewalHistory.CountedPeriod(read, me) is not { } period
+                // A sound row of another right than the leased one: it changed between the reads. The retry judges it under that right's lease.
+                if (read is not null && read.RightId != rightId)
+                    return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.ChangedCode, null));
+                if (read is null || IpRenewalHistory.CountedPeriod(read, me) is not { } period
                     || await RightStatusAsync(rightId, ct).ConfigureAwait(false) is not { Active: true } right)
                 {
                     return Unapplied(standingRecord, Refused(input, IpRenewalDecisionRules.NotFoundCode));

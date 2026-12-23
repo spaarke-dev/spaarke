@@ -19,8 +19,9 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 (fact contract 1.7.0): the fact document (<see cref="IpFactSource.ReadAsync"/>) and W3 (<see cref="IpRenewalPeriodWriter"/>)
-/// read the SAME stored renewal rows and judge them alike, as the shared cases state (<see cref="IpRenewalHistoryCases"/>). The in-memory Dataverse
+/// spaarke-ip-module-r1 (fact contract 1.7.0): the fact document (<see cref="IpFactSource.ReadAsync"/>), W3 (<see cref="IpRenewalPeriodWriter"/>)
+/// and, for its one row, W5 (<see cref="IpRenewalDecisionWriter"/>) read the SAME stored renewal rows and judge them alike, as the shared cases
+/// state (<see cref="IpRenewalHistoryCases"/>). The in-memory Dataverse
 /// returns only the columns a query names, so a column either reader leaves out is seen here.
 /// </summary>
 public sealed class IpRenewalHistoryReadersTests
@@ -29,6 +30,7 @@ public sealed class IpRenewalHistoryReadersTests
     private static readonly Guid Parent = Guid.Parse("a0610000-0000-4000-8000-0000000000c9");
     private static readonly Instant Now = Instant.FromUtc(2026, 12, 13, 9, 0);
     private readonly IpCreatingActionRaiseTests.ListLogger<IpFactSource> _factLog = new();
+    private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalPeriodWriter> _w3Log = new();
 
     public static TheoryData<string> CaseIds => new(IpRenewalHistoryCases.All.Select(c => c.Id));
 
@@ -57,15 +59,24 @@ public sealed class IpRenewalHistoryReadersTests
         _factLog);
 
     /// <summary>W3 over the scenario's rows. Its Dataverse takes no transaction, so an answer other than a fault says nothing was sent.</summary>
-    private static IpRenewalPeriodWriter Writer(IpFactsScenario scenario)
+    private IpRenewalPeriodWriter Writer(IpFactsScenario scenario)
     {
         var lease = new ProcessLocalScheduledJobLease();
-        var decisions = new IpRenewalDecisionWriter(scenario.World.Entities.Object, lease, Mock.Of<IIpRenewalTaskConfirmation>(),
-            _ => throw new NotSupportedException(), (_, _) => throw new NotSupportedException(), TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance);
-        return new IpRenewalPeriodWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), lease, decisions, NullLogger<IpRenewalPeriodWriter>.Instance);
+        return new IpRenewalPeriodWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), lease, Decisions(scenario, lease), _w3Log);
     }
 
-    private static async Task<string> W3Async(IpFactsScenario scenario, int period, Guid? right = null) =>
+    private static IpRenewalDecisionWriter Decisions(IpFactsScenario scenario, IScheduledJobLease lease) =>
+        new(scenario.World.Entities.Object, lease, new NoEngineRenewalTaskConfirmation(),
+            _ => throw new NotSupportedException(), (_, _) => throw new NotSupportedException(), TimeProvider.System, NullLogger<IpRenewalDecisionWriter>.Instance);
+
+    /// <summary>W5's answer for one row, through its outcome entry. Past the row it is <see cref="IpRenewalDecisionRules.TaskUnconfirmedCode"/>:
+    /// no Task is confirmed here.</summary>
+    private static Task<IpRenewalWriteResult> W5Async(IpFactsScenario scenario, Guid row) =>
+        Decisions(scenario, new ProcessLocalScheduledJobLease()).RecordOutcomeAsync(
+            IpRenewalDecisionInput.ForOutcome(row, new DateOnly(2026, 5, 20), Guid.NewGuid(), new DateTimeOffset(2026, 5, 20, 0, 0, 0, TimeSpan.Zero)),
+            CancellationToken.None);
+
+    private async Task<string> W3Async(IpFactsScenario scenario, int period, Guid? right = null) =>
         await Writer(scenario).WouldCreateAsync(IpRenewalSamples.Period(period, right: right ?? Right), CancellationToken.None) switch
         {
             IpRenewalWouldCreate.Yes => IpRenewalPeriodRules.WrittenCode,
@@ -74,7 +85,7 @@ public sealed class IpRenewalHistoryReadersTests
             var other => throw new InvalidOperationException(other.ToString()),
         };
 
-    private static async Task AssertW3Refuses(IpFactsScenario scenario, Guid right)
+    private async Task AssertW3Refuses(IpFactsScenario scenario, Guid right)
     {
         foreach (var number in new[] { 3, 4, 5 })
         {
@@ -105,11 +116,18 @@ public sealed class IpRenewalHistoryReadersTests
             var warning = _factLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
             warning.Should().Contain(Right.ToString("D")).And.Contain(IpRenewalPeriodRules.HistoryUnreadableCode).And.Contain($"{rows[^1].Id:D}={reason}")
                 .And.NotContain(rows[0].Id.ToString("D"), "only the rows that cannot be read are named");
+            var refused = await W5Async(scenario, rows[^1].Id);
+            (refused.Outcome, refused.Code, refused.PeriodStanding).Should().Be(
+                (IpRenewalWriteOutcome.Refused, IpRenewalPeriodRules.HistoryUnreadableCode, IpRenewalPeriodStanding.Open), "W5 judges the row itself alike");
             return;
         }
 
         Unavailable(doc).Should().BeEmpty();
-        _factLog.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
+        if (c.ReportsPersonRow)
+            AssertPersonRowsWarning(_factLog.Entries, Right, (rows[^1].Id,
+                rows[^1].GetAttributeValue<EntityReference>("createdonbehalfby").Id == IpRenewalHistoryCases.MissingUser ? "NotKnown" : "Application"));
+        else
+            _factLog.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
         var renewal = doc.GetProperty("renewal");
         renewal.ValueKind.Should().Be(c.AnyRow ? JsonValueKind.Object : JsonValueKind.Null);
         if (c.AnyRow)
@@ -118,6 +136,57 @@ public sealed class IpRenewalHistoryReadersTests
         }
 
         (await W3Async(scenario, 4), await W3Async(scenario, 5)).Should().Be(c.W3);
+        foreach (var row in rows)
+        {
+            (await W5Async(scenario, row.Id)).Code.Should().Be(
+                row.GetAttributeValue<EntityReference>("createdby").Id == IpRenewalHistoryCases.Me
+                    ? IpRenewalDecisionRules.TaskUnconfirmedCode : IpRenewalDecisionRules.NotFoundCode, "W5 takes the application's rows, and no person's");
+        }
+    }
+
+    /// <summary>One Warning, for <paramref name="right"/>, that names exactly these rows by id, and what each one's on-behalf-of user is.</summary>
+    private static void AssertPersonRowsWarning(IEnumerable<(LogLevel Level, string Message)> log, Guid right, params (Guid Id, string OnBehalfOf)[] rows) =>
+        log.Where(e => e.Level >= LogLevel.Warning && e.Message.Contains(right.ToString("D"), StringComparison.Ordinal)).Should().ContainSingle()
+            .Which.Message.Should().Contain(IpRenewalHistorySource.PersonRowsWithApplicationCode)
+            .And.EndWith("Rows: " + string.Join(", ", rows.Select(r => $"{r.Id:D}={r.OnBehalfOf}")));
+
+    [Fact]
+    public async Task PersonRowsWithAnApplication_AreOneWarningForEachJudgedRight_WithTheirIds_AndW3sAnswerIsUnchanged()
+    {
+        var scenario = Scenario();
+        scenario.World.Row("sprk_ipright", Right)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", Parent);
+        scenario.AddRight(Parent, IpFactsScenario.FamilyId, "2020-01-01");
+        var before = (await W3Async(scenario, 4), await W3Async(scenario, 5));
+        _w3Log.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning, "there is nothing to report");
+        (Guid, string) Reported(Guid right, int period, Guid onBehalfOf, string kind) =>
+            (Store(scenario, IpRenewalHistoryCases.With(IpRenewalHistoryCases.Row(right, period, creator: IpRenewalHistoryCases.Person),
+                "createdonbehalfby", InMemoryEntityWorld.Ref("systemuser", onBehalfOf))).Id, kind);
+        var unreadable = Guid.NewGuid();
+        scenario.World.UnreadableUsers.Add(unreadable);
+        var ofRight = new[]
+        {
+            Reported(Right, 7, unreadable, "NotKnown"), Reported(Right, 8, IpRenewalHistoryCases.OtherApplication, "Application"),
+            Reported(Right, 9, IpRenewalHistoryCases.MissingUser, "NotKnown"),
+        };
+        var ofParent = Reported(Parent, 8, IpRenewalHistoryCases.OtherApplication, "Application");
+        Store(scenario, IpRenewalHistoryCases.Row(Right, 10, creator: IpRenewalHistoryCases.Person)); // a person's alone: not reported
+
+        var doc = await DocumentAsync(scenario);
+
+        doc.GetProperty("renewal").ValueKind.Should().Be(JsonValueKind.Null, "the rows stay ignored");
+        _factLog.Entries.Count(e => e.Level >= LogLevel.Warning).Should().Be(2);
+        AssertPersonRowsWarning(_factLog.Entries, Right, ofRight);
+        AssertPersonRowsWarning(_factLog.Entries, Parent, ofParent);
+
+        var four = await W3Async(scenario, 4);
+        AssertPersonRowsWarning(_w3Log.Entries, Right, ofRight);
+        (four, await W3Async(scenario, 5)).Should().Be(before);
+    }
+
+    private static Entity Store(IpFactsScenario scenario, Entity row)
+    {
+        scenario.World.Add(row.LogicalName, row.Id, row.Attributes.Select(a => (a.Key, (object?)a.Value)).ToArray()).RowVersion = "1";
+        return row;
     }
 
     private static int? Number(JsonElement renewal, string name) =>
@@ -182,18 +251,77 @@ public sealed class IpRenewalHistoryReadersTests
     [Fact]
     public async Task ACreatorThatCannotBeRead_FailsTheRead_AndTheRetryAsksAgain()
     {
-        // A world that does not hold the user answers its read with a fault.
         var scenario = Scenario();
         IpRenewalHistoryCases.Store(scenario.World, IpRenewalHistoryCases.ById("a person's row at another id"), Right);
-        scenario.World.Remove("systemuser", IpRenewalHistoryCases.Person);
+        scenario.World.UnreadableUsers.Add(IpRenewalHistoryCases.Person);
 
         var read = async () => await Source(scenario).ReadAsync(Right, Now, FactCaller.ForBackgroundRun());
         await read.Should().ThrowAsync<InvalidOperationException>("no document says anything about a history that was not judged");
         (await W3Async(scenario, 4)).Should().Be(IpRenewalPeriodRules.UnavailableCode);
 
-        scenario.World.Add("systemuser", IpRenewalHistoryCases.Person);
+        scenario.World.UnreadableUsers.Clear();
         (await DocumentAsync(scenario)).GetProperty("renewal").ValueKind.Should().Be(JsonValueKind.Null);
         (await W3Async(scenario, 4)).Should().Be(IpRenewalPeriodRules.WrittenCode);
+    }
+
+    [Fact]
+    public async Task AnOnBehalfOfUserThatCannotBeRead_NeverFailsTheRead_InAnyReader()
+    {
+        var scenario = Scenario();
+        var row = Store(scenario, IpRenewalHistoryCases.With(IpRenewalHistoryCases.Row(Right, 9, creator: IpRenewalHistoryCases.Person),
+            "createdonbehalfby", InMemoryEntityWorld.Ref("systemuser", IpRenewalHistoryCases.OtherApplication)));
+        scenario.World.UnreadableUsers.Add(IpRenewalHistoryCases.OtherApplication);
+
+        (await DocumentAsync(scenario)).GetProperty("renewal").ValueKind.Should().Be(JsonValueKind.Null, "the row stays ignored");
+        (await W3Async(scenario, 4)).Should().Be(IpRenewalPeriodRules.WrittenCode);
+        var refused = await W5Async(scenario, row.Id);
+        (refused.Outcome, refused.Code).Should().Be((IpRenewalWriteOutcome.Refused, IpRenewalDecisionRules.NotFoundCode), "a person's row, final");
+        _factLog.Entries.Count(e => e.Level >= LogLevel.Warning).Should().Be(1, "the fault has no line of its own");
+        AssertPersonRowsWarning(_factLog.Entries, Right, (row.Id, "NotKnown"));
+        AssertPersonRowsWarning(_w3Log.Entries, Right, (row.Id, "NotKnown"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancellationTheCallerAskedFor_EndsTheReadOfTheCreators(bool atTheCreator)
+    {
+        using var cancel = new CancellationTokenSource();
+        var onBehalfOf = Guid.NewGuid();
+        var entities = new Mock<Spaarke.Dataverse.IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid id, string[] _, CancellationToken ct) =>
+            {
+                if (atTheCreator || id == onBehalfOf)
+                    cancel.Cancel();
+                ct.ThrowIfCancellationRequested();
+                return new Entity("systemuser", id);
+            });
+        var row = new IpRenewalRow { Id = Guid.NewGuid(), CreatedBy = IpRenewalHistoryCases.Person, CreatedOnBehalfBy = onBehalfOf };
+
+        var read = () => IpRenewalHistorySource.CreatorKindsAsync(entities.Object, [row], IpRenewalHistoryCases.Me, _w3Log, cancel.Token);
+
+        await read.Should().ThrowAsync<OperationCanceledException>();
+        _w3Log.Entries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ACreatorThatCannotBeRead_IsLoggedByItsIdOnly()
+    {
+        var scenario = Scenario();
+        scenario.World.UnreadableUsers.Add(IpRenewalHistoryCases.Person);
+        var log = new Mock<ILogger>();
+        var row = new IpRenewalRow { Id = Guid.NewGuid(), CreatedBy = IpRenewalHistoryCases.Person };
+
+        var read = () => IpRenewalHistorySource.CreatorKindsAsync(scenario.World.Entities.Object, [row], IpRenewalHistoryCases.Me, log.Object, CancellationToken.None);
+
+        var thrown = (await read.Should().ThrowAsync<InvalidOperationException>()).Which;
+        thrown.InnerException.Should().BeNull();
+        thrown.Message.Should().NotContain(InMemoryEntityWorld.UserFaultText);
+        var line = log.Invocations.Should().ContainSingle().Subject.Arguments;
+        line[0].Should().Be(LogLevel.Warning);
+        line[2].ToString().Should().Be($"[IP-RENEWAL] renewal row's creator not read | UserId: {IpRenewalHistoryCases.Person:D}");
+        line[3].Should().BeNull("the fault, which carries its text, is not handed to the log");
     }
 
     [Fact]

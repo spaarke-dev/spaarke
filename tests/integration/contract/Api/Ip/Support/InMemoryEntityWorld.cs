@@ -25,7 +25,9 @@ public sealed class InMemoryEntityWorld
             .ReturnsAsync((string _, Guid id, string[] columns, CancellationToken _) =>
             {
                 UsersRead.Add(id);
-                return Select(Row("systemuser", id), columns.Contains);
+                if (UnreadableUsers.Contains(id))
+                    throw new TimeoutException(UserFaultText);
+                return Select(_rows.SingleOrDefault(r => r.LogicalName == "systemuser" && r.Id == id) ?? throw NotFound("systemuser", id), columns.Contains);
             });
     }
 
@@ -38,8 +40,21 @@ public sealed class InMemoryEntityWorld
     /// <summary>Every query run, in order (table names only), so a test can see what was read.</summary>
     public List<string> Queried { get; } = [];
 
-    /// <summary>Every <c>systemuser</c> read by id (what the user is), in order. A user the world does not hold is a failed read.</summary>
+    /// <summary>Every <c>systemuser</c> read by id (what the user is), in order. A user the world does not hold is Dataverse's not-found.</summary>
     public List<Guid> UsersRead { get; } = [];
+
+    /// <summary>The text of the fault that fails the read of an unreadable user.</summary>
+    internal const string UserFaultText = "the fault's own text";
+
+    /// <summary>The users whose read fails (a timeout), whether or not the world holds them.</summary>
+    public HashSet<Guid> UnreadableUsers { get; } = [];
+
+    /// <summary>What Dataverse throws for a row that is read by id and does not exist (<c>0x80040217</c>).</summary>
+    internal static Exception NotFound(string table, Guid id)
+    {
+        var fault = new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217), Message = $"{table} With Id = {id:D} Does Not Exist" };
+        return new System.ServiceModel.FaultException<OrganizationServiceFault>(fault, new System.ServiceModel.FaultReason(fault.Message));
+    }
 
     /// <summary>Adds a row of <paramref name="table"/> with id <paramref name="id"/> and the attribute values given.</summary>
     public Entity Add(string table, Guid id, params (string Column, object? Value)[] values)

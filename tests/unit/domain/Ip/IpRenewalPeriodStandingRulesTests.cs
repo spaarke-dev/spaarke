@@ -178,6 +178,9 @@ public sealed class IpRenewalPeriodStandingRulesTests
         Of(paid with { CreatedBy = Person }).Should().Be(IpRenewalPeriodStanding.Open);
         Of(paid, Live with { Active = false }).Should().Be(IpRenewalPeriodStanding.Open);
         Of(paid).Should().Be(IpRenewalPeriodStanding.Settled);
+        var lapsed = Row() with { Pipeline = IpRenewalDecisionRules.PipelineLapsed };
+        Of(lapsed).Should().Be(IpRenewalPeriodStanding.Settled);
+        Of(lapsed with { Outcome = 100000006 }).Should().Be(IpRenewalPeriodStanding.Open, "a row whose outcome is not a known value does not count");
         Of(Row()).Should().Be(IpRenewalPeriodStanding.Open, "the same row without the outcome: the gates alone settle nothing");
     }
 

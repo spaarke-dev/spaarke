@@ -48,17 +48,7 @@ internal static class ApplicationUserCheck
                 return null;
             }
 
-            if (!row.Contains(ApplicationIdAttribute) || row[ApplicationIdAttribute] is null)
-            {
-                return false;
-            }
-
-            return row[ApplicationIdAttribute] switch
-            {
-                Guid g => g != Guid.Empty,
-                string s => Guid.TryParse(s, out var parsed) && parsed != Guid.Empty,
-                _ => true,
-            };
+            return IsApplicationUser(row);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -72,6 +62,26 @@ internal static class ApplicationUserCheck
                 systemUserId);
             return null;
         }
+    }
+
+    /// <summary>
+    /// The same answer from a <c>systemuser</c> row already read with <see cref="ApplicationIdAttribute"/>, for a caller that has to tell a user
+    /// that is not there from a read that failed.
+    /// </summary>
+    internal static bool IsApplicationUser(Entity row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (!row.Contains(ApplicationIdAttribute) || row[ApplicationIdAttribute] is null)
+        {
+            return false;
+        }
+
+        return row[ApplicationIdAttribute] switch
+        {
+            Guid g => g != Guid.Empty,
+            string s => Guid.TryParse(s, out var parsed) && parsed != Guid.Empty,
+            _ => true,
+        };
     }
 
     /// <summary>

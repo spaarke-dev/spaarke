@@ -486,6 +486,7 @@ internal sealed class IpRenewalPeriodWriter
         var history = IpRenewalHistory.Judge(rows, period.RightId, me, creators);
         if (history is IpRenewalJudgedHistory<IpRenewalRow>.Unreadable unreadable)
             IpRenewalHistorySource.LogUnreadable(_logger, period.RightId, unreadable);
+        IpRenewalHistorySource.LogPersonRowsWithApplication(_logger, period.RightId, history);
 
         var decision = IpRenewalPeriodRules.Decide(period, me, atId, history);
         return new Judgement(decision, decision.Code, atId, right);

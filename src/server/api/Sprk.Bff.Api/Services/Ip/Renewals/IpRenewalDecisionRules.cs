@@ -183,9 +183,9 @@ internal static class IpRenewalDecisionRules
     internal const long ActorUser = 100000000;
     internal const long ActorStanding = 100000001;
 
-    // sprk_outcome values IpFactCodes does not name: Not payable, Cancelled.
-    internal const long OutcomeNotPayable = 100000002;
-    internal const long OutcomeCancelled = 100000004;
+    // sprk_outcome: Not payable, Cancelled (dead periods, neither open nor recorded).
+    internal const long OutcomeNotPayable = IpFactCodes.OutcomeNotPayable;
+    internal const long OutcomeCancelled = IpFactCodes.OutcomeCancelled;
 
     // sprk_pipeline: Unprocessed, Reminder sent, Instructed to pay, Instructed to abandon, Paid awaiting receipt, Receipt received, Closed,
     // Abandoned, Lapsed.
@@ -252,7 +252,8 @@ internal static class IpRenewalDecisionRules
     /// <summary>Final: a payload built for one entry point was sent to another, or a reason longer than the row takes.</summary>
     internal const string PayloadInvalidCode = IpRenewalPeriodRules.PayloadInvalidCode;
 
-    /// <summary>Retryable: the row changed after it was read (its version-conditional update met another version).</summary>
+    /// <summary>Retryable: the row changed after it was read (its version-conditional update met another version, or it names another right than
+    /// the one whose lease this call holds).</summary>
     internal const string ChangedCode = IpRenewalPeriodRules.ChangedCode;
 
     /// <summary>Retryable: another write of the right's renewals holds the lease.</summary>

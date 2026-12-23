@@ -900,7 +900,9 @@ internal static class IpFactCodes
     // Renewal outcome (sprk_iprenewal.sprk_outcome, local choice): Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold.
     internal const long OutcomePaid = 100000000;
     internal const long OutcomePaidOtherChannel = 100000001;
+    internal const long OutcomeNotPayable = 100000002;
     internal const long OutcomeAbandoned = 100000003;
+    internal const long OutcomeCancelled = 100000004;
     internal const long OutcomeOnHold = 100000005;
 
     /// <summary>Paid or paid by another channel.</summary>
@@ -911,6 +913,10 @@ internal static class IpFactCodes
 
     /// <summary>An open period: no outcome yet, or on hold. Not payable and cancelled periods are dead, not open.</summary>
     internal static bool IsOpenOutcome(long? v) => v is null or OutcomeOnHold;
+
+    /// <summary>No outcome yet, or one of the six option values above. A row that holds any other value makes its right's renewal history
+    /// unreadable (<see cref="Renewals.IpRenewalHistory"/>).</summary>
+    internal static bool IsKnownOutcome(long? v) => IsOpenOutcome(v) || IsRecordedOutcome(v) || v is OutcomeNotPayable or OutcomeCancelled;
 
     /// <summary>
     /// The last period a row covers: <c>period + covered − 1</c>, where covered (<c>sprk_periodscovered</c>) counts at least 1 (task 063: a

@@ -443,23 +443,30 @@ internal static class IpRenewalSamples
     /// <summary>A user whose row cannot be read.</summary>
     internal static readonly Guid UnknownUser = Guid.Parse("06300000-0000-4000-8000-0000000000e3");
 
+    /// <summary>A user that does not exist: its read completes and finds none.</summary>
+    internal static readonly Guid MissingUser = Guid.Parse("06300000-0000-4000-8000-0000000000e9");
+
     /// <summary>The <c>systemuser</c> row of <paramref name="id"/>: every user but <see cref="OtherApplication"/> is a person;
-    /// <see cref="UnknownUser"/>'s read fails.</summary>
+    /// <see cref="UnknownUser"/>'s read fails, and <see cref="MissingUser"/>'s is Dataverse's not-found.</summary>
     internal static Microsoft.Xrm.Sdk.Entity UserRow(Guid id)
     {
         if (id == UnknownUser)
             throw new TimeoutException();
+        if (id == MissingUser)
+            throw Sprk.Bff.Api.Tests.Shared.Ip.InMemoryEntityWorld.NotFound("systemuser", id);
         var row = new Microsoft.Xrm.Sdk.Entity("systemuser", id);
         if (id == OtherApplication)
             row["applicationid"] = Guid.Parse("06300000-0000-4000-8000-0000000000e4");
         return row;
     }
 
-    /// <summary>The history of <paramref name="right"/> as W3 judges it: every other creator but <see cref="OtherApplication"/> is a person.</summary>
+    /// <summary>The history of <paramref name="right"/> as W3 judges it: every other creator but <see cref="OtherApplication"/> is a person,
+    /// and <see cref="MissingUser"/> is not found.</summary>
     internal static IpRenewalJudgedHistory<T> Judge<T>(IReadOnlyList<T> rows, Guid right, Guid me)
         where T : IIpRenewalHistoryRow =>
         IpRenewalHistory.Judge(rows, right, me, rows.SelectMany(r => new[] { r.CreatedBy, r.CreatedOnBehalfBy }).OfType<Guid>().Distinct()
-            .ToDictionary(u => u, u => u == OtherApplication ? IpRenewalCreatorKind.Application : IpRenewalCreatorKind.Person));
+            .ToDictionary(u => u, u => u == OtherApplication ? IpRenewalCreatorKind.Application
+                : u == MissingUser ? IpRenewalCreatorKind.NotKnown : IpRenewalCreatorKind.Person));
 
     /// <summary>W3's decision over stored rows: the row at the period's id (if any) and the right's others, judged together.</summary>
     internal static IpRenewalDecision Decide(IpRenewalPeriod period, Guid me, IpRenewalRow? atId, IReadOnlyList<IpRenewalRow> others) =>

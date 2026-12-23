@@ -124,6 +124,20 @@ public sealed partial class IpRenewalPeriodWriterTests
     }
 
     [Fact]
+    public async Task APersonsRowWithAnApplication_IsReportedOnce_AndThePeriodIsWrittenAsWithoutIt()
+    {
+        _renewals[IdOf(9)] = StoredRowFor(IpRenewalSamples.Period(9), Person);
+        _renewals[IdOf(9)]["createdonbehalfby"] = new EntityReference("systemuser", IpRenewalSamples.OtherApplication);
+
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        (result.Outcome, result.Code).Should().Be((IpRenewalWriteOutcome.Written, IpRenewalPeriodRules.WrittenCode));
+        _log.Entries.Should().ContainSingle(e => e.Message.Contains(IpRenewalHistorySource.PersonRowsWithApplicationCode)).Which.Should()
+            .Match<(LogLevel Level, string Message)>(e =>
+                e.Level == LogLevel.Warning && e.Message.Contains(Right.ToString("D")) && e.Message.EndsWith($"Rows: {IdOf(9):D}=Application"));
+    }
+
+    [Fact]
     public async Task NoCreatorIsLookedUp_WhenEveryRowIsTheApplications_AndEachOtherOneOnce()
     {
         _renewals[IdOf(3)] = WithOutcome(StoredRowFor(IpRenewalSamples.Period(3), Me), IpFactCodes.OutcomePaid);

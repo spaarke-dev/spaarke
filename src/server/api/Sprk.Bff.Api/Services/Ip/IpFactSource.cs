@@ -384,6 +384,7 @@ internal sealed class IpFactSource : IIpFactSource
         {
             if (history is IpRenewalJudgedHistory<IpFactRenewal>.Unreadable unreadable)
                 IpRenewalHistorySource.LogUnreadable(_logger, owner, unreadable);
+            IpRenewalHistorySource.LogPersonRowsWithApplication(_logger, owner, history);
         }
 
         IReadOnlyList<IpPartyRules.OwnershipRow> familyOwners = [];

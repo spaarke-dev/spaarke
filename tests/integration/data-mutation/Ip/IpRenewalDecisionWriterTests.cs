@@ -264,6 +264,8 @@ public sealed partial class IpRenewalDecisionWriterTests
         { "it names no right", IpRenewalPeriodRules.HistoryUnreadableCode },
         { "it names a design item", IpRenewalPeriodRules.HistoryUnreadableCode },
         { "it names another period", IpRenewalPeriodRules.HistoryUnreadableCode },
+        { "its outcome is not a known value", IpRenewalPeriodRules.HistoryUnreadableCode },
+        { "its creator is not found", IpRenewalPeriodRules.HistoryUnreadableCode },
     };
 
     [Theory]
@@ -283,6 +285,8 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "it names no right": Row.Attributes.Remove("sprk_rightid"); break;
             case "it names a design item": Row["sprk_designitemid"] = new EntityReference("sprk_ipdesignitem", Guid.NewGuid()); break;
             case "it names another period": Row["sprk_periodnumber"] = 9; break;
+            case "its outcome is not a known value": Row["sprk_outcome"] = new OptionSetValue(100000006); break;
+            case "its creator is not found": Row["createdby"] = new EntityReference("systemuser", IpRenewalSamples.MissingUser); break;
             case "it names another right":
                 Row["sprk_rightid"] = new EntityReference("sprk_ipright", OtherRight);
                 _rights[OtherRight] = new Entity(IpRenewalPeriodWriter.RightTable, OtherRight) { ["statecode"] = new OptionSetValue(0) };
@@ -312,6 +316,35 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         Row["createdby"] = new EntityReference("systemuser", Me);
         (await Decide(IpRenewalDecisionKey.Pay)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+    }
+
+    [Theory]
+    [InlineData("standing")]
+    [InlineData("closure")]
+    public async Task ARowPutBackBetweenTheTwoReads_IsChanged_AndTheSameCallAgainWritesUnderItsOwnRightsLease(string entry)
+    {
+        // The first read names another right, whose lease is taken; the second finds the row at its own right again.
+        _rights[OtherRight] = new Entity(IpRenewalPeriodWriter.RightTable, OtherRight) { ["statecode"] = new OptionSetValue(0) };
+        Instruct(_rights[Right], PayAuto);
+        Row["sprk_rightid"] = new EntityReference("sprk_ipright", OtherRight);
+        var leases = new List<string>();
+        _lease.OnAcquire = id =>
+        {
+            leases.Add(id);
+            Row["sprk_rightid"] = new EntityReference("sprk_ipright", Right);
+        };
+        Task<IpRenewalWriteResult> Call() => entry == "standing" ? Standing() : Decide(IpRenewalDecisionKey.Pay);
+
+        var first = await Call();
+
+        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode, IpRenewalPeriodStanding.Open));
+        _transactions.Should().BeEmpty();
+        _standingRecords.Requests.Should().BeEmpty("no record is written either");
+        Row.Contains("sprk_decision").Should().BeFalse();
+
+        (await Call()).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
+        leases.Should().Equal(IpRenewalPeriodWriter.LeaseIdOf(OtherRight), IpRenewalPeriodWriter.LeaseIdOf(Right));
     }
 
     [Fact]
@@ -496,10 +529,16 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         public int? LoseOnRenew { get; set; }
 
+        /// <summary>Runs with the lease's id before each acquire: after W5's first read of the row, before its second.</summary>
+        public Action<string>? OnAcquire { get; set; }
+
         public bool IsDistributed => _inner.IsDistributed;
 
-        public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken) =>
-            _inner.TryAcquireAsync(jobId, occurrenceUtc, duration, cancellationToken);
+        public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken)
+        {
+            OnAcquire?.Invoke(jobId);
+            return _inner.TryAcquireAsync(jobId, occurrenceUtc, duration, cancellationToken);
+        }
 
         public Task<bool> RenewAsync(string jobId, string token, TimeSpan duration, CancellationToken cancellationToken) =>
             ++Renewals == LoseOnRenew ? Task.FromResult(false) : _inner.RenewAsync(jobId, token, duration, cancellationToken);

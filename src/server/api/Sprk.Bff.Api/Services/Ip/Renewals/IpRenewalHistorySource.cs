@@ -1,7 +1,7 @@
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Membership;
 
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
@@ -12,13 +12,17 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// </summary>
 /// <remarks>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: the fact source's and W3's own queries, which this replaces, and
-/// <see cref="ApplicationUserCheck"/>, which it calls. (2) Extension: <see cref="IpRenewalHistory"/> stays pure, so its reads need a second
+/// <see cref="ApplicationUserCheck"/>, whose reading of the row it uses. (2) Extension: <see cref="IpRenewalHistory"/> stays pure, so its reads need a second
 /// place, and two callers share them. (3) Cost of doing nothing: two queries that must agree could differ, and the engine would plan from another
 /// history than W3 enforces. Static: no registration.</para>
 /// </remarks>
 internal static class IpRenewalHistorySource
 {
     private const int InChunk = 200;
+
+    /// <summary>The code of the Warning that names the ignored rows of a judged right for which <c>createdonbehalfby</c> is an application, or a
+    /// user that is not known (<see cref="IpRenewalRowKind.PersonWithApplication"/>).</summary>
+    internal const string PersonRowsWithApplicationCode = "ip_renewal.person_rows_with_application";
 
     /// <summary>The columns the judge needs, in every reader's list (<c>IpRenewalHistoryReadersTests</c>). A reader adds its own.</summary>
     internal static readonly IReadOnlyList<string> Columns =
@@ -57,8 +61,10 @@ internal static class IpRenewalHistorySource
 
     /// <summary>
     /// The kind of every creator of <paramref name="rows"/> that is not <paramref name="me"/>, and of every on-behalf-of user of a person's row:
-    /// each user read once, none when every row is this application's. A kind that cannot be read throws, and nothing is kept between calls, so
-    /// the retry asks again. The check is given no logger: it logs the fault itself, and this module logs ids and codes only (ADR-015).
+    /// each user read once, none when every row is this application's. A completed read that finds no such user is an answer
+    /// (<see cref="IpRenewalCreatorKind.NotKnown"/>). A creator's read that fails throws, and nothing is kept between calls, so the retry asks
+    /// again; an on-behalf-of user's is <see cref="IpRenewalCreatorKind.NotKnown"/> too, because a person's row is ignored whoever that user is.
+    /// A cancellation the caller asked for ends the call in both. A fault itself is not logged: this module logs ids and codes only (ADR-015).
     /// </summary>
     internal static async Task<IReadOnlyDictionary<Guid, IpRenewalCreatorKind>> CreatorKindsAsync<T>(
         IGenericEntityService entities, IReadOnlyCollection<T> rows, Guid me, ILogger logger, CancellationToken ct)
@@ -67,24 +73,52 @@ internal static class IpRenewalHistorySource
         ArgumentNullException.ThrowIfNull(entities);
         ArgumentNullException.ThrowIfNull(rows);
         var kinds = new Dictionary<Guid, IpRenewalCreatorKind>();
-        async Task AddAsync(IEnumerable<Guid?> users)
-        {
-            foreach (var user in users.OfType<Guid>().Where(u => u != me).Distinct().Where(u => !kinds.ContainsKey(u)).ToList())
-            {
-                if (await ApplicationUserCheck.IsApplicationUserAsync(entities, user, NullLogger.Instance, ct).ConfigureAwait(false) is not { } isApplication)
-                {
-                    logger.LogWarning("[IP-RENEWAL] renewal row's creator not read | UserId: {UserId}", user);
-                    throw new InvalidOperationException("The kind of a renewal row's creator could not be read; the renewal history cannot be judged.");
-                }
+        List<Guid> NotRead(IEnumerable<Guid?> users) => users.OfType<Guid>().Where(u => u != me && !kinds.ContainsKey(u)).Distinct().ToList();
 
-                kinds[user] = isApplication ? IpRenewalCreatorKind.Application : IpRenewalCreatorKind.Person;
+        foreach (var creator in NotRead(rows.Select(r => r.CreatedBy)))
+        {
+            try
+            {
+                kinds[creator] = await UserKindAsync(entities, creator, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogWarning("[IP-RENEWAL] renewal row's creator not read | UserId: {UserId}", creator);
+                throw new InvalidOperationException("The kind of a renewal row's creator could not be read; the renewal history cannot be judged.");
             }
         }
 
-        await AddAsync(rows.Select(r => r.CreatedBy)).ConfigureAwait(false);
-        await AddAsync(rows.Where(r => r.CreatedBy is { } c && kinds.GetValueOrDefault(c, IpRenewalCreatorKind.Application) == IpRenewalCreatorKind.Person)
-            .Select(r => r.CreatedOnBehalfBy)).ConfigureAwait(false);
+        var onBehalfOf = NotRead(rows.Where(r => r.CreatedBy is { } c && kinds.GetValueOrDefault(c, IpRenewalCreatorKind.Application) == IpRenewalCreatorKind.Person)
+            .Select(r => r.CreatedOnBehalfBy));
+        foreach (var user in onBehalfOf)
+        {
+            try
+            {
+                kinds[user] = await UserKindAsync(entities, user, ct).ConfigureAwait(false);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                kinds[user] = IpRenewalCreatorKind.NotKnown;
+            }
+        }
+
         return kinds;
+    }
+
+    /// <summary>What a user is, from a completed read; not found is <see cref="IpRenewalCreatorKind.NotKnown"/>. Any other fault is thrown.</summary>
+    private static async Task<IpRenewalCreatorKind> UserKindAsync(IGenericEntityService entities, Guid user, CancellationToken ct)
+    {
+        try
+        {
+            var row = await entities.RetrieveAsync("systemuser", user, [ApplicationUserCheck.ApplicationIdAttribute], ct).ConfigureAwait(false);
+            return row is null ? IpRenewalCreatorKind.NotKnown
+                : ApplicationUserCheck.IsApplicationUser(row) ? IpRenewalCreatorKind.Application
+                : IpRenewalCreatorKind.Person;
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return IpRenewalCreatorKind.NotKnown;
+        }
     }
 
     /// <summary>The one Warning of a right whose history is unreadable: the right's id, the row ids and why. Ids and codes only (ADR-015).</summary>
@@ -94,5 +128,18 @@ internal static class IpRenewalHistorySource
         ArgumentNullException.ThrowIfNull(history);
         logger.LogWarning("[IP-RENEWAL] history unreadable | RightId: {RightId} | Code: {Code} | Rows: {Rows}",
             rightId, IpRenewalPeriodRules.HistoryUnreadableCode, string.Join(", ", history.Rows.Select(r => $"{r.RowId:D}={r.Reason}")));
+    }
+
+    /// <summary>The one Warning of a judged right that has rows a person created with an application, or a user that is not known, in
+    /// <c>createdonbehalfby</c>, whether or not its history can be read: each row's id and which of the two; nothing when it has none. They stay ignored: the judgement does not
+    /// change. Ids and codes only (ADR-015).</summary>
+    internal static void LogPersonRowsWithApplication<T>(ILogger logger, Guid rightId, IpRenewalJudgedHistory<T> history)
+        where T : IIpRenewalHistoryRow
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        if (history.PersonRowsWithApplication.Count == 0)
+            return;
+        logger.LogWarning("[IP-RENEWAL] rows of a person with an application | RightId: {RightId} | Code: {Code} | Rows: {Rows}",
+            rightId, PersonRowsWithApplicationCode, string.Join(", ", history.PersonRowsWithApplication.Select(r => $"{r.RowId:D}={r.OnBehalfOf}")));
     }
 }

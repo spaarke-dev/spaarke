@@ -22,16 +22,20 @@ No registration, package, column, endpoint or setting.
 
 | Row | `IpRenewalRowKind` | Effect |
 |---|---|---|
-| This application's, on no one's behalf, at the computed id of its stored right, design item and period | `Counts` | Counts, at its stored period |
+| This application's, on no one's behalf, at the computed id of its stored right, design item and period, its outcome empty or a known value | `Counts` | Counts, at its stored period |
 | A person's, at a computed id or not | `Person` | Ignored |
-| A person's, with an application in `createdonbehalfby` | `PersonWithApplication` | Ignored, and its id is carried in the answer for the daily check |
+| A person's, with an application, or a user that is not found or cannot be read, in `createdonbehalfby` | `PersonWithApplication` | Ignored. Its id is carried in the answer, for the warning below and the daily check |
 | Any application's, on behalf of someone | `ApplicationOnBehalfOf` | Unreadable |
 | Another application's | `OtherApplication` | Unreadable |
 | This application's, but its id is not the computed one | `IdMismatch` | Unreadable |
+| This application's, at its computed id, but `sprk_outcome` is not one of its six option values | `UnknownOutcome` | Unreadable |
+| Its creator is not found | `CreatorNotFound` | Unreadable |
 
+- **The outcome.** The known values are 100000000 to 100000005 (`scripts/Set-IpRenewalSchema.ps1`: paid, paid by another channel, not payable, abandoned, cancelled, on hold; `IpFactCodes.IsKnownOutcome`). Not payable and cancelled are known: such a row counts and is neither open nor recorded. `CountedPeriod` gives no period for any other value, so a caller that asks it alone is held to the same rule. A new option value is added to `IpFactCodes` and deployed before any row holds it.
+- **The creator.** `systemuser` is read by id. Dataverse's not-found (`0x80040217`) is a completed read: the row is unreadable, and no retry changes that. Every other fault is a failed read, and is retried. The on-behalf-of user of a person's row never fails the read: the row is ignored whoever that user is, so not found and not read are both "not known". A cancellation the caller asked for ends the call. `ApplicationUserCheck.IsApplicationUserAsync` gives one answer for both, and stays as it is for its other callers.
 - Judged for a right: the rows that name it, and the rows at one of its 200 computed right-level ids, whatever right they name. A row moved from one right to another makes both unreadable.
 - All design items are judged together: one unreadable row makes every series of the right unreadable. Readable rows are then split (`Readable.Series`).
-- **Not an answer, but a failed read, which is retried:** this application's identity is unknown; a creator is not read; a row has no creator; the rows do not fit in one page. Nothing about a creator is kept between calls.
+- **Not an answer, but a failed read, which is retried:** this application's identity is unknown; the read of a creator fails; a row has no creator; the rows do not fit in one page. Nothing about a creator is kept between calls.
 
 ## What each reader does
 
@@ -42,7 +46,8 @@ No registration, package, column, endpoint or setting.
 | W3 and `WouldCreateAsync` | Refused, final, `ip_renewal.history_unreadable`. Nothing is written, the right's next renewal date included. No row's right, design item or period number is corrected |
 | W5, its own row | Refused, final, `ip_renewal.history_unreadable`; standing Open. A person's row, no row and an inactive right stay `ip_renewal.not_found` |
 | W5, another row of the right | Nothing changes: a decision on a sound row is recorded. W5 derives nothing else from the right's other renewal rows; the standing facts come from the right, its parent and its family |
-| Log | One warning per right and read: right id, code, row ids and kinds |
+| W5, a row that changed right between its two reads | Retryable, `ip_renewal.changed`, when the row is sound and names another right than the one whose lease is held. Nothing is written; the retry takes the other right's lease. The row's own problem is judged first |
+| Log | One warning per right and read: right id, code, row ids and kinds. One more from the fact document and from W3 when the right has `PersonWithApplication` rows: right id, `ip_renewal.person_rows_with_application`, row ids and `Application` or `NotKnown`. It changes no answer |
 
 **W3's order.** Shape, identity, right, scope, one read of all rows, the state the caller read, the history, the row at the id (`id_foreign` for a person's), recorded and open periods. The state comes before the history because a row that moved after the caller read it is retryable: the retry judges the row as it stands. The other order would make a final refusal of a row the caller has not seen.
 
@@ -62,7 +67,7 @@ The design described two reads merged by id. It is one query with an `Or` (the r
 
 ## Tests
 
-- One table of cases, `IpRenewalHistoryCases`, is run through the fact source and W3 over the same stored rows, and both must give the verdict the case states (`IpRenewalHistoryReadersTests`). It also covers the parent, a moved row on both rights and not a third, a changed identity, an unknown creator and its retry, the lookups made, and the shared columns in all three readers.
+- One table of cases, `IpRenewalHistoryCases`, is run through the fact source and W3 over the same stored rows, and both must give the verdict the case states (`IpRenewalHistoryReadersTests`). W5 judges each stored row of a case the same way. It also covers the parent, a moved row on both rights and not a third, a changed identity, an unknown creator and its retry, the lookups made, and the shared columns in all three readers.
 - The judge alone: `IpRenewalHistoryTests`. The document and the engine's own planner over real 1.7.0 documents: `IpFactReadModelTests` (absent: no renewal is planned and the diagnostics name the missing facts; `null`: the current period is planned). W3: `IpRenewalPeriodWriterTests.History.cs`, its refusal table and its row-state table. W5: `IpRenewalDecisionWriterTests`, `IpRenewalPeriodStandingRulesTests`.
 - Guard, in `IpRenewalPeriodWriterCallerGuardTests`: only listed files name the renewal table, and only the judge makes an answer. With must-fire and must-not-fire controls. It cannot see a query whose table name arrives in a variable.
 
@@ -89,6 +94,10 @@ Each change was made to the code, the IP renewal, fact, instruction and `DoNotRe
 | The history judged before the state | 4 | `ARowWhoseVersionMoved_IsChanged_WhateverItHolds`, `ARowThatAppeared_IsChanged_WhateverItHolds` |
 | W5 answers `not_found` for an unreadable row (extra) | 6 | `ARowThatDoesNotCount_IsRefused_ByWhatItIs` |
 
+### Follow-up, 2026-12-23
+
+The unknown outcome, the creator that is not found, the changed right in W5 and the warning for a person's rows were added after the table above. The contract version stays 1.7.0: the document's shape is unchanged.
+
 ## An unknown instruction value (its own commit; contract 1.7.0)
 
 A level that holds an option value the BFF does not know gives the code `UNKNOWN` (`IpFactCodes.InstructionUnknownCode`), not `ASK`, on every level of `renewalInstruction`, with that level's source, from-period and service start date. It covers its periods and decides nothing; it never falls through to the next level up for them. A level with no instruction is passed over as before, and no level holding one is still `ASK` (`DEFAULT`).
@@ -110,7 +119,7 @@ A level that holds an option value the BFF does not know gives the code `UNKNOWN
 - A deleted row cannot be seen here. The daily check covers it through the engine's Tasks.
 - Imported rows are another application's, so a right that holds one is unreadable until slice 4. No renewal row may be loaded before then.
 - A person who creates a row through a flow looks like a person, and the row is ignored.
-- `sprk_outcome`, `sprk_paidon` and `sprk_periodscovered` of a row that counts are taken as stored (#4395).
+- `sprk_outcome` (a known value), `sprk_paidon` and `sprk_periodscovered` of a row that counts are taken as stored (#4395).
 - Changing this application's Dataverse identity makes every right with renewal rows unreadable. The procedure for that is still to be written, before a customer relies on renewals.
 - Not verified against a live Dataverse: the one query with about 200 to 400 ids under an `Or`, and how `createdonbehalfby` is set for each kind of impersonation.
 
