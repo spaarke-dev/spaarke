@@ -177,8 +177,11 @@ $ServerWrittenTables = @('sprk_ipwizardrun')
 $RefTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_iplinktype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
 # The Create IP Right wizard binds the office, filing type and stage lookups, and Dataverse needs AppendTo on each bound target (0x80040220 without it).
 # Both IP roles hold Read (Global) and AppendTo (Global) on these themselves, so they do not depend on Spaarke Core User being assigned.
-# The closed reason is the fourth: both roles may close a right (owner, 2026-12-23; DEF-42). Its order in an environment is in DEF-42.
+# The closed reason is the fourth: both roles may close a right (owner, 2026-12-23; DEF-42). It is granted only where the columns of
+# $CloseColumns are column-secured on the right: Sync-Role refuses it otherwise, and -Verify fails where a role holds it without them.
 $BindAppendToTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
+$CloseReasonTable = 'sprk_ipclosedreason_ref'
+$CloseColumns = @('sprk_stageid', 'sprk_closedreasonid')
 $CoreVerbs = @('Create', 'Read', 'Write', 'Append', 'AppendTo')
 $EngineCreatedVerbs = @('Read', 'Write', 'Append', 'AppendTo')
 $AllVerbs = @('Create', 'Read', 'Write', 'Delete', 'Append', 'AppendTo', 'Assign', 'Share')
@@ -492,6 +495,14 @@ function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]
     elseif ($teams.Count) { Report 'OK' "$RoleLabel is held by the owner team '$(($teams | Select-Object -First 1).name)' only (no default team)" }
 }
 
+# The close columns that are not column-secured on the right in this environment. One that cannot be read counts as not secured.
+function Get-UnsecuredCloseColumns {
+    foreach ($c in $CloseColumns) {
+        $a = Test-ColumnSecured $Right $c
+        if (-not $a -or $a.IsSecured -ne $true) { "$Right.$c" }
+    }
+}
+
 function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$Description, [bool]$Write) {
     Write-Host "  -- role '$RoleName' ($RoleId)" -ForegroundColor White
     $rootBu = Get-RootBusinessUnitId
@@ -513,11 +524,22 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
     foreach ($n in $set.NotYet) { Report 'NOT YET' "table $n does not exist; its privileges are added by the next -ApplyRoles run" }
     if (-not $exists) { return }
     $have = Get-RolePrivilegeMap $RoleId
+    # DEF-42: AppendTo on the closed reason comes after the column security of $CloseColumns. A role that already holds it is not changed.
+    $wanted = @($set.Wanted)
+    $unsecured = @(Get-UnsecuredCloseColumns)
+    if ($unsecured.Count -gt 0) {
+        $step = "secure $($unsecured -join ' and ') first (the stage and closed reason step of the IP column security, DEF-40), then run -ApplyRoles again"
+        foreach ($g in @($wanted | Where-Object { $_.Name -eq "prvAppendTo$CloseReasonTable" })) {
+            if ($have.ContainsKey($g.Id)) { Report 'FAIL' "'$RoleName' holds $($g.Name) before its columns are secured: $step" }
+            else { Report 'FAIL' "'$RoleName' is not given $($g.Name): $step" }
+            $wanted = @($wanted | Where-Object { $_.Id -ne $g.Id })
+        }
+    }
     $deeper = @($set.Wanted | Where-Object { $have.ContainsKey($_.Id) -and $Rank[$have[$_.Id].Depth] -gt $Rank[$_.Depth] })
     foreach ($d in $deeper) { Report 'FAIL' "'$RoleName' holds $($d.Name) at $($have[$d.Id].Depth), wanted $($d.Depth) (never lowered by this script)" }
     $over = @($set.Forbidden | Where-Object { $have.ContainsKey($_.Id) })
     foreach ($o in $over) { Report 'FAIL' "'$RoleName' holds $($o.Name) ($($have[$o.Id].Depth)); this role never holds it (no Delete, Assign, Share; no Create on the engine-created tables ($($EngineCreatedTables -join ', ')); no Write on reference tables except the filing type for the administrator)" }
-    $toAdd = @($set.Wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $Rank[$have[$_.Id].Depth] -lt $Rank[$_.Depth] })
+    $toAdd = @($wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $Rank[$have[$_.Id].Depth] -lt $Rank[$_.Depth] })
     foreach ($a in $toAdd) {
         if ($Write) { continue }
         Report 'MISSING' "'$RoleName' lacks $($a.Name) at $($a.Depth)"
@@ -530,14 +552,14 @@ function Sync-Role([string]$RoleId, [string]$RoleName, [bool]$IsAdmin, [string]$
         foreach ($a in $toAdd) { $State.Changed.Add("$RoleName + $($a.Name) $($a.Depth)") }
         Write-Host "  ADDED    $($toAdd.Count) privilege(s) to '$RoleName'" -ForegroundColor Green
     }
-    $stillMissing = @($set.Wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $have[$_.Id].Depth -ne $_.Depth })
-    if ($stillMissing.Count -eq 0 -and $set.Wanted.Count -gt 0) { Report 'OK' "'$RoleName' holds all $($set.Wanted.Count) wanted privileges on the existing IP tables" }
+    $stillMissing = @($wanted | Where-Object { -not $have.ContainsKey($_.Id) -or $have[$_.Id].Depth -ne $_.Depth })
+    if ($stillMissing.Count -eq 0 -and $set.Wanted.Count -gt 0 -and $wanted.Count -eq $set.Wanted.Count) { Report 'OK' "'$RoleName' holds all $($set.Wanted.Count) wanted privileges on the existing IP tables" }
     $allowedIds = @($set.Wanted.Id) + @($set.Forbidden.Id)
     $extras = @($have.Keys | Where-Object { $allowedIds -notcontains $_ -and $PlatformDefaults -notcontains $have[$_].Name } | ForEach-Object { "$($have[$_].Name) ($($have[$_].Depth))" } | Sort-Object)
     # Privileges on tables not yet created are not "extras" either; only report names that are not IP tables at all.
     $extras = @($extras | Where-Object { $_ -notmatch 'sprk_ip(rightlink|linktype_ref|trademarkclass|designitem|renewal)' })
     if ($extras.Count) { Report 'FAIL' "'$RoleName' holds privileges outside its set: $($extras -join ', ')" }
-    Test-RoleCopies $RoleId $set.Wanted "'$RoleName'" $(if ($IsAdmin) { @() } else { @($IpTeamName) })
+    Test-RoleCopies $RoleId $wanted "'$RoleName'" $(if ($IsAdmin) { @() } else { @($IpTeamName) })
 }
 
 # ── Team and profile membership (owner decision 2026-12-08, DEF-3) ──────────────────────────────────────────────

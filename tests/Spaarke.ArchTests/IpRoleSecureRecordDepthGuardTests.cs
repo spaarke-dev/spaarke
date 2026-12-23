@@ -245,6 +245,60 @@ public class IpRoleSecureRecordDepthGuardTests
         }
     }
 
+    /// <summary>The columns of the right that are column-secured in every package that grants the closed reason (uac-r2, 2026-12-23; DEF-42).</summary>
+    internal static readonly string[] CloseColumns = ["sprk_closedreasonid", "sprk_stageid"];
+
+    /// <summary>The newest SpaarkeMaster published before the IP roles held AppendTo on the closed reason. The source keeps this version until the
+    /// next release is cut, so the rule starts with the version bump that would carry the roles to a customer environment.</summary>
+    internal static readonly Version LastReleaseBeforeTheGrant = new(1, 4, 0, 1);
+
+    /// <summary>The close columns a package leaves unsecured while it grants AppendTo on the closed reason: a customer environment gets both from the
+    /// one import, so the package that carries the roles carries the column security.</summary>
+    internal static List<string> ReleaseOrderProblems(string version, IEnumerable<string> roleXmls, string rightEntityXml)
+    {
+        if (Version.Parse(version) <= LastReleaseBeforeTheGrant || !roleXmls.Any(x => Held(x).Any(p => p.Verb == "AppendTo" && p.Table == "sprk_ipclosedreason_ref")))
+            return [];
+        var secured = XDocument.Parse(rightEntityXml).Descendants("attribute")
+            .Where(a => (string?)a.Element("IsSecured") == "1")
+            .Select(a => ((string?)a.Attribute("PhysicalName") ?? "").ToLowerInvariant()).ToHashSet();
+        return CloseColumns.Where(c => !secured.Contains(c)).Select(c => $"{c} is not column-secured in the package that grants the closed reason").ToList();
+    }
+
+    private static string SolutionSource(params string[] parts) =>
+        File.ReadAllText(Path.Combine([SourceScan.RepoRoot, "src", "dataverse", "solutions", "SpaarkeMaster", .. parts]));
+
+    [Fact(DisplayName = "IP roles: a SpaarkeMaster release that grants the closed reason also secures stage and closed reason on the right (DEF-42)")]
+    public void AReleaseThatGrantsTheClosedReason_SecuresStageAndClosedReason()
+    {
+        var version = XDocument.Parse(SolutionSource("Other", "Solution.xml")).Descendants("Version").First().Value;
+        var problems = ReleaseOrderProblems(version, IpRoles.Select(r => File.ReadAllText(RolePath(r))), SolutionSource("Entities", "sprk_ipright", "Entity.xml"));
+        Assert.True(problems.Count == 0, string.Join("; ", problems) + ". Carry the column security of DEF-40 in this package (see DEF-42).");
+
+        Assert.Equal(CloseColumns, ScriptList(SetIpPartySchemaScript(), "CloseColumns")!.OrderBy(c => c, StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP roles release control: a later version with either column unsecured is reported; secured, ungranted and published ones are not")]
+    public void ReleaseOrderControls()
+    {
+        var role = File.ReadAllText(RolePath("Spaarke IP User"));
+        var ungranted = role.Replace("prvAppendTosprk_ipclosedreason_ref", "prvReadsprk_ipclosedreason_ref", StringComparison.Ordinal);
+        string Right(int stage, int reason) =>
+            $"<Entity><attribute PhysicalName=\"sprk_StageId\"><IsSecured>{stage}</IsSecured></attribute><attribute PhysicalName=\"sprk_ClosedReasonId\"><IsSecured>{reason}</IsSecured></attribute></Entity>";
+
+        Assert.Equal(2, ReleaseOrderProblems("1.4.0.2", [role], Right(0, 0)).Count);
+        Assert.StartsWith("sprk_stageid ", Assert.Single(ReleaseOrderProblems("1.4.0.2", [role], Right(0, 1))), StringComparison.Ordinal);
+        Assert.StartsWith("sprk_closedreasonid ", Assert.Single(ReleaseOrderProblems("1.5.0.0", [ungranted, role], Right(1, 0))), StringComparison.Ordinal);
+        Assert.Equal(2, ReleaseOrderProblems("1.4.0.2", [role], "<Entity />").Count);
+        Assert.Empty(ReleaseOrderProblems("1.4.0.2", [role], Right(1, 1)));
+        Assert.Empty(ReleaseOrderProblems("1.4.0.2", [ungranted], Right(0, 0)));
+        Assert.Empty(ReleaseOrderProblems("1.4.0.1", [role], Right(0, 0)));
+
+        // The real entity file states the column security of both columns in the form this reads.
+        var real = XDocument.Parse(SolutionSource("Entities", "sprk_ipright", "Entity.xml")).Descendants("attribute");
+        foreach (var column in CloseColumns)
+            Assert.NotNull(Assert.Single(real, a => string.Equals((string?)a.Attribute("PhysicalName"), column, StringComparison.OrdinalIgnoreCase)).Element("IsSecured"));
+    }
+
     [Fact(DisplayName = "IP roles link control: a missing, a lowered and an extra AppendTo on a reference table are reported (must fire)")]
     public void LinkedReferenceControlsFire()
     {
