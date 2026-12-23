@@ -23,7 +23,7 @@
 When a slot is free: next queue item below.
 
 ## Review queue, in order
-1. Rules 412 #4480: both passes done, see below.
+1. Rules 412 #4480: agreed, see below.
 2. ebilling #4470: pass done, see below.
 3. Rules 405k: pass done, see below.
 4. IP W3 row state: **AGREE at c7362e2698**; two small fixes before the merge (texts of `ip_renewal.changed`, cancellation test), I check the diff.
@@ -40,7 +40,7 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 - **Rules 405k** (c4406fc40d): pass done, CHANGES (10 items: states read as fine that are not). New head on the corrected 405c: check the diff.
 - **Rules 405c with IP PeriodStanding** (37fcbddfa0): both passes done, CHANGES (tests, a guard, two texts; production right); one new head coming, check only the diff. Branches on top merge it in.
 - **Rules 405b part 1** (b5a10e2ea5): both passes done, combined list of 13 and three rulings sent; one new head coming.
-- **Rules 412 #4480** (2a12e73c7d): both passes done, CHANGES (combined list sent to local_52bf83b9); new head: I check the diff, closely the snooze fallback and the reassigned Task.
+- **Rules 412 #4480: AGREE at 79a44be03a** once its job logs are clean and the publish size is stated; owner go in their session. Reminder table `-Apply`: owner go here. #4473 (two passes) after a rebase on it.
 - **ebilling #4470 MERGED** ca078b4984 (= approved head, logs clean). Rate card role step after build 97 is live, on the owner go here.
 - **IP DEF-40 (c): AGREE at 2a809ac574, all conditions met**; merge on the owner go in the IP session. Securing `sprk_stageid` only after a build with it runs on dev, on the owner go here.
 - **IP test fix b87c2d4af2**: AGREE; to be merged into the 405c fix head.
@@ -48,7 +48,7 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 - **MERGED for build 97:** onboarding 4d-1 8cfee13198 and 4d-2 1ac46faa10 (#4486); ebilling #4460 603949dc89; rules readers #4487 c76d5cd3de and #4490 4e04483487 (live before the IP module); word-add-in 166 step 1 #4488 1411adf3a6; ebilling #4470 ca078b4984. Build 97 = deploy/build96 + master from ca078b4984: read the master job logs first, cut it when a review slot is free, full suites.
 
 ## AGREED, waiting for their merge (owner's go in their session)
-intake #4463 at 5d6fabbd80 (PR text edited first; send the SHA); rules #4476 at 19008bed15; IP history slice 1 at 6c132b846e; IP base-date check 50fc70db1b; IP import batch links 347c180f01; IP 064c-1 at 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+intake #4463 at 5d6fabbd80 (PR text edited first; send the SHA); rules #4476 at 4a02acc016 (documents only); IP history slice 1 at 6c132b846e; IP base-date check 50fc70db1b; IP import batch links 347c180f01; IP 064c-1 at 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Designs agreed, builds coming
 - **Rules:** 405s (two passes on s1 and s2, one on s3); 405k (one for slices 1, 3, 4; two for 5, 6, 6a, 7); 405h (two); 405m, 405n, 405o, 405q, 405r; 405u confirm a held renewal (short shape first, then two, after 405n); 405v calendar check in the validator plus held dates (shape of the second half first; after 405t); 405w office time zones (one, after 405n; six conditions in decisions.md); 408b B1 (two); 412 routes PR #4473 (two). Claim-holder commit after the 405c check; deleted-Task findings task before the switch; source Action delete behaviour (owner asked in rules session, live step here). #4479 is no longer needed for Cancelled (it stays inactive).
