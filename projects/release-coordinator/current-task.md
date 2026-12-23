@@ -12,7 +12,7 @@ uac-r2's handover is received and recorded (`notes/lessons.md`, `notes/deploy-lo
 | Surface | Commit / version | Deployed | Rollback target |
 |---|---|---|---|
 | BFF (`spaarke-bff-dev`) | `edd015abb0` = branch `deploy/build97` ("build 97"): master `b52043428c` (#4476) plus unmerged `specialist-legal-agents-contracts-r2` work (PR 4397). **Not on `origin/master`.** healthz 200, healthz/dataverse 200, anonymous /api/me 401, runtime `DOTNETCORE\|10.0`, 245 app settings, the four gate-6 switches at their expected values, three `Finance__FileStore__*` names present | Started 2026-12-23 13:13:26Z by uac-r2; its 30-minute gate passed | Build 96, `677b7e8079`, redeployed from `C:\wtdep96` (kept by uac-r2). No snapshot exists: take one before the first deploy |
-| Code pages and web resources (`spaarkedev1`) | No single commit. 301 Spaarke web resources: 77 match master, 19 match an older master version, 169 match only the solution snapshot, 33 are built artefacts that cannot be attributed, **3 are branch-only** (`sprk_wizard_commands`, `sprk_ipadministration`, `sprk_ipright_form.js`, written 2026-12-10; probably the IP module, not confirmed). `sprk_agentprofile` (2026-12-14) has no source on master (PR 4397) | Newest writes, 2026-12-23: `sprk_communicationconversationpage.html` 20:07Z (from here) and `sprk_spaarkeai` 19:58Z (merge workflow), both from master `095fe54491`; `sprk_recorddecisions` 19:45Z from `28fa3ef6a6` | The exact live bytes of all 301 were saved by `check-dev-drift.py`, but only in this session's scratchpad (not durable). Take a fresh restore point before any write |
+| Code pages and web resources (`spaarkedev1`) | No single commit. 301 Spaarke web resources: 77 match master, 19 match an older master version, 169 match only the solution snapshot, 33 are built artefacts that cannot be attributed, **3 are branch-only** (`sprk_wizard_commands`, `sprk_ipadministration`, `sprk_ipright_form.js`, written 2026-12-10; probably the IP module, not confirmed). `sprk_agentprofile` (2026-12-14) has no source on master (PR 4397) | Newest writes, 2026-12-23: `sprk_communicationconversationpage.html` 20:07Z (from here) and `sprk_spaarkeai` 19:58Z (merge workflow), both from master `095fe54491`; `sprk_recorddecisions` 19:45Z from `28fa3ef6a6` | Restore points are in `C:\code_files\spaarke-restore-points\dev` (standing rule 10): the full set of 301 from 2026-12-23 ~19:00Z, before any write from here, plus the previous bytes of each page deployed since |
 | PCF controls | 24 controls, per-control versions. Newest: CommunicationConversationPanel 1.18.17 (2026-12-22 15:32Z), RecordSection 1.0.4 (12-13), VisualHost 1.4.46 (12-11); 15 controls imported in one batch 2026-12-10 ~14:00Z. Import jobs for these show 100% | See left | Previous solution version per control (none recorded yet) |
 
 How to repeat the read-backs: `notes/lessons.md`, entry "How to read back dev".
@@ -67,7 +67,7 @@ Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; it
 
 ## Open questions for the owner
 
-1. May the coordinator keep its web-resource restore points somewhere durable outside the repo (they contain live bytes, so not in git)?
+None.
 
 ## Owned after CI moves to self-hosted runners (ci-self-hosting-r1 design §6, draft PR 4545)
 
