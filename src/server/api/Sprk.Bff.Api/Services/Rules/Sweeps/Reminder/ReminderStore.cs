@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
@@ -12,6 +13,22 @@ namespace Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 
 /// <summary>The reminder table is not in this environment. Its own type, so the run and the job report the code and not only a type name.</summary>
 internal sealed class ReminderTableMissingException(Exception inner) : Exception(ReminderStore.TableMissingCode, inner);
+
+/// <summary>What a person asked for one reminder of one Task (task 412's follow-up #4473). <paramref name="Key"/>: the person's id for a snooze, else <see cref="ReminderResolver.TaskKey"/>.</summary>
+internal sealed record ReminderRequestRow(
+    Guid TaskId, string Offset, DateOnly DueDate, string Key, int Kind, DateTimeOffset? SnoozeUntil, string? RecipientRole, Guid Person);
+
+/// <summary>What came of writing a <see cref="ReminderRequestRow"/>.</summary>
+internal enum ReminderWriteOutcome
+{
+    Written,
+
+    /// <summary>No owner resolves for a new row; nothing was written.</summary>
+    OwnerUnresolved,
+
+    /// <summary>The row kept changing, or its key is held by a row this application did not write; nothing was written.</summary>
+    Contended,
+}
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 412: the one reader and writer of <c>sprk_docketreminder</c> (docs/data-model/sprk_docketreminder.md). Ids,
@@ -35,6 +52,7 @@ internal sealed class ReminderStore
     internal const string DeliveryJobIdColumn = "sprk_deliveryjobid";
     internal const string ChannelColumn = "sprk_channel";
     internal const string ModifiedOnColumn = "modifiedon";
+    internal const string VersionColumn = "versionnumber";
 
     internal const int KindOverride = 100000000;
     internal const int KindSnooze = 100000001;
@@ -44,6 +62,13 @@ internal sealed class ReminderStore
     internal const string OwnerUnresolvedCode = "reminder.log.owner_unresolved";
     internal const string TableMissingCode = "reminder.table_missing";
 
+    internal const string VersionUnknownCode = "reminder.row_version_unknown";
+
+    /// <summary>How often a person's request is tried again when its row changes under it. The last request wins.</summary>
+    private const int MaxRequestAttempts = 3;
+
+    private const int StateActive = 0;
+    private const int StatusActive = 1;
     private const int StateInactive = 1;
     private const int StatusInactive = 2;
 
@@ -74,7 +99,7 @@ internal sealed class ReminderStore
         {
             ColumnSet = new ColumnSet(
                 EventColumn, OffsetColumn, DueDateColumn, RecipientKeyColumn, KindColumn, RecipientRoleColumn, SnoozeUntilColumn, DeliveredOnColumn,
-                ModifiedOnColumn),
+                ModifiedOnColumn, VersionColumn),
             TopCount = MaxRows,
         };
         query.Criteria.AddCondition(EventColumn, ConditionOperator.In, tasks.Cast<object>().ToArray());
@@ -109,37 +134,70 @@ internal sealed class ReminderStore
     /// </summary>
     internal async Task<bool> LogDeliveredAsync(Guid task, string offset, DateOnly due, Guid jobId, DateTimeOffset now, CancellationToken ct)
     {
-        var owner = await _owners.ResolveOwnerAsync(OwnerQuestionOf(), ct).ConfigureAwait(false);
-        if (!owner.IsOwned)
-            return false;
-
-        var row = new Entity(Table)
+        // Refused by the unique key: another run logged it first.
+        return await CreateAsync(task, offset, due, ReminderResolver.AllKey, new Dictionary<string, object>
         {
-            [NameColumn] = $"{task:D}|{offset}|{due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}",
-            [EventColumn] = new EntityReference(EngineEventColumns.Table, task),
-            [OffsetColumn] = offset,
-            [DueDateColumn] = due.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified),
-            [RecipientKeyColumn] = ReminderResolver.AllKey,
             [DeliveredOnColumn] = now.UtcDateTime,
             [DeliveryJobIdColumn] = jobId.ToString("D"),
             [ChannelColumn] = new OptionSetValue(ChannelInApp),
-        };
-        owner.ApplyTo(row);
-        try
-        {
-            await _dataverse.CreateAsync(row, ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex) || OutboxService.IsDuplicateRow(ex))
-        {
-            // Another run logged it first: the unique key holds one row per reminder (this row has no id of its own, so it is the KEY that clashes).
-        }
-
-        return true;
+        }, ct).ConfigureAwait(false) != RowCreate.NoOwner;
     }
 
-    /// <summary>Records the delivery on the person's own snooze row. A snooze set again meanwhile has a later time, so it is still due then.</summary>
-    internal Task MarkSnoozeDeliveredAsync(Guid row, Guid jobId, DateTimeOffset now, CancellationToken ct) =>
-        _dataverse.UpdateAsync(Table, row, new Dictionary<string, object>
+    /// <summary>
+    /// Writes what a person asked: creates the row of this key, or changes the one that holds it, an ended (inactive) snooze included. A changed
+    /// row is active again and carries no delivery, so what an earlier delivery left never settles the new request. Conditional on the version
+    /// read, and read again when another write came between; the last request wins.
+    /// </summary>
+    internal async Task<ReminderWriteOutcome> SetAsync(ReminderRequestRow request, Guid app, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        for (var attempt = 0; attempt < MaxRequestAttempts; attempt++)
+        {
+            if (await FindAsync(request, app, ct).ConfigureAwait(false) is not { } stored)
+            {
+                var created = await CreateAsync(request.TaskId, request.Offset, request.DueDate, request.Key, Asked(clear: false), ct).ConfigureAwait(false);
+                if (created == RowCreate.KeyTaken)
+                    continue;
+                return created == RowCreate.Created ? ReminderWriteOutcome.Written : ReminderWriteOutcome.OwnerUnresolved;
+            }
+
+            var fields = Asked(clear: true);
+            fields[EventStateColumns.StateCode] = new OptionSetValue(StateActive);
+            fields[EventStateColumns.StatusCode] = new OptionSetValue(StatusActive);
+            fields[DeliveredOnColumn] = DBNull.Value;
+            fields[DeliveryJobIdColumn] = DBNull.Value;
+            fields[ChannelColumn] = DBNull.Value;
+            if (await UpdateIfUnchangedAsync(stored.Id, stored.Version, fields, ct).ConfigureAwait(false))
+                return ReminderWriteOutcome.Written;
+        }
+
+        return ReminderWriteOutcome.Contended;
+
+        Dictionary<string, object> Asked(bool clear)
+        {
+            var fields = new Dictionary<string, object>
+            {
+                [KindColumn] = new OptionSetValue(request.Kind),
+                [RecordCreatorPersonColumn.LogicalName] = new EntityReference(RecordCreatorPersonColumn.TargetEntity, request.Person),
+            };
+            if (request.SnoozeUntil is { } until)
+                fields[SnoozeUntilColumn] = until.UtcDateTime;
+            else if (clear)
+                fields[SnoozeUntilColumn] = DBNull.Value;
+            if (request.RecipientRole is { } role)
+                fields[RecipientRoleColumn] = role;
+            else if (clear)
+                fields[RecipientRoleColumn] = DBNull.Value;
+            return fields;
+        }
+    }
+
+    /// <summary>
+    /// Records the delivery on the person's own snooze row, unless the row changed since <paramref name="version"/> was read: the person snoozed
+    /// again while the delivery ran, and that new snooze must stay due. False: nothing was written.
+    /// </summary>
+    internal Task<bool> MarkSnoozeDeliveredAsync(Guid row, string? version, Guid jobId, DateTimeOffset now, CancellationToken ct) =>
+        UpdateIfUnchangedAsync(row, version, new Dictionary<string, object>
         {
             [DeliveredOnColumn] = now.UtcDateTime,
             [DeliveryJobIdColumn] = jobId.ToString("D"),
@@ -148,14 +206,82 @@ internal sealed class ReminderStore
 
     /// <summary>
     /// Ends a snooze whose person may not be told now (no access, no longer a recipient, disabled): the row is made inactive, so the reminder
-    /// itself judges that person again and can fall back. Marked delivered instead, it would silence the reminder for everyone.
+    /// itself judges that person again and can fall back. Marked delivered instead, it would silence the reminder for everyone. As
+    /// <see cref="MarkSnoozeDeliveredAsync"/>, a row changed since <paramref name="version"/> was read is left as it is (false).
     /// </summary>
-    internal Task EndSnoozeAsync(Guid row, CancellationToken ct) =>
-        _dataverse.UpdateAsync(Table, row, new Dictionary<string, object>
+    internal Task<bool> EndSnoozeAsync(Guid row, string? version, CancellationToken ct) =>
+        UpdateIfUnchangedAsync(row, version, new Dictionary<string, object>
         {
             [EventStateColumns.StateCode] = new OptionSetValue(StateInactive),
             [EventStateColumns.StatusCode] = new OptionSetValue(StatusInactive),
         }, ct);
+
+    private enum RowCreate
+    {
+        Created,
+        KeyTaken,
+        NoOwner,
+    }
+
+    private async Task<RowCreate> CreateAsync(Guid task, string offset, DateOnly due, string key, Dictionary<string, object> columns, CancellationToken ct)
+    {
+        var owner = await _owners.ResolveOwnerAsync(OwnerQuestionOf(), ct).ConfigureAwait(false);
+        if (!owner.IsOwned)
+            return RowCreate.NoOwner;
+
+        var row = new Entity(Table)
+        {
+            [NameColumn] = $"{task:D}|{offset}|{due.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}",
+            [EventColumn] = new EntityReference(EngineEventColumns.Table, task),
+            [OffsetColumn] = offset,
+            [DueDateColumn] = due.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified),
+            [RecipientKeyColumn] = key,
+        };
+        foreach (var (column, value) in columns)
+            row[column] = value;
+        owner.ApplyTo(row);
+        try
+        {
+            await _dataverse.CreateAsync(row, ct).ConfigureAwait(false);
+            return RowCreate.Created;
+        }
+        catch (Exception ex) when (DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex) || OutboxService.IsDuplicateRow(ex))
+        {
+            return RowCreate.KeyTaken; // The row has no id of its own, so it is the unique KEY that clashes.
+        }
+    }
+
+    /// <summary>The row that holds this key, active or not, if this application wrote it.</summary>
+    private async Task<(Guid Id, string? Version)?> FindAsync(ReminderRequestRow request, Guid app, CancellationToken ct)
+    {
+        var query = new QueryExpression(Table) { ColumnSet = new ColumnSet(VersionColumn), TopCount = 1 };
+        query.Criteria.AddCondition(EventColumn, ConditionOperator.Equal, request.TaskId);
+        query.Criteria.AddCondition(OffsetColumn, ConditionOperator.Equal, request.Offset);
+        query.Criteria.AddCondition(DueDateColumn, ConditionOperator.On, request.DueDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified));
+        query.Criteria.AddCondition(RecipientKeyColumn, ConditionOperator.Equal, request.Key);
+        query.Criteria.AddCondition(RunRecorder.CreatedByColumn, ConditionOperator.Equal, app);
+        var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
+                   ?? throw new InvalidOperationException("The reminder row read returned no collection.");
+        return rows.Count == 0 ? null : (rows[0].Id, VersionOf(rows[0]));
+    }
+
+    private async Task<bool> UpdateIfUnchangedAsync(Guid row, string? version, Dictionary<string, object> fields, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+            throw new InvalidOperationException(VersionUnknownCode); // Never an unconditional write instead.
+        try
+        {
+            await _dataverse.UpdateIfRowVersionMatchesAsync(Table, row, version, fields, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (DBConcurrencyException)
+        {
+            return false;
+        }
+    }
+
+    private static string? VersionOf(Entity row) =>
+        row.RowVersion ?? row.GetAttributeValue<long?>(VersionColumn)?.ToString(CultureInfo.InvariantCulture);
 
     private static bool IsTableMissing(Exception ex)
     {
@@ -189,7 +315,7 @@ internal sealed class ReminderStore
         };
         return new ReminderRow(
             row.Id, task, kind, offset, DateOnly.FromDateTime(due), key, row.GetAttributeValue<string>(RecipientRoleColumn),
-            Utc(row, SnoozeUntilColumn), Utc(row, DeliveredOnColumn), Utc(row, ModifiedOnColumn) ?? DateTimeOffset.MinValue);
+            Utc(row, SnoozeUntilColumn), Utc(row, DeliveredOnColumn), Utc(row, ModifiedOnColumn) ?? DateTimeOffset.MinValue, VersionOf(row));
     }
 
     private static DateTimeOffset? Utc(Entity row, string column) =>

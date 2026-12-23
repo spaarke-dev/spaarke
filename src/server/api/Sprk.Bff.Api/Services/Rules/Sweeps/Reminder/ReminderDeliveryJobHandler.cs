@@ -171,10 +171,12 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
                 if (result.HeldBack)
                     return null;
 
-                if (result.Delivered > 0)
-                    await store.MarkSnoozeDeliveredAsync(snooze.RowId, job.JobId, now, ct).ConfigureAwait(false);
-                else
-                    await store.EndSnoozeAsync(snooze.RowId, ct).ConfigureAwait(false);
+                var settled = result.Delivered > 0
+                    ? await store.MarkSnoozeDeliveredAsync(snooze.RowId, snooze.RowVersion, job.JobId, now, ct).ConfigureAwait(false)
+                    : await store.EndSnoozeAsync(snooze.RowId, snooze.RowVersion, ct).ConfigureAwait(false);
+                if (!settled)
+                    _logger.LogInformation("[RULES-REMINDER] Task {TaskId}, reminder {Offset}: the snooze changed while it was delivered; the new one stands.",
+                        payload.TaskId, payload.Offset);
                 return null;
             }
 

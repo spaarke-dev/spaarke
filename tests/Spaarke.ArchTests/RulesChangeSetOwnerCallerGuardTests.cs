@@ -46,7 +46,7 @@ public class RulesChangeSetOwnerCallerGuardTests
         (typeof(StoredFileService), nameof(StoredFileService.CreateRulesChangeSetReportFileAsync), typeof(ChangeSetStore), nameof(ChangeSetStore.SaveAsync)),
         (typeof(ChangeSetStore), nameof(ChangeSetStore.OwnerQuestionOf), typeof(ChangeSetStore), "CreateRowAsync"),
         (typeof(RecordOwnershipContext), nameof(RecordOwnershipContext.ForRulesReminder), typeof(ReminderStore), nameof(ReminderStore.OwnerQuestionOf)),
-        (typeof(ReminderStore), nameof(ReminderStore.OwnerQuestionOf), typeof(ReminderStore), nameof(ReminderStore.LogDeliveredAsync)),
+        (typeof(ReminderStore), nameof(ReminderStore.OwnerQuestionOf), typeof(ReminderStore), "CreateAsync"),
         (typeof(RecordOwnershipResolver), OwnerAnswer, typeof(RecordOwnershipResolver), "ResolveOwnerOnlyAsync"),
     };
 

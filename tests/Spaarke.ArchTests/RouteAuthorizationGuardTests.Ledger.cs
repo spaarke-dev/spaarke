@@ -212,6 +212,12 @@ public partial class RouteAuthorizationGuardTests
             + "(no Read, an absent row or a probe fault: the uniform 404; Read without Write on the target: 403). An unknown held change and one naming another row "
             + "are the same uniform 404. AcceptHeldChangeService.AcceptAsync's only caller (AcceptHeldChangeCallerGuardTests) (spaarke-rules-engine-r1 task 422). "
             + "401/403/404 proven by tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesReminderSweepEndpoints.cs", Scope.GroupGated,
+            "/api/rules/tasks/{taskId}/reminders/{offset}/snooze, /suppress and /override — internal users only (the closure routes' RequireInternalCallerAsync; a contact, a "
+            + "flagged or unresolvable caller or a lookup fault is 403), then RecordRouteAccessAuthorizationFilter on the Task's sprk_event row, as the caller: \"read\" for a snooze "
+            + "(owner ruling 2026-12-23: it moves the caller's own reminder only), \"write\" for suppress and override (no Read, an absent row or a probe fault: the uniform 404; "
+            + "Read without Write: 403). The person a snooze belongs to is the systemuserid the first filter resolved, never the request's (spaarke-rules-engine-r1 #4473). "
+            + "401/403/404 proven by tests/integration/auth/Rules/ReminderRequestAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesClosuresEndpoints.cs", Scope.GroupGated,
             "/api/rules/tasks/{taskId}/close, /api/rules/tasks/{taskId}/confirm and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
             + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
@@ -1453,7 +1459,10 @@ public partial class RouteAuthorizationGuardTests
     // 167 -> 168 (2026-12-13, spaarke-rules-engine-r1 task 420, FR-20, FR-37, on the merged rules branch). Net +1: Api/Rules/RulesTimelineEndpoints.cs ADDED --
     // GET /api/rules/rights/{id}/timeline and GET /api/rules/families/{id}/timeline under the /api/rules group (the internal-caller filter, then the right is read
     // as the caller in the handler path, HandlerDecisions). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 168;
+    // 168 -> 169 (2026-12-23, spaarke-rules-engine-r1 #4473, FR-22). Net +1: Api/Rules/RulesReminderSweepEndpoints.cs ADDED --
+    // PUT /api/rules/tasks/{taskId}/reminders/{offset}/snooze, /suppress and /override under the /api/rules group (the internal-caller filter, then the credited
+    // AddRecordRouteAccessAuthorizationFilter(sprk_events, taskId): "read" for snooze, "write" for the other two). Classified by GovernedFiles.
+    private const int ExpectedEndpointFileCount = 169;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
