@@ -40,8 +40,9 @@ public static class PrivateContextReference
     /// <summary>
     /// Whether <paramref name="row"/> (a <c>sprk_communication</c> read with the reference columns) is a PRIVATE message: any
     /// reference column holds a record. A private message holds no filing anywhere, so every reader of a filing that meets one
-    /// treats it as filed under nothing. A <c>null</c> or an <see cref="EntityReference"/> to <see cref="Guid.Empty"/> is no
-    /// reference; any other value cannot be read as "no reference", so it counts as one (fail closed). A column the row was not
+    /// treats it as filed under nothing. A <c>null</c>, or an <see cref="EntityReference"/> to <see cref="Guid.Empty"/> that carries
+    /// no alternate key, is no reference; any other value cannot be read as "no reference", so it counts as one (fail closed). A
+    /// reference with key attributes names a record whatever its id; only a row being written holds one. A column the row was not
     /// read with is no reference: the caller reads the columns that exist.
     /// </summary>
     public static bool IsPrivate(Entity row)
@@ -51,7 +52,7 @@ public static class PrivateContextReference
         {
             if (!row.Attributes.TryGetValue(column, out var value) || value is null)
                 continue;
-            if (value is not EntityReference reference || reference.Id != Guid.Empty)
+            if (value is not EntityReference reference || reference.Id != Guid.Empty || reference.KeyAttributes is { Count: > 0 })
                 return true;
         }
 

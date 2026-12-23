@@ -305,7 +305,7 @@ public class TypeOnlyRegardingPairCheckTests
     {
         // Row 4 (slice 4d-2) asks which table the whole pair's type names; a matter is filled and accepted.
         var registry = new RecordInvariantRegistry(
-            RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, new TypeNamesTheMatter()]);
+            RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, new TypeNamesTheMatter()]);
 
         var decisions = await registry.EvaluateAsync(
             table,
