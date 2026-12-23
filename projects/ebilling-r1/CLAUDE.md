@@ -239,6 +239,7 @@ None open from the prototype (F-2, F-7, F-8, F-9 decided as D-72 to D-75). Remai
   - `Ebilling:StoredFileReconcileEnabled` stays false everywhere. Never import a solution into ACME from here.
   - Run live scripts from a master checkout, never from `work/ebilling-r1`.
   - Bash: `MSYS_NO_PATHCONV=1` for `git show ref:.github/...`; .NET `[IO.File]` calls need full paths. Pester runs on each file's declared version.
+- 2026-12-22 — A green check is not proof: the "Full Unit Tests (Debug)" jobs are advisory and say success with failing tests. Read each server test job's log for `Failed!` before calling a head green or sending it for review. A change to `RecordTableRules` or any access column set also changes `RefuseAppOnlyWriteCharacterization.golden.txt` (regenerate it, compare by column name).
 
 ## 7. Key documents
 

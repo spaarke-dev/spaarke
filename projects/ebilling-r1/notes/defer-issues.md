@@ -3623,3 +3623,7 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 ## ISS-087 — a timeout escapes the stored file re-read after a failed create
 
 - **GitHub:** #4484. `StoredFileService.TryReadRowAsync`; same filter fix as PR #4460 made elsewhere.
+
+## ISS-088 — when Dataverse does not answer the first rights question, finance routes say the right is missing
+
+- **GitHub:** #4489. `FinanceAuthorizationFilter`, default 403 mode (about 80 routes). Found by uac-r2 in pass 2 of PR #4460. Own PR, together with #4351.

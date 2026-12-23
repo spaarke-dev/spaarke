@@ -9,24 +9,25 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
-| **Status** | Waiting: GitHub CI and uac-r2's pass 2 on PR #4460; one owner answer (#4465) |
-| **Next Action** | When CI on #4460 finishes, send uac-r2 the result, naming "Full Unit Tests (Debug) / rest". Do not poll CI. Then wait for pass 2 |
+| **Status** | Waiting: GitHub CI and uac-r2's check of the last diff on PR #4460; one owner answer (#4465) |
+| **Next Action** | When CI on #4460 (95efdac473) finishes, read the job logs for "Failed!" and send uac-r2 the result. Do not poll CI |
 
 **Uncommitted:** nothing in this worktree or in `C:\wt082`, `C:\wt083`, `C:\wt084`.
 
 ## Open work
 
 - **PR #4460 (ISS-082, #4452)** version rights = Read on the version plus Write on its Procedure. Worktree `C:\wt082`, branch `fix/ebilling-iss082-version-rights`.
-  - Head **b304dcc364b4532bfd2f984954e8f6be0dc5d6b2. HOLD IT** until uac-r2's pass 2 is back.
-  - uac-r2: pass 1 fixes accepted 2026-12-22. Pass 2 (tests) runs when it has a free slot.
-  - ontology-r1: AGREE at b304dcc364 (2026-12-22). Another commit under src/server needs another look.
-  - CI started 22:14Z. Then: owner's go, and `gh pr merge 4460 --merge --match-head-commit <full SHA>`.
-- **PR #4470 (ISS-084, #4466)** rate card rights for billing administrators. Worktree `C:\wt084`, head **d61a28b55f1eaa13f0a36e435ab94af8905578ef, hold it**. CI green; ontology-r1 agrees; provisioning-r1 has no objection; uac-r2's one pass follows #4460.
+  - Head **95efdac47367a0da5e2067cd154aaef3aa6636ec. HOLD IT** until uac-r2 has checked the diff b304dcc364..95efdac473 (no third pass).
+  - Pass 2 asked for changes (a failing golden-file test, a weak read-order test); both done. In src/server only comments changed.
+  - ontology-r1: AGREE at b304dcc364; told of the comment-only commit after it.
+  - CI on this head: read the job LOGS for "Failed!" (the "Full Unit Tests (Debug)" jobs say success with failing tests), then send uac-r2 the result.
+  - Then the owner's go, and `gh pr merge 4460 --merge --match-head-commit <full SHA>`.
+- **PR #4470 (ISS-084, #4466)** rate card rights for billing administrators. Worktree `C:\wt084`, head **d61a28b55f1eaa13f0a36e435ab94af8905578ef, hold it**. CI green, job logs read 2026-12-22: no failed test; ontology-r1 agrees; provisioning-r1 has no objection; uac-r2's one pass follows #4460.
   - After #4460 merges: take master in, rerun CI, tell uac-r2, ontology-r1 (and provisioning-r1 if H11c or the grants file changes) the new head, then the owner's go.
   - Dev order: role script, then BFF build, each on the owner's go in uac-r2's session. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
 - **ISS-083 (#4465)** version publish ignores rate cards. Nothing coded; `C:\wt083` is clean. Build after #4460 merges, own PR, one uac-r2 pass plus ontology-r1. Waits for the owner question below.
 - **ISS-080 (#4432)** PR #4443 merged as 6dac9a3139, NOT live. uac-r2 runs the owner-team script and the build on the owner's gos in its session. Do not test Procedure create before its LIVE notice. #4432 stays open for the page title shown on a definite failure.
-- **Filed 2026-12-22:** ISS-085 (#4482, who published is not recorded; before a customer), ISS-086 (#4483, Read on the version for dates, publish and retire), and the same timeout filter in `StoredFileService.TryReadRowAsync` (issue number in `notes/defer-issues.md`, ISS-087).
+- **Filed 2026-12-22:** ISS-085 (#4482, who published is not recorded; before a customer), ISS-086 (#4483, Read on the version for dates, publish and retire), and the same timeout filter in `StoredFileService.TryReadRowAsync` (issue number in `notes/defer-issues.md`, ISS-087). ISS-088 (#4489): a no-answer on the first rights question reads as a missing right; own PR, with #4351.
 
 ## After uac-r2's LIVE notice
 
