@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    ebilling-r1 task 196: adds the "Manage in Procedures page" form command on sprk_procedure, which opens the Procedures page on that procedure.
+    ebilling-r1 task 196: adds the "Manage in Procedures page" form command on sprk_procedure (or, with -Table, sprk_procedureversion), which opens the Procedures page on that procedure.
     DRY RUN by default (zero writes); -Apply imports; -Verify checks.
 
 .DESCRIPTION
@@ -9,6 +9,8 @@
     Procedure form. It calls
     Spaarke.ApExport.Ribbon.openProceduresPage in the web resource sprk_/scripts/apexport_ribbon.js, so that web resource must be on the environment
     first: the dry run and -Apply refuse while the live copy has no openProceduresPage, and while sprk_procedurespage is not on the environment.
+    -Table sprk_procedureversion does the same for the Procedure Version form (step 6): its command calls openProceduresPageFromVersion, which opens
+    the page on the version's procedure; its shell is ProcedureVersionRibbons, and its checked-in diff also holds the three Assign hides (task 051).
 
     WHAT. The checked-in source of truth is src/dataverse/solutions/SpaarkeMaster/Entities/sprk_procedure/RibbonDiff.xml (one CustomAction, one
     command, one display rule, two labels; no hides). This script packs it into the dedicated ribbon-only solution ProcedureRibbons (the shell
@@ -28,18 +30,21 @@
       -Verify    Read-only. Exit 0 when the effective ribbon has the Manage in Procedures page button AND its command calls openProceduresPage in apexport_ribbon.js,
                  exit 1 otherwise.
 
-    OPERATOR-RUN ONLY for -Apply (the main session; a live write, on the owner's typed go plus uac-r2 notices before and after). Needs pac CLI and
+    OPERATOR-RUN ONLY for -Apply: the release coordinator session (docs/procedures/release-coordination.md). Needs pac CLI and
     the operator's own az CLI identity. No secrets.
 
 .EXAMPLE
     pwsh -File scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1
     pwsh -File scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Apply
     pwsh -File scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Verify
+    pwsh -File scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table sprk_procedureversion
 #>
 
 [CmdletBinding()]
 param(
     [string]$EnvironmentUrl = 'https://spaarkedev1.crm.dynamics.com',
+    [ValidateSet('sprk_procedure', 'sprk_procedureversion')]
+    [string]$Table = 'sprk_procedure',
     [switch]$Apply,
     [switch]$Verify
 )
@@ -49,16 +54,21 @@ $repo = Join-Path $PSScriptRoot '..' '..'
 . (Join-Path $repo 'scripts' 'lib' 'Publish-SolutionComponents.ps1')
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes (-Apply verifies itself).' }
 $BaseUrl = $EnvironmentUrl.TrimEnd('/')
-$Table = 'sprk_procedure'
-$SolutionName = 'ProcedureRibbons'
+# One entry per form that carries the command: its ribbon-only shell and the function its command calls.
+$Targets = @{
+    sprk_procedure        = @{ Solution = 'ProcedureRibbons'; Function = 'openProceduresPage' }
+    sprk_procedureversion = @{ Solution = 'ProcedureVersionRibbons'; Function = 'openProceduresPageFromVersion' }
+}
+$SolutionName = $Targets[$Table].Solution
+$FunctionShort = $Targets[$Table].Function
 $ShellFolder = Join-Path $repo 'infrastructure' 'dataverse' 'ribbon' $SolutionName
 $SourceDiff = Join-Path $repo 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' $Table 'RibbonDiff.xml'
 
-$ButtonId = 'sprk.sprk_procedure.Form.ManageProcedures.Button'
-$CommandId = 'sprk.sprk_procedure.Form.ManageProcedures.Command'
-$TargetGroup = 'Mscrm.Form.sprk_procedure.MainTab.Actions.Controls'
+$ButtonId = "sprk.$Table.Form.ManageProcedures.Button"
+$CommandId = "sprk.$Table.Form.ManageProcedures.Command"
+$TargetGroup = "Mscrm.Form.$Table.MainTab.Actions.Controls"
 $Library = 'sprk_/scripts/apexport_ribbon.js'
-$FunctionName = 'Spaarke.ApExport.Ribbon.openProceduresPage'
+$FunctionName = "Spaarke.ApExport.Ribbon.$FunctionShort"
 $Icon = 'sprk_/icons/cmd/document-viewer.svg'
 $Page = 'sprk_procedurespage'
 
@@ -111,11 +121,11 @@ function Get-WebResource([string]$Name) {
 }
 $lib = Get-WebResource $Library
 $libText = if ($lib -and $lib.content) { [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($lib.content)) } else { '' }
-if ($libText -notmatch '\bopenProceduresPage\b') {
-    Write-Host "REFUSED: the web resource $Library on $BaseUrl does not define openProceduresPage (modified $($lib.modifiedon)). Deploy it from master first (via uac-r2: sprk_/scripts/apexport_ribbon.js, web resource id a20517ef-dd2a-4461-822b-f80c1d735e69), then run this again. Nothing was changed." -ForegroundColor Red
+if ($libText -notmatch "\b$FunctionShort\b") {
+    Write-Host "REFUSED: the web resource $Library on $BaseUrl does not define $FunctionShort (modified $($lib.modifiedon)). Deploy it from master first (through the release coordinator: sprk_/scripts/apexport_ribbon.js, web resource id a20517ef-dd2a-4461-822b-f80c1d735e69), then run this again. Nothing was changed." -ForegroundColor Red
     exit 2
 }
-Write-Host "Web resource ${Library}: defines openProceduresPage (modified $($lib.modifiedon))."
+Write-Host "Web resource ${Library}: defines ${FunctionShort} (modified $($lib.modifiedon))."
 if (-not (Get-WebResource $Icon)) {
     Write-Host "REFUSED: the icon web resource $Icon is not on $BaseUrl. Nothing was changed." -ForegroundColor Red
     exit 2
@@ -123,7 +133,7 @@ if (-not (Get-WebResource $Icon)) {
 
 # The page the button opens must be on the environment, so the button never opens nothing.
 if (-not (Get-WebResource $Page)) {
-    Write-Host "REFUSED: the Procedures page web resource $Page is not on $BaseUrl, so the button would open nothing. Deploy the page first (via uac-r2). Nothing was changed." -ForegroundColor Red
+    Write-Host "REFUSED: the Procedures page web resource $Page is not on $BaseUrl, so the button would open nothing. Deploy the page first (through the release coordinator). Nothing was changed." -ForegroundColor Red
     exit 2
 }
 Write-Host "Web resource ${Page}: on the environment."
@@ -206,7 +216,7 @@ Write-Host "Packed: $zip"
 $context = Get-DataverseApiContext -EnvironmentUrl $BaseUrl
 if (-not $Apply) {
     # Read-only: the component-type check and the pending-collateral check the import would run, and the publish it would send.
-    $info = Invoke-ImportPreflight -Context $context -ZipPath $zip -SolutionUniqueName $SolutionName -RerunCommand "pwsh scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Apply"
+    $info = Invoke-ImportPreflight -Context $context -ZipPath $zip -SolutionUniqueName $SolutionName -RerunCommand "pwsh scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table $Table -Apply"
     Write-Host "Zip: unique name $($info.UniqueName); root entities: $($info.RootEntities -join ', '); fully owned entities: $(@($info.FullEntities).Count); unknown parts: $(@($info.UnknownParts).Count)"
     Write-Host "PublishXml ParameterXml that -Apply would send (scoped to this entity, never a tenant-wide publish):"
     Write-Host (New-PublishParameterXml -Entities $info.RootEntities)
