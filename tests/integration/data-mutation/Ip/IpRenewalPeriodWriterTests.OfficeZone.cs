@@ -148,6 +148,37 @@ public sealed partial class IpRenewalPeriodWriterTests
         _log.Entries.Should().NotContain(e => e.Message.Contains("Not A Zone"), "only a checked id is logged");
     }
 
+    /// <summary>A late send of an older run may bring the not-confirmed zone back to an undecided row: a date then only passes later. The next
+    /// current send restores the confirmed one.</summary>
+    [Fact]
+    public async Task AnUndecidedRow_GivenTheNotConfirmedZoneByALateSend_GetsTheConfirmedOneBack_OnTheNextSend()
+    {
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: Unconfirmed), CancellationToken.None);
+        _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().Be(Unconfirmed);
+
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().Be(NewYork);
+    }
+
+    [Theory]
+    [InlineData("Pacific/Auckland")]
+    [InlineData(Unconfirmed)]
+    [InlineData(null)]
+    public async Task ADecidedRow_WithAConfirmedZone_KeepsIt_WhenTheEngineChangesOtherValues(string? sent)
+    {
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
+        _renewals[IdOf(4)]["sprk_decision"] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionPay);
+
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1), zone: sent), CancellationToken.None)).Outcome
+            .Should().Be(IpRenewalWriteOutcome.Updated);
+
+        _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 7, 1), "the engine's other values land");
+        _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().Be(NewYork);
+        _log.Entries.Should().NotContain(e => e.Message.Contains("office zone set"));
+    }
+
     [Fact]
     public async Task ADecisionMadeWhileTheZoneIsFilledIn_Wins_AndTheNextSendJudgesTheRowAgain()
     {
