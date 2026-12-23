@@ -104,7 +104,7 @@ secrets:
     rotation_cadence: 'manual-on-incident'
     never_delete: true
     exception_note: >-
-      Rollback-window hold per §6.5 resolution 2026-08-25 (sunset 2026-11-23);
+      Rollback-window hold per §6.5 resolution 2026-08-25 (sunset 2027-03-23);
       retirement owned by auth-v4 runbook (obligation 051-E). E-3 closure
       removed the Dataverse__ClientSecret app setting 2026-08-24; the KV secret
       is retained solely as auth-v4's rollback copy through the soak window.
