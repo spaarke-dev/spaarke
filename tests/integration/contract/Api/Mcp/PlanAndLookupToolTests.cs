@@ -618,13 +618,15 @@ internal sealed class PlanAndLookupHost : IAsyncDisposable
 
     public DecisionToolsTestHost.CapturingLoggerProvider Logs { get; }
 
-    public static async Task<PlanAndLookupHost> StartAsync(string plan = DecisionCapabilityFixtures.ApproveVariancePlan, bool matterReadable = true)
+    public static async Task<PlanAndLookupHost> StartAsync(
+        string plan = DecisionCapabilityFixtures.ApproveVariancePlan, bool matterReadable = true,
+        string? ruleBody = null, RuleBodyDescriber? describer = null, SignalReadService? signalRead = null)
     {
-        var (access, plans, users, _) = DecideSignalOnAMatter(matterReadable, plan);
+        var (access, plans, users, _) = DecideSignalOnAMatter(matterReadable, plan, ruleBody);
         var world = new DecisionLookupWorld(users);
         var stamps = new StampStore();
         var script = new PlanAndLookupScript();
-        var real = Capability(access, plans, Describer(), planReadStamp: stamps.Stamp);
+        var real = Capability(access, plans, describer ?? Describer(), signalRead: signalRead, planReadStamp: stamps.Stamp);
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));

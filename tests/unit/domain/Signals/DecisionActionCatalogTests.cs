@@ -971,7 +971,7 @@ public class DecisionActionCatalogTests
         var plans = new DecisionPlanService(entities, NullLogger<DecisionPlanService>.Instance);
         var describer = new RuleBodyDescriber(Validator(), entities, NullLogger<RuleBodyDescriber>.Instance);
 
-        var result = await DecisionPlanEndpoints.GetDecisionPlanAsync(SignalId, DecisionCapabilityFixtures.SignedIn(), DecisionCapabilityFixtures.Capability(access, plans, describer), CancellationToken.None);
+        var result = await DecisionPlanEndpoints.GetDecisionPlanAsync(SignalId, DecisionCapabilityFixtures.SignedIn(), DecisionCapabilityFixtures.Capability(access, plans, describer, signalRead: DecisionCapabilityFixtures.SignalReadFor(new CallerDouble())), CancellationToken.None);
 
         var body = result.Should().BeOfType<Ok<DecisionPlanResponse>>().Subject.Value!;
         body.RuleDescription.Should().BeNull();

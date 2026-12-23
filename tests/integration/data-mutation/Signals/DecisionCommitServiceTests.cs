@@ -208,6 +208,9 @@ public sealed partial class DecisionCommitServiceTests
 
         public List<string> CommunicationReads { get; } = new();
 
+        /// <summary>#4478: who the caller is (a resolved internal systemuser unless a test says otherwise).</summary>
+        public Sprk.Bff.Api.Tests.Domain.Signals.CallerDouble Reader { get; init; } = new();
+
         /// <summary>Task 225 fix round 1: the synchronizer's logger, when a test makes it fault (the one fault that escapes SyncChildAsync).</summary>
         public Microsoft.Extensions.Logging.ILogger<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>? SynchronizerLogger { get; set; }
 
@@ -756,7 +759,7 @@ public sealed partial class DecisionCommitServiceTests
             var records = new DecisionRecordWriter(WriterClient(), resolver, CoreAncestors(), EntitiesSeam ?? Entities.Object, RecordTypes, Clock, NullLogger<DecisionRecordWriter>.Instance, new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing);
             return new DecisionCommitService(access, plans, new DecisionActionExecutors(RealExecutors ?? Executors.Values.Cast<IDecisionActionExecutor>()), records, WriterClient(),
                 EntitiesSeam ?? Entities.Object, ProbeOverride ?? Probe.Object, Identity.Object, AssignedAccessTestDoubles.Representation(Links), LedgerStore ?? Ledger, FollowUps.Object, Lease, PlanReads,
-                Synchronizer(), new WorkItemPrivilege(NullLogger<WorkItemPrivilege>.Instance), UserSeam ?? User.Object,
+                Synchronizer(), new WorkItemPrivilege(NullLogger<WorkItemPrivilege>.Instance), UserSeam ?? User.Object, Reader.Resolver, Reader.SystemUsers,
                 Clock, Configuration ?? new ConfigurationBuilder().Build(), Logger ?? CommitLogger ?? NullLogger<DecisionCommitService>.Instance);
         }
 

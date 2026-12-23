@@ -12,10 +12,12 @@ using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Services.Signals.Billing;
 using Sprk.Bff.Api.Telemetry;
@@ -379,10 +381,19 @@ public sealed class DecisionCommitService
     private readonly SecureChildShareSynchronizer _shares;
     private readonly WorkItemPrivilege _privilege;
     private readonly IDataverseUserClient _caller;
+    private readonly ICallerSystemUserResolver _callerResolver;
+    private readonly ISystemUserIdentityResolver _systemUsers;
     private readonly TimeProvider _clock;
     private readonly IConfiguration _configuration;
     private readonly ILogger<DecisionCommitService> _logger;
 
+    /// <summary>Builds the service.</summary>
+    /// <remarks><paramref name="callerResolver"/> and <paramref name="systemUsers"/> (#4478): who the caller is, for
+    /// <see cref="NarrowedCaller"/>. Component justification (CLAUDE.md section 11). Existing: both are registered unconditionally and are
+    /// what <see cref="SignalReadService"/> asks the same question with; nothing new is registered. Extension: taking the answer from
+    /// <see cref="SignalReadService"/> would bind the commit to the whole worklist reader, and <see cref="IDataverseUserClient"/> does not
+    /// know the external flag. Cost of doing nothing: the privilege flag stored on a Decision Record and the one the worklist shows the
+    /// same caller follow different rules.</remarks>
     public DecisionCommitService(
         SignalCoreRecordAccess access,
         DecisionPlanService plans,
@@ -400,6 +411,8 @@ public sealed class DecisionCommitService
         SecureChildShareSynchronizer shares,
         WorkItemPrivilege privilege,
         IDataverseUserClient caller,
+        ICallerSystemUserResolver callerResolver,
+        ISystemUserIdentityResolver systemUsers,
         TimeProvider clock,
         IConfiguration configuration,
         ILogger<DecisionCommitService> logger)
@@ -420,6 +433,8 @@ public sealed class DecisionCommitService
         _shares = shares ?? throw new ArgumentNullException(nameof(shares));
         _privilege = privilege ?? throw new ArgumentNullException(nameof(privilege));
         _caller = caller ?? throw new ArgumentNullException(nameof(caller));
+        _callerResolver = callerResolver ?? throw new ArgumentNullException(nameof(callerResolver));
+        _systemUsers = systemUsers ?? throw new ArgumentNullException(nameof(systemUsers));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -1417,7 +1432,7 @@ public sealed class DecisionCommitService
         // about (each Signal's subject and its stored evidence), read AS THE CALLER and failing closed, through the one shared rule
         // (WorkItemPrivilege, mcp-bff task 018). Never the Signal's own sprk_privilegeflagged (DI-64: nothing writes it). Record accuracy
         // only (ADR-015): nothing below branches on it. Read before the first write; a review whose record already exists writes none.
-        var privilegeFlagged = existingRecord is null && await PrivilegeFlaggedAsync(p.Resolved, ct).ConfigureAwait(false);
+        var privilegeFlagged = existingRecord is null && await PrivilegeFlaggedAsync(p.Resolved, http, ct).ConfigureAwait(false);
 
         // ---- (1e) The record writer's own no-I/O preflight on the projected record ----------------------------------------
         try
@@ -1635,12 +1650,18 @@ public sealed class DecisionCommitService
     /// is a communication) or any of its stored evidence communications is Privileged or Potentially Privileged, through the one shared
     /// rule (<see cref="WorkItemPrivilege.SourcesOf"/>, <see cref="WorkItemPrivilege.FlaggedAsync{TKey}"/>), read with the deciding
     /// caller's client. Fails closed: undetermined sources, an unreadable communication or a read fault flag the record.
+    /// #4478: the sources are the caller's (<see cref="WorkItemPrivilege.SourcesForCallerAsync"/>, as the worklist's), so a narrowed
+    /// caller's decision about any communication is flagged; who the caller is is asked only when a covered Signal names one.
     /// </summary>
-    private async Task<bool> PrivilegeFlaggedAsync(IReadOnlyList<SignalRow> resolved, CancellationToken ct)
+    private async Task<bool> PrivilegeFlaggedAsync(IReadOnlyList<SignalRow> resolved, HttpContext http, CancellationToken ct)
     {
-        var sources = resolved
-            .DistinctBy(r => r.Id)
-            .ToDictionary(r => r.Id, r => WorkItemPrivilege.SourcesOf(r.SubjectEntity, r.SubjectId, r.EvidenceRefs));
+        var reader = new NarrowedCaller(_callerResolver, _systemUsers, http.User, _logger, ct);
+        var sources = new Dictionary<Guid, WorkItemPrivilegeSources>();
+        foreach (var r in resolved.DistinctBy(r => r.Id))
+        {
+            sources[r.Id] = await WorkItemPrivilege.SourcesForCallerAsync(r.SubjectEntity, r.SubjectId, r.EvidenceRefs, reader.Narrowed).ConfigureAwait(false);
+        }
+
         try
         {
             return (await _privilege.FlaggedAsync(_caller, sources, ct).ConfigureAwait(false)).Count > 0;

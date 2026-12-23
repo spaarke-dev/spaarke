@@ -260,8 +260,12 @@ public sealed partial class DecisionCapability : IDecisionCapability
                 string.Equals(decision.CoreTable, "sprk_matter", StringComparison.OrdinalIgnoreCase) ? decision.CoreId : null, ct);
 
         // "How this was determined" (task 026). A body that cannot be described is shown without the description, never
-        // as a guess; it does not stop the decision from being taken.
-        var described = await _describer.DescribeAsync(resolution.RuleBodyJson, ct);
+        // as a guess; it does not stop the decision from being taken. #4478: it is for a resolved internal systemuser only, so for any
+        // other caller nothing is described; a version with no body has nothing to describe and asks nothing about the caller.
+        var description = !string.IsNullOrWhiteSpace(resolution.RuleBodyJson)
+            && await _signalRead.CallerOf(http.User, ct).Narrowed.Value
+                ? null
+                : (await _describer.DescribeAsync(resolution.RuleBodyJson, ct)).Description;
 
         // Task 043 (K4): the server's own record of when this caller read this plan, so the commit route never trusts a client
         // time to decide whether a system closure happened during the review. Best effort; it never fails the read.
@@ -275,7 +279,7 @@ public sealed partial class DecisionCapability : IDecisionCapability
         var unfinished = await _commits.ReadUnfinishedAsync(http, signalId, ct);
 
         return DecisionPlanReadResult.Ok(
-            DecisionPlanResponse.From(signalId, lane, versionId, plan, described.Description, inquiryRecipient, parameterFacts, unfinished, prerequisites, refusedEdits));
+            DecisionPlanResponse.From(signalId, lane, versionId, plan, description, inquiryRecipient, parameterFacts, unfinished, prerequisites, refusedEdits));
     }
 
     /// <inheritdoc />
