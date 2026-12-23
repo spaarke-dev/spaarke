@@ -264,7 +264,7 @@ Describe "Source-level regression guards (A38c no-regress obligations)" {
         $provisionCustomerSrc | Should -Match 'provision-environment'
     }
 
-    It '<Name>: Dataverse-ClientSecret is never written (protected under §6.5 Path A through 2026-11-23)' -ForEach $gatedScripts {
+    It '<Name>: Dataverse-ClientSecret is never written (protected under §6.5 Path A through 2027-03-23)' -ForEach $gatedScripts {
         $source = Get-Content -Raw -ErrorAction Stop (Join-Path $repoRoot "scripts/$Name")
         $source | Should -Not -Match 'az keyvault secret set[^\n]*Dataverse-ClientSecret'
         $source | Should -Not -Match 'Set-VaultSecret -Name "Dataverse-ClientSecret"'
