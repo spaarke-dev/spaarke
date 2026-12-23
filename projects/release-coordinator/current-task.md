@@ -2,29 +2,57 @@
 
 > State, not history. Rewrite at every checkpoint.
 
-## Status
+## Status (2026-12-23, first session)
 
-Not started. The first session in this folder takes over from uac-r2.
+Took the role. Nothing deployed. Read-backs done at about 19:00Z; master was `d58574d0ec` (#4542).
+Waiting on: uac-r2's handover answer (request sent, queued, not confirmed read) and the owner's answer to question 1 below. **No BFF deploy until question 1 is answered.**
 
-## First actions
+## Live on dev (read back 2026-12-23 ~19:00Z, not inferred)
 
-1. Read `docs/procedures/release-coordination.md`, `docs/procedures/dev-bff-deploy-coordination.md` and the skills `master-deploy`, `bff-deploy`, `pcf-deploy`, `code-page-deploy`, `merge-to-master`, `worktree-sync`, `ci-cd`.
-2. Ask uac-r2 for its handover: the live dev BFF commit, the last rollback snapshot, pending deploy requests, and its rollout record. Copy what is still true into `notes/deploy-log.md` and `notes/lessons.md`.
-3. Record the live commit of every dev surface below.
-4. Tell the active project sessions (`projects/INDEX.md`) that deploy requests and CI questions now come here.
-
-## Live on dev
-
-| Surface | Commit | Deployed | Rollback target |
+| Surface | Commit / version | Deployed | Rollback target |
 |---|---|---|---|
-| BFF (`spaarke-bff-dev`) | unknown | | |
-| Code pages and web resources | unknown | | |
-| PCF controls | unknown | | |
+| BFF (`spaarke-bff-dev`) | `edd015abb0` = branch `deploy/build97` ("build 97"): master `b52043428c` (#4476) plus unmerged `specialist-legal-agents-contracts-r2` work (PR 4397). **Not on `origin/master`.** healthz 200, healthz/dataverse 200, anonymous /api/me 401, runtime `DOTNETCORE\|10.0`, 245 app settings, the four gate-6 switches at their expected values, three `Finance__FileStore__*` names present | Commit made 2026-12-23 06:59Z; receive time unknown (asked uac-r2) | Unknown (asked uac-r2). Newest snapshot seen in the uac-r2 worktree is 2026-11-08, so the usable target is probably "redeploy the previous build's SHA" |
+| Code pages and web resources (`spaarkedev1`) | No single commit. 301 Spaarke web resources: 77 match master, 19 match an older master version, 169 match only the solution snapshot, 33 are built artefacts that cannot be attributed, **3 are branch-only** (`sprk_wizard_commands`, `sprk_ipadministration`, `sprk_ipright_form.js`, written 2026-12-10; probably the IP module, not confirmed). `sprk_agentprofile` (2026-12-14) has no source on master (PR 4397) | Newest write: `sprk_spaarkeai` 2026-12-22 19:50Z | The exact live bytes of all 301 were saved by `check-dev-drift.py`, but only in this session's scratchpad (not durable). Take a fresh restore point before any write |
+| PCF controls | 24 controls, per-control versions. Newest: CommunicationConversationPanel 1.18.17 (2026-12-22 15:32Z), RecordSection 1.0.4 (12-13), VisualHost 1.4.46 (12-11); 15 controls imported in one batch 2026-12-10 ~14:00Z. Import jobs for these show 100% | See left | Previous solution version per control (none recorded yet) |
+
+How to repeat the read-backs: `notes/lessons.md`, entry "How to read back dev".
+
+## Waiting for a deploy
+
+Merged to master after `b52043428c` (the master base of the live BFF build) and not live:
+
+| PR | Surface | Owning project |
+|---|---|---|
+| #4540 share write error | BFF | unified-access-control-r2 |
+| #4507 access permission | BFF | customer data onboarding |
+| #4515 change filing, one walk | BFF | spaarkeai-word-add-in-r1 |
+| #4463, #4450 signals fixes | BFF | intake-pipeline-r1 session (signals) |
+| #4480 reminder sweep | BFF | spaarke-rules-engine-r1 |
+| #4513 task 405h | BFF + Dataverse solution files | spaarke-rules-engine-r1 |
+| #4521 405h solution | Dataverse solution / web resources | spaarke-rules-engine-r1 |
+| #4519 document pointer settings | Provisioning control plane service (not the BFF) | customer-provisioning-orchestration-r1 |
+
+No PCF source changed on master in that range.
+
+Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; its code is already live on dev through build 97; conflicts with master), #4535 and #4525 (rules engine, BFF), #4534 (signals, BFF), #4506 (ebilling, BFF), #4547 (consolidation, tests only), #4214 (spa-r4 grid, PCF or shared lib), #4196 and #4118 (older BFF/auth fixes). #4543 (one PCF procedure, docs) changes my PCF runbook when it merges.
 
 ## Queue
 
-Empty.
+Empty: no session has sent a deploy request here yet.
+
+## Next actions
+
+1. Read uac-r2's answer; copy what is still true into `notes/lessons.md` and `notes/deploy-log.md`; fix the settings count in `dev-bff-deploy-coordination.md` gate 6 (225 is stale; 245 live) once uac-r2 confirms 245 is expected.
+2. Act on the owner's answer to question 1.
+3. Tell the active project sessions (`projects/INDEX.md`) that deploy requests and CI questions come here (first action 4, not done yet).
+4. Find the owner of the 3 branch-only web resources before any `master-deploy`.
+5. CI on master `d58574d0ec` was still running at the read-back: check Router before using that commit.
 
 ## Open questions for the owner
 
-None.
+1. **Dev BFF runs a branch build, not master.** Directive 2 says deploy only a commit on `origin/master`. A master deploy today would remove the specialist-legal-agents work from dev (about 150 server files differ, plus the Agent Profile page and Copilot plugin files) while delivering the 7 waiting BFF PRs. Options: (a) hold BFF deploys until PR 4397 merges, then deploy master (recommended; 4397 currently conflicts with master); (b) keep building "master + 4397" candidates as an exception to directive 2 until it merges; (c) deploy master now and accept the regression on dev.
+2. May the coordinator keep its web-resource restore points somewhere durable outside the repo (they contain live bytes, so not in git)?
+
+## Owned after CI moves to self-hosted runners (ci-self-hosting-r1 design §6, draft PR 4545)
+
+Runner health; weekly capacity numbers; flipping `CI_SELF_HOSTED`; restart, clean and re-image; removing runner registrations; refusing deploys from CI runners; a monthly read-back of repository settings; the monitoring table in §6.5. The owner keeps spend, resource-group and identity changes, adding registrations, repository settings and the production deploy window. Task 050 delivers the runbook; tasks 024 and 025 are wide workflow PRs to sequence against other `.github/workflows/**` PRs.
