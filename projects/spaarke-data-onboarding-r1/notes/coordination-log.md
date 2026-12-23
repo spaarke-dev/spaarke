@@ -721,3 +721,4 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **Binding on 4e (added to pass 1's five):**
   6. A second load never moves a record back that a person has moved since. If the stored filing is not what the load last wrote, the filing is left and reported. Send uac-r2 a short shape first.
   7. A reference with an id and key attributes is refused on EVERY lookup that decides owner or access (a document's service request, for example).
+- **Done in 0e7586cd33.** Beyond the findings: the document type Email is a mark too (found by scanning every choice column of the document for Email and Message labels), and `sprk_issecure` on a matter or project gets the same "leave this row out" advice.
