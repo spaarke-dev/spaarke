@@ -6,7 +6,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// <summary>
 /// spaarke-rules-engine-r1 task 405b: which engine Task is a renewal period's due or grace Task, and for which period. The one reading of the member
 /// keys <c>CycleScheduleEvaluator</c> plans, <c>period:{n}/due</c> and <c>period:{n}/grace</c>; <c>period:{n}/instruction</c> is not one (it asks
-/// for a decision, never says a period was paid).
+/// for a decision, never says a period was paid). Part 2 also reads the period's own key, <c>period:{n}</c> (its claim row), and any of its three
+/// Tasks, for the completion intake.
 /// </summary>
 /// <remarks>
 /// <para><b>Trust.</b> A member key is only as good as what binds it. A caller that acts on the period (the close, IP's Task confirmation) asks
@@ -20,19 +21,30 @@ internal static class RenewalTaskMember
 {
     private const string Prefix = "period:";
 
+    /// <summary>The <c>LIKE</c> pattern that covers every member key of every period (a query's filter; the exact reading is this class's).</summary>
+    internal const string AnyPeriodPattern = Prefix + "%";
+
     /// <summary>
     /// The period of a due or grace member key, or null for any other key. Exact: digits only, no sign, space or leading zero, period 1 or later,
     /// so one period has one spelling.
     /// </summary>
-    internal static int? DueOrGracePeriodOf(string? memberKey)
+    internal static int? DueOrGracePeriodOf(string? memberKey) => Read(memberKey) is { Part: "due" or "grace" } key ? key.Period : null;
+
+    /// <summary>The period of any of a period's Tasks (instruction, due, grace), or null for any other key, read as exactly as <see cref="DueOrGracePeriodOf"/>.</summary>
+    internal static int? TaskPeriodOf(string? memberKey) => Read(memberKey) is { Part: "instruction" or "due" or "grace" } key ? key.Period : null;
+
+    /// <summary>The period of the RaiseRenewal intent's own member key, <c>period:{n}</c> (its claim row), or null for any other key, a Task's included.</summary>
+    internal static int? ClaimPeriodOf(string? memberKey) => Read(memberKey) is { Part: null } key ? key.Period : null;
+
+    private static (int Period, string? Part)? Read(string? memberKey)
     {
         if (memberKey is null || !memberKey.StartsWith(Prefix, StringComparison.Ordinal))
             return null;
         var slash = memberKey.IndexOf('/', StringComparison.Ordinal);
-        if (slash <= Prefix.Length || memberKey[(slash + 1)..] is not ("due" or "grace"))
-            return null;
-        var digits = memberKey[Prefix.Length..slash];
-        return digits[0] != '0' && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var period) ? period : null;
+        var digits = slash < 0 ? memberKey[Prefix.Length..] : memberKey[Prefix.Length..slash];
+        return digits.Length > 0 && digits[0] != '0' && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var period)
+            ? (period, slash < 0 ? null : memberKey[(slash + 1)..])
+            : null;
     }
 
     /// <summary>Whether <paramref name="row"/> (read with <see cref="StampColumns"/>) carries the engine's stamps and a due or grace member key.</summary>

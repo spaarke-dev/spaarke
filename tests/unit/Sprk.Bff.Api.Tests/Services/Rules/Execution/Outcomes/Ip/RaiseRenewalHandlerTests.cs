@@ -13,11 +13,13 @@ using Spaarke.Rules.Plans;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -621,6 +623,103 @@ public sealed class RaiseRenewalHandlerTests
     }
 
     // =====================================================================================
+    // Task 405b part 2 (ruling R3.3): a period paid by another channel records its own completion Action
+    // =====================================================================================
+
+    [Fact(DisplayName = "405b part 2 must-fire: a period W3 records as paid by another channel records its Completed Action once, with no IP raise: the period's key, the run's Action, the due date, one evaluation")]
+    public async Task PaidByAnotherChannel_RecordsThePeriodsCompletedAction()
+    {
+        var result = await Executor().ExecuteAsync(Request(Plan(Intent(2, paidOtherChannel: true))), CancellationToken.None);
+
+        result.Intents!.Single().State.Should().Be(nameof(IntentState.Applied));
+        var (key, create) = Completions().Should().ContainSingle().Subject;
+        key.Should().Be(CompletionActionKey.For(Right, RenewalReleaseTestData.PaidAction, 2), "the key a Task close or an IP raise of the period computes");
+        create.SourceActionId.Should().Be(Action, "filed under the run's own Action");
+        create.EngineRightId.Should().Be(Right);
+        create.Columns[CreateTaskHandler.TypeCodeColumn].Should().Be(RenewalReleaseTestData.PaidAction);
+        create.Columns[EngineEventColumns.BaseDate].Should().Be("2026-06-01", "the period's own due date");
+        create.Stamp.Should().Be(new EngineEventStamp("EP-PAT-ANNUITY", "3", Release, Rule().ContentHash));
+        var payload = RenewalReleaseTestData.PayloadOf(_submitted.Should().ContainSingle().Subject);
+        payload.ActionEventId.Should().Be(_claims.Rows[key].Id);
+        payload.RightId.Should().Be(Right);
+    }
+
+    [Theory(DisplayName = "405b part 2 must-not-fire: a period that is not paid by another channel, one W3 refuses, and any period with the switch off record no completion Action")]
+    [InlineData(null, null, true)]
+    [InlineData(false, null, true)]
+    [InlineData(true, "D-1", true)] // W3 refuses a design item
+    [InlineData(true, null, false)] // the switch
+    public async Task NotPaidByAnotherChannel_RecordsNothing(bool? paidOtherChannel, string? designItem, bool enabled)
+    {
+        var intent = Intent(2, designItem: designItem, paidOtherChannel: paidOtherChannel);
+
+        await Executor(Handler(enabled)).ExecuteAsync(Request(Plan(intent)), CancellationToken.None);
+        await Handler(enabled).ApplyAsync(Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        Completions().Should().BeEmpty();
+        _submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b part 2: a queue that is down after W3 wrote the period fails the run; the retry finds the period written, resumes the same Action and enqueues its evaluation")]
+    public async Task PaidByAnotherChannel_QueueDown_IsFinishedByTheRetry()
+    {
+        var context = Context(Intent(2, paidOtherChannel: true));
+        _failSubmit = true;
+        await Assert.ThrowsAsync<TimeoutException>(() => Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None));
+        var written = _dataverse.Transactions.Count;
+        var recorded = Completions().Should().ContainSingle().Subject;
+
+        _failSubmit = false;
+        var retry = await Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None);
+
+        retry.Should().Be(OutcomeApplyResult.Done);
+        _dataverse.Transactions.Should().HaveCount(written, "W3 answered AlreadyWritten");
+        Completions().Should().ContainSingle().Which.Key.Should().Be(recorded.Key);
+        RenewalReleaseTestData.PayloadOf(_submitted.Should().ContainSingle().Subject).ActionEventId.Should().Be(_claims.Rows[recorded.Key].Id);
+    }
+
+    [Theory(DisplayName = "405b part 2: a release that cannot be read now fails the run for a retry, and is refused on the final delivery; a release that names no completion Action is refused at once")]
+    [InlineData(true, false, RenewalPeriodCodes.ReleaseUnavailable)]
+    [InlineData(true, true, RenewalPeriodCodes.ReleaseUnavailable)]
+    [InlineData(false, false, RenewalPeriodCodes.ActionUnresolved)]
+    public async Task PaidByAnotherChannel_NoReleaseAnswer(bool pending, bool final, string code)
+    {
+        _release = () => pending ? new ReleaseContentRead(ReleaseContentState.Pending) : RenewalReleaseTestData.Holding("ANOTHER-RULE", 3);
+        var intent = Intent(2, paidOtherChannel: true);
+        var context = new OutcomeContext(Request(Plan(intent), finalDelivery: final), intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
+
+        if (pending && !final)
+        {
+            (await Assert.ThrowsAsync<RaiseRenewalUnavailableException>(() => Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)))
+                .Code.Should().Be(code);
+        }
+        else
+        {
+            (await Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Refused(code));
+        }
+
+        Completions().Should().BeEmpty();
+        _submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b part 2 (FR-17): a chain of periods paid by another channel ends: one evaluation per period, none for a period already recorded, and none above IP's last period (200)")]
+    public async Task PaidByAnotherChannel_TheChainIsBounded()
+    {
+        for (var period = 1; period <= IpRenewalRowId.MaxPeriod + 5; period++)
+            await Handler().ApplyAsync(Context(Intent(period, paidOtherChannel: true)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        Completions().Should().HaveCount(200);
+        _submitted.Should().HaveCount(200, "one evaluation per period, and period 201 is never written");
+        _submitted.Select(j => j.IdempotencyKey).Should().OnlyHaveUniqueItems();
+
+        // Another run that raises a period again (a completion Action's own evaluation, or a recalculation) records and enqueues nothing new.
+        var again = Intent(7, paidOtherChannel: true) with { IntentId = "sha256:" + new string('b', 64) };
+        await Handler().ApplyAsync(Context(again), OutcomeApplyMode.Apply, CancellationToken.None);
+        Completions().Should().HaveCount(200);
+        _submitted.Should().HaveCount(200);
+    }
+
+    // =====================================================================================
     // Helpers
     // =====================================================================================
 
@@ -628,7 +727,30 @@ public sealed class RaiseRenewalHandlerTests
 
     /// <summary>The handler, with the engine's renewal writes switched on unless the test says otherwise (task 405b; production defaults to OFF).</summary>
     private RaiseRenewalHandler Handler(bool enabled = true) =>
-        new(_dataverse.Writer(), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = enabled }), NullLogger<RaiseRenewalHandler>.Instance);
+        new(_dataverse.Writer(), Actions(), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = enabled }), NullLogger<RaiseRenewalHandler>.Instance);
+
+    private readonly List<JobContract> _submitted = [];
+
+    private bool _failSubmit;
+
+    /// <summary>What the release read answers (task 405b part 2: the completion Action of a period paid by another channel comes from it).</summary>
+    private Func<ReleaseContentRead> _release = () => RenewalReleaseTestData.Holding("EP-PAT-ANNUITY", 3);
+
+    private CompletionActionEnqueuer Actions()
+    {
+        var unused = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        return new CompletionActionEnqueuer(unused.Object, _claims, RenewalReleaseTestData.Jobs(_submitted, () => _failSubmit),
+            new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(unused.Object),
+            NullLogger<CompletionActionEnqueuer>.Instance)
+        {
+            ReleaseSource = (id, _) => id == Release ? Task.FromResult(_release()) : throw new InvalidOperationException("the run's own release only"),
+        };
+    }
+
+    /// <summary>The completion Actions recorded (the claims that carry a type code; a RaiseRenewal claim carries none).</summary>
+    private List<(string Key, EngineEventCreate Create)> Completions() => _claims.Rows
+        .Where(r => r.Value.Create?.Columns.ContainsKey(CreateTaskHandler.TypeCodeColumn) == true && r.Key.StartsWith("sha256:", StringComparison.Ordinal) && !r.Value.Create.IsTask)
+        .Select(r => (r.Key, r.Value.Create)).ToList();
 
     private readonly StateLog<PlanExecutor> _executorLog = new();
 

@@ -4608,6 +4608,8 @@ public class RecordOwnerAssignmentCensusTests
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
         ["IpRenewalPeriodWriter.cs"] = "scheduled renewal periods: nobody asked (the rules engine's W3 output, app-only, no principal; "
             + "spaarke-ip-module-r1 task 063, uac-r2 condition f)",
+        ["IpRenewalCompletionIntake.cs"] = "a renewal period IP recorded (rules engine task 405b): closes that period's engine Tasks and records its completion "
+            + "Action as the system; the payload's actor kind names nobody, so no person is recorded",
         ["SignalReevaluationJob.cs"] = "job-raised Signals (the nightly pass and the event triggers, through the same evaluate-plan-write path): "
             + "nobody asked, so SignalWriteRequest.RequestedBy is null (ontology task 143)",
     };

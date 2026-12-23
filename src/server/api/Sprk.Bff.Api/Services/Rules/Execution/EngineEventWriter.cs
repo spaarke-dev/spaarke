@@ -52,6 +52,13 @@ internal enum EngineRunKind
     /// <see cref="EngineEventWriter.CloseAsync"/> and <see cref="EngineEventWriter.ConfirmAsync"/> refuse it.
     /// </summary>
     Miss = 8,
+
+    /// <summary>
+    /// A period's Task closed because the period's outcome was recorded elsewhere (task 405b part 2, ruling R4: cause Action). The run id is the
+    /// completion Action's own (<c>CompletionActionKey.RunIdFor</c>), and the write is the application's own, never a person's. Only
+    /// <see cref="EngineEventWriter.CloseByActionAsync"/> takes this route; every other method refuses it.
+    /// </summary>
+    ActionClose = 9,
 }
 
 /// <summary>
@@ -59,6 +66,16 @@ internal enum EngineRunKind
 /// the sweep read; the write refuses a row whose due date is no longer it), on the office-local date <paramref name="MissedOn"/>.
 /// </summary>
 internal sealed record EngineEventMiss(Guid EventId, EngineEventStamp Stamp, DateOnly DueDate, DateOnly MissedOn);
+
+/// <summary>
+/// One close by Action (task 405b part 2): the open renewal Task <paramref name="EventId"/> the caller read at <paramref name="RowVersion"/> and found to
+/// be period work of the right it is about. The write is for that version only, so whatever the caller checked still holds.
+/// </summary>
+/// <param name="SourceActionId">The Action the Task was read under; its intent key must bind it to that Action and to its member key.</param>
+/// <param name="Outcome">Completed or Abandoned, nothing else.</param>
+/// <param name="ClosedOn">The day recorded (the completed date with Completed).</param>
+internal sealed record EngineEventActionClose(
+    Guid EventId, EngineEventStamp Stamp, Guid SourceActionId, Spaarke.Rules.Model.ContentCompletionOutcome Outcome, DateOnly ClosedOn, long RowVersion);
 
 /// <summary>
 /// The engine route a write comes from: which run, of which kind. A write that cannot name both is refused (ADR-002: when the caller route
@@ -417,6 +434,15 @@ internal sealed class EngineEventWriter
     /// <summary>Task 411a: the row is a watch item (member key <see cref="WatchMemberKey"/>): a watch lapses, it is never missed (task 108). Refused.</summary>
     internal const string MissWatchItemCode = "engine_write.miss_watch_item";
 
+    /// <summary>Task 405b: another route reached <see cref="CloseByActionAsync"/>. Refused, nothing written.</summary>
+    internal const string ActionCloseRouteCode = "engine_write.action_close_route";
+
+    /// <summary>Task 405b: the application's own systemuser is unknown, so the system actor cannot be recorded. Nothing written.</summary>
+    internal const string ActionCloseActorUnknownCode = "engine_write.action_close_actor_unknown";
+
+    /// <summary>Task 405b: the row is not one of a renewal period's Tasks (<see cref="RenewalTaskMember.TaskPeriodOf"/>). Nothing written.</summary>
+    internal const string ActionCloseNotRenewalTaskCode = "engine_write.action_close_not_renewal_task";
+
     /// <summary>
     /// The member key of a watch item (<c>Spaarke.Rules.Evaluation.RuleTypes.WatchEvaluator.MemberKey</c>, internal to the core; a test pins the
     /// two equal). A watch item past its date is a lapse, not a missed deadline (task 108; owner decides the watch rule in task 411c).
@@ -474,8 +500,8 @@ internal sealed class EngineEventWriter
             return EngineEventWriteResult.Refused(InvalidEventCode);
 
         // Task 409a: a close is CloseAsync's alone (one all-or-nothing write of the target and its siblings); never a field update. Task 411a:
-        // a miss is MarkMissedAsync's alone.
-        if (route.Kind is EngineRunKind.Closure or EngineRunKind.Miss || update.NamesClosure)
+        // a miss is MarkMissedAsync's alone, a close by Action CloseByActionAsync's.
+        if (route.Kind is EngineRunKind.Closure or EngineRunKind.Miss or EngineRunKind.ActionClose || update.NamesClosure)
             return EngineEventWriteResult.Refused(CloseRouteCode);
 
         // Task 409b: a confirmation is ConfirmAsync's alone.
@@ -814,6 +840,81 @@ internal sealed class EngineEventWriter
     }
 
     /// <summary>
+    /// Task 405b part 2 (ruling R4): closes the open renewal Task <see cref="EngineEventActionClose.EventId"/> because its period's outcome is recorded by
+    /// an Action, through the close's own write (<see cref="CloseFields"/>, <see cref="WriteClosesAsync"/>): Completed or Abandoned, the completion
+    /// Action's run id, and the application's own systemuser as the closer, source <see cref="Outcomes.Fields.FieldValueSource.Engine"/>. Never a person,
+    /// never a delete. Only the renewal completion intake calls it (<c>EngineEventWriterCallerGuardTests</c>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order of checks (each fails closed; nothing is written on a refusal).</b> (1) the route is a known <see cref="EngineRunKind.ActionClose"/>
+    /// route, else <see cref="RouteUnknownCode"/> / <see cref="ActionCloseRouteCode"/>; (2) the close names a row, an Action, a day and Completed or
+    /// Abandoned, else <see cref="CloseShapeCode"/>, with a complete stamp, else <see cref="StampIncompleteCode"/>; (3) the application's systemuser is
+    /// read, else <see cref="ActionCloseActorUnknownCode"/>; (4) the row is read app-only: absent is <see cref="EngineEventWriteOutcome.NotFound"/>, and a
+    /// version other than the caller's is a <see cref="EngineEventWriteOutcome.Conflict"/>; then the engine's stamps and creator
+    /// (<see cref="NotEngineEventCode"/>, <see cref="NotEngineTaskCode"/>), the rule key, open work (<see cref="NotOpenCode"/>), a renewal period's
+    /// member key (<see cref="ActionCloseNotRenewalTaskCode"/>) and the intent key's own Action and member (<see cref="MatchKeyChangedCode"/>); (5) one
+    /// conditional write bound to that version.</para>
+    /// <para><b>Idempotent.</b> A repeat finds the row closed (<see cref="NotOpenCode"/>, or another version) and writes nothing.</para>
+    /// </remarks>
+    internal async Task<EngineEventWriteResult> CloseByActionAsync(EngineRunRoute route, EngineEventActionClose close, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(close);
+
+        if (route is null || !route.IsKnown || route.Kind != EngineRunKind.ActionClose)
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a close by Action with no known route: event {EventId}.", close.EventId);
+            return EngineEventWriteResult.Refused(route is { IsKnown: true } ? ActionCloseRouteCode : RouteUnknownCode);
+        }
+
+        if (close.EventId == Guid.Empty || close.SourceActionId == Guid.Empty || close.ClosedOn == default
+            || close.Outcome is not (Spaarke.Rules.Model.ContentCompletionOutcome.Completed or Spaarke.Rules.Model.ContentCompletionOutcome.Abandoned))
+        {
+            return EngineEventWriteResult.Refused(CloseShapeCode);
+        }
+
+        if (close.Stamp is null || close.Stamp.Problem() is not null)
+            return EngineEventWriteResult.Refused(StampIncompleteCode);
+
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (app == Guid.Empty)
+            return EngineEventWriteResult.Refused(ActionCloseActorUnknownCode);
+
+        var row = await ReadForCloseAsync(close.EventId, ct).ConfigureAwait(false);
+        if (row is null)
+            return new EngineEventWriteResult(EngineEventWriteOutcome.NotFound, null, [], []);
+        if (!TryRowVersion(row, out var version) || version != close.RowVersion)
+            return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], []);
+
+        var problem = !EngineEventColumns.IsEngineStamped(row) ? NotEngineEventCode
+            : !EngineTaskRow.IsAppCreated(row, app) ? NotEngineTaskCode
+            : !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), close.Stamp.RuleKey, StringComparison.Ordinal) ? RuleKeyMismatchCode
+            : !EngineTaskRow.IsOpenWork(row) ? NotOpenCode
+            : RenewalTaskMember.TaskPeriodOf(row.GetAttributeValue<string>(EngineEventColumns.MemberKey)) is null ? ActionCloseNotRenewalTaskCode
+            : row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != close.SourceActionId
+              || !Outcomes.Events.EngineTaskOrigin.IsCreateTaskRowOf(row, close.SourceActionId) ? MatchKeyChangedCode
+            : null;
+        if (problem is not null)
+        {
+            _logger.LogInformation("[RULES-WRITE] Refused a close by Action ({Code}): event {EventId}, run {RunId}.", problem, close.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(problem);
+        }
+
+        var outcome = Outcomes.Events.CompletionOutcomeChoice.Of(close.Outcome);
+        var status = ClosureStatusFor(outcome);
+        var update = new EngineEventUpdate(close.EventId, close.Stamp)
+        {
+            CompletionOutcome = outcome,
+            StatusCode = status,
+            CompletedDate = status == EventStatusCode.Completed ? close.ClosedOn : null,
+            ClosedBy = app,
+            ClosedOn = close.ClosedOn,
+        };
+        return await WriteClosesAsync(
+                route, [(close.EventId, CloseFields(row, route, update, Outcomes.Fields.FieldValueSource.Engine), version)], closureRecord: null, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// The columns of one close (task 409a; task 411a reuses it for a miss): the owner-built status triple, the outcome, the run id, and the
     /// outcome's provenance entry naming the closer as <paramref name="source"/> (a person's close: Human; a miss: Engine).
     /// </summary>
@@ -1097,7 +1198,7 @@ internal sealed class EngineEventWriter
         && close.ExpectedCurrent is null && close.AcceptedBy is null && close.RaisedOver is null;
 
     /// <summary>The row version as a number (the bulk conditional write's form), from the SDK row version or <c>versionnumber</c>.</summary>
-    private static bool TryRowVersion(Entity row, out long version)
+    internal static bool TryRowVersion(Entity row, out long version)
     {
         if (row.RowVersion is { } text && long.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out version))
             return true;
@@ -1125,6 +1226,8 @@ internal sealed class EngineEventWriter
                 EngineEventColumns.ConfirmationState, EngineEventColumns.MemberKey, EventStateColumns.DueDate, .. EngineTaskRow.CreatorColumns,
                 // Task 409c: the source Action the closing person was checked on.
                 EngineEventColumns.SourceAction,
+                // Task 405b: what binds a renewal Task to its Action and its period.
+                EngineEventColumns.IntentKey,
             ]),
             TopCount = 1,
             NoLock = false,
