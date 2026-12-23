@@ -119,6 +119,9 @@ public static class DecisionPlanEndpoints
 /// Null, and not serialized, when there is none, so every other plan serializes exactly as before.</param>
 /// <param name="RefusedEdits">spaarke-intake-pipeline-r1 task 015b (FR-09f): the edits left for the attorney to make by hand on an intake
 /// approval item (count, how many are listed, then index, reason code and topic id of each). Null, and not serialized, when there are none.</param>
+/// <param name="RefusedEditsNote">#4478: in place of <paramref name="RefusedEdits"/> for a caller who is not a resolved internal systemuser,
+/// the constant <see cref="RefusedEditsNotListed"/> on every item of a kind that can have such edits, whether or not this one has any. Null,
+/// and not serialized, otherwise.</param>
 public sealed record DecisionPlanResponse(
     Guid SignalId,
     string Lane,
@@ -131,16 +134,22 @@ public sealed record DecisionPlanResponse(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyList<DecisionPlanPrerequisite>? Prerequisites = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    DecisionPlanRefusedEdits? RefusedEdits = null)
+    DecisionPlanRefusedEdits? RefusedEdits = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? RefusedEditsNote = null)
 {
+    /// <summary>The one value of <see cref="RefusedEditsNote"/>.</summary>
+    internal const string RefusedEditsNotListed = "Proposed changes that were not accepted are not listed here.";
+
     /// <param name="inquiryRecipient">Task 160 (D-179): the To pre-fill of <c>send-budget-inquiry</c> only; null leaves To empty.</param>
     /// <param name="parameterFacts">Task 167 (D-193): the resolved option lists and starting values of the parameters that name a source; null adds none.</param>
     /// <param name="unfinished">Task 191 fix round 1: the caller's unfinished review of this Signal, which the wizard resumes; null when none.</param>
     /// <param name="prerequisites">Task 025: the plan's prerequisites; null when none.</param>
+    /// <param name="refusedEditsNotListed">#4478: the plan carries <see cref="RefusedEditsNote"/>.</param>
     internal static DecisionPlanResponse From(
         Guid signalId, DecisionLane lane, Guid policyVersionId, ResolvedDecisionPlan plan, RuleDescription? ruleDescription = null,
         OutsideFirmContact? inquiryRecipient = null, DecisionParameterFacts? parameterFacts = null, UnfinishedDecision? unfinished = null,
-        IReadOnlyList<DecisionPlanPrerequisite>? prerequisites = null, DecisionPlanRefusedEdits? refusedEdits = null) =>
+        IReadOnlyList<DecisionPlanPrerequisite>? prerequisites = null, DecisionPlanRefusedEdits? refusedEdits = null, bool refusedEditsNotListed = false) =>
         new(signalId,
             lane.ToString(),
             policyVersionId,
@@ -157,7 +166,8 @@ public sealed record DecisionPlanResponse(
             ruleDescription,
             unfinished,
             prerequisites,
-            refusedEdits);
+            refusedEdits,
+            refusedEditsNotListed ? RefusedEditsNotListed : null);
 }
 
 public sealed record DecisionActionDto(

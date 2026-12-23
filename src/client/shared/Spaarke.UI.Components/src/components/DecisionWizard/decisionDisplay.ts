@@ -215,7 +215,7 @@ const ENTITY_NOUNS: Partial<Record<string, string>> = {
 
 /**
  * The writes of a failed attempt as one line each: the action they belong to ("Revise budget"), else the kind of record
- * ("Budget revision"). Never an entity name or an id.
+ * ("Budget revision"). Never an entity name or an id. A record the server does not name (#4478) is shown by the steps that wrote one.
  */
 export function describeWrites(
   refs: readonly DecisionCommitRef[],
@@ -225,10 +225,20 @@ export function describeWrites(
   const labelOf = (code: string): string | null =>
     [...plan.actions, ...plan.nextSteps].find(a => a.code === code)?.label ?? null;
   const lines: string[] = [];
-  for (const ref of refs) {
-    const step = failure.steps.find(s => [...s.written, ...s.possiblyWritten].some(w => w.id === ref.id));
-    const line = (step && labelOf(step.code)) ?? ENTITY_NOUNS[ref.entity] ?? 'A record';
+  const add = (line: string) => {
     if (!lines.includes(line)) lines.push(line);
+  };
+  for (const ref of refs) {
+    if (ref.id === undefined) {
+      const steps = failure.steps.filter(s =>
+        (refs === failure.possiblyLanded ? s.possiblyWritten : s.written).some(w => w.id === undefined)
+      );
+      steps.forEach(s => add(labelOf(s.code) ?? 'A record'));
+      if (steps.length === 0) add('A record');
+      continue;
+    }
+    const step = failure.steps.find(s => [...s.written, ...s.possiblyWritten].some(w => w.id === ref.id));
+    add((step && labelOf(step.code)) ?? (ref.entity && ENTITY_NOUNS[ref.entity]) ?? 'A record');
   }
   return lines;
 }

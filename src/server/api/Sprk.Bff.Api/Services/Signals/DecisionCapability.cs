@@ -212,11 +212,16 @@ public sealed partial class DecisionCapability : IDecisionCapability
             }
         }
 
+        // #4478: whether this caller is a resolved internal systemuser, asked at most once for the whole plan and only by a part of it that
+        // depends on the answer: the refused edits, the currency default, the rule description and an unfinished review.
+        var reader = _signalRead.CallerOf(http.User, ct);
+
         // spaarke-intake-pipeline-r1 task 025: the claim prerequisite, from the SAME fact as the worklist row's claim (the core table's
         // claim handler describing the Signal's own core record, read as the caller). A read that cannot be answered offers nothing (503):
         // a plan that needs a claim is never shown without it.
         IReadOnlyList<DecisionPlanPrerequisite>? prerequisites = null;
         DecisionPlanRefusedEdits? refusedEdits = null;
+        var refusedEditsNotListed = false;
         if (WorkItemClaims.HandlerFor(_claimHandlers, lane, decision.CoreTable) is { } claims && decision.CoreId is { } claimedCore)
         {
             var claimFacts = await claims.DescribeAsync(_caller, [claimedCore], ct);
@@ -233,13 +238,22 @@ public sealed partial class DecisionCapability : IDecisionCapability
                 // the same record the caller was just authorized to read, so it does not wait for a claim. Only for an item the handler
                 // described (an item that needs a claim is an intake item); a read that cannot be answered offers nothing (503), because
                 // a plan that hides refused edits would let the attorney approve a copy that lacks them without knowing it.
-                var refused = await claims.ReadRefusedEditsAsync(claimedCore, ct);
-                if (!refused.Answered)
+                // #4478: for a narrowed caller they are not read; the plan says they are not listed, on every item of a kind that can
+                // have them (the same line whether or not this one does).
+                if (await reader.Narrowed.Value)
                 {
-                    return DecisionPlanReadResult.AccessUnavailable;
+                    refusedEditsNotListed = claims.CanHaveRefusedEdits;
                 }
+                else
+                {
+                    var refused = await claims.ReadRefusedEditsAsync(claimedCore, ct);
+                    if (!refused.Answered)
+                    {
+                        return DecisionPlanReadResult.AccessUnavailable;
+                    }
 
-                refusedEdits = refused.Edits;
+                    refusedEdits = refused.Edits;
+                }
             }
         }
 
@@ -257,13 +271,13 @@ public sealed partial class DecisionCapability : IDecisionCapability
             ? DecisionParameterFacts.None
             : await _parameterSources.ForPlanAsync(
                 http, plan,
-                string.Equals(decision.CoreTable, "sprk_matter", StringComparison.OrdinalIgnoreCase) ? decision.CoreId : null, ct);
+                string.Equals(decision.CoreTable, "sprk_matter", StringComparison.OrdinalIgnoreCase) ? decision.CoreId : null, reader.Narrowed, ct);
 
         // "How this was determined" (task 026). A body that cannot be described is shown without the description, never
         // as a guess; it does not stop the decision from being taken. #4478: it is for a resolved internal systemuser only, so for any
         // other caller nothing is described; a version with no body has nothing to describe and asks nothing about the caller.
         var description = !string.IsNullOrWhiteSpace(resolution.RuleBodyJson)
-            && await _signalRead.CallerOf(http.User, ct).Narrowed.Value
+            && await reader.Narrowed.Value
                 ? null
                 : (await _describer.DescribeAsync(resolution.RuleBodyJson, ct)).Description;
 
@@ -276,10 +290,11 @@ public sealed partial class DecisionCapability : IDecisionCapability
 
         // Task 191 fix round 1 (criterion 134): this caller's unfinished review of the item (a failure after writes landed), so the
         // wizard resumes it instead of starting a new review that would run those writes again. Best effort; it never fails the read.
-        var unfinished = await _commits.ReadUnfinishedAsync(http, signalId, ct);
+        var unfinished = await _commits.ReadUnfinishedAsync(http, signalId, reader, ct);
 
         return DecisionPlanReadResult.Ok(
-            DecisionPlanResponse.From(signalId, lane, versionId, plan, description, inquiryRecipient, parameterFacts, unfinished, prerequisites, refusedEdits));
+            DecisionPlanResponse.From(signalId, lane, versionId, plan, description, inquiryRecipient, parameterFacts, unfinished, prerequisites, refusedEdits,
+                refusedEditsNotListed));
     }
 
     /// <inheritdoc />

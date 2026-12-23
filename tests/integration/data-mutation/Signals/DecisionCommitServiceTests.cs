@@ -818,14 +818,17 @@ public sealed partial class DecisionCommitServiceTests
 
         private static DecisionRecordRef[] DefaultWritten(string code) => code switch
         {
-            "revise-budget" => [new("sprk_budgetrevision", RevisionId), new("sprk_budget", Budget)],
-            "create-budget" => [new("sprk_budget", Budget)],
-            "add-todo" => [new("sprk_todo", TodoId)],
-            "send-budget-inquiry" => [new("sprk_servicerequest", ServiceRequestId), new("sprk_communication", CommunicationId)],
-            "send-email" => [new("sprk_communication", Guid.Parse("c0430000-0000-4000-8000-000000000055"))],
+            // #4478: the writers the real executors state (DecisionActionExecutorsTests pins them).
+            "revise-budget" => [ByApplication("sprk_budgetrevision", RevisionId), new("sprk_budget", Budget) { Writer = DecisionRefWriter.Caller }],
+            "create-budget" => [ByApplication("sprk_budget", Budget)],
+            "add-todo" => [ByApplication("sprk_todo", TodoId)],
+            "send-budget-inquiry" => [LandedServiceRequest, ByApplication("sprk_communication", CommunicationId)],
+            "send-email" => [ByApplication("sprk_communication", Guid.Parse("c0430000-0000-4000-8000-000000000055"))],
             _ => [],
         };
     }
+
+    private static DecisionRecordRef ByApplication(string entity, Guid id) => new(entity, id) { Writer = DecisionRefWriter.Application };
 
     internal static HttpContext Http(bool withClaims = true)
     {

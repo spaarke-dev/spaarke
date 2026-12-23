@@ -54,9 +54,10 @@ internal static class DecisionCapabilityFixtures
         DecisionPlanReadStamp? planReadStamp = null,
         DecisionParameterSources? parameterSources = null,
         ILogger<SignalSuppressionService>? suppressionLogger = null,
-        DecisionCommitService? commits = null) =>
+        DecisionCommitService? commits = null,
+        IWorkItemClaimHandler? claims = null) =>
         new(
-            signalRead ?? Unused<SignalReadService>(),
+            signalRead ?? SignalReadFor(new CallerDouble()),
             access ?? Unused<SignalCoreRecordAccess>(),
             plans ?? Unused<DecisionPlanService>(),
             describer ?? Unused<RuleBodyDescriber>(),
@@ -66,7 +67,8 @@ internal static class DecisionCapabilityFixtures
             commits ?? NoUnfinishedReviews(),
             new WorkItemPrivilege(NullLogger<WorkItemPrivilege>.Instance),
             planReadStamp,
-            parameterSources);
+            parameterSources,
+            claims is null ? null : [claims]);
 
     /// <summary>
     /// The commit service as the plan read meets it (ontology task 191, merged into this branch): the plan read asks it for the caller's

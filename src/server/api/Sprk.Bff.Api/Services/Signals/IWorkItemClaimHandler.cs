@@ -191,6 +191,14 @@ public interface IWorkItemClaimHandler
     /// </summary>
     Task<WorkItemRefusedEditsRead> ReadRefusedEditsAsync(Guid coreId, CancellationToken ct) => Task.FromResult(WorkItemRefusedEditsRead.None);
 
+    /// <summary>
+    /// Whether items of this kind can have such edits at all: a fact about the handler, never about one item (#4478). The plan tells a
+    /// narrowed caller, for every item of the kind that <see cref="DescribeAsync"/> described, that they are not listed, without reading
+    /// them (that never depends on this answer). A handler that overrides <see cref="ReadRefusedEditsAsync"/> answers true. Default: false,
+    /// as that member's default is none.
+    /// </summary>
+    bool CanHaveRefusedEdits => false;
+
     /// <summary>Claims <paramref name="coreId"/> for the caller of <paramref name="http"/>, running the handler's own checks as that
     /// caller first. Never throws for a refusal or a fault.</summary>
     Task<WorkItemClaimResult> ClaimAsync(HttpContext http, Guid coreId, CancellationToken ct);

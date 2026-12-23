@@ -14,7 +14,7 @@ import {
   resolutionFromRecord,
   reviewKey,
 } from '../decisionRecording';
-import { failureHeading, failureMessage, describeWarning, lockedNoteText } from '../decisionDisplay';
+import { describeWarning, describeWrites, failureHeading, failureMessage, lockedNoteText } from '../decisionDisplay';
 import { emptyDraft } from '../decisionDraft';
 import type { DecisionCommitFailure, DecisionReview } from '../decisionWizardTypes';
 import { commitResult, pathBItem, pathBPlan, PATH_B_ID } from '../__fixtures__/decisionWizardFixtures';
@@ -160,6 +160,50 @@ describe('task 191 fix round 1', () => {
     expect(canRecordWithoutSending(failure({ resumable: true, steps: [{ ...inquiryStep, status: 'Done' }] }))).toBe(
       false
     );
+  });
+
+  it('4478: a landed service request the server does not name is still recognised, on every note that asks', () => {
+    const inquiryStep = {
+      key: 'k',
+      code: 'send-budget-inquiry',
+      phase: 4,
+      status: 'Failed',
+      written: [{}],
+      possiblyWritten: [],
+    };
+    const notSent = failure({ resumable: true, steps: [inquiryStep], landed: inquiryStep.written });
+    expect(canRecordWithoutSending(notSent)).toBe(true);
+    expect(lockedNoteText(notSent)).toMatch(/Record without sending records the decision without it/);
+    expect(failureKeepsReview(notSent)).toBe(true);
+  });
+
+  it('4478: writes the server does not name are listed by their own steps, never under another step', () => {
+    const step = (
+      code: string,
+      written: { entity?: string; id?: string }[],
+      possiblyWritten: { id?: string }[] = []
+    ) => ({
+      key: code,
+      code,
+      phase: 3,
+      status: 'Done',
+      written,
+      possiblyWritten,
+    });
+    const steps = [
+      step('revise-budget', [{}, { entity: 'sprk_budget', id: 'b' }]),
+      step('send-budget-inquiry', [{}, {}]),
+      step('add-todo', [], [{}]),
+    ];
+    const partial = failure({ steps, landed: steps.flatMap(s => s.written), possiblyLanded: [{}] });
+    const label = (code: string) => [...pathBPlan.actions, ...pathBPlan.nextSteps].find(a => a.code === code)!.label;
+
+    expect(describeWrites(partial.landed, partial, pathBPlan)).toEqual([
+      label('revise-budget'),
+      label('send-budget-inquiry'),
+    ]);
+    expect(describeWrites(partial.possiblyLanded, partial, pathBPlan)).toEqual([label('add-todo')]);
+    expect(describeWrites([{}], failure({ landed: [{}] }), pathBPlan)).toEqual(['A record']);
   });
 
   it('F2: the locked note names the way on the item offers', () => {

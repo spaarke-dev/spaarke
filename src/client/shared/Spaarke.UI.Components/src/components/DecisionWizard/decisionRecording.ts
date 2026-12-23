@@ -73,7 +73,8 @@ export function needsSendChoice(failure: DecisionCommitFailure | null | undefine
 
 /**
  * Task 191 fix round 2: the failure is resumable at a budget inquiry whose service request landed and whose email failed (sent or
- * not), so the person may record the decision without sending. Mirrors the commit route's own test (`ResumedInquiry`).
+ * not), so the person may record the decision without sending. Mirrors the commit route's own test (`ResumedInquiry`). A record the
+ * server does not name counts (#4478): the one record a resumable inquiry has written is its service request, and the route decides.
  */
 export function canRecordWithoutSending(failure: DecisionCommitFailure | null | undefined): boolean {
   if (!failure?.resumable) return false;
@@ -83,7 +84,7 @@ export function canRecordWithoutSending(failure: DecisionCommitFailure | null | 
       s.status === 'Failed' &&
       s.possiblyWritten.length === 0 &&
       s.written.length === 1 &&
-      s.written[0].entity.toLowerCase() === 'sprk_servicerequest'
+      (s.written[0].entity === undefined || s.written[0].entity.toLowerCase() === 'sprk_servicerequest')
   );
 }
 

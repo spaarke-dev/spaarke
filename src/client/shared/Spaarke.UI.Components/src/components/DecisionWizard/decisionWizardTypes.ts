@@ -136,6 +136,11 @@ export interface DecisionPlan {
    * by hand, in which case nothing shows. Codes and ids only: the wizard maps the code to its own short label.
    */
   refusedEdits?: DecisionRefusedEdits | null;
+  /**
+   * #4478: one fixed line from the server, shown where `refusedEdits` would be, when this caller is not given them. It says nothing about
+   * whether there are any. Absent for a caller who is given them, and for an item that can have none.
+   */
+  refusedEditsNote?: string | null;
 }
 
 /**
@@ -247,9 +252,10 @@ export interface DecisionReview {
 /** Task 191 (D-223): the two answers the item offers for an inquiry email that may have been sent. */
 export type DecisionSendChoice = 'send-again' | 'record-without-sending';
 
+/** A record a step wrote. Both members are absent (`{}`) when the server does not name the record to this caller (#4478). */
 export interface DecisionCommitRef {
-  entity: string;
-  id: string;
+  entity?: string;
+  id?: string;
 }
 
 export interface DecisionCommitStep {
