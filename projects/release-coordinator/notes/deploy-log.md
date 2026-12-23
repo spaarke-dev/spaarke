@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-23 — Procedure forms read-only and version ribbon at master `0f9153cd89` (#4562)
+
+- **Asked by:** ebilling-r1. ontology-r1 and uac-r2 agreed at the merged head (reported by ebilling). No BFF, schema or role change.
+- **1. `sprk_/scripts/apexport_ribbon.js` 1.4.0:** `Deploy-WebResourceInline.ps1`. The live copy before it was master's previous version (1.3.0). Read-back: modified 22:35:09Z, 25,508 bytes, sha256 `8e3c2219…7a1b91` = the committed file.
+- **2. Form lock:** `Deploy-EbillingFormsViews.ps1 -FormsOnly -Tables sprk_procedure,sprk_procedureversion`, after `-WhatIf`. Read-back: Name and Owner disabled on both main forms; compared with the restore point, only `disabled` differs; the other forms are unchanged.
+- **3. Version ribbon:** `Deploy-EbillingProcedureRibbon.ps1 -Table sprk_procedureversion`, dry run (no drift), `-Apply`, `-Verify` pass. Import job 22:40:15Z 100%, no failures. Effective ribbon: the Manage in Procedures page button is there; the form, grid and subgrid Assign buttons are absent.
+- **Check after deploy:** ebilling's, in its own session. Not seen in a browser from here.
+- **Rollback target** (`C:\code_files\spaarke-restore-points\dev`): `webresources\sprk___scripts__apexport_ribbon.js-20261216T061329Z`; `forms-procedure-20261223T223109Z`; `ProcedureVersionRibbons-rollback-20261223T223750Z`. Roll back the ribbon before the script, because the new button calls a function only 1.4.0 has.
+
 ## 2026-12-23 — Dev BFF OpenAI key rotation (settings only; done by claude-code-autonomy-r1, not by this session)
 
 - **What:** `Ai__OpenAiKey` and `DocumentIntelligence__OpenAiKey` on `spaarke-bff-dev` changed from plain values to Key Vault references. Restart 22:05Z, old key revoked 22:07Z (times and the owner's request as reported by that session). No code change: still build 97.

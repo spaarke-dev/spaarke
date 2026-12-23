@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Nothing is deploying. Waiting for #4397 to merge |
-| **Last done** | Both messaging PCF controls live and verified on dev (`notes/deploy-log.md`) |
+| **Last done** | #4562 (ebilling: read-only Procedure forms, version ribbon) and both messaging PCF controls, live and verified on dev (`notes/deploy-log.md`) |
 | **Next action** | When contracts-r2 sends the merge SHA of #4397: release the held PRs, then "Then: the BFF deploy" below |
 
 ## Pull request
