@@ -94,3 +94,12 @@ A scoped re-check confirmed the fixes and found two small cases, both fixed: a s
 **Before switch-on:** #4494 lists the conditions. **Filed:** #4495 (no guard stops another class from updating reminder rows).
 
 rework: fix-round-3 task 412
+
+## The person routes (#4473, 2026-12-23)
+
+- **Access (owner ruling):** Read on the Task to snooze, Write to suppress or override; internal users only.
+- **An accepted request has an effect.** The route asks the same resolver the sweep uses and refuses what the sweep would ignore. Alternative: accept and let the sweep count it, which tells the person nothing.
+- **An override naming a role that fills the Task's slots is refused (422)** while somebody is assigned. uac-r2's ruling of 2026-12-22 makes that role mean the current assignees, so it would tell nobody new. Alternative: honour the role literally, which could remind the person a Task was taken from.
+- **An override or snooze of a digest reminder is refused (422)**, because a digest reminder is never sent. A tenant whose `defaultDelivery` is `digest` therefore cannot add reminders at new offsets. Alternative: always deliver a person's override in the app (a product choice for the owner).
+- **No DELETE route.** A suppression is taken back by an override with no role; that is always accepted.
+- **Known limits:** a due date that moves between the Task read and the row write leaves the snooze on the old date (the response shows the date used). An override that lands after the last recipient check of a running delivery and before its log row is not sent for that due date.
