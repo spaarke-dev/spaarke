@@ -16,9 +16,8 @@
 | **Owner questions OPEN (repeat both, and the build 97 go, in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (2 of 2; don't duplicate)
+## Agents running (1 of 2; don't duplicate)
 - Rules 405b part 2, pass 2 of 2 (bba0a9099e, copy `r405b2-p2`). Result to local_4d54f7e0.
-- Rules 405b part 2, pass 1 of 2 (bba0a9099e, export `r405b2`, copy `r405b2-p1`, `r405b2.diff`). Result to local_4d54f7e0.
 
 ## Review queue, in order
 1. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
@@ -26,6 +25,7 @@
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
 ## Waiting for a peer (I check only the fix diff)
+- Rules 405b part 2: pass 1 on bba0a9099e gave CHANGES (F1 paid elsewhere on an open row, F2 retryable refusal treated as final), sent; one commit after pass 2, then I read it.
 - Rules: `RuleMatcher.cs` as resolved in the merge of 405i/405t with 405k.
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
 - Rules 405n: rulings given; two passes on the pushed head.
