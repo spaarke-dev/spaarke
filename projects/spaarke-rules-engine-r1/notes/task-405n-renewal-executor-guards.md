@@ -4,7 +4,7 @@ Branch `work/spaarke-rules-engine-r1-t405n`. Brief: `tasks/405n-renewal-executor
 
 ## Base (step 0)
 
-The base merges 405b, 405c, 405f, 405i, 405k and IP's row state (`IpRenewalRowState`). On 2026-12-23 the agreed heads of 405b (25c11b518a), 405k on 405c (ae1db22408) and 405c's claim holder (4a5ded5736) were merged in. Three changes made the first base one: the engine's own enum of what it found of a row is now `IpRenewalRowTrust`, because IP's type has the earlier name; IP's completion intake passes the standing decision; a period paid by another channel keeps W3's answer when its completion Action is recorded.
+The base merges 405b, 405c, 405f, 405i, 405k and IP's row state (`IpRenewalRowState`). On 2026-12-23 the agreed heads of 405b (25c11b518a), 405k on 405c (ae1db22408) and 405c's claim holder (4a5ded5736) were merged in. On the same day part 1 was merged onto the IP module branch with its renewal slices (34f916883f); there the engine's own enum of what it found of a row is `IpRenewalRowState`, and the row state a caller of W3 expects is `IpRenewalExpectedRow`. Two changes made the first base one: IP's completion intake passes the standing decision; a period paid by another channel keeps W3's answer when its completion Action is recorded.
 
 ## What was built (405n-1)
 
@@ -63,6 +63,8 @@ The base merges 405b, 405c, 405f, 405i, 405k and IP's row state (`IpRenewalRowSt
 **So with the switch off a renewal Task is still not created exactly as an ordinary Task is.** The lease and the look-up of the period's Tasks stay on, because two sets of Tasks are a fault in both positions. When one of them is not available the delivery is retried, and the parts of the plan after the renewal wait for that retry. On the final delivery the rest of the plan runs.
 
 **The interactive commit** evaluates as the signed-in user and names no background run, so its renewal parts are never written, whichever way the switch stands. `Decides` answers yes for every caller that is not a background run.
+
+**Rollback.** A build before 405n ignores the new fields, and drops them if it rewrites the run. The plan is then "not recorded": superseded and shown with the switch on, created and shown with it off. It is never taken for equal.
 
 ## The facts that count (uac-r2, 2026-12-23)
 
@@ -232,6 +234,10 @@ Searched every handler: the renewal row and its creation outcome (W3), the stand
 | Calendars that cannot be read | `RaiseRenewalHandlerTests.CalendarsThatCannotBeRead_AreRetried_AndAStoredZoneStays`, `CalendarsThatCannotBeRead_OnTheFinalDelivery_AreStillOwed`; still written: `ABadOrMissingZone_ReachesW3AsNull_AndThePeriodIsWritten` (`no_calendar`, `calendar_unknown`, an id that is not valid) |
 
 The other criteria (recalculation, rollback and its preview, confirm, accept, the interactive refusal, versions, `CheckPeriod`, the check pass) are 405n-2's.
+
+## Known limit
+
+- In the daily comparison one trusted row with an unknown outcome ends the whole right's comparison with `could_not_plan`, so its other checks (two open periods, seals, a date that moved) are silent until the outcome is known. It is shown with the row ids.
 
 ## Hand-overs
 

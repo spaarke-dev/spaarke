@@ -67,8 +67,8 @@ internal readonly record struct IpRenewalRowRead(
 /// what its row says, never what the right's last paid or last recorded period says, because a later period can be paid while this one was abandoned.
 /// </summary>
 /// <remarks>
-/// <para>Read app-only at the id the engine's own write gave the row, through the shared read of one row (<see cref="IpRenewalHistorySource.ReadRowAsync"/>). It counts only when this application created it for nobody, at that id, about this
-/// right (<see cref="IpRenewalHistory.CountedPeriod"/>, W5's own check: a row whose outcome is not a known value is untrusted too). The one engine file that names W5 columns: the outcome, the paid date and the
+/// <para>Read app-only at the id the engine's own write gave the row, through the shared read of one row (<see cref="IpRenewalHistorySource.ReadRowAsync"/>). It counts only when this application created it on behalf of nobody, at that id, about this
+/// right and period (<see cref="IpRenewalHistory.CountedPeriod"/>, W5's own check: a row whose outcome is not a known value is untrusted too). The one engine file that names W5 columns: the outcome, the paid date and the
 /// decision time, and for task 405n those named below, read and never written (<c>IpRenewalW5ColumnGuardTests</c>); the office zone W3 stored likewise
 /// (<c>IpRenewalOfficeZoneColumnGuardTests</c>). Its callers are pinned there too: the close and the RaiseRenewal handler, which use the outcome
 /// only, the completion intake, and task 405n's renewal comparison and guard.</para>
