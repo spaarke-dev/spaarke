@@ -437,10 +437,10 @@ public class FeatureRolePrivilegeGuardTests
             Bff + "Services/Signals/SignalCoreRecordAccess.cs:191-193; " + Bff + "Services/Signals/DecisionCommitService.cs:456-466",
             "prvReadsprk_Signal"),
         .. For("Decision commit (Console)", [Core, Console], "Deep",
-            Bff + "Services/Signals/SignalCoreRecordAccess.cs:239-247; " + Bff + "Services/Dataverse/CoreAncestorResolver.cs:67-73",
+            Bff + "Services/Signals/SignalCoreRecordAccess.cs:239-247; " + "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs:32-38",
             "prvReadsprk_Matter", "prvReadsprk_Project", "prvReadsprk_WorkAssignment", "prvReadsprk_ServiceRequest"),
         .. For("Decision commit (Console)", [Core, Console], "Deep",
-            Bff + "Services/Signals/DecisionCallerRights.cs:61; " + Bff + "Services/Dataverse/CoreAncestorResolver.cs:67-73",
+            Bff + "Services/Signals/DecisionCallerRights.cs:61; " + "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs:32-38",
             "prvAppendTosprk_Matter", "prvAppendTosprk_Project", "prvAppendTosprk_WorkAssignment", "prvAppendTosprk_ServiceRequest"),
         // Write on each Signal's subject, in every lane (fix round 2 F3-1): the subject is one of SignalWriter.VerifiedSubjects. The
         // Do-lane actions ask the same Write on an event, To Do or work assignment subject. No row for an invoice line

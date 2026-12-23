@@ -11,14 +11,14 @@ namespace Spaarke.Dataverse.Invariants;
 /// </summary>
 /// <remarks>
 /// <para><b>Admission.</b> A table is <see cref="RecordTableAdmission.Admitted"/> when at least one invariant is registered
-/// for it and <see cref="RecordTableAdmission.Unregistered"/> otherwise. The bulk path admits only registered tables (contract
+/// for it and it is not closed (below), and <see cref="RecordTableAdmission.Unregistered"/> otherwise. The bulk path admits only registered tables (contract
 /// §2.4). The other refusals (<see cref="RecordTableAdmission.NotARecordTable"/>,
 /// <see cref="RecordTableAdmission.GenericCreateRefused"/>) are the BFF registry's answers for its single path, and this
 /// registry never registers such a table.</para>
-/// <para><b>Admission is per table, not per row set (known limit).</b> A table is admitted once ANY invariant is registered
-/// for it, so an admitted table is not proof that every §4 row it needs is registered; <see cref="RecordInvariants"/> lists the
-/// rows registered so far. No bulk load may run on that basis. Slice 4e, which completes the §4 rows, must add a test that
-/// withholds <see cref="RecordTableAdmission.Admitted"/> until every §4 row the contract requires for the table is registered.</para>
+/// <para><b>Closed until the rules are complete.</b> Having an entry is not proof that every §4 row a table needs is registered,
+/// so a table in <see cref="RecordInvariants.ClosedToLoads"/> answers <see cref="RecordTableAdmission.RulesIncomplete"/>, whatever
+/// entries this registry was built from. Slice 4e takes a table out of that set in the change that registers its last required
+/// row, the owner, with a test that names the rows.</para>
 /// <para><b>Order.</b> Derivations run first, by <see cref="InvariantEntry.Order"/>; then checks, by order (contract §2.3:
 /// the <c>RecordCreationService</c> order). A check sees the row with the derived values applied. A derivation may not change a
 /// column an earlier derivation set to a different value (<see cref="DerivationConflictCode"/>).</para>
@@ -144,7 +144,14 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
     public RecordTableAdmission GetTableAdmission(string tableLogicalName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableLogicalName);
-        return _byTable.ContainsKey(tableLogicalName) ? RecordTableAdmission.Admitted : RecordTableAdmission.Unregistered;
+        if (!_byTable.ContainsKey(tableLogicalName))
+        {
+            return RecordTableAdmission.Unregistered;
+        }
+
+        return RecordInvariants.ClosedToLoads.Contains(tableLogicalName)
+            ? RecordTableAdmission.RulesIncomplete
+            : RecordTableAdmission.Admitted;
     }
 
     /// <inheritdoc />

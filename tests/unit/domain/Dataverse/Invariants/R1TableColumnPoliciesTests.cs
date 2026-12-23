@@ -31,9 +31,14 @@ public class R1TableColumnPoliciesTests
     /// <summary>Slice 4d-1: the R1 tables with contract rows NEW-7 (type-only pair) and NEW-8 (regarding record URL).</summary>
     private static readonly string[] RegardingPairTables = ["sprk_communication", "sprk_event", "sprk_project"];
 
-    /// <summary>Rows 1 and 2 on every R1 table, row 9 on four, row 10 on three, rows NEW-7 and NEW-8 on three.</summary>
+    /// <summary>Slice 4d-2: the R1 tables with contract row 4 (the core ancestor stamp): a derivation and a check each.</summary>
+    private static readonly string[] CoreAncestorTables = ["sprk_communication", "sprk_event"];
+
+    /// <summary>Rows 1 and 2 on every R1 table, row 9 on four, row 10 on three, rows NEW-7 and NEW-8 on three, row 4's two entries
+    /// on two, and the private message rule on the communication.</summary>
     private static readonly int EntryCount =
-        (2 * R1Tables.Length) + RowNineTables.Length + RowTenTables.Length + (2 * RegardingPairTables.Length);
+        (2 * R1Tables.Length) + RowNineTables.Length + RowTenTables.Length + (2 * RegardingPairTables.Length)
+        + (2 * CoreAncestorTables.Length) + 1;
 
     [Fact]
     public void ThePolicies_AreTheSixR1Tables_FrozenAndInAnyCase()
@@ -138,10 +143,21 @@ public class R1TableColumnPoliciesTests
                 expected.Add((table, TypeOnlyRegardingPairCheck.Order, TypeOnlyRegardingPairCheck.InvariantName));
                 expected.Add((table, RegardingRecordUrlCheck.Order, RegardingRecordUrlCheck.InvariantName));
             }
+
+            if (CoreAncestorTables.Contains(table))
+            {
+                expected.Add((table, CoreAncestorStampDerivation.Order, CoreAncestorStampCheck.InvariantName));
+                expected.Add((table, CoreAncestorStampCheck.Order, CoreAncestorStampCheck.InvariantName));
+            }
+
+            if (table == "sprk_communication")
+                expected.Add((table, PrivateMessageNeverFiledCheck.Order, PrivateMessageNeverFiledCheck.InvariantName));
         }
 
         entries.Select(e => (e.TableLogicalName, e.Order, e.Invariant.Name)).Should().Equal(expected);
-        entries.Should().AllSatisfy(e => e.Kind.Should().Be(InvariantKind.Check));
+        entries.Where(e => e.Kind == InvariantKind.Derivation).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<CoreAncestorStampDerivation>())
+            .And.HaveCount(CoreAncestorTables.Length);
+        CoreAncestorTables.Should().BeEquivalentTo(RecordColumnSets.R1CoreAncestorColumns.Keys);
         entries.Where(e => e.Order == ServerOwnedColumnsCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<ServerOwnedColumnsCheck>());
         entries.Where(e => e.Order == AccessColumnsCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<AccessColumnsCheck>());
         entries.Where(e => e.Order == SearchIndexColumnsCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<SearchIndexColumnsCheck>());
@@ -226,11 +242,11 @@ public class R1TableColumnPoliciesTests
     }
 
     [Fact]
-    public void TheRegistry_OverTheEntries_AdmitsExactlyTheR1Tables()
+    public void TheRegistry_OverTheEntries_KnowsExactlyTheR1Tables_AndAdmitsNoneBeforeTheOwnerRule()
     {
         var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
         foreach (var table in R1Tables)
-            registry.GetTableAdmission(table).Should().Be(RecordTableAdmission.Admitted, table);
+            registry.GetTableAdmission(table.ToUpperInvariant()).Should().Be(RecordTableAdmission.RulesIncomplete, "{0} has no owner rule before slice 4e", table);
         registry.GetTableAdmission("sprk_invoice").Should().Be(RecordTableAdmission.Unregistered);
         registry.GetTableAdmission("sprk_organization").Should().Be(RecordTableAdmission.Unregistered, "no rule yet (Q-F5)");
     }

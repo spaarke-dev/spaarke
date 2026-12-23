@@ -614,7 +614,8 @@ not in the displayed family; it is reached only through its document, invoice or
 Full Access on the root already lets a person delete the root's children, so it also lets them delete a Stored File under
 one of its invoices; 086 adds no new delete right.
 
-**Where in the code**: `Services/Dataverse/CoreAncestorResolver.cs` (core / child lists, stamps),
+**Where in the code**: `Spaarke.Dataverse/CoreAncestorTaxonomy.cs` (core / child lists),
+`Services/Dataverse/CoreAncestorResolver.cs` (stamps),
 `Services/Dataverse/RecordOwnershipResolver.cs` (ownership), `Services/Access/SecureChildLineage.cs`,
 `Infrastructure/Dataverse/RecordContainerResolver.cs` (containers), `Infrastructure/ExternalAccess/ExternalModuleRegistry.cs`.
 
@@ -957,7 +958,7 @@ code already does; deviating needs an ADR conflict resolution (CLAUDE.md §6.5).
 4. **`sprk_issecure` is written only by Make Secure / Remove Secure.** Generic writers are refused
    (`secure_flag_transition_only`).
 5. **Records are owned by a team, never the app identity.** Use `RecordOwnershipResolver`; refuse when it cannot resolve.
-6. **A new child table** must be added to the core-ancestor taxonomy (`CoreAncestorResolver`) and, if it holds record data,
+6. **A new child table** must be added to the core-ancestor taxonomy (`CoreAncestorTaxonomy`) and, if it holds record data,
    to the Secure family (`config/secure-record-owner-role.json` and `SecureChildLineage`) so that Make Secure moves it
    and the census guards it.
 7. **New relationships stay `NoCascade`** for Assign, Reparent and Share; family-wide effects belong to the BFF and its jobs.

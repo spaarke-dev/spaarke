@@ -21,9 +21,11 @@ public interface IRecordInvariantRegistry
 {
     /// <summary>
     /// Whether the bulk writer may write rows of <paramref name="tableLogicalName"/> at all (contract §2.4, §2.8 "Tables"). The
-    /// registry (task 015: <c>RecordInvariantRegistry</c>, here in <c>Spaarke.Dataverse</c>) admits exactly the tables it has
-    /// invariants registered for (<c>RecordInvariants.Entries</c>, one per table in <c>RecordColumnSets.R1TableColumnPolicies</c>)
-    /// and answers <see cref="RecordTableAdmission.Unregistered"/> for every other. It does not read the BFF's
+    /// registry (task 015: <c>RecordInvariantRegistry</c>, here in <c>Spaarke.Dataverse</c>) knows the tables it has invariants
+    /// registered for (<c>RecordInvariants.Entries</c>, one per table in <c>RecordColumnSets.R1TableColumnPolicies</c>) and
+    /// answers <see cref="RecordTableAdmission.Unregistered"/> for every other. A table it knows whose rules are not complete
+    /// (<see cref="RecordInvariants.ClosedToLoads"/>) is answered <see cref="RecordTableAdmission.RulesIncomplete"/>; only the
+    /// rest are admitted. It does not read the BFF's
     /// <c>RecordTableRules.All</c>, which this library cannot reach; a BFF test pins each registered table's policy equal to its
     /// <c>RecordTableRule</c>. The writer refuses every answer but <see cref="RecordTableAdmission.Admitted"/> before any I/O: a
     /// table is never loaded unchecked.
@@ -70,6 +72,10 @@ public enum RecordTableAdmission
 
     /// <summary>The writer may write the table; every row still goes through <see cref="IRecordInvariantRegistry.EvaluateAsync"/>.</summary>
     Admitted,
+
+    /// <summary>The table has entries, but a contract §4 row a load needs is not registered yet
+    /// (<see cref="RecordInvariants.ClosedToLoads"/>): the writer writes nothing to it.</summary>
+    RulesIncomplete,
 }
 
 /// <summary>Contract §2.1 <c>Operation</c>: <c>Create | Update(storedRow)</c>.</summary>
