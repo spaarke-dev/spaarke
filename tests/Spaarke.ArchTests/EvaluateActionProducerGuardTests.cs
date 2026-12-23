@@ -2,6 +2,7 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 using Xunit;
 
@@ -23,6 +24,9 @@ namespace Spaarke.ArchTests;
 /// <para>Task 411c-2: the enqueuer's TaskMissed path (<see cref="CompletionActionEnqueuer.RecordMissAsync"/>) is the same producer, about the
 /// missed Task's own K3-checked <c>sprk_engineright</c>; it is called by the miss sweep only (<see cref="MissSweepService"/>), pinned below, so a
 /// second caller cannot record a TaskMissed Action for a Task the sweep did not decide is missed.</para>
+/// <para>Task 405b part 2: its renewal period path (<see cref="CompletionActionEnqueuer.RecordPeriodAsync"/>) is the same producer, about a period no
+/// Task was closed for. It does not read the renewals switch itself, so its callers are pinned to the two classes that do:
+/// <see cref="IpRenewalCompletionIntake"/> and <see cref="RaiseRenewalHandler"/>.</para>
 /// <para>Task 412: <see cref="IpActionEntry"/> is the second producer, for the IP module's creating Action (an app-created, unstamped Action that
 /// the evaluate job reads as a person's, on its <c>sprk_regardingipright</c>). It satisfies the rule above by contract, not by a check of its
 /// own: IP checks AppendTo on the right as the acting user before it writes the Action (uac-r2 ruling 1, the only gate), and the entry point
@@ -123,6 +127,45 @@ public sealed class EvaluateActionProducerGuardTests
             Assert.Equal([control], TaskMissedCallers(IlCallScan.WithNested(control)));
         Assert.Empty(TaskMissedCallers(IlCallScan.WithNested(typeof(TaskMissedCallerControlQuiet))));
     }
+
+    /// <summary>The outermost types that reference <see cref="CompletionActionEnqueuer.RecordPeriodAsync"/> (call or method group).</summary>
+    private static Type[] PeriodCallers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types.ToArray())
+            .Where(r => r.Target.DeclaringType == typeof(CompletionActionEnqueuer) && r.Target.Name == nameof(CompletionActionEnqueuer.RecordPeriodAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .ToArray();
+
+    [Fact(DisplayName = "405b part 2: only the renewal completion intake and the RaiseRenewal handler record a period's completion Action (CompletionActionEnqueuer.RecordPeriodAsync)")]
+    public void OnlyTheRenewalPaths_RecordAPeriodsAction()
+    {
+        var callers = PeriodCallers(BffTypes.Value);
+        Assert.True(callers.SequenceEqual([typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler)]),
+            "A period's completion Action is recorded only by the two classes that read Rules:IpRenewals:Enabled and verify the period first (task 405b). Callers:\n" +
+            string.Join("\n", callers.Select(c => c.FullName)));
+    }
+
+    [Fact(DisplayName = "405b part 2 controls: a call and a method group of RecordPeriodAsync fire; the completion path does not")]
+    public void ThePeriodCallerScan_MustFireAndMustNotFire()
+    {
+        foreach (var control in new[] { typeof(PeriodCallerControlDirect), typeof(PeriodCallerControlMethodGroup) })
+            Assert.Equal([control], PeriodCallers(IlCallScan.WithNested(control)));
+        Assert.Empty(PeriodCallers(IlCallScan.WithNested(typeof(TaskMissedCallerControlQuiet))));
+    }
+}
+
+/// <summary>MUST FIRE (renewal period pin): a direct call of the period path.</summary>
+internal static class PeriodCallerControlDirect
+{
+    internal static Task<CompletionRecordResult> Run(CompletionActionEnqueuer enqueuer, RenewalPeriodCompletion completion) =>
+        enqueuer.RecordPeriodAsync(completion, "c", CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (renewal period pin): the period path as a method group.</summary>
+internal static class PeriodCallerControlMethodGroup
+{
+    internal static Func<RenewalPeriodCompletion, string, CancellationToken, Task<CompletionRecordResult>> Run(CompletionActionEnqueuer enqueuer) => enqueuer.RecordPeriodAsync;
 }
 
 /// <summary>MUST FIRE (TaskMissed pin): a direct call of the TaskMissed path.</summary>
@@ -142,7 +185,7 @@ internal static class TaskMissedCallerControlMethodGroup
 internal static class TaskMissedCallerControlQuiet
 {
     internal static Task<CompletionRecordResult> Run(CompletionActionEnqueuer enqueuer, RecordedTaskOutcome outcome, Spaarke.Rules.Model.CatalogSet catalog) =>
-        enqueuer.RecordAsync(outcome, catalog, nameof(CompletionActionEnqueuer.RecordMissAsync), CancellationToken.None);
+        enqueuer.RecordAsync(outcome, catalog, nameof(CompletionActionEnqueuer.RecordMissAsync) + nameof(CompletionActionEnqueuer.RecordPeriodAsync), CancellationToken.None);
 }
 
 /// <summary>MUST FIRE: the plain call.</summary>

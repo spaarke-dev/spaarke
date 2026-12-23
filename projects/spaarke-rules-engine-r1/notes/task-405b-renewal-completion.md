@@ -1,7 +1,7 @@
 # Task 405b: renewal completion and the IP writes switch
 
-> State (2026-12-22): the **default-OFF switch** and **part 1** (the ClosureService close) are built (sections 10 and 11). Part 2 (the IP completion intake,
-> close by Action, paid by another channel) is **not started**. uac-r2 has ruled on the three decisions in section 4: the POML's ruling constraints
+> State (2026-12-22): the **default-OFF switch** and **part 1** (the ClosureService close) are built (sections 10 to 13). **Part 2** (the IP completion intake,
+> close by Action, paid by another channel) is built (section 14); IP adds the gateway method that calls the intake in its own task. uac-r2 has ruled on the three decisions in section 4: the POML's ruling constraints
 > (commit `4356d0cc93`) are binding and win over anything recommended here.
 > Brief: `tasks/405b-renewal-completion-intake.poml`. Paths are under `src/server/api/Sprk.Bff.Api/` unless they start elsewhere. Line numbers are as of
 > `eb19a32316`.
@@ -105,7 +105,7 @@ alone, so a repeat by a different closer is refused and the record stays open.
 - **Chain depth (FR-17).** `spec.md:113` asks for a maximum chain depth; a search of `src/server` found none in the rules engine code. Part 2 tests one evaluation per period, bounded
   by `IpRenewalPeriodRules.MaxPeriod` = 200 (`:88`).
 - **Dates.** The intake closes Tasks, and dates the completion Action, with IP's `lastPaidOn` when N is the last paid period. Otherwise, and for the lapse kinds, with the
-  engine's current date. Never the payload's `BaseDate`.
+  engine's current date. Never the payload's `BaseDate`. (Changed the same day: the date is that of the period's own row, section 14.)
 - **The CompletionRegarding warning.** `CompletionRegarding.ResolveAsync` (`Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs:524`) finds the completed Task by comparing the Action's key
   with `CompletionActions.ActionId(task, outcome, code)` (`:564`). A period key (`CompletionActionKey.For`) never matches, so it answers `TaskNotFound` and the job logs the Warning
   `CompletionRegardingDropped` (`EvaluateActionJobHandler.cs:655`) for every renewal completion. The behaviour is right (a cycle Task has no block, so it is never regarded); the Warning is false.
@@ -196,7 +196,8 @@ never called" and "called directly, refused".
 | W3, `RaiseRenewalHandler.ApplyAsync` | the registry (`IsEnabled`) and `ApplyAsync` | `RaiseRenewalHandlerTests.SwitchedOff_IsExactlyAsWithNoHandler` | `RaiseRenewalHandlerTests.SwitchedOff_ApplyItselfRefuses` |
 | W5 outcome, `ClosureService.RecordRenewalPaidAsync` (part 1's only write to IP) | `CheckRenewalAsync` and the write itself | `RenewalClosureTests.SwitchOff_ClosesAsBefore_WithThePeriodKey`; turned off during a close: `SwitchedOffDuringAClose_HoldsTheClose` | `RenewalClosureTests.SwitchOff_TheOutcomeWriteItselfRefuses` |
 | The Task confirmation, `EngineRenewalTaskConfirmation.VerifyAsync` (an answer, not a write; W5 writes nothing without it) | `VerifyAsync` | `EngineRenewalTaskConfirmationTests.W5_CalledDirectly_NeedsTheSwitch`: W5 itself refuses and writes nothing | `EngineRenewalTaskConfirmationTests.AnotherQuestion_IsNotKnown("switch")` |
-| Completion intake; paid by another channel | part 2, not built | part 2 | part 2 |
+| Completion intake, `IpRenewalCompletionIntake.RaiseAsync` (the engine's own rows, not a write to IP) | `RaiseAsync`, before any read | `IpRenewalCompletionIntakeTests.SwitchedOff_AnswersUnavailable_AndDoesNothing` | the same test: `RaiseAsync` is the only entry |
+| Paid by another channel, `RaiseRenewalHandler.ApplyAsync` (the engine's own rows) | the registry and `ApplyAsync`, as W3 | `RaiseRenewalHandlerTests.SwitchedOff_IsExactlyAsWithNoHandler` | `RaiseRenewalHandlerTests.SwitchedOff_ApplyItselfRefuses` |
 
 **The W5 write answers Unavailable, not Refused, with `rules.exec.ip_renewals_off`.** The person's close is already written at that step, so a final refusal would strand it. Unavailable keeps the
 close and answers 503; the same close again records its completion Action. In production the options are read once per process, so this happens only if a new path calls the write
@@ -430,3 +431,120 @@ to the Close button. The controls are not the cause, and nothing was changed.
 | a check as the person after the write | 2 |
 | a repeat does not tell IP | 8 |
 | the column guard does not hold the file to reading | 6 |
+
+## 14. Part 2 as built (2026-12-22)
+
+### The intake
+
+`IpRenewalCompletionIntake.RaiseAsync` (`Services/Rules/Execution/Outcomes/Ip/`) takes `IpRenewalCompletion` (IP fact contract section 2.4). The payload is a claim: `OutcomeCode`, `BaseDate`, `ActorKind`,
+`DecisionRecordId` and `OccurredAt` decide nothing. The checks run in this order, all before the first write, each with its own code (`IpRenewalCompletionCodes`):
+
+| Check | Code when it fails (`rules.ip_completion.`) |
+|---|---|
+| the switch | `switched_off` (Unavailable) |
+| ids present, period 1 to 200, a defined outcome kind | `invalid_request` |
+| contract major version 1 | `contract_unsupported` |
+| no design item | `design_item_unsupported` |
+| the renewal id is IP's own id of (right, period) | `renewal_mismatch` |
+| IP's own row of the period can be read, exists, and is this application's own row of this right and period | `renewal_unavailable` (Unavailable); `renewal_missing`; `renewal_untrusted` |
+| that row holds an outcome other than On hold | `period_not_recorded` |
+| Completed: the outcome is Paid or Paid by another channel | `period_not_paid` |
+| LapseInstructed and Lapsed: the outcome is Abandoned | `period_paid` when it is paid; `period_not_abandoned` for any other |
+| Lapsed: the right is Closed | `right_not_closed`; `right_unavailable` (Unavailable) |
+| the period's verified RaiseRenewal claim row (the latest of several) | `no_period_claim` |
+| the claim's release names the completion Action | `rules.renewal_period.action_unresolved`; `release_unavailable` (Unavailable) |
+
+Then the period's Tasks close, then the Action is recorded and its evaluation enqueued through `CompletionActionEnqueuer.RecordPeriodAsync`, under the same key as a Task close. The base date of a
+Completed raise is the row's own `sprk_paidon`; IP stores none for a period paid by another channel, and then, as for a lapse, it is the engine's current date.
+
+**One period, one row (coordinator review, 2026-12-22).** A later period can be paid while this one was abandoned, so the right's `lastPaidPeriod` and `lastRecordedPeriod` do not say how a period ended. The intake
+reads the period's row through `IpRenewalRowReader`, the read `ClosureService.Renewal.cs` had as a private method and now shares: same id, same trust rule (`TrustedPeriod`). The close uses the outcome only. Abandoned
+is the one outcome IP records for a period that is not to be paid (fact contract section 2.4; the lapse sweep takes only such rows). The facts document is no longer read, so there is no background fact read; for Lapsed
+alone, the right's lifecycle comes from `EvaluateActionJobHandler.SubjectStateOfAsync`, which reads that one column.
+
+### The close by Action (R4)
+
+`EngineEventWriter.CloseByActionAsync` closes one renewal Task (`period:{n}/instruction|due|grace`) as Completed or Abandoned, on the row version the intake read, with the application as the system closer. Completed and
+LapseInstructed close the raised period's Tasks; Lapsed closes every open period Task of the right. A row that is not trusted, not bound by its intent key or held for confirmation is left as it is and counted in the
+log (`row_untrusted`, `row_unbound`, `row_pending`). A Task that changed meanwhile answers `task_changed` (Unavailable) before anything is recorded, and the same raise finishes it.
+
+### Paid by another channel (R3.3)
+
+When W3 has written a period with `PaidOtherChannel`, `RaiseRenewalHandler.ApplyAsync` records the period's Completed Action in the same step, with no raise from IP. The recorder is the intent's id, so a redelivery resumes its
+own claim. A fault is retried until the final delivery. The chain is bounded by `IpRenewalPeriodRules.MaxPeriod`, 200 (`PaidByAnotherChannel_TheChainIsBounded`).
+
+### Choices the brief left open
+
+- `RecordPeriodAsync` and `CloseByActionAsync` do not read the switch. Their only callers do, and ArchTests pin those callers.
+- Lapsed closes the right's period Tasks whatever rule made them.
+- A period whose Tasks were created while the switch was off has no claim row, so a raise for it answers `no_period_claim`.
+- A held item of a completed period stays held and is counted; a person confirms or rejects it.
+- Periods paid at once each take the date of their own row. IP keeps one row for a block of periods, at its first period, and raises once per row; a covered period's own row has no outcome, so a raise naming it
+  answers `period_not_recorded`.
+- The log property `TaskId` of the `[RULES-COMPLETION]` lines is now `Subject`, because a period has no Task. The text of a Task's line is unchanged.
+
+### Guards
+
+| Guard | Holds |
+|---|---|
+| `IpRenewalCompletionIntakeCallerGuardTests` | only `RulesEngineIpGateway` may call the intake; no interface, no subclass |
+| `EngineEventWriterCallerGuardTests` | only the intake calls `CloseByActionAsync` |
+| `EvaluateActionProducerGuardTests` | only the intake and `RaiseRenewalHandler` call `RecordPeriodAsync` |
+| `EngineRightStampGuardTests` | the intake may name the engine right; the two classes above are the only origins of a period completion's right |
+| `RulesBackgroundFactCallerTests` | no named caller: neither the intake nor the close reads the facts document |
+| `IpRenewalW5ColumnGuardTests` | `IpRenewalRowReader.cs` may name `sprk_outcome` and `sprk_paidon`, to read them; `ClosureService.Renewal.cs` names no W5 column any more. Only the close and the intake call the reader, and only the intake takes the paid date |
+| `RecordOwnerAssignmentCensusTests` | the intake is listed as a person-less writer |
+
+### Component justification (CLAUDE.md section 11)
+
+Two new classes: `IpRenewalCompletionIntake`, scoped, no interface, and `IpRenewalRowReader`, static, the close's read moved out so that it is written once. No endpoint, no package. The three answers are in the
+remarks of each. The other new members extend existing classes.
+
+### What the merge with 405c must do
+
+- `RaiseRenewalHandler.RecordPaidElsewhereAsync` answers Refused when the record cannot be made on the final delivery. On 405c's branch that answer must become StillOwed, so that the run ends Failed and can be taken up again.
+
+### Results
+
+| Check | Result |
+|---|---|
+| `-warnaserror` builds (BFF, unit tests, ArchTests) | 0 warnings, 0 errors |
+| BFF unit project: Rules, IP, Events, the closure auth tests | 5,349 passed |
+| `Spaarke.Rules.Tests` | 2,662 passed |
+| `Spaarke.ArchTests`, the area's classes | 1,665 passed |
+| Packages | none added; `dotnet list package --vulnerable --include-transitive` finds none |
+
+The paid-by-another-channel tests were seen failing before the code existed (6 failed), and the tests of the period's own row before the intake read it (19 failed). The rest is proven by these seeds, each restored:
+
+| Seed: the change made | Test methods that fail |
+|---|---|
+| the intake's switch read removed | 2 |
+| the "outcome is open" check removed | 2 |
+| Completed: the "paid" check removed | 3 |
+| a lapse: the "paid" check removed | 2 |
+| a lapse: the "abandoned" check removed | 1 |
+| Lapsed: the "right is Closed" check removed | 2 |
+| the right read for every kind | 23 cases |
+| a fault of the right read turned into a refusal | 1 |
+| a fault of the row read turned into a refusal | 1 |
+| the reader: the trust check removed | 4 |
+| the reader: the next period's row read | 61 cases |
+| the reader: a fault answered as "no row" | 4 |
+| the reader: the caller's cancellation kept | 1 |
+| the row's paid date ignored | 3 |
+| the base date taken from the payload | 3 |
+| the renewal id check removed | 1 |
+| the trust check of the claim's right removed | 2 |
+| the binding of the claim's intent key removed | 1 |
+| the earliest claim taken | 1 |
+| every period closed | 3 |
+| an untrusted Task closed too | 1 |
+| a changed Task passed over | 1 |
+| the writer: the creator check removed | 1 |
+| the writer: the version comparison removed | 1 |
+| the writer: the member key binding removed | 1 |
+| the writer: the close recorded as a person's | 2 |
+| the period in the Action's key shifted by one | 3 |
+| one probe class in the BFF that uses each pinned member | 8 ArchTests, one per pin |
+
+One seed changed nothing: with the reader's own comparison of the right removed, `TrustedPeriod` still answers for it, because the row's id is computed from its right. The comparison stays, as the close had it.

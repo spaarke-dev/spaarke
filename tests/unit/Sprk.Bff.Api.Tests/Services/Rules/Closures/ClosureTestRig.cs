@@ -618,6 +618,14 @@ internal sealed class ClosureTestRig
             var value = condition.Values.Single();
             if (condition.AttributeName == $"{EngineEventColumns.Table}id" && FaultingReads.Contains((Guid)value))
                 throw new TimeoutException("the read timed out");
+            if (condition.Operator == ConditionOperator.Like)
+            {
+                // A prefix LIKE only ("text%"), as the renewal completion intake asks (task 405b part 2).
+                var prefix = ((string)value)[..^1];
+                found = found.Where(r => r.GetAttributeValue<string>(condition.AttributeName)?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true);
+                continue;
+            }
+
             found = found.Where(r => condition.AttributeName == $"{EngineEventColumns.Table}id"
                 ? r.Id == (Guid)value
                 : r.GetAttributeValue<object>(condition.AttributeName) is EntityReference reference
