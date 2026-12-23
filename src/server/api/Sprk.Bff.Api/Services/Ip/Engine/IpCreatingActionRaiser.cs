@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
@@ -66,23 +67,23 @@ internal sealed class IpCreatingActionRaiser
     internal const string RightEntitySet = "sprk_iprights";
     internal const string FilingTypeTable = "sprk_ipfilingtype_ref";
     internal const string FilingTypeIdColumn = "sprk_ipfilingtype_refid";
-    internal const string CreatingActionCodeColumn = "sprk_creatingactioncode";
-    internal const string FilingDateColumn = "sprk_filingdate";
-    internal const string NationalPhaseEntryDateColumn = "sprk_nationalphaseentrydate";
+    internal const string CreatingActionCodeColumn = IpBaseDateMap.CreatingActionCodeColumn;
+    internal const string FilingDateColumn = IpBaseDateMap.FilingDateColumn;
+    internal const string NationalPhaseEntryDateColumn = IpBaseDateMap.NationalPhaseEntryDateColumn;
     internal const string FilingTypeColumn = "sprk_filingtypeid";
     internal const string FamilyColumn = IpFamilyInvariant.FamilyColumn;
     private const string RightIdColumn = "sprk_iprightid";
 
     /// <summary>The creating Action code whose base date is the filing date.</summary>
-    internal const string FilingCode = "ASSET.FILING.RECORDED";
+    internal const string FilingCode = IpBaseDateMap.FilingCode;
 
     /// <summary>The creating Action code whose base date is the national (or regional) phase entry date.</summary>
-    internal const string NationalPhaseEntryCode = "ASSET.NATIONAL_PHASE_ENTRY.RECORDED";
+    internal const string NationalPhaseEntryCode = IpBaseDateMap.NationalPhaseEntryCode;
 
     internal const string RaiseCode = "ip_creating_action.raise";
     /// <summary>The code value that says, on purpose, "this filing type creates no Action" (EP-PAT-UP). A null, empty or whitespace code is NOT this:
     /// it is a missing value and fails closed (<see cref="NoCodeCode"/>).</summary>
-    internal const string NoActionSentinel = "NONE";
+    internal const string NoActionSentinel = IpBaseDateMap.NoActionSentinel;
 
     /// <summary>A filing type whose code is <see cref="NoActionSentinel"/> creates no Action: the expected, quiet outcome (Information).</summary>
     internal const string NoActionCode = "ip_creating_action.no_action";
@@ -153,17 +154,12 @@ internal sealed class IpCreatingActionRaiser
     // =====================================================================================
 
     /// <summary>
-    /// THE one mapping from a filing type's <c>sprk_creatingactioncode</c> to the right's base-date column: <see cref="FilingCode"/> to
+    /// THE one mapping from a filing type's <c>sprk_creatingactioncode</c> to the right's base-date column (the shared <see cref="IpBaseDateMap"/>, one copy): <see cref="FilingCode"/> to
     /// <c>sprk_filingdate</c>, <see cref="NationalPhaseEntryCode"/> to <c>sprk_nationalphaseentrydate</c>. The code is trimmed first. <c>null</c> for an
     /// empty or unknown code, and for <see cref="NoActionSentinel"/> (no base date; no Action). Used by <see cref="Decide"/> and by the stage change's base-date rule
     /// (<c>IpStageChange</c>), so the date a move out of Planned requires is the date the raise runs from.
     /// </summary>
-    internal static string? BaseDateColumnOf(string? actionCode) => actionCode?.Trim() switch
-    {
-        FilingCode => FilingDateColumn,
-        NationalPhaseEntryCode => NationalPhaseEntryDateColumn,
-        _ => null,
-    };
+    internal static string? BaseDateColumnOf(string? actionCode) => IpBaseDateMap.Resolve(actionCode).Column;
 
     /// <summary>
     /// Whether the right raises its creating Action for <paramref name="trigger"/>: only when the filing type's code is one of the two known

@@ -62,6 +62,12 @@ public sealed class IpStatusDerivation : IRowDerivation
         if (!IsRight(row))
             return DerivationResult.None;
 
+        if (IpNumberingRowValues.SuppliedWithoutId(row, IpClassification.StageColumn))
+        {
+            return DerivationResult.Reject(IpRefusalCodes.StatusUndecided, IpClassification.StageColumn,
+                "The right's status could not be decided: its stage is given without an id.");
+        }
+
         if (IpStatus.Plan(RowOf(row), refs) is not IpRuleStep.Status { Outcome: var outcome })
         {
             return DerivationResult.Reject(IpRefusalCodes.StatusUndecided, IpStatus.LifecycleColumn,

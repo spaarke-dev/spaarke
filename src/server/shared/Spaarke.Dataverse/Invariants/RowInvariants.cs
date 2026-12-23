@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Spaarke.Dataverse.Invariants;
 
 /// <summary>
@@ -131,12 +133,13 @@ public sealed record InvariantEntry
 /// <summary>A check's result (contract §2.2): <c>Accept | Reject(code, column, reason)</c>.</summary>
 public sealed record CheckResult
 {
-    private CheckResult(bool accepted, string? code, string? column, string? reason)
+    private CheckResult(bool accepted, string? code, string? column, string? reason, IReadOnlyDictionary<string, string>? details = null)
     {
         IsAccepted = accepted;
         Code = code;
         Column = column;
         Reason = reason;
+        Details = details;
     }
 
     /// <summary>The row passes this check.</summary>
@@ -154,11 +157,24 @@ public sealed record CheckResult
     /// <summary>For a rejection, the explanation. It may quote row values, so callers return it and never log it (NFR-07).</summary>
     public string? Reason { get; }
 
+    /// <summary>
+    /// For a rejection, machine-readable facts the check names about the refusal (ids and codes only, never a value of the row), keyed by a
+    /// name the check publishes; <c>null</c> when it names none. Additive: a host that reads only <see cref="Code"/>, <see cref="Column"/>
+    /// and <see cref="Reason"/> is unchanged. Carried to <see cref="InvariantRowDecision.Details"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Details { get; }
+
     /// <summary>The row fails this check. A check that cannot decide uses a code ending <c>.undecided</c>.</summary>
-    public static CheckResult Reject(string code, string? column, string reason)
+    public static CheckResult Reject(string code, string? column, string reason) => Reject(code, column, reason, details: null);
+
+    /// <summary>
+    /// The row fails this check, and the check names <paramref name="details"/> (copied: a later change to the caller's dictionary changes
+    /// nothing). Ids and codes only.
+    /// </summary>
+    public static CheckResult Reject(string code, string? column, string reason, IReadOnlyDictionary<string, string>? details)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        return new(false, code, column, reason);
+        return new(false, code, column, reason, details is null ? null : new Dictionary<string, string>(details, StringComparer.Ordinal).ToFrozenDictionary(StringComparer.Ordinal));
     }
 }
 
