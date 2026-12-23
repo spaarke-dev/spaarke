@@ -1,31 +1,25 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-23 (405b landed; owner decisions answered; waiting for engine 405c)
+> **Last Updated**: 2026-12-23 (engine 405c landed; combined renewal branch being built and tested)
 > **Format**: CURRENT state only. Standing directives and gotchas are in the project `CLAUDE.md`; history is in git.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Work branch** | `work/spaarke-ip-module-r1`, pushed, clean. Holds 064a, 064g-1, 064h, the renewal key removal, base-date check, import batch, history slice 1, stage change (7be44e7caf), engine 405a and 405b (838ad402c7). The renewal switch is off by default. rules-engine lands here too: **never rebase or force-push**; update with `git merge --ff-only origin/work/spaarke-ip-module-r1`. |
+| **Work branch** | `work/spaarke-ip-module-r1`. Code head f61650477c (engine 405c merged by rules-engine-r1), plus notes commits. Holds 064a, 064g-1, 064h, renewal key removal, base-date check, import batch, history slice 1, stage change (7be44e7caf), engine 405a, 405b, 405c. The renewal switch is off by default. rules-engine lands here too: **never rebase or force-push**; fetch first and update with `git merge --ff-only origin/work/spaarke-ip-module-r1`. |
 | **Public repo rule** | Commits, notes, issues and test names say what is REQUIRED, not what is missing. Shapes, briefs and detail: shared notes folder `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. |
-| **In progress** | **Last changed by, slice 1:** an implementer agent builds it in `C:\wt\iptrace`, branch ip-r1/last-changed-by (local, uncommitted until it reports). Brief `ip-last-changed-by-slice1-brief.md`; shape and ten rulings `ip-shape-last-changed-by.md`. When it reports: read the diff, push, send uac-r2 the commit (one pass). |
-| **Closing role** | ip-r1/close-role (`C:\wt\iprole`), pushed. uac-r2 AGREE at 06f775b04f, final (order guard included; one note line added after it). 152 role ArchTests and 41 script tests pass. Ready to merge into the work branch once the owner has said yes. The live grant comes after DEF-40, on the owner's go in uac-r2's session, with our dry-run output. provisioning-r1 has the release rule. |
-| **Exact next action** | 1. Handle the agent's report and uac-r2's answer (rows above). 2. When rules-engine-r1 sends the 405c sha: start the merge sequence below. 3. Free work meanwhile: short shapes for DEF-46 (#4474) and DEF-47 (#4475; includes "Paid by another channel" set by a person). |
+| **In progress: combined renewal branch** | `C:\wt\iphistory`, LOCAL branch **ip-r1/renewal-landing** (not pushed): f61650477c + row state 023114ad53 + history 2e8cea7b76 + scope/zone/lease bce6068888 (merge head 1b0cde7a59, conflicts resolved, contract 1.8.0, rules-engine's 1.7.0 clarification ticked). **UNCOMMITTED there:** my type `IpRenewalRowState` renamed to `IpRenewalExpectedRow` (the engine has an enum of that name), and in the engine's `IpRenewalRowReader.cs` `TrustedPeriod` replaced by `IpRenewalHistory.CountedPeriod` with PeriodNumber and Outcome filled. **rules-engine-r1 is asked to agree to that file change; push nothing before its answer.** `bash /tmp/land1.sh` (background task brzap70ye) builds and runs the renewal tests and the golden file. |
+| **With uac-r2** | **Last changed by, slice 1:** ip-r1/last-changed-by ff27cade44 (`C:\wt\iptrace`), pushed, one pass asked; 14,072 unit and 721 ArchTests pass. Its column must exist in an environment before a BFF with it goes there. Later: key-field slice, DEF-44, column security, live audit check, runbook line (`last-changed-by-notes.md`). |
+| **Closing role** | ip-r1/close-role at 5c504d5232 (`C:\wt\iprole`), pushed. uac-r2 AGREE at 06f775b04f; 5c504d5232 adds only the DEF-42 line it asked for, and it is asked to confirm that head. Merges cleanly. The live grant comes after DEF-40, on the owner's go in uac-r2's session, with our dry-run output. provisioning-r1 has the release rule. |
+| **Exact next action** | 1. Read brzap70ye; fix; check the golden file by column name; commit the fit on ip-r1/renewal-landing once rules-engine-r1 agrees. 2. Merge ip-r1/close-role and ip-r1/last-changed-by into it if uac-r2 has agreed (golden file conflicts: regenerate, compare by column name), so the suites run once. 3. On that head: full unit suite, ArchTests, publish size. 4. Push the branch; uac-r2 gives its merge verdict (hand-resolved files: contract, `IpRenewalPeriodWriter.cs`, `IpRenewalRowReader.cs`, `RaiseRenewalHandler.cs`, two tests, golden). 5. Merge into the work branch on the owner's go; give rules-engine-r1 the ONE final sha (405n part 2, 405l and 405w wait for it). |
 | **Open owner questions** | Asked 2026-12-23: may reviewed, passing IP work be merged into the IP work branch without asking each time (uac-r2 relayed such a rule; it needs the owner's word here)? Later: is the date required when a right moves to granted or registered (proposed: remind only)? Who is told when renewal history can't be read (proposed: the paralegal; an administrator corrects)? Are renewal rows imported at all (OQ-7)? |
 
-## Merge sequence after 405c (each merge on the owner's go)
+## Rules for this merge
 
-1. **Row state:** ip-r1/renewal-row-state 023114ad53 (`C:\wt\iprowstate`). uac-r2 AGREE, final.
-2. **History slice 2:** ip-r1/renewal-history 2e8cea7b76 (`C:\wt\iphistory`). Content agreed. Merge 023114ad53 in first; tick rules-engine-r1's box for contract "1.7.0 (clarification)" (acknowledged 2026-12-23) and note that the engine relies on `KindOf`/`UnknownOutcome`. uac-r2 gives the merge verdict on that head against a clean merge.
-3. **Scope, office zone, lease:** ip-r1/renewal-lease-confirm bce6068888 (`C:\wt\ipscope`). uac-r2 AGREE, final.
-4. Full unit suite, ArchTests and size ONCE, on the final head. A time-out whose class passes alone is accepted (#4512; the container test is fixed in PR #4511), any other failure is not; name them. Then give rules-engine-r1 the ONE final sha.
-
-**Conflicts, resolved only after 405c is in** (it holds most of the shared engine changes):
-- `RaiseRenewalHandler.cs`: keep that it records "paid by another channel" from our row, then returns W3's answer with its `PeriodStanding` (`Settled`).
-- `DoNotRenewExecutionTests.cs`: the handler takes a `CompletionActionEnqueuer`.
-- `ip-fact-contract-v1.md`, change log only: keep all rows in version order.
-- `RefuseAppOnlyWriteCharacterization.golden.txt`: rules-engine-r1 regenerates it at the 405c merge; at ours compare by column name and send uac-r2 the counts.
+- A time-out whose class passes alone is accepted (#4512), any other failure is not; name them. From 2026-12-23 a failing test on master's Router blocks a merge; a test whose subject is gone is deleted in the same change with a reason.
+- `RaiseRenewalHandler.cs` records "paid by another channel" from our row, then returns W3's answer with its `PeriodStanding` (`Settled`).
+- A push after uac-r2's AGREE needs its look at the new head.
 
 ## Agreed, not built
 
@@ -37,13 +31,13 @@
 
 ## Live steps (none done; dev only; each on the owner's go in uac-r2's session)
 
-- Dev runs build 97 (edd015abb0, no IP code) since 2026-12-23T13:13Z; uac-r2's gate result on it was still to come. Dev holds no IP rights.
+- Dev runs build 97 (edd015abb0, no IP code) since 2026-12-23T13:13Z; uac-r2's 30-minute gate passed. Dev holds no IP rights.
 - Securing `sprk_stageid` only once dev runs a build with 7be44e7caf; `-Verify` proves Read on stage, lifecycle and closed reason for the application, an IP User and an IP Administrator. Then the closing role. Renewal key: `notes/renewal-key-removal.md`.
 
 ## Merging master (once, here, after the engine's parts and our slices; owner's go)
 
 - Tell rules-engine-r1 first. IP makes the merge commit; it gives its five resolved files (`PlanExecutor`, `OutcomePlan`, `PlanIntent`, two tests) for the exact two SHAs, a list of code to remove by hand and three test runs. Nobody pushes meanwhile; it checks the merge, uac-r2 gets the conflict list before the push.
-- **Never merge `work/spaarke-rules-engine-r1-t405h` or `-script-member-ids` here;** they are on master (PR #4513, 38f39b3e4f). Engine order on this branch: 405c, 405k, 405i/405t, 405f, 405n.
+- **Never merge `work/spaarke-rules-engine-r1-t405h` or `-script-member-ids` here;** they are on master (PR #4513, 38f39b3e4f). Engine order on this branch: 405k (next), 405i/405t, 405f, 405n.
 - Onboarding's #4486 is on master: add the IP family (core lookup) and right (intermediate) to `src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs`, no copy in `CoreAncestorResolver.cs`; take `sprk_regardingipright` and `sprk_regardingipfamily` out of `RecordColumnSets.R1UnsupportedRegardingLookups`; check the pinned sets. Expected conflicts also: `CoreAncestorResolver.cs`, `DerivationServerOwnedColumnsSnapshotTests.cs`, `RecordTableRules.cs`. Send uac-r2 and data-onboarding-r1 that diff.
 - Until then build with `-p:NuGetAudit=false` (YamlDotNet #4425).
 
