@@ -5,10 +5,19 @@
 
 BeforeDiscovery {
     $script:TargetCases = @(
-        @{ Name = 'IpRenewalRow'; Switch = 'BffWritesRenewalRowAsApp'; Count = 14; Writer = $false }
-        @{ Name = 'IpRenewalInstruction'; Switch = 'BffRefusesGenericInstructionWrites'; Count = 12; Writer = $false }
-        @{ Name = 'IpRightStatus'; Switch = 'BffStageChangeWritesAsApp'; Count = 3; Writer = $true }
-        @{ Name = 'IpRightLastChangedBy'; Switch = 'BffWritesKeyChangePersonAsApp'; Count = 1; Writer = $true }
+        # Columns: the exact list, written out here so that a column moved from one target to another fails.
+        @{ Name = 'IpRenewalRow'; Switch = 'BffWritesRenewalRowAsApp'; Writer = $false; Columns = @(
+                'sprk_iprenewal.sprk_decidedbyid', 'sprk_iprenewal.sprk_decidedon', 'sprk_iprenewal.sprk_decision', 'sprk_iprenewal.sprk_decisionactor'
+                'sprk_iprenewal.sprk_decisionreason', 'sprk_iprenewal.sprk_designitemid', 'sprk_iprenewal.sprk_duedate', 'sprk_iprenewal.sprk_graceperiodend'
+                'sprk_iprenewal.sprk_officetimezone', 'sprk_iprenewal.sprk_outcome', 'sprk_iprenewal.sprk_paidon', 'sprk_iprenewal.sprk_periodnumber'
+                'sprk_iprenewal.sprk_periodscovered', 'sprk_iprenewal.sprk_pipeline', 'sprk_iprenewal.sprk_rightid', 'sprk_ipright.sprk_nextrenewaldate') }
+        @{ Name = 'IpRenewalInstruction'; Switch = 'BffRefusesGenericInstructionWrites'; Writer = $false; Columns = @(
+                'sprk_ipfamily.sprk_renewalinstruction', 'sprk_ipfamily.sprk_renewalinstructionfromperiod', 'sprk_ipfamily.sprk_renewalinstructionsetby'
+                'sprk_ipfamily.sprk_renewalinstructionseton', 'sprk_ipfamily.sprk_renewalscope', 'sprk_ipfamily.sprk_renewalservicestartdate'
+                'sprk_ipright.sprk_renewalinstruction', 'sprk_ipright.sprk_renewalinstructionfromperiod', 'sprk_ipright.sprk_renewalinstructionsetby'
+                'sprk_ipright.sprk_renewalinstructionseton', 'sprk_ipright.sprk_renewalscope', 'sprk_ipright.sprk_renewalservicestartdate') }
+        @{ Name = 'IpRightStatus'; Switch = 'BffStageChangeWritesAsApp'; Writer = $true; Columns = @('sprk_ipright.sprk_closedreasonid', 'sprk_ipright.sprk_lifecycle', 'sprk_ipright.sprk_stageid') }
+        @{ Name = 'IpRightLastChangedBy'; Switch = 'BffWritesKeyChangePersonAsApp'; Writer = $true; Columns = @('sprk_ipright.sprk_keychangebyid') }
     )
 }
 
@@ -20,8 +29,11 @@ BeforeAll {
     $script:Switches = @{ IpRenewalRow = 'BffWritesRenewalRowAsApp'; IpRenewalInstruction = 'BffRefusesGenericInstructionWrites'; IpRightStatus = 'BffStageChangeWritesAsApp'; IpRightLastChangedBy = 'BffWritesKeyChangePersonAsApp' }
     $script:BffAppId = 'aaaaaaaa-0000-4000-8000-000000000001'
     $script:OntologyAppId = 'aaaaaaaa-0000-4000-8000-000000000002'
+    $script:OntologyProfileId = '7d0c1c52-6c0b-4b6e-9a53-4f16d93f6c7f'
+    $script:OntologyProfile = 'Spaarke Ontology Writer IP Right Writers'
+    $script:OntologyPairs = @('sprk_ipright.sprk_closedreasonid', 'sprk_ipright.sprk_keychangebyid', 'sprk_ipright.sprk_lifecycle', 'sprk_ipright.sprk_stageid')
     # Every person, team, unit and identity of the mocked environment. None may appear in any output.
-    $script:Identities = @('Alice Admin', 'Uma User', 'Ada Administrator', 'BFF App', 'Ontology App', 'Mallory', 'Team Root', 'Team One', 'Unit Root', 'Unit One', 'Ops Team', 'Maker Name', $script:BffAppId, $script:OntologyAppId)
+    $script:Identities = @('Olga Ontology', 'Team Reserved', 'Unit Reserved', 'Alice Admin', 'Uma User', 'Ada Administrator', 'Bea Backend', 'Ontology App', 'Mallory', 'Team Root', 'Team One', 'Unit Root', 'Unit One', 'Ops Team', 'Maker Name', $script:BffAppId, $script:OntologyAppId)
 
     function script:Get-Pair([string]$Target) { $b = $script:List[$Target]; @($b.Keys | Sort-Object | ForEach-Object { $t = $_; $b[$t] | ForEach-Object { "$t.$_" } }) }
 
@@ -32,14 +44,26 @@ BeforeAll {
             RootTeam = & $id 11; UnitTeam = & $id 12; Bff = & $id 21; Ontology = & $id 22; User = & $id 23; Admin = & $id 24; IpAdmin = & $id 25; Stranger = & $id 26
             Reader = & $id 31; Writer = & $id 32
             Secured = @{}; Perms = @{}; OtherGrants = @{}; Masked = @{}
-            AllowWrites = $false; FailGrant = $null; Writes = [System.Collections.Generic.List[string]]::new(); PublishXml = @()
+            AllowWrites = $false; FailGrant = $null; FailGrantTo = $null; Writes = [System.Collections.Generic.List[string]]::new(); PublishXml = @()
             Keys = @('sprk_iprenewal_source'); RowCheck = @{ Exit = 0; Out = 'Renewal rows: 7. With another id than the computed one: 0.' }
             Config = @{}; WebResources = @(@{ name = 'sprk_clean.js'; text = 'var x = 1;' }); FormXml = @{}; FormType = 2; EditableGrid = $false; Processes = @()
             IpUsers = $null
+            # Preconditions: how many profiles have the name, what is outside the solution, the reserved unit's team, columns that are not there.
+            ProfileCount = @{ Reader = 1; Writer = 1; Ontology = 1 }; NoSolution = $false; OutsideSolution = @(); TableBehavior = @{}; Missing = @(); NoForms = $false
+            ReservedTeam = & $id 13; OntologyProfileId = $script:OntologyProfileId; OntologyProfile = $script:OntologyProfile; OntologyUsers = @(); OntologyTeams = @()
+            # The BFF's System Administrator role: 'Direct', 'Team' or ''.
+            BffAdmin = $(if ($State -eq 'Before') { 'Direct' } else { '' })
+            # Collections answered in two pages (a pattern of the path); the last row is on the second.
+            Paged = $null
+            # A write: 'column|True' (secure) or 'column|False' (unsecure) -> LostAnswer (applied, then a fault), Refused, or Ignored (accepted, not applied).
+            Put = @{}; PublishFails = $false; DeleteFails = $false; RowsGoWithTheSecurity = $false
+            # Reads of IsSecured: Unreadable faults; Empty answers without a value; EmptyAfterWrite does so once the column was written.
+            Unreadable = @(); Empty = @(); EmptyAfterWrite = @()
+            IpAdminTeams = @('ops'); RolesMissing = @()
         }
+        $w.OntologyUsers = @($w.Ontology)
         $w.ReaderTeams = [System.Collections.Generic.List[string]]@($w.RootTeam, $w.UnitTeam)
         $w.WriterUsers = [System.Collections.Generic.List[string]]@($w.Bff)
-        if ($Target -in 'IpRightStatus', 'IpRightLastChangedBy') { $w.WriterUsers.Add($w.Ontology) }
         $w.WriterTeams = @()
         $w.IpUsers = @(@{ systemuserid = $w.User; fullname = 'Uma User'; isdisabled = $false }, @{ systemuserid = $w.Admin; fullname = 'Alice Admin'; isdisabled = $false })
         foreach ($p in $w.Pairs) {
@@ -47,6 +71,7 @@ BeforeAll {
             if ($State -eq 'Locked') {
                 $w.Perms["$($w.Reader)|$p"] = @{ canread = 4; cancreate = 0; canupdate = 0 }
                 $w.Perms["$($w.Writer)|$p"] = @{ canread = 4; cancreate = 4; canupdate = 4 }
+                if ($p -in $script:OntologyPairs) { $w.Perms["$($script:OntologyProfileId)|$p"] = @{ canread = 4; cancreate = 0; canupdate = 4 } }
             }
         }
         $global:IpFieldSecurityTestWorld = $w
@@ -90,94 +115,153 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             if ($Method -ne 'Get') {
                 if (-not $w.AllowWrites) { throw "Test: the script wrote ($Method $u)." }
                 $w.Writes.Add("$Method $path")
+                if ($Method -eq 'Delete' -and $path -match '^fieldpermissions\((.+)\)$') {
+                    if ($w.DeleteFails) { throw 'delete refused' }
+                    if (-not $w.Perms.ContainsKey($Matches[1])) { throw '404 not found' }
+                    $w.Perms.Remove($Matches[1]); return
+                }
                 $b = $Body | ConvertFrom-Json -AsHashtable
-                if ($Method -eq 'Put' -and $path -match "EntityDefinitions\(LogicalName='([^']+)'\)/Attributes\(LogicalName='([^']+)'\)") { $w.Secured["$($Matches[1]).$($Matches[2])"] = [bool]$b.IsSecured; return }
+                if ($Method -eq 'Put' -and $path -match "EntityDefinitions\(LogicalName='([^']+)'\)/Attributes\(LogicalName='([^']+)'\)") {
+                    $key = "$($Matches[1]).$($Matches[2])"; $mode = $w.Put["$key|$([bool]$b.IsSecured)"]
+                    if ($mode -eq 'Refused') { throw 'write refused' }
+                    if ($mode -eq 'Ignored') { return }
+                    $w.Secured[$key] = [bool]$b.IsSecured
+                    if (-not $b.IsSecured -and $w.RowsGoWithTheSecurity) { foreach ($k in @($w.Perms.Keys | Where-Object { $_ -like "*|$key" })) { $w.Perms.Remove($k) } }
+                    if ($mode -eq 'LostAnswer') { throw 'the answer was lost' }
+                    return
+                }
                 if ($path -eq 'fieldpermissions') {
                     $key = "$($b.entityname).$($b.attributelogicalname)"
-                    if ($w.FailGrant -eq $key) { throw 'grant refused' }
                     $profileId = $b['fieldsecurityprofileid@odata.bind'] -replace '.*\(([^)]+)\)$', '$1'
+                    if ($w.FailGrant -eq $key -or $w.FailGrantTo -eq $profileId) { throw 'grant refused' }
                     $w.Perms["$profileId|$key"] = @{ canread = $b.canread; cancreate = $b.cancreate; canupdate = $b.canupdate }; return
                 }
-                if ($path -eq 'PublishXml') { $w.PublishXml += $b.ParameterXml; return }
+                if ($path -eq 'PublishXml') { if ($w.PublishFails) { throw 'publish refused' }; $w.PublishXml += $b.ParameterXml; return }
                 throw "Test: unexpected write ($Method $path)."
             }
 
-            $userName = { param($id) switch ($id) { $w.Bff { 'BFF App' } $w.Ontology { 'Ontology App' } default { 'Mallory' } } }
-            switch -Regex ($path) {
-                '^organizations\?' { return @{ value = @(& $row @{ name = 'test' }) } }
-                "^fieldsecurityprofiles\?.*name eq '([^']+)'" {
-                    $isReader = $Matches[1] -eq 'Spaarke BFF-Managed Field Readers'
-                    $teams = if ($isReader) { @($w.ReaderTeams) } else { @($w.WriterTeams) }
-                    $users = if ($isReader) { @() } else { @($w.WriterUsers) }
-                    return @{ value = @(& $row @{ fieldsecurityprofileid = $(if ($isReader) { $w.Reader } else { $w.Writer }); name = $Matches[1]
-                                teamprofiles_association = @($teams | ForEach-Object { & $row @{ teamid = $_; name = 'Team One'; isdefault = $true } })
-                                systemuserprofiles_association = @($users | ForEach-Object { & $row @{ systemuserid = $_; fullname = (& $userName $_); applicationid = 'x' } }) }) }
+            $answerOf = { param($path)
+                $userName = { param($id) switch ($id) { $w.Bff { 'Bea Backend' } $w.Ontology { 'Ontology App' } default { 'Mallory' } } }
+                switch -Regex ($path) {
+                    '^organizations\?' { return @{ value = @(& $row @{ name = 'test' }) } }
+                    "^fieldsecurityprofiles\?.*name eq '([^']+)'" {
+                        $name = $Matches[1]
+                        $kind = switch ($name) { 'Spaarke BFF-Managed Field Readers' { 'Reader' } 'Spaarke BFF-Managed Field Writers' { 'Writer' } $w.OntologyProfile { 'Ontology' } default { throw "Test: no such profile $name" } }
+                        $profileId = switch ($kind) { 'Reader' { $w.Reader } 'Writer' { $w.Writer } 'Ontology' { $w.OntologyProfileId } }
+                        $teams = switch ($kind) { 'Reader' { @($w.ReaderTeams) } 'Writer' { @($w.WriterTeams) } 'Ontology' { @($w.OntologyTeams) } }
+                        $users = switch ($kind) { 'Reader' { @() } 'Writer' { @($w.WriterUsers) } 'Ontology' { @($w.OntologyUsers) } }
+                        return @{ value = @(foreach ($n in @(1..3 | Select-Object -First $w.ProfileCount[$kind])) { & $row @{ fieldsecurityprofileid = $profileId; name = $name
+                                    teamprofiles_association = @($teams | ForEach-Object { & $row @{ teamid = $_; name = 'Team One'; isdefault = $true } })
+                                    systemuserprofiles_association = @($users | ForEach-Object { & $row @{ systemuserid = $_; fullname = (& $userName $_); applicationid = 'x' } }) } }) }
+                    }
+                    '^solutions\?' { return @{ value = @(if (-not $w.NoSolution) { & $row @{ solutionid = '00000000-0000-4000-8000-000000000041' } }) } }
+                    '^solutioncomponents\?' {
+                        return @{ value = @($w.Reader, $w.Writer | Where-Object { $_ -notin $w.OutsideSolution } | ForEach-Object { & $row @{ objectid = $_; componenttype = 70; rootcomponentbehavior = $null } }) +
+                            @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily' | Where-Object { $_ -notin $w.OutsideSolution } | ForEach-Object { & $row @{ objectid = "meta-$_"; componenttype = 1; rootcomponentbehavior = [int]$w.TableBehavior[$_] } }) }
+                    }
+                    '^teams\?' {
+                        return @{ value = @(
+                                & $row @{ teamid = $w.RootTeam; name = 'Team Root'; _businessunitid_value = 'unit-root'; businessunitid = (& $row @{ name = 'Unit Root' }) }
+                                & $row @{ teamid = $w.UnitTeam; name = 'Team One'; _businessunitid_value = 'unit-one'; businessunitid = (& $row @{ name = 'Unit One' }) }
+                                & $row @{ teamid = $w.ReservedTeam; name = 'Team Reserved'; _businessunitid_value = 'unit-reserved'; businessunitid = (& $row @{ name = 'Unit Reserved' }) }) }
+                    }
+                    "^businessunits\?.*name eq 'Spaarke Ontology Writer'" { return @{ value = @(& $row @{ businessunitid = 'unit-reserved'; name = 'Unit Reserved' }) } }
+                    '^businessunits\?' { return @{ value = @() } }
+                    '^systemusers\?.*applicationid eq ([0-9a-f-]+)' {
+                        $found = switch ($Matches[1]) { $w.BffAppId { $w.Bff } $w.OntologyAppId { $w.Ontology } }
+                        return @{ value = @(if ($found) { & $row @{ systemuserid = $found; fullname = (& $userName $found) } }) }
+                    }
+                    "^roles\?.*name eq '([^']+)'" { return @{ value = @(if ($Matches[1] -notin $w.RolesMissing) { & $row @{ roleid = $Matches[1] } }) } }
+                    '^roles\(System Administrator\)/systemuserroles_association' {
+                        return @{ value = @(& $row @{ systemuserid = $w.Admin; fullname = 'Alice Admin'; applicationid = $null; isdisabled = $false }
+                                if ($w.BffAdmin) { & $row @{ systemuserid = $w.Bff; fullname = 'Bea Backend'; applicationid = 'x'; isdisabled = $false } }) }
+                    }
+                    '^systemusers\(([0-9a-f-]+)\)/systemuserroles_association' {
+                        return @{ value = @(& $row @{ name = 'Another role'; _roletemplateid_value = $null }
+                                if ($Matches[1] -eq $w.Bff -and $w.BffAdmin -eq 'Direct') { & $row @{ name = 'System Administrator'; _roletemplateid_value = '627090ff-40a3-4053-8790-584edc5be201' } }) }
+                    }
+                    '^systemusers\(([0-9a-f-]+)\)/teammembership_association' {
+                        return @{ value = @(if ($Matches[1] -eq $w.Bff -and $w.BffAdmin -eq 'Team') { & $row @{ teamid = 'ops'; teamroles_association = @(& $row @{ name = 'System Administrator'; _roletemplateid_value = $null }) } }) }
+                    }
+                    '^roles\(Spaarke IP User\)/systemuserroles_association' { return @{ value = @($w.IpUsers | ForEach-Object { & $row $_ }) } }
+                    '^roles\(Spaarke IP Administrator\)/systemuserroles_association' { return @{ value = @() } }
+                    '^roles\(Spaarke IP Administrator\)/teamroles_association' { return @{ value = @($w.IpAdminTeams | ForEach-Object { & $row @{ teamid = $_; name = 'Ops Team' } }) } }   # held through a team
+                    '^roles\(.*/teamroles_association' { return @{ value = @() } }
+                    '^teams\(ops\)/teammembership_association' { return @{ value = @(& $row @{ systemuserid = $w.IpAdmin; fullname = 'Ada Administrator'; isdisabled = $false }) } }
+                    '^systemusers\(([0-9a-f-]+)\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipalAttributePrivileges\(\)' {
+                        $who = $Matches[1]
+                        return & $row @{ AttributePrivileges = @($w.Pairs | ForEach-Object { & $row @{ AttributeId = "id-$_"; CanRead = $(if ($w.Masked[$who] -eq $_) { 0 } else { 4 }) } }) }
+                    }
+                    '^sprk_recordtype_refs\?' { return @{ value = @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily', 'sprk_event' | ForEach-Object { & $row @{ sprk_recordtype_refid = "type-$_"; sprk_recordlogicalname = $_ } }) } }
+                    '^sprk_fieldmappingprofiles\?' { return @{ value = @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily', 'sprk_event' | ForEach-Object { & $row @{ sprk_fieldmappingprofileid = "profile-$_"; _sprk_targetrecordtype_value = "type-$_" } }) } }
+                    "^(sprk_fieldmappingrules|sprk_emailupdatefields|sprk_aitopicregistries)\?.*eq '([^']+)'" { return @{ value = @($w.Config["$($Matches[1])|$($Matches[2])"] | Where-Object { $_ } | ForEach-Object { & $row $_ }) } }
+                    "^EntityDefinitions\(LogicalName='([^']+)'\)/ManyToOneRelationships" {
+                        $t = $Matches[1]
+                        return @{ value = @($w.Pairs | Where-Object { $_ -like "$t.*id" } | ForEach-Object { & $row @{ ReferencingAttribute = ($_ -split '\.')[1]; ReferencingEntityNavigationPropertyName = ($_ -split '\.')[1] } }) }
+                    }
+                    "^EntityDefinitions\(LogicalName='sprk_iprenewal'\)/Keys" { return @{ value = @($w.Keys | ForEach-Object { & $row @{ SchemaName = $_ } }) } }
+                    "^EntityDefinitions\(LogicalName='([^']+)'\)/Attributes\(LogicalName='([^']+)'\)" {
+                        $key = "$($Matches[1]).$($Matches[2])"
+                        $column = $Matches[2]
+                        if ($key -in $w.Missing) { throw '404 no such column' }
+                        $answer = @{ '@odata.type' = '#Microsoft.Dynamics.CRM.PicklistAttributeMetadata'; LogicalName = $Matches[2]; MetadataId = "id-$key"; IsSecured = [bool]$w.Secured[$key] }
+                        if ($path -match 'select=.*IsSecured') {
+                            if ($key -in $w.Unreadable) { throw 'read refused' }
+                            if ($key -in $w.Empty -or ($key -in $w.EmptyAfterWrite -and @($w.Writes | Where-Object { $_ -like "Put *'$column')" }).Count -gt 0)) { $answer.Remove('IsSecured') }
+                        }
+                        return & $row $answer
+                    }
+                    "^EntityDefinitions\(LogicalName='([^']+)'\)\?" { return & $row @{ MetadataId = "meta-$($Matches[1])"; EntitySetName = @{ sprk_iprenewal = 'sprk_iprenewals'; sprk_ipright = 'sprk_iprights'; sprk_ipfamily = 'sprk_ipfamilies' }[$Matches[1]] } }
+                    "^systemforms\?.*objecttypecode eq '([^']+)'" { if ($w.NoForms) { return @{ value = @() } }; return @{ value = @(& $row @{ formid = "form-$($Matches[1])"; type = $w.FormType; name = 'Maker Name'; formxml = $(if ($w.FormXml[$Matches[1]]) { $w.FormXml[$Matches[1]] } else { '<form/>' }) }) } }
+                    "^savedqueries\?.*returnedtypecode eq '([^']+)'" {
+                        $t = $Matches[1]
+                        $cells = @($w.Pairs | Where-Object { $_ -like "$t.*" } | ForEach-Object { '<cell name="' + ($_ -split '\.')[1] + '"/>' }) -join ''
+                        return @{ value = @(& $row @{ savedqueryid = "view-$t"; layoutxml = "<grid><row>$cells</row></grid>" }) }
+                    }
+                    '^customcontroldefaultconfigs\?' { return @{ value = @(if ($w.EditableGrid) { & $row @{ controldescriptionxml = '<x><EnableEditing static="true" type="Enum">yes</EnableEditing></x>' } }) } }
+                    '^webresourceset\?' { return @{ value = @($w.WebResources | ForEach-Object { & $row @{ name = $_.name; webresourcetype = 3; content = $(if ($null -ne $_.text) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.text)) }) } }) } }
+                    '^workflows\?' { return @{ value = @($w.Processes | ForEach-Object { & $row $_ }) } }
+                    "^fieldpermissions\?.*expand=fieldsecurityprofileid.*entityname eq '([^']+)' and attributelogicalname eq '([^']+)'" {
+                        # Every profile that may create or update the column, the accepted writers included.
+                        $pair = "$($Matches[1]).$($Matches[2])"; $name = $w.OtherGrants[$pair]
+                        $names = @{ $w.Reader = 'Spaarke BFF-Managed Field Readers'; $w.Writer = 'Spaarke BFF-Managed Field Writers'; $w.OntologyProfileId = $w.OntologyProfile }
+                        return @{ value = @(
+                                if ($name) { & $row @{ canupdate = 4; cancreate = 0; fieldsecurityprofileid = (& $row @{ name = $name }) } }
+                                foreach ($k in @($w.Perms.Keys | Where-Object { $_ -like "*|$pair" -and ($w.Perms[$_].canupdate -eq 4 -or $w.Perms[$_].cancreate -eq 4) })) {
+                                    & $row @{ canupdate = $w.Perms[$k].canupdate; cancreate = $w.Perms[$k].cancreate; fieldsecurityprofileid = (& $row @{ name = $names[($k -split '\|')[0]] }) }
+                                }) }
+                    }
+                    "^fieldpermissions\?.*_fieldsecurityprofileid_value eq ([0-9a-f-]+)$" {
+                        return @{ value = @(foreach ($k in @($w.Perms.Keys | Where-Object { $_ -like "$($Matches[1])|*" })) {
+                                    $table, $column = ($k -split '\|')[1] -split '\.'
+                                    & $row (@{ entityname = $table; attributelogicalname = $column } + $w.Perms[$k])
+                                }) }
+                    }
+                    "^fieldpermissions\?.*_fieldsecurityprofileid_value eq ([0-9a-f-]+) and entityname eq '([^']+)' and attributelogicalname eq '([^']+)'" {
+                        $key = "$($Matches[1])|$($Matches[2]).$($Matches[3])"; $perm = $w.Perms[$key]
+                        return @{ value = @(if ($perm) { & $row (@{ fieldpermissionid = $key } + $perm) }) }
+                    }
                 }
-                '^solutions\?' { return @{ value = @(& $row @{ solutionid = '00000000-0000-4000-8000-000000000041' }) } }
-                '^solutioncomponents\?' {
-                    return @{ value = @($w.Reader, $w.Writer | ForEach-Object { & $row @{ objectid = $_; componenttype = 70; rootcomponentbehavior = $null } }) +
-                        @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily' | ForEach-Object { & $row @{ objectid = "meta-$_"; componenttype = 1; rootcomponentbehavior = 0 } }) }
-                }
-                '^teams\?' {
-                    return @{ value = @(
-                            & $row @{ teamid = $w.RootTeam; name = 'Team Root'; _businessunitid_value = 'unit-root'; businessunitid = (& $row @{ name = 'Unit Root' }) }
-                            & $row @{ teamid = $w.UnitTeam; name = 'Team One'; _businessunitid_value = 'unit-one'; businessunitid = (& $row @{ name = 'Unit One' }) }) }
-                }
-                '^businessunits\?' { return @{ value = @() } }
-                '^systemusers\?.*applicationid eq ([0-9a-f-]+)' {
-                    $found = switch ($Matches[1]) { $w.BffAppId { $w.Bff } $w.OntologyAppId { $w.Ontology } }
-                    return @{ value = @(if ($found) { & $row @{ systemuserid = $found; fullname = (& $userName $found) } }) }
-                }
-                "^roles\?.*name eq '([^']+)'" { return @{ value = @(& $row @{ roleid = $Matches[1] }) } }
-                '^roles\(System Administrator\)/systemuserroles_association' { return @{ value = @(& $row @{ systemuserid = $w.Admin; fullname = 'Alice Admin'; applicationid = $null; isdisabled = $false }) } }
-                '^roles\(Spaarke IP User\)/systemuserroles_association' { return @{ value = @($w.IpUsers | ForEach-Object { & $row $_ }) } }
-                '^roles\(Spaarke IP Administrator\)/systemuserroles_association' { return @{ value = @() } }
-                '^roles\(Spaarke IP Administrator\)/teamroles_association' { return @{ value = @(& $row @{ teamid = 'ops'; name = 'Ops Team' }) } }   # held through a team
-                '^roles\(.*/teamroles_association' { return @{ value = @() } }
-                '^teams\(ops\)/teammembership_association' { return @{ value = @(& $row @{ systemuserid = $w.IpAdmin; fullname = 'Ada Administrator'; isdisabled = $false }) } }
-                '^systemusers\(([0-9a-f-]+)\)/Microsoft\.Dynamics\.CRM\.RetrievePrincipalAttributePrivileges\(\)' {
-                    $who = $Matches[1]
-                    return & $row @{ AttributePrivileges = @($w.Pairs | ForEach-Object { & $row @{ AttributeId = "id-$_"; CanRead = $(if ($w.Masked[$who] -eq $_) { 0 } else { 4 }) } }) }
-                }
-                '^sprk_recordtype_refs\?' { return @{ value = @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily', 'sprk_event' | ForEach-Object { & $row @{ sprk_recordtype_refid = "type-$_"; sprk_recordlogicalname = $_ } }) } }
-                '^sprk_fieldmappingprofiles\?' { return @{ value = @('sprk_iprenewal', 'sprk_ipright', 'sprk_ipfamily', 'sprk_event' | ForEach-Object { & $row @{ sprk_fieldmappingprofileid = "profile-$_"; _sprk_targetrecordtype_value = "type-$_" } }) } }
-                "^(sprk_fieldmappingrules|sprk_emailupdatefields|sprk_aitopicregistries)\?.*eq '([^']+)'" { return @{ value = @($w.Config["$($Matches[1])|$($Matches[2])"] | Where-Object { $_ } | ForEach-Object { & $row $_ }) } }
-                "^EntityDefinitions\(LogicalName='([^']+)'\)/ManyToOneRelationships" {
-                    $t = $Matches[1]
-                    return @{ value = @($w.Pairs | Where-Object { $_ -like "$t.*id" } | ForEach-Object { & $row @{ ReferencingAttribute = ($_ -split '\.')[1]; ReferencingEntityNavigationPropertyName = ($_ -split '\.')[1] } }) }
-                }
-                "^EntityDefinitions\(LogicalName='sprk_iprenewal'\)/Keys" { return @{ value = @($w.Keys | ForEach-Object { & $row @{ SchemaName = $_ } }) } }
-                "^EntityDefinitions\(LogicalName='([^']+)'\)/Attributes\(LogicalName='([^']+)'\)" {
-                    $key = "$($Matches[1]).$($Matches[2])"
-                    return & $row @{ '@odata.type' = '#Microsoft.Dynamics.CRM.PicklistAttributeMetadata'; LogicalName = $Matches[2]; MetadataId = "id-$key"; IsSecured = [bool]$w.Secured[$key] }
-                }
-                "^EntityDefinitions\(LogicalName='([^']+)'\)\?" { return & $row @{ MetadataId = "meta-$($Matches[1])"; EntitySetName = @{ sprk_iprenewal = 'sprk_iprenewals'; sprk_ipright = 'sprk_iprights'; sprk_ipfamily = 'sprk_ipfamilies' }[$Matches[1]] } }
-                "^systemforms\?.*objecttypecode eq '([^']+)'" { return @{ value = @(& $row @{ formid = "form-$($Matches[1])"; type = $w.FormType; name = 'Maker Name'; formxml = $(if ($w.FormXml[$Matches[1]]) { $w.FormXml[$Matches[1]] } else { '<form/>' }) }) } }
-                "^savedqueries\?.*returnedtypecode eq '([^']+)'" {
-                    $t = $Matches[1]
-                    $cells = @($w.Pairs | Where-Object { $_ -like "$t.*" } | ForEach-Object { '<cell name="' + ($_ -split '\.')[1] + '"/>' }) -join ''
-                    return @{ value = @(& $row @{ savedqueryid = "view-$t"; layoutxml = "<grid><row>$cells</row></grid>" }) }
-                }
-                '^customcontroldefaultconfigs\?' { return @{ value = @(if ($w.EditableGrid) { & $row @{ controldescriptionxml = '<x><EnableEditing static="true" type="Enum">yes</EnableEditing></x>' } }) } }
-                '^webresourceset\?' { return @{ value = @($w.WebResources | ForEach-Object { & $row @{ name = $_.name; webresourcetype = 3; content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.text)) } }) } }
-                '^workflows\?' { return @{ value = @($w.Processes | ForEach-Object { & $row $_ }) } }
-                "^fieldpermissions\?.*expand=fieldsecurityprofileid.*entityname eq '([^']+)' and attributelogicalname eq '([^']+)'" {
-                    $name = $w.OtherGrants["$($Matches[1]).$($Matches[2])"]
-                    return @{ value = @(if ($name) { & $row @{ canupdate = 4; cancreate = 0; fieldsecurityprofileid = (& $row @{ name = $name }) } }) }
-                }
-                "^fieldpermissions\?.*_fieldsecurityprofileid_value eq ([0-9a-f-]+) and entityname eq '([^']+)' and attributelogicalname eq '([^']+)'" {
-                    $perm = $w.Perms["$($Matches[1])|$($Matches[2]).$($Matches[3])"]
-                    return @{ value = @(if ($perm) { & $row $perm }) }
-                }
+                throw "Test: unexpected read $u"
             }
-            throw "Test: unexpected read $u"
+            $second = $path.EndsWith('&page=2')
+            $answer = & $answerOf ($path -replace '&page=2$', '')
+            if ($w.Paged -and $path -match $w.Paged) {
+                $rows = @($answer.value)
+                if ($second) { return @{ value = @($rows | Select-Object -Last 1) } }
+                return @{ value = @($rows | Select-Object -SkipLast 1); '@odata.nextLink' = "https://example.crm.dynamics.com/api/data/v9.2/$path&page=2" }
+            }
+            $answer
         }
     }
 
     Context '<Name>' -ForEach $script:TargetCases {
+        It 'secures exactly the columns written out in this file, no more and no fewer' {
+            $w = Reset-World $Name 'Before'
+            @($w.Pairs | Sort-Object) | Should -Be @($Columns | Sort-Object)
+        }
         It 'the dry run names every column, asks for its confirmation switch, and writes nothing' {
             $w = Reset-World $Name 'Before'
-            $w.Pairs.Count | Should -Be $Count
             $r = Invoke-Script $Name
             $r.Error | Should -BeNullOrEmpty
             $r.ExitCode | Should -Be 0
@@ -202,8 +286,11 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Error | Should -BeNullOrEmpty
             $r.Output | Should -Match 'PASS: '
             $r.ExitCode | Should -Be 0
-            @($w.Writes | Where-Object { $_ -like 'Put *' }).Count | Should -Be $Count
+            @($w.Writes | Where-Object { $_ -like 'Put *' }).Count | Should -Be $Columns.Count
+            # The Ontology writer's own profile: Read and Update, no Create, on this target's columns; nothing for the other two targets.
+            @($w.Perms.Keys | Where-Object { $_ -like "$($script:OntologyProfileId)|*" } | ForEach-Object { ($_ -split '\|')[1] } | Sort-Object) | Should -Be @($(if ($Writer) { $Columns | Sort-Object }))
             foreach ($p in $w.Pairs) {
+                if ($Writer) { $o = $w.Perms["$($script:OntologyProfileId)|$p"]; "$($o.canread) $($o.cancreate) $($o.canupdate)" | Should -Be '4 0 4' }
                 $w.Secured[$p] | Should -BeTrue
                 $w.Perms["$($w.Reader)|$p"].canread | Should -Be 4
                 $w.Perms["$($w.Reader)|$p"].canupdate | Should -Be 0
@@ -235,8 +322,45 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.ExitCode | Should -Be 0
             foreach ($p in $w.Pairs) { $w.Secured[$p] | Should -BeFalse }
             $w.Secured['sprk_matter.sprk_accesspermission'] | Should -BeTrue
-            @($w.Writes | Where-Object { $_ -like 'Put *' }).Count | Should -Be $Count
-            @($w.Writes | Where-Object { $_ -notlike 'Put *' }) | Should -Be @('Post PublishXml')
+            @($w.Writes | Where-Object { $_ -like 'Put *' }).Count | Should -Be $Columns.Count
+            @($w.Writes | Where-Object { $_ -notlike 'Put *' -and $_ -notlike 'Delete *' }) | Should -Be @('Post PublishXml')
+            # The two BFF profiles keep their rows; the Ontology writer's profile ends without rows for the reverted columns.
+            foreach ($p in $w.Pairs) { $w.Perms.ContainsKey("$($w.Reader)|$p") | Should -BeTrue; $w.Perms.ContainsKey("$($w.Writer)|$p") | Should -BeTrue }
+            @($w.Writes | Where-Object { $_ -like 'Delete *' }).Count | Should -Be $(if ($Writer) { $Columns.Count } else { 0 })
+            @($w.Perms.Keys | Where-Object { $_ -like "$($script:OntologyProfileId)|*" }).Count | Should -Be 0
+        }
+        It '-Verify names the two cases an import can leave, each with what it means and the command: not secured, and secured without a profile''s rows' {
+            $w = Reset-World $Name 'Locked'
+            (Invoke-Script $Name @{ Verify = $true }).Output | Should -Not -Match 'SpaarkeMaster import|NOT SECURED|SECURED WITHOUT'
+            $w.Secured[$w.Pairs[0]] = $false
+            $r = Invoke-Script $Name @{ Verify = $true }
+            $r.Output | Should -Match ('NOT SECURED: ' + [regex]::Escape($w.Pairs[0]) + '\.')
+            $r.Output | Should -Match 'a SpaarkeMaster import can have removed the security'
+            $who = if ($Writer) { ' -OntologyWriterApplicationId <id>' } else { '' }
+            $command = [regex]::Escape("Set-IpFieldSecurity.ps1 -EnvironmentUrl <org url> -Target $Name -BffApplicationIds <ids>$who -$Switch -Apply")
+            $r.Output | Should -Match $command
+            $r.Output | Should -Not -Match 'SECURED WITHOUT PERMISSIONS'
+
+            # Each profile's row alone, on the last column: still secured, so this is the second case and not the first.
+            $profiles = @(@{ Id = $w.Reader; Name = 'Spaarke BFF-Managed Field Readers' }, @{ Id = $w.Writer; Name = 'Spaarke BFF-Managed Field Writers' })
+            if ($Writer) { $profiles += @{ Id = $script:OntologyProfileId; Name = $script:OntologyProfile } }
+            foreach ($p in $profiles) {
+                $w = Reset-World $Name 'Locked'; $column = $w.Pairs[-1]; $w.Perms.Remove("$($p.Id)|$column")
+                $r = Invoke-Script $Name @{ Verify = $true }
+                $r.ExitCode | Should -Be 1
+                $r.Output | Should -Match ([regex]::Escape("SECURED WITHOUT PERMISSIONS: $column ($($p.Name))."))
+                $r.Output | Should -Match 'users read them EMPTY; without a writer''s, the application''s writes can fail'
+                $r.Output | Should -Match $command
+                $r.Output | Should -Not -Match 'NOT SECURED: '
+            }
+
+            # Both at once: both are named. An unsecured column is only in the first list, though it has no rows either.
+            $w = Reset-World $Name 'Locked'; $w.Secured[$w.Pairs[0]] = $false
+            foreach ($k in @($w.Perms.Keys)) { $w.Perms.Remove($k) }
+            $r = Invoke-Script $Name @{ Verify = $true }
+            $r.Output | Should -Match ('NOT SECURED: ' + [regex]::Escape($w.Pairs[0]) + '\.')
+            if ($w.Pairs.Count -gt 1) { $r.Output | Should -Match ('SECURED WITHOUT PERMISSIONS: ' + [regex]::Escape($w.Pairs[1])) }
+            $r.Output | Should -Not -Match ('SECURED WITHOUT PERMISSIONS: [^\r\n]*' + [regex]::Escape("$($w.Pairs[0]) ("))
         }
     }
 
@@ -289,21 +413,51 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match 'FAIL\s+Spaarke BFF-Managed Field Writers on sprk_iprenewal\.sprk_paidon is read=4 create=4 update=0'
             $r.Output | Should -Match 'FAIL\s+Spaarke BFF-Managed Field Readers on sprk_iprenewal\.sprk_pipeline is read=4 create=0 update=4'
         }
-        It 'needs the Ontology writer named, and holding the writer profile, where it writes the columns: <_> (must fire)' -ForEach 'IpRightStatus', 'IpRightLastChangedBy' {
+        It 'needs the Ontology writer named where it writes the columns: <_> (must fire)' -ForEach 'IpRightStatus', 'IpRightLastChangedBy' {
             [void](Reset-World $_ 'Locked')
             $r = Invoke-Script $_ @{ Verify = $true } -NoOntologyWriter
             $r.ExitCode | Should -Be 1
             $r.Output | Should -Match 'FAIL\s+\(p3\) -OntologyWriterApplicationId is required'
-            $w = Reset-World $_ 'Before'; [void]$w.WriterUsers.Remove($w.Ontology)
-            Assert-Refused (Invoke-Apply $_) 'FAIL\s+\(p3\) 1 of 2 named writer application user\(s\) hold the writer profile'
+            $w = Reset-World $_ 'Before'; $w.AllowWrites = $true
+            Assert-Refused (Invoke-Script $_ @{ Apply = $true; $script:Switches[$_] = $true } -NoOntologyWriter) 'FAIL\s+\(p3\) -OntologyWriterApplicationId is required'
         }
-        It 'fails on any other member of the writer profile: a user, a team (must fire)' {
-            $w = Reset-World 'IpRenewalRow' 'Before'; $w.WriterUsers.Add($w.Stranger); $w.WriterTeams = @($w.UnitTeam)
-            Assert-Refused (Invoke-Apply 'IpRenewalRow') 'FAIL\s+\(p3\) 1 other user\(s\) and 1 team\(s\) hold the writer profile'
+        It 'refuses one identity named as both the BFF and the Ontology writer, and an Ontology writer for a target it does not write' {
+            [void](Reset-World 'IpRightStatus' 'Before')
+            (Invoke-Script 'IpRightStatus' @{ OntologyWriterApplicationId = "{$($script:BffAppId.ToUpperInvariant())}" }).Error | Should -Match 'also one of the -BffApplicationIds'
+            foreach ($t in 'IpRenewalRow', 'IpRenewalInstruction') { (Invoke-Script $t @{ OntologyWriterApplicationId = $script:OntologyAppId }).Error | Should -Match 'applies to -Target IpRightStatus and IpRightLastChangedBy only' }
+        }
+        It 'the BFF''s writer profile refuses <Case>, in -Apply and in -Verify (must fire)' -ForEach @(
+            @{ Case = 'another user or an unknown application user'; Change = { param($w) $w.WriterUsers.Add($w.Stranger) }; Pattern = 'FAIL\s+\(p3\) 1 other user\(s\) and 0 team\(s\) hold the writer profile' }
+            @{ Case = 'a team'; Change = { param($w) $w.WriterTeams = @($w.UnitTeam) }; Pattern = 'FAIL\s+\(p3\) 0 other user\(s\) and 1 team\(s\) hold the writer profile' }
+            @{ Case = 'the Ontology writer'; Change = { param($w) $w.WriterUsers.Add($w.Ontology) }; Pattern = 'FAIL\s+\(p3\) the Ontology writer holds ''Spaarke BFF-Managed Field Writers''' }
+            @{ Case = 'a missing BFF user'; Change = { param($w) $w.WriterUsers.Clear() }; Pattern = 'FAIL\s+\(p3\) 0 of 1 BFF application user\(s\) hold the writer profile' }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Before'; & $Change $w
+            Assert-Refused (Invoke-Apply 'IpRightStatus') $Pattern
+            $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match $Pattern
+        }
+        It 'the Ontology writer on the BFF''s writer profile is refused for the renewal row too, where it is not named' {
+            $w = Reset-World 'IpRenewalRow' 'Before'; $w.WriterUsers.Add($w.Ontology)
+            Assert-Refused (Invoke-Apply 'IpRenewalRow') 'FAIL\s+\(p3\) 1 other user\(s\) and 0 team\(s\) hold the writer profile'
+        }
+        It 'an application id without an application user is refused (must fire)' {
+            $w = Reset-World 'IpRenewalRow' 'Before'; $w.BffAppId = 'aaaaaaaa-0000-4000-8000-000000000009'
+            Assert-Refused (Invoke-Apply 'IpRenewalRow') 'FAIL\s+\(p3\) no application user for one of the -BffApplicationIds'
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.OntologyAppId = 'aaaaaaaa-0000-4000-8000-000000000009'
+            Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p3\) no application user for -OntologyWriterApplicationId'
         }
         It 'fails while a business unit''s default team is not on the reader profile (must fire)' {
             $w = Reset-World 'IpRightStatus' 'Before'; [void]$w.ReaderTeams.Remove($w.UnitTeam)
             Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p2\) the reader profile is on 1 of 2 business units'' default teams'
+        }
+        It 'fails while a reserved unit''s default team holds the reader profile (must fire); the unit itself is not asked for' {
+            $w = Reset-World 'IpRightStatus' 'Before'
+            (Invoke-Script 'IpRightStatus').Output | Should -Match 'OK\s+\(p2\) the reader profile is on 2 of 2 business units'' default teams'
+            $w.ReaderTeams.Add($w.ReservedTeam)
+            Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p2\) 1 reserved unit\(s\) hold the reader profile'
         }
         It '-Verify proves Read for the application, IP User and IP Administrator, and fails for a masked reader (must fire)' {
             $w = Reset-World 'IpRightStatus' 'Locked'
@@ -321,11 +475,36 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                 $r.Output | Should -Not -Match 'FAIL\s+sprk_ipright\.sprk_lifecycle'
             }
         }
-        It '-Verify fails when nobody but administrators holds an IP role: Read is not proved' {
-            $w = Reset-World 'IpRightStatus' 'Locked'; $w.IpUsers = @($w.IpUsers[1])
+        It '-Verify fails when nobody but administrators holds <Role>: <Case> (must fire)' -ForEach @(
+            @{ Role = 'Spaarke IP User'; Case = 'an administrator only'; Change = { param($w) $w.IpUsers = @($w.IpUsers[1]) } }
+            @{ Role = 'Spaarke IP User'; Case = 'a disabled holder only'; Change = { param($w) $w.IpUsers = @(@{ systemuserid = $w.User; fullname = 'Uma User'; isdisabled = $true }) } }
+            @{ Role = 'Spaarke IP Administrator'; Case = 'no holder'; Change = { param($w) $w.IpAdminTeams = @() } }
+            @{ Role = 'Spaarke IP Administrator'; Case = 'the role is not there'; Change = { param($w) $w.RolesMissing = @('Spaarke IP Administrator') } }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w
             $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
             $r.ExitCode | Should -Be 1
-            $r.Output | Should -Match 'FAIL\s+Spaarke IP User holders without System Administrator: none'
+            $r.Output | Should -Match "FAIL\s+$Role holders without System Administrator: none"
+        }
+        It '-Verify does not ask a disabled holder' {
+            $w = Reset-World 'IpRightStatus' 'Locked'
+            $w.IpUsers += @{ systemuserid = $w.Stranger; fullname = 'Mallory'; isdisabled = $true }; $w.Masked = @{ $w.Stranger = 'sprk_ipright.sprk_stageid' }
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.Output | Should -Match 'sprk_ipright\.sprk_stageid read by 1 of 1 Spaarke IP User holders'
+            $r.ExitCode | Should -Be 0
+        }
+        It '-Verify asks the holders on every page: <Path> (must fire)' -ForEach @(
+            @{ Path = 'the role''s users'; Paged = '^roles\(Spaarke IP User\)/systemuserroles_association'; Who = 'Stranger' }
+            @{ Path = 'the role''s teams'; Paged = '^roles\(Spaarke IP Administrator\)/teamroles_association'; Who = 'IpAdmin' }
+            @{ Path = 'a team''s members'; Paged = '^teams\(ops\)/teammembership_association'; Who = 'IpAdmin' }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.Paged = $Paged
+            $w.IpUsers += @{ systemuserid = $w.Stranger; fullname = 'Mallory'; isdisabled = $false }
+            (Invoke-Script 'IpRightStatus' @{ Verify = $true }).ExitCode | Should -Be 0
+            $w.Masked = @{ $w[$Who] = 'sprk_ipright.sprk_stageid' }
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_stageid read by \d of \d Spaarke IP \w+ holders without System Administrator: no'
         }
         It '-Verify names a secured column that is compared on the caller''s own read: <_> (must fire)' -ForEach @(
             'sprk_st27state', 'sprk_st27stage', 'sprk_approvedbyuserid', 'sprk_approvedbycontactid', 'sprk_approvedtofileon', 'sprk_filingdate', 'sprk_nationalphaseentrydate') {
@@ -335,11 +514,202 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $r.Output | Should -Match "FAIL\s+sprk_ipright\.$_ is field-secured"
             $r.Output | Should -Match 'FAIL \(1\):'
         }
+        It '-Verify fails on a compared column whose security cannot be read: <_> (must fire)' -ForEach 'Unreadable', 'Empty' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w[$_] = @('sprk_ipright.sprk_filingdate')
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_filingdate could not be read'
+            $r.Output | Should -Match 'FAIL \(1\):'
+        }
+    }
+
+    Context 'the Ontology writer''s own profile: <Right>' -ForEach @{ Right = 'IpRightStatus' }, @{ Right = 'IpRightLastChangedBy' } {
+        It 'refuses -Apply and fails -Verify when <Case> (must fire)' -ForEach @(
+            @{ Case = 'it is missing'; Change = { param($w) $w.ProfileCount.Ontology = 0 }; Pattern = 'FAIL\s+\(p1\) 0 profile\(s\) named ''Spaarke Ontology Writer IP Right Writers''' }
+            @{ Case = 'there are two'; Change = { param($w) $w.ProfileCount.Ontology = 2 }; Pattern = 'FAIL\s+\(p1\) 2 profile\(s\) named ''Spaarke Ontology Writer IP Right Writers''' }
+            @{ Case = 'it has another id'; Change = { param($w) $w.OntologyProfileId = '00000000-0000-4000-8000-000000000039' }; Pattern = 'FAIL\s+\(p1\) profile ''Spaarke Ontology Writer IP Right Writers'' does not have the fixed id' }
+            @{ Case = 'the Ontology writer is not a member'; Change = { param($w) $w.OntologyUsers = @() }; Pattern = 'FAIL\s+\(p3\) the Ontology writer does not hold ''Spaarke Ontology Writer IP Right Writers''' }
+            @{ Case = 'another user is a member'; Change = { param($w) $w.OntologyUsers += $w.Stranger }; Pattern = 'FAIL\s+\(p3\) 1 other user\(s\) and 0 team\(s\) hold ''Spaarke Ontology' }
+            @{ Case = 'the BFF is a member'; Change = { param($w) $w.OntologyUsers += $w.Bff }; Pattern = 'FAIL\s+\(p3\) 1 other user\(s\) and 0 team\(s\) hold ''Spaarke Ontology' }
+            @{ Case = 'a team is a member'; Change = { param($w) $w.OntologyTeams = @($w.UnitTeam) }; Pattern = 'FAIL\s+\(p3\) 0 other user\(s\) and 1 team\(s\) hold ''Spaarke Ontology' }
+            @{ Case = 'it holds another column'; Change = { param($w) $w.Perms["$($w.OntologyProfileId)|sprk_ipright.sprk_st27state"] = @{ canread = 4; cancreate = 0; canupdate = 4 } }; Pattern = 'FAIL\s+\(p3\) .* holds read=4 create=0 update=4 on sprk_ipright\.sprk_st27state' }
+            @{ Case = 'it holds a column of another table'; Change = { param($w) $w.Perms["$($w.OntologyProfileId)|sprk_ipfamily.sprk_lifecycle"] = @{ canread = 4; cancreate = 0; canupdate = 0 } }; Pattern = 'FAIL\s+\(p3\) .* on sprk_ipfamily\.sprk_lifecycle' }
+            @{ Case = 'it holds Create on one of its columns'; Change = { param($w) foreach ($c in 'sprk_stageid', 'sprk_keychangebyid') { $w.Perms["$($w.OntologyProfileId)|sprk_ipright.$c"] = @{ canread = 4; cancreate = 4; canupdate = 4 } } }; Pattern = 'FAIL\s+\(p3\) .* holds read=4 create=4 update=4 on sprk_ipright\.sprk_stageid' }
+            @{ Case = 'a row beyond its columns is on the second page'; Change = { param($w) foreach ($c in 'sprk_st27state', 'sprk_st27stage') { $w.Perms["$($w.OntologyProfileId)|sprk_ipright.$c"] = @{ canread = 4; cancreate = 0; canupdate = 4 } }; $w.Paged = '_fieldsecurityprofileid_value eq [0-9a-f-]+(&page=2)?$' }; Pattern = '(?s)(?=.*FAIL\s+\(p3\) [^\n]* on sprk_ipright\.sprk_st27state)(?=.*FAIL\s+\(p3\) [^\n]* on sprk_ipright\.sprk_st27stage)' }
+        ) {
+            $w = Reset-World $Right 'Before'; & $Change $w
+            Assert-Refused (Invoke-Apply $Right) $Pattern
+            $w = Reset-World $Right 'Locked'; & $Change $w
+            $r = Invoke-Script $Right @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match $Pattern
+        }
+        It 'rows of the other of the two targets are accepted, before and after this one is applied (must not fire)' {
+            foreach ($state in 'Before', 'Locked') {
+                $w = Reset-World $Right $state
+                foreach ($p in $script:OntologyPairs) { if ($state -eq 'Locked' -or $p -notin $w.Pairs) { $w.Perms["$($script:OntologyProfileId)|$p"] = @{ canread = 4; cancreate = 0; canupdate = 4 } } }
+                $r = if ($state -eq 'Before') { Invoke-Apply $Right } else { Invoke-Script $Right @{ Verify = $true } }
+                $r.Output | Should -Match 'PASS: '
+                $r.ExitCode | Should -Be 0
+            }
+        }
+        It '-Verify fails while its row on a column of the target is missing (must fire)' {
+            $w = Reset-World $Right 'Locked'; $w.Perms.Remove("$($script:OntologyProfileId)|$($w.Pairs[0])")
+            $r = Invoke-Script $Right @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match ('MISSING\s+Spaarke Ontology Writer IP Right Writers on ' + [regex]::Escape($w.Pairs[0]))
+        }
+        It 'a failed grant to it makes the column unsecured again, as for the other two profiles' {
+            $w = Reset-World $Right 'Before'; $w.FailGrantTo = $script:OntologyProfileId
+            $r = Invoke-Apply $Right
+            $r.Error | Should -Match 'grant refused'
+            $r.Output | Should -Match ('REVERTED ' + [regex]::Escape($w.Pairs[0]) + ' is NOT field-secured again')
+            @($w.Secured.Values | Where-Object { $_ }).Count | Should -Be 0
+        }
+    }
+    It 'the Ontology writer''s profile is no accepted writer of the other two targets: <_> (must fire)' -ForEach 'IpRenewalRow', 'IpRenewalInstruction' {
+        $w = Reset-World $_ 'Before'; $w.ProfileCount.Ontology = 0
+        (Invoke-Apply $_).ExitCode | Should -Be 0
+        $w = Reset-World $_ 'Before'; $w.Perms["$($script:OntologyProfileId)|$($w.Pairs[-1])"] = @{ canread = 4; cancreate = 0; canupdate = 4 }
+        Assert-Refused (Invoke-Apply $_) "FAIL\s+\(p11\) profile 'Spaarke Ontology Writer IP Right Writers' already grants"
+    }
+
+    Context 'what must be there first' {
+        It '-Apply refuses when <Case> (must fire)' -ForEach @(
+            @{ Case = 'the reader profile is missing'; Change = { param($w) $w.ProfileCount.Reader = 0 }; Pattern = 'FAIL\s+\(p1\) 0 profile\(s\) named ''Spaarke BFF-Managed Field Readers''' }
+            @{ Case = 'there are two writer profiles'; Change = { param($w) $w.ProfileCount.Writer = 2 }; Pattern = 'FAIL\s+\(p1\) 2 profile\(s\) named ''Spaarke BFF-Managed Field Writers''' }
+            @{ Case = 'the solution is not there'; Change = { param($w) $w.NoSolution = $true }; Pattern = 'FAIL\s+\(p1\) solution ''SpaarkeMaster'' not found' }
+            @{ Case = 'the writer profile is outside the solution'; Change = { param($w) $w.OutsideSolution = @($w.Writer) }; Pattern = 'FAIL\s+\(p1\) ''Spaarke BFF-Managed Field Writers'' is not in SpaarkeMaster' }
+            @{ Case = 'the table is outside the solution'; Change = { param($w) $w.OutsideSolution = @('sprk_ipright') }; Pattern = 'FAIL\s+\(p6\) sprk_ipright is not a component of SpaarkeMaster' }
+            @{ Case = 'the table is there without its subcomponents'; Change = { param($w) $w.TableBehavior['sprk_ipright'] = 1 }; Pattern = 'FAIL\s+\(p6\) sprk_ipright is in SpaarkeMaster without rootcomponentbehavior 0' }
+            @{ Case = 'a column is not there'; Change = { param($w) $w.Missing = @('sprk_ipright.sprk_stageid') }; Pattern = 'FAIL\s+\(p7\) sprk_ipright\.sprk_stageid does not exist' }
+            @{ Case = 'a column''s security cannot be read'; Change = { param($w) $w.Unreadable = @('sprk_ipright.sprk_stageid') }; Pattern = 'FAIL\s+\(p7\) read refused' }
+            @{ Case = 'a column''s security answers empty'; Change = { param($w) $w.Empty = @('sprk_ipright.sprk_stageid') }; Pattern = 'FAIL\s+\(p7\) whether sprk_ipright\.sprk_stageid is field-secured could not be read' }
+            @{ Case = 'the BFF is not System Administrator and not stopped'; Change = { param($w) $w.BffAdmin = '' }; Pattern = 'FAIL\s+\(p10\) 0 of 1 BFF application user\(s\) hold System Administrator' }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Before'; & $Change $w
+            Assert-Refused (Invoke-Apply 'IpRightStatus') $Pattern
+        }
+        It '(p10) for every target: refused without the role or the switch, accepted with the switch, or with the role through a team; <_>' -ForEach 'IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightLastChangedBy' {
+            $w = Reset-World $_ 'Before'; $w.BffAdmin = ''
+            Assert-Refused (Invoke-Apply $_) 'FAIL\s+\(p10\)'
+            (Invoke-Script $_).Output | Should -Match 'INFO\s+\(p10\) 0 of 1'
+            $w = Reset-World $_ 'Before'; $w.BffAdmin = ''; $w.AllowWrites = $true
+            $r = Invoke-Script $_ @{ Apply = $true; BffStoppedDuringApply = $true; $script:Switches[$_] = $true }
+            $r.Output | Should -Match 'OK\s+\(p10\) .*the operator states that the BFF is stopped while -Apply runs'
+            $r.ExitCode | Should -Be 0
+            $w = Reset-World $_ 'Before'; $w.BffAdmin = 'Team'
+            $r = Invoke-Apply $_
+            $r.Output | Should -Match 'OK\s+\(p10\) 1 of 1 BFF application user\(s\) hold System Administrator'
+            $r.ExitCode | Should -Be 0
+        }
+        It 'an empty answer about a column''s security fails -Verify and -Revert; it never counts as not secured (must fire)' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.Empty = @('sprk_ipright.sprk_stageid')
+            $r = Invoke-Script 'IpRightStatus' @{ Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_stageid was left as it is: whether .* could not be read'
+            $r.Output | Should -Match 'FAIL\s+Read is not proved for one column'
+            $r.Output | Should -Not -Match 'sprk_stageid is NOT field-secured'
+            $w.AllowWrites = $true
+            $r = Invoke-Script 'IpRightStatus' @{ Revert = $true; Apply = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'FAIL\s+sprk_ipright\.sprk_stageid could not be reverted'
+        }
+    }
+
+    Context 'a step that fails' {
         It 'a failed grant leaves its column unsecured, and the run stops' {
             $w = Reset-World 'IpRightStatus' 'Before'; $w.FailGrant = 'sprk_ipright.sprk_lifecycle'
-            (Invoke-Apply 'IpRightStatus').Error | Should -Match 'grant refused'
+            $r = Invoke-Apply 'IpRightStatus'
+            $r.Error | Should -Match 'grant refused'
+            $r.Output | Should -Match 'REVERTED sprk_ipright\.sprk_lifecycle is NOT field-secured again'
+            $r.Output | Should -Match 'STOPPED\. The columns that this run reported as DONE stay secured with their grants'
             $w.Secured['sprk_ipright.sprk_lifecycle'] | Should -BeFalse
             $w.Secured['sprk_ipright.sprk_stageid'] | Should -BeFalse
+            $w.Secured['sprk_ipright.sprk_closedreasonid'] | Should -BeTrue
+        }
+        It 'a secure write that was applied but whose answer was lost is rolled back (F1)' {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.Put['sprk_ipright.sprk_closedreasonid|True'] = 'LostAnswer'
+            $r = Invoke-Apply 'IpRightStatus'
+            $r.Error | Should -Match 'the answer was lost'
+            $r.Output | Should -Match 'REVERTED sprk_ipright\.sprk_closedreasonid is NOT field-secured again'
+            @($w.Secured.Values | Where-Object { $_ }).Count | Should -Be 0
+        }
+        It 'the recovery message names the column and both ways out when the rollback fails too: <Case>' -ForEach @(
+            @{ Case = 'the write answer was lost'; Change = { param($w) $w.Put['sprk_ipright.sprk_closedreasonid|True'] = 'LostAnswer'; $w.Put['sprk_ipright.sprk_closedreasonid|False'] = 'Refused' } }
+            @{ Case = 'a grant failed'; Change = { param($w) $w.FailGrant = 'sprk_ipright.sprk_closedreasonid'; $w.Put['sprk_ipright.sprk_closedreasonid|False'] = 'Refused' } }
+            @{ Case = 'the rollback was accepted and not applied'; Change = { param($w) $w.FailGrant = 'sprk_ipright.sprk_closedreasonid'; $w.Put['sprk_ipright.sprk_closedreasonid|False'] = 'Ignored' } }
+            @{ Case = 'the read after the rollback answers empty'; Change = { param($w) $w.FailGrant = 'sprk_ipright.sprk_closedreasonid'; $w.EmptyAfterWrite = @('sprk_ipright.sprk_closedreasonid') } }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Before'; & $Change $w
+            $r = Invoke-Apply 'IpRightStatus'
+            $r.Error | Should -Not -BeNullOrEmpty
+            $r.Output | Should -Match 'RECOVERY REQUIRED NOW . sprk_ipright\.sprk_closedreasonid may be field-secured WITHOUT its reader permission'
+            $r.Output | Should -Match 'fix the cause and re-run -Apply'
+            $r.Output | Should -Match 'run -Target IpRightStatus -Revert -Apply'
+            $r.Output | Should -Not -Match 'REVERTED sprk_ipright'
+        }
+        It 'a column that still reads as not secured after the lock is not DONE: it is rolled back (<Case>)' -ForEach @(
+            @{ Case = 'the write was accepted and not applied'; Change = { param($w) $w.Put['sprk_ipright.sprk_closedreasonid|True'] = 'Ignored' }; Pattern = 'still reads as not field-secured' }
+            @{ Case = 'the read answers empty'; Change = { param($w) $w.EmptyAfterWrite = @('sprk_ipright.sprk_closedreasonid') }; Pattern = 'could not be read \(empty answer\)' }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Before'; & $Change $w
+            $r = Invoke-Apply 'IpRightStatus'
+            $r.Error | Should -Match $Pattern
+            $r.Output | Should -Not -Match 'DONE\s+sprk_'
+            $w.Secured['sprk_ipright.sprk_closedreasonid'] | Should -BeFalse
+        }
+        It 'a re-run grants what is missing on a column that is already secured, and nothing else; when that fails it says how to recover' {
+            foreach ($id in 'Reader', 'Writer', 'OntologyProfileId') {
+                $w = Reset-World 'IpRightStatus' 'Locked'; $w.BffAdmin = 'Direct'; $key = "$($w[$id])|sprk_ipright.sprk_lifecycle"; $before = $w.Perms[$key]
+                $w.Perms.Remove($key)
+                $r = Invoke-Apply 'IpRightStatus'
+                $r.ExitCode | Should -Be 0
+                @($w.Writes) | Should -Be @('Post fieldpermissions', 'Post PublishXml')
+                foreach ($right in 'canread', 'cancreate', 'canupdate') { $w.Perms[$key][$right] | Should -Be $before[$right] }
+            }
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.BffAdmin = 'Direct'; $w.Perms.Remove("$($w.Reader)|sprk_ipright.sprk_lifecycle"); $w.FailGrant = 'sprk_ipright.sprk_lifecycle'
+            $r = Invoke-Apply 'IpRightStatus'
+            $r.Error | Should -Match 'grant refused'
+            $r.Output | Should -Match 'RECOVERY REQUIRED NOW . sprk_ipright\.sprk_lifecycle'
+        }
+        It '-Apply whose publish fails says so and how to finish' {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.PublishFails = $true
+            $r = Invoke-Apply 'IpRightStatus'
+            $r.Error | Should -Match 'publish refused'
+            $r.Output | Should -Match 'NOT PUBLISHED: .*re-run -Apply'
+            $r.Output | Should -Not -Match 'PASS: '
+        }
+        It '-Revert -Apply fails, goes on with the other columns, and says to re-run it: <Case> (must fire)' -ForEach @(
+            @{ Case = 'the write fails'; Change = { param($w) $w.Put['sprk_ipright.sprk_lifecycle|False'] = 'Refused' }; Pattern = 'FAIL\s+sprk_ipright\.sprk_lifecycle could not be reverted: write refused'; Left = 'sprk_ipright.sprk_lifecycle' }
+            @{ Case = 'the write is accepted and not applied'; Change = { param($w) $w.Put['sprk_ipright.sprk_lifecycle|False'] = 'Ignored' }; Pattern = 'FAIL\s+sprk_ipright\.sprk_lifecycle still reads as field-secured'; Left = 'sprk_ipright.sprk_lifecycle' }
+            @{ Case = 'the read-back answers empty'; Change = { param($w) $w.EmptyAfterWrite = @('sprk_ipright.sprk_lifecycle') }; Pattern = 'FAIL\s+sprk_ipright\.sprk_lifecycle could not be reverted: whether'; Left = $null }
+            @{ Case = 'the publish fails'; Change = { param($w) $w.PublishFails = $true }; Pattern = 'FAIL\s+the publish of sprk_ipright failed: publish refused'; Left = $null }
+            @{ Case = 'the Ontology writer''s permission cannot be removed'; Change = { param($w) $w.DeleteFails = $true }; Pattern = 'FAIL\s+sprk_ipright\.sprk_lifecycle is not field-secured, but .* could not be removed: .*delete refused'; Left = $null }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Locked'; & $Change $w; $w.AllowWrites = $true
+            $r = Invoke-Script 'IpRightStatus' @{ Revert = $true; Apply = $true }
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match $Pattern
+            $r.Output | Should -Match 'REVERT INCOMPLETE \(\d\): fix the cause, then re-run it'
+            $r.Output | Should -Not -MatchExactly 'REVERTED: '
+            foreach ($p in $w.Pairs) { $w.Secured[$p] | Should -Be ($p -eq $Left) }
+            if ($Left) { $w.Perms.ContainsKey("$($script:OntologyProfileId)|$Left") | Should -BeTrue -Because 'a column that is still secured keeps its writers' }
+            # Re-run once the cause is gone: it finishes what is left, and publishes.
+            $w.Put = @{}; $w.PublishFails = $false; $w.DeleteFails = $false; $w.EmptyAfterWrite = @(); $w.PublishXml = @()
+            $r = Invoke-Script 'IpRightStatus' @{ Revert = $true; Apply = $true }
+            $r.ExitCode | Should -Be 0
+            @($w.Secured.Values | Where-Object { $_ }).Count | Should -Be 0
+            @($w.Perms.Keys | Where-Object { $_ -like "$($script:OntologyProfileId)|*" }).Count | Should -Be 0
+            $w.PublishXml.Count | Should -Be 1
+        }
+        It '-Revert finds no row to remove where Dataverse removed the rows with the security, and never touches the other target''s rows' {
+            $w = Reset-World 'IpRightStatus' 'Locked'; $w.AllowWrites = $true; $w.RowsGoWithTheSecurity = $true
+            $w.Perms["$($script:OntologyProfileId)|sprk_ipright.sprk_keychangebyid"] = @{ canread = 4; cancreate = 0; canupdate = 4 }
+            (Invoke-Script 'IpRightStatus' @{ Revert = $true; Apply = $true }).ExitCode | Should -Be 0
+            @($w.Writes | Where-Object { $_ -like 'Delete *' }).Count | Should -Be 0
+            @($w.Perms.Keys) | Should -Be @("$($script:OntologyProfileId)|sprk_ipright.sprk_keychangebyid")
         }
     }
 
@@ -384,9 +754,35 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             $w.FormType = 6; $w.FormXml = @{ sprk_ipright = '<form><control id="a" datafieldname="sprk_stageid"/></form>' }
             (Invoke-Script 'IpRightStatus').Output | Should -Match 'forms on sprk_ipright: 0 of 1 can edit'
         }
-        It 'fails when no web resource was read: an empty scan proves nothing (must fire)' {
+        It 'fails when no web resource, or no form, was read: an empty scan proves nothing (must fire)' {
             $w = Reset-World 'IpRightStatus' 'Before'; $w.WebResources = @()
             Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p4\) no web resource was read'
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.NoForms = $true
+            Assert-Refused (Invoke-Apply 'IpRightStatus') 'FAIL\s+\(p4\) no form of sprk_ipright was read'
+        }
+        It 'refuses while <Case> (must fire)' -ForEach @(
+            @{ Case = 'an active workflow sets a column'; Process = @{ category = 0; statecode = 1; xaml = '<mxswa:SetEntityProperty Attribute="sprk_stageid" Entity="[e]" EntityName="sprk_ipright" Value="[v]" />' }; Pattern = 'FAIL\s+\(p4\) active workflow process-1 WRITES sprk_ipright\.sprk_stageid' }
+            @{ Case = 'an active business rule sets a column'; Process = @{ category = 2; statecode = 1; xaml = '<mcwb:SetAttributeValue Attribute="sprk_stageid" Entity="[e]" EntityName="sprk_ipright" />' }; Pattern = 'FAIL\s+\(p4\) active business rule process-1 WRITES sprk_ipright\.sprk_stageid' }
+            @{ Case = 'an active business rule sets a default'; Process = @{ category = 2; statecode = 1; xaml = '<mcwb:SetDefaultValue ControlId="sprk_stageid" />' }; Pattern = 'FAIL\s+\(p4\) active business rule process-1 WRITES sprk_ipright\.sprk_stageid' }
+            @{ Case = 'an active workflow has no definition'; Process = @{ category = 0; statecode = 1; xaml = '' }; Pattern = 'FAIL\s+\(p4\) active workflow process-1 was read without a definition' }
+            @{ Case = 'an active cloud flow has no client data'; Process = @{ category = 5; statecode = 1; xaml = '<x/>' }; Pattern = 'FAIL\s+\(p4\) active cloud flow process-1 was read without a definition' }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.Processes = @(@{ workflowid = 'process-1'; name = 'Maker Name'; primaryentity = 'sprk_ipright'; clientdata = '' } + $Process)
+            Assert-Refused (Invoke-Apply 'IpRightStatus') $Pattern
+        }
+        It 'an inactive process without a definition does not refuse; a web resource without content does' {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.Processes = @(@{ workflowid = 'process-1'; category = 0; statecode = 0; primaryentity = 'sprk_ipright'; xaml = ''; clientdata = '' })
+            (Invoke-Apply 'IpRightStatus').ExitCode | Should -Be 0
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.WebResources += @{ name = 'sprk_empty.js'; text = $null }
+            Assert-Refused (Invoke-Apply 'IpRightStatus') "FAIL\s+\(p4\) web resource 'sprk_empty\.js' was read without content"
+        }
+        It 'reads every page of the <Case> (must fire)' -ForEach @(
+            @{ Case = 'web resources'; Paged = '^webresourceset\?'; Change = { param($w) $w.WebResources += @{ name = 'sprk_page.html'; text = 'await x.updateRecord("sprk_ipright",i,{sprk_lifecycle:1})' } }; Pattern = "web resource 'sprk_page\.html' WRITES sprk_ipright" }
+            @{ Case = 'processes'; Paged = '^workflows\?'; Change = { param($w) $w.Processes = @(@{ workflowid = 'flow-1'; category = 5; primaryentity = 'none'; statecode = 1; xaml = ''; clientdata = '{"entityName":"sprk_iprights","item/sprk_lifecycle":1}' }) }; Pattern = 'active cloud flow flow-1 WRITES' }
+            @{ Case = 'forms'; Paged = '^systemforms\?'; Change = { param($w) $w.WebResources += @{ name = 'sprk_f.js'; text = 'c.getAttribute("sprk_stageid").setValue(null)' }; $w.FormXml = @{ sprk_ipright = '<form><formLibraries><Library name="sprk_f.js"/></formLibraries></form>' } }; Pattern = "web resource 'sprk_f\.js' WRITES a column of its form" }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.Paged = $Paged; & $Change $w
+            Assert-Refused (Invoke-Apply 'IpRightStatus') $Pattern
         }
         It 'a configuration row counts on a table of the target, or on a table that cannot be read, and not on another table' {
             $w = Reset-World 'IpRenewalRow' 'Before'
@@ -413,6 +809,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
         $engine = Join-Path $script:RepoRoot 'scripts' 'Set-DocumentPointerFieldSecurity.ps1'
         $common = @{ EnvironmentUrl = 'https://example.crm.dynamics.com'; BffApplicationIds = @($script:BffAppId) }
         { & $engine @common -Target InvoiceFamilyLinks -Revert } | Should -Throw '*apply to the IP targets only*'
+        { & $engine @common -Target InvoiceFamilyLinks -BffStoppedDuringApply } | Should -Throw '*apply to the IP targets only*'
         { & $engine @common -Target IpRightStatus -ListSystemAdministrators } | Should -Throw '*never names*'
         { & $engine @common -Target IpRightStatus -Revert -Verify } | Should -Throw '*separate modes*'
     }
@@ -430,6 +827,9 @@ Describe 'Find-IpColumnWriter.ps1: what a process sets' {
     }
     It '<Case>' -ForEach @(
         @{ Case = 'a classic workflow that sets the column fires'; Category = 0; Primary = 'sprk_event'; Xaml = '<mxswa:SetEntityProperty Attribute="sprk_stageid" Entity="[e]" EntityName="sprk_ipright" Value="[v]" />'; Data = ''; Want = 1 }
+        @{ Case = 'a business rule that sets the column''s value fires'; Category = 2; Primary = 'sprk_ipright'; Xaml = '<mcwb:SetAttributeValue Attribute="sprk_stageid" Entity="[e]" EntityName="sprk_ipright" />'; Data = ''; Want = 1 }
+        @{ Case = 'a business rule that sets the column''s default fires'; Category = 2; Primary = 'sprk_ipright'; Xaml = '<mcwb:SetDefaultValue ControlId="sprk_stageid" />'; Data = ''; Want = 1 }
+        @{ Case = 'a business rule that locks the column does not fire'; Category = 2; Primary = 'sprk_ipright'; Xaml = '<mcwb:SetDisplayMode ControlId="sprk_stageid" IsReadOnly="True" />'; Data = ''; Want = 0 }
         @{ Case = 'a workflow that sets the same column of another table does not fire'; Category = 0; Primary = 'sprk_ipright'; Xaml = '<mxswa:SetEntityProperty Attribute="sprk_stageid" Entity="[e]" EntityName="sprk_event" Value="[v]" />'; Data = ''; Want = 0 }
         @{ Case = 'a workflow that reads the column does not fire'; Category = 0; Primary = 'sprk_ipright'; Xaml = '<mxswa:GetEntityProperty Attribute="sprk_stageid" Entity="[e]" EntityName="sprk_ipright" Value="[v]" />'; Data = ''; Want = 0 }
         @{ Case = 'a flow that only filters on the column does not fire'; Category = 5; Primary = 'none'; Xaml = ''; Data = '{"entityName":"sprk_iprights","$filter":"sprk_stageid eq null"}'; Want = 0 }
