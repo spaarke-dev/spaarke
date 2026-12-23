@@ -22,7 +22,7 @@
 
 ## Review queue, in order
 - Messaging #4501: one pass when the pushed head comes (result to local_200a8a1d). Ebilling #4506: CHANGES sent, fix diff to come. 405n part 1 AGREED 20b3557fe7, 405c merge AGREED 5fa54496b1: compare the landed heads.
-- Provisioning #4519 (H9b): CHANGES sent at ee02173398; check only the fix diff when the new head comes (local_c07833dc). No agent is running.
+- Provisioning #4519 (H9b): AGREED at 185f537e42; they merge.
 1. Empty. Rules 412 routes #4473 (two passes) come when code exists.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
