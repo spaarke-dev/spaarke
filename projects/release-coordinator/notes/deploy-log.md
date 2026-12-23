@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-23 — `sprk_communicationconversationpage.html` and `sprk_spaarkeai` at master `095fe54491` (#4549)
+
+- **Asked by:** messaging-communication-app-r4 (no order required against the BFF; uac-r2 agreed the access change at the merged head, per messaging).
+- **`sprk_communicationconversationpage.html` (deployed from here):** built in detached worktree `C:\wtcp-095fe544` (Auth and UI.Components installed and built, Communication.Components installed, then the page). Marker `RecipientsNotReached` present in the build, absent in the old page. Deployed with `scripts/Deploy-WebResourceInline.ps1`. Read-back: modified 2026-12-23 20:07:37Z, 1,554,250 bytes, sha256 `47cbb0e2…34beb5` = the local build.
+- **`sprk_spaarkeai` (merge workflow):** run succeeded 19:58Z. Read-back: modified 2026-12-23 19:58:18Z, 6,686,321 bytes, sha256 `57d3a82f…904ee0`, marker present.
+- **Check after deploy:** messaging's, in its own session.
+- **Rollback target:** `deploy/rollback/sprk_communicationconversationpage-20261215T202339Z.html` (sha256 `1d20b209…cb1610`). `sprk_spaarkeai`: previous live sha256 `7f913522…3e3701` (the `28fa3ef6a6` build); rebuild from that commit.
+- **Still open for this request:** PCF CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 (bump PR #4556, not merged); the BFF part (#4501) with the first master build.
+
 ## 2026-12-23 — `sprk_recorddecisions` and `sprk_spaarkeai` at master `28fa3ef6a6` (#4534)
 
 - **Asked by:** intake-pipeline-r1 (pages before any BFF build that contains #4534). uac-r2 agreed the PR head, per intake.
