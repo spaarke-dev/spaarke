@@ -423,6 +423,32 @@ public sealed class IpStageChangeNonRoutineCloseTests
         Problem(await Change(AbandonClose), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADuplicateWhoseReReadIsCancelled_KeepsThe409_OrRethrowsTheCallersCancellation(bool byTheCaller)
+    {
+        using var request = new CancellationTokenSource();
+        TransactionFaults(unchecked((int)0x80040237));
+        _caller.OnGet = path =>
+        {
+            if (path != $"sprk_iprights({RightId:D})?$select=versionnumber")
+                return null;
+            if (byTheCaller)
+                request.Cancel();
+            throw new TaskCanceledException("scripted: the call timed out");
+        };
+
+        var act = () => Change(AbandonClose, ct: request.Token);
+
+        if (byTheCaller)
+            await act.Should().ThrowAsync<OperationCanceledException>();
+        else
+            Problem(await act(), StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict);
+        _writes.Should().BeEmpty();
+        _h.Created.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task AStrayRecordAtTheDerivedId_WithTheRightUnchanged_Is500CloseBlockedByExistingRecord_NotTheReloadAndRetry409()
     {

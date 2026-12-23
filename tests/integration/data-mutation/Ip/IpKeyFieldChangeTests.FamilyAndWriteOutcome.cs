@@ -198,4 +198,29 @@ public partial class IpKeyFieldChangeTests
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyAsync_AChildCheckIsCancelled_IsCheckFailed_OrRethrowsTheCallersCancellation(bool byTheCaller)
+    {
+        ScriptChild(allowedParentCodes: "TEST-PAT-UP,OTHER-PAT-UP");
+        using var request = new CancellationTokenSource();
+        _caller.OnGet = path =>
+        {
+            if (!path.StartsWith($"sprk_ipfilingtype_refs({ChildFilingType:D})", StringComparison.Ordinal))
+                return null;
+            if (byTheCaller)
+                request.Cancel();
+            throw new TaskCanceledException("scripted: the call timed out");
+        };
+
+        var act = () => ChangeWith(new { sprk_filingtypeid = OtherFilingType.ToString("D") }, null, request.Token);
+
+        if (byTheCaller)
+            await act.Should().ThrowAsync<OperationCanceledException>();
+        else
+            Problem(await act(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        _caller.Patches.Should().BeEmpty();
+    }
 }
