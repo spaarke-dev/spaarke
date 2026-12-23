@@ -423,6 +423,21 @@ public sealed class TimelineProjectionTests
         Assert.All(later.Items.Where(i => !i.MemberKey.EndsWith("/do-not-pay", StringComparison.Ordinal)), i => Assert.Null(i.ClosedOutcome));
     }
 
+    [Fact(DisplayName = "405c must-fire: a later period the client does not renew ends the projection, although the series has another period inside the horizon")]
+    public void DoNotRenew_FromALaterPeriod_EndsTheProjectionThere()
+    {
+        TimelineProjection Project(string instruction) => TimelineProjector.Project(
+            Context(Instructed(InForce("2025-02-18"), "ENGINE_MANAGED", instruction, 2), [Maintenance()], [RecordedGrant("2025-02-18")]), Settings("P20Y", 20));
+
+        Assert.Contains(Project("ASK").Items, i => i.MemberKey == "period:3"); // the premise: period 3 exists and is inside the horizon
+
+        var projection = Project("DO_NOT_RENEW");
+        Assert.Equal(
+            ["period:1", "period:1/due", "period:1/grace", "period:2", "period:2/do-not-pay", "period:2/due", "period:2/grace"],
+            projection.Items.Select(i => i.MemberKey).Order(StringComparer.Ordinal));
+        Assert.Empty(projection.Diagnostics);
+    }
+
     [Fact(DisplayName = "405c: an open period the client does not renew is real, so nothing at all is projected (no later period)")]
     public void DoNotRenew_OpenPeriod_ProjectsNothing()
     {

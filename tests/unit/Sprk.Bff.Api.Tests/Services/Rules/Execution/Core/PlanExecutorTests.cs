@@ -465,7 +465,7 @@ public sealed class PlanExecutorTests
     private PlanExecutor Executor(GateSettings settings, params IOutcomeHandler[] handlers) =>
         new(new OutcomeHandlerRegistry(handlers), _store, settings, NullLogger<PlanExecutor>.Instance);
 
-    /// <summary>A RaiseRenewal stand-in: IP confirms the abandonment (W3 cannot answer it yet).</summary>
+    /// <summary>A RaiseRenewal stand-in that answers as W3 does when W5 confirms the abandonment; W5's own answer is in <c>DoNotRenewExecutionTests</c>.</summary>
     private static RecordingHandler Confirming() =>
         new(IntentKind.RaiseRenewal) { Answer = OutcomeApplyResult.Done with { PeriodStanding = IpRenewalPeriodStanding.StandingAbandoned } };
 

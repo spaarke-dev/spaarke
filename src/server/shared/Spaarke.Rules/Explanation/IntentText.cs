@@ -132,15 +132,22 @@ internal static class IntentText
         }
     }
 
-    /// <summary>Which of the period's two alternatives the Task is, and when it is the one created (task 405c). The first line under the Task, so a cut explanation keeps it.</summary>
+    /// <summary>
+    /// Which of the period's two alternatives the Task is, and what one execution does with them (task 405c). It must be true in every state the
+    /// executor can meet, so it names the exceptions; the executor's own remarks are the table. The first line under the Task, so a cut
+    /// explanation keeps it: keep it short.
+    /// </summary>
     private static string AlternativeLine(PlanAlternative alternative) => alternative switch
     {
         PlanAlternative.DoNotPayRecord =>
-            "One of two possibilities for this period: created only if the IP record confirms that the renewal is abandoned. If the IP record does not confirm it, the open Tasks are created instead. If the period is already finished in the IP record, neither is created",
+            "One of two possibilities for this period. An execution creates this closed record only if the IP module confirms that the renewal is abandoned. Without that confirmation, or when renewals are not switched on in this environment, it creates the open Tasks. " + AlternativeExceptions,
         PlanAlternative.OpenTasks =>
-            "One of two possibilities for this period: created if the IP record does not confirm that the renewal is abandoned. If the IP record confirms it, the closed do-not-pay record is created instead. If the period is already finished in the IP record, neither is created",
+            "One of two possibilities for this period. An execution creates the open Tasks if the IP module does not confirm that the renewal is abandoned, or when renewals are not switched on in this environment. With that confirmation it creates the closed do-not-pay record. " + AlternativeExceptions,
         _ => throw new ExplanationException("The alternative is not one of DoNotPayRecord or OpenTasks."),
     };
+
+    private const string AlternativeExceptions =
+        "Open Tasks of this plan that already exist are kept, and the record is then not created. If the period is already finished in the IP record, the IP module refuses it or cannot answer, or a setting holds Tasks for a person to confirm, neither is created. A later execution may find another answer, so both can come to exist";
 
     /// <summary>
     /// The due date and, when the intent carries the roll data, the roll as a sentence: "Due Monday 1 Mar 2027. Computed 28 Feb 2027,

@@ -524,8 +524,8 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
 
         var lines = result.Content.OfType<TextContentBlock>().Single().Text.Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToList();
         lines.Should().HaveCount(3);
-        lines[0].Should().EndWith(", one of two possibilities for this period (at most one is created)");
-        lines[1].Should().EndWith(", one of two possibilities for this period (at most one is created)");
+        lines[0].Should().EndWith(", one of two possibilities for this period (one execution creates at most one; a later one may create the other)");
+        lines[1].Should().EndWith(", one of two possibilities for this period (one execution creates at most one; a later one may create the other)");
         lines[2].Should().Be("- CreateTask, PAT.MAINT.FEE, due 2026-12-14, rule US-PAT-MAINT-FEE v1, gate Auto");
     }
 

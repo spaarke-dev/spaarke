@@ -154,8 +154,8 @@ public sealed class ProjectedItem
     public ContentCompletionOutcome? ClosedOutcome { get; init; }
 
     /// <summary>
-    /// The side of a Task of a period the client does not renew (<see cref="CreateTaskIntent.Alternative"/>): both sides are listed, and one at
-    /// most becomes real. Null for every other item.
+    /// The side of a Task of a period the client does not renew (<see cref="CreateTaskIntent.Alternative"/>): both sides are listed, and one
+    /// execution makes one of them real at most. Null for every other item.
     /// </summary>
     public PlanAlternative? Alternative { get; init; }
 

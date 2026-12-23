@@ -4,7 +4,7 @@
     <title>The planner follows renewal scope and do-not-renew; the closed do-not-pay record Task</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>Branch from work/spaarke-ip-module-r1 at or after 2b74fa1f7b (405a merged). Lands on IP's branch after uac-r2 AGREE (owner 2026-12-22)</gate>
-    <status>not-started</status>
+    <status>in-progress</status>
     <rigor>FULL</rigor>
     <rigor-reason>bff-api; changes what the engine plans for every renewal; uac-r2 two Opus passes.</rigor-reason>
     <model-tier>opus</model-tier>
@@ -17,9 +17,9 @@
     <estimated-effort>8-12 hours</estimated-effort>
   </metadata>
 
-  <prompt>Teach the pure cycle planner two things it ignores today: the right's renewal scope (asset.renewalScope.code, contract 1.5.0) and a do-not-renew standing instruction, whose period gets one closed record Task instead of open Tasks. Prove with tests that the planner already follows a period's latest decision through the renewal facts (Abandon stops the series; a reversed Abandon resumes it), and fix it where it does not.</prompt>
+  <prompt>Teach the pure cycle planner two things it ignores today: the right's renewal scope (asset.renewalScope.code, contract 1.5.0) and a do-not-renew standing instruction, whose period carries one closed record Task and its ordinary open Tasks as two alternatives, of which one execution creates one at most. Prove with tests that the planner already follows a period's latest decision through the renewal facts (Abandon stops the series; a reversed Abandon resumes it), and fix it where it does not.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in .NET 10 and pure rule evaluation.</role>
-  <goal>OFF plans nothing and says so; MONITOR_ONLY plans the period row and the due and grace Tasks without an instruction Task; DO_NOT_RENEW plans the period row and one Task created already closed; every other plan is byte-identical to today's.</goal>
+  <goal>OFF plans nothing and says so; MONITOR_ONLY plans the period row and the due and grace Tasks without an instruction Task; DO_NOT_RENEW plans the period row and two marked alternatives, one Task created already closed or the ordinary open due and grace Tasks; every other plan is byte-identical to today's.</goal>
 
   <context>
     <background>FR-04. Read first: notes/ip-064-answers.md R5, R6 and "Owner decisions (2026-12-19)" items 2 and 3; notes/renewal-decision-changes-design.md D2; notes/task-405-split.md "IP agreements". Owner's words on do not renew: "Only show the task that the renewal was set to do not pay; future renewals and their tasks are deleted; this gives a record of the do not pay instruction." IP already supplies renewalScope (IpFactReadModel.RenewalScope); no engine code reads it. IP must not merge to master before this task, or a MONITOR_ONLY right gets an instruction Task.</background>
@@ -36,7 +36,7 @@
 
   <constraints>
     <constraint source="scope (R6)">Read asset.renewalScope.code first, for every CycleSchedule plan. OFF: a new CyclePlanKind.ScopeOff, no intent, one informational diagnostic. MONITOR_ONLY: RaiseRenewal, /due and /grace; no /instruction; the standing instruction is ignored (the provider decides), so DO_NOT_RENEW under MONITOR_ONLY creates no record Task. ENGINE_MANAGED: as today. A missing fact is CyclePlanKind.Missing (fail closed). An unknown code plans nothing (treated as OFF, with its own diagnostic text).</constraint>
-    <constraint source="do not renew (owner 2026-12-19, item 2)">When DO_NOT_RENEW decides the period (the planner's existing fromPeriod test): plan RaiseRenewal, then one Task and nothing else: no /instruction, /due or /grace. The record Task has its own member key period:N/do-not-pay, the cycle's due Task type and the period's due date, and is created closed with outcome Abandoned, cause Action, the system as closer, no reminders and no notice. It never counts as open work, so the miss sweep, the open-block count and reminders never see it. PAY_AUTO keeps its due Task; PAID_OTHER_CHANNEL behaves as today.</constraint>
+    <constraint source="do not renew (owner 2026-12-19, item 2)">When DO_NOT_RENEW decides the period (the planner's existing fromPeriod test): plan RaiseRenewal, then the two marked alternatives of the "alternatives" constraint below, and no /instruction: the closed record Task, and the ordinary open /due and /grace. (Changed by uac-r2 on 2026-12-22; first written as the record Task alone.) The record Task has its own member key period:N/do-not-pay, the cycle's due Task type and the period's due date, and is created closed with outcome Abandoned, cause Action, the system as closer, no reminders and no notice. It never counts as open work, so the miss sweep, the open-block count and reminders never see it. PAY_AUTO keeps its due Task; PAID_OTHER_CHANNEL behaves as today.</constraint>
     <constraint source="created closed">It must never be observable as open: create it closed in one Dataverse write, or create and close in one transaction. Verify against the write path whether sprk_event accepts a closed status on create; do not guess. If neither is possible, stop and report. A retry finds the claim and changes nothing. The stored plan must round-trip the new field, and a plan stored before this change must still load.</constraint>
     <constraint source="405a cascade">A refused RaiseRenewal refuses every period:N/ intent, so the record Task too (prove it with a test; keep the "/" in the member key).</constraint>
     <constraint source="latest decision (D2)">The planner reads decisions only through IP's trusted facts (lastRecordedPeriod, lastPaidPeriod, openPeriodNumber), never a decision column. Tests: period 3 abandoned plans nothing; reversed (3 open again) plans 3 again; then paid plans 4; on hold plans 3.</constraint>
@@ -65,7 +65,7 @@
     <criterion testable="true">Negative: an OFF right gets no intent, so no W3 call and no Task, and one informational diagnostic.</criterion>
     <criterion testable="true">MONITOR_ONLY gives RaiseRenewal, /due and /grace and no /instruction, whatever the standing instruction says.</criterion>
     <criterion testable="true">A missing renewalScope plans nothing and reports the missing fact.</criterion>
-    <criterion testable="true">DO_NOT_RENEW for the period gives RaiseRenewal and exactly one closed record Task; a period below fromPeriod is planned as today.</criterion>
+    <criterion testable="true">DO_NOT_RENEW for the period gives RaiseRenewal, exactly one closed record Task marked DoNotPayRecord, and the ordinary /due and /grace marked OpenTasks, with no /instruction; one execution creates one side at most; a period below fromPeriod is planned as today.</criterion>
     <criterion testable="true">The record Task is stored closed, Abandoned, closed by the system; a second delivery creates nothing; the miss sweep and open-work queries do not return it.</criterion>
     <criterion testable="true">A refused period (for example ip_renewal.after_abandon) creates no record Task.</criterion>
     <criterion testable="true">Abandon, reversal, payment and hold plan as the latest-decision constraint says.</criterion>

@@ -998,6 +998,19 @@ public sealed class CycleScheduleTests
         Assert.Equal(Members(plan), Members(Run(Instructed(), Without(Scoped("MONITOR_ONLY"), InstructionCode, InstructionFrom))));
     }
 
+    [Theory(DisplayName = "405c must-fire: a Monitor only plan of a rule with no instruction Task type is the plan made before task 405c, byte for byte (the pinned plan), whatever the instruction says")]
+    [InlineData("ASK")]
+    [InlineData("PAY_AUTO")]
+    [InlineData("DO_NOT_RENEW")]
+    [InlineData("PAID_OTHER_CHANNEL")]
+    public void Scope_MonitorOnly_NoInstructionTaskType_PlansTheSameBytes(string instruction)
+    {
+        var plan = Run(Maintenance(), Scoped("MONITOR_ONLY", instruction));
+
+        Assert.Equal(PlanJson.Canonical(Run(Maintenance(), Scoped("ENGINE_MANAGED"))), PlanJson.Canonical(plan));
+        Assert.Equal(EligiblePlanHash, PlanJson.Hash(plan));
+    }
+
     [Theory(DisplayName = "405c must-fire: a missing renewal scope (absent or null) plans nothing and names the fact")]
     [InlineData(true)]
     [InlineData(false)]
