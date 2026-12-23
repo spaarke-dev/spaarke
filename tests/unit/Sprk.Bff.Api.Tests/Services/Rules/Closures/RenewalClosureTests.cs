@@ -605,6 +605,26 @@ public sealed class RenewalClosureTests
         _r.Rig.Claims.Rows.Keys.Should().Equal(ActionKey);
     }
 
+    [Fact(DisplayName = "408b B1 must-fire: a renewal Task whose right is rewritten between the check and the write is 409 row_changed; the Task, its closure record and IP are left as they were")]
+    public async Task RightChangedBeforeTheWrite_Is409()
+    {
+        var production = ClosureRight.Over(_r.Rig.Dataverse.Object);
+        var service = _r.Rig.Service(async (row, action, right, app, ct) =>
+        {
+            var answer = await production(row, action, right, app, ct);
+            _r.Rig.Rows[DueTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
+            return answer;
+        });
+
+        var result = await service.CloseAsync(DueTask, ClosureTestRig.Request(completedDate: ClosureTestRig.Today), _r.Rig.Caller(), bulk: false, "corr-408b", CancellationToken.None);
+
+        (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((409, ClosureCodes.RowChanged));
+        NothingWritten();
+        _r.Rig.Transactions.Should().Be(0, "the closure record is completed only in the Task's own transaction");
+        _r.IpWrites.Should().Be(0);
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Open);
+    }
+
     [Fact(DisplayName = "405b must-fire: a repeat on a Task whose engine right is not the right the close is about is 422; IP is not read or told and no Action is recorded")]
     public async Task Repeat_AnotherEngineRight_IsRefused()
     {
@@ -785,6 +805,8 @@ public sealed class RenewalClosureTests
             CompletedDate = ClosureTestRig.Today,
             ClosedOn = ClosureTestRig.Today,
             ClosedBy = ClosureTestRig.Person,
+            ExpectedSourceActionId = ClosureTestRig.SourceAction,
+            ExpectedRightId = ClosureTestRig.Right,
         };
         var route = new EngineRunRoute(EngineRunKind.Closure, Guid.NewGuid());
 

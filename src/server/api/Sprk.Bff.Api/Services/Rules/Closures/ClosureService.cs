@@ -25,7 +25,7 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// the caller's Read and Write on the Task's source Action, as the caller (task 409c: 403
 /// <see cref="ClosureCodes.SourceActionNotWritable"/>, the same for an absent Action, #4436), then the origin check below; (3) the
 /// right (<see cref="ClosureRight"/>, task 408b B1), BEFORE any write: the Task's own stamped right that cannot be trusted is
-/// <see cref="ClosureCodes.Unavailable"/> (503), an Action without the same right 422 <see cref="ClosureCodes.RightLinkMismatch"/>, and only then a request
+/// <see cref="ClosureCodes.RightUnavailable"/> (503), an Action without the same right 422 <see cref="ClosureCodes.RightLinkMismatch"/>, and only then a request
 /// that names another right the uniform 404; the write in (7) asks the row's right again;
 /// (4) the release (catalog outcome valid for the Task type, 400; the member's close mode and class, design 8.7); (5) an already-closed Task:
 /// the same outcome again is a 200 that re-runs the enqueue, another outcome is 409; (6) the siblings, each checked as the caller (403
@@ -201,6 +201,10 @@ internal sealed partial class ClosureService
             case ClosureRightCheck.RequestMismatch:
                 _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the close names a right that is not the Task's; nothing written.", taskId);
                 return ClosureResult.Refused(ClosureRefusal.NotFound);
+            case ClosureRightCheck.NoTrustedRight:
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: it has no trusted right of its own; nothing written.", taskId);
+                return ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.RightUnavailable,
+                    "The Task cannot be closed here: it does not carry a right the server can trust.");
             default:
                 _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its right cannot be confirmed on the server; nothing written.", taskId);
                 return ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable,

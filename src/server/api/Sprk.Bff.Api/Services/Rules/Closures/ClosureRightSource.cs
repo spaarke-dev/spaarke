@@ -9,8 +9,11 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// <summary>What the server found about the right a close or a confirm is about (task 408b B1).</summary>
 internal enum ClosureRightCheck
 {
-    /// <summary>The row has no right of its own that can be trusted, or its Action could not be read: 503.</summary>
+    /// <summary>No source, or the Action is gone since the origin check: 503, and the same request again may get another answer.</summary>
     Unavailable,
+
+    /// <summary>The row has no right of its own that can be trusted: 503 with its own code, because the same request again gets the same answer.</summary>
+    NoTrustedRight,
 
     /// <summary>The row's right and its source Action's are not the same one, or the Action has none: 422, whatever right the request names.</summary>
     LinkMismatch,
@@ -61,7 +64,7 @@ internal static class ClosureRight
         IGenericEntityService dataverse, Entity row, Guid sourceAction, Guid requestedRight, Guid app, CancellationToken ct)
     {
         if (EngineEventColumns.ReadEngineRight(row, app).RightId is not { } own)
-            return ClosureRightCheck.Unavailable;
+            return ClosureRightCheck.NoTrustedRight;
 
         var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(ActionColumns), TopCount = 1 };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, sourceAction);

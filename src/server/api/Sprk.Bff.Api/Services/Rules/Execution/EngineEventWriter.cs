@@ -236,13 +236,13 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     public Guid? ExpectedRunId { get; init; }
 
     /// <summary>
-    /// Task 409c, a close only: the source Action (<c>sprk_sourceaction</c>) the caller was checked on. <see langword="null"/>: not checked. A row
+    /// Task 409c, a close only: the source Action (<c>sprk_sourceaction</c>) the caller was checked on. Required on a close (<see langword="null"/> is a malformed one). A row
     /// that names another one in the read the write is bound to is refused <see cref="EngineEventWriter.MatchKeyChangedCode"/>.
     /// </summary>
     public Guid? ExpectedSourceActionId { get; init; }
 
     /// <summary>
-    /// Task 408b B1, a close only: the right the close confirmed the row is about. <see langword="null"/>: not checked. A row that is not trusted to be about
+    /// Task 408b B1, a close only: the right the close confirmed the row is about. Required on a close (<see langword="null"/> is a malformed one). A row that is not trusted to be about
     /// it (<see cref="EngineEventColumns.IsTrustedRowAbout"/>) in the read the write is bound to is refused <see cref="EngineEventWriter.MatchKeyChangedCode"/>.
     /// </summary>
     public Guid? ExpectedRightId { get; init; }
@@ -1221,10 +1221,15 @@ internal sealed class EngineEventWriter
         return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
     }
 
-    /// <summary>Task 409a: a close names a person, a valid outcome with its own status, a date exactly with Completed, and no field member.</summary>
+    /// <summary>
+    /// Task 409a: a close names a person, a valid outcome with its own status, a date exactly with Completed, and no field member. Task 408b B1: and the source
+    /// Action and the right it was checked on, so a caller cannot leave out what the write is checked against.
+    /// </summary>
     private static bool IsCloseShape(EngineEventUpdate close) =>
         close.EventId != Guid.Empty
         && close.ClosedBy is { } person && person != Guid.Empty
+        && close.ExpectedSourceActionId is { } action && action != Guid.Empty
+        && close.ExpectedRightId is { } right && right != Guid.Empty
         && close.CompletionOutcome is { } outcome && CloseOutcomeChoices.Contains(outcome)
         && close.StatusCode == ClosureStatusFor(outcome)
         && (close.CompletedDate is not null) == (close.StatusCode == EventStatusCode.Completed)

@@ -5,7 +5,7 @@ Base: `work/spaarke-ip-module-r1` at 838ad402c7. Rulings: uac-r2, 2026-12-22. Th
 ## What decides
 | Step | Check | Answer when it fails |
 |---|---|---|
-| a | The right stamped on the Task or held item, read only through `EngineEventColumns.ReadEngineRight` (K3) | 503 `rules.closure.unavailable` |
+| a | The right stamped on the Task or held item, read only through `EngineEventColumns.ReadEngineRight` (K3) | 503 `rules.closure.right_unavailable` (its own code: trying again does not help) |
 | b | Its source Action's right (`EvaluateActionJobHandler.ActionRightOfAsync`) is the same one | 422 `rules.closure.right_link_mismatch`, the same whatever right the request names |
 | c | The request names that right | the uniform 404 |
 | write | The row is still trusted to be about that right, in the read the conditional write is bound to (`EngineEventWriter.IsStillAboutAsync`, one place; 405h replaces it) | 409 `rules.closure.row_changed`, nothing written |
@@ -16,16 +16,24 @@ The caller's checks (internal, Write on the Task, 409c's Read/Write on the sourc
 - **A source of the closure service's own** (`ClosureRight`, `ClosureRightSource`). The interactive seam takes no row, and an Action's `sprk_regardingipright` can be written by a person, so it cannot decide alone.
 - **A sibling that is not trusted to be about the Task's right is left open and reported** (`sibling_right_mismatch` in `siblingsNotClosedCode`); the Task still closes, as for a sibling the plan does not name.
 - **A person's Action** (no engine mark at all) agrees through its link. An Action with any engine mark that fails K3 is the 422: three fixtures of the 409a "coordinator correction" test had half-marked rows and now use a real person's row; the half-marked ones are must-fire cases in `ClosureRightTests`.
-- **`EngineEventConfirm.ExpectedRightId` is `required`**, so a new caller cannot leave the check out.
+- **`EngineEventConfirm.ExpectedRightId` is `required`**, so a new caller cannot leave the check out; a close without `ExpectedSourceActionId` and `ExpectedRightId` is malformed and refused by the writer.
 
 ## Guards changed
 - `RightSourceWiringGuardTests`: exactly one setter (`RulesModule.AddClosures`, on `ClosureService`); a `ClosureRightSource` is built only inside `ClosureRight`; `ClosureRight.Over` has one caller. It still fires on any interactive setter.
 - `EngineRightStampGuardTests`: `ClosureRightSource.cs` may name the stamp (reads only); `EngineEventWriter` joins the owner checkers (reads only).
 
 ## Known limits
-- A person with Write on both rows who rewrites the Task's stamp and the Action's right to the same other right makes them agree. The stamp column is not field-secured yet (task 700 §8); 405h's seal closes it.
-- The writer re-checks the row, not the Action: an Action whose right changes between the check and the write is not seen. The completion enqueuer and the evaluate job each check the right again.
-- Rows made before the stamp existed answer 503. DEV data was not checked.
+- A person with Write on both rows who rewrites the Task's stamp and the Action's right to the same other right makes them agree, and a close naming that right then goes through: its completion Action, and for a renewal Task IP's paid mark, are about that right. A confirm and a block close with siblings do not (the engine's own run must be for the same right). The stamp column is not field-secured yet (task 700 §8); 405h's seal closes it, so 405h belongs before the renewals switch (asked of uac-r2).
+- The writer re-checks the row, not the Action: an Action whose right changes between the check and the write is not seen. The completion enqueuer and the evaluate job each check what they read again.
+- A 409 at the write leaves the confirmation's or the renewal's own run row open, as before this task; no Task is changed.
+- Rows made before the stamp existed answer 503 `right_unavailable`. DEV data was not checked.
+
+- **An Action re-filed to another right blocks its open Tasks.** The regarding lock covers engine and system Actions only, so a person's Action, or one IP records, can be corrected from right R1 to R2. Its Tasks stay stamped R1, and every close of them, NotApplicable included, is then the 422. This follows the ruling (freeze, flag, void and re-docket), but nothing voids those Tasks yet: asked of uac-r2.
+
+## Evidence
+- Two Opus reviews (authorization; behaviour on real data) of 7da4587a3b: no route to a write without an established right. Fixed after them: the writer refuses a close that does not name the expected Action and right; `right_unavailable` has its own code and sentence; the note about siblings left open is true for every cause; a bulk retry never turns a closed Task into "Not closed"; stale text; tests for the registration, a confirm under a person's Action and a renewal close whose right changes before the write.
+- Seeding proofs, each check removed in turn (red tests of `ClosureRightTests`' 28): the row's stamp 3, the Action's right 13, the request's right 3, the sibling's right 2, the write-time check of a close 2 and of a confirm 1, not passing the expected right 2, not reading the owner columns in the writer 5.
+- CVE scan: no vulnerable package; no package file changed.
 
 ## Placement (CLAUDE.md §10)
 In the BFF, in the request that closes the Task: it reads Dataverse app-only after the caller's checks. No endpoint, package, table or column is added.

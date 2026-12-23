@@ -32,7 +32,7 @@ namespace Sprk.Bff.Api.Api.Rules;
 //      409c), asked before the origin check, the right seam and any write; an absent Action, no Read, no Write or a fault is one 403
 //      rules.closure.source_action_not_writable, naming no Action. A bulk close remembers a refusal (never an allow) per Action for the request.
 // The service then confirms the right, app-only and before any write (ClosureRight, task 408b B1): the one stamped on the row itself must be trusted (503
-// rules.closure.unavailable), be its source Action's too (422 rules.closure.right_link_mismatch, whatever right the body names) and be the body's (the
+// rules.closure.right_unavailable), be its source Action's too (422 rules.closure.right_link_mismatch, whatever right the body names) and be the body's (the
 // uniform 404). Errors are ProblemDetails with a
 // stable errorCode (ADR-019); logs carry ids and codes only (ADR-015).
 public static partial class RulesEndpoints

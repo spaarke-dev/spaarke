@@ -23,9 +23,27 @@
  */
 
 import * as React from 'react';
-import { Badge, Button, Input, MessageBar, MessageBarBody, Spinner, Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
+import {
+  Badge,
+  Button,
+  Input,
+  MessageBar,
+  MessageBarBody,
+  Spinner,
+  Text,
+  makeStyles,
+  mergeClasses,
+  tokens,
+} from '@fluentui/react-components';
 import { DocketOutcomePicker, NO_OUTCOMES_MESSAGE } from './DocketOutcomePicker';
-import { browserToday, bulkItemState, closeNotes, messageForBulkItem, needsCompletionDate, outcomeLabel } from './docketClosingService';
+import {
+  browserToday,
+  bulkItemState,
+  closeNotes,
+  messageForBulkItem,
+  needsCompletionDate,
+  outcomeLabel,
+} from './docketClosingService';
 import type { DocketBulkItemResult, DocketBulkResult, DocketClosingService } from './docketClosingService';
 
 const useStyles = makeStyles({
@@ -119,7 +137,8 @@ const FailedBadge: React.FC<{ row: DocketBulkItemResult }> = ({ row }) => {
 };
 
 export const NO_SELECTION_MESSAGE = 'Select one or more Tasks to close.';
-export const NO_COMMON_OUTCOME_MESSAGE = 'The selected Tasks have no outcome in common. Select Tasks of one kind and try again.';
+export const NO_COMMON_OUTCOME_MESSAGE =
+  'The selected Tasks have no outcome in common. Select Tasks of one kind and try again.';
 
 /** The outcomes every Task allows, in the first Task's order; empty when any Task has none to offer. */
 export function commonOutcomes(tasks: readonly BulkCloseTask[]): string[] {
@@ -161,7 +180,9 @@ export const BulkQuickClose: React.FC<BulkQuickCloseProps> = ({ service, tasks, 
   const submit = React.useCallback(async () => {
     if (chosen === null || tasks.length === 0) return;
     setState({ kind: 'busy' });
-    const answer = await service.closeBulk(tasks.map(task => ({ taskId: task.taskId, outcome: chosen, rightId: task.rightId })));
+    const answer = await service.closeBulk(
+      tasks.map(task => ({ taskId: task.taskId, outcome: chosen, rightId: task.rightId }))
+    );
     if (!answer.ok) {
       setState({ kind: 'failed', message: answer.message });
       return;
@@ -187,8 +208,17 @@ export const BulkQuickClose: React.FC<BulkQuickCloseProps> = ({ service, tasks, 
     setState(prev => {
       if (prev.kind !== 'done') return prev;
       if (!answer.ok) return { ...prev, resending: false, resendFailed: answer.message };
-      const answered = answer.value.items;
-      return { ...prev, resending: false, rows: prev.rows.map(row => answered.find(next => next.taskId === row.taskId) ?? row) };
+      // A Task that was closed stays closed: a retry refused before the server looks at the Task's state must not turn its row into "Not closed".
+      // The row keeps its state, and the new reason is shown above the list.
+      let kept: string | null = null;
+      const updated = prev.rows.map(row => {
+        const next = answer.value.items.find(item => item.taskId === row.taskId);
+        if (!next) return row;
+        if (bulkItemState(row).state !== 'unfinished' || bulkItemState(next).state !== 'notClosed') return next;
+        kept = messageForBulkItem(next);
+        return row;
+      });
+      return { ...prev, resending: false, rows: updated, resendFailed: kept };
     });
     if (answer.ok && onDone) onDone(answer.value);
   };
@@ -210,7 +240,8 @@ export const BulkQuickClose: React.FC<BulkQuickCloseProps> = ({ service, tasks, 
 
   let hint: string | null = null;
   if (tasks.length === 0) hint = NO_SELECTION_MESSAGE;
-  else if (available.length === 0) hint = tasks.some(t => (t.outcomes ?? []).length === 0) ? NO_OUTCOMES_MESSAGE : NO_COMMON_OUTCOME_MESSAGE;
+  else if (available.length === 0)
+    hint = tasks.some(t => (t.outcomes ?? []).length === 0) ? NO_OUTCOMES_MESSAGE : NO_COMMON_OUTCOME_MESSAGE;
 
   return (
     <div className={mergeClasses(styles.root, className)}>

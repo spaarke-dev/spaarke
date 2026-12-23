@@ -133,6 +133,10 @@ internal sealed partial class ClosureService
             case ClosureRightCheck.RequestMismatch:
                 _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the confirmation names a right that is not the item's; nothing written.", itemId);
                 return ConfirmResult.Refused(ClosureRefusal.NotFound);
+            case ClosureRightCheck.NoTrustedRight:
+                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: it has no trusted right of its own; nothing written.", itemId);
+                return ConfirmResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.RightUnavailable,
+                    "The item cannot be confirmed here: it does not carry a right the server can trust.");
             default:
                 _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its right cannot be confirmed on the server; nothing written.", itemId);
                 return ConfirmResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable,

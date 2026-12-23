@@ -77,7 +77,7 @@
 
   <acceptance-criteria>
     <criterion testable="true">With one right on the row, its Action and the request, close, bulk close, repeat close and confirm succeed through the production source (must-not-fire), under an engine Action and under a person's.</criterion>
-    <criterion testable="true">A row with no stamped right, or one the engine did not create, is 503, whatever its person-writable link says; so is a read fault on the row or the Action.</criterion>
+    <criterion testable="true">A row with no stamped right is 503 rules.closure.right_unavailable, whatever its person-writable link says; a read fault on the row or the Action is 503 rules.closure.unavailable. A row the engine did not create never gets this far (the origin check's 422).</criterion>
     <criterion testable="true">A right rewritten on the row or on the Action, an Action with no right, and an Action that claims to be the engine's but fails K3 are the same 422 whatever right the request names; no right is named; one warning per request.</criterion>
     <criterion testable="true">Another right in the request is the uniform 404.</criterion>
     <criterion testable="true">A right rewritten between the check and the write, on the Task, a sibling or a held item, is 409 row_changed; nothing is written.</criterion>

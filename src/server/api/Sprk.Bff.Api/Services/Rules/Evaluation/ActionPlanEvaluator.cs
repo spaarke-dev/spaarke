@@ -218,7 +218,7 @@ internal sealed class ActionPlanEvaluator
     /// <summary>
     /// The <see cref="ActionRightSource"/> answer from the trusted right: <see cref="ActionRightCheck.Matches"/> when it is
     /// <paramref name="requestedRightId"/>, <see cref="ActionRightCheck.Mismatch"/> when it is another right, and
-    /// <see cref="ActionRightCheck.Unavailable"/> when there is no trusted right. Offered to 408 and 409a/409b; not wired to either here.
+    /// <see cref="ActionRightCheck.Unavailable"/> when there is no trusted right. Offered to the interactive commit (408); not wired to it here.
     /// It reads app-only: an adopter checks the caller's read on the Action first (K4).
     /// </summary>
     public async Task<ActionRightCheck> CheckRightAsync(Guid actionId, Guid requestedRightId, CancellationToken ct)

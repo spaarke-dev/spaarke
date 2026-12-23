@@ -1,6 +1,8 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -53,6 +55,29 @@ public sealed class ClosureRightTests
         _rig.ConfirmRuns.Should().BeEmpty();
     }
 
+    // ── The registration ──
+
+    [Fact(DisplayName = "408b B1: the closure service the rules module registers resolves, and its right source is the working one")]
+    public async Task TheRegisteredService_HasTheRightSource()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddRulesModule();
+        services.AddSingleton(_rig.Dataverse.Object);
+        services.AddScoped(_ => _rig.Writer());
+        services.AddScoped(_ => _rig.Enqueuer());
+        services.AddScoped(_ => _rig.Runs());
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+
+        var source = scope.ServiceProvider.GetRequiredService<ClosureService>().RightSource;
+        Task<ClosureRightCheck> Ask(Guid right) =>
+            source(_rig.Rows[ClosureTestRig.TaskA], ClosureTestRig.SourceAction, right, ClosureTestRig.Engine, CancellationToken.None);
+
+        (await Ask(ClosureTestRig.Right)).Should().Be(ClosureRightCheck.Matches);
+        (await Ask(OtherRight)).Should().Be(ClosureRightCheck.RequestMismatch);
+    }
+
     // ── One right: works ──
 
     [Fact(DisplayName = "408b B1: the Task, its sibling, its Action and the request on one right: the close closes both and records the completion")]
@@ -68,9 +93,17 @@ public sealed class ClosureRightTests
     [Fact(DisplayName = "408b B1: a held item, its Action and the request on one right: the confirm writes the Task")]
     public async Task OneRight_Confirms() => (await ConfirmAsync()).Refusal.Should().BeNull();
 
+    [Fact(DisplayName = "408b B1: a held item under an Action a person recorded, its link the same right: the confirm writes the Task")]
+    public async Task PersonsAction_Confirms()
+    {
+        _rig.PersonsAction();
+
+        (await ConfirmAsync()).Refusal.Should().BeNull();
+    }
+
     // ── (a) the row's own right cannot be trusted: 503 ──
 
-    [Theory(DisplayName = "408b B1 must-fire: a row with no stamped right is 503 unavailable, whatever its person-writable link says; nothing written")]
+    [Theory(DisplayName = "408b B1 must-fire: a row with no stamped right is 503 right_unavailable, whatever its person-writable link says; nothing written")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task NoStamp_Is503(bool confirm)
@@ -80,19 +113,19 @@ public sealed class ClosureRightTests
 
         var refusal = await RefusalAsync(confirm);
 
-        (refusal!.Status, refusal.ErrorCode).Should().Be((StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable));
+        (refusal!.Status, refusal.ErrorCode).Should().Be((StatusCodes.Status503ServiceUnavailable, ClosureCodes.RightUnavailable));
         NothingWritten();
     }
 
-    [Fact(DisplayName = "408b B1 must-fire: the source itself answers Unavailable for a row the engine did not create, before it reads the Action")]
-    public async Task UntrustedRow_IsUnavailable()
+    [Fact(DisplayName = "408b B1 must-fire: the source itself answers NoTrustedRight for a row the engine did not create, before it reads the Action")]
+    public async Task UntrustedRow_HasNoTrustedRight()
     {
         var row = _rig.Rows[ClosureTestRig.TaskA];
         row[ClosureService.CreatedByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
         _rig.FaultingReads.Add(ClosureTestRig.SourceAction); // would throw if it were read
 
         (await ClosureRight.Over(_rig.Dataverse.Object)(row, ClosureTestRig.SourceAction, ClosureTestRig.Right, ClosureTestRig.Engine, CancellationToken.None))
-            .Should().Be(ClosureRightCheck.Unavailable);
+            .Should().Be(ClosureRightCheck.NoTrustedRight);
     }
 
     [Theory(DisplayName = "408b B1: an Action whose read faults, or that is gone by then, is 503 unavailable; nothing written")]

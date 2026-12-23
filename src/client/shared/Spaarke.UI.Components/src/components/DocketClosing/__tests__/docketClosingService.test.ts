@@ -219,6 +219,7 @@ describe('documented codes', () => {
     'finish_changed',
     'close_unconfirmed',
     'right_link_mismatch',
+    'right_unavailable',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = [
@@ -475,7 +476,7 @@ describe('wording', () => {
       'It was already closed with this outcome.',
       '1 related Task was closed with it.',
       '2 related Tasks were left open until they are confirmed.',
-      '1 related Task was left open because its group could not be checked.',
+      '1 related Task was left open because it could not be checked.',
     ]);
   });
 });
