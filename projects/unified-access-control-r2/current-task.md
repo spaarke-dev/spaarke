@@ -21,6 +21,7 @@
 - Not an agent: rules 405n part 1: both passes done, CHANGES sent (b673e8e57a); one fix commit comes, I read only its diff, then AGREE with full ArchTests, size and Linux hashes.
 
 ## Review queue, in order
+- Rules #4525 (reminder routes) at ad45e409ee: one Opus pass running (export `pr4525`), result to local_52bf83b9.
 - Messaging #4501: one pass when the pushed head comes (result to local_200a8a1d). Ebilling #4506: CHANGES sent, fix diff to come. 405n part 1 AGREED 20b3557fe7, 405c merge AGREED 5fa54496b1: compare the landed heads.
 - Provisioning #4519 (H9b): AGREED at 185f537e42; they merge.
 1. Empty. Rules 412 routes #4473 (two passes) come when code exists.
