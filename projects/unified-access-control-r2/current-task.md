@@ -21,6 +21,7 @@
 - Not an agent: rules 405n part 1: both passes done, CHANGES sent (b673e8e57a); one fix commit comes, I read only its diff, then AGREE with full ArchTests, size and Linux hashes.
 
 ## Review queue, in order
+- Provisioning #4519 (H9b, #4203 item 2) at ee02173398, ONE pass, being started (export `pr4519`, copy `pr4519-p1`); rulings asked on design points 2 and 3 (shared notes folder, provisioning-4203-item2-design); result to local_c07833dc.
 1. Empty. Rules 412 routes #4473 (two passes) come when code exists.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
