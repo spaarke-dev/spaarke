@@ -1,6 +1,6 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-23, late (context-handoff)
+> **Last Updated:** 2026-12-23, 18:20 (context-handoff)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,8 +9,8 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Step 6 (read-only forms, PR #4562) is LIVE on dev and checked in the browser 2026-12-23: both forms locked, version Assign gone, the Procedure form's button works. Two faults found: the version button never shows (display rule false on a read-only form) and "+ New" opens a blank locked form. Fix is PR #4570, head e020745083c9b0bd9683e58401cb830344414116, worktree `C:/wt196b`; reviews asked of ontology-r1 and uac-r2. After the merge: send the coordinator the merge commit and `Deploy-EbillingProcedureRibbon.ps1` for both tables (dry run, -Apply, -Verify); check the version button and the missing New on dev; then close 196 (POML, TASK-INDEX, checklist, portfolio sync). It is a form lock, not protection |
-| **Status** | Build 97 (edd015abb0, holds #4460 and #4470) LIVE on dev, gate passed 2026-12-23. Rate card role step DONE on dev 2026-12-23 (uac-r2, owner's go; -Verify PASS). ISS-083 (#4465) is PR #4506: ontology-r1 AGREE at 15fdecd24c; uac-r2 CHANGES (F1 a card reachable during its import, F2 a refusal for other cards' conflict): both fixed and pushed at 2ebfab18fc3ea151eced7390401d9ec357d77538 (master merged); CI not read yet |
-| **Next Action** | (0) HOLD the merge of #4506 until #4397 (contracts-r2) is on master (release coordinator, 2026-12-23; shared files: `DATAVERSE-WRITE-PATH-ARCHITECTURE.md`, `ExternalDocumentNarrowingGuardTests.cs`, `RouteAuthorizationGuardTests.Ledger.cs`). On its notice: merge master into `C:/wt083`, run the tests, push, read CI, ask uac-r2 and ontology-r1 to look at the new head, then merge pinned to it. Deploy requests and CI questions go to the release coordinator (session `local_3e41986c-c4c9-45e5-8384-395a824ad1c3`, `docs/procedures/release-coordination.md`), which replaces uac-r2 for builds and deploys. (1) PR #4506, head 2ebfab18fc3ea151eced7390401d9ec357d77538: CI job logs read, 0 'Failed!'; ontology-r1 AGREE at that head (2026-12-23); uac-r2 AGREE at that head too. Squash is not required for this branch; after the merge send the release coordinator the merge commit, the surfaces (BFF, Procedures page) and the checks to run after the deploy. (2) Checklist AT PASSED 2026-12-23; #4452 closed. 196 step 6 is PR #4562 (see Step). (3) After #4506 is live: check import, publish and delete of rates on dev as the test user |
+| **Status** | Build 97 (edd015abb0) LIVE on dev. PR #4506 (ISS-083) held, both reviewers AGREE at 2ebfab18fc3ea151eced7390401d9ec357d77538, CI clean. PR #4567 (#4531) merged, waiting for its dev deploy. PR #4570 open: CI and reviews not in yet; `Test-NativeCreateSurfaces`, `Set-ThemeSwitchRibbon` and three ArchTests were still running locally, and the PR text says "result to follow": write the result there |
+| **Next Action** | (now) PR #4570: put the two local suite results in its text; on AGREE from both and clean CI merge pinned to its head, then the steps in the Step row. (0) HOLD the merge of #4506 until #4397 (contracts-r2) is on master (release coordinator, 2026-12-23; shared files: `DATAVERSE-WRITE-PATH-ARCHITECTURE.md`, `ExternalDocumentNarrowingGuardTests.cs`, `RouteAuthorizationGuardTests.Ledger.cs`). On its notice: merge master into `C:/wt083`, run the tests, push, read CI, ask uac-r2 and ontology-r1 to look at the new head, then merge pinned to it. Deploy requests and CI questions go to the release coordinator (session `local_3e41986c-c4c9-45e5-8384-395a824ad1c3`, `docs/procedures/release-coordination.md`), which replaces uac-r2 for builds and deploys. (1) PR #4506, head 2ebfab18fc3ea151eced7390401d9ec357d77538: CI job logs read, 0 'Failed!'; ontology-r1 AGREE at that head (2026-12-23); uac-r2 AGREE at that head too. Squash is not required for this branch; after the merge send the release coordinator the merge commit, the surfaces (BFF, Procedures page) and the checks to run after the deploy. (2) Checklist AT PASSED 2026-12-23; #4452 closed. 196 step 6 is PR #4562 (see Step). (3) After #4506 is live: check import, publish and delete of rates on dev as the test user |
 
 **Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
 
@@ -39,7 +39,7 @@
 
 1. Checklist AT passed on dev 2026-12-23 (create, version, upload, draft, review, publish, form button, Rate card Procedure).
 2. Then the temporary dev test access is removed, on the owner's word, through uac-r2. Details are only in the shared session notes, file `ebilling-r1-temp-dev-access.md`; never write them in the repo.
-3. Step 6 (PR #4562) live and checked on dev, then close 196: POML, TASK-INDEX, checklist, portfolio sync.
+3. PR #4570 live and checked on dev, then close 196: POML, TASK-INDEX, checklist, portfolio sync.
 
 ## Open owner questions
 
@@ -57,4 +57,4 @@
 ## Housekeeping
 
 - `C:\wt196f` is a half-made checkout from 2026-12-23 (cut off by a time limit; not a registered worktree, holds only checked-out repo files): remove it.
-- Worktrees to remove with `scripts/worktree/Remove-WorktreeSafe.ps1`: `C:\wt080` (after #4460), `wt196`, `wt196c`, `wt201`, `wt201b`, `wt207`; later `wt196r` (after #4562), `wt082`, `wt083`, `wt084`.
+- Worktrees to remove with `scripts/worktree/Remove-WorktreeSafe.ps1`: `C:\wt080` (after #4460), `wt196`, `wt196c`, `wt201`, `wt201b`, `wt207`; `wt196r`, `wt4531`; later `wt196b` (after #4570), `wt082`, `wt083`, `wt084`.
