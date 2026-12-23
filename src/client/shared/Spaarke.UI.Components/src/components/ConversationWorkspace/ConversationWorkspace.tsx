@@ -789,6 +789,15 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   const selectedRow =
     loadedSelectedRow ?? (!regarding && lastSelectedRow?.threadId === selectedThreadId ? lastSelectedRow : undefined);
 
+  // The same for a private entry of the record: its name comes from the last known row when its page is not loaded.
+  const loadedPrivateRow = privateRows.find(r => r.threadId === selectedThreadId);
+  const [lastPrivateRow, setLastPrivateRow] = React.useState<IThreadListItemDto | undefined>(undefined);
+  React.useEffect(() => {
+    if (loadedPrivateRow) setLastPrivateRow(loadedPrivateRow);
+  }, [loadedPrivateRow]);
+  const privateRow =
+    loadedPrivateRow ?? (privateRecord && lastPrivateRow?.threadId === selectedThreadId ? lastPrivateRow : undefined);
+
   const rightPane = selectedThreadId ? (
     renderConversation ? (
       renderConversation({
@@ -797,7 +806,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         threadName: (() => {
           if (selectedRow) return (messagesView && selectedRow.counterpartName) || selectedRow.name || undefined;
           // Not one of the record's own threads: a private entry's pair thread (narrowed or opened in full).
-          const who = privateRows.find(r => r.threadId === selectedThreadId)?.counterpartName;
+          const who = privateRow?.counterpartName;
           if (!who) return undefined;
           return privateSelected ? `Private · you and ${who}` : who;
         })(),

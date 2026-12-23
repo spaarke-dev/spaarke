@@ -224,6 +224,26 @@ describe('ConversationWorkspace — lazy scroll (#2936, ADR-051)', () => {
     expect(rowNames()).toEqual(['Record thread', 'Private · you and Alice Archer', 'Private · you and Bob Baker']);
   });
 
+  it('a private entry from a later page keeps its name in the pane when the list starts again', async () => {
+    const { listUrls } = renderWorkspace(
+      {
+        'about:': { threads: [pair('p1', 'Alice Archer')], next: 'a-2' },
+        'about:a-2': { threads: [pair('p2', 'Bob Baker')] },
+      },
+      { regarding: { entityType: 'sprk_matter', id: 'rec1' } }
+    );
+    await screen.findByText('Private · you and Alice Archer');
+    await scrollToEnd();
+    fireEvent.click(await screen.findByText('Private · you and Bob Baker'));
+
+    // Any reload starts from the first page; a rename in the pane is the shortest way to one.
+    fireEvent.click(await screen.findByText('open:p2:Private · you and Bob Baker'));
+
+    await waitFor(() => expect(listUrls()).toHaveLength(3));
+    await waitFor(() => expect(screen.queryByText('Private · you and Bob Baker')).not.toBeInTheDocument());
+    expect(screen.getByText('open:p2:Private · you and Bob Baker')).toBeInTheDocument();
+  });
+
   it('a page that arrives after the view changed is dropped', async () => {
     let release: (p: Page) => void = () => undefined;
     renderWorkspace({
@@ -258,7 +278,10 @@ describe('ConversationWorkspace — lazy scroll (#2936, ADR-051)', () => {
     expect(liveObservers()).toHaveLength(0);
 
     pages['all:tok-2'] = { threads: [thread('2')] };
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(screen.getByRole('list').parentElement).toHaveFocus();
 
     expect(await screen.findByText('Thread 2')).toBeInTheDocument();
     expect(screen.queryByText("Couldn't load more threads.")).not.toBeInTheDocument();
@@ -317,6 +340,8 @@ describe('ConversationWorkspace — lazy scroll (#2936, ADR-051)', () => {
     await waitFor(() => expect(listUrls()).toHaveLength(3));
     await waitFor(() => expect(rowNames()).toEqual(['Thread 1']));
     expect(screen.getByText('open:2:Renamed')).toBeInTheDocument();
+    // The selected row is not loaded, so the first row is the list's tab stop.
+    expect(screen.getByRole('listitem')).toHaveAttribute('tabindex', '0');
 
     await scrollToEnd();
     expect(await screen.findByText('Thread 2')).toBeInTheDocument();

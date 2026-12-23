@@ -445,6 +445,9 @@ export const ThreadList: React.FC<IThreadListProps> = ({
     return () => observer.disconnect();
   }, [canLoadMore, onLoadMore, sentinel]);
 
+  // The selected thread may be on a page that is not loaded; the first row is then the list's tab stop.
+  const selectedRowLoaded = rows.some(r => r.threadId === selectedThreadId);
+
   const focusRowByIndex = React.useCallback(
     (index: number) => {
       if (rows.length === 0) return;
@@ -547,7 +550,7 @@ export const ThreadList: React.FC<IThreadListProps> = ({
       )}
 
       {status === 'ready' && (rows.length > 0 || hasMore) && (
-        <div ref={scrollerRef} className={styles.list}>
+        <div ref={scrollerRef} className={styles.list} tabIndex={-1}>
           {rows.length > 0 && (
             <div className={styles.rows} role="list" aria-label="Conversation threads" onKeyDown={handleListKeyDown}>
               {rows.map(row => {
@@ -566,7 +569,7 @@ export const ThreadList: React.FC<IThreadListProps> = ({
                     }}
                     role="listitem"
                     aria-selected={isSelected}
-                    tabIndex={isSelected || (!selectedThreadId && row === rows[0]) ? 0 : -1}
+                    tabIndex={isSelected || (!selectedRowLoaded && row === rows[0]) ? 0 : -1}
                     // Round 7 item 5: no mouse-click focus border — selection is the
                     // light-blue fill only; the keyboard ring comes from CSS
                     // `:focus-visible` (see styles.row), not an onFocus-driven class.
@@ -646,7 +649,15 @@ export const ThreadList: React.FC<IThreadListProps> = ({
           {loadMoreError && !loadingMore && (
             <div className={mergeClasses(styles.loadMore, styles.errorState)} role="alert">
               <Text size={200}>{loadMoreError}</Text>
-              <Button appearance="subtle" size="small" onClick={() => onLoadMore?.()}>
+              <Button
+                appearance="subtle"
+                size="small"
+                onClick={() => {
+                  // The button goes away while the page loads; keep keyboard focus in the list.
+                  scrollerRef.current?.focus();
+                  onLoadMore?.();
+                }}
+              >
                 Try again
               </Button>
             </div>
