@@ -17,16 +17,16 @@
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
 ## Agents running (2 of 2; don't duplicate)
-- Word-add-in 166 step 2, pass 2 of 2 (a390ca3ebc, copy `r166b2-p2`). Result to local_d857e298.
+- Rules 405b part 2, pass 2 of 2 (bba0a9099e, copy `r405b2-p2`). Result to local_4d54f7e0.
 - Rules 405b part 2, pass 1 of 2 (bba0a9099e, export `r405b2`, copy `r405b2-p1`, `r405b2.diff`). Result to local_4d54f7e0.
 
 ## Review queue, in order
-1. Rules 405b part 2, pass 2 of 2 (behaviour, tests): same head or the fixed one.
-2. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
+1. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
 ## Waiting for a peer (I check only the fix diff)
+- Word-add-in 166 step 2: both passes done on a390ca3ebc; read the fix diff of the next head (withheld rows are not faults; listing test), then AGREE with full suites.
 - Onboarding #4507: pass 2 on e0e7b00e7d gave CHANGES (two small, email rule); read the one commit after it, then AGREE; suites on that head.
 - Rules: `RuleMatcher.cs` as resolved in the merge of 405i/405t with 405k.
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
