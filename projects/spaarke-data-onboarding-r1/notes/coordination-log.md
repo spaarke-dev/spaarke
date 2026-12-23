@@ -698,3 +698,4 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **Conditional on the row version judged.** `RaisedAccessPermission.For(rowVersion)` is the only way to the value. Owed here after the merge: `BulkRecordWriter.ApplyDecision` takes it with the stored row version it sends (task 037 depends on it), with a test.
 - **Binding on 4e, before any table opens:** a raised row may already be shared with people. Show which job removes those shares, and how soon.
 - **Merge evidence:** the full unit run and package size on the final head, on a quiet machine.
+- **uac-r2 on 6eec8fe881:** the raise matches the ruling in all five points, and the guard's reason for `SettleStored` is accepted. Both passes run on that SHA: keep it still. The owed writer change needs two tests: the version sent in the update is the very one passed to `For(...)`, and a version conflict writes nothing.
