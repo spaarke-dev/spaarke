@@ -80,7 +80,12 @@ Every row a caller's PATCH could be refused on is asked or needs no check, apart
 | Decision Record (non-routine close) | the person (`sprk_confirmedby`) | unchanged |
 | Approval stamp (Approved to file) | the approver | unchanged |
 
-**Who reads Modified By on a right?** No reader found in source:
+**Who reads Modified By on a right?** One reader in source could, and nothing reaches it for a right today:
+- `DecisionRecordWriter.ReadChangedByAsync` reads it on the subject of any Signal that the nightly pass closes because its condition cleared
+  (`SignalReevaluationJob`), to name who changed it. That needs a policy that raises Signals on a right, and none is in the repository today. Once one is, that record
+  says the person is unknown for a right last changed by one of these writes, so settle who it should name before such a policy ships.
+
+Otherwise none was found:
 - The right's forms and views do not name it; the only match in its folder is the column definition.
 - The grid and record-header defaults skip it (`DataGrid/configResolution.ts:427`, `RecordHeader/configResolution.ts:542`), and membership excludes it (`MembershipOptions.cs:268`).
 - The engine and renewal code read it on their own rows (runs, creating Actions, renewals), not on the right.

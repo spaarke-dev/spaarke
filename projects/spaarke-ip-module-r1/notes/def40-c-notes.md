@@ -3,6 +3,7 @@
 > Build notes, 2026-12-22. Shape and rulings: `def40-c-stage-change-shape.md` (§15 wins). Branch `ip-r1/stage-change-check`.
 > Later rulings the same day: `sprk_stageid` is secured together with `sprk_lifecycle` and `sprk_closedreasonid`; and every change of a right compares
 > the three values the caller read with the application's read of them (§1, "Stored status compared").
+> uac-r2's review points of 2026-12-22 are on branch `ip-r1/stage-change-fixes` (§1, "After the review").
 
 ## 1. What changed
 
@@ -56,6 +57,26 @@ it is a call of its own, held by the tests (mutants 14c and 14d).
 - the comparison is asked from anywhere but the three places.
 Six must-fire and three must-not-fire controls. Limit: it can't see a column name built at run time. The generic update paths refuse these columns by table rule.
 
+### After the review (uac-r2, 2026-12-22)
+
+| Area | Now |
+|---|---|
+| Approver on a re-send | A re-send of the stage the right is at writes the approval columns as the body names them: a null clears its column, and a column not named stays. A move to Approved to file still stamps, a null approver or date included |
+| A planned approver at the move | The family wizard stores an approver and a date on a Planned right as planning data. The move to Approved to file takes both from its own request, else the acting user and today, and replaces both approver columns and the date. The stored ones are never kept (three tests; no source change) |
+| Create with a secured stage | `CallerWriteAuthorization.IsStageOfANewRight`: the create's field-security question leaves out `sprk_stageid` on `sprk_ipright`, and nothing else. The caller's AppendTo on the stage row is still asked |
+| Why that holds | The right's create rules decide the stage, on every create of a right: the generic create, the one-member family, the chat tool, the family wizard and a mapped value (the rules read the merged row, and run again when a mapped value is taken off). The system principal is refused before it. Only `RecordCreationService` may ask the create question (`CreateCheckCallSiteGuardTests`) |
+| Create at Approved to file | `IpCreateApprovalRule`, a create-only rule: the approver and date by `IpStatusRules.StampApproval`, at most one of user and contact, and AppendTo on the approver asked as the caller, the acting user's own row included. No other stage stamps anything |
+| Unreadable pair | One Error line with the route's tag, the right's id and the name of the column that was not read; never a value |
+| Family of a right | Changed on its own. With any other field, the stored family included, it is 400 before any read |
+| Key-field write that was sent and got a 5xx, a 408, a timeout or no answer | "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", with the same status and code as before. The family move too, and its restamp still runs |
+
+**Clients** (none changed). The right actions dialog never sends the family (`IpRightActions/ipRightActionsService.ts:49-52`). The Create IP Right wizard offers
+every live stage of the type that does not close a right, Approved to file included (`CreateIpRightWizard/CreateIpRightStep.tsx:483-490`, list from
+`ipRightService.ts:324-344`); it sends the stage and no approver. The family wizard's request has no field for a stage: the server resolves a member's
+Planned stage, the lowest in order (pinned).
+
+**An importer** that writes rights outside `RecordCreationService` is not covered by the create's rules: it needs the status, base-date and approval rules itself.
+
 ## 2. Answers that changed
 
 | Case | Before | After |
@@ -72,8 +93,19 @@ Six must-fire and three must-not-fire controls. Limit: it can't see a column nam
 | Key-field change of a right: the caller's rights are denied or cannot be confirmed | The rule's 400, or Dataverse's own refusal of the write (403 with its code; 503 when it did not answer) | 403 `record_creation.denied`, with the stage change's wording |
 | A create that names a closed reason | Routine: created. Non-routine: 400 | Refused as writer-only for both |
 | No Decision Record writer wired for a non-routine close | 403 | 500 `ip_check_failed` |
+| Re-send of the stage the right is at, with a null approver or date | The null was replaced by the acting user or today | The null clears the column |
+| Key-field change of a right that names the family and any other field | Applied | 400 `ip_key_change_invalid`: send the family change by itself |
+| Key-field write that got a 5xx or no answer | 503, "nothing was changed" | 503 with the same code, "could not be confirmed, reload" |
+| Key-field write, or the AppendTo question of a family move, that timed out | The request ended with the fault | 503 "could not be confirmed" for the write; 500 `ip_check_failed` for the question |
+| Create of a right with `sprk_stageid` secured | Refused as a secured column | Decided by the right's create rules |
+| Create at Approved to file, no approver or date named | Created without them | Created with the acting user and today |
+| Create at Approved to file, two approvers | Created with both | 400 `ip_key_change_invalid` |
+| Create at Approved to file, approver not found or out of the caller's reach | The create's uniform not-found for a named one; not asked for the acting user | The create's uniform not-found for both |
 
-No answer became more permissive.
+Two answers became more permissive, and no others:
+- A non-routine close whose rights could never be confirmed before (a record-level question on two organization-owned tables) can now be confirmed, through
+  the table privilege. The rights it requires are the same.
+- A create may name the stage while it is secured, decided by the create's rules.
 
 **Golden file** (`RefuseAppOnlyWriteCharacterization`): regenerated. The generator's column list gains `sprk_closedreasonid` and nothing else. Of the
 58,041 old calls, 58,035 answer the same and none answers differently. The other 6 are multi-column samples in which the generator now picks the new
@@ -124,6 +156,23 @@ restored. Numbers follow shape §13 and §15; 13 is the new direction. None surv
 | 20b | Key-field: comparison before the caller's rights | 1 |
 | 20c | Key-field: Append not asked | 1 |
 
+After the review, 21 to 28 were built into one test assembly, each behind a switch, and run one at a time against the affected classes (523 tests; the create
+mutants also against the 1,567 of the create pipeline, wizard and mapping seams). None survived. The source was then restored.
+
+| # | Mutant | Tests that fail |
+|---|---|---|
+| 21 | A re-send stamps like a move | 3 |
+| 22a / 22b / 22c | Create exemption: removed / for every column of the right / for every table | 21 / 5 / 1 |
+| 23a / 23b | Unreadable pair: no log line / the other column named | 6 / 6 |
+| 24 | Family accepted with other fields | 3 |
+| 25a | Unknown write outcome answered with the old words | 13 |
+| 25b | A failed read answered as an unknown write | 1 |
+| 25c / 25d | A 408 / a 5xx at the write taken as a refusal | 2 / 4 |
+| 26 | Family move: Write on the right and the comparison both skipped | 3 |
+| 27a | Create at Approved to file: rule removed | 9 |
+| 27b / 27c / 27d | Two approvers accepted / AppendTo on the approver ignored / a named date replaced | 1 / 1 / 2 |
+| 28 | Each of the 19 cancellation filters in the three changes and the create rule, both ways: a timeout escapes, and the caller's own cancellation is answered | 1 to 3 each, 38 of 38 |
+
 ## 4. Tests run
 
 All filtered; the full suites are the coordinator's run.
@@ -134,16 +183,28 @@ All filtered; the full suites are the coordinator's run.
 | **With the comparison:** ArchTests, every IP guard, the route-authorization ledger, the owner census and the write guards | 578 passed, 0 failed |
 | Unit project: stage-change, key-field, base-date, IP endpoint contract, record-creation pipeline and mapping seams, status rules, golden file, Decision Record IP writer, link change, table rules | 1,335 passed, 0 failed |
 | ArchTests: stage-change, close, creating-action, base-date, rule-core and renewal guards; route-authorization ledger; owner-assignment census; core-record pair, invoice lock, document narrowing and dry-run guards | 450 passed, 0 failed |
+| **After the review:** unit project, every IP class, the create pipeline, mapping and concurrency seams, core-ancestor stamping, golden file, Decision Record IP writer | 5,152 passed, 0 failed |
+| **After the review:** ArchTests, every IP guard, the create-check, route-authorization, owner-census, core-record pair, application-only write, dry-run and narrowing guards, and FR-12 | 657 run, 656 passed. The narrowing guard reads a static field that holds the right's table name as a new table list, so the create exemption is one named check without such a field; that guard and the create-check, stage-change and application-only guards were then rerun, 61 passed |
 | Old `IpKeyFieldChange.cs` put back | 12 of 261 fail: the refusals in both directions, on all three routes |
 | Old `RecordTableRules.Ip.cs` put back | 5 of 720 fail: the closed-reason create and mapping tests, and the golden file |
 
 The new stage-change tests do not compile against the old `ApplyAsync` signature, so the mutants above are their before-and-after proof. For the
 comparison, mutants 14a to 14d put each route back as it was.
 
+**After the review**, guards: `IpStageChangeAppWriteGuardTests` now matches a column name inside a longer string as a whole name, and the SDK's
+`ServiceClient` as a data client, each with must-fire and must-not-fire controls. The BFF and the shared library gave no new type and no new column, so the
+reviewed lists are unchanged: the source builds its `$select` texts from constants at run time. Limits, also in the guard's remarks: a name built at run
+time, and the right's own table name inside a longer string other than `sprk_iprights(`. `CreateCheckCallSiteGuardTests` is new. `IpEndpointsContractTests`
+shares one host (FR-12).
+
 Guards updated for the comparison: `IpStageChangeAppWriteGuardTests` (the check's signature takes the entity service; it still allows one application
 write and any number of reads) and the route-authorization ledger's text for the three routes. No guard refused the extra read.
 
 ## 5. Before the three columns are secured
+
+**The create exemption (§1, "After the review") must be deployed first.** Without it, a create that names the stage is refused as soon as `sprk_stageid` is
+secured. `IpStageChangeFieldSecurityGuardTests.cs:92` asserts that the solution source has none of the columns secured, so that line changes together
+with the source at the live step.
 
 The live step secures `sprk_stageid`, `sprk_lifecycle` and `sprk_closedreasonid` in one run and grants Read in the same run. These reads happen as the
 user, so they need the Read grant:
@@ -181,6 +242,15 @@ not replace the grant. `-Verify` must also prove Read on all three for the appli
 - The comparison requires the application to hold Read on the three columns (§5).
 - A stage without a lifecycle, or the reverse, is refused at the caller's read, before their rights are asked, with a message that names which of the
   two could not be read. It tells the caller only what their own read returned.
+- A read with no check of its own ends the request with its fault when it times out, before any write: the right and its links on all three routes, and on
+  the key-field route the lists of child rights, classes and designs (pinned in `IpStoredStatusCheckTests.Timeouts`), and, from the source, the caller's
+  identity on a family move and the version re-read after a 412. Nothing is written and nothing claims success; the caller gets the host's own error
+  answer instead of `ip_check_failed`.
+- **Closing a right with only the IP roles waits for DEF-42** (AppendTo on the closed-reason table). The test caller holds that right.
+- On a create, an approver out of reach gets the create's uniform not-found, not the stage change's words. Two approvers at any stage other than Approved
+  to file are written as sent, as before.
+- `IpKeyFieldChange.CallerFailure` is unchanged, and a read keeps its words. It also answers writes in `IpAdminService` (two), `IpLinkChange` (the delete) and
+  `IpPartyChange`, whose words on an unknown outcome are not part of this change.
 - The key-field question asks Write and Append on the right. AppendTo on the records the change names is still Dataverse's answer at the write (the
   new family's is asked first, as before).
 - The comparison adds one application read to each change; the key-field route also asks two questions as the caller.
@@ -198,6 +268,8 @@ not replace the grant. `-Verify` must also prove Read on all three for the appli
 |---|---|---|---|
 | `CallerOnRight`, `CheckedWrite` (private, in `IpStageChange`) | `CallerRecordAccessProbe`, `CallerWriteAuthorization`: both reused unchanged | They replace `CallerCloseAccessAsync` and `NonRoutineCloseWriter`; neither shared class can carry the version and columns of this write | The three columns cannot be secured, so the engine renewal switch stays off |
 | `StoredStatusRefusalAsync`, `CallerWriteRefusalAsync` (in `IpKeyFieldChange`) | `ReadStoredAsync` reads as the caller only; `CallerWriteAuthorization` holds the rights questions, reused unchanged | One method beside the read it confirms, called by all three routes; no new service, setting or registration | A change could be decided on a status that is not the stored one |
+| `IpCreateApprovalRule` | `IpStageChange` stamps a move; `IpBaseDateRule.CreateRule` is the other create-only rule | The stage change reads a stored right; the base-date rule has no caller, and this one needs the acting user and a question asked as them | A right created at Approved to file would not carry the approval a right moved there does |
+| `CreateCheckCallSiteGuardTests` | `IpCloseWriterCallSiteGuardTests` pins the close writer | It reuses that guard's reference reader; its rule is about another method | A second caller of the create question would get the stage exemption without the create's rules |
 | `IpStageChangeAppWriteGuardTests` | `IpStageChangeFieldSecurityGuardTests` reads solution XML; `IpCloseWriterCallSiteGuardTests` pins the close | It reuses the second one's reference reader; its own rules are about another write | A second write site, or a write without the check, would merge unnoticed |
 
 ## 8. Draft PR text
@@ -208,16 +280,20 @@ not replace the grant. `-Verify` must also prove Read on all three for the appli
 version-conditional write as the application. A non-routine close uses the same check. The closed reason is set only by the stage change. A stored
 right whose stage and lifecycle do not come together is refused by every IP change. The stage, key-field and base-date changes also compare the stage,
 lifecycle and closed reason the caller read with the application's read of the same version, after the caller's rights are confirmed and before any rule;
-a difference is refused with nothing written. The key-field change of a right now confirms the caller's Write first.
+a difference is refused with nothing written. The key-field change of a right now confirms the caller's Write first, takes the family on its own, and
+says "could not be confirmed" when its write got no clear answer. A create may name the stage while the column is secured, decided by the create's own rules,
+and a right created at Approved to file carries the approver and date a move there stamps.
 
 **Why:** the stage, lifecycle and closed reason are to be field-secured together. That requires every write of them to be the application's, made only
 after the caller's rights are confirmed. The rules decide on those columns, so each change also requires the caller's read of them to be what is stored.
 
 **Changed answers:** the table in §2. In short: 404 and 429 at the write become 500 "reload before trying again"; one 403 for a permission that is
 denied or cannot be confirmed, now on the key-field change of a right too and before its rules; 500 "ask your administrator to check the record" when
-the stored status cannot be confirmed; a create that names a closed reason is refused.
+the stored status cannot be confirmed; a create that names a closed reason is refused; the family with any other key field is 400; a null approver or date
+clears it on a re-send. More permissive in two places only: a non-routine close whose rights could not be confirmed before, and a create that names a
+secured stage.
 
-**Before the columns are secured:** `-Verify` proves Read on all three for an IP User, an IP Administrator and the application (§5).
+**Before the columns are secured:** this change is deployed (the create exemption); `-Verify` proves Read on all three for an IP User, an IP Administrator and the application (§5).
 
 **Placement justification:** in the BFF. It changes existing BFF routes that already receive everything they use. No new
 endpoint, DI registration, package or background work, and no AI. Publish-size delta: to be measured before merge.
