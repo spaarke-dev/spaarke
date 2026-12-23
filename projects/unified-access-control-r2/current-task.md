@@ -40,8 +40,8 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 - **Rules 405k** (c4406fc40d): pass done, CHANGES (10 items: states read as fine that are not). New head on the corrected 405c: check the diff.
 - **Rules 405c with IP PeriodStanding: AGREE at 1b31a70dc1.** Claim-holder commit follows as its own diff.
 - **Rules 405b part 1** (b5a10e2ea5): both passes done, combined list of 13 and three rulings sent; one new head coming.
-- **IP: four merges confirmed** on their branch (7be44e7caf: base-date, import batch, history slice 1, stage change); push when ArchTests are green, then one full unit run. Not on master.
-- **Rules 412 #4480: AGREE at 79a44be03a** once its job logs are clean and the publish size is stated; owner go in their session. Reminder table `-Apply`: owner go here. #4473 (two passes) after a rebase on it.
+- **IP: four merges PUSHED** (4894fb7cd5 = 7be44e7caf plus checkpoints; ArchTests 3,950/0); full unit run queued there. Not on master. Coming: W3 lease renewal slice (`ip_renewal.lease_lost`, on the office zone head), my diff check.
+- **Rules 412 #4480: AGREE at 2f1a8b8e0b** (master merged in; size +48 KB) once its job logs are clean; owner go in their session. Reminder table `-Apply`: owner go here. #4473 (two passes) after a rebase on it.
 - **ebilling #4470 MERGED** ca078b4984 (= approved head, logs clean). Rate card role step after build 97 is live, on the owner go here.
 - **IP DEF-40 (c): AGREE at 2a809ac574, all conditions met**; merge on the owner go in the IP session. Securing `sprk_stageid` only after a build with it runs on dev, on the owner go here.
 - **IP test fix b87c2d4af2**: AGREE; to be merged into the 405c fix head.
