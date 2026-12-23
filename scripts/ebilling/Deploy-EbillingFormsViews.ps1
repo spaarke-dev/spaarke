@@ -24,6 +24,8 @@
               IInvoiceTotalsService; Fee / Expense lines are written by the extraction pipeline, not typed) are disabled controls.
               Task 079: the sprk_matter, sprk_project and sprk_workassignment main forms get section_ebilling (sprk_billingfirm,
               sprk_billingresponsible) on their tab_billing; a form without that tab (Work Assignment) gets it appended.
+              Task 196: every field on the sprk_procedure and sprk_procedureversion main forms is disabled (they change only through the
+              Procedures page). Apply them alone with -FormsOnly -Tables sprk_procedure,sprk_procedureversion.
               Forms carry no script and no business rule (ADR-002).
       Views   Replaces the columns of each table's "Active ..." view; creates "Invoices to review" on sprk_invoice (In Review
               invoices with a Pending sprk_invoiceapproval that lists the current user's contact as an eligible approver:
@@ -105,6 +107,7 @@ $Evidence = [ordered]@{}
 # ------------------------------------------------------------------------------------------------------------------
 # Spec. Column names only; labels, control types and the grid / form plumbing come from live metadata.
 #   Form     'Replace' = the stub main form is rewritten; 'Section' = only section_ebilling on an existing main form.
+#            'Lock' = every field control already on the main form is disabled; nothing is added, removed or rebuilt.
 #   ReadOnly = every control disabled (invoicecorrection) or the listed ones.
 # ------------------------------------------------------------------------------------------------------------------
 $Spec = [ordered]@{
@@ -238,6 +241,9 @@ $Spec = [ordered]@{
         Form = 'Section'; FormName = 'Work Assignment main form'; Tab = @{ Name = 'tab_billing'; Label = 'Billing' }
         Sections = @(@{ Name = 'ebilling'; Label = 'Billing firm'; Cols = 'sprk_billingfirm', 'sprk_billingresponsible' })
     }
+    # Task 196 step 6: a Procedure and its versions change only through ProcedureService (the Procedures page), so both forms are read-only.
+    sprk_procedure         = @{ Form = 'Lock'; FormName = 'Information' }
+    sprk_procedureversion  = @{ Form = 'Lock'; FormName = 'Information' }
 }
 if ($Tables.Count -gt 0) {
     # Task 079: touch only the named tables' forms and views; the sitemaps still run (their edits are idempotent), app tables do not.
@@ -455,6 +461,17 @@ function Sync-Form([string]$Table, $S) {
         $cur = [xml]$form.formxml; $wantDoc = [xml]$want
         if ($cur.OuterXml -eq $wantDoc.OuterXml) { $Unchanged.Add("$Table form"); Write-Host "  unchanged  $Table main form" -ForegroundColor DarkGray; return }
         Write-Form $Table $form $want "main form '$($S.FormName)' rebuilt"
+        return
+    }
+    if ($S.Form -eq 'Lock') {
+        # Task 196: disable every field control the form has (header and hidden ones included); a form with none is not the form we know.
+        $doc = [xml]$form.formxml
+        $controls = @($doc.SelectNodes('//control[@datafieldname]'))
+        if ($controls.Count -eq 0) { throw "$Table '$($S.FormName)': no field control on the form. Nothing was written." }
+        $open = @($controls | Where-Object { $_.GetAttribute('disabled') -ne 'true' })
+        if ($open.Count -eq 0) { $Unchanged.Add("$Table form"); Write-Host "  unchanged  $Table '$($S.FormName)' (read-only)" -ForegroundColor DarkGray; return }
+        foreach ($c in $open) { $c.SetAttribute('disabled', 'true') }
+        Write-Form $Table $form $doc.OuterXml "main form '$($S.FormName)' made read-only: $(@($open | ForEach-Object { $_.GetAttribute('datafieldname') }) -join ', ')"
         return
     }
     # Section mode: only section_ebilling is added / refreshed; read-only flags on listed existing controls.
