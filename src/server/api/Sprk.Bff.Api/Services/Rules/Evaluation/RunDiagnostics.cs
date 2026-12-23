@@ -39,6 +39,12 @@ internal static class RunDiagnostics
 
             // Informational (task 405c): the right's renewal scope is off, so nothing is planned for it. A setting somebody chose, not a problem.
             [PlanDiagnosticKind.ScopeOff] = RunDiagnosticSeverity.Info,
+
+            // Informational (task 405k): why a renewal rule planned nothing. Each is a decision, not a problem.
+            [PlanDiagnosticKind.Abandoned] = RunDiagnosticSeverity.Info,
+            [PlanDiagnosticKind.SeriesComplete] = RunDiagnosticSeverity.Info,
+            [PlanDiagnosticKind.OutsideRuleRange] = RunDiagnosticSeverity.Info,
+            [PlanDiagnosticKind.RuleNotMatched] = RunDiagnosticSeverity.Info,
         };
 
     /// <summary>The severity of <paramref name="kind"/>: its table entry, or Review for a kind nobody classified yet (visible, never silent).</summary>

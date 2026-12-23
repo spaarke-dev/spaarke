@@ -89,7 +89,7 @@ export interface DocketBulkResult {
 export interface DocketCloseRequest {
   taskId: string;
   outcome: string;
-  /** The right the Task is about; the server confirms it is the Task's own source Action's. */
+  /** The right the Task is about; the server confirms it is the Task's own and its source Action's. */
   rightId: string;
   /** `yyyy-MM-dd`; today in the caller's time zone when absent. A renewal Task closed as Completed needs it (`completed_date_required`). */
   completedDate?: string;
@@ -223,6 +223,10 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
     "The Task was closed, but its next steps didn't start. Close it again with the same outcome to retry them.",
   'rules.closure.completion_refused':
     "The Task was closed, but its next steps can't be started from it. Closing it again won't help; check the Action it came from.",
+  'rules.closure.right_unavailable':
+    "The server can't tell which right this item is about, so nothing was changed. Trying again won't help; ask an administrator to check it.",
+  'rules.closure.right_link_mismatch':
+    "This item and the Action it came from don't agree on what they are about, so nothing was changed. Ask an administrator to check them.",
   'rules.closure.release_unavailable': 'No set of rules is in use right now, so this cannot be done. Try again later.',
   'rules.closure.not_configured': 'Closing Tasks is not switched on in this environment.',
   'rules.closure.unavailable': 'The server could not finish this right now. Try again.',
@@ -478,8 +482,8 @@ export function closeNotes(close: DocketCloseResult): string[] {
   if ((close.siblingsNotClosed ?? 0) > 0) {
     notes.push(
       close.siblingsNotClosed === 1
-        ? '1 related Task was left open because its group could not be checked.'
-        : `${close.siblingsNotClosed} related Tasks were left open because their group could not be checked.`
+        ? '1 related Task was left open because it could not be checked.'
+        : `${close.siblingsNotClosed} related Tasks were left open because they could not be checked.`
     );
   }
   return notes;

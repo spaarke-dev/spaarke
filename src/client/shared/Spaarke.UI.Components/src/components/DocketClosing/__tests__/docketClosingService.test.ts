@@ -35,19 +35,17 @@ const thrown = (name: string, extra: Record<string, unknown>): Error =>
 
 describe('docketClosingService wire contract', () => {
   it('close posts { outcome, rightId } to /api/rules/tasks/{id}/close (and the date only when given)', async () => {
-    const fetchFn = jest
-      .fn()
-      .mockResolvedValue(
-        json(200, {
-          taskId: TASK,
-          outcome: 'Completed',
-          status: 'Completed',
-          siblingsClosed: 0,
-          siblingsAwaitingConfirmation: 0,
-          completion: 'Enqueued',
-          repeated: false,
-        })
-      );
+    const fetchFn = jest.fn().mockResolvedValue(
+      json(200, {
+        taskId: TASK,
+        outcome: 'Completed',
+        status: 'Completed',
+        siblingsClosed: 0,
+        siblingsAwaitingConfirmation: 0,
+        completion: 'Enqueued',
+        repeated: false,
+      })
+    );
     const service = createDocketClosingService({ fetch: fetchFn, baseUrl: BASE });
     const answer = await service.close({ taskId: TASK, outcome: 'Completed', rightId: RIGHT });
     expect(answer.ok).toBe(true);
@@ -118,14 +116,12 @@ describe('docketClosingService failures', () => {
 
   it('a thrown ApiError is read the same way (status and problem details)', async () => {
     const answer = await failureOf(
-      jest
-        .fn()
-        .mockRejectedValue(
-          thrown('ApiError', {
-            status: 403,
-            problemDetails: { reasonCode: 'sdap.access.deny.insufficient_rights', detail: 'secret' },
-          })
-        )
+      jest.fn().mockRejectedValue(
+        thrown('ApiError', {
+          status: 403,
+          problemDetails: { reasonCode: 'sdap.access.deny.insufficient_rights', detail: 'secret' },
+        })
+      )
     );
     expect(answer.status).toBe(403);
     expect(answer.message).toBe("You can see this item but you don't have permission to change it.");
@@ -222,6 +218,8 @@ describe('documented codes', () => {
     'source_action_deleted',
     'finish_changed',
     'close_unconfirmed',
+    'right_link_mismatch',
+    'right_unavailable',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = [
@@ -249,7 +247,11 @@ describe('documented codes', () => {
     const defined = [...source.matchAll(/internal const string \w+ = "(rules\.closure\.[a-z_]+)"/g)].map(m => m[1]);
     expect(defined.length).toBeGreaterThan(20);
     // Codes that only ride a 200's siblingsNotClosedCode are worded in `closeNotes`, not as an error sentence.
-    const notErrors = ['rules.closure.block_plan_unavailable', 'rules.closure.sibling_not_in_plan'];
+    const notErrors = [
+      'rules.closure.block_plan_unavailable',
+      'rules.closure.sibling_not_in_plan',
+      'rules.closure.sibling_right_mismatch',
+    ];
     const missing = defined.filter(code => !notErrors.includes(code) && !closureCodes.includes(code));
     expect(missing).toEqual([]);
   });
@@ -284,33 +286,57 @@ describe('documented codes', () => {
 
   // Each code whose sentence says the Task is closed is shown as closed and not finished, and no other code is. The four codes that are already
   // closed or not confirmed are pinned below.
-  const ownState = ['completed_date_mismatch', 'already_closed', 'close_unconfirmed', 'finish_changed'].map(c => `rules.closure.${c}`);
-  it.each(closureCodes.filter(code => !ownState.includes(code)))('%s: a bulk row says "closed, not finished" exactly when its sentence says the Task is, or may be, closed', code => {
-    const item: DocketBulkItemResult = { taskId: 't', result: 'failed', status: 409, errorCode: code };
-    const saysClosed =
-      /^The Task (was|is already) (closed|completed)|^This Task was closed without|^The record of this Task's close/.test(
-        messageForBulkItem(item)
-      );
-    expect(bulkItemState(item).state).toBe(saysClosed ? 'unfinished' : 'notClosed');
-  });
+  const ownState = ['completed_date_mismatch', 'already_closed', 'close_unconfirmed', 'finish_changed'].map(
+    c => `rules.closure.${c}`
+  );
+  it.each(closureCodes.filter(code => !ownState.includes(code)))(
+    '%s: a bulk row says "closed, not finished" exactly when its sentence says the Task is, or may be, closed',
+    code => {
+      const item: DocketBulkItemResult = { taskId: 't', result: 'failed', status: 409, errorCode: code };
+      const saysClosed =
+        /^The Task (was|is already) (closed|completed)|^This Task was closed without|^The record of this Task's close/.test(
+          messageForBulkItem(item)
+        );
+      expect(bulkItemState(item).state).toBe(saysClosed ? 'unfinished' : 'notClosed');
+    }
+  );
 
   it.each([
-    ['completed_date_mismatch', 'This Task is already closed, with another completion date. This attempt changed nothing.'],
+    [
+      'completed_date_mismatch',
+      'This Task is already closed, with another completion date. This attempt changed nothing.',
+    ],
     ['already_closed', 'This Task is already closed with another outcome.'],
   ])('%s: the Task was closed before another way: it is already closed, and there is no retry', (code, sentence) => {
-    const item: DocketBulkItemResult = { taskId: 't', result: 'failed', status: 409, errorCode: `rules.closure.${code}` };
+    const item: DocketBulkItemResult = {
+      taskId: 't',
+      result: 'failed',
+      status: 409,
+      errorCode: `rules.closure.${code}`,
+    };
     expect(messageForBulkItem(item)).toBe(sentence);
     expect(bulkItemState(item)).toEqual({ state: 'alreadyClosed', retry: false });
   });
 
   it.each([
     ['close_unconfirmed', "We couldn't confirm that the task was closed. Try again; it won't be closed twice."],
-    ['finish_changed', "The Task may be closed, but its next steps aren't confirmed. Close it again with the same outcome to retry."],
-  ])('%s: the Task may be closed: not confirmed, never said to be closed or not closed, with a retry', (code, sentence) => {
-    const item: DocketBulkItemResult = { taskId: 't', result: 'failed', status: 503, errorCode: `rules.closure.${code}` };
-    expect(messageForBulkItem(item)).toBe(sentence);
-    expect(bulkItemState(item)).toEqual({ state: 'unconfirmed', retry: true });
-  });
+    [
+      'finish_changed',
+      "The Task may be closed, but its next steps aren't confirmed. Close it again with the same outcome to retry.",
+    ],
+  ])(
+    '%s: the Task may be closed: not confirmed, never said to be closed or not closed, with a retry',
+    (code, sentence) => {
+      const item: DocketBulkItemResult = {
+        taskId: 't',
+        result: 'failed',
+        status: 503,
+        errorCode: `rules.closure.${code}`,
+      };
+      expect(messageForBulkItem(item)).toBe(sentence);
+      expect(bulkItemState(item)).toEqual({ state: 'unconfirmed', retry: true });
+    }
+  );
 
   it('only the four codes whose sentence offers a retry can be retried', () => {
     const retried = closureCodes.filter(
@@ -323,7 +349,9 @@ describe('documented codes', () => {
       'rules.closure.close_unconfirmed',
     ]);
     for (const code of retried)
-      expect(messageForFailure(503, code, null)).toMatch(/Close it again .* to retry|Try again; it won't be closed twice/);
+      expect(messageForFailure(503, code, null)).toMatch(
+        /Close it again .* to retry|Try again; it won't be closed twice/
+      );
   });
 
   it('a change before the write is a plain refusal, and one after it says the Task may be closed', () => {
@@ -448,7 +476,7 @@ describe('wording', () => {
       'It was already closed with this outcome.',
       '1 related Task was closed with it.',
       '2 related Tasks were left open until they are confirmed.',
-      '1 related Task was left open because its group could not be checked.',
+      '1 related Task was left open because it could not be checked.',
     ]);
   });
 });

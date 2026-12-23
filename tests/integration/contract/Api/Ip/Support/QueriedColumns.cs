@@ -12,6 +12,9 @@ internal static class QueriedColumns
     internal static EntityCollection Of(QueryExpression query, EntityCollection rows) =>
         new(rows.Entities.Select(row => Select(row, query.ColumnSet)).ToList());
 
+    /// <summary>The same for a read of one row by id.</summary>
+    internal static Entity Of(string[] columns, Entity row) => Select(row, new ColumnSet(columns));
+
     private static Entity Select(Entity row, ColumnSet columns)
     {
         var copy = new Entity(row.LogicalName, row.Id);

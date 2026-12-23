@@ -5,8 +5,11 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Finance.Files;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Signals;
@@ -306,6 +309,97 @@ public sealed class RuleStoreTests
         await FluentActions.Awaiting(() => rig.Store.LoadCurrentAsync("", Settings, CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => rig.Store.LoadCurrentAsync(Tenant, "", CancellationToken.None)).Should().ThrowAsync<ArgumentException>();
         rig.RuleSets.Calls.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405i: a release already stored with a rule that sets the service-start flag still loads; that rule plans nothing and says why (RV069), and every other rule plans what it planned before")]
+    public async Task StoredServiceStartFlag_StillLoads_AndOnlyThatRulePlansNothing()
+    {
+        var rig = await ImportedAsync();
+        var before = Evaluate((await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None)).Index!.Content);
+        Replace(rig, RulesReleaseFiles.WithServiceStartFlag("US-TM-RENEWAL"));
+
+        var load = await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None);
+
+        load.State.Should().Be(RuleStoreLoadState.Loaded, load.Reason);
+        load.Index!.Content.Rules.Should().ContainSingle(r => r.Document.Cycle != null && r.Document.Cycle.PaidOtherChannelBeforeServiceStart);
+        before.Diagnostics.Should().BeEmpty();
+        before.Intents.Select(i => i.Rule.RuleKey).Distinct().Should().BeEquivalentTo(["US-TM-RENEWAL", "US-TM-S8-SIXTH-YEAR"], "the control: without the flag both rules plan");
+
+        var plan = Evaluate(load.Index.Content);
+        var said = plan.Diagnostics.Should().ContainSingle().Subject;
+        said.Kind.Should().Be(PlanDiagnosticKind.ContentDefect);
+        said.RuleKey.Should().Be("US-TM-RENEWAL");
+        said.Message.Should().StartWith("RV069: ");
+        RunDiagnostics.SeverityOf(said.Kind).Should().Be(RunDiagnosticSeverity.Review, "it is shown where failed evaluations are");
+        plan.Intents.Select(i => i.IntentId).Should().Equal(before.Intents.Where(i => i.Rule.RuleKey != "US-TM-RENEWAL").Select(i => i.IntentId)).And.NotBeEmpty();
+    }
+
+    [Theory(DisplayName = "405t: only a new import is judged: a stored release with a rule the import refuses still loads, and its rules plan as before")]
+    [InlineData("RV003", "slot", "US TM RENEWAL")]
+    [InlineData("RV026", "sources", "[]")]
+    public async Task StoredReleaseTheImportRefuses_StillLoadsAndPlans(string code, string property, string value)
+    {
+        var release = RulesReleaseFiles.WithRule("US-TM-RENEWAL", rule =>
+        {
+            rule["assurance"] = "authored-draft";
+            rule.Remove("migratedFrom");
+            rule[property] = value == "[]" ? new System.Text.Json.Nodes.JsonArray() : value;
+        });
+        var refused = await new RulesStoreRig().ImportAsync(release.Bundle, release.Manifest);
+        refused.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
+        RulesReleaseFiles.OnlyRefusalOf(refused).Should().StartWith(code + " rule US-TM-RENEWAL v1 ", "the control: a new import of it is refused");
+
+        var rig = await ImportedAsync();
+        var before = Evaluate((await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None)).Index!.Content);
+        Replace(rig, release);
+
+        var load = await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None);
+
+        load.State.Should().Be(RuleStoreLoadState.Loaded, load.Reason);
+        var plan = Evaluate(load.Index!.Content);
+        plan.Diagnostics.Should().BeEmpty();
+        plan.Intents.Select(i => i.Rule.RuleKey).Distinct().Should().BeEquivalentTo(["US-TM-RENEWAL", "US-TM-S8-SIXTH-YEAR"]);
+        plan.Intents.Where(i => i.Rule.RuleKey != "US-TM-RENEWAL").Select(i => i.IntentId)
+            .Should().Equal(before.Intents.Where(i => i.Rule.RuleKey != "US-TM-RENEWAL").Select(i => i.IntentId)).And.NotBeEmpty();
+    }
+
+    /// <summary>The plan of a US trademark registration recorded on 2026-11-03 (golden case <c>US-TM-RENEWAL/p1-new-registration</c>) over the release's rules.</summary>
+    private static OutcomePlan Evaluate(ReleaseBundleContent content) => Evaluator.Evaluate(new EvaluationContext
+    {
+        Action = new EvaluationAction { ActionId = "a0000000-0000-4000-8000-000000000405", TypeCode = "ASSET.REGISTRATION.RECORDED", BaseDate = new NodaTime.LocalDate(2026, 11, 3) },
+        Facts = Spaarke.Rules.Evaluation.FactSnapshot.Create(new Dictionary<string, FactValue>
+        {
+            ["asset.office.st3Code"] = FactValue.OfText("US"),
+            ["asset.ipType"] = FactValue.OfText("TRADEMARK"),
+            ["asset.filingType.code"] = FactValue.OfText("US-TM-APP"),
+            ["asset.status.stageCode"] = FactValue.OfText("REGISTERED"),
+            ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
+            ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
+            ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
+            ["asset.renewalInstruction.serviceStartDate"] = FactValue.OfDate(new NodaTime.LocalDate(2040, 1, 1)),
+            ["asset.dates.registration"] = FactValue.OfDate(new NodaTime.LocalDate(2026, 11, 3)),
+            ["asset.renewal"] = FactValue.Null,
+        }),
+        Rules = content.Rules,
+        Calendars = content.Calendars,
+        Parameters = content.Parameters,
+        Settings = new EvaluationSettings { EngineVersion = "test", Release = content.ReleaseId },
+        AsOf = new NodaTime.LocalDate(2026, 12, 8),
+        CalendarKnownAt = NodaTime.Instant.FromUtc(2026, 12, 8, 12, 0),
+    });
+
+    /// <summary>Puts another bundle and manifest, consistent with each other, in place of the stored release's: a release that was stored earlier.</summary>
+    private static void Replace(RulesStoreRig rig, (byte[] Bundle, byte[] Manifest) release)
+    {
+        var parent = new StoredFileParent(StoredFileParentKind.RuleSet, RulesStoreRig.RuleSetId);
+        foreach (var (id, bytes) in new[] { (RulesStoreRig.BundleFileId, release.Bundle), (RulesStoreRig.ManifestFileId, release.Manifest) })
+        {
+            rig.Files.Gateway.Get(StoredFileSchema.RulesContainer, StoredFileBlobName.Build(rig.Files.TenantId, parent, id))!.Content = bytes;
+            rig.Files.Dataverse.Rows[id][StoredFileSchema.Sha256] = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        }
+
+        rig.RuleSets.Only()[ReleaseManifestRow.ContentHashColumn] = Spaarke.Rules.Canonical.ContentHash.OfCanonicalBytes(release.Bundle);
+        rig.Cache.Invalidate(Tenant);
     }
 
     /// <summary>Marks the one release row applied without the importer (a release applied some other way): the store must not trust that the files are loadable.</summary>

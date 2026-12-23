@@ -21,6 +21,11 @@ namespace Spaarke.ArchTests;
 /// <item><c>IpRenewalRules</c>: the classification of the column as not user-editable.</item>
 /// <item><c>RecordTableRules.Ip.cs</c>: the writer-only and mapping-protected sets.</item>
 /// </list>
+/// <para><b>What a reader may use it for</b> (uac-r2 2026-12-22). A row can hold <c>IpOfficeLocalDate.UnconfirmedOfficeZoneId</c>, the last zone on
+/// earth to end a day, while nobody has confirmed the office's zone. It answers only "has this date passed?": W3 (which zone to store) and W5's
+/// lapse-date close. A reader that says how much time is left, that a payment is still in time, or that dates a lapse Action treats it as no zone
+/// (<c>IpOfficeLocalDate.HasConfirmedZone</c>). <b>A new entry in <see cref="Allowed"/> states which side it needs</b>, here and in
+/// <c>ip-fact-contract-v1.md</c> 3.3.</para>
 /// The engine Task's stamp of the same name on <c>sprk_event</c> is another table's column: files that do not deal with the renewal table
 /// (the rules engine's) are out of scope. Also pinned: the column is writer-only and mapping-protected on the renewal, and W3's
 /// <c>EngineColumns</c> holds it.

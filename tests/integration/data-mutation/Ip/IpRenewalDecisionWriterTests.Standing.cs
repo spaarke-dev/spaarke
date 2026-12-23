@@ -127,13 +127,15 @@ public sealed partial class IpRenewalDecisionWriterTests
         _transactions.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task ScopeOff_IsRefused_NoRecord_AndTheRightsOwnScopeBeatsTheFamilys()
+    [Theory]
+    [InlineData(IpFactCodes.RenewalScopeOff, "ip_renewal.scope_off")]
+    [InlineData(123456789L, "ip_renewal.scope_unknown")]
+    public async Task ScopeOffOrUnknown_IsRefused_NoRecord_AndTheRightsOwnScopeBeatsTheFamilys(long scope, string code)
     {
         Instruct(_rights[Right], PayAuto);
-        Instruct(FamilyRow(), null, scope: IpFactCodes.RenewalScopeOff);
+        Instruct(FamilyRow(), null, scope: scope);
 
-        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.ScopeOffCode, IpRenewalPeriodStanding.Open));
+        (await Standing()).Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, code, IpRenewalPeriodStanding.Open));
         _standingRecords.Requests.Should().BeEmpty();
 
         Instruct(_rights[Right], PayAuto, scope: IpFactCodes.RenewalScopeEngineManaged);

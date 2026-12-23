@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <task id="408b" project="spaarke-rules-engine-r1">
   <metadata>
-    <title>Action-to-right lock on sprk_event (part A, done), then interactive commit from the server's own right (part B, blocked)</title>
+    <title>Action-to-right lock on sprk_event (part A; part B is 408b-1 and 408b-2)</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
-    <gate>Part B is BLOCKED until every precondition in tests/Spaarke.ArchTests/RightSourceWiringGuardTests.cs (Preconditions) holds and uac-r2 has ruled on the open questions below; uac-r2 then reviews the part B diff twice (authorization path) before merge.</gate>
-    <status>blocked</status>
+    <gate>Part A met: uac-r2 accepted 3fc66ddf3b, merged. Part B was split by uac-r2 on 2026-12-22 into 408b-1 (close and confirm) and 408b-2 (interactive commit); the part B text below is history.</gate>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and auth: part B turns on interactive commit, a write path authorized by a server-derived right.</rigor-reason>
     <model-tier>opus</model-tier>

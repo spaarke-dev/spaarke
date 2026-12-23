@@ -33,7 +33,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         InstructRight(PayAutoInstruction);
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, IdOf(4), IpRenewalPeriodRules.WrittenCode, IpRenewalPeriodStanding.Open), "W3's result stands");
         _transactions.Should().HaveCount(2);
@@ -53,7 +53,7 @@ public sealed partial class IpRenewalPeriodWriterTests
                 throw new TimeoutException("the process went away after the record");
         };
 
-        var first = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var first = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.StandingPendingCode, IpRenewalPeriodStanding.Open),
             "the engine must re-send: the period is written, its standing decision is not");
@@ -64,7 +64,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         _decisionLog.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalDecisionRules.StandingRecordUnappliedCode));
 
         _beforeApply = null;
-        var resent = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var resent = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         resent.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten, "W3's own row needs nothing; its hand-off finished the decision");
         OptionOf(_renewals[IdOf(4)], IpRenewalDecisionRules.DecisionColumn).Should().Be(IpRenewalDecisionRules.DecisionAbandon);
@@ -72,7 +72,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         _standing.Creates.Should().Be(1, "the resume found the record at the keyed id");
 
         var transactions = _transactions.Count;
-        var again = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var again = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         again.Outcome.Should().Be(IpRenewalWriteOutcome.AlreadyWritten);
         _transactions.Should().HaveCount(transactions, "a repeated trigger is idempotent");
@@ -83,7 +83,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task ARightWithNoStandingInstruction_KeepsW3sResult_AndGetsNoRecord()
     {
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         _transactions.Should().ContainSingle();
@@ -95,7 +95,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         InstructRight(PayAutoInstruction);
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(1, paidOtherChannel: true), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(1, paidOtherChannel: true), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         _records.Should().BeEmpty();
@@ -108,7 +108,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         InstructRight(PayAutoInstruction);
         _rights[Right][IpRenewalPeriodWriter.RightStateColumn] = new OptionSetValue(1);
 
-        (await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Refused);
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Refused);
         _standing.Requests.Should().BeEmpty();
     }
 }

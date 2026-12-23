@@ -17,8 +17,9 @@ public sealed record PlanSource
 
 /// <summary>What a <see cref="PlanDiagnostic"/> reports. Closed.</summary>
 /// <remarks>
-/// Every kind but <see cref="NotStarted"/> and <see cref="ScopeOff"/> means "no intent, review this": a host shows it for review. Those two
-/// are informational: a host must not treat them as a review item or as blocking (review R4c-7, task 405c).
+/// <see cref="MissingFact"/>, <see cref="HitPolicyConflict"/>, <see cref="OutsideCalendarCoverage"/> and <see cref="ContentDefect"/> mean "could
+/// not plan, review this": a host shows them for review. One <see cref="ContentDefect"/> stands beside a planned period: see there. Every other kind means "decided, nothing is planned" and is informational: a host
+/// must not treat it as a review item or as blocking (review R4c-7, tasks 405c and 405k).
 /// </remarks>
 public enum PlanDiagnosticKind
 {
@@ -37,7 +38,9 @@ public enum PlanDiagnosticKind
     /// <summary>
     /// The rule content cannot be evaluated as written (an unknown calendar or parameter, a fiction with no entry for the date, an
     /// operator or anchor not evaluated in R1, two versions in force on one date). A content defect, reported, never a crash (task 104
-    /// hand-off); no intent.
+    /// hand-off); no intent. Also a fact that is not what the rule reads. One case is planned all the same (task 405f): the standing instruction of
+    /// a renewal period holds a code the engine does not know. The period is planned as for ASK, and the diagnostic, with the member key of the
+    /// period's <c>RaiseRenewal</c> intent, asks for the code to be corrected. So read "nothing was planned" from the intents, never from this kind.
     /// </summary>
     ContentDefect,
 
@@ -55,12 +58,36 @@ public enum PlanDiagnosticKind
     /// does not know (treated as off, and named in the message), so a CycleSchedule rule plans nothing for it (task 405c). Carries the rule.
     /// </summary>
     ScopeOff,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the latest renewal period of the right was abandoned (or the Action reports the
+    /// abandonment), so a CycleSchedule rule plans no next period (contract 1.3.0 section 3.4 step 7; task 405k). Carries the rule.
+    /// </summary>
+    Abandoned,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: a CycleSchedule rule has no period left to plan, because every period of its series is
+    /// recorded or past (task 405k). Carries the rule.
+    /// </summary>
+    SeriesComplete,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the period a CycleSchedule rule would plan is due outside the range of cycle dates the
+    /// rule covers (<c>appliesWhenCycleDate</c>), so another rule covers it (task 405k). Carries the rule.
+    /// </summary>
+    OutsideRuleRange,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: the Action triggers a CycleSchedule rule that does not apply to the right (its scope, a
+    /// test, or no version in force), and no other CycleSchedule rule it triggers applies either (task 405k). Carries the rule. Not reported
+    /// while another one applies: that rule's result is the answer. <see cref="Evaluation.Cycles.ExpectedRenewal"/> answers per slot.
+    /// </summary>
+    RuleNotMatched,
 }
 
 /// <summary>
-/// A reason the run produced no intent, or fewer than expected. Reported in the plan, never thrown (FR-03). Hosts treat every kind as
-/// an item to review except <see cref="PlanDiagnosticKind.NotStarted"/> and <see cref="PlanDiagnosticKind.ScopeOff"/>, which are information
-/// only and never block.
+/// A reason the run produced no intent, or fewer than expected. Reported in the plan, never thrown (FR-03). Which kinds a host shows for
+/// review and which are information only is stated on <see cref="PlanDiagnosticKind"/>.
 /// </summary>
 public sealed record PlanDiagnostic
 {
@@ -129,7 +156,8 @@ public sealed record OutcomePlan
 
     /// <summary>
     /// Why the run decided nothing, or less, where it could not; and, information only, where a cycle did not start
-    /// (<see cref="PlanDiagnosticKind.NotStarted"/>, never for review) or is switched off (<see cref="PlanDiagnosticKind.ScopeOff"/>). In evaluation order, so the same inputs give the same list.
+    /// or has nothing to plan (the informational kinds of <see cref="PlanDiagnosticKind"/>, never for review). In evaluation order, so the same
+    /// inputs give the same list.
     /// </summary>
     public required IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; }
 
@@ -181,12 +209,13 @@ public sealed record OutcomePlan
 
             RequireEach(diagnostic.MissingFacts, pointer + "/missingFacts");
             ValidateNotStarted(diagnostic, pointer);
-            if (diagnostic.Kind == PlanDiagnosticKind.ScopeOff)
+            if (diagnostic.Kind is PlanDiagnosticKind.ScopeOff or PlanDiagnosticKind.Abandoned or PlanDiagnosticKind.SeriesComplete
+                or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched)
             {
                 RequireText(diagnostic.RuleKey, pointer + "/ruleKey");
                 if (diagnostic.MissingFacts.Count > 0)
                 {
-                    throw new PlanModelException(pointer + "/missingFacts", "A ScopeOff diagnostic names no missing fact.");
+                    throw new PlanModelException(pointer + "/missingFacts", "A " + diagnostic.Kind.ToString() + " diagnostic names no missing fact.");
                 }
             }
         }
@@ -392,6 +421,12 @@ public sealed record OutcomePlan
                 }
 
                 RequireOptionalText(renewal.BasisDateKind, pointer + "/basisDateKind");
+
+                // Task 405f. Absent is a plan stored before the field: it loads as it is, and the evaluator always writes one of the four.
+                if (renewal.StandingDecision is { } standing && !RenewalStandingDecision.IsKnown(standing))
+                {
+                    throw new PlanModelException(pointer + "/standingDecision", "standingDecision is PAY_AUTO, DO_NOT_RENEW, PAID_OTHER_CHANNEL or NONE.");
+                }
 
                 break;
 

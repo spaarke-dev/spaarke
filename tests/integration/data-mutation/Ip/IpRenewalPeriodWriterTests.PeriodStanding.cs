@@ -12,7 +12,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 public sealed partial class IpRenewalPeriodWriterTests
 {
     private Task<IpRenewalWriteResult> Send(IpRenewalPeriod? period = null) =>
-        Writer().WriteAsync(period ?? IpRenewalSamples.Period(4), CancellationToken.None);
+        Writer().WriteFreshAsync(period ?? IpRenewalSamples.Period(4), CancellationToken.None);
 
     [Fact]
     public async Task ADoNotRenewPeriod_IsStandingAbandoned_WhenWritten_AndWhenReSent()

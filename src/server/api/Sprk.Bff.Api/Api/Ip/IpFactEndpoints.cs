@@ -7,7 +7,8 @@ using Sprk.Bff.Api.Services.Rules.Facts;
 namespace Sprk.Bff.Api.Api.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.4.0): <c>GET /api/ip/rights/{id}/facts</c>,
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c>, at
+/// <see cref="IpFactReadModel.ContractVersion"/>): <c>GET /api/ip/rights/{id}/facts</c>,
 /// the fact read model of one right, in its own group behind authorization (ADR-008; root CLAUDE.md §9), mapped from
 /// <see cref="IpEndpoints.MapIpEndpoints"/>. It serves the document the engine's port <see cref="IIpFactSource"/> reads, from the same
 /// code (<see cref="IpFactSource"/>); there is no second adapter.
@@ -42,11 +43,13 @@ public static class IpFactEndpoints
         group.MapGet("/{id:guid}/facts", GetFactsAsync)
             .AddRecordRouteAccessAuthorizationFilter("read", RightEntitySet, "id")
             .WithName("GetIpRightFacts")
-            .WithSummary("The fact document of one IP right (contract 1.4.0)")
+            .WithSummary($"The fact document of one IP right (contract {IpFactReadModel.ContractVersion})")
             .WithDescription("Returns the IpRightFacts document of the right as of now: contractVersion, classification, office, status, dates, " +
                 "classes, design items, parent and parent chain, designations, links, current ownership, family, numbers, filing plan, renewal " +
-                "instruction and renewal state, and linksPending (true, with unavailableFacts, while the creating wizard run's links are not " +
-                "yet written). Identifiers, codes, dates and counts only. The caller must be able to read the right: otherwise 404, the same " +
+                "instruction and renewal state, and linksPending (true while the creating wizard run's links are not yet written). " +
+                "unavailableFacts names the facts the document cannot give, and is present only when there is one: links and " +
+                "dates.earliestPriority while linksPending is true; renewal when the right's renewal history cannot be read, and " +
+                "parent.lastPaidPeriod and parent.lastPaidOn when the parent's cannot (these three are then absent, never null). Identifiers, codes, dates and counts only. The caller must be able to read the right: otherwise 404, the same " +
                 "for an id that names no right. A related right (parent, child, designation, link end) the caller cannot read is absent, as if " +
                 "it did not exist.")
             .Produces<System.Text.Json.JsonElement>()

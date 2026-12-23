@@ -35,6 +35,23 @@ public sealed class TimelineMilestoneTests
         Assert.DoesNotContain(projection.Diagnostics, d => d.Kind is ProjectionDiagnosticKind.MissingFact or ProjectionDiagnosticKind.ExpectedMilestoneRecorded);
     }
 
+    [Fact(DisplayName = "405i: the timeline projects no period of a rule that sets the service-start flag, and says why; the same rule without it projects its periods")]
+    public void ServiceStartFlag_ProjectsNothing()
+    {
+        var flagged = MaintenanceJson();
+        flagged["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+        var facts = With(Filed(), "asset.renewalInstruction.serviceStartDate", FactValue.OfDate(Fixtures.Date("2033-01-01")));
+
+        var projection = TimelineProjector.Project(Context(facts, [Fixtures.Compile(flagged)]), Settings("P15Y", 50, ExpectGrant()));
+
+        Assert.DoesNotContain(projection.Items, i => i.Kind is ProjectedItemKind.RenewalPeriod or ProjectedItemKind.Task);
+        Assert.Contains(projection.Diagnostics, d => d.Kind == ProjectionDiagnosticKind.ContentDefect && d.Message.StartsWith("RV069: ", StringComparison.Ordinal));
+
+        var control = TimelineProjector.Project(Context(facts, [Maintenance()]), Settings("P15Y", 50, ExpectGrant()));
+        Assert.Contains(control.Items, i => i.Kind == ProjectedItemKind.RenewalPeriod);
+        Assert.DoesNotContain(control.Diagnostics, d => d.Kind == ProjectionDiagnosticKind.ContentDefect);
+    }
+
     [Fact(DisplayName = "R4b-2: a recorded grant date wins over the expected grant's estimate: fees count from it and are Computed, and a diagnostic says so")]
     public void RecordedGrant_WinsOverTheEstimate()
     {

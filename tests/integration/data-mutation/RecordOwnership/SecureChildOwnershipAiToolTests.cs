@@ -876,6 +876,7 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_matterid", "sprk_matter", "sprk_MatterId"),
                 // DEF-40 (uac-r2, 2026-12-22): the filing approver a right created at Approved to file carries (Set-IpRecordSchema.ps1's navigation properties).
                 ("sprk_approvedbyuserid", "systemuser", "sprk_ApprovedByUserId"),
+                ("sprk_keychangebyid", "systemuser", "sprk_KeyChangeById"),
                 ("sprk_approvedbycontactid", "contact", "sprk_ApprovedByContactId"),
             },
             // task 037b b3a: a right link's lookups (scripts/Set-IpLinkSchema.ps1's navigation properties), its creator person included.

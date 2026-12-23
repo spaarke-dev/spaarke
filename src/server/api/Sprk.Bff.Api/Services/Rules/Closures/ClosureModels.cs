@@ -32,7 +32,9 @@ internal static class ClosureCodes
     internal const string DecisionMember = "rules.closure.decision_member";
     internal const string NeedsConfirm = "rules.closure.needs_confirm";
 
-    /// <summary>Decision B2 (409a, 2026-12-11): the server cannot confirm the right the close names is the Task's own (no right source yet).</summary>
+    /// <summary>
+    /// The close or the confirm could not be done now: a read faulted, or there is no right source.
+    /// </summary>
     internal const string Unavailable = "rules.closure.unavailable";
 
     /// <summary>
@@ -61,6 +63,18 @@ internal static class ClosureCodes
     /// whose check could not answer. One answer for all; the Action is not named. Nothing is written or enqueued.
     /// </summary>
     internal const string SourceActionNotWritable = "rules.closure.source_action_not_writable";
+
+    /// <summary>
+    /// Task 408b B1: the row has no right of its own that the server can trust (made before the stamp existed, or the stamp is gone). A 503 like
+    /// <see cref="Unavailable"/>, with its own code because trying again does not help. Nothing is written.
+    /// </summary>
+    internal const string RightUnavailable = "rules.closure.right_unavailable";
+
+    /// <summary>
+    /// Task 408b B1 (uac-r2, 2026-12-22): the right stamped on the Task or item is not its source Action's, or that Action has none. One answer for both; no
+    /// right and no side is named, and it does not depend on the right the request names. Nothing is written.
+    /// </summary>
+    internal const string RightLinkMismatch = "rules.closure.right_link_mismatch";
 
     internal const string NotEngineTask = "rules.closure.not_engine_task";
     internal const string NoSourceAction = "rules.closure.no_source_action";
@@ -99,6 +113,9 @@ internal static class ClosureCodes
 
     /// <summary>uac-r2 409a K3 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): a row marked as a sibling is not a member the stored plan names, so it was not closed.</summary>
     internal const string SiblingNotInPlan = "rules.closure.sibling_not_in_plan";
+
+    /// <summary>Task 408b B1 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): a sibling the plan names is not trusted to be about the Task's right, so it was not closed.</summary>
+    internal const string SiblingRightMismatch = "rules.closure.sibling_right_mismatch";
 
     /// <summary>Task 409b: the row is not a held item awaiting a confirmation (it is not Pending, or it changed while it was confirmed). Nothing is written.</summary>
     internal const string NotPending = "rules.closure.not_pending";
@@ -153,7 +170,7 @@ internal static class ClosureCodes
     /// </summary>
     internal const string RenewalMissing = "rules.closure.renewal_missing";
 
-    /// <summary>As <see cref="RenewalMissing"/>, for a row that is there but is not this application's own row of that right and period.</summary>
+    /// <summary>As <see cref="RenewalMissing"/>, for a row that is there but is not this application's own row of that right and period, or its outcome is a value this version does not know.</summary>
     internal const string RenewalUntrusted = "rules.closure.renewal_untrusted";
 
     /// <summary>Task 405b (uac-r2 item 3): IP already shows the period paid, so its Task is closed as Completed and no other way. Nothing is written.</summary>
@@ -196,7 +213,7 @@ internal static class ClosureCodes
 }
 
 /// <summary>A confirmation of one held Task (<c>POST /api/rules/tasks/{id}/confirm</c>, task 409b).</summary>
-/// <param name="RightId">The right the item is about; the server must confirm it is the item's source Action's own (decision B2, as the close).</param>
+/// <param name="RightId">The right the item is about; the server confirms it is the one stamped on the item and its source Action's (task 408b B1, as the close).</param>
 public sealed record TaskConfirmRequest(Guid? RightId);
 
 /// <summary>A confirmation as recorded: ids and the state (no content, ADR-015).</summary>
@@ -243,7 +260,7 @@ internal static class ConfirmationRunId
 
 /// <summary>A quick close of one Task (<c>POST /api/rules/tasks/{id}/close</c>).</summary>
 /// <param name="Outcome">The catalog outcome name (<see cref="ContentCompletionOutcome"/>: Completed, Extended, Waived, Abandoned, Missed, NotApplicable).</param>
-/// <param name="RightId">The right the Task is about; the server must confirm it is the Task's source Action's own (decision B2).</param>
+/// <param name="RightId">The right the Task is about; the server confirms it is the one stamped on the Task and its source Action's (task 408b B1).</param>
 /// <param name="CompletedDate">
 /// The completion date; today in the caller's time zone when absent. Never after that day (design 8.7). Task 405b: a renewal due or grace Task closed as
 /// Completed must name it while renewals are switched on (<see cref="ClosureCodes.CompletedDateRequired"/>).
@@ -265,8 +282,8 @@ public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? Righ
 /// <param name="Completion">The completion Action's state (<c>Enqueued</c>, <c>AlreadyRecorded</c>, <c>NothingToRecord</c>).</param>
 /// <param name="CompletionActionId">The completion Action's row, when one is recorded or holds the key.</param>
 /// <param name="Repeated">True when the Task was already closed with this outcome: nothing was written, the enqueue ran again.</param>
-/// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available.</param>
-/// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/> or <see cref="ClosureCodes.SiblingNotInPlan"/>); null when none was left open.</param>
+/// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available, or because they are not trusted to be about the Task's right.</param>
+/// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/>, <see cref="ClosureCodes.SiblingNotInPlan"/> or <see cref="ClosureCodes.SiblingRightMismatch"/>); null when none was left open.</param>
 /// <param name="RenewalAlreadyPaid">Task 405b: true when IP already showed the renewal's period paid, so its paid date and person were left as they are. Omitted otherwise.</param>
 /// <param name="RenewalRecordNeedsCorrection">
 /// Task 405b: true when a renewal Task was closed as another outcome than Completed while IP's renewal row of its period was missing or not trusted: that

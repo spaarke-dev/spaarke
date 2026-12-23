@@ -57,6 +57,8 @@ public sealed partial class IpRenewalDecisionWriterTests
         _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
         _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) => Shared.Ip.QueriedColumns.Of(q, Query(q)));
+        _entities.Setup(e => e.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid id, string[] columns, CancellationToken _) => Shared.Ip.QueriedColumns.Of(columns, IpRenewalSamples.UserRow(id)));
         _entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
             {
@@ -247,22 +249,45 @@ public sealed partial class IpRenewalDecisionWriterTests
     }
 
     // =====================================================================================
-    // The trusted row (uac-r2 condition 2)
+    // The row (uac-r2 condition 2; the history's per-row check)
     // =====================================================================================
 
-    public static TheoryData<string> UntrustedRows => new() { "no row", "a person created it", "on someone's behalf", "re-pointed to another right", "the right is inactive" };
+    public static TheoryData<string, string> RowsThatTakeNoDecision => new()
+    {
+        { "no row", IpRenewalDecisionRules.NotFoundCode },
+        { "a person created it", IpRenewalDecisionRules.NotFoundCode },
+        { "a person created it, by an application", IpRenewalDecisionRules.NotFoundCode },
+        { "the right is inactive", IpRenewalDecisionRules.NotFoundCode },
+        { "on someone's behalf", IpRenewalPeriodRules.HistoryUnreadableCode },
+        { "another application created it", IpRenewalPeriodRules.HistoryUnreadableCode },
+        { "it names another right", IpRenewalPeriodRules.HistoryUnreadableCode },
+        { "it names no right", IpRenewalPeriodRules.HistoryUnreadableCode },
+        { "it names a design item", IpRenewalPeriodRules.HistoryUnreadableCode },
+        { "it names another period", IpRenewalPeriodRules.HistoryUnreadableCode },
+        { "its outcome is not a known value", IpRenewalPeriodRules.HistoryUnreadableCode },
+        { "its creator is not found", IpRenewalPeriodRules.HistoryUnreadableCode },
+    };
 
     [Theory]
-    [MemberData(nameof(UntrustedRows))]
-    public async Task ARowThatIsNotTrusted_IsRefusedNotFound_OneGenericCode(string untrusted)
+    [MemberData(nameof(RowsThatTakeNoDecision))]
+    public async Task ARowThatDoesNotCount_IsRefused_ByWhatItIs(string kind, string code)
     {
-        switch (untrusted)
+        switch (kind)
         {
             case "no row": _renewals.Clear(); break;
             case "a person created it": Row["createdby"] = new EntityReference("systemuser", Person); break;
+            case "a person created it, by an application":
+                Row["createdby"] = new EntityReference("systemuser", Person);
+                Row["createdonbehalfby"] = new EntityReference("systemuser", IpRenewalSamples.OtherApplication);
+                break;
             case "on someone's behalf": Row["createdonbehalfby"] = new EntityReference("systemuser", Person); break;
-            case "re-pointed to another right":
-                // A W3 row of this right, re-pointed natively: it sits at no W3 id of the right it now names.
+            case "another application created it": Row["createdby"] = new EntityReference("systemuser", IpRenewalSamples.OtherApplication); break;
+            case "it names no right": Row.Attributes.Remove("sprk_rightid"); break;
+            case "it names a design item": Row["sprk_designitemid"] = new EntityReference("sprk_ipdesignitem", Guid.NewGuid()); break;
+            case "it names another period": Row["sprk_periodnumber"] = 9; break;
+            case "its outcome is not a known value": Row["sprk_outcome"] = new OptionSetValue(100000006); break;
+            case "its creator is not found": Row["createdby"] = new EntityReference("systemuser", IpRenewalSamples.MissingUser); break;
+            case "it names another right":
                 Row["sprk_rightid"] = new EntityReference("sprk_ipright", OtherRight);
                 _rights[OtherRight] = new Entity(IpRenewalPeriodWriter.RightTable, OtherRight) { ["statecode"] = new OptionSetValue(0) };
                 break;
@@ -271,8 +296,65 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         var result = await Decide(IpRenewalDecisionKey.Pay);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, IpRenewalDecisionRules.NotFoundCode, IpRenewalPeriodStanding.Open));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, Renewal, code, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
+        var standing = await Standing();
+        (standing.Outcome, standing.Code, standing.PeriodStanding).Should().Be((IpRenewalWriteOutcome.Refused, code, IpRenewalPeriodStanding.Open));
+        _standingRecords.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ACreatorThatCannotBeRead_IsUnavailable_AndTheRetryDecides()
+    {
+        // A failed read is no answer about the row.
+        EngineRecord(IpRenewalDecisionKey.Pay);
+        Row["createdby"] = new EntityReference("systemuser", IpRenewalSamples.UnknownUser);
+
+        (await Decide(IpRenewalDecisionKey.Pay)).Should().Be(
+            new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodStanding.Open));
+        _transactions.Should().BeEmpty();
+
+        Row["createdby"] = new EntityReference("systemuser", Me);
+        (await Decide(IpRenewalDecisionKey.Pay)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+    }
+
+    [Theory]
+    [InlineData("standing")]
+    [InlineData("closure")]
+    public async Task ARowPutBackBetweenTheTwoReads_IsChanged_AndTheSameCallAgainWritesUnderItsOwnRightsLease(string entry)
+    {
+        // The first read names another right, whose lease is taken; the second finds the row at its own right again.
+        _rights[OtherRight] = new Entity(IpRenewalPeriodWriter.RightTable, OtherRight) { ["statecode"] = new OptionSetValue(0) };
+        Instruct(_rights[Right], PayAuto);
+        Row["sprk_rightid"] = new EntityReference("sprk_ipright", OtherRight);
+        var leases = new List<string>();
+        _lease.OnAcquire = id =>
+        {
+            leases.Add(id);
+            Row["sprk_rightid"] = new EntityReference("sprk_ipright", Right);
+        };
+        Task<IpRenewalWriteResult> Call() => entry == "standing" ? Standing() : Decide(IpRenewalDecisionKey.Pay);
+
+        var first = await Call();
+
+        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.ChangedCode, IpRenewalPeriodStanding.Open));
+        _transactions.Should().BeEmpty();
+        _standingRecords.Requests.Should().BeEmpty("no record is written either");
+        Row.Contains("sprk_decision").Should().BeFalse();
+
+        (await Call()).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
+        leases.Should().Equal(IpRenewalPeriodWriter.LeaseIdOf(OtherRight), IpRenewalPeriodWriter.LeaseIdOf(Right));
+    }
+
+    [Fact]
+    public async Task ASoundRow_IsDecided_WhileAnotherRowOfItsRightIsUnreadable()
+    {
+        var other = IpRenewalRowId.RowIdOf(Right, null, 3);
+        _renewals[other] = RowAt(other, Right, IpRenewalSamples.OtherApplication);
+
+        (await Decide(IpRenewalDecisionKey.Pay)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        Option(Row, "sprk_decision").Should().Be(IpRenewalDecisionRules.DecisionPay);
     }
 
     // =====================================================================================
@@ -447,13 +529,23 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         public int? LoseOnRenew { get; set; }
 
+        /// <summary>Runs with the lease's id before each acquire: after W5's first read of the row, before its second.</summary>
+        public Action<string>? OnAcquire { get; set; }
+
+        /// <summary>What a renewal throws instead of answering (the lease store can't be reached); null: it answers.</summary>
+        public Exception? RenewFault { get; set; }
+
         public bool IsDistributed => _inner.IsDistributed;
 
-        public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken) =>
-            _inner.TryAcquireAsync(jobId, occurrenceUtc, duration, cancellationToken);
+        public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken)
+        {
+            OnAcquire?.Invoke(jobId);
+            return _inner.TryAcquireAsync(jobId, occurrenceUtc, duration, cancellationToken);
+        }
 
         public Task<bool> RenewAsync(string jobId, string token, TimeSpan duration, CancellationToken cancellationToken) =>
-            ++Renewals == LoseOnRenew ? Task.FromResult(false) : _inner.RenewAsync(jobId, token, duration, cancellationToken);
+            RenewFault is { } fault ? Task.FromException<bool>(fault)
+            : ++Renewals == LoseOnRenew ? Task.FromResult(false) : _inner.RenewAsync(jobId, token, duration, cancellationToken);
 
         public Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken) => _inner.ReleaseAsync(jobId, token, cancellationToken);
     }

@@ -422,23 +422,23 @@ public sealed partial class IpRenewalDecisionWriterTests
         await Decide(IpRenewalDecisionKey.Pay, at: At.AddDays(1));
 
         var stored = W3Row(Row);
-        var trusted = IpRenewalHistory.Trusted([stored], Right, null, Me);
-        IpRenewalHistory.OpenPeriod(trusted).Should().Be(4, "the reopened period is open");
-        IpRenewalHistory.LastRecordedPeriod(trusted).Should().BeNull("a reopened period is not recorded history");
+        var history = IpRenewalSamples.Judge([stored], Right, Me).Should().BeOfType<IpRenewalJudgedHistory<IpRenewalRow>.Readable>().Subject;
+        IpRenewalHistory.OpenPeriod(history, null).Should().Be(4, "the reopened period is open");
+        IpRenewalHistory.LastRecordedPeriod(history, null).Should().BeNull("a reopened period is not recorded history");
 
-        var next = IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [stored]);
+        var next = IpRenewalSamples.Decide(IpRenewalSamples.Period(5), Me, null, [stored]);
         next.Code.Should().Be(IpRenewalPeriodRules.PeriodNotOpenCode, "one open period: period 5 waits for period 4, and is not after_abandon");
 
         // Paid on evidence, the next period is written.
         var paid = stored with { Outcome = IpFactCodes.OutcomePaid };
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [paid]).Kind.Should().Be(IpRenewalDecisionKind.Create);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(5), Me, null, [paid]).Kind.Should().Be(IpRenewalDecisionKind.Create);
     }
 
     [Fact]
     public void W3sAfterAbandon_JudgesThePriorPeriodsCurrentState_EitherSignal_NotAPastReversedAbandon()
     {
         var prior = new IpRenewalRow { Id = Renewal, CreatedBy = Me, RightId = Right, PeriodNumber = 4 };
-        IpRenewalDecision Next(IpRenewalRow row) => IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [row]);
+        IpRenewalDecision Next(IpRenewalRow row) => IpRenewalSamples.Decide(IpRenewalSamples.Period(5), Me, null, [row]);
 
         Next(prior with { Decision = IpRenewalDecisionRules.DecisionAbandon, Outcome = IpFactCodes.OutcomeAbandoned }).Code
             .Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "the current decision is an Abandon");

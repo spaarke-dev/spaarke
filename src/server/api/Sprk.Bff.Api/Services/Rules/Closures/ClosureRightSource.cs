@@ -1,0 +1,81 @@
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+
+namespace Sprk.Bff.Api.Services.Rules.Closures;
+
+/// <summary>What the server found about the right a close or a confirm is about (task 408b B1).</summary>
+internal enum ClosureRightCheck
+{
+    /// <summary>No source, or the Action is gone since the origin check: 503, and the same request again may get another answer.</summary>
+    Unavailable,
+
+    /// <summary>The row has no right of its own that can be trusted: 503 with its own code, because the same request again gets the same answer.</summary>
+    NoTrustedRight,
+
+    /// <summary>The row's right and its source Action's are not the same one, or the Action has none: 422, whatever right the request names.</summary>
+    LinkMismatch,
+
+    /// <summary>The row and its Action agree, and the request names another right: the uniform not-found.</summary>
+    RequestMismatch,
+
+    /// <summary>The row, its Action and the request name one right.</summary>
+    Matches,
+}
+
+/// <summary>
+/// Asks which right <paramref name="row"/> (the Task or held item, read with <see cref="EngineEventColumns.OwnerCheckColumns"/>) is about, against
+/// its source Action and the right the request names. <paramref name="app"/> is this application's own identity. A read fault throws.
+/// </summary>
+internal delegate Task<ClosureRightCheck> ClosureRightSource(Entity row, Guid sourceAction, Guid requestedRight, Guid app, CancellationToken ct);
+
+/// <summary>
+/// The production <see cref="ClosureRightSource"/> (task 408b B1; uac-r2 rulings of 2026-12-22). The trusted right is the one stamped on the row itself,
+/// read only through <see cref="EngineEventColumns.ReadEngineRight"/> (K3); the source Action's own right
+/// (<see cref="EvaluateActionJobHandler.ActionRightOfAsync"/>) has to be the same one, and only then is the request's right compared, last, so the
+/// link-mismatch answer never depends on what the request names.
+/// </summary>
+/// <remarks>
+/// <para><b>Not the interactive commit's seam.</b> <c>ActionRightSource</c> takes only an Action and a right, and an Action's
+/// <c>sprk_regardingipright</c> can be written by a person. A closable row always carries the engine's own stamp, so this one takes the row. The
+/// Action's link never decides alone: it can only disagree. Reads app-only, after the caller's own checks; writes nothing and evaluates no facts.</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the two right reads named above. (2) Extension: neither compares a row
+/// with its Action, and the interactive seam cannot be given the row; this composes them. (3) Cost of doing nothing: every close and confirm stays
+/// 503 (FR-19, FR-28).</para>
+/// </remarks>
+internal static class ClosureRight
+{
+    /// <summary>What <see cref="EvaluateActionJobHandler.ActionRightOfAsync"/> reads: the engine's own columns, and a person's Action's link.</summary>
+    private static readonly string[] ActionColumns = [.. EngineEventColumns.EngineRightReadColumns, EngineEventRegardingLock.RightColumn];
+
+    /// <summary>No source: Unavailable. What a <see cref="ClosureService"/> built without one answers.</summary>
+    internal static ClosureRightSource None { get; } = (_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Unavailable);
+
+    /// <summary>The production source over <paramref name="dataverse"/>. Set in one place: <c>RulesModule.AddClosures</c>.</summary>
+    internal static ClosureRightSource Over(IGenericEntityService dataverse)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        return (row, sourceAction, requestedRight, app, ct) => CheckAsync(dataverse, row, sourceAction, requestedRight, app, ct);
+    }
+
+    private static async Task<ClosureRightCheck> CheckAsync(
+        IGenericEntityService dataverse, Entity row, Guid sourceAction, Guid requestedRight, Guid app, CancellationToken ct)
+    {
+        if (EngineEventColumns.ReadEngineRight(row, app).RightId is not { } own)
+            return ClosureRightCheck.NoTrustedRight;
+
+        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(ActionColumns), TopCount = 1 };
+        query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, sourceAction);
+        var action = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+        if (action is null)
+            return ClosureRightCheck.Unavailable; // deleted since the origin check found it; the same request again gets that check's own answer
+
+        var actionRight = await EvaluateActionJobHandler.ActionRightOfAsync(dataverse, action, ct).ConfigureAwait(false);
+        if (actionRight.RightId != own)
+            return ClosureRightCheck.LinkMismatch;
+
+        return requestedRight == own ? ClosureRightCheck.Matches : ClosureRightCheck.RequestMismatch;
+    }
+}

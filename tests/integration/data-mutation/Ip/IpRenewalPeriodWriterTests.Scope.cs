@@ -10,8 +10,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 064h: W3 refuses a right whose provider scope resolves to Off (<c>ip_renewal.scope_off</c>, final), resolved by the one
-/// helper W5 uses (<see cref="IpFactCodes.ResolveRenewalScope"/>): the right's own value, else its family's, else Engine-managed; an unknown value
-/// is Off. Engine-managed and Monitor only write. Over the scripted application Dataverse of <see cref="IpRenewalPeriodWriterTests"/>.
+/// helper W5 uses (<see cref="IpFactCodes.ResolveRenewalScope"/>): the right's own value, else its family's, else Engine-managed. An unknown
+/// value is refused with its own code (<c>ip_renewal.scope_unknown</c>, final). Engine-managed and Monitor only write. Over the scripted application Dataverse of <see cref="IpRenewalPeriodWriterTests"/>.
 /// KEEP path: tests/integration/data-mutation (ADR-038).
 /// </summary>
 public sealed partial class IpRenewalPeriodWriterTests
@@ -28,31 +28,30 @@ public sealed partial class IpRenewalPeriodWriterTests
         }
     }
 
-    private async Task AssertRefusedScopeOffAsync()
+    private async Task AssertRefusedAsync(string code)
     {
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.ScopeOffCode, IpRenewalPeriodStanding.Open));
-        IpRenewalPeriodRules.ScopeOffCode.Should().Be("ip_renewal.scope_off", "W5's code, one spelling");
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), code, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty("nothing is written");
         _renewals.Should().BeEmpty();
         _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(OldNextRenewal, "the right's date is untouched");
         var warning = _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
-        warning.Should().Contain(IpRenewalPeriodRules.ScopeOffCode).And.Contain(Right.ToString()).And.Contain(IdOf(4).ToString());
+        warning.Should().Contain(code).And.Contain(Right.ToString()).And.Contain(IdOf(4).ToString());
     }
 
     [Fact]
     public async Task ScopeOffOnTheRight_IsRefused()
     {
         SetScope(IpFactCodes.RenewalScopeOff, null);
-        await AssertRefusedScopeOffAsync();
+        await AssertRefusedAsync("ip_renewal.scope_off");
     }
 
     [Fact]
     public async Task ScopeOffOnTheFamilyOnly_IsRefused()
     {
         SetScope(null, IpFactCodes.RenewalScopeOff);
-        await AssertRefusedScopeOffAsync();
+        await AssertRefusedAsync("ip_renewal.scope_off");
     }
 
     [Theory]
@@ -62,7 +61,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         SetScope(rightScope, IpFactCodes.RenewalScopeOff);
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         _renewals.Should().ContainKey(IdOf(4));
@@ -72,21 +71,21 @@ public sealed partial class IpRenewalPeriodWriterTests
     public async Task ScopeOffOnTheRight_IsRefused_EvenWithAnEngineManagedFamily()
     {
         SetScope(IpFactCodes.RenewalScopeOff, IpFactCodes.RenewalScopeEngineManaged);
-        await AssertRefusedScopeOffAsync();
+        await AssertRefusedAsync("ip_renewal.scope_off");
     }
 
     [Fact]
-    public async Task AnUnknownScopeValue_OnTheRight_IsOff()
+    public async Task AnUnknownScopeValue_OnTheRight_IsRefusedWithItsOwnCode()
     {
         SetScope(ScopeUnknown, IpFactCodes.RenewalScopeEngineManaged);
-        await AssertRefusedScopeOffAsync();
+        await AssertRefusedAsync("ip_renewal.scope_unknown");
     }
 
     [Fact]
-    public async Task AnUnknownScopeValue_OnTheFamilyOnly_IsOff()
+    public async Task AnUnknownScopeValue_OnTheFamilyOnly_IsRefusedWithItsOwnCode()
     {
         SetScope(null, ScopeUnknown);
-        await AssertRefusedScopeOffAsync();
+        await AssertRefusedAsync("ip_renewal.scope_unknown");
     }
 
     [Theory]
@@ -99,7 +98,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         SetScope(right, family);
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written, "Monitor only still records periods; it only decides nothing");
     }
@@ -107,11 +106,11 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task AnOpenPeriod_ReSentAfterTheScopeTurnsOff_IsRefused_AndNotUpdated()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         SetScope(IpFactCodes.RenewalScopeOff, null);
         _transactions.Clear();
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
 
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.ScopeOffCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();

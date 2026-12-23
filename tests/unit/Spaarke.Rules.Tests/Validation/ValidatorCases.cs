@@ -25,8 +25,10 @@ internal enum CaseRefs
 /// One must-fire or must-not-fire case of one diagnostic code. A must-fire case edits a valid 001 example (or uses an invalid one)
 /// so that exactly the rule of the code is broken, and expects that code at the pointer. A must-not-fire case is the neighbour on
 /// the other side of the boundary and expects the code absent. <see cref="Pointer"/> <c>*</c> means "any pointer".
+/// <see cref="Files"/> gives the same case as the content files of a release (the edited rule or map, and the reference data that fits the
+/// unedited one), which the release import's tests post (spaarke-rules-engine-r1 task 405t; linked into Sprk.Bff.Api.Tests).
 /// </summary>
-internal sealed record ValidatorCase(string Code, bool Fires, string Name, string Pointer, Func<RuleValidationReport> Run)
+internal sealed record ValidatorCase(string Code, bool Fires, string Name, string Pointer, Func<RuleValidationReport> Run, Func<IReadOnlyList<ReleaseFile>> Files)
 {
     internal string Id => Code + (Fires ? " fires: " : " quiet: ") + Name;
 }
@@ -54,10 +56,10 @@ internal static class ValidatorCases
     internal static IEnumerable<object[]> QuietRows() => All.Where(c => !c.Fires).Select(c => new object[] { c.Id });
 
     private static ValidatorCase Fire(string code, string name, string example, Action<JsonObject>? edit, string pointer = "*", CaseRefs refs = CaseRefs.None, (string Action, string Name, string Type)[]? facts = null, string[]? integerParams = null) =>
-        new(code, true, name, pointer, () => Run(example, edit, refs, facts, integerParams));
+        new(code, true, name, pointer, () => Run(example, edit, refs, facts, integerParams), () => FilesOf(example, edit, refs, facts, integerParams));
 
     private static ValidatorCase Quiet(string code, string name, string example, Action<JsonObject>? edit = null, CaseRefs refs = CaseRefs.None, (string Action, string Name, string Type)[]? facts = null, string[]? integerParams = null) =>
-        new(code, false, name, "*", () => Run(example, edit, refs, facts, integerParams));
+        new(code, false, name, "*", () => Run(example, edit, refs, facts, integerParams), () => FilesOf(example, edit, refs, facts, integerParams));
 
     private static RuleValidationReport Run(string example, Action<JsonObject>? edit, CaseRefs refs, (string Action, string Name, string Type)[]? facts, string[]? integerParams)
     {
@@ -71,6 +73,14 @@ internal static class ValidatorCases
         };
         edit?.Invoke(rule);
         return ValidatorTestSupport.Validate(rule, context);
+    }
+
+    private static IReadOnlyList<ReleaseFile> FilesOf(string example, Action<JsonObject>? edit, CaseRefs refs, (string Action, string Name, string Type)[]? facts, string[]? integerParams)
+    {
+        var rule = ValidatorTestSupport.Example(example);
+        var references = refs == CaseRefs.PublishBare ? [] : ReferenceFixtures.For(rule, facts ?? [], integerParams).Files;
+        edit?.Invoke(rule);
+        return [new ReleaseFile(ReleaseArtifactKinds.Rule, rule.ToJsonString()), .. references];
     }
 
     private static Action<JsonObject> Set(string pointer, JsonNode? value) => r => JsonEdit.Set(r, pointer, value?.DeepClone());
@@ -290,6 +300,11 @@ internal static class ValidatorCases
         cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a month grace counted from the due date", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Set("/cycle/graceAndWindowFrom", "due"))));
         cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with a grace in days and no window", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Set("/cycle/grace/period", "P30D"), Remove("/cycle/windowOpenBefore"))));
         cases.Add(Quiet(DiagnosticCodes.CycleDueDaysWithMonthPeriod, "a first period in days with no grace and no window", Cycle, All2(Set("/cycle/firstPeriod", "P90D"), Remove("/cycle/grace"), Remove("/cycle/windowOpenBefore"))));
+        cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "a cycle that sets the service-start flag, load stage", Cycle, Set("/cycle/paidOtherChannelBeforeServiceStart", true), RuleValidator.ServiceStartPointer, CaseRefs.Load));
+        cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "a cycle that sets the service-start flag, publish stage", Cycle, Set("/cycle/paidOtherChannelBeforeServiceStart", true), RuleValidator.ServiceStartPointer, CaseRefs.Publish));
+        cases.Add(Fire(DiagnosticCodes.CycleServiceStartRefused, "the Helios example, which shows every parameter", HeliosCycle, null, RuleValidator.ServiceStartPointer));
+        cases.Add(Quiet(DiagnosticCodes.CycleServiceStartRefused, "a cycle without the service-start flag", Cycle, refs: CaseRefs.Publish));
+        cases.Add(Quiet(DiagnosticCodes.CycleServiceStartRefused, "the Helios example without the flag: the other half of parameter 14 stays allowed", HeliosCycle, Remove("/cycle/paidOtherChannelBeforeServiceStart")));
 
         // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────
         cases.Add(Fire(DiagnosticCodes.OutcomeGateInvalid, "an external Email that is not a draft", "rule.invalid.external-email-auto.json", null, "/outcomes/1/gate"));

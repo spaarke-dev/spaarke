@@ -532,7 +532,7 @@ IP User and IP Admin hold Create and Write at Deep on sprk_ipright. Only sprk_is
 - `sprk_iprenewal.sprk_officetimezone`, `sprk_iprenewal.sprk_graceperiodend` and `sprk_iprenewal.sprk_duedate` (the zone, the grace end and the due date: the office-local lapse date W5 judges is the grace end read in the zone);
 - `sprk_event.sprk_intentkey` (the engine's claim key on its Tasks).
 
-This is a live step and needs the owner's go; nothing was applied by 064h. Until it is applied, any IP user with Write on these tables can edit the columns natively (W3 restores an open renewal row's engine values at the engine's next send; a recorded or Abandoned row is history and stays as edited). The W3 refusal codes the engine will see are `ip_renewal.scope_off` and `ip_renewal.right_closed` (final; the Closed one is read as the application from `sprk_lifecycle`, on every path). The GitHub comment on #4405 is posted by the coordinator.
+This is a live step and needs the owner's go; nothing was applied by 064h. Until it is applied, any IP user with Write on these tables can edit the columns natively (W3 restores an open renewal row's engine values at the engine's next send, except the office zone of a decided row, which stays as edited; a recorded or Abandoned row is history and stays as edited). Field security on `sprk_officetimezone` is therefore a condition of the renewal switch. The W3 refusal codes the engine will see are `ip_renewal.scope_off` and `ip_renewal.right_closed` (final; the Closed one is read as the application from `sprk_lifecycle`, on every path). The GitHub comment on #4405 is posted by the coordinator.
 
 ## DEF-41: where the right and family timeline opens in the IP UI (https://github.com/spaarke-dev/spaarke/issues/4418)
 
@@ -660,7 +660,7 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 
 **W3 expected row state, 2026-12-22 (rules-engine-r1, agreed by uac-r2; a condition for the renewal switch; needed by engine 405n).** W3's write takes a REQUIRED expected state of the period's row.
 
-- A small read on W3 (right, design item, period) returns one opaque value, `IpRenewalRowState`: the computed row id with a version or "no row". Only that read creates it; W3 refuses a state for another row; a failed read throws.
+- A small read on W3 (right, design item, period) returns one opaque value, `IpRenewalExpectedRow`: the computed row id with a version or "no row". Only that read creates it; W3 refuses a state for another row; a failed read throws.
 - The state is compared before W3 decides. "No row" means Create at the computed id. Any difference answers Unavailable `ip_renewal.changed` (the existing code), AlreadyWritten included. W3 does not read again and retry by itself.
 - The caller reads the state again for each delivery.
 - Tests with a pause between the call and W3's read, in both orders.
@@ -673,7 +673,7 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 - Before the switch: W5 and the engine's planner compare the service start with the same due date. Settled 2026-12-22 (uac-r2, rules-engine-r1): the date stored on the renewal row, rolled to a working day. W5 does this already; the planner changes in 405f. Shared case `service-start-between-unrolled-and-rolled-due`.
 
 **W3 "would create" read, 2026-12-22 (rules-engine-r1, for engine 405s "Plan this period again"; before the renewal switch).** A read-only answer from W3: would it create the row for this right, design item and period now? Yes, or no with W3's own code.
-- Built with `IpRenewalRowState`, same files. It runs the write's own checks in the same order (shape, right, scope, `IpRenewalPeriodRules.Decide`) from one shared method, never a copy, and writes nothing.
+- Built with `IpRenewalExpectedRow`, same files. It runs the write's own checks in the same order (shape, right, scope, `IpRenewalPeriodRules.Decide`) from one shared method, never a copy, and writes nothing.
 - Input: the same `IpRenewalPeriod` the write takes, because shape is part of the decision. A failed read is Unavailable, never a yes.
 - A yes holds only at the time of the read; the write still decides.
 - Tests: for each refusal code, the read and the write give the same answer; no write is sent.

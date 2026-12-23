@@ -74,7 +74,7 @@ uac-r2's condition 2 (a person must not be able to fake a close by editing the T
 - **The Abandoned refusal.** It belongs in the lone-member branch, before the Mandatory check (`:226`), so both classes give the renewal code. The access order is already right: the
   route filter answers for the Task before the service runs, on the single route (`Api/Rules/RulesClosuresEndpoints.cs:50`) and per bulk item (`CloseBulkItemAsync`), so an unreadable
   Task gets the uniform not-found. It still needs its test.
-- **Production reach today.** `RightSource` is unset (`InteractiveRulesService.NoActionRightSource`), so every production close answers 503 before any write.
+- **Production reach.** When this was written every production close answered 503 before any write. Since task 408b-1 a close whose Task, source Action and request name one right goes through, so this path is reachable wherever that build runs (the renewals switch still decides the IP step).
 
 ## 3. Findings: W5's outcome entry
 
@@ -303,7 +303,7 @@ For a due or grace Task, switch on, after the caller's Write check and the origi
 |---|---|---|
 | unreadable | 503 `renewal_state_unavailable` | the same; Abandoned keeps `renewal_decision_required` |
 | absent | 409 `renewal_missing` | closes; IP is not told; the answer has `renewalRecordNeedsCorrection: true` |
-| there, but not the engine's own row of this right and period | 409 `renewal_untrusted` | as absent |
+| there, but not the engine's own row of this right and period, or its outcome is a value this version does not know | 409 `renewal_untrusted` | as absent |
 | unpaid | closes, and IP is told | closes; IP is not told |
 | paid | closes: no record, no W5 call; the Action is recorded once; the answer has `renewalAlreadyPaid: true` | 409 `renewal_already_paid` |
 
@@ -534,7 +534,7 @@ Dataverse itself.
 | contract major version 1 | `contract_unsupported` |
 | no design item | `design_item_unsupported` |
 | the renewal id is IP's own id of (right, period) | `renewal_mismatch` |
-| IP's own row of the period can be read, exists, and is this application's own row of this right and period | `renewal_unavailable` (Unavailable); `renewal_missing`; `renewal_untrusted` |
+| IP's own row of the period can be read, exists, and is this application's own row of this right and period | `renewal_unavailable` (Unavailable); `renewal_missing`; `renewal_untrusted` (also when its outcome is a value this version does not know) |
 | that row holds an outcome other than On hold | `period_not_recorded` |
 | Completed: the outcome is Paid or Paid by another channel | `period_not_paid` |
 | LapseInstructed and Lapsed: the outcome is Abandoned | `period_paid` when it is paid; `period_not_abandoned` for any other |
@@ -596,7 +596,7 @@ IP, nothing is recorded for it, and its own payment completes it. W3's answer st
 |---|---|
 | paid by another channel | the Completed Action is recorded |
 | any other outcome, or none | W3's answer; nothing recorded; `rules.renewal.not_paid_elsewhere` is logged |
-| missing; not this application's own row of the right and period | W3's answer; nothing recorded; `rules.renewal.row_missing` or `rules.renewal.row_untrusted` is logged |
+| missing; not this application's own row of the right and period, or its outcome is a value this version does not know | W3's answer; nothing recorded; `rules.renewal.row_missing` or `rules.renewal.row_untrusted` is logged |
 | cannot be read | retried, `rules.renewal.row_unavailable` |
 
 The recorder is the intent's id, so a redelivery resumes its own claim. A fault is retried; on the final delivery, a queue fault included, the effect is still owed (`OutcomeApplyResult.StillOwed`): the rest of the plan runs, the intent's claim is released, the run

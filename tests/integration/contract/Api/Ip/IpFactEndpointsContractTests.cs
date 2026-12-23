@@ -122,6 +122,17 @@ public class IpFactEndpointsContractTests
     }
 
     [Fact]
+    public void GetFacts_IsDescribed_ByTheContractsVersion_AndByWhatMakesAFactUnavailable()
+    {
+        var endpoint = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .Single(e => e.RoutePattern.RawText == "/api/ip/rights/{id:guid}/facts");
+
+        endpoint.Metadata.GetMetadata<IEndpointSummaryMetadata>()!.Summary.Should().Contain($"contract {IpFactReadModel.ContractVersion})");
+        endpoint.Metadata.GetMetadata<IEndpointDescriptionMetadata>()!.Description.Should().ContainAll(
+            "linksPending", "unavailableFacts", "renewal history cannot be read", "parent.lastPaidPeriod", "parent.lastPaidOn");
+    }
+
+    [Fact]
     public async Task GetFacts_ForAReadableRight_Returns200_WithTheContractVersion_AndNoStore()
     {
         var scenario = new IpFactsScenario();
@@ -133,7 +144,7 @@ public class IpFactEndpointsContractTests
         response.Headers.CacheControl!.NoStore.Should().BeTrue();
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var document = body.RootElement;
-        document.GetProperty("contractVersion").GetString().Should().Be("1.6.0");
+        document.GetProperty("contractVersion").GetString().Should().Be("1.8.0");
         document.GetProperty("rightId").GetString().Should().Be(IpFactsScenario.Open.ToString("D"));
         document.GetProperty("ipType").GetString().Should().Be("PATENT");
         document.GetProperty("filingType").GetProperty("routeCode").GetString().Should().Be("PCT_NATIONAL_PHASE");

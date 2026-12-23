@@ -86,6 +86,7 @@ internal sealed class ClosureTestRig
         // The source Action: an engine row the application created (uac-r2 409a K3: the close and the enqueue ask it).
         Rows[SourceAction] = EventOutcomeTestData.EngineRow(SourceAction,
             (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)),
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
 
         // Task 409b: a Confirm-gated CreateTask intent the run held (Pending, Yellow, only its name), in a group of its own so no close reads it as a sibling.
@@ -414,17 +415,27 @@ internal sealed class ClosureTestRig
         return row;
     }
 
-    /// <summary>The service with the test seams set: the server "knows" the right named is the Action's, and reads the small release.</summary>
-    public ClosureService Service(ActionRightSource? rightSource = null) =>
+    /// <summary>The service with production's own right source (task 408b B1) unless a test gives another, reading the small release.</summary>
+    public ClosureService Service(ClosureRightSource? rightSource = null) =>
         new(Dataverse.Object, Writer(), Enqueuer(), Runs(), Services(), ServiceLogger)
         {
-            RightSource = rightSource ?? KnownRight,
+            RightSource = rightSource ?? ClosureRight.Over(Dataverse.Object),
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
             AfterWriteLimit = AfterWriteLimit,
         };
 
-    /// <summary>The service as production builds it: no right source (decision B2), so every close is refused before any write.</summary>
-    public ClosureService ProductionService() =>
+    /// <summary>Makes the source Action one a person recorded: none of the engine's stamps, and its right the link people set.</summary>
+    public Entity PersonsAction(Guid? right = null)
+    {
+        var action = Rows[SourceAction];
+        foreach (var column in EngineEventColumns.RequiredStamps.Append(EngineEventColumns.Source).Append(EngineEventColumns.EngineRight))
+            action.Attributes.Remove(column);
+        action[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, right ?? Right);
+        return action;
+    }
+
+    /// <summary>The service built without a right source: every close and confirm is refused before any write.</summary>
+    public ClosureService UnwiredService() =>
         new(Dataverse.Object, Writer(), Enqueuer(), Runs(), Services(), ServiceLogger)
         {
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
@@ -446,12 +457,24 @@ internal sealed class ClosureTestRig
     internal static string IntentKeyOf(string member, Guid? action = null, string ruleKey = EventOutcomeTestData.RuleKey) =>
         IntentId.Compute((action ?? SourceAction).ToString("D"), ruleKey, 3, IntentKind.CreateTask, member);
 
-    /// <summary>The run row as the evaluation job writes it: job type 9, the run document with the plan and its hash, the application as writer.</summary>
-    private Entity? RunRow()
-    {
-        if (!RunExists)
-            return null;
+    /// <summary>True: the creating run's plan also raises a renewal period, and was stored before <c>standingDecision</c> existed (task 405f).</summary>
+    public bool PlanRaisesRenewal { get; set; }
 
+    /// <summary>Adds a later run of the same Action and right (another pass) whose plan differs from the creating run's only by <c>standingDecision</c>; its plan hash.</summary>
+    public string AddLaterRun(string standingDecision)
+    {
+        const string Pass = "a-later-pass";
+        var id = RunRecorder.RunIdFor(SourceAction, Right, Pass);
+        var row = RunRow(id, Pass, standingDecision);
+        ConfirmRuns[id] = row;
+        return RulesRunState.TryParse(row.GetAttributeValue<string>(RunRecorder.ResultColumn))!.PlanHash!;
+    }
+
+    /// <summary>The run row as the evaluation job writes it: job type 9, the run document with the plan and its hash, the application as writer.</summary>
+    private Entity? RunRow() => RunExists ? RunRow(Run, EvaluateActionJobHandler.DefaultPassKey, null) : null;
+
+    private Entity RunRow(Guid runId, string passKey, string? standingDecision)
+    {
         var rule = new PlanRuleReference { RuleKey = EventOutcomeTestData.RuleKey, Version = 3, ContentHash = EventOutcomeTestData.ContentHash };
         var plan = new OutcomePlan
         {
@@ -461,7 +484,7 @@ internal sealed class ClosureTestRig
             Release = "2027.Q1-full-draft",
             EngineVersion = "engine-1",
             CalendarVersions = [],
-            Intents = PlanMembers.Select(m => (PlanIntent)new CreateTaskIntent
+            Intents = RenewalIntents(rule, standingDecision).Concat(PlanMembers.Select(m => (PlanIntent)new CreateTaskIntent
             {
                 IntentId = IntentKeyOf(m.Member),
                 MemberKey = m.Member,
@@ -481,16 +504,16 @@ internal sealed class ClosureTestRig
                 DueDate = LocalDate.FromDateOnly(HeldDue),
                 FinalDueDate = LocalDate.FromDateOnly(HeldBar),
                 Assignees = m.Member == HeldMember ? HeldAssignees : null,
-            }).ToList(),
+            })).ToList(),
             Diagnostics = [],
         };
 
         var state = new RulesRunState
         {
-            RunId = Run,
+            RunId = runId,
             ActionEventId = SourceAction,
             RightId = Right,
-            PassKey = EvaluateActionJobHandler.DefaultPassKey,
+            PassKey = passKey,
             AsOf = "2027-01-02",
             EvaluatedAt = "2027-01-02T09:00:00Z",
             Status = RulesRunStatus.Completed,
@@ -505,7 +528,7 @@ internal sealed class ClosureTestRig
             state.Plan = document.RootElement.Clone();
         }
 
-        return new Entity(RunRecorder.RunEntity, Run)
+        return new Entity(RunRecorder.RunEntity, runId)
         {
             [RunRecorder.JobTypeColumn] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.RulesEvaluation),
             [RunRecorder.ResultColumn] = state.Serialize(),
@@ -514,7 +537,27 @@ internal sealed class ClosureTestRig
         };
     }
 
-    public static readonly ActionRightSource KnownRight = (_, _, _) => Task.FromResult(ActionRightCheck.Matches);
+    private IEnumerable<PlanIntent> RenewalIntents(PlanRuleReference rule, string? standingDecision) => !PlanRaisesRenewal ? [] :
+    [
+        new RaiseRenewalIntent
+        {
+            IntentId = IntentId.Compute(SourceAction.ToString("D"), rule, IntentKind.RaiseRenewal, "period:3"),
+            MemberKey = "period:3",
+            Gate = ContentGate.Auto,
+            Trace = new DerivationTrace
+            {
+                Rule = rule,
+                EffectiveDate = new LocalDate(2027, 1, 2),
+                Steps = [new TraceStep { Operator = "roll", Argument = "forward", Value = new LocalDate(2027, 3, 1) }],
+                Facts = [],
+                Authorities = [],
+            },
+            PeriodNumber = 3,
+            BasisDate = new LocalDate(2017, 3, 1),
+            DueDate = LocalDate.FromDateOnly(HeldDue),
+            StandingDecision = standingDecision,
+        },
+    ];
 
     public ClosureCaller Caller(Guid? person = null) => new(person ?? Person, Today, (id, _) =>
     {
@@ -755,6 +798,7 @@ internal sealed class ClosureTestRig
         var other = Guid.Parse("40900000-0000-4000-8000-0000000001a2");
         Rows[other] = EventOutcomeTestData.EngineRow(other,
             (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)),
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
         return other;
     }
