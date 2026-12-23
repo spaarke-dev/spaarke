@@ -2922,3 +2922,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 ebilling #4470 (d61a28b55f): one pass, CHANGES. RULED: the rights on a Procedure Version are Read on the version and Write on its Procedure, both as the caller; no role gets Write on a version. Applies to import, draft, version file and the file service. On the three rate card tables no source role holds anything but Read, with Create for the Billing Administrator only. Publish checks the state of the version before the live role step.
 - 2026-12-22 rules 405t head c487939c0b: one pass, together with 405i.
 - 2026-12-22 rules 405k (c4406fc40d) pass started. 405t repair change read, no objection.
+- 2026-12-22 ebilling #4460: AGREE stands at 95efdac473, all conditions met; the one pass-1 failure is the wall-clock test of #4246 and passed on retry. It already holds the version rights rule I listed for #4470, so #4460 merges first.

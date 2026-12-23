@@ -39,8 +39,8 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 ## Waiting for a peer (I check only the fix diff)
 - **Rules 405c with IP PeriodStanding** (37fcbddfa0): both passes done, CHANGES (tests, a guard, two texts; production right); one new head coming, check only the diff. Branches on top merge it in.
 - **Rules 405b part 1** (b5a10e2ea5): both passes done, combined list of 13 and three rulings sent; one new head coming.
-- **ebilling #4470** (d61a28b55f): pass done, CHANGES. Ruled: rights on a version = Read on the version plus Write on its Procedure, as the caller. New head: I review the permission part myself (own PR: two passes). The live role step waits until import works.
-- **ebilling #4460: AGREE at 95efdac473** once its server test job logs show no "Failed!" (they send a line); owner go in their session; build 97.
+- **ebilling #4470** (d61a28b55f): pass done, CHANGES; its item 1 (rights on a version) is already #4460's change. New head on master with #4460 merged: I check the diff.
+- **ebilling #4460: AGREE at 95efdac473, all conditions met** (job logs read; one known wall-clock test, #4246, passed on retry). Merge on the owner go in their session, before #4470; build 97.
 - **Rules reader builds: AGREE #4487 at 7f1789af87, then #4490 at 7893315c85** (all conditions met); owner go in their session; both in build 97; they send the SHAs.
 - **IP DEF-40 (c): AGREE at 2a809ac574, all conditions met**; merge on the owner go in the IP session. Securing `sprk_stageid` only after a build with it runs on dev, on the owner go here.
 - **IP test fix b87c2d4af2** (52ed27911a..): AGREE; to be merged into the 405c fix head. NEW HEADS coming for the row state and history slice 2 (tests only): start neither pass before.
