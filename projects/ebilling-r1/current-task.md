@@ -9,7 +9,7 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
-| **Status** | Waiting: GitHub CI and uac-r2's check of the last diff on PR #4460; one owner answer (#4465) |
+| **Status** | Waiting: GitHub CI and the owner's go to merge PR #4460; one owner answer (#4465) |
 | **Next Action** | When CI on #4460 (95efdac473) finishes, read the job logs for "Failed!" and send uac-r2 the result. Do not poll CI |
 
 **Uncommitted:** nothing in this worktree or in `C:\wt082`, `C:\wt083`, `C:\wt084`.
@@ -17,7 +17,8 @@
 ## Open work
 
 - **PR #4460 (ISS-082, #4452)** version rights = Read on the version plus Write on its Procedure. Worktree `C:\wt082`, branch `fix/ebilling-iss082-version-rights`.
-  - Head **95efdac47367a0da5e2067cd154aaef3aa6636ec. HOLD IT** until uac-r2 has checked the diff b304dcc364..95efdac473 (no third pass).
+  - Head **95efdac47367a0da5e2067cd154aaef3aa6636ec. HOLD IT.**
+  - uac-r2: AGREE at this head (2026-12-22), on condition that its server test job logs show no "Failed!". Send it one line when they are read, and the merge SHA after the merge (it goes with build 97). A clean merge needs nothing more; with conflicts or changes to the write rules, regenerate and compare the golden file again.
   - Pass 2 asked for changes (a failing golden-file test, a weak read-order test); both done. In src/server only comments changed.
   - ontology-r1: AGREE at b304dcc364; told of the comment-only commit after it.
   - CI on this head: read the job LOGS for "Failed!" (the "Full Unit Tests (Debug)" jobs say success with failing tests), then send uac-r2 the result.
