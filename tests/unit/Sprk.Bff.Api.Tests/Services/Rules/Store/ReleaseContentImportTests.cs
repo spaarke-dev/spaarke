@@ -1,10 +1,14 @@
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Xrm.Sdk;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Tests.Model;
 using Spaarke.Rules.Tests.Validation;
 using Spaarke.Rules.Validation;
+using Sprk.Bff.Api.Services.Finance;
+using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Xunit;
 
@@ -81,6 +85,7 @@ public sealed class ReleaseContentImportTests
         result.Outcome.Should().Be(ReleaseImportOutcome.Applied, result.Detail);
         var finding = result.Findings.Should().ContainSingle().Subject;
         finding.Code.Should().Be(testCase.Code);
+        finding.Severity.Should().Be("warning");
         finding.Count.Should().Be(1);
         finding.Summary.Should().Be(DiagnosticCodes.Find(testCase.Code)!.Summary);
         var keys = files.Where(f => f.Kind == ReleaseArtifactKinds.Rule).Select(f => JsonNode.Parse(f.Json)!["ruleKey"]!.GetValue<string>()).ToList();
@@ -206,6 +211,83 @@ public sealed class ReleaseContentImportTests
         var result = await new RulesStoreRig().ImportAsync(bundle, manifest);
 
         result.Detail!.Split(" | ").Should().HaveCount(ReleaseBundleReader.MaxProblems).And.OnlyContain(line => line.StartsWith("RV026 ", StringComparison.Ordinal));
+    }
+
+    [Theory(DisplayName = "405t (repair, must-not-fire): the applied release posted again is not refused for a rule the validator now refuses: lost files are put back, the after-apply step runs, and the error is returned with its severity and logged")]
+    [InlineData("RV051")]
+    [InlineData("RV069")]
+    public async Task TheAppliedReleaseAgain_IsRepairedAndReportsTheError(string code)
+    {
+        var handler = new RecordingReleaseHandler();
+        var rig = new RulesStoreRig(handlers: handler);
+        var release = RefusedRelease(code);
+        await StoreAsAppliedAsync(rig, release);
+        var ruleSetWrites = rig.RuleSets.Writes;
+        rig.ImportLog.Lines.Clear();
+
+        var result = await rig.ImportAsync(release.Bundle, release.Manifest);
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.AlreadyApplied, result.Detail);
+        var finding = result.Findings.Should().ContainSingle().Subject;
+        (finding.Code, finding.Severity, finding.Count).Should().Be((code, "error", 1));
+        finding.RuleKeys.Should().Equal("US-TM-RENEWAL");
+        rig.ImportLog.Lines.Should().ContainSingle(line => line.StartsWith("Warning", StringComparison.Ordinal) && line.EndsWith(code + " (1) US-TM-RENEWAL", StringComparison.Ordinal));
+        rig.StoredFileRows().Should().HaveCount(2, "the bundle and the manifest are back");
+        rig.RuleSets.Writes.Should().Be(ruleSetWrites, "a repair never writes the release row");
+        handler.Calls.Should().HaveCount(2, "once for the apply, once for the repair");
+    }
+
+    [Fact(DisplayName = "405t (repair, must-fire): the applied release's id with any other content is judged in full: refused, and nothing is written")]
+    public async Task TheAppliedReleaseWithOtherContent_IsRefused()
+    {
+        var rig = new RulesStoreRig();
+        await StoreAsAppliedAsync(rig, RefusedRelease("RV051"));
+        var ruleSetWrites = rig.RuleSets.Writes;
+        var (bundle, manifest) = RulesReleaseFiles.WithRule("US-TM-RENEWAL", rule => rule["cycle"]!["dueTaskType"] = "TM.NO.SUCH.TASL");
+
+        var result = await rig.ImportAsync(bundle, manifest);
+
+        result.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
+        result.Detail.Should().StartWith("RV051 rule US-TM-RENEWAL v1 ");
+        rig.RuleSets.Writes.Should().Be(ruleSetWrites);
+        rig.StoredFileRows().Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405t (repair, must-fire): a staged release was never applied, so the same content again is judged as an import")]
+    public async Task AStagedReleaseAgain_IsRefused()
+    {
+        var rig = new RulesStoreRig();
+        var release = RefusedRelease("RV051");
+        await StoreAsAppliedAsync(rig, release);
+        rig.RuleSets.Only()["statuscode"] = new OptionSetValue(RuleSetService.RuleSetDraft);
+        var ruleSetWrites = rig.RuleSets.Writes;
+
+        var result = await rig.ImportAsync(release.Bundle, release.Manifest);
+
+        result.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
+        rig.RuleSets.Writes.Should().Be(ruleSetWrites);
+        rig.StoredFileRows().Should().BeEmpty();
+    }
+
+    /// <summary>The committed release with one rule that a new import refuses with <paramref name="code"/>.</summary>
+    private static (byte[] Bundle, byte[] Manifest) RefusedRelease(string code) => code == DiagnosticCodes.CycleServiceStartRefused
+        ? RulesReleaseFiles.WithServiceStartFlag("US-TM-RENEWAL")
+        : RulesReleaseFiles.WithRule("US-TM-RENEWAL", rule => rule["cycle"]!["dueTaskType"] = "TM.NO.SUCH.TASK");
+
+    /// <summary>
+    /// The rig as after <paramref name="release"/> was applied and its files were lost: the committed release is applied, its row gets the content
+    /// hash of <paramref name="release"/>, and its stored files are removed.
+    /// </summary>
+    private static async Task StoreAsAppliedAsync(RulesStoreRig rig, (byte[] Bundle, byte[] Manifest) release)
+    {
+        (await rig.ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        rig.RuleSets.Only()[ReleaseManifestRow.ContentHashColumn] = Spaarke.Rules.Canonical.ContentHash.OfCanonicalBytes(release.Bundle);
+        var parent = new StoredFileParent(StoredFileParentKind.RuleSet, RulesStoreRig.RuleSetId);
+        foreach (var id in new[] { RulesStoreRig.BundleFileId, RulesStoreRig.ManifestFileId })
+        {
+            rig.Files.Gateway.Remove(StoredFileSchema.RulesContainer, StoredFileBlobName.Build(rig.Files.TenantId, parent, id)).Should().BeTrue();
+            rig.Files.Dataverse.Rows.TryRemove(id, out _).Should().BeTrue();
+        }
     }
 
     /// <summary>The field-derivation example with one outcome, on <paramref name="field"/>, and reference data that fits it.</summary>

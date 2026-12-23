@@ -299,6 +299,7 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         var finding = JsonDocument.Parse(body).RootElement.GetProperty("findings").EnumerateArray().Should().ContainSingle().Subject;
         finding.GetProperty("code").GetString().Should().Be("RV026");
+        finding.GetProperty("severity").GetString().Should().Be("warning");
         finding.GetProperty("summary").GetString().Should().Contain("citation");
         finding.GetProperty("count").GetInt32().Should().Be(1);
         finding.GetProperty("ruleKeys").EnumerateArray().Select(k => k.GetString()).Should().Equal("US-TM-S8-SIXTH-YEAR");

@@ -90,7 +90,7 @@ public sealed record ReleaseImportResult
     /// <summary>How many <see cref="IReleaseImportedHandler"/>s failed after the apply (the release is applied regardless; post the same bundle again to retry them).</summary>
     public int HandlerFailures { get; init; }
 
-    /// <summary>The validator's findings that do not refuse the release, one entry per code (task 405t); empty when there are none.</summary>
+    /// <summary>The validator's findings when the release is not refused, one entry per code and severity (task 405t); empty when there are none.</summary>
     public IReadOnlyList<ReleaseImportFinding> Findings { get; init; } = [];
 
     /// <summary>The refusal's stable code (<see cref="ReleaseImportErrors"/>); null unless <see cref="ReleaseImportOutcome.Refused"/>.</summary>
@@ -121,6 +121,10 @@ public sealed record ReleaseImportResult
 /// (<see cref="ContentReleaseValidator.CheckRelease"/>), at the publish stage, over the rule text in the bundle, with the server's own
 /// UpdateField list (<see cref="FieldAllowList"/>). One error refuses the whole release and nothing is written. Warnings, and a draft's
 /// missing citation (<see cref="DiagnosticCodes.IsDraftCitationFinding"/>), are returned and logged. Loading a stored release does not ask it.</para>
+/// <para><b>Repair (uac-r2, 2026-12-22).</b> Posting the applied release again, the same release id with the same content, brings nothing new: it puts
+/// files back and runs the after-apply steps. It is judged too, but an error does not refuse it: the errors are returned as findings of severity
+/// <c>error</c> and logged. The content is compared by the hash of the posted bytes. A staged release was never applied, so posting it again is
+/// judged as an import. The planner still refuses a stored rule by its own check (<see cref="RuleValidator.ServiceStartRefusal"/>).</para>
 /// <para><b>Idempotent and resumable.</b> Ids are deterministic (<see cref="ReleaseManifestRow"/>). Order: the row (Draft), the two files,
 /// a read-back through <see cref="RuleStore.ReadVerifiedBundleAsync"/> (the load check), then the apply (Published, <c>sprk_appliedon</c>,
 /// <c>sprk_appliedby</c>). A release is applied only once it is loadable, so a file still in its malware scan leaves the row Draft
@@ -242,27 +246,34 @@ public sealed class ReleaseImporter
                 string.Join(", ", unsafeRules.Take(5)) + "). Nothing was written.");
         }
 
+        var domain = RuleDomains.PolicyDomainDocketing;
+        var ruleSetId = ReleaseManifestRow.RuleSetIdFor(domain, manifest.ReleaseId);
+        var bundleFileId = ReleaseManifestRow.BundleFileIdFor(domain, manifest.ReleaseId);
+        var manifestFileId = ReleaseManifestRow.ManifestFileIdFor(domain, manifest.ReleaseId);
+        var existing = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
+
         // Task 405t: the validator of save and publish. Asked here and not in ReleaseBundleReader, so that a stored release still loads.
         var verdict = Judge(canonical, content);
-        if (verdict.Refusals.Count > 0)
+        var isRepair = existing is { IsPublished: true, IsRetired: false }
+            && string.Equals(existing.ContentHash, ContentHash.OfCanonicalBytes(canonical), StringComparison.Ordinal);
+        if (verdict.Refusals.Count > 0 && !isRepair)
         {
             _logger.LogWarning("Rules release {ReleaseId}: {Count} error finding(s) of the validator; nothing was written ({Codes})",
                 manifest.ReleaseId, verdict.Refusals.Count, string.Join(", ", verdict.RefusalCodes));
             return ReleaseImportResult.Refused(ReleaseImportErrors.ContentInvalid, string.Join(" | ", verdict.Refusals.Take(ReleaseBundleReader.MaxProblems)));
         }
 
-        if (verdict.Reported.Count > 0)
+        if (verdict.Errors.Count > 0)
         {
-            _logger.LogWarning("Rules release {ReleaseId}: findings that do not refuse it: {Findings}",
-                manifest.ReleaseId, string.Join("; ", verdict.Reported.Select(f => f.Code + " (" + f.Count.ToString(CultureInfo.InvariantCulture) + ") " + string.Join(", ", f.RuleKeys))));
+            _logger.LogWarning("Rules release {ReleaseId}: posted again as applied; errors of the validator that do not refuse a repair: {Findings}",
+                manifest.ReleaseId, LogText(verdict.Errors));
         }
 
-        var domain = RuleDomains.PolicyDomainDocketing;
-        var ruleSetId = ReleaseManifestRow.RuleSetIdFor(domain, manifest.ReleaseId);
-        var bundleFileId = ReleaseManifestRow.BundleFileIdFor(domain, manifest.ReleaseId);
-        var manifestFileId = ReleaseManifestRow.ManifestFileIdFor(domain, manifest.ReleaseId);
+        if (verdict.Reported.Count > 0)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: findings that do not refuse it: {Findings}", manifest.ReleaseId, LogText(verdict.Reported));
+        }
 
-        var existing = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
         if (existing is not null)
         {
             if (existing.ContentHash is null)
@@ -290,7 +301,7 @@ public sealed class ReleaseImporter
             ContentHash = manifest.BundleHash,
             RuleSetId = ruleSetId,
             BundleFileId = bundleFileId,
-            Findings = verdict.Reported,
+            Findings = [.. verdict.Errors, .. verdict.Reported],
         };
 
         var alreadyPublished = existing is { IsPublished: true };
@@ -642,8 +653,10 @@ public sealed class ReleaseImporter
     /// <summary>What the validator said about a release.</summary>
     /// <param name="Refusals">Each error that refuses it: code, rule key and version, place, and the code's summary.</param>
     /// <param name="RefusalCodes">The distinct codes of <paramref name="Refusals"/>.</param>
-    /// <param name="Reported">The findings that do not refuse it, per code.</param>
-    private sealed record ContentVerdict(IReadOnlyList<string> Refusals, IReadOnlyList<string> RefusalCodes, IReadOnlyList<ReleaseImportFinding> Reported);
+    /// <param name="Errors">The same errors, per code: what a repair of the applied release returns.</param>
+    /// <param name="Reported">The findings that never refuse it, per code.</param>
+    private sealed record ContentVerdict(
+        IReadOnlyList<string> Refusals, IReadOnlyList<string> RefusalCodes, IReadOnlyList<ReleaseImportFinding> Errors, IReadOnlyList<ReleaseImportFinding> Reported);
 
     /// <summary>
     /// Task 405t: asks <see cref="ContentReleaseValidator.CheckRelease"/>, which the content CLI asks too, about the rule text in
@@ -689,12 +702,21 @@ public sealed class ReleaseImporter
                     + " (" + d.Location + "): " + SummaryOf(d.Code))
                 .ToList(),
             refuses[true].Select(d => d.Code).Distinct(StringComparer.Ordinal).ToList(),
-            refuses[false].GroupBy(d => d.Code, StringComparer.Ordinal)
-                .Select(g => new ReleaseImportFinding(
-                    g.Key, SummaryOf(g.Key), g.Count(),
-                    g.Select(d => d.RuleKey).Where(key => key.Length > 0).Distinct(StringComparer.Ordinal).Take(ReleaseBundleReader.MaxProblems).ToList()))
-                .ToList());
+            FindingsOf(refuses[true], ReleaseImportFinding.ErrorSeverity),
+            FindingsOf(refuses[false], ReleaseImportFinding.WarningSeverity));
     }
+
+    /// <summary>One finding per code, with the first rule keys.</summary>
+    private static List<ReleaseImportFinding> FindingsOf(IEnumerable<RuleDiagnostic> diagnostics, string severity) =>
+        diagnostics.GroupBy(d => d.Code, StringComparer.Ordinal)
+            .Select(g => new ReleaseImportFinding(
+                g.Key, severity, SummaryOf(g.Key), g.Count(),
+                g.Select(d => d.RuleKey).Where(key => key.Length > 0).Distinct(StringComparer.Ordinal).Take(ReleaseBundleReader.MaxProblems).ToList()))
+            .ToList();
+
+    /// <summary>Codes, counts and rule keys only.</summary>
+    private static string LogText(IEnumerable<ReleaseImportFinding> findings) =>
+        string.Join("; ", findings.Select(f => f.Code + " (" + f.Count.ToString(CultureInfo.InvariantCulture) + ") " + string.Join(", ", f.RuleKeys)));
 
     /// <summary>The code's one-sentence rule from the catalog; never the finding's message, which can quote content.</summary>
     private static string SummaryOf(string code) => DiagnosticCodes.Find(code)?.Summary ?? string.Empty;

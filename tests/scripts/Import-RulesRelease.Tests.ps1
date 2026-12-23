@@ -209,9 +209,9 @@ Describe 'result handling' {
     }
 
     It 'prints each finding that does not refuse the release, and the result stays a success' {
-        Mock Invoke-RulesBffRequest { [pscustomobject]@{ Status = 200; Body = '{"status":"applied","handlerFailures":0,"findings":[{"code":"RV026","summary":"A citation is needed.","count":2,"ruleKeys":["US-A","US-B"]}]}' } }
+        Mock Invoke-RulesBffRequest { [pscustomobject]@{ Status = 200; Body = '{"status":"applied","handlerFailures":0,"findings":[{"code":"RV026","severity":"warning","summary":"A citation is needed.","count":2,"ruleKeys":["US-A","US-B"]}]}' } }
         Run-Import -Import | Should -Be 0
-        $global:RulesTestOut | Should -Match ([regex]::Escape('Finding         : RV026 x2 - A citation is needed. Rules: US-A, US-B'))
+        $global:RulesTestOut | Should -Match ([regex]::Escape('Finding         : warning RV026 x2 - A citation is needed. Rules: US-A, US-B'))
     }
 
     It 'alreadyApplied with no failures is success' {

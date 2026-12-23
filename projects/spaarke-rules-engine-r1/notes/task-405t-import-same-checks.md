@@ -12,7 +12,7 @@
 | Reference data | The bundle's own catalogs, parameter sets, calendars and signal maps |
 | Fields an UpdateField may write | `FieldAllowList.Fields`, the server's list. The CLI's `--updatable-field` is an option of the build only |
 | An error | Refuses the whole release: 422 `rules.release.content_invalid`. The detail gives code, rule key, version, file and pointer, and the code's summary, for the first 20 |
-| A draft or citation finding, or a warning | Does not refuse. Returned in `findings` (code, summary, count, first 20 rule keys) and logged (code, count, rule keys) |
+| A draft or citation finding, or a warning | Does not refuse. Returned in `findings` (code, severity, summary, count, first 20 rule keys) and logged (code, count, rule keys) |
 | A rule that is not a schema v1 document | The bundle does not load. The detail gives RV001 with the rule key and version, then the reader's own problems |
 
 ## Draft and citation findings
@@ -24,7 +24,7 @@
 - **The held-change guard (K3) stays and is asked first.** The fields of the engine event are on the server's list, so the validator accepts them and `rules.release.held_change_unsafe` still answers for them until 413c.
 - **The separate RV069 call is gone from the importer.** The validator gives RV069 there. The planner still asks `RuleValidator.ServiceStartRefusal` for a rule that is already stored.
 - **A stored release is not judged.** `ReleaseBundleReader` and `RuleStore` are unchanged.
-- **Every post is judged, also a second post of the same release.** It can put files back and run the after-apply steps, so it is held to the same checks. A refused second post changes nothing: the applied release stays applied and keeps loading.
+- **Posting the applied release again is a repair (uac-r2, 2026-12-22).** The same release id with the same content, compared by the hash of the posted bytes, can put files back and run the after-apply steps. It is judged, but an error does not refuse it: errors come back in `findings` with severity `error` and are logged. The same id with any other content is judged in full. A staged release was never applied, so posting it again is judged as an import. A bundle that no longer loads, and the held-change guard (K3), refuse a repair too. The planner's own refusal (RV069) still applies to the stored rule.
 - **The detail carries the code's summary, not the finding's message.** A message can quote content; `validate` prints it in full.
 
 ## The committed releases
@@ -49,4 +49,4 @@ The validator's case table (`ValidatorCases`, `ReleaseCases`) is linked into Spr
 
 `scripts/rules/Import-RulesRelease.ps1` prints each finding that does not refuse the release.
 
-rework: none task 405t
+rework: fix-round-1 task 405t

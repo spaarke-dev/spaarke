@@ -12,17 +12,28 @@ namespace Sprk.Bff.Api.Services.Rules.Store;
 /// <param name="BundleFileId">The stored bundle's <c>sprk_storedfile</c> row.</param>
 /// <param name="AppliedOn">When the release became the applied one (UTC); null while <c>pendingScan</c>.</param>
 /// <param name="HandlerFailures">How many after-apply handlers failed (the release is applied regardless; post the same bundle again to retry them).</param>
-/// <param name="Findings">The validator's findings that do not refuse a release, one entry per code; empty when there are none.</param>
+/// <param name="Findings">The validator's findings on a release that was not refused, one entry per code and severity; empty when there are none.</param>
 public sealed record ReleaseImportResponse(
     string Status, string? ReleaseId, string? VersionLabel, string? ContentHash, Guid? RuleSetId, Guid? BundleFileId, DateTime? AppliedOn, int HandlerFailures,
     IReadOnlyList<ReleaseImportFinding> Findings);
 
-/// <summary>One validator code that was found in an imported release and does not refuse it (task 405t): a warning, or a draft's missing citation.</summary>
+/// <summary>
+/// One validator code that was found in a release and did not refuse it (task 405t): a warning, a draft's missing citation, or, when the applied
+/// release was posted again to repair it, an error.
+/// </summary>
 /// <param name="Code">The stable code (<c>DiagnosticCodes</c>), for example <c>RV026</c>.</param>
+/// <param name="Severity"><see cref="WarningSeverity"/>, or <see cref="ErrorSeverity"/>: a new import with this finding is refused.</param>
 /// <param name="Summary">The rule the code stands for, from the code catalog.</param>
 /// <param name="Count">How many findings have the code.</param>
 /// <param name="RuleKeys">The keys of the rules it is about, in bundle order, the first 20; empty for a finding about no rule (a catalog or signal map).</param>
-public sealed record ReleaseImportFinding(string Code, string Summary, int Count, IReadOnlyList<string> RuleKeys);
+public sealed record ReleaseImportFinding(string Code, string Severity, string Summary, int Count, IReadOnlyList<string> RuleKeys)
+{
+    /// <summary>It never refuses a release.</summary>
+    public const string WarningSeverity = "warning";
+
+    /// <summary>It refuses every import but a repair of the applied release.</summary>
+    public const string ErrorSeverity = "error";
+}
 
 /// <summary>The body of <c>GET /api/rules/releases/current</c> (an OUTBOUND record): the applied release's manifest row.</summary>
 public sealed record AppliedReleaseResponse(
