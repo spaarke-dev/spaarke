@@ -1,6 +1,6 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-23 04:30Z
+> **Last Updated:** 2026-12-23 (context-handoff)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -10,9 +10,9 @@
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
 | **Status** | PRs #4460 (603949dc89) and #4470 (ca078b4984) merged 2026-12-23, NOT live (build 97). ISS-083 (#4465) being built in `C:\wt083` |
-| **Next Action** | Build ISS-083 per the design under Open work, in `C:\wt083` (branch `fix/ebilling-iss083-version-publish-card`, on master ca078b4984); then tests, PR, uac-r2 and ontology-r1 |
+| **Next Action** | `C:\wt083`: get the new tests green (`~RateCard`, `~Procedure`, `~InvoiceResolution`, `~BillingAdministratorProcedureFlow`, ArchTests), break the checks on purpose, commit, PR, reviews |
 
-**Uncommitted:** nothing.
+**Uncommitted:** all of ISS-083 in `C:\wt083` (server, tests, page).
 
 ## Open work
 
@@ -24,6 +24,11 @@
   - Card publish: refused when it would conflict with the version's other Published cards (a Published card cannot be withdrawn, so a conflict would be a dead end).
   - Delete a Draft card: new route, the same checks as card publish, the application deletes conditionally on the row version, rates cascade. No role change.
   - Page: NO screen imports or publishes rate cards today, so the refusal alone would block every rate card version. The page needs the card list, Import, Publish, Delete draft, and the leftover-draft warning.
+  - Server written 2026-12-23: `RateCardResolver.CheckVersion` (new), `InvoiceResolutionService.ReadRatesAsync` (now static, shared), `ProcedureService.PublishVersionAsync` / `GetAsync`, `RateCardImportService.DeleteDraftAsync` / `FindConflictWithPublishedAsync` / `ReadCardsOfVersionsAsync`, `DELETE /api/finance/ratecards/{id}`, flags `canImportRateCards` and `canManageRateCards`. Codes: `procedure.rates_missing`, `procedure.rates_conflict`, `ratecard.conflict`, `ratecard.delete_failed`.
+  - Tests written in ProcedureServiceTests, BillingAdministratorProcedureFlowTests, RateCardImportEndpointsTests, ProcedureWritePermissionsContractTests; the shared store in RuleSetServiceTests now joins cards.
+  - Page (`src/solutions/ProceduresPage`): written by an implementer agent; check its diff, jest, typecheck and build.
+  - uac-r2 was told the design (the delete asks what the card publish asks; no role change) and asked whether that rule is right. No answer yet. The PR closes #4465; the page deploy goes through uac-r2 with the build.
+  - Known limits: two cards published at the same moment do not see each other (the version publish checks again); a delete keeps the version's file and the Pending timekeepers.
 - **ISS-080 (#4432)** PR #4443 merged as 6dac9a3139, NOT live. uac-r2 runs the owner-team script and the build on the owner's gos in its session. Do not test Procedure create before its LIVE notice. #4432 stays open for the page title shown on a definite failure.
 - **Filed 2026-12-22:** ISS-085 (#4482, who published is not recorded; before a customer), ISS-086 (#4483, Read on the version for dates, publish and retire), and the same timeout filter in `StoredFileService.TryReadRowAsync` (issue number in `notes/defer-issues.md`, ISS-087). ISS-088 (#4489): a no-answer on the first rights question reads as a missing right; own PR, with #4351. ISS-089 (#4496): wrong text on a refused rate card publish.
 
