@@ -373,11 +373,14 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
             .Select(s => s.Principal.Id)
             .Distinct()
             .ToList();
-        if (rows.Count == 0 || readers.Count == 0)
+        if (readers.Count == 0)
+            return; // the message is shared with nobody, so neither are its files
+
+        if (rows.Count == 0)
         {
             _logger.LogError(
-                "Message {CommunicationId} has attachments, but {Rows} of its attachment rows and {Readers} of its readers were " +
-                "found; its files are shared with nobody (ThreadId={ThreadId}).", communicationId, rows.Count, readers.Count, threadId);
+                "Message {CommunicationId} has attachments and {Readers} readers, but none of its attachment rows were found; its files " +
+                "are shared with nobody (ThreadId={ThreadId}).", communicationId, readers.Count, threadId);
             return;
         }
 

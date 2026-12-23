@@ -34,8 +34,10 @@ namespace Sprk.Bff.Api.Services.Access;
 
 /// <summary>
 /// Keeps a Direct-team-owned message readable by EXACTLY its participants: Read on the message and on its content rows the same
-/// team owns, for every participant the Restricted bar allows; and on the message, no direct user share for anyone else (the
-/// anchor record's grantees an unfile leaves behind). Idempotent: it writes only the difference it reads.
+/// team owns, for every participant the Restricted bar allows; and on the message and its files (its attachment rows and its
+/// documents typed Message Attachment), no direct user share for anyone else (the anchor record's grantees an unfile leaves behind,
+/// or #4501 the readers its files were shared with before). A linked document of another type keeps its shares. Idempotent: it
+/// writes only the difference it reads.
 /// </summary>
 /// <remarks>
 /// <para><b>The audience is a record of the pair only the BFF writes.</b> (1) The message must be owned by the Direct-message
@@ -66,6 +68,8 @@ internal sealed class DirectMessageParticipantShares
 {
     internal const string CommunicationTable = "sprk_communication";
     internal const string ThreadTable = "sprk_communicationthread";
+    private const string AttachmentTable = "sprk_communicationattachment";
+    private const string DocumentTable = "sprk_document";
 
     /// <summary>The message's thread lookup (the same column the thread filing sweep reads).</summary>
     internal const string ThreadLookup = "sprk_communicationthread";
@@ -170,9 +174,12 @@ internal sealed class DirectMessageParticipantShares
     /// <param name="Detail">Why, when not reconciled.</param>
     /// <param name="HiddenRevoked">uac-r2 task 197b: confirmed revokes of a flagged participant's share on a row the predicate
     /// hides: (table, row, user). <c>null</c>: none.</param>
+    /// <param name="FilesRevoked">#4501: confirmed revokes of a non-participant's share on the message's files: (table, row, user).
+    /// <c>null</c>: none.</param>
     internal sealed record Outcome(
         Status Status, IReadOnlyList<(string Table, Guid RowId, Guid UserId)> Granted, IReadOnlyList<Guid> Revoked, bool Complete,
-        string? Detail = null, IReadOnlyList<(string Table, Guid RowId, Guid UserId)>? HiddenRevoked = null)
+        string? Detail = null, IReadOnlyList<(string Table, Guid RowId, Guid UserId)>? HiddenRevoked = null,
+        IReadOnlyList<(string Table, Guid RowId, Guid UserId)>? FilesRevoked = null)
     {
         internal static Outcome Settled(Status status, string? detail = null) => new(status, [], [], true, detail);
 
@@ -363,15 +370,19 @@ internal sealed class DirectMessageParticipantShares
         {
             (CommunicationTable, SecureChildLineage.Children[CommunicationTable].EntitySet, communicationId),
         };
+        var files = new HashSet<(string Table, Guid Id)>(); // #4501: the message's files, which nobody but its participants keeps
         foreach (var (table, lookup) in ContentRows)
         {
             try
             {
-                var query = new QueryExpression(table) { ColumnSet = new ColumnSet(false), TopCount = MaxRowsPerTable, NoLock = true };
+                var columns = table == DocumentTable ? new ColumnSet(EmailDocumentClassifier.SourceTypeColumn) : new ColumnSet(false);
+                var query = new QueryExpression(table) { ColumnSet = columns, TopCount = MaxRowsPerTable, NoLock = true };
                 query.Criteria.AddCondition(lookup, ConditionOperator.Equal, communicationId);
                 query.Criteria.AddCondition("owningteam", ConditionOperator.Equal, owner);
-                var ids = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
-                    .Select(e => e.Id).Where(id => id != Guid.Empty).Distinct().ToList() ?? [];
+                var found = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
+                    .Where(e => e.Id != Guid.Empty).ToList() ?? [];
+                var ids = found.Select(e => e.Id).Distinct().ToList();
+                files.UnionWith(found.Where(e => IsMessageFile(table, e)).Select(e => (table, e.Id)));
                 if (ids.Count >= MaxRowsPerTable)
                 {
                     complete = false;
@@ -409,6 +420,7 @@ internal sealed class DirectMessageParticipantShares
         var granted = new List<(string Table, Guid RowId, Guid UserId)>();
         var revoked = new List<Guid>();
         var hiddenRevoked = new List<(string Table, Guid RowId, Guid UserId)>();
+        var filesRevoked = new List<(string Table, Guid RowId, Guid UserId)>();
         foreach (var (table, entitySet, id) in rows)
         {
             // A flagged participant is granted this row only on a Grant answer; a deferred one is retried, a withheld one settled.
@@ -451,7 +463,7 @@ internal sealed class DirectMessageParticipantShares
                 && !await OwnerUnchangedAsync(communicationId, owner, "content grants", ct).ConfigureAwait(false))
             {
                 return new Outcome(Status.Unknown, granted, revoked, false, "the message's owner changed before its content grants",
-                    hiddenRevoked);
+                    hiddenRevoked, filesRevoked);
             }
 
             // uac-r2 197b: on a row the predicate HIDES, a flagged participant's existing share is revoked (whatever made it); the
@@ -463,7 +475,7 @@ internal sealed class DirectMessageParticipantShares
                 if (held.Count > 0 && !await OwnerUnchangedAsync(communicationId, owner, "hidden revoke", ct).ConfigureAwait(false))
                 {
                     return new Outcome(Status.Unknown, granted, revoked, false, "the message's owner changed before a hidden-row revoke",
-                        hiddenRevoked);
+                        hiddenRevoked, filesRevoked);
                 }
 
                 foreach (var user in held)
@@ -475,13 +487,26 @@ internal sealed class DirectMessageParticipantShares
                 }
             }
 
-            if (table != CommunicationTable)
+            var isFile = files.Contains((table, id));
+            if (table != CommunicationTable && !isFile)
                 continue;
 
-            // On the message: no direct user share for anyone who is not a participant (an unfile's anchor grantees).
+            // On the message and its files: no direct user share for anyone who is not a participant (an unfile's anchor grantees;
+            // #4501: a reader the files were shared with while another owner held the message).
             var others = DirectUsers(access).Where(u => !participants.Contains(u)).ToList();
             if (others.Count > 0 && !await OwnerUnchangedAsync(communicationId, owner, "revoke", ct).ConfigureAwait(false))
-                return new Outcome(Status.Unknown, granted, revoked, false, "the message's owner changed before its revokes", hiddenRevoked);
+            {
+                return new Outcome(Status.Unknown, granted, revoked, false, "the message's owner changed before its revokes", hiddenRevoked,
+                    filesRevoked);
+            }
+
+            // A file re-owned on its own since it was listed is its new owner's: it keeps its shares, and the message is retried.
+            if (others.Count > 0 && isFile
+                && !await RowOwnedByAsync(_dataverse, table, id, owner, "revoke", _logger, ct).ConfigureAwait(false))
+            {
+                complete = false;
+                continue;
+            }
 
             foreach (var other in others)
             {
@@ -492,31 +517,44 @@ internal sealed class DirectMessageParticipantShares
                     if (DirectUsers(after).Contains(other))
                     {
                         complete = false;
-                        _logger.LogError("{Prefix} Removing {UserId}'s share on {Table} {Id} (not a participant) was NOT confirmed: it " +
-                            "is still there; it is retried.", LogPrefix, other, CommunicationTable, communicationId);
+                        _logger.LogError("{Prefix} Removing {UserId}'s share on {Table} {RowId} (of {Communication} {Id}; not a participant) " +
+                            "was NOT confirmed: it is still there; it is retried.", LogPrefix, other, table, id, CommunicationTable,
+                            communicationId);
                         continue;
                     }
 
-                    revoked.Add(other);
+                    if (isFile)
+                        filesRevoked.Add((table, id, other));
+                    else
+                        revoked.Add(other);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
                     complete = false;
-                    _logger.LogError(ex, "{Prefix} Removing {UserId}'s share on {Table} {Id} (not a participant) failed or could not be " +
-                        "confirmed; it is retried.", LogPrefix, other, CommunicationTable, communicationId);
+                    _logger.LogError(ex, "{Prefix} Removing {UserId}'s share on {Table} {RowId} (of {Communication} {Id}; not a participant) failed " +
+                        "or could not be confirmed; it is retried.", LogPrefix, other, table, id, CommunicationTable, communicationId);
                 }
             }
         }
 
-        if (granted.Count > 0 || revoked.Count > 0 || hiddenRevoked.Count > 0 || !complete)
+        if (granted.Count > 0 || revoked.Count > 0 || hiddenRevoked.Count > 0 || filesRevoked.Count > 0 || !complete)
         {
             _logger.LogInformation("{Prefix} {Table} {Id}: granted {Granted} share(s) to its participants, removed {Revoked} other " +
-                "user share(s) and {HiddenRevoked} flagged participant share(s) on hidden rows; complete {Complete}.", LogPrefix,
-                CommunicationTable, communicationId, granted.Count, revoked.Count, hiddenRevoked.Count, complete);
+                "user share(s), {FilesRevoked} on its files, and {HiddenRevoked} flagged participant share(s) on hidden rows; complete " +
+                "{Complete}.", LogPrefix, CommunicationTable, communicationId, granted.Count, revoked.Count, filesRevoked.Count,
+                hiddenRevoked.Count, complete);
         }
 
-        return new Outcome(Status.Reconciled, granted, revoked, complete, HiddenRevoked: hiddenRevoked);
+        return new Outcome(Status.Reconciled, granted, revoked, complete, HiddenRevoked: hiddenRevoked, FilesRevoked: filesRevoked);
     }
+
+    /// <summary>#4501: a row that is one of the message's own files: an attachment row, or a document typed Message Attachment. A
+    /// document of another type, or with no type, was linked by hand.</summary>
+    private static bool IsMessageFile(string table, Entity row) =>
+        table == AttachmentTable
+        || (table == DocumentTable
+            && row.GetAttributeValue<OptionSetValue>(EmailDocumentClassifier.SourceTypeColumn)?.Value
+                == EmailDocumentClassifier.SourceTypeMessageAttachment);
 
     // ── uac-r2 task 197b: flagged participants and THE external visibility predicate ─────────────────────────────────
 
