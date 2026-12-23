@@ -16,9 +16,7 @@ IF ALL conditions met:
   - Task has <ui-tests> section OR UI-related <acceptance-criteria>
 
 THEN:
-  PROMPT: "UI tests defined for this task. Run browser-based testing? [Y/n]"
-
-  IF user confirms:
+  RUN them without asking:
     1. LOAD ui-test skill
     2. EXECUTE tests defined in task POML or acceptance criteria
     3. VERIFY ADR-021 dark mode compliance (for PCF/Fluent UI)
@@ -26,8 +24,8 @@ THEN:
     5. CAPTURE screenshots/GIFs if requested
     6. REPORT results
 
-  IF user declines:
-    → Document reason in current-task.md
+  IF they cannot run (no connection, no environment):
+    → Record why in current-task.md and the PR
     → Continue to Step 10
 
 SKIP UI testing IF:
