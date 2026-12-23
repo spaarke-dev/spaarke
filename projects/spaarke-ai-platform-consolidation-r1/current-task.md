@@ -8,9 +8,9 @@
 | Field | Value |
 |---|---|
 | **Task** | none active. 055 done: PR #4341 merged (010ff3754e), on dev since BFF build 90; dev data change run 2026-12-15 (notes/055-dev-data-change.md). Dev runs build 97 (edd015abb0), gate PASS 2026-12-23. |
-| **Status** | waiting on uac-r2 (log check) and the owner (agent sign-in) |
-| **Next action** | (1) uac-r2 was asked 2026-12-23 ~15:53Z to check dev logs for the chat message the owner sent: no "[FR-10] ... InvalidOperationException", no GetDocumentAsync FormatException. (2) Spaarke Contracts agent test: listed in the tenant, opens in Copilot as "Spaarke", sign-in card shows; owner clicks "Sign in to Spaarke Contracts", then check that the search returns documents, and report to contracts-r2. (3) Then update register row C3 once (register-only PR). |
-| **Also open** | Owner decisions: #4233 (chat messages over 2,000 characters); should a search tab take focus from Compose. contracts-r2 PR #4397 was open and clean when last checked; 063l follows its merge. Leftover folder C:\tmp\wt-c3-v140 (partial worktree removal) and local branch docs/register-c3-v140-live. To file: tab widgetData restored without a fresh access check. PromptShield 500 ms fail-open (#4235 C): watch. Other open tasks: 015, 026, 027, 034, 044, 063-068, 070, 090 (gated, see TASK-INDEX). |
+| **Status** | waiting on the owner (agent sign-in in the normal browser) |
+| **Next action** | (1) Task 055 chat fix CONFIRMED on dev 2026-12-23 (build 97, three chat POSTs 200, 0 "[FR-10]", 0 InvalidOperationException, 0 FormatException; whether GetDocumentAsync ran is not known). (2) Spaarke Contracts agent: opens in Copilot; sign-in card shown again after the owner signed in from the app browser pane (popup hand-back suspected, not proven). Owner to sign in from the normal browser, then check the search returns documents and report to contracts-r2. (3) Then update register row C3 once (register-only PR). |
+| **Also open** | Owner decisions: #4233 (chat messages over 2,000 characters); should a search tab take focus from Compose. contracts-r2 PR #4397 was open and clean when last checked; 063l follows its merge. Leftover folder C:\tmp\wt-c3-v140 (partial worktree removal) and local branch docs/register-c3-v140-live. To file: tab widgetData restored without a fresh access check. Filed 2026-12-23: #4528 (PromptShield time-out), #4529 (read query 400). Other open tasks: 015, 026, 027, 034, 044, 063-068, 070, 090 (gated, see TASK-INDEX). |
 
 ## Session notes (2026-12-12)
 
