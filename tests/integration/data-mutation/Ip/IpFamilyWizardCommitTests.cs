@@ -44,6 +44,7 @@ public sealed partial class IpFamilyWizardCommitTests
     private static readonly Guid CallerId = Guid.Parse("037b2b00-0000-4000-8000-00000000000a");
     private static readonly Guid OtherUser = Guid.Parse("037b2b00-0000-4000-8000-00000000000b");
     private static readonly Guid StageId = Guid.Parse("037b2b00-0000-4000-8000-0000000000c0");
+    private static readonly Guid ApprovedToFileStageId = Guid.Parse("037b2b00-0000-4000-8000-0000000000c1");
 
     private readonly IpWizardDataverse _user = IpWizardDataverse.WithSeed("XA", "XB", "XC");
     private readonly IGenericEntityService _reference;
@@ -101,10 +102,8 @@ public sealed partial class IpFamilyWizardCommitTests
             {
                 "sprk_ipwizardrun" => Task.FromResult(RunsOf(q)),
                 "sprk_ipright" => Task.FromResult(RightsAsTheApp(q)),
-                "sprk_ipstage_ref" => Task.FromResult(new EntityCollection([new Entity("sprk_ipstage_ref", StageId)
-                {
-                    ["sprk_iptype"] = 659490000L, ["sprk_lifecycle"] = 659490000L, ["sprk_order"] = 1L,
-                }])),
+                // Approved to file is Planned too, and later in order: never the stage a member starts in.
+                "sprk_ipstage_ref" => Task.FromResult(new EntityCollection([PlannedStage(ApprovedToFileStageId, 5L), PlannedStage(StageId, 1L)])),
                 _ => _reference.RetrieveMultipleAsync(q, ct),
             });
         _app.Setup(a => a.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
@@ -378,6 +377,21 @@ public sealed partial class IpFamilyWizardCommitTests
         // The run token is a handle, never stored (uac-r2 run token item 2).
         body.GetRawText().Should().NotContain(token);
         _runs.SelectMany(r => r.Attributes.Values).OfType<string>().Should().NotContain(v => v.Contains(token, StringComparison.Ordinal));
+    }
+
+    private static Entity PlannedStage(Guid id, long order) => new("sprk_ipstage_ref", id)
+    {
+        ["sprk_iptype"] = 659490000L,
+        ["sprk_lifecycle"] = 659490000L,
+        ["sprk_order"] = order,
+    };
+
+    [Fact]
+    public void ARequest_HasNoFieldForAStage_SoAMembersStageIsAlwaysTheOneTheServerResolves()
+    {
+        // The stage itself is asserted above: the lowest-ordered Planned stage, never Approved to file.
+        foreach (var body in new[] { typeof(IpFamilyWizardRequest), typeof(IpFamilyWizardMemberRequest), typeof(IpFamilyWizardEngineApproval) })
+            body.GetProperties().Select(p => p.Name).Should().NotContain(name => name.Contains("stage", StringComparison.OrdinalIgnoreCase), body.Name);
     }
 
     [Fact]

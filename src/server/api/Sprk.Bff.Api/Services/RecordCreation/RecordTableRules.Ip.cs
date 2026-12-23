@@ -142,8 +142,12 @@ internal static partial class RecordTableRules
                 .. IpClassificationRules.FactColumns.Values, .. IpBaseDateRule.BaseDateColumns,
             ]),
             // The right's checks in their one order (IpRightChecks: the key-field change runs the same list), then the create-only base-date
-            // rule (owner decision 2026-12-17: a right created straight into an active stage needs its base date), then the allocator.
-            PreWriteRules = [.. IpRightChecks.All.Select(c => c.Rule), IpBaseDateRule.CreateRule, IpReferenceNumberAllocator.Rule],
+            // rule (owner decision 2026-12-17: a right created straight into an active stage needs its base date), then the create-only
+            // approval rule (a right created at Approved to file carries the approval a move there stamps), then the allocator.
+            PreWriteRules =
+            [
+                .. IpRightChecks.All.Select(c => c.Rule), IpBaseDateRule.CreateRule, IpCreateApprovalRule.Rule, IpReferenceNumberAllocator.Rule,
+            ],
         };
 
         yield return new RecordTableRule
