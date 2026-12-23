@@ -9,6 +9,16 @@ master before it starts new work.
 Speed: never waits on the network. It reads local refs only. When the last fetch is older than
 FETCH_AFTER_SECONDS it starts a detached `git fetch origin master`, whose result the next run sees.
 
+Events (owner, 2026-12-23: "tied to an event where a project should ensure it has the latest before it pushes"):
+- PreToolUse on Bash/PowerShell: before `gh pr create` it fetches origin/master (up to FETCH_TIMEOUT_SECONDS) and
+  DENIES the call when the branch is URGENT_COMMITS merges or URGENT_AGE_SECONDS behind, naming the merge to do
+  first. A branch that is only a little behind is let through: GitHub tests the merge result anyway.
+- PostToolUse on Bash/PowerShell: after `git push`, `gh pr create` or `gh pr merge` it fetches and, when the branch
+  is behind at all, says so. After a merge this is the moment master has just moved, so the session is told to
+  bring master into its branch before it continues.
+- SessionStart and UserPromptSubmit: as below.
+A command that is none of these three costs one regex and no git call.
+
 Noise: on UserPromptSubmit it speaks at most once per REMIND_AFTER_SECONDS per worktree (state file in the
 worktree's git dir). SessionStart always speaks when the branch is behind. Nothing is printed when the branch
 is current, on master itself, or on a detached HEAD.
@@ -20,8 +30,10 @@ hook event (default: read from the hook's stdin JSON, else SessionStart).
 """
 
 import argparse
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -33,6 +45,31 @@ URGENT_COMMITS = 40
 URGENT_AGE_SECONDS = 2 * 24 * 60 * 60
 STATE_FILE = "spaarke-master-currency.json"
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+FETCH_TIMEOUT_SECONDS = 6
+PR_CREATE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+create\b")
+PR_MERGE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+merge\b")
+GIT_PUSH = re.compile(r"\bgit(?:\.exe)?\s+(?:-C\s+\S+\s+)?push\b")
+
+
+def executed(command: str) -> str:
+    """The command without quoted strings, heredoc bodies and comments (the shared guard parser); on any
+    problem the raw text, which can only make this hook speak once too often."""
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location("guard_python3_stub", os.path.join(here, "guard-python3-stub.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.strip_unexecuted(command)
+    except Exception:
+        return command
+
+
+def fetch_now(repo: str) -> None:
+    try:
+        subprocess.run(["git", "-C", repo, "fetch", "--quiet", "origin", "master"], capture_output=True,
+                       timeout=FETCH_TIMEOUT_SECONDS, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass  # offline or slow: judge by the refs already here
 
 
 def git(repo: str, *args: str) -> str:
@@ -100,6 +137,44 @@ def message(behind: int, oldest: float, branch: str) -> str:
             "(`git fetch origin master`, `git merge origin/master`; the worktree-sync skill, Update Only mode).")
 
 
+def is_urgent(behind: int, oldest: float) -> bool:
+    return behind >= URGENT_COMMITS or oldest >= URGENT_AGE_SECONDS
+
+
+def tool_event(repo: str, event: str, command: str, no_fetch: bool):
+    """PreToolUse / PostToolUse on a shell command. Returns the JSON to print, or None."""
+    if not (PR_CREATE.search(command) or PR_MERGE.search(command) or GIT_PUSH.search(command)):
+        return None
+    code = executed(command)
+    create, merge, push = PR_CREATE.search(code), PR_MERGE.search(code), GIT_PUSH.search(code)
+    if not (create or merge or push):
+        return None
+    if event == "PreToolUse" and not create:
+        return None
+    if not no_fetch:
+        fetch_now(repo)
+    found = assess(repo, time.time())
+    if not found:
+        return None
+    behind, oldest, branch = found
+    if event == "PreToolUse":
+        if not is_urgent(behind, oldest):
+            return None
+        reason = (f"Branch `{branch}` is {behind} merges behind origin/master. Bring master in before opening the "
+                  "pull request: `git merge origin/master` (already fetched), resolve conflicts, re-run the checks "
+                  "you rely on, push, then run this command again. (Hook: scripts/quality/master-currency.py.)")
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": reason}}
+    lead = f"Branch `{branch}` is {behind} merges behind origin/master (fetched just now)."
+    if merge:
+        text = (lead + " A merge to master just changed it. Before you continue work on this branch, bring master "
+                "in: `git merge origin/master` (the worktree-sync skill, Update Only mode).")
+    else:
+        text = (lead + " Merge it in before the next push or before asking for a merge or deploy: "
+                "`git merge origin/master`.")
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
+
+
 def should_speak(repo: str, event: str, now: float) -> bool:
     if event != "UserPromptSubmit":
         return True
@@ -125,17 +200,26 @@ def should_speak(repo: str, event: str, now: float) -> bool:
 def main() -> None:
     try:
         ap = argparse.ArgumentParser()
-        ap.add_argument("--repo", default=os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+        ap.add_argument("--repo", default=None)
         ap.add_argument("--event", default="")
         ap.add_argument("--no-fetch", action="store_true")
         a = ap.parse_args()
+        a.repo_given = a.repo is not None
+        a.repo = a.repo or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
         event = a.event
-        if not event and not sys.stdin.isatty():
+        payload = {}
+        if not sys.stdin.isatty():
             try:
-                event = json.loads(sys.stdin.read() or "{}").get("hook_event_name", "")
+                payload = json.loads(sys.stdin.read() or "{}")
             except ValueError:
-                event = ""
-        event = event or "SessionStart"
+                payload = {}
+        event = event or payload.get("hook_event_name", "") or "SessionStart"
+        if event in ("PreToolUse", "PostToolUse"):
+            repo = a.repo if a.repo_given else (payload.get("cwd") or a.repo)
+            out = tool_event(repo, event, str((payload.get("tool_input") or {}).get("command", "")), a.no_fetch)
+            if out:
+                print(json.dumps(out, ensure_ascii=False))
+            return
         now = time.time()
         if not a.no_fetch and fetch_age(a.repo, now) > FETCH_AFTER_SECONDS:
             start_fetch(a.repo)

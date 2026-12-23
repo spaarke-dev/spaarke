@@ -40,6 +40,11 @@
             "type": "command",
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/guard-dotnet-format-workspace.py\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/master-currency.py\"",
+            "timeout": 15
           }
         ]
       },
@@ -71,6 +76,16 @@
             "type": "command",
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/context-checkpoint.py\" warn",
             "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/master-currency.py\"",
+            "timeout": 15
           }
         ]
       }

@@ -33,6 +33,14 @@ def run_hook(repo, event="SessionStart"):
     return r.returncode, r.stdout.strip()
 
 
+def run_tool(repo, event, command):
+    payload = json.dumps({"hook_event_name": event, "tool_name": "Bash", "cwd": repo,
+                          "tool_input": {"command": command}})
+    r = subprocess.run([sys.executable, HOOK, "--no-fetch"], input=payload, capture_output=True, text=True,
+                       encoding="utf-8", env=ENV)
+    return r.returncode, r.stdout.strip()
+
+
 def context(out):
     return json.loads(out)["hookSpecificOutput"]["additionalContext"]
 
@@ -111,6 +119,41 @@ class MasterCurrencyTests(unittest.TestCase):
         self.advance_master(2, age_seconds=3600)
         git(self.repo, "merge", "-q", "origin/master")
         self.assertEqual(run_hook(self.repo), (0, ""))
+
+    def test_pr_create_is_denied_when_far_behind(self):
+        self.advance_master(40, age_seconds=600)
+        code, out = run_tool(self.repo, "PreToolUse", 'gh pr create --base master --title "x"')
+        self.assertEqual(code, 0)
+        decision = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(decision["permissionDecision"], "deny")
+        self.assertIn("git merge origin/master", decision["permissionDecisionReason"])
+
+    def test_pr_create_passes_when_a_little_behind_or_current(self):
+        self.assertEqual(run_tool(self.repo, "PreToolUse", "gh pr create --fill"), (0, ""))
+        self.advance_master(2, age_seconds=600)
+        self.assertEqual(run_tool(self.repo, "PreToolUse", "gh pr create --fill"), (0, ""))
+
+    def test_push_and_merge_are_never_denied(self):
+        self.advance_master(40, age_seconds=600)
+        self.assertEqual(run_tool(self.repo, "PreToolUse", "git push -u origin work/demo"), (0, ""))
+        self.assertEqual(run_tool(self.repo, "PreToolUse", "gh pr merge 12 --merge"), (0, ""))
+
+    def test_after_push_create_and_merge_the_session_is_told(self):
+        self.advance_master(2, age_seconds=600)
+        for command in ("git push", "gh pr create --fill", "gh pr merge 12 --merge"):
+            code, out = run_tool(self.repo, "PostToolUse", command)
+            self.assertEqual(code, 0)
+            self.assertIn("2 merges behind origin/master", context(out), command)
+        self.assertIn("just changed", context(run_tool(self.repo, "PostToolUse", "gh pr merge 12 --merge")[1]))
+
+    def test_after_push_on_a_current_branch_says_nothing(self):
+        self.assertEqual(run_tool(self.repo, "PostToolUse", "git push"), (0, ""))
+
+    def test_other_commands_and_quoted_text_say_nothing(self):
+        self.advance_master(40, age_seconds=600)
+        self.assertEqual(run_tool(self.repo, "PostToolUse", "git status"), (0, ""))
+        self.assertEqual(run_tool(self.repo, "PreToolUse", "git commit -m 'then gh pr create later'"), (0, ""))
+        self.assertEqual(run_tool(self.repo, "PostToolUse", 'echo "git push"'), (0, ""))
 
     def test_not_a_repository_exits_zero_silently(self):
         code, out = run_hook(self.tmp)
