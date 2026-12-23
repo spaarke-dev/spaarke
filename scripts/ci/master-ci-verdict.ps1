@@ -28,7 +28,7 @@
       ok       every such job's most recent execution passed.
 
     tier2-master/full-unit-tests
-      Tier 2 is advisory and its jobs always exit 0, so job conclusions say nothing. The verdict
+      Tier 2 jobs always exit 0, so job conclusions say nothing (a `fail` verdict fails the Router instead). The verdict
       is the per-shard file each `Full Unit Tests (Debug) / <shard>` job uploads as artifact
       tier2-unit-verdict-<config>-<shard> (contents `pass` or `fail`), which is what the Tier 2
       aggregator reads too. Nothing is re-run. Each shard is judged from its most recent run in
@@ -331,7 +331,7 @@ if ($shardState.Count -eq 0 -and $carriedShards.Count -eq 0) {
             ''
             ($bad | ForEach-Object { "- $_" })
             ''
-            'Tier 2 is advisory (it never blocks a merge), which is why this alert exists: otherwise nobody sees it.'
+            'On a pull request a failing verdict fails the Router; on master nothing stops the push, which is why this alert exists.'
             'The shard log names the failing tests. This alert closes itself once every shard listed passes on a later master run that changes .NET code or test paths (shards run only then).'
         ) -join "`n"
     } else {

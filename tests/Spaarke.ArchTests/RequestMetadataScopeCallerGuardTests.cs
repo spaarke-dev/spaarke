@@ -5,7 +5,9 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// ISS-010 (#3184), field-mapping-r1 review K2: <c>CallerMetadataReadMemo.RequestScope.Of(httpContext)</c> is called from exactly
-/// the production files listed here: <c>Api/ChildRecordEndpoints.cs</c> (the child-records route's <c>CreateAsync</c>) and, since
+/// the production files listed here: <c>Api/ChildRecordEndpoints.cs</c> (the child-records route's <c>CreateAsync</c>, and since
+/// spaarkeai-word-add-in-r1 task 166 its <c>UpdateAsync</c> for <c>PATCH /api/communications/{id}/filing</c>: the request's own
+/// caller and client in both) and, since
 /// bff-performance-r1 task 011 (FR-07), <c>Services/Ai/Handlers/Dataverse/ChatToolMetadataReads.cs</c> (the one call the
 /// <c>dataverse.*</c> chat tool handlers share: they run inside the chat request, and their <c>DataverseUserClient</c> takes its
 /// bearer token from that same request, so the request is one caller). That helper is itself called only from the chat tool
