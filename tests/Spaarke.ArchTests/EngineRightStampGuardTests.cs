@@ -149,6 +149,7 @@ public class EngineRightStampGuardTests
     /// </summary>
     private static readonly string[] NamingFiles =
     [
+        "Services/Rules/Closures/ClosureRightSource.cs", // task 408b B1: reads the closed row's own stamp and its Action's (K3), never writes
         "Services/Rules/Evaluation/EngineOpenBlockReader.cs", // task 411c S3: reads by the stamp (the query's filter and its K3 re-check), never writes
         "Services/Rules/Evaluation/EvaluateActionJobHandler.cs",
         "Services/Rules/Execution/ClaimOnlyRow.cs",
@@ -362,13 +363,15 @@ public class EngineRightStampGuardTests
 
     /// <summary>
     /// The only BFF types that may reference <see cref="EngineEventColumns.OwnerCheckColumns"/> or <see cref="EngineEventColumns.IsTrustedRowAbout"/>. The
-    /// first hands out a read set that includes the column under a name the source pin does not match, as in 2b. Both types select it to check a renewal
-    /// Task against the right its close is about, and write nothing from it. A new reader is a uac-r2 review item.
+    /// first hands out a read set that includes the column under a name the source pin does not match, as in 2b. Each type selects it to check a
+    /// row against the right its close, confirm or renewal is about, and writes nothing from it. The writer (task 408b B1) asks it in the read a close's or a
+    /// confirm's conditional write is bound to. A new reader is a uac-r2 review item.
     /// </summary>
     private static readonly Type[] OwnerCheckers =
-        [typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.EngineRenewalTaskConfirmation)];
+        [typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter),
+            typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.EngineRenewalTaskConfirmation)];
 
-    [Fact(DisplayName = "405b: only the closure service and the renewal Task confirmation reference the owner check and its read set (IL)")]
+    [Fact(DisplayName = "405b, 408b B1: only the closure service, the engine writer and the renewal Task confirmation reference the owner check and its read set (IL)")]
     public void OnlyTheReviewedTypes_UseTheOwnerCheck()
     {
         var users = OwnerCheckersIn(BffTypes.Value);

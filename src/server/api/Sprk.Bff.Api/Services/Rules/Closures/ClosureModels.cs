@@ -32,7 +32,9 @@ internal static class ClosureCodes
     internal const string DecisionMember = "rules.closure.decision_member";
     internal const string NeedsConfirm = "rules.closure.needs_confirm";
 
-    /// <summary>Decision B2 (409a, 2026-12-11): the server cannot confirm the right the close names is the Task's own (no right source yet).</summary>
+    /// <summary>
+    /// The close or the confirm could not be done now: a read faulted, or the row has no right of its own that the server can trust (task 408b B1).
+    /// </summary>
     internal const string Unavailable = "rules.closure.unavailable";
 
     /// <summary>
@@ -61,6 +63,12 @@ internal static class ClosureCodes
     /// whose check could not answer. One answer for all; the Action is not named. Nothing is written or enqueued.
     /// </summary>
     internal const string SourceActionNotWritable = "rules.closure.source_action_not_writable";
+
+    /// <summary>
+    /// Task 408b B1 (uac-r2, 2026-12-22): the right stamped on the Task or item is not its source Action's, or that Action has none. One answer for both; no
+    /// right and no side is named, and it does not depend on the right the request names. Nothing is written.
+    /// </summary>
+    internal const string RightLinkMismatch = "rules.closure.right_link_mismatch";
 
     internal const string NotEngineTask = "rules.closure.not_engine_task";
     internal const string NoSourceAction = "rules.closure.no_source_action";
@@ -99,6 +107,9 @@ internal static class ClosureCodes
 
     /// <summary>uac-r2 409a K3 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): a row marked as a sibling is not a member the stored plan names, so it was not closed.</summary>
     internal const string SiblingNotInPlan = "rules.closure.sibling_not_in_plan";
+
+    /// <summary>Task 408b B1 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): a sibling the plan names is not trusted to be about the Task's right, so it was not closed.</summary>
+    internal const string SiblingRightMismatch = "rules.closure.sibling_right_mismatch";
 
     /// <summary>Task 409b: the row is not a held item awaiting a confirmation (it is not Pending, or it changed while it was confirmed). Nothing is written.</summary>
     internal const string NotPending = "rules.closure.not_pending";

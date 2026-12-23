@@ -301,7 +301,7 @@ public sealed class ClosureConfirmerTests
         }
 
         var result = how == "right-mismatch"
-            ? await _rig.Service((_, _, _) => Task.FromResult(ActionRightCheck.Mismatch)).ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(), CancellationToken.None)
+            ? await _rig.Service((_, _, _, _, _) => Task.FromResult(ClosureRightCheck.RequestMismatch)).ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(), CancellationToken.None)
             : await ConfirmAsync();
 
         result.Refusal.Should().NotBeNull();

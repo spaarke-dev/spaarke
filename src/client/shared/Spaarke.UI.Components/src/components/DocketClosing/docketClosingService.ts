@@ -223,6 +223,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
     "The Task was closed, but its next steps didn't start. Close it again with the same outcome to retry them.",
   'rules.closure.completion_refused':
     "The Task was closed, but its next steps can't be started from it. Closing it again won't help; check the Action it came from.",
+  'rules.closure.right_link_mismatch':
+    "This item and the Action it came from don't agree on what they are about, so nothing was changed. Ask an administrator to check them.",
   'rules.closure.release_unavailable': 'No set of rules is in use right now, so this cannot be done. Try again later.',
   'rules.closure.not_configured': 'Closing Tasks is not switched on in this environment.',
   'rules.closure.unavailable': 'The server could not finish this right now. Try again.',

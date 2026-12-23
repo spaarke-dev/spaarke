@@ -427,7 +427,11 @@ public sealed class RenewalClosureTests
     {
         _r.Rig.Rows[DueTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
 
-        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        // Task 408b B1: the close's right check refuses it first; the renewal step still refuses it on its own.
+        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.RightLinkMismatch);
+        (await _r.Rig.Service((_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Matches))
+            .CloseAsync(DueTask, ClosureTestRig.Request(completedDate: ClosureTestRig.Today), _r.Rig.Caller(), bulk: false, "corr-405b", CancellationToken.None))
+            .Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
 
         NothingWritten();
         _r.StateReads.Should().BeEmpty();
@@ -608,7 +612,11 @@ public sealed class RenewalClosureTests
         _r.StateReads.Clear();
         _r.Rig.Rows[DueTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
 
-        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        // Task 408b B1: the close's right check refuses it first; the renewal step still refuses it on its own.
+        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.RightLinkMismatch);
+        (await _r.Rig.Service((_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Matches))
+            .CloseAsync(DueTask, ClosureTestRig.Request(completedDate: null), _r.Rig.Caller(), bulk: false, "corr-405b", CancellationToken.None))
+            .Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
 
         _r.StateReads.Should().BeEmpty();
         (_r.IpWrites, _r.Rig.Claims.Rows.Count).Should().Be((0, 0));
@@ -834,7 +842,7 @@ public sealed class RenewalClosureTests
     public void TheLimit_IsSixtySeconds()
     {
         ClosureService.DefaultAfterWriteLimit.Should().Be(TimeSpan.FromSeconds(60));
-        _r.Rig.ProductionService().AfterWriteLimit.Should().Be(TimeSpan.FromSeconds(60));
+        _r.Rig.UnwiredService().AfterWriteLimit.Should().Be(TimeSpan.FromSeconds(60));
     }
 
     [Fact(DisplayName = "405b item 7 must-not-fire: a request cancelled before the write closes nothing")]

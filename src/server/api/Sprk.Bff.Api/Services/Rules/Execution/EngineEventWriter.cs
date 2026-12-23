@@ -212,7 +212,7 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     /// <summary>Whether this update names any closure member (those are <see cref="EngineEventWriter.CloseAsync"/>'s alone).</summary>
     internal bool NamesClosure =>
         CompletionOutcome is not null || StatusCode is not null || CompletedDate is not null || ClosedBy is not null || ClosedOn is not null
-        || ExpectedSourceActionId is not null;
+        || ExpectedSourceActionId is not null || ExpectedRightId is not null;
 
     /// <summary>
     /// Task 413a-3 (uac-r2 pass 1 F1-1): the row must still be open work (<see cref="EngineTaskRow.IsOpenWork"/>, the rule recalculation's
@@ -241,6 +241,12 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     /// </summary>
     public Guid? ExpectedSourceActionId { get; init; }
 
+    /// <summary>
+    /// Task 408b B1, a close only: the right the close confirmed the row is about. <see langword="null"/>: not checked. A row that is not trusted to be about
+    /// it (<see cref="EngineEventColumns.IsTrustedRowAbout"/>) in the read the write is bound to is refused <see cref="EngineEventWriter.MatchKeyChangedCode"/>.
+    /// </summary>
+    public Guid? ExpectedRightId { get; init; }
+
     /// <summary>The allow-listed fields this update asks to change, in a fixed order (column, proposed value).</summary>
     internal IEnumerable<(string Column, DateOnly Value)> Fields()
     {
@@ -266,6 +272,12 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
 /// <param name="ConfirmedBy">The person (system user id) confirming. Required.</param>
 internal sealed record EngineEventConfirm(Guid EventId, EngineEventStamp Stamp, Guid SourceActionId, Outcomes.Events.TaskEffect Effect, Guid ConfirmedBy)
 {
+    /// <summary>
+    /// Task 408b B1: the right the confirmation confirmed the item is about, checked as <see cref="EngineEventUpdate.ExpectedRightId"/> is. Required, so
+    /// leaving it out does not compile.
+    /// </summary>
+    public required Guid ExpectedRightId { get; init; }
+
     /// <summary>
     /// Task 421 K3 (the hand-off to 409b): the role CODE named for each assignee slot, as the create would have applied it
     /// (<see cref="TaskAssigneeRoles.Effective"/> over the intent's map and the run's own settings version); null when nothing maps a slot (then
@@ -696,7 +708,7 @@ internal sealed class EngineEventWriter
     /// (<see cref="ClosureStatusFor"/>), a completed date exactly with Completed, and no field member, else <see cref="CloseShapeCode"/>; (3) each
     /// stamp is complete, else <see cref="StampIncompleteCode"/>; (4) each row is read app-only with its row version: absent is
     /// <see cref="EngineEventWriteOutcome.NotFound"/>, not an engine Task is <see cref="NotEngineEventCode"/>, another rule key is
-    /// <see cref="RuleKeyMismatchCode"/>, not open work is <see cref="NotOpenCode"/>, another source Action than expected is
+    /// <see cref="RuleKeyMismatchCode"/>, not open work is <see cref="NotOpenCode"/>, another source Action or right than expected is
     /// <see cref="MatchKeyChangedCode"/>; (5) one conditional write of every row, applied only while
     /// every row is at the version read: a change in between is <see cref="EngineEventWriteOutcome.Conflict"/>, a row deleted in between is
     /// <see cref="EngineEventWriteOutcome.NotFound"/>, and either way NO row is written.</para>
@@ -757,6 +769,12 @@ internal sealed class EngineEventWriter
             if (close.ExpectedSourceActionId is { } expectedAction && row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != expectedAction)
             {
                 _logger.LogWarning("[RULES-WRITE] Refused a close of an event whose source Action changed: event {EventId}, run {RunId}.", close.EventId, route.RunId);
+                return EngineEventWriteResult.Refused(MatchKeyChangedCode);
+            }
+
+            if (close.ExpectedRightId is { } expectedRight && !await IsStillAboutAsync(row, expectedRight, ct).ConfigureAwait(false))
+            {
+                _logger.LogWarning("[RULES-WRITE] Refused a close of an event whose right changed: event {EventId}, run {RunId}.", close.EventId, route.RunId);
                 return EngineEventWriteResult.Refused(MatchKeyChangedCode);
             }
 
@@ -992,7 +1010,7 @@ internal sealed class EngineEventWriter
     /// route, else <see cref="RouteUnknownCode"/> / <see cref="ConfirmRouteCode"/>; (2) the confirmation names a person, a Task type, and the dates its
     /// kind needs, else <see cref="ConfirmShapeCode"/>; (3) the stamp is complete, else <see cref="StampIncompleteCode"/>; (4) the row is read app-only
     /// with its row version: absent is <see cref="EngineEventWriteOutcome.NotFound"/>, not an engine row is <see cref="NotEngineEventCode"/>, another
-    /// rule key is <see cref="RuleKeyMismatchCode"/>, another source Action is <see cref="MatchKeyChangedCode"/>; (5) the row is still a held item in this read, the one the write is bound to
+    /// rule key is <see cref="RuleKeyMismatchCode"/>, another source Action or right is <see cref="MatchKeyChangedCode"/>; (5) the row is still a held item in this read, the one the write is bound to
     /// (<see cref="NotHeldItemCode"/>): Pending, the Confirm gate's Yellow band, open work, and carrying none of the columns the confirmation writes
     /// (a value a person entered is never overwritten, FR-17); (6) one conditional write, applied only while the row is at the version read: a change in
     /// between is <see cref="EngineEventWriteOutcome.Conflict"/>, a deletion <see cref="EngineEventWriteOutcome.NotFound"/>.</para>
@@ -1033,6 +1051,12 @@ internal sealed class EngineEventWriter
         if (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != confirm.SourceActionId)
         {
             _logger.LogWarning("[RULES-WRITE] Refused a confirmation of an event whose source Action changed: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
+            return EngineEventWriteResult.Refused(MatchKeyChangedCode);
+        }
+
+        if (!await IsStillAboutAsync(row, confirm.ExpectedRightId, ct).ConfigureAwait(false))
+        {
+            _logger.LogWarning("[RULES-WRITE] Refused a confirmation of an event whose right changed: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
             return EngineEventWriteResult.Refused(MatchKeyChangedCode);
         }
 
@@ -1165,12 +1189,23 @@ internal sealed class EngineEventWriter
         return decided.NotFilled;
     }
 
+    /// <summary>
+    /// Task 408b B1: whether <paramref name="row"/>, in the read the write is bound to, is still a trusted engine row about <paramref name="right"/>. The one
+    /// comparison of the close and the confirm (task 405h replaces it with the seal check).
+    /// </summary>
+    private async Task<bool> IsStillAboutAsync(Entity row, Guid right, CancellationToken ct) =>
+        EngineEventColumns.IsTrustedRowAbout(row, await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false), right);
+
+    /// <summary>The columns <see cref="IsStillAboutAsync"/> reads that <paramref name="selected"/> does not already hold (each column once).</summary>
+    private static string[] WithOwnerCheck(params string[] selected) =>
+        [.. selected, .. EngineEventColumns.OwnerCheckColumns.Except(selected, StringComparer.Ordinal)];
+
     /// <summary>The row a confirmation checks, with its gate state and the columns it would write; <see langword="null"/> when it does not exist.</summary>
     private async Task<Entity?> ReadForConfirmAsync(Guid eventId, CancellationToken ct)
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(
+            ColumnSet = new ColumnSet(WithOwnerCheck(
             [
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
                 EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
@@ -1178,7 +1213,7 @@ internal sealed class EngineEventWriter
                 EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate, VersionNumberColumn, EngineEventColumns.SourceAction,
                 // The three assignee slots (task 421 K3): an unread slot would look blank and be overwritten.
                 .. TaskAssigneeRoles.Slots.Select(s => s.Column),
-            ]),
+            ])),
             TopCount = 1,
             NoLock = false,
         };
@@ -1217,7 +1252,7 @@ internal sealed class EngineEventWriter
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(
+            ColumnSet = new ColumnSet(WithOwnerCheck(
             [
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
                 EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.CompletionOutcome,
@@ -1228,7 +1263,7 @@ internal sealed class EngineEventWriter
                 EngineEventColumns.SourceAction,
                 // Task 405b: what binds a renewal Task to its Action and its period.
                 EngineEventColumns.IntentKey,
-            ]),
+            ])),
             TopCount = 1,
             NoLock = false,
         };

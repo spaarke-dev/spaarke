@@ -126,8 +126,8 @@ internal sealed record ActionReleaseLoad(CompiledRuleIndex? Index, string? Code)
 /// <summary>
 /// The one shared "read the Action, derive its right from its intact evaluate run, evaluate it against the release" (spaarke-rules-engine-r1
 /// task 413a-4; uac-r2 2026-12-12 ruling (b), permanent for recalculation). Recalculation (<c>RecalculationJobHandler</c>) evaluates through
-/// it; the interactive commit (task 408) and the closure right check (409a/409b) may adopt it through <see cref="CheckRightAsync"/>, which has
-/// the shape of their <see cref="ActionRightSource"/> seam. Neither is wired to it here: 408's production source stays
+/// it; the interactive commit (task 408) may adopt it through <see cref="CheckRightAsync"/>, which has
+/// the shape of its <see cref="ActionRightSource"/> seam. It is not wired to it here (a close and a confirm have their own source, task 408b B1): 408's production source stays
 /// <see cref="InteractiveRulesService.NoActionRightSource"/> (the ruling does not cover the commit). Writes nothing.
 /// </summary>
 /// <remarks>

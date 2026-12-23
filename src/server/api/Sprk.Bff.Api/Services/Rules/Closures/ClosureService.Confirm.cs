@@ -32,6 +32,7 @@ internal sealed partial class ClosureService
         EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
         CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode, EventStateColumns.StateCode,
         EventStateColumns.DueDate, EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
+        .. EngineEventColumns.OwnerCheckColumns.Except(EngineTaskOrigin.TaskColumns, StringComparer.Ordinal), // task 408b B1: each column once
     ];
 
     /// <summary>
@@ -45,7 +46,8 @@ internal sealed partial class ClosureService
     /// row with a source Action (422); (3a) the caller's Read and Write on that Action, as the caller (task 409c, the close's check: 403
     /// <see cref="ClosureCodes.SourceActionNotWritable"/>, the same for an absent Action); (4) <see cref="EngineTaskOrigin.RefusalAsync"/> BEFORE any right check or plan read (422
     /// <see cref="ClosureCodes.StampMismatch"/>: created by this application for nobody, its intent key a CreateTask intent of its source Action and
-    /// member key, the Action present); (5) the right over the close's seam (503 with the production source, the uniform 404 on a mismatch); (6) the
+    /// member key, the Action present); (5) the right, as the close asks it (task 408b B1: 503 when the item's own cannot be trusted, 422 <see cref="ClosureCodes.RightLinkMismatch"/>
+    /// when the Action's is not the same, the uniform 404 when the request names another); (6) the
     /// state: Confirmed already is a 200 no-op (<see cref="TaskConfirmResponse.Repeated"/>), a Pending Red item is a person's review, not a
     /// confirmation (422 <see cref="ClosureCodes.NotConfirmable"/>), anything else but Pending and Yellow is 409 <see cref="ClosureCodes.NotPending"/>;
     /// (7) the run's stored plan, believed only as the block close believes it (409 <see cref="ClosureCodes.PlanNotStored"/> when it was not stored,
@@ -118,18 +120,23 @@ internal sealed partial class ClosureService
                 "The item's rules marking does not match the Action it names, so it cannot be confirmed here.");
         }
 
-        // (5) The right (decision B2): the same seam as the close and the interactive commit, BEFORE any write.
-        switch (await RightSource(action, rightId, ct).ConfigureAwait(false))
+        // (5) The right (task 408b B1), as the close asks it, BEFORE any write.
+        switch (await RightSource(item, action, rightId, app, ct).ConfigureAwait(false))
         {
-            case ActionRightCheck.Matches:
+            case ClosureRightCheck.Matches:
                 break;
-            case ActionRightCheck.Mismatch:
-                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the confirmation names a right that is not its Action's; nothing written.", itemId);
+            case ClosureRightCheck.LinkMismatch:
+                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its right and its source Action {ActionId}'s are not the same ({Code}); nothing written.",
+                    itemId, action, ActionEvaluationCodes.RightLinkMismatch);
+                return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch,
+                    "The item and the Action it was raised by do not agree on what they are about, so the item cannot be confirmed here.");
+            case ClosureRightCheck.RequestMismatch:
+                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the confirmation names a right that is not the item's; nothing written.", itemId);
                 return ConfirmResult.Refused(ClosureRefusal.NotFound);
             default:
-                _logger.LogInformation("[RULES-CONFIRM] Item {ItemId}: the Action's right cannot be confirmed on the server; nothing written.", itemId);
+                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its right cannot be confirmed on the server; nothing written.", itemId);
                 return ConfirmResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable,
-                    "Confirming an item here is not available yet: its right cannot be confirmed.");
+                    "The item cannot be confirmed here: its right cannot be confirmed.");
         }
 
         // (6) The gate state: a confirmed item again is a no-op (design D2), so confirming twice makes nothing twice.
@@ -218,6 +225,7 @@ internal sealed partial class ClosureService
                 Text(item, EngineEventColumns.ReleaseId)!, Text(item, EngineEventColumns.ContentHash)!),
             action, effect, confirmer)
         {
+            ExpectedRightId = rightId,
             AssigneeRoles = assigneeRoles,
             AssigneesUnavailable = assigneesUnavailable,
         };
