@@ -2,7 +2,7 @@
 // Real draft store, real pre-fill services, real idempotency service; doubles only at the module boundaries (see RecordPrefillHarness).
 // TenantId boundary: tests/integration/tenant/Records/RecordPrefillJobTenantIsolationTests.cs. Redelivery: tests/integration/regression/Mcp/.
 // Placement: the job writes stages and results into the Redis draft, so this is a data-mutation test (a KEEP path; tests/CLAUDE.md), not a
-// grandfathered unit test. The shared set-up is tests/integration/Shared/Records/RecordPrefillHarness.cs.
+// grandfathered unit test. The shared set-up is tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/RecordPrefillHarness.cs.
 
 using System.Text.Json;
 using FluentAssertions;
@@ -86,8 +86,10 @@ public sealed class RecordPrefillJobHandlerTests
     [InlineData(RecordFieldSets.Project, "no-fields", RecordPreFillStage.NothingFound, "no_fields")]
     [InlineData(RecordFieldSets.Matter, "array-root", RecordPreFillStage.Failed, "parse_failed")] // a root that is not an object is a parse failure, not an exception
     [InlineData(RecordFieldSets.Project, "array-root", RecordPreFillStage.Failed, "parse_failed")]
-    [InlineData(RecordFieldSets.Matter, "ai-off", RecordPreFillStage.NotConfigured, "not_configured")] // AI features off = not configured, not an exception
-    [InlineData(RecordFieldSets.Project, "ai-off", RecordPreFillStage.NotConfigured, "not_configured")]
+    [InlineData(RecordFieldSets.Matter, "analysis-off", RecordPreFillStage.NotConfigured, "not_configured")] // each AI switch, with the stand-ins DI registers
+    [InlineData(RecordFieldSets.Project, "analysis-off", RecordPreFillStage.NotConfigured, "not_configured")]
+    [InlineData(RecordFieldSets.Matter, "document-intelligence-off", RecordPreFillStage.NotConfigured, "not_configured")]
+    [InlineData(RecordFieldSets.Project, "document-intelligence-off", RecordPreFillStage.NotConfigured, "not_configured")]
     public async Task Process_EachPreFillOutcome_MapsToItsStage_AndTheJobCompletes(
         string recordType, string scenario, RecordPreFillStage stage, string reason)
     {
@@ -136,8 +138,11 @@ public sealed class RecordPrefillJobHandlerTests
             case "array-root":
                 _h.AiAnswer = _ => Task.FromResult(JsonSerializer.SerializeToElement(new[] { "x", "y" }));
                 break;
-            case "ai-off":
-                _h.AiEnabled = false;
+            case "analysis-off":
+                _h.AnalysisEnabled = false;
+                break;
+            case "document-intelligence-off":
+                _h.DocumentIntelligenceEnabled = false;
                 break;
         }
     }
@@ -700,6 +705,8 @@ public sealed class RecordPrefillJobHandlerTests
     [Theory]
     [InlineData("success")]
     [InlineData("not-configured")]
+    [InlineData("analysis-off")]
+    [InlineData("document-intelligence-off")]
     [InlineData("no-text")]
     [InlineData("timeout")]
     [InlineData("exception")]

@@ -94,6 +94,7 @@ public static class McpToolAuthorization
         "spaarke_get_record_card", // r3 task 012: card values, widget only
         "spaarke_search_record_lookup", // r3 task 025: lookup candidates (names, emails), widget only
         "spaarke_get_record_draft", // r3 task 024: the draft's hints, file names and pre-fill values, widget only
+        "spaarke_commit_record_create", // r3 task 026: a write (the create form's Create/Cancel), widget only; pinned app-only by name as well
         "spaarke_save_record_changes", // r3 task 043: a write (the record card's Save/Cancel), widget only; pinned app-only by name as well
     };
 

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Sprk.Bff.Api.Services.Ai;
 
 namespace Sprk.Bff.Api.Services.Workspace;
 
@@ -55,6 +56,15 @@ public sealed record PreFillStagedFile(string FileName, string ContentType, Read
 
         return problems;
     }
+
+    /// <summary>
+    /// True when there are files and the extractor reads none of their types. Every accepted type is one the extractor reads when it is
+    /// on, so for checked files this means text extraction is off (<c>DocumentIntelligence:Enabled=false</c> registers
+    /// <see cref="NullTextExtractor"/>, which supports nothing) or those types are disabled: a configuration gap, not an unreadable file.
+    /// </summary>
+    internal static bool NoneSupportedBy(ITextExtractor extractor, IReadOnlyList<PreFillStagedFile> files) =>
+        files.Count > 0
+        && files.All(f => !extractor.IsSupported(Path.GetExtension(Path.GetFileName(f.FileName ?? string.Empty)).ToLowerInvariant()));
 
     /// <summary>
     /// The Console routes' check (<c>ValidateFiles</c> on both pre-fill services): at least one file, then the

@@ -84,6 +84,26 @@ public sealed class RecordPrefillJobIdempotencyTests
     }
 
     [Fact]
+    public async Task ALockAnotherJobTookMeanwhile_IsLeftToIt_WhenTheFirstJobFinishes()
+    {
+        var draft = await _h.CreateDraftAsync();
+        var job = await _h.QueuedJobAsync(draft);
+        var key = RecordPrefillJobHandler.IdempotencyKey(draft.DraftId);
+        var gated = _h.AiAnswer;
+        _h.AiAnswer = async ct =>
+        {
+            // This job's lock expires while the AI runs, and another job takes the key.
+            await _h.Idempotency.ReleaseProcessingLockAsync(key, CancellationToken.None);
+            (await _h.Idempotency.TryAcquireProcessingLockAsync(key, "another-job", TimeSpan.FromMinutes(5), CancellationToken.None)).Should().BeTrue();
+            return await gated(ct);
+        };
+
+        (await _h.Handler().ProcessAsync(job, CancellationToken.None)).Status.Should().Be(JobStatus.Completed);
+
+        (await _h.Idempotency.IsProcessingLockHeldAsync(key, CancellationToken.None)).Should().BeTrue("the lock belongs to the other job now");
+    }
+
+    [Fact]
     public async Task Redelivery_OfOneDraftsJob_DoesNotSkipAnotherDraftsJob()
     {
         var first = await _h.CreateDraftAsync();

@@ -12,7 +12,7 @@
 |-------|-------|
 | **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5), through PR [#4566](https://github.com/spaarke-dev/spaarke/pull/4566) |
 | **Step** | All build tasks are done (001-003, 010-013, 020-030, 040-044). PR open; reviews requested 2026-12-23 (receipt confirmed in all four transcripts). Nothing is deployed. |
-| **Status** | Waiting for reviews and CI |
+| **Status** | Review and CI fixes committed locally; push held for uac-r2's second half |
 | **Next Action** | Act on review answers and CI. Merge only on the owner's yes, and not before the release coordinator says #4397 is on master (the PR adds a row to projects/INDEX.md). After the merge, ask the release coordinator for the DEV deploy. |
 
 ### Reviews requested (answer: AGREE or changes, on the head read)
@@ -23,6 +23,14 @@
 | mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108` | AppOnlyTools, ledger, 48 MiB limit, widgets | 27162e5f |
 | ai-consolidation-r1 `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f` | pre-fill entry point and job | 7b194748 |
 | field-mapping-r1 `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b` | shared create wizards | b6c34445 |
+
+### Review answers
+- mcp-r2: AGREE on 2ae95ce0c3. Settle #4242 (memory, concurrent large bodies) before any environment beyond DEV. Report the real 5-file/30 MB commit time (039). Test merge with contracts-r2 (47b2ac7756) conflicts in McpToolAuthorization.cs ModelCallableWrites and RouteAuthorizationGuardTests.Mcp.cs area list: keep both sides.
+- field-mapping-r1: AGREE on c4f21ed40c. Deploy condition (now in the PR text): BFF live before any rebuilt wizard bundle.
+- ai-consolidation-r1: CHANGES on 2ae95ce0c3, fixed locally (AI off = not configured). Send the new head to `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`; it re-checks that diff only. Its lock suggestion does not cover a redelivery with the same job id: say so. DEV checks: Console routes hold all uploads in memory (#4242); the widget stops polling at 55 s.
+- uac-r2: create half has no access defect; F1 (unsafe or repeated file names) and K8 (comment) fixed locally; K3 answered in notes/task-023-notes.md. The update/save half is still in review. It asked: PUSH NO CODE until that half arrives, so there is one new head.
+- CI at c4f21ed40c: 11 compile failures (harness in tests/integration/Shared, moved) and client lint (stale suppressions, pruned): fixed locally.
+- All of it is committed locally, NOT pushed. Next: when uac-r2 answers, apply its changes, push once, send the new head and diff from 2ae95ce0c3 to uac-r2 and ai-consolidation-r1.
 
 ### Checks (2026-12-23)
 - 20c90e683d: ArchTests 3,673 passed; MCP/record/email-document/writer-only tests 16,590 passed, 8 skipped; conformance passed; widgets 202 + 108 passed; size 43.61 to 43.78 MB; no vulnerable packages.

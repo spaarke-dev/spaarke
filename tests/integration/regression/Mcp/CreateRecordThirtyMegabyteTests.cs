@@ -28,8 +28,8 @@ public sealed class CreateRecordThirtyMegabyteTests
         RecordCreateHost.Pdf(LongName('d'), 3 * MiB), RecordCreateHost.Pdf(LongName('e'), 3 * MiB),
     ];
 
-    /// <summary>A file name at the 255-character limit, of characters JSON escapes (so the widget's result is at its largest).</summary>
-    private static string LongName(char tag) => tag + new string('"', RecordToolSupport.MaxFileNameChars - 5) + ".pdf";
+    /// <summary>A file name at the 255-character limit, of a character a file name may hold and JSON escapes to six bytes (so the widget's result is at its largest).</summary>
+    private static string LongName(char tag) => tag + new string('&', RecordToolSupport.MaxFileNameChars - 5) + ".pdf";
 
     /// <summary>
     /// One of five hints that together fill <see cref="CreateRecordTool.HintsMaxJsonBytes"/>, of a character JSON escapes to six bytes

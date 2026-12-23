@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Sprk.Bff.Api.Api.Workspace.Models;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -164,6 +165,15 @@ public sealed class MatterPreFillService
 
         if (string.IsNullOrWhiteSpace(combinedText))
         {
+            // Text extraction is off in this environment (NullTextExtractor): not configured, not "nothing found".
+            if (PreFillStagedFile.NoneSupportedBy(_textExtractor, files))
+            {
+                _logger.LogWarning(
+                    "Matter pre-fill not configured: text extraction reads none of the uploaded file types. Outcome={Outcome}. RequestId={RequestId}",
+                    NotConfiguredReasonCode, requestId);
+                return PreFillResponse.Empty($"{NotConfiguredReasonCode}: text extraction is disabled (DocumentIntelligence:Enabled)");
+            }
+
             _logger.LogWarning(
                 "No text could be extracted from any uploaded files. Returning empty pre-fill. " +
                 "RequestId={RequestId}",
@@ -175,7 +185,8 @@ public sealed class MatterPreFillService
             "Text extraction complete. TotalChars={TotalChars}. RequestId={RequestId}",
             combinedText.Length, requestId);
 
-        // AI features are off (the facade is not registered): pre-fill is not configured in this environment. Answered like a Binding with
+        // No facade was passed. DI always registers one (NullWorkspacePrefillAi when AI is off, handled where it throws below), so this is
+        // the constructor's optional parameter only. Answered like a Binding with
         // no Action (mcp-r3 task 023 fix round 1), so the Copilot job reports not_configured rather than a failure. No AI call, no routing call.
         if (_prefillAi is null)
         {
@@ -268,6 +279,14 @@ public sealed class MatterPreFillService
             _logger.LogWarning(
                 "Linear Matter Prefill request timed out after 45s. RequestId={RequestId}", requestId);
             return PreFillResponse.Empty("TIMEOUT: linear prefill timed out after 45s");
+        }
+        catch (FeatureDisabledException)
+        {
+            // How AI off looks in a running environment: DI registers NullWorkspacePrefillAi, which throws this (ADR-032).
+            _logger.LogWarning(
+                "Matter pre-fill not configured: AI features are disabled. Outcome={Outcome}. RequestId={RequestId}",
+                NotConfiguredReasonCode, requestId);
+            return PreFillResponse.Empty($"{NotConfiguredReasonCode}: AI features are disabled (Analysis:Enabled and DocumentIntelligence:Enabled)");
         }
         catch (Exception ex)
         {

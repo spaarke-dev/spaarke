@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Sprk.Bff.Api.Api.Workspace.Models;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
@@ -149,6 +150,15 @@ public sealed class ProjectPreFillService
 
         if (string.IsNullOrWhiteSpace(combinedText))
         {
+            // Text extraction is off in this environment (NullTextExtractor): not configured, not "nothing found".
+            if (PreFillStagedFile.NoneSupportedBy(_textExtractor, files))
+            {
+                _logger.LogWarning(
+                    "Project pre-fill not configured: text extraction reads none of the uploaded file types. Outcome={Outcome}. RequestId={RequestId}",
+                    NotConfiguredReasonCode, requestId);
+                return ProjectPreFillResponse.Empty(NotConfiguredReasonCode);
+            }
+
             _logger.LogWarning(
                 "No text could be extracted from any uploaded files. Returning empty pre-fill. " +
                 "RequestId={RequestId}",
@@ -160,7 +170,8 @@ public sealed class ProjectPreFillService
             "Text extraction complete. TotalChars={TotalChars}. RequestId={RequestId}",
             combinedText.Length, requestId);
 
-        // AI features are off (the facade is not registered): not configured in this environment, the same answer as a Binding with no
+        // No facade was passed. DI always registers one (NullWorkspacePrefillAi when AI is off, handled where it throws below), so this is
+        // the constructor's optional parameter only. The same answer as a Binding with no
         // Action (mcp-r3 task 023 fix round 1), so the Copilot job reports not_configured rather than a failure.
         if (_prefillAi is null)
         {
@@ -248,6 +259,14 @@ public sealed class ProjectPreFillService
             _logger.LogWarning(
                 "Linear Project Prefill request timed out after 45s. RequestId={RequestId}", requestId);
             return ProjectPreFillResponse.Empty("TIMEOUT");
+        }
+        catch (FeatureDisabledException)
+        {
+            // How AI off looks in a running environment: DI registers NullWorkspacePrefillAi, which throws this (ADR-032).
+            _logger.LogWarning(
+                "Project pre-fill not configured: AI features are disabled. Outcome={Outcome}. RequestId={RequestId}",
+                NotConfiguredReasonCode, requestId);
+            return ProjectPreFillResponse.Empty(NotConfiguredReasonCode);
         }
         catch (Exception ex)
         {

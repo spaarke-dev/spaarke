@@ -12,6 +12,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -204,6 +205,7 @@ public sealed class CommitRecordCreateAuthTests
         tool.Annotations.DestructiveHint.Should().BeFalse();
         tool.Annotations.IdempotentHint.Should().BeTrue();
         CommitRecordCreateTool.Description.Length.Should().BeLessThanOrEqualTo(1_024);
+        McpToolAuthorization.AppOnlyTools.Should().Contain(CommitRecordCreateTool.ToolName);
     }
 
     [Fact]

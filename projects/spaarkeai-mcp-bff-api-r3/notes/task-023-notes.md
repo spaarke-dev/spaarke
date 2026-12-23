@@ -120,3 +120,10 @@ The POML put the job tests under `tests/unit/Sprk.Bff.Api.Tests/Services/...` (g
 
 - `Queue_...AlreadyStarted` for a draft left at `Failed/queue_unavailable`: a retry of `QueueAsync` is also AlreadyStarted (stage Failed), so a draft whose queue failed cannot be re-queued by calling the producer again; the user cancels and recreates, or 024/042 may choose to reset the stage first. Per the review brief ("any other stage: change nothing").
 - The unchanged write for AlreadyStarted still goes through the store's update, so the draft's `Revision` increments by one; nothing else changes.
+
+## PR 4566 review round (2026-12-23)
+
+- `RecordPrefillHarness.cs` now lives in `tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/`. `tests/integration/Shared/**` also compiles into Spe.Integration.Tests, Sprk.Bff.Api.IntegrationTests and the control-plane load tests, which cannot build it (CI compile failure at c4f21ed40c).
+- AI off (ai-consolidation-r1): DI registers `NullTextExtractor` / `NullWorkspacePrefillAi`, so the null-facade branch never ran. Both services now answer `ACTION_NOT_CONFIGURED` for `FeatureDisabledException` and when the extractor reads none of the file types. Tests use the real Null classes, one case per switch; they fail on the old code.
+- File names (uac-r2, F1): `RecordToolSupport.CheckFiles` refuses a name the save would refuse, and a repeated name, as `record.file_invalid`, before the draft is stored. Before, the record was created and the file was lost.
+- Client disconnect (uac-r2, K3): ModelContextProtocol 2.3.1 awaits running handlers before the request ends. Stateless `StreamableHttpHandler.HandlePostRequestAsync` holds `await using` on the session; `StreamableHttpSession.DisposeAsync` awaits `ServerRunTask`; `McpSessionHandler.ProcessMessagesCoreAsync` awaits `allHandlersCompleted` in its `finally`. The commit's captured `HttpContext` stays valid. Re-check on an SDK upgrade.

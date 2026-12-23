@@ -131,12 +131,20 @@ internal sealed class RecordPrefillHarness
 
     public ILogger<T> Log<T>() => new SharedLogger<T>(Lines);
 
-    /// <summary>When <c>false</c> the pre-fill services are built with no AI facade, as when the AI feature flags are off.</summary>
-    public bool AiEnabled { get; set; } = true;
+    /// <summary><c>Analysis:Enabled</c>. When <c>false</c> the services get the stand-in DI registers then: <see cref="NullWorkspacePrefillAi"/>.</summary>
+    public bool AnalysisEnabled { get; set; } = true;
 
-    public MatterPreFillService Matter() => new(_extractor.Object, Routing.Object, Log<MatterPreFillService>(), AiEnabled ? Ai.Object : null);
+    /// <summary><c>DocumentIntelligence:Enabled</c>. When <c>false</c> DI registers <see cref="NullTextExtractor"/> and <see cref="NullWorkspacePrefillAi"/>.</summary>
+    public bool DocumentIntelligenceEnabled { get; set; } = true;
 
-    public ProjectPreFillService Project() => new(_extractor.Object, Routing.Object, Log<ProjectPreFillService>(), AiEnabled ? Ai.Object : null);
+    private ITextExtractor Extractor => DocumentIntelligenceEnabled ? _extractor.Object : new NullTextExtractor(Log<NullTextExtractor>());
+
+    private IWorkspacePrefillAi PrefillAi =>
+        AnalysisEnabled && DocumentIntelligenceEnabled ? Ai.Object : new NullWorkspacePrefillAi(Log<NullWorkspacePrefillAi>());
+
+    public MatterPreFillService Matter() => new(Extractor, Routing.Object, Log<MatterPreFillService>(), PrefillAi);
+
+    public ProjectPreFillService Project() => new(Extractor, Routing.Object, Log<ProjectPreFillService>(), PrefillAi);
 
     public RecordPrefillJobHandler Handler() => new(Store, Matter(), Project(), Idempotency, Log<RecordPrefillJobHandler>());
 

@@ -239,6 +239,10 @@ public sealed class CreateRecordToolsContractTests
         { "a .docx sent as application/msword", RecordToolSupport.FileTypeNotAllowedReasonCode },
         { "content that is not base64", RecordToolSupport.FileInvalidReasonCode },
         { "an empty file", RecordToolSupport.FileInvalidReasonCode },
+        { "a name with two dots in a row", RecordToolSupport.FileInvalidReasonCode },
+        { "a name with a colon", RecordToolSupport.FileInvalidReasonCode },
+        { "a name with a folder", RecordToolSupport.FileInvalidReasonCode },
+        { "two files with one name", RecordToolSupport.FileInvalidReasonCode },
     };
 
     [Theory]
@@ -267,6 +271,10 @@ public sealed class CreateRecordToolsContractTests
         "a .docx sent as application/msword" => [new { name = "letter.docx", contentType = "application/msword", content = Convert.ToBase64String([1, 2, 3]) }],
         "content that is not base64" => [new { name = "letter.pdf", contentType = "application/pdf", content = "not*base64!" }],
         "an empty file" => [new { name = "letter.pdf", contentType = "application/pdf", content = string.Empty }],
+        "a name with two dots in a row" => [RecordCreateHost.Pdf("Acme Inc..pdf")],
+        "a name with a colon" => [RecordCreateHost.Pdf("ok.pdf"), new { name = "RE: Acme.eml", contentType = "message/rfc822", content = Convert.ToBase64String([1, 2, 3]) }],
+        "a name with a folder" => [RecordCreateHost.Pdf("folder/letter.pdf")],
+        "two files with one name" => [RecordCreateHost.Pdf("letter.pdf"), RecordCreateHost.Pdf("Letter.PDF ")],
         _ => throw new ArgumentOutOfRangeException(nameof(files)),
     };
 
@@ -293,6 +301,18 @@ public sealed class CreateRecordToolsContractTests
 
         Code(result).Should().Be(RecordToolSupport.FileTypeNotAllowedReasonCode);
         Text(result).Should().Contain("leave the others out");
+    }
+
+    [Theory]
+    [InlineData("a name with a colon", "File 2 has a name that cannot be used", "Acme")]
+    [InlineData("two files with one name", "File 2 has the same name as an earlier file", "etter")]
+    public async Task CreateRecord_ANameThatCouldNotBeSaved_IsNamedByPosition_NeverByName(string files, string words, string nameText)
+    {
+        await using var host = await RecordCreateHost.StartAsync();
+
+        var result = JsonOf(await host.RunCreateAsync(Create(files: FilesFor(files))));
+
+        Text(result).Should().Contain(words).And.NotContain(nameText);
     }
 
     [Fact]

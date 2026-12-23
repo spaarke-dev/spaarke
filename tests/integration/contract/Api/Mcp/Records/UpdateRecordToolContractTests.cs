@@ -429,6 +429,8 @@ public sealed class UpdateRecordToolContractTests
     [InlineData("31 MB in all", RecordToolSupport.FilesTooLargeReasonCode)]
     [InlineData("an .exe", RecordToolSupport.FileTypeNotAllowedReasonCode)]
     [InlineData("content that is not base64", RecordToolSupport.FileInvalidReasonCode)]
+    [InlineData("a name with a colon", RecordToolSupport.FileInvalidReasonCode)]
+    [InlineData("two files with one name", RecordToolSupport.FileInvalidReasonCode)]
     public async Task UpdateRecord_FilesOverTheLimits_AreRefusedWithTheReasonCode_AndNothingIsStagedOrQueued(string files, string code)
     {
         await using var host = await RecordUpdateHost.StartWithRecordsAsync();
@@ -448,6 +450,8 @@ public sealed class UpdateRecordToolContractTests
         "31 MB in all" => [Pdf("a.pdf", 8 * MiB), Pdf("b.pdf", 8 * MiB), Pdf("c.pdf", 8 * MiB), Pdf("d.pdf", 7 * MiB)],
         "an .exe" => [new { name = "tool.exe", contentType = "application/pdf", content = Convert.ToBase64String([1, 2, 3]) }],
         "content that is not base64" => [new { name = "letter.pdf", contentType = "application/pdf", content = "not*base64!" }],
+        "a name with a colon" => [new { name = "RE: Acme.eml", contentType = "message/rfc822", content = Convert.ToBase64String([1, 2, 3]) }],
+        "two files with one name" => [Pdf("letter.pdf"), Pdf("Letter.PDF")],
         _ => throw new ArgumentOutOfRangeException(nameof(files)),
     };
 

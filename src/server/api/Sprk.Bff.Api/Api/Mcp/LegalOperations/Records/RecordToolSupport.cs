@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Models.Ai.RecordSearch;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Documents;
 using Sprk.Bff.Api.Services.Records;
 using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Services.Workspace;
@@ -478,7 +479,8 @@ internal static class RecordToolSupport
     /// <see cref="FilesTooManyReasonCode"/>; a file over 10 MB or a set over 30 MB decoded is <see cref="FilesTooLargeReasonCode"/>
     /// (measured from the base64 length before anything is decoded, and again after); an extension or content type outside
     /// <c>.pdf .docx .xlsx .eml</c> is <see cref="FileTypeNotAllowedReasonCode"/>; content that is not base64, or decodes to nothing, is
-    /// <see cref="FileInvalidReasonCode"/>. The per-file rule is the Console's (<see cref="PreFillStagedFile.ValidateStagedFiles"/>,
+    /// <see cref="FileInvalidReasonCode"/>, and so is a name the save would refuse (<see cref="StagedDocumentPersistService.IsSafeFileName"/>)
+    /// or that repeats an earlier file's: the save runs after the record exists, too late to send the file again. The per-file rule is the Console's (<see cref="PreFillStagedFile.ValidateStagedFiles"/>,
     /// one rule). Returns the error, or <c>null</c> with the decoded files. Messages name files by position, never by name (ADR-015).
     /// </summary>
     internal static McpToolError? CheckFiles(IReadOnlyList<StagedFileArgument> files, out IReadOnlyList<RecordDraftFileInput> decoded)
@@ -534,6 +536,26 @@ internal static class RecordToolSupport
             return new McpToolError(
                 FileInvalidReasonCode,
                 $"File {unreadable + 1} could not be read: its content must be the file's bytes, not empty, encoded as base64.",
+                StatusCodes.Status400BadRequest);
+        }
+
+        var unsafeName = files.ToList().FindIndex(f => !StagedDocumentPersistService.IsSafeFileName(f.Name));
+        if (unsafeName >= 0)
+        {
+            return new McpToolError(
+                FileInvalidReasonCode,
+                $"File {unsafeName + 1} has a name that cannot be used. A file name cannot contain two dots in a row, a line break or any of "
+                + "< > : \" / \\ | ? *. Send the call again with a corrected name for that file.",
+                StatusCodes.Status400BadRequest);
+        }
+
+        var repeated = StagedDocumentPersistService.FirstRepeatedName([.. files.Select(f => f.Name)]);
+        if (repeated >= 0)
+        {
+            return new McpToolError(
+                FileInvalidReasonCode,
+                $"File {repeated + 1} has the same name as an earlier file. Each file needs its own name: send the call again with a different name for it, "
+                + "or leave it out if it is the same file.",
                 StatusCodes.Status400BadRequest);
         }
 

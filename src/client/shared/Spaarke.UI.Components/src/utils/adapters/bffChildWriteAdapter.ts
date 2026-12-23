@@ -480,7 +480,7 @@ export async function fileProjectUnderMatter(
  * Links an existing project and an existing matter — the Project ↔ Matter N:N (`sprk_Project_Matter_nn`) — through the BFF,
  * as the caller: `PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}` (spaarkeai-mcp-bff-api-r3 task 028,
  * FR-16; owner 2026-12-13, ADR-002 path C). The wizards wrote this `$ref` to Dataverse from the browser; no Create wizard writes
- * Dataverse directly now. The server checks Read + Append on the project and Read + AppendTo on the matter before it writes; a pair
+ * Dataverse directly now. The server checks Read + Append on both the project and the matter before it writes; a pair
  * that is already linked answers 204 (idempotent). The link confers nothing: {@link fileProjectUnderMatter} files the project.
  *
  * Resolves when the server answered 2xx; rejects with the server's words otherwise ({@link ChildRecordWriteError}, whether the

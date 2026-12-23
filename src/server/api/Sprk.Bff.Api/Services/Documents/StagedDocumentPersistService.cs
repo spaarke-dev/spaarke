@@ -244,9 +244,29 @@ internal sealed class StagedDocumentPersistService
         return true;
     }
 
-    /// <summary>The OBO upload route's own path rule (<see cref="OBOEndpoints.ValidatePathForOBO"/>), for ONE name: no folder.</summary>
-    private static bool IsSafeFileName(string? fileName) =>
+    /// <summary>The OBO upload route's own path rule (<see cref="OBOEndpoints.ValidatePathForOBO"/>), for ONE name: no folder. Also asked when a
+    /// file is staged (<c>RecordToolSupport.CheckFiles</c>), so a name refused here never reaches a commit that has created its record.</summary>
+    internal static bool IsSafeFileName(string? fileName) =>
         fileName is not null && !fileName.Contains('/') && OBOEndpoints.ValidatePathForOBO(fileName).ok;
+
+    /// <summary>
+    /// The index of the first file that would be stored under the same name as an earlier one of the set (as the save names it:
+    /// <see cref="SpeUploadPath.SanitizeFileName"/>; SharePoint ignores case), or -1. The second save would fail with
+    /// <see cref="StagedDocumentSaveCodes.FileNameTaken"/>.
+    /// </summary>
+    internal static int FirstRepeatedName(IReadOnlyList<string> fileNames)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < fileNames.Count; i++)
+        {
+            if (!seen.Add(SpeUploadPath.SanitizeFileName(fileNames[i])))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
 
     private async Task<(string? DriveId, string? ItemId, string? Failure)> UploadAsync(
         StagedDocumentSaveRequest request, string table, string uploadPath, string callerOid, CancellationToken ct)

@@ -179,7 +179,7 @@ internal sealed class RecordPrefillJobHandler : IJobHandler
             finally
             {
                 // Not with ct: on a graceful stop ct is cancelled and the cache refuses a cancelled token, which left the key locked.
-                await _idempotency.ReleaseProcessingLockAsync(key, CancellationToken.None);
+                await _idempotency.ReleaseProcessingLockAsync(key, job.JobId.ToString("N"), CancellationToken.None);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
