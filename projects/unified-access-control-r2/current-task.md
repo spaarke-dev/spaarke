@@ -12,16 +12,17 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); I don't merge theirs. |
 | **Owner, 2026-12-23, this session** | Goes used: build 97, #4511, event column; "1. Yes add the permissions 2. Yes those pr merges should be pushed" (rate card role DONE, changed 3, -Verify PASS; #4500 and #4518 MERGED by the autonomy session). Standing: the Delete right in the roles decides; project sessions merge without asking when checks are green and my AGREE stands. **No open owner question.** |
-| **NEXT ACTION** | Wait for the IP agent; send the verdict to local_81160a7a; then the queue below. Build 98 needs a new owner go for an exact SHA. |
+| **NEXT ACTION** | Handle the review queue below. Build 98 needs a new owner go for an exact SHA. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (1 of 2; don't duplicate)
-- IP last changed by, slice 1, at ff27cade44: one Opus pass (export `iplcb`, copy `iplcb-p1`); result to local_81160a7a. A guard for columns that become secured comes with the fixes.
+## Agents running (0 of 2)
+- None.
 
 ## Review queue, in order
+- IP last changed by, slice 1: CHANGES sent at ff27cade44 (F1 audit flags of four lookups, F2/F3 tests); read only the fix diff (local_81160a7a).
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Messaging #4501: gap closed locally at 4ac97f8781; one Opus pass when the pushed head comes (local_200a8a1d).
-- Rules #4523 (408b B1): server side agreed; F1 client fix and two tests come with the 405c merge head; compare from ad7b695975, then AGREE (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed (its switch-off test exists) plus the same case through the real close route.
+- Rules #4523 (408b B1) at ed61ce8528: compared, AGREE once their complete ArchTests are clean (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed (its switch-off test exists) plus the same case through the real close route.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
 - Intake #4478: two passes when the head comes (local_2df7a54d).
 - Rules: 405n part 1 AGREED 4a787d0e35, its merge head after 405f (PlannerNumber 2); then part 2 (two).
@@ -45,13 +46,13 @@ rules script id lines 309a554240; one merge of master on the IP branch as its ow
 - **IP:** field-security script (one); 064c-2 to -4; 064g-2; 064f; history slice 4 (two); one-row read in `IpRenewalHistorySource`; date slices 1 (two) and 2 (one); DEF-46 to 48 short shapes.
 - **Onboarding:** 4d-4 (two); 4e; 4f; task 049 script (two).
 - **Others:** word-add-in task 165 guard line; intake #4439 shape, #4478; ebilling ISS-083 #4465 (one; delete of a Draft card and overlapping publishes); provisioning #4203 item 2 (one; design agreed).
-- **Mine:** (a) DELETE design, after owner question 1: Core User holds Delete at Deep on the business tables; own role if chosen, Delete off Core User except personal rows and upload clean-up; the grid shows Delete only to holders; plus "delete an Action with its Tasks" (Restrict on `sprk_event_sourceaction`, one BFF delete as the person in one transaction, refused while a later Action hangs on it, no count of unseen rows; grid, Assistant tool, external route). Two passes, live step on the owner go. (b) one design for #4449 and #4471 before rules 415. (c) private note `uac-r2-envvar-role-followup.md`.
+- **Mine:** #4530 (log Dataverse's error on a refused share write); (a) DELETE design, after owner question 1: Core User holds Delete at Deep on the business tables; own role if chosen, Delete off Core User except personal rows and upload clean-up; the grid shows Delete only to holders; plus "delete an Action with its Tasks" (Restrict on `sprk_event_sourceaction`, one BFF delete as the person in one transaction, refused while a later Action hangs on it, no count of unseen rows; grid, Assistant tool, external route). Two passes, live step on the owner go. (b) one design for #4449 and #4471 before rules 415. (c) private note `uac-r2-envvar-role-followup.md`.
 
 ## Live steps that need the owner's go here, when ready
 IP last-changed-by column and audit setting (dry run first); `sprk_stageid` security (after a build with 7be44e7caf); IP AppendTo grant; renewal key removal plus field security; IP batch links and audit steps; 405k table role settings; 405h start of sealing; 405s reason column; reminder table `-Apply`; source Action delete behaviour; onboarding batch columns, creator probe, `sprk_communication` Create, pacing trial; read-only renewal live checks; `Rules:IpRenewals:Enabled` (all SWITCH-ON rows first); any Delete-right change.
 
 ## Deploy procedure
-BEFORE notices → t0 file → background from the build worktree, node on PATH: `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev` → "Application started" after t0 in App Insights (appId 6a76b012-46d9-412f-b4ab-4905658a9559) → LIVE notices → background sleep 1700, then `projects/unified-access-control-r2/notes/gate-bff-dev.ps1 -Start <ISO>` → compare with the baseline (p95 124 ms at 97); check by name that `Rules:IpRenewals:Enabled` is absent (it was before the deploy); compare Dataverse p95 (430 ms peak seen earlier) → GATE notices → record. Never use the `deploy-bff-api.yml` workflow for dev.
+BEFORE notices → t0 file → background from the build worktree, node on PATH: `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev` → "Application started" after t0 in App Insights (appId 6a76b012-46d9-412f-b4ab-4905658a9559) → LIVE notices → background sleep 1700, then `projects/unified-access-control-r2/notes/gate-bff-dev.ps1 -Start <ISO>` → compare with the baseline (p95 124 ms at 97; filing change 19-22 s, 238 calls; email save 16.5 s, 64 calls); check by name that `Rules:IpRenewals:Enabled` is absent (it was before the deploy); compare Dataverse p95 (430 ms peak seen earlier) → GATE notices → record. Never use the `deploy-bff-api.yml` workflow for dev.
 
 **Gate baseline noise:** SECURE-CENSUS warnings 24–48 per 30 min; start-up Redis timeout; HttpClient 15 s timeout a few times a day; Organization.svc 500 (~1); incoming-webhook 401 ~2/day; anonymous GET / and robots 401; #2197 403 by-analysis; #3005 triggerphrases fault; sprk_externalrecordaccesses 400 (~20/day); RetrievePrincipalAccess 404. A restart overlaps old and new process ~20 s.
 

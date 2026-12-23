@@ -3063,3 +3063,6 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 rules joint landing (405k, 405i/405t, 405f): AGREE carries to 4740e7a55a (clean merge with IP's closing role as agreed at 5c504d5232); one complete run on that head.
 - 2026-12-23 onboarding #4507 merged: 3ed811071d (equals a clean merge of the agreed head). Build 98. Next from them: the 4d-4 design before building.
 - 2026-12-23 ai-consolidation #4341 on build 97: three chat messages, all 200, no FR-10 and no FormatException, tool discovery failed 0 (read-only log check; reported to them).
+- 2026-12-23 rules #4523 at ed61ce8528: compared, nothing left to change; AGREE counts once their complete ArchTests on that head show no failure.
+- 2026-12-23 IP last changed by, slice 1, at ff27cade44: CHANGES sent (F1 four lookups without auditing, also off on DEV; F2 and F3 test gaps; one unit case; audit step for the new column). Only the fix diff is read next.
+- 2026-12-23 word-add-in timing on build 97: filing change 22.4/19.2/19.8 s, 239/238/238 calls; new email save 16.5 s, 64 calls. Compare after build 98. One refused share write, finished by the share job: #4530 (log Dataverse's error), mine.
