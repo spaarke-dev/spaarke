@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -111,6 +112,7 @@ public sealed class EngineRowSealGuardTests
         [Bff + "Services.Dataverse.RecordOwnershipResolver..cctor"] = "schema: which lookups file nothing (EngineRightStampGuardTests pins it)",
         [Rules + "Execution.EngineRowSeal.ForCreate"] = "the check itself: seals a row that does not exist yet",
         [Rules + "Execution.EngineRowSeal.HasSeal"] = "the check itself",
+        [Rules + "Execution.EngineRowSeal.IsSealOf"] = "the check itself: compares the stored seal, as text",
         [Rules + "Execution.VerifiedEngineRow.Check"] = "the check itself",
         [Rules + "Execution.VerifiedEngineRow.ValuesOf"] = "the check itself",
         [Rules + "Execution.EngineEventColumns.IsEngineStamped"] = "one of the check's questions; its callers are held to this rule",
@@ -125,6 +127,9 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.EngineEventWriter.StampColumns"] = "writes: the stamp the writer's own conditional write stores, after its check",
         [Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ClaimAndEnqueueAsync"] = "writes: a new Action's type code and base date",
         [Rules + "Execution.Outcomes.Events.CreateTaskHandler.ClaimColumns"] = "writes: a new Task's type code and base date",
+        [Rules + "Execution.Outcomes.Fields.FieldProvenance.With"] = "names an entry of the provenance text; it reads no column",
+        [Rules + "Execution.Outcomes.Fields.FieldProvenance.SourceActionIdOf"] = "names an entry of the provenance text: a candidate id, which SourceDeletedAction holds against the seal",
+        [Rules + "Execution.Outcomes.Fields.FieldProvenance.NamesSourceAction"] = "refuses only: names an entry of the provenance text, to choose which refusals a person is shown",
         [Rules + "Execution.Outcomes.Fields.HeldFieldChange.Columns"] = "writes: a new held change's type code",
         [Rules + "Execution.Outcomes.Fields.UpdateFieldHandler.WriteFieldAsync"] = "compares the name of the column to write; the writer checks the row",
         [Rules + "Evaluation.Ip.IpActionEntry.RaiseAsync"] = "IP's creating Action, which no engine row can be: ClaimsEngine refuses one here",
@@ -169,14 +174,36 @@ public sealed class EngineRowSealGuardTests
         // Computing and writing it: the creator in its one create, the writer in its conditional write.
         ["Spaarke.Rules.Plans.EventSeal.Compute"] = [Rules + "Execution.EngineRowSeal.Seal"],
         [Rules + "Execution.EngineRowSeal.Seal"] =
-            [Rules + "Execution.EngineRowSeal.ForCreate", Rules + "Execution.EngineRowSeal.Reseal", Rules + "Execution.VerifiedEngineRow.Check"],
+            [Rules + "Execution.EngineRowSeal.ForCreate", Rules + "Execution.EngineRowSeal.Reseal", Rules + "Execution.EngineRowSeal.IsSealOf"],
+        [Rules + "Execution.EngineRowSeal.IsSealOf"] = [Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.SourceDeletedAction.AskAsync"],
         [Rules + "Execution.EngineRowSeal.ForCreate"] = [Rules + "Execution.EngineEventCreator.CreateAsync"],
         [Rules + "Execution.EngineRowSeal.Reseal"] = [Rules + "Execution.EngineEventWriter.UpdateAsync", Rules + "Execution.EngineEventWriter.ConfirmAsync"],
 
         // Making a verified row.
         [Rules + "Execution.VerifiedEngineRow..ctor"] = [Rules + "Execution.VerifiedEngineRow.Check"],
         [Rules + "Execution.VerifiedEngineRow.Check"] = [Rules + "Execution.EngineRowSeal.Verify"],
-        [Rules + "Execution.VerifiedEngineRow.ValuesOf"] = [Rules + "Execution.EngineRowSeal.Reseal", Rules + "Execution.VerifiedEngineRow.Check"],
+        [Rules + "Execution.VerifiedEngineRow.ValuesOf"] =
+        [
+            Rules + "Execution.EngineRowSeal.Reseal", Rules + "Execution.VerifiedEngineRow.Check",
+            Rules + "Execution.SourceDeletedAction.IsAbout", Rules + "Execution.SourceDeletedAction.AskAsync",
+        ],
+
+        // The answer "verified, source deleted": given by one question, asked only for the evaluation of that very Action.
+        [Rules + "Execution.SourceDeletedAction..ctor"] = [Rules + "Execution.SourceDeletedAction.AskAsync"],
+        [Rules + "Execution.SourceDeletedAction.AskAsync"] = [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync"],
+        [Rules + "Execution.SourceDeletedAction.RightId"] =
+            [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Events.CompletionRegarding.ResolveAsync"],
+        [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync"] =
+            [Rules + "Evaluation.EvaluateActionJobHandler.RunAsync", Rules + "Evaluation.RenewalInputsReader.ReadAsAsync"],
+
+        // Its candidate id: asked for by the completion enqueuer's create, written by the creator from the value it seals, kept by later writes.
+        [Rules + "Execution.EngineEventCreate.set_KeepsSourceActionId"] = [Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ClaimAndEnqueueAsync"],
+        [Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.set_SourceAction"] =
+            [Rules + "Execution.EngineEventCreator.BodyOf", Rules + "Execution.Outcomes.Fields.FieldProvenance.With"],
+        [Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.SourceAction"] =
+            [Rules + "Execution.Outcomes.Fields.FieldProvenance.With", Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.PrintMembers"],
+        [Rules + "Execution.Outcomes.Fields.FieldProvenance.SourceActionIdOf"] =
+            [Rules + "Execution.SourceDeletedAction.AskAsync", Rules + "Execution.Outcomes.Fields.FieldProvenance.With"],
 
         // Looking at whether there is one.
         [Rules + "Execution.EngineRowSeal.HasSeal"] =
@@ -190,7 +217,7 @@ public sealed class EngineRowSealGuardTests
         [EngineEventColumns.EngineSeal] =
         [
             Rules + "Execution.EngineEventColumns..cctor", Rules + "Execution.EngineRowSeal..cctor", Rules + "Execution.EngineRowSeal.HasSeal",
-            Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.EngineEventCreator.CreateAsync", Rules + "Execution.EngineEventWriter.UpdateAsync",
+            Rules + "Execution.EngineRowSeal.IsSealOf", Rules + "Execution.EngineEventCreator.CreateAsync", Rules + "Execution.EngineEventWriter.UpdateAsync",
             Rules + "Execution.EngineEventWriter.ConfirmAsync", Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync",
         ],
 
@@ -223,7 +250,6 @@ public sealed class EngineRowSealGuardTests
         [ReadLists[0]] =
         [
             Rules + "Evaluation.ActionPlanEvaluator..cctor",
-            Rules + "Evaluation.EvaluateActionJobHandler..cctor",
             Rules + "Execution.Core.RenewalPeriodTaskGuard.FindAsync",
             Rules + "Execution.EngineEventColumns.EngineRightReadColumns",
             Rules + "Execution.EngineRowSeal..cctor",
@@ -238,6 +264,7 @@ public sealed class EngineRowSealGuardTests
             Rules + "Closures.ClosureRight..cctor",
             Rules + "Closures.ClosureService..cctor",
             Rules + "Evaluation.EngineOpenBlockReader..cctor",
+            Rules + "Evaluation.EvaluateActionJobHandler..cctor",
             Rules + "Evaluation.RunRecorder.IsCurrentAsync",
             Rules + "Execution.EngineEventCreator.FindClaimAsync",
             Rules + "Execution.EngineEventWriter.ReadAsync",
@@ -413,9 +440,28 @@ public sealed class EngineRowSealGuardTests
                      (nameof(SealUseProbes.ComputesOne), "EventSeal.Compute"), (nameof(SealUseProbes.WritesOne), EngineEventColumns.EngineSeal),
                      (nameof(SealUseProbes.Reseals), "EngineRowSeal.Reseal"), (nameof(SealUseProbes.SealsACreate), "EngineRowSeal.ForCreate"),
                      (nameof(SealUseProbes.TakesAStampThroughTheList), "EngineRowSeal.SealedColumns"), (nameof(SealUseProbes.SelectsIt), "EngineRowSeal.With"),
+                     (nameof(SealUseProbes.AsksAboutADeletedSource), "SourceDeletedAction.AskAsync"),
+                     (nameof(SealUseProbes.TakesTheRunsRight), "EvaluateActionJobHandler.ActionRightInRunAsync"),
+                     (nameof(SealUseProbes.KeepsAnId), "EngineEventCreate.set_KeepsSourceActionId"),
+                     (nameof(SealUseProbes.AddsAnId), "FieldProvenanceEntry.set_SourceAction"),
+                     (nameof(SealUseProbes.ReadsTheId), "FieldProvenanceEntry.SourceAction"),
+                     (nameof(SealUseProbes.ReadsTheCandidate), "FieldProvenance.SourceActionIdOf"),
                  })
             Assert.Contains(problems, p => p.Contains("." + probe + " uses ", StringComparison.Ordinal) && p.Contains(target, StringComparison.Ordinal));
-        Assert.DoesNotContain(problems, p => p.Contains(nameof(SealUseProbes.ReadsAVerifiedRow), StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains(nameof(SealUseProbes.ReadsAVerifiedRow), StringComparison.Ordinal)
+                                             || p.Contains(nameof(SealUseProbes.TakesTheRightAsAlways), StringComparison.Ordinal)
+                                             || p.Contains(nameof(SealUseProbes.NamesACloser), StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "405h: the answer \"verified, source deleted\" is made only by its question, and is no verified row: private constructor, sealed, nothing that gives one")]
+    public void ASourceDeletedAnswer_IsMadeOnlyByItsQuestion_AndIsNoVerifiedRow()
+    {
+        const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+        Assert.True(Assert.Single(typeof(SourceDeletedAction).GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)).IsPrivate);
+        Assert.True(typeof(SourceDeletedAction).IsSealed);
+        Assert.Equal(typeof(object), typeof(SourceDeletedAction).BaseType);
+        Assert.DoesNotContain(typeof(SourceDeletedAction).GetProperties(all), p => p.CanWrite || p.PropertyType == typeof(VerifiedEngineRow));
+        Assert.DoesNotContain(typeof(SourceDeletedAction).GetMethods(all), m => m.ReturnType == typeof(VerifiedEngineRow) || m.ReturnType == typeof(EngineSealVerdict));
     }
 
     [Fact(DisplayName = "405h: a verified row is made only by the check: its one constructor is private and it has no other way in")]
@@ -542,8 +588,35 @@ internal static class SealUseProbes
     /// <summary>MUST FIRE: a new read that selects it.</summary>
     internal static string[] SelectsIt() => EngineRowSeal.With("sprk_duedate");
 
+    /// <summary>MUST FIRE: a second reader that asks for the answer "verified, source deleted".</summary>
+    internal static async Task<bool> AsksAboutADeletedSource(IGenericEntityService entities, Entity row, CancellationToken ct) =>
+        (await SourceDeletedAction.AskAsync(entities, row, ct)).Action is not null;
+
+    /// <summary>MUST FIRE: a second reader that takes the right the run takes.</summary>
+    internal static Task<EvaluateActionJobHandler.RunActionRight> TakesTheRunsRight(IGenericEntityService entities, Entity row, Guid right, CancellationToken ct) =>
+        EvaluateActionJobHandler.ActionRightInRunAsync(entities, row, right, ct);
+
+    /// <summary>MUST FIRE: another create that keeps its source Action's id.</summary>
+    internal static EngineEventCreate KeepsAnId(EngineEventCreate create) => create with { KeepsSourceActionId = true };
+
+    /// <summary>MUST FIRE: a later write that adds the id.</summary>
+    internal static FieldProvenanceEntry AddsAnId(FieldProvenanceEntry entry, string id) => entry with { SourceAction = id };
+
+    /// <summary>MUST FIRE: a reader of the provenance that looks at the id.</summary>
+    internal static string? ReadsTheId(FieldProvenanceEntry entry) => entry.SourceAction;
+
+    /// <summary>MUST FIRE.</summary>
+    internal static Guid? ReadsTheCandidate(string? stored) => FieldProvenance.SourceActionIdOf(stored);
+
     /// <summary>MUST NOT FIRE.</summary>
     internal static string? ReadsAVerifiedRow(VerifiedEngineRow row) => row.MemberKey;
+
+    /// <summary>MUST NOT FIRE: the right as every other reader takes it.</summary>
+    internal static Task<EvaluateActionJobHandler.ActionRight> TakesTheRightAsAlways(IGenericEntityService entities, Entity row, CancellationToken ct) =>
+        EvaluateActionJobHandler.ActionRightOfAsync(entities, row, ct);
+
+    /// <summary>MUST NOT FIRE: another member of an entry.</summary>
+    internal static FieldProvenanceEntry NamesACloser(FieldProvenanceEntry entry, string person) => entry with { ClosedBy = person };
 }
 
 /// <summary>MUST FIRE: a read as the person that names the seal.</summary>

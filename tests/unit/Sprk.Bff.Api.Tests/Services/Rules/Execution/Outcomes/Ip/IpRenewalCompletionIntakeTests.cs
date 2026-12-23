@@ -75,6 +75,7 @@ public sealed class IpRenewalCompletionIntakeTests
         action.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn).Should().Be(RenewalReleaseTestData.PaidAction);
         DayOf(action).Should().Be("2027-01-15");
         action.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction).Id.Should().Be(MissWorld.SourceAction, "the Action whose run raised the period");
+        _world.Creator.Creates.Should().ContainSingle().Which.KeepsSourceActionId.Should().BeTrue("task 405h: a renewal period's completion Action");
         action.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id.Should().Be(Right);
         var payload = RenewalReleaseTestData.PayloadOf(_world.Submitted.Should().ContainSingle().Subject);
         (payload.ActionEventId, payload.RightId).Should().Be((action.Id, Right));

@@ -34,6 +34,12 @@ internal static class RulesExecutionEvents
     /// (<see cref="ExecutorCodes.SealRefused"/>; the row's id and the reason only, never a stamp or a seal).
     /// </summary>
     public static readonly EventId EngineSealRefused = new(50534, nameof(EngineSealRefused));
+
+    /// <summary>
+    /// Information (counted; task 405h): a renewal period's completion Action was evaluated although its source Action was deleted
+    /// (<see cref="SourceDeletedAction"/>). Ids only.
+    /// </summary>
+    public static readonly EventId SourceActionDeleted = new(50535, nameof(SourceActionDeleted));
 }
 
 /// <summary>The stable codes of the executor (ADR-015). Each fits <c>sprk_processingjob.sprk_errorcode</c> (50 characters).</summary>

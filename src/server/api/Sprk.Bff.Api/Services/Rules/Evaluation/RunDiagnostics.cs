@@ -57,6 +57,13 @@ internal static class RunDiagnostics
     /// <summary>The same as <see cref="PlannedByEarlierVersionKind"/>, for a plan of a later planner: this version was put back while the run was open.</summary>
     public const string PlannedByLaterVersionKind = "PlannedByLaterVersion";
 
+    /// <summary>
+    /// A run-level kind (task 405h; uac-r2 2026-12-23): a renewal period's completion Action names no source Action and is not verified, so nothing was
+    /// evaluated and no next period is planned. A review item with the Action's id and why (<c>SourceDeletedAction.Reasons</c>): a person checks the right and
+    /// its next period. The right it stands under is from a stamp that is not proven (<see cref="RunDiagnostic.RightUnproven"/>).
+    /// </summary>
+    public const string CompletionActionUnprovenKind = "CompletionActionUnproven";
+
     /// <summary>The severity of each plan diagnostic kind.</summary>
     internal static readonly IReadOnlyDictionary<PlanDiagnosticKind, RunDiagnosticSeverity> SeverityByKind =
         new Dictionary<PlanDiagnosticKind, RunDiagnosticSeverity>
@@ -125,6 +132,10 @@ internal static class RunDiagnostics
 
     /// <summary>The run-level diagnostic of a run Skipped because its right is Closed (<see cref="SubjectInactiveKind"/>).</summary>
     public static RunDiagnostic SubjectInactive() => new(SubjectInactiveKind, RunDiagnosticSeverity.Info);
+
+    /// <summary>The review item of a completion Action that stays refused (<see cref="CompletionActionUnprovenKind"/>).</summary>
+    public static RunDiagnostic CompletionActionUnproven(Guid actionEventId, string reason) =>
+        new(CompletionActionUnprovenKind, RunDiagnosticSeverity.Review, Code: reason, RowIds: [actionEventId], RightUnproven: true);
 
     /// <summary>
     /// <paramref name="diagnostics"/> with what the execution adds (task 405n): the periods it shows (<paramref name="reviews"/>), one <see cref="RenewalSupersededKind"/> when a renewal part was not applied

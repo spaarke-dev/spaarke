@@ -233,6 +233,7 @@ public class EngineRightStampGuardTests
         "Services/Rules/Execution/EngineEventColumns.cs",
         "Services/Rules/Execution/EngineEventCreator.cs",
         "Services/Rules/Execution/EngineRowSeal.cs", // task 405h: one of the values the seal covers; read to check the row, never written
+        "Services/Rules/Execution/SourceDeletedAction.cs", // task 405h (uac-r2 2026-12-23): the sealed values with the candidate source Action; compares, never writes
         "Services/Rules/Execution/Core/RenewalPeriodTaskGuard.cs", // task 405n: finds a period's Tasks by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
         "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
@@ -465,6 +466,7 @@ public class EngineRightStampGuardTests
         typeof(EngineRenewalTaskConfirmation), typeof(IpRenewalCompletionIntake),
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.EngineOpenBlockReader),
         typeof(RecalculationService),
+        typeof(SourceDeletedAction), // task 405h: the right the key is for, and the one its answer gives the run (its readers: EngineRowSealGuardTests)
         typeof(Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard), // task 405n: in the one method PeriodTaskLookUp names
     ];
 

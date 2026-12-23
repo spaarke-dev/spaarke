@@ -20,7 +20,9 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// <para><b>Exact.</b> The stored seal is compared as text, ordinally. A blank one is missing; any other difference (case, a space, an unknown version, a
 /// stamp that cannot be read) is a mismatch.</para>
 /// <para><b>Who seals.</b> The creator (<see cref="ForCreate"/>, in the one create) and the writer (<see cref="Reseal"/>, in the conditional write of the
-/// row it verified). No other code computes a seal for a stored row, and a row without one is never given one.</para>
+/// row it verified). No other code gives a stored row a seal, and a row without one is never given one.</para>
+/// <para><b>A deleted source Action.</b> Dataverse then empties the link, so the row is not verified. The evaluation of a renewal period's completion Action
+/// has an answer of its own for it (<see cref="SourceDeletedAction"/>); here, and for every other reader, the row is refused.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineEventColumns.IsEngineStamped"/> and
 /// <see cref="EngineTaskRow.IsAppCreated"/>, which this asks, and <c>EngineTaskOrigin</c>, which ties a Task's intent key to its Action. (2) Extension:
 /// they compare a row's columns with one another; none can say that the row still carries what was written. (3) Cost of doing nothing: the condition for
@@ -176,6 +178,13 @@ internal static class EngineRowSeal
         return row.Attributes.TryGetValue(EngineEventColumns.EngineSeal, out var seal) && seal is not null && !(seal is string text && string.IsNullOrWhiteSpace(text));
     }
 
+    /// <summary>Whether <paramref name="row"/>'s stored seal is, as text, the seal of <paramref name="values"/>.</summary>
+    internal static bool IsSealOf(Entity row, EventSealValues values)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.GetAttributeValue<object>(EngineEventColumns.EngineSeal) is string stored && string.Equals(stored, Seal(values), StringComparison.Ordinal);
+    }
+
     /// <summary>Logs one refused row under <see cref="ExecutorCodes.SealRefused"/>: the row's id, the reason and what was refused; never a stamp or a seal.</summary>
     internal static void LogRefused(ILogger logger, Guid eventId, string? reason, string path) =>
         logger.LogWarning(RulesExecutionEvents.EngineSealRefused, "[RULES-SEAL] {Path}: event {EventId} refused ({Code}, {Reason}); nothing is done with it.",
@@ -273,9 +282,7 @@ internal sealed class VerifiedEngineRow
         if (!EngineRowSeal.HasSeal(row))
             return new EngineSealVerdict(null, EngineRowSeal.SealMissing);
 
-        return row[EngineEventColumns.EngineSeal] is string stored
-               && ValuesOf(row, null) is { } values
-               && string.Equals(stored, EngineRowSeal.Seal(values), StringComparison.Ordinal)
+        return ValuesOf(row, null) is { } values && EngineRowSeal.IsSealOf(row, values)
             ? new EngineSealVerdict(new VerifiedEngineRow(row, values), null)
             : new EngineSealVerdict(null, EngineRowSeal.SealMismatch);
     }

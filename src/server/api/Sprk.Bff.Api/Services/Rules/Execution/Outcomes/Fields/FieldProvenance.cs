@@ -52,6 +52,13 @@ internal sealed record FieldProvenanceEntry
     /// </summary>
     public string? ConfirmedBy { get; init; }
 
+    /// <summary>
+    /// Task 405h (uac-r2, 2026-12-23): the source Action's id, on the <c>sprk_sourceaction</c> entry of a renewal period's completion Action. Written once, in
+    /// the Action's create, from the value of the link itself (<see cref="EngineEventCreate.KeepsSourceActionId"/>); no later write adds, changes or repairs
+    /// it. Only a candidate id, read by <see cref="FieldProvenance.SourceActionIdOf"/> for <see cref="SourceDeletedAction"/>; it names no person and no value.
+    /// </summary>
+    public string? SourceAction { get; init; }
+
     /// <summary>An entry for <paramref name="value"/> written now by <paramref name="source"/> in <paramref name="run"/>.</summary>
     internal static FieldProvenanceEntry For(FieldValueSource source, object value, Guid run) => new()
     {
@@ -181,7 +188,8 @@ internal static class FieldProvenance
 
     /// <summary>
     /// The column text with <paramref name="entries"/> set (each replaces the field's earlier entry; other fields' entries are kept). A stored
-    /// text that cannot be read is replaced: its fields then read as unknown, which holds (fail closed). Throws when the result would not fit.
+    /// text that cannot be read is replaced: its fields then read as unknown, which holds (fail closed). Throws when the result would not fit. A source
+    /// Action id the stored text does not give strictly (<see cref="SourceActionIdOf"/>) is not kept, so a write never turns it into one.
     /// </summary>
     internal static string With(string? stored, IEnumerable<(string Column, FieldProvenanceEntry Entry)> entries)
     {
@@ -189,6 +197,8 @@ internal static class FieldProvenance
         var fields = new SortedDictionary<string, FieldProvenanceEntry>(StringComparer.Ordinal);
         foreach (var (column, entry) in Read(stored) ?? new Dictionary<string, FieldProvenanceEntry>())
             fields[column] = entry;
+        if (fields.TryGetValue(EngineEventColumns.SourceAction, out var source) && source.SourceAction is not null && SourceActionIdOf(stored) is null)
+            fields[EngineEventColumns.SourceAction] = source with { SourceAction = null };
         foreach (var (column, entry) in entries)
             fields[column] = entry;
 
@@ -197,6 +207,45 @@ internal static class FieldProvenance
             ? text
             : throw new InvalidOperationException($"engine_write.provenance_too_long: the field provenance would exceed {MaxLength} characters.");
     }
+
+    /// <summary>
+    /// The source Action's id in the stored text, or null. Read strictly: one document of this version, exactly one entry on <c>sprk_sourceaction</c> in it and
+    /// exactly one id in that entry, written as the engine writes it. A name that occurs twice (in any case), a text that cannot be read, and an empty or
+    /// other id give null.
+    /// </summary>
+    internal static Guid? SourceActionIdOf(string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored))
+            return null;
+        try
+        {
+            using var document = JsonDocument.Parse(stored);
+            return Only(document.RootElement, "v") is { ValueKind: JsonValueKind.Number } version && version.TryGetInt32(out var number) && number == Version
+                   && Only(document.RootElement, "fields") is { } fields
+                   && Only(fields, EngineEventColumns.SourceAction) is { } entry
+                   && Only(entry, "sourceAction") is { ValueKind: JsonValueKind.String } text
+                   && Guid.TryParseExact(text.GetString(), "D", out var id) && id != Guid.Empty
+                   && string.Equals(text.GetString(), id.ToString("D"), StringComparison.Ordinal)
+                ? id
+                : null;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            return null; // not JSON, or a text that is no text (a lone surrogate)
+        }
+    }
+
+    /// <summary>The value of <paramref name="name"/> when it occurs exactly once, in this very spelling; else null.</summary>
+    private static JsonElement? Only(JsonElement element, string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
+        var named = element.EnumerateObject().Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        return named.Count == 1 && named[0].NameEquals(name) ? named[0].Value : null;
+    }
+
+    /// <summary>Whether the stored text names <c>sprk_sourceaction</c> at all, readable or not.</summary>
+    internal static bool NamesSourceAction(string? stored) => stored?.Contains(EngineEventColumns.SourceAction, StringComparison.OrdinalIgnoreCase) == true;
 
     private sealed record Document
     {

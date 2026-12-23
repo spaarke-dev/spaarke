@@ -187,8 +187,9 @@ public class EvaluateActionJobHandlerRightSourceTests
         (await RunDirectAsync(rig, Payload(Right))).ErrorMessage.Should().NotBe(EvaluateActionJobHandler.EngineActionUntrustedCode);
     }
 
-    [Fact(DisplayName = "405h must-fire: an engine Action whose source Action link was emptied no longer matches its seal and is refused seal_refused; it is never resealed")]
-    public async Task AnEngineActionWhoseSourceActionIsGone_IsRefused()
+    /// <summary>A renewal period's completion Action has an answer of its own: <c>EvaluateActionJobHandlerSourceDeletedTests</c>.</summary>
+    [Fact(DisplayName = "405h must-fire: an engine Action that is no renewal period's and whose source Action link was emptied no longer matches its seal and is refused seal_refused; it is never resealed")]
+    public async Task AnEngineActionOfNoPeriod_WhoseSourceActionIsGone_IsRefused()
     {
         var rig = await EvaluationRig.CreateAsync();
         var action = EngineAction(rig, RunRowsFake.AppIdentity);

@@ -60,6 +60,7 @@ public sealed class TaskMissedTests
         action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate).Should().Be(new DateTime(2027, 3, 9), "the date that passed");
         action.GetAttributeValue<string>(EngineEventColumns.RuleKey).Should().Be(MissWorld.DeadlineRule, "the missed Task's rule stamps");
         _world.Creator.Creates.Should().ContainSingle().Which.IsTask.Should().BeFalse("an Action, never assigned");
+        _world.Creator.Creates.Single().KeepsSourceActionId.Should().BeFalse("task 405h: only a renewal period's completion Action does");
 
         var job = _world.Submitted.Should().ContainSingle().Subject;
         job.JobType.Should().Be(EvaluateActionJobHandler.JobTypeName);

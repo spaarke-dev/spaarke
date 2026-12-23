@@ -524,12 +524,26 @@ internal static class CompletionRegarding
     /// logs ids and codes only. A fault is <see cref="CompletionRegardingCodes.Unavailable"/> (Warning); the caller's cancellation propagates.
     /// </summary>
     internal static async Task<CompletionRegardingRead> ResolveAsync(
-        IGenericEntityService dataverse, Entity action, string typeCode, Guid rightId, ILogger logger, CancellationToken ct)
+        IGenericEntityService dataverse, Entity action, string typeCode, Guid rightId, ILogger logger, CancellationToken ct, SourceDeletedAction? sourceDeleted = null)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentNullException.ThrowIfNull(action);
         ArgumentException.ThrowIfNullOrWhiteSpace(typeCode);
         ArgumentNullException.ThrowIfNull(logger);
+
+        // Task 405h: the run's own answer for an Action whose source Action was deleted. The same checks of right, key and date; it is a renewal period's
+        // Action or nothing, so no Task is looked for.
+        if (sourceDeleted is not null)
+        {
+            if (sourceDeleted.EventId == action.Id && sourceDeleted.RightId == rightId && sourceDeleted.BaseDate is not null
+                && sourceDeleted.IntentKey is { Length: > 0 } period && IsPeriodKey(period, rightId, typeCode))
+            {
+                return new CompletionRegardingRead(null, InBlock: false, null, null);
+            }
+
+            return CompletionRegardingRead.Refused(CompletionRegardingCodes.ActionUntrusted);
+        }
+
         try
         {
             var app = await dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
@@ -931,7 +945,7 @@ internal sealed class CompletionActionEnqueuer
         var key = outcome.Period is { } period ? CompletionActionKey.For(rightId, action.TypeCode, period) : action.ActionId;
         return await ClaimAndEnqueueAsync(
                 key, outcome.TaskEventId.ToString("D"), parent, rightId, action.TypeCode, action.BaseDate, own.Stamp, "Task " + outcome.TaskEventId.ToString("D"),
-                correlationId, ct)
+                isPeriod: outcome.Period is not null, correlationId, ct)
             .ConfigureAwait(false);
     }
 
@@ -954,7 +968,7 @@ internal sealed class CompletionActionEnqueuer
         var key = CompletionActionKey.For(completion.RightId, completion.ActionTypeCode, completion.Period);
         return await ClaimAndEnqueueAsync(
                 key, completion.Recorder, completion.SourceActionId, completion.RightId, completion.ActionTypeCode, completion.BaseDate, completion.Stamp,
-                "Right " + completion.RightId.ToString("D"), correlationId, ct)
+                "Right " + completion.RightId.ToString("D"), isPeriod: true, correlationId, ct)
             .ConfigureAwait(false);
     }
 
@@ -997,14 +1011,17 @@ internal sealed class CompletionActionEnqueuer
     /// <paramref name="key"/>, resumes only <paramref name="recorder"/>'s own verified and unchanged claim, and submits its evaluation. The one place that
     /// says which refusals are final: only a claim holder that is not verified. A create the server refused is
     /// <see cref="CompletionRecordState.Unavailable"/> with the create's code, because it can succeed on a retry (uac-r2, 2026-12-23).
+    /// <paramref name="isPeriod"/>: a renewal period's Action (its key is <see cref="CompletionActionKey.For"/>) also keeps its source Action's id in its
+    /// provenance, in this create only (task 405h); an Action that is already recorded is left as it is.
     /// </summary>
     private async Task<CompletionRecordResult> ClaimAndEnqueueAsync(
         string key, string recorder, Guid parent, Guid rightId, string typeCode, LocalDate baseDate, EngineEventStamp stamp, string subject,
-        string correlationId, CancellationToken ct)
+        bool isPeriod, string correlationId, CancellationToken ct)
     {
         var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, recorder));
         var create = new EngineEventCreate(parent, rightId, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
+            KeepsSourceActionId = isPeriod,
             Columns = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 [CreateTaskHandler.NameColumn] = typeCode.Length > CreateTaskHandler.NameMaxLength ? typeCode[..CreateTaskHandler.NameMaxLength] : typeCode,

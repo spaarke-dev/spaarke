@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
@@ -78,6 +79,25 @@ public sealed class CompletionActionEnqueuerTests
         var held = await _claims.CreateAsync(new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, "ip-raise")), row.Create, null, CancellationToken.None);
         held.Outcome.Should().Be(EngineEventCreateOutcome.ClaimHeld);
         _submitted.Should().ContainSingle("nothing new is enqueued");
+    }
+
+    [Theory(DisplayName = "405h (uac-r2 2026-12-23): only a renewal period's completion Action keeps its source Action's id, from the value of the link: from a Task close, and from a period's own record")]
+    [InlineData("a Task close of a period", true)]
+    [InlineData("a period's own record", true)]
+    [InlineData("a Task close of no period", false)]
+    public async Task OnlyAPeriodsAction_KeepsItsSourceActionsId(string how, bool keeps)
+    {
+        var result = how == "a period's own record"
+            ? await Enqueuer().RecordPeriodAsync(new RenewalPeriodCompletion(SourceAction, Right, 2, EventOutcomeTestData.RenewalFiled, new LocalDate(2027, 1, 15),
+                new EngineEventStamp(EventOutcomeTestData.RuleKey, "3", "2027.Q1", EventOutcomeTestData.ContentHash), "ip-raise"), "corr-405h", CancellationToken.None)
+            : await Enqueuer().RecordAsync(Completed(RenewalTask, period: keeps ? 2 : null), EventOutcomeTestData.Catalog(), "corr-405h", CancellationToken.None);
+
+        result.State.Should().Be(CompletionRecordState.Enqueued);
+        var (_, run, create) = _claims.Rows.Values.Should().ContainSingle().Subject;
+        create.KeepsSourceActionId.Should().Be(keeps);
+        var body = EngineEventCreator.BodyOf(new EngineRunRoute(EngineRunKind.Evaluation, run), create);
+        FieldProvenance.SourceActionIdOf(body.GetValueOrDefault(EngineEventColumns.FieldProvenance) as string).Should().Be(keeps ? SourceAction : null);
+        body["sprk_SourceAction@odata.bind"].Should().Be($"/sprk_events({SourceAction:D})");
     }
 
     [Fact]

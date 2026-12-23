@@ -44,7 +44,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         foreach (var column in new[]
                  {
                      "sprk_intentkey", "sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_memberkey", "sprk_blockid", "sprk_closuregroup",
-                     "sprk_eventtypecode", "sprk_officetimezone", "sprk_engineseal",
+                     "sprk_eventtypecode", "sprk_officetimezone", "sprk_engineseal", "sprk_fieldprovenance",
                  })
         {
             if (StringOf(fields, column) is { } text)
@@ -55,7 +55,11 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             row["sprk_source"] = new OptionSetValue(source);
         if (StringOf(fields, "sprk_basedate") is { } day)
             row["sprk_basedate"] = DateTime.ParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-        foreach (var (column, table) in new[] { ("sprk_engineright", "sprk_ipright"), ("sprk_sourceaction", "sprk_event"), ("sprk_regardingipright", "sprk_ipright") })
+        foreach (var (column, table) in new[]
+                 {
+                     ("sprk_engineright", "sprk_ipright"), ("sprk_sourceaction", "sprk_event"), ("sprk_regardingipright", "sprk_ipright"),
+                     ("sprk_regardingevent", "sprk_event"),
+                 })
         {
             var bind = fields.Keys.SingleOrDefault(k => string.Equals(k, column + "@odata.bind", StringComparison.OrdinalIgnoreCase));
             if (bind is not null)

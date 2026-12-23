@@ -230,14 +230,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>
-    /// The Action columns the job reads: the check's own list (task 405h: <see cref="Execution.EngineRowSeal.ReadColumns"/>), which holds its type
+    /// The Action columns the job reads: the check's own list (task 405h: <see cref="Execution.EngineRowSeal.With"/>), which holds its type
     /// code, its base date and its right links.
     /// </summary>
     /// <remarks>
     /// Task 411c-3 (H-1, H-4): the list also holds what names a TaskMissed Action's missed Task and a completion Action's completed Task (the intent key,
-    /// the source Action, the base date).
+    /// the source Action, the base date). Task 405h: and the row's provenance, where a renewal period's completion Action keeps its source Action's id.
     /// </remarks>
-    private static readonly string[] ActionColumns = Execution.EngineRowSeal.ReadColumns;
+    private static readonly string[] ActionColumns = Execution.EngineRowSeal.With(Execution.EngineEventColumns.FieldProvenance);
 
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
@@ -372,6 +372,23 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         AsOf = asOfDate is { } date ? RulesRunState.FormatDate(date) : null,
     };
 
+    /// <summary>A new run of the payload, as of now unless the payload names its as-of. Its right is the payload's, which the Action's own is compared with.</summary>
+    private RulesRunState NewRun(EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, string? actionTypeCode)
+    {
+        var instant = Instant.FromDateTimeOffset(_time.GetUtcNow());
+        return new RulesRunState
+        {
+            RunId = runId,
+            ActionEventId = payload.ActionEventId,
+            RightId = payload.RightId,
+            FamilyId = payload.FamilyId,
+            PassKey = passKey,
+            ActionTypeCode = actionTypeCode,
+            AsOf = RulesRunState.FormatDate(asOfDate ?? instant.InUtc().Date),
+            EvaluatedAt = RulesRunState.FormatInstant(instant),
+        };
+    }
+
     /// <summary>What a delivery has built so far, so a fault anywhere after the run row exists can still be written on it.</summary>
     private sealed class RunScope
     {
@@ -399,7 +416,15 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // 1b. Task 411c R3 (uac-r2 ruling A): the right is the Action's own, never the queue's. Refused before this delivery creates or
         //     resumes a run, so a refused payload starts nothing. A run an earlier delivery left open (the Action's right changed or was
         //     cleared in between) is written Failed with the refusal code, as when the Action is gone: a run is never left open.
-        var right = await ActionRightOfAsync(entities, action.Row, ct).ConfigureAwait(false);
+        //     Task 405h: a completion Action whose source Action was deleted has its own answer (EvaluateActionJobHandler.SourceDeleted.cs).
+        var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N", CultureInfo.InvariantCulture) : job.CorrelationId;
+        var (right, sourceDeleted) = await ActionRightInRunAsync(entities, action.Row, payload.RightId, ct).ConfigureAwait(false);
+        if (sourceDeleted is { Action: null })
+        {
+            return await SourceDeletedRefusedAsync(
+                job, recorder, NewRun(payload, passKey, asOfDate, runId, action.TypeCode), sourceDeleted, asOfDate is not null, correlationId, stopwatch, ct).ConfigureAwait(false);
+        }
+
         var refusal = right.Code ?? (right.RightId != payload.RightId ? RightMismatchCode : null);
         if (refusal is not null)
         {
@@ -415,20 +440,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var rightId = right.RightId!.Value;
 
         // 2. The run: found, or created and owned over the Action. The as-of and the instant are fixed by the first delivery.
-        var instant = Instant.FromDateTimeOffset(_time.GetUtcNow());
-        var seed = new RulesRunState
+        if (sourceDeleted is not null)
         {
-            RunId = runId,
-            ActionEventId = payload.ActionEventId,
-            RightId = rightId,
-            FamilyId = payload.FamilyId,
-            PassKey = passKey,
-            ActionTypeCode = action.TypeCode,
-            AsOf = RulesRunState.FormatDate(asOfDate ?? instant.InUtc().Date),
-            EvaluatedAt = RulesRunState.FormatInstant(instant),
-        };
+            _logger.LogInformation(RulesExecutionEvents.SourceActionDeleted,
+                "[RULES-EVAL] run {RunId}: completion Action {ActionEventId} is verified and its source Action was deleted; evaluated for right {RightId}.",
+                runId, payload.ActionEventId, rightId);
+        }
 
-        var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N", CultureInfo.InvariantCulture) : job.CorrelationId;
+        var seed = NewRun(payload, passKey, asOfDate, runId, action.TypeCode);
         RunStart start;
         try
         {
@@ -458,6 +477,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         var state = start.State;
+
+        // Task 405h: this delivery has the Action verified, so an earlier delivery's item that it was not is no longer true.
+        state.Diagnostics = state.Diagnostics?.Where(d => d.Kind != RunDiagnostics.CompletionActionUnprovenKind).ToList() is { Count: > 0 } others ? others : null;
         scope.Recorder = recorder;
         scope.State = state;
 
@@ -637,7 +659,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         Execution.Outcomes.Events.CompletionRegardingRead? completed = null;
         if (missed is null && ClaimsEngine(action.Row) && Execution.Outcomes.Events.CompletionRegarding.IsCompletionCode(content.Catalog, action.TypeCode))
         {
-            completed = await Execution.Outcomes.Events.CompletionRegarding.ResolveAsync(entities, action.Row, action.TypeCode!, rightId, _logger, ct)
+            completed = await Execution.Outcomes.Events.CompletionRegarding.ResolveAsync(entities, action.Row, action.TypeCode!, rightId, _logger, ct, sourceDeleted?.Action)
                 .ConfigureAwait(false);
             if (completed.Code is { } completedCode)
             {

@@ -93,6 +93,13 @@ internal sealed record EngineEventCreate(
     /// one create, so it is never open; it assigns nobody and names this application as the closer.
     /// </summary>
     public EngineEventClosed? Closed { get; init; }
+
+    /// <summary>
+    /// Task 405h (uac-r2, 2026-12-23): whether the row also keeps its source Action's id in its provenance (<c>FieldProvenanceEntry.SourceAction</c>), from the
+    /// same value as the link and the seal. Set only for a renewal period's completion Action, by <c>CompletionActionEnqueuer</c> (ArchTest
+    /// <c>EngineRowSealGuardTests</c>).
+    /// </summary>
+    public bool KeepsSourceActionId { get; init; }
 }
 
 /// <summary>
@@ -338,6 +345,13 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         // Task 403 (402 hand-off): the provenance stamp names the Action whose evaluation made the row, so undo and the docket can find
         // what an Action (a completion Action included) created.
         body[SourceActionBind] = $"/sprk_events({create.SourceActionId:D})";
+        if (create.KeepsSourceActionId)
+        {
+            var source = create.SourceActionId.ToString("D");
+            body[EngineEventColumns.FieldProvenance] = FieldProvenance.With(
+                body.TryGetValue(EngineEventColumns.FieldProvenance, out var provenance) ? provenance as string : null,
+                [(EngineEventColumns.SourceAction, FieldProvenanceEntry.For(FieldValueSource.Engine, source, route.RunId) with { SourceAction = source })]);
+        }
 
         // Task 411c R3: the right, set once here and never by an update (an identity stamp). Not a filing: the row stays filed under its source
         // Action, and the one server create never treats this lookup as a parent (it is in no filing registry, ownership parent map or family edge;
