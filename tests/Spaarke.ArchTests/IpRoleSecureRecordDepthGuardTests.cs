@@ -215,6 +215,109 @@ public class IpRoleSecureRecordDepthGuardTests
             $"{Path.GetFileName(newest)} must list these as absent (renewal rows come only from the BFF's app-only writers):\n  " + string.Join("\n  ", problems));
     }
 
+    /// <summary>The reference tables both IP roles link to (AppendTo at Global): the three the Create IP Right wizard binds, and the closed reason, because
+    /// both roles may close a right (owner, 2026-12-23; DEF-42). Closed: a link type is never linked to by a person.</summary>
+    internal static readonly string[] LinkedReferenceTables =
+        ["sprk_countryregion_ref", "sprk_ipclosedreason_ref", "sprk_ipfilingtype_ref", "sprk_ipstage_ref"];
+
+    /// <summary>What differs from <see cref="LinkedReferenceTables"/> in a role file: the reference tables it holds AppendTo on, and their depth.</summary>
+    internal static List<string> LinkedReferenceProblems(string roleXml)
+    {
+        var held = Held(roleXml).Where(p => p.Verb == "AppendTo" && GlobalReferenceTables.Contains(p.Table, StringComparer.OrdinalIgnoreCase)).ToList();
+        var problems = held.Where(p => !LinkedReferenceTables.Contains(p.Table, StringComparer.OrdinalIgnoreCase)).Select(p => $"{p.Table} is not one the roles link to").ToList();
+        problems.AddRange(held.Where(p => p.Level != "Global").Select(p => $"{p.Table} is held at {p.Level}, expected Global"));
+        problems.AddRange(LinkedReferenceTables.Where(t => held.All(p => p.Table != t)).Select(t => $"{t} is missing"));
+        return problems;
+    }
+
+    [Fact(DisplayName = "IP roles: both role files, Set-IpPartySchema.ps1 and the newest expectations file agree on the reference tables the roles link to (DEF-42)")]
+    public void BothRolesLinkToTheSameReferenceTables_InEveryPlaceThatStatesIt()
+    {
+        Assert.Equal(LinkedReferenceTables, ScriptList(SetIpPartySchemaScript(), "BindAppendToTables")!.OrderBy(t => t, StringComparer.Ordinal));
+
+        var directory = Path.Combine(SourceScan.RepoRoot, "scripts", "provisioning", "role-privilege-expectations");
+        var expectations = FeatureRolePrivilegeGuardTests.LoadExpectations(FeatureRolePrivilegeGuardTests.NewestExpectationsFile(directory));
+        foreach (var role in IpRoles)
+        {
+            Assert.Empty(LinkedReferenceProblems(File.ReadAllText(RolePath(role))));
+            foreach (var table in LinkedReferenceTables)
+                Assert.Contains(expectations[role].Present, p => p.Key.Equals("prvAppendTo" + table, StringComparison.OrdinalIgnoreCase) && p.Value == "Global");
+        }
+    }
+
+    /// <summary>The columns of the right that are column-secured in every package that grants the closed reason (uac-r2, 2026-12-23; DEF-42).</summary>
+    internal static readonly string[] CloseColumns = ["sprk_closedreasonid", "sprk_stageid"];
+
+    /// <summary>The newest SpaarkeMaster published before the IP roles held AppendTo on the closed reason. The source keeps this version until the
+    /// next release is cut, so the rule starts with the version bump that would carry the roles to a customer environment.</summary>
+    internal static readonly Version LastReleaseBeforeTheGrant = new(1, 4, 0, 1);
+
+    /// <summary>The close columns a package leaves unsecured while it grants AppendTo on the closed reason: a customer environment gets both from the
+    /// one import, so the package that carries the roles carries the column security.</summary>
+    internal static List<string> ReleaseOrderProblems(string version, IEnumerable<string> roleXmls, string rightEntityXml)
+    {
+        if (Version.Parse(version) <= LastReleaseBeforeTheGrant || !roleXmls.Any(x => Held(x).Any(p => p.Verb == "AppendTo" && p.Table == "sprk_ipclosedreason_ref")))
+            return [];
+        var secured = XDocument.Parse(rightEntityXml).Descendants("attribute")
+            .Where(a => (string?)a.Element("IsSecured") == "1")
+            .Select(a => ((string?)a.Attribute("PhysicalName") ?? "").ToLowerInvariant()).ToHashSet();
+        return CloseColumns.Where(c => !secured.Contains(c)).Select(c => $"{c} is not column-secured in the package that grants the closed reason").ToList();
+    }
+
+    private static string SolutionSource(params string[] parts) =>
+        File.ReadAllText(Path.Combine([SourceScan.RepoRoot, "src", "dataverse", "solutions", "SpaarkeMaster", .. parts]));
+
+    [Fact(DisplayName = "IP roles: a SpaarkeMaster release that grants the closed reason also secures stage and closed reason on the right (DEF-42)")]
+    public void AReleaseThatGrantsTheClosedReason_SecuresStageAndClosedReason()
+    {
+        var version = XDocument.Parse(SolutionSource("Other", "Solution.xml")).Descendants("Version").First().Value;
+        var problems = ReleaseOrderProblems(version, IpRoles.Select(r => File.ReadAllText(RolePath(r))), SolutionSource("Entities", "sprk_ipright", "Entity.xml"));
+        Assert.True(problems.Count == 0, string.Join("; ", problems) + ". Carry the column security of DEF-40 in this package (see DEF-42).");
+
+        Assert.Equal(CloseColumns, ScriptList(SetIpPartySchemaScript(), "CloseColumns")!.OrderBy(c => c, StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "IP roles release control: a later version with either column unsecured is reported; secured, ungranted and published ones are not")]
+    public void ReleaseOrderControls()
+    {
+        var role = File.ReadAllText(RolePath("Spaarke IP User"));
+        var ungranted = role.Replace("prvAppendTosprk_ipclosedreason_ref", "prvReadsprk_ipclosedreason_ref", StringComparison.Ordinal);
+        string Right(int stage, int reason) =>
+            $"<Entity><attribute PhysicalName=\"sprk_StageId\"><IsSecured>{stage}</IsSecured></attribute><attribute PhysicalName=\"sprk_ClosedReasonId\"><IsSecured>{reason}</IsSecured></attribute></Entity>";
+
+        Assert.Equal(2, ReleaseOrderProblems("1.4.0.2", [role], Right(0, 0)).Count);
+        Assert.StartsWith("sprk_stageid ", Assert.Single(ReleaseOrderProblems("1.4.0.2", [role], Right(0, 1))), StringComparison.Ordinal);
+        Assert.StartsWith("sprk_closedreasonid ", Assert.Single(ReleaseOrderProblems("1.5.0.0", [ungranted, role], Right(1, 0))), StringComparison.Ordinal);
+        Assert.Equal(2, ReleaseOrderProblems("1.4.0.2", [role], "<Entity />").Count);
+        Assert.Empty(ReleaseOrderProblems("1.4.0.2", [role], Right(1, 1)));
+        Assert.Empty(ReleaseOrderProblems("1.4.0.2", [ungranted], Right(0, 0)));
+        Assert.Empty(ReleaseOrderProblems("1.4.0.1", [role], Right(0, 0)));
+
+        // The real entity file states the column security of both columns in the form this reads.
+        var real = XDocument.Parse(SolutionSource("Entities", "sprk_ipright", "Entity.xml")).Descendants("attribute");
+        foreach (var column in CloseColumns)
+            Assert.NotNull(Assert.Single(real, a => string.Equals((string?)a.Attribute("PhysicalName"), column, StringComparison.OrdinalIgnoreCase)).Element("IsSecured"));
+    }
+
+    [Fact(DisplayName = "IP roles link control: a missing, a lowered and an extra AppendTo on a reference table are reported (must fire)")]
+    public void LinkedReferenceControlsFire()
+    {
+        string Mutate(Action<XDocument> change)
+        {
+            var d = XDocument.Parse(File.ReadAllText(RolePath("Spaarke IP User")));
+            change(d);
+            return d.ToString();
+        }
+
+        XElement Of(XDocument d, string name) => d.Descendants().Single(e => (string?)e.Attribute("name") == name);
+        const string Closed = "prvAppendTosprk_ipclosedreason_ref";
+
+        Assert.Equal(["sprk_ipclosedreason_ref is missing"], LinkedReferenceProblems(Mutate(d => Of(d, Closed).Remove())));
+        Assert.Equal(["sprk_ipclosedreason_ref is held at Deep, expected Global"], LinkedReferenceProblems(Mutate(d => Of(d, Closed).SetAttributeValue("level", "Deep"))));
+        Assert.Equal(["sprk_iplinktype_ref is not one the roles link to"], LinkedReferenceProblems(Mutate(d => Of(d, Closed).AddAfterSelf(
+            new XElement("RolePrivilege", new XAttribute("name", "prvAppendTosprk_iplinktype_ref"), new XAttribute("level", "Global"))))));
+    }
+
     [Fact(DisplayName = "IP roles expectations controls: an IP role without the renewal Create or Delete in its absent list is reported (must fire); the newest file is not (must not fire)")]
     public void RenewalExpectationsControlsFireAndStaySilent()
     {
