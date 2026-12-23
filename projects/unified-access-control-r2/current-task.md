@@ -19,7 +19,7 @@
 - None.
 
 ## Review queue, in order
-- Rules #4535 (414a) MERGED b98af7b13f; 414b = #4555: CHANGES at 29a534e42f, their fix head comes (I read the diff; local_40bb426b).
+- Rules #4535 (414a) MERGED b98af7b13f; 414b = #4555: AGREED c1db2b1570, they merge on clean CI (local_40bb426b).
 - Messaging #4501 = PR #4549 MERGED 095fe54491; build 98 list.
 - IP renewal landing LANDED 34f916883f. Last changed by: the DEV column step needs the owner's go and the full dry run first (local_81160a7a).
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
