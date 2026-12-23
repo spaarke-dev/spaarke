@@ -2921,3 +2921,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 IP DEF-40 (c) 2a809ac574: AGREE, all conditions met (unit 70,660 passed, 7 load time-outs that pass alone; ArchTests 3,946/0; size +0.005 MB). IP test fix b87c2d4af2: AGREE. Row state and history slice 2 get new heads (tests only) before their passes.
 - 2026-12-22 ebilling #4470 (d61a28b55f): one pass, CHANGES. RULED: the rights on a Procedure Version are Read on the version and Write on its Procedure, both as the caller; no role gets Write on a version. Applies to import, draft, version file and the file service. On the three rate card tables no source role holds anything but Read, with Create for the Billing Administrator only. Publish checks the state of the version before the live role step.
 - 2026-12-22 rules 405t head c487939c0b: one pass, together with 405i.
+- 2026-12-22 rules 405k (c4406fc40d) pass started. 405t repair change read, no objection.

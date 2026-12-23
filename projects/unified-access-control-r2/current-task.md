@@ -18,7 +18,7 @@
 ## Agents running (2 of 2; don't duplicate)
 - Rules 412 #4480: pass 1 DONE, CHANGES, held in scratchpad `412-pass1-findings.md`; pass 2 (tests, guards, script) RUNNING (copy `r4480-p2`). Then both together to local_52bf83b9.
 
-- Next to start: rules 405k (export `r405k`, being made with `r405t`), then 405i with 405t (one agent, `r405t`).
+- Rules 405k one pass: RUNNING (copy `r405k-p1`). Result to local_4d54f7e0. Next free slot: 405i with 405t (one agent, export `r405t`).
 
 When a slot is free: next queue item below.
 
