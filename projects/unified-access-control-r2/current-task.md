@@ -16,10 +16,10 @@
 | **Uncommitted, not mine to touch** | See "Leave alone". |
 
 ## Agents running (2 of 2)
-- Onboarding 4d-2 #4486, c498025e5c: the one pass, `a5ddb58a9632d9cfb`. Result to local_88c89de6 (AGREE for the exact SHA, or the list).
+- Rules 405b part 1 pass 2 (tests), b5a10e2ea5: RUNNING. Then send both passes to local_4d54f7e0.
 
 ## Review queue, in order
-1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): pass 1 done, CHANGES, held in scratchpad `405b-pass1-findings.md`. **NEXT FREE SLOT: pass 2** (tests, guards, behaviour), then send both to local_4d54f7e0.
+1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): pass 1 done, CHANGES, held in scratchpad `405b-pass1-findings.md`. Pass 2 running; then send both to local_4d54f7e0.
 2. **Rules 405c with IP PeriodStanding**, 37fcbddfa0 (contains IP 52ed27911a; export `r405cc`, `r405c-rules.diff`, `r405c-ip.diff`): two passes on this one head; start with DoNotRenewExecutionTests.RealStanding.cs.
 3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes (job logs read, clean). Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
@@ -30,6 +30,7 @@
 - **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Logs read and clean: #4463, #4480, #4443, #4437; only #4460 fails.
 
 ## Waiting for a peer (I check only the fix diff)
+- **Onboarding 4d-2 #4486** (c498025e5c): pass done, CHANGES sent (a moved pair and a stale core lookup; a stored half pair; small items). Check only the diff.
 - **ebilling #4460: AGREE at 95efdac473** once its server test job logs show no "Failed!" (they send a line); merge on the owner go in their session; build 97.
 - **IP DEF-40 (c)** (557bf227b7): both passes done, CHANGES sent (approver cleared on a re-send, create with a secured stage column, a missing log line, two older key-field points, tests). Check the diff from 557bf227b7, closely the create exemption. The live step for `sprk_stageid` waits for it.
 - **Word-add-in 166 step 1:** AGREE at 3b43d6dbfd; PR, then merge on the owner go in their session (build 97; compare the filing route times at that gate). Step 2 (two passes) and the task 165 guard line to come.
