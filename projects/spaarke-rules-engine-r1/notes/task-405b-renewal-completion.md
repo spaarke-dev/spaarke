@@ -43,12 +43,12 @@ Inject `IOptions<IpRenewalsOptions>`; no second flag. When it is OFF:
 
 | Path | OFF |
 |---|---|
-| `ClosureService`, a renewal due or grace Task | no W5 call, no Abandoned refusal, the completion Action recorded as today |
+| `ClosureService`, a renewal due or grace Task | no W5 call, no Abandoned refusal, no completion date asked; the completion Action recorded as today, under the period's key |
 | `IpRenewalCompletion` intake | nothing written; Unavailable (retryable) with its own code, never Refused |
 | `EngineRenewalTaskConfirmation` | NotKnown |
 | `RaiseRenewalHandler`, a period paid by another channel | nothing to add: the handler never runs when it is off |
 
-**The period in the completion Action's key (recommended, not built): on in both states.** With one key in both states, a Task closed while the switch is off and
+**The period in the completion Action's key: on in both states (built; ruled by uac-r2, 2026-12-22).** With one key in both states, a Task closed while the switch is off and
 an IP raise for the same period after it is on meet the same key, so there is one completion Action. If OFF kept today's per-Task key, the later raise would
 file a second Action for the period. The cost is the same as for held intents: that one Action was evaluated while no period was recorded at IP, and an
 Action is evaluated once per run id, so the next period still needs the re-plan above.
@@ -370,8 +370,8 @@ One seeded defect each, in the closure, guard and 405b tests (625), every file r
 
 - **IP's row is missing or not trusted.** Completed: 409, one code for each case, both saying that the renewal record needs correcting before this can be recorded as paid; nothing is written. Another outcome
   closes: the answer (and a repeat's) has `renewalRecordNeedsCorrection: true`, the client says that the record needs correcting and the period is still open, and the log has the stable code. Such a close opens no
-  closure record. When it replaces an open one, that record gets `RunClosure.RenewalRowProblem`, the same code, so it can never read as "checked and unpaid". A repeat whose read of the row fails is not refused; it
-  only leaves the note out.
+  closure record: where none exists, the log line and the answer are what records the row's state (ruled 2026-12-22). When it replaces an open one, that record gets `RunClosure.RenewalRowProblem`, the same code. A
+  repeat whose read of the row fails is not refused; it only leaves the note out.
 - **The period is paid.** Another outcome is told that the fee for this period is already recorded as paid, so this Task can only be closed as Completed.
 - **Closed without a record.** The code and the sentence are true for both ways of getting there, and the way back they name works
   (`ClosedWithoutARecord_ReopenedAndClosedAgain`): a person with Write on the event sets the status to Open in the event side pane, which writes the status pair as that person
@@ -430,3 +430,52 @@ to the Close button. The controls are not the cause, and nothing was changed.
 | a check as the person after the write | 2 |
 | a repeat does not tell IP | 8 |
 | the column guard does not hold the file to reading | 6 |
+
+## 14. After the review of part 1 (2026-12-22)
+
+### What the close does
+
+- **Two people close the period's due and grace Tasks at the same moment.** When W5 refuses the outcome, the close reads IP's row again. A paid row counts as already paid: the close goes on, says so, and the period
+  has one payment and one Action, whichever dates they gave. A row that cannot be read is 503 `renewal_not_recorded`, so the same close again finishes it. Any other row is 422 `renewal_refused`.
+- **Someone else changed the Task or its record in between.** A record that turns out Completed makes the close read the Task again; a Task that is no longer open is 409 `row_changed`. `closed_task_reopened` is only for a
+  Task that is open now.
+- **The date IP gets is the record's.** When this call is not the one that completed the record, the record is read again and its date is used; a record of another outcome or member key is 409 `row_changed`.
+- **IP's row has ended without a payment** (abandoned, not payable or cancelled): closing the Task as Completed is 409 `rules.closure.renewal_ended`, before anything is written. Another outcome closes. On hold is still open.
+- **A repeat reads the Completed record first.** The Task's own completion date can be edited or cleared by a person; it does not block the repeat, and IP and the Action get the record's date. A date in the request must be
+  the record's.
+
+### Rulings
+
+- **The completion Action is keyed on the period in both switch states.** "Exactly as before" for the switch off is amended by this one point: a per-Task key would give the period a second Action once the switch is on
+  (`AnotherOutcomesAction_KeepsThePerTaskKey` holds the key of the other outcomes).
+- **The completion date is the person's.** With the switch on, a first close of a renewal due or grace Task as Completed without a date is 400 `rules.closure.completed_date_required`; nothing is written. The server does not
+  use today, because the date becomes IP's paid date. A repeat needs no date: the record has it. While the switch is off no date reaches IP, so today is used as for every Task.
+- **The state of IP's row on a close as another outcome** is in the log line and the answer. A closure record carries it only when the close replaces an open record.
+
+### The client
+
+`BulkQuickClose` says one of three things about each Task: Closed; Closed, not finished; Not closed. Each has its own count. Retry sends the unfinished Tasks that a retry can finish (`renewal_not_recorded`,
+`completion_not_enqueued`), with the outcome and the date they were sent with. The renewal Tasks that need a date get one date field and are sent again with that date. `QuickCloseButton` shows its date field on the same answer.
+
+### Required before the switch is turned on: Spaarke's own clients
+
+These clients set an event to Completed with the person's own Dataverse update and then report success. Each must send a renewal due or grace Task to the close route (or leave it to the docket task list and say so)
+before the switch is turned on.
+
+| Client | Where |
+|---|---|
+| The event ribbon's bulk complete commands | `src/solutions/EventCommands/sprk_event_ribbon_commands.js:1052,1110`, and the same file in `src/dataverse/solutions/SpaarkeMaster/WebResources/` |
+| The Events page's bulk commands | `src/solutions/EventsPage/src/registerEventHandlers.ts:96,188,197` |
+| The event side pane | `src/solutions/EventDetailSidePane/src/services/eventService.ts:194,374` |
+
+**The slice:** one client task, "renewal Tasks close on the close route", placed before the switch-on row. The plan has no such task yet; the coordinator adds it. The daily check stays the net for a completion made in
+Dataverse itself.
+
+### Guards and test doubles
+
+- `RenewalTaskCloseGuardCensusTests` (ArchTests): every method that sets an event's status through `UpdateEventStatusAsync` or `EventStateColumns`, or writes columns through `UpdateRecordFieldsAsync` or
+  `UpdateExistingRecordFieldsAsync`, asks `RenewalTaskCloseGuard` before the write or is listed with its reason.
+- The test doubles of the close, of IP's row, of the closure record and of the guard's stamp read answer only the columns that were asked for (`ColumnProjection`), as Dataverse does. A column missing from a read set now
+  fails a test.
+- `PATCH /api/v1/child-records/{table}/{id}` does not take `sprk_event`; events reach that core through the filing route (which takes no status) and the decision executors. The test of the switch goes through the
+  executors' own call.
