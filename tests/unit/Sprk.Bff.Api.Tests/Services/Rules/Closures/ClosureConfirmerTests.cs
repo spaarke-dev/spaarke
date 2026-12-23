@@ -194,6 +194,20 @@ public sealed class ClosureConfirmerTests
         (await ConfirmerAsync()).Should().BeNull();
     }
 
+    [Fact(DisplayName = "405f: a held item whose run stored its plan before standingDecision existed is confirmed, and stays confirmed, although a later plan of the same right has the member and another hash")]
+    public async Task APlanStoredBeforeTheMember_IsJudgedByItsOwnRun()
+    {
+        _rig.PlanRaisesRenewal = true;
+        var later = _rig.AddLaterRun("NONE");
+
+        (await ConfirmAsync()).Value.Should().NotBeNull();
+
+        _rig.AddLaterRun("PAY_AUTO").Should().NotBe(later);
+        (await ConfirmerAsync()).Should().Be(ClosureTestRig.Person);
+        var recorded = _rig.ConfirmRuns.Values.Select(r => RulesRunState.TryParse(r.GetAttributeValue<string>(RunRecorder.ResultColumn))?.Confirmation).Single(c => c is not null)!;
+        recorded.PlanHash.Should().NotBe(later, "the confirmation names the creating run's plan, not the newest one");
+    }
+
     // ── Stale confirmations ──
 
     [Theory(DisplayName = "409b binding for 406 must-fire: a confirmation, then the intent restamped, re-opened, re-planned or removed, answers null")]
