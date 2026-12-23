@@ -211,6 +211,13 @@ Describe 'modes' {
     }
 }
 
+Describe 'the PowerShell version (task 405h)' {
+    It 'the script requires PowerShell 7 before it runs anything' {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$null, [ref]$null)
+        $ast.ScriptRequirements.RequiredPSVersion.Major | Should -Be 7
+    }
+}
+
 Describe '-WhatIf: read only, lists what it would create' {
     It 'lists every column, the key and the option as WOULD, and writes nothing' {
         New-Fake
@@ -626,8 +633,9 @@ Describe 'sprk_engineseal is created secured and granted to the writers only (ta
 
     It 'checks the field security before the first write: <Case> stops with exit 2 and writes nothing (must fire)' -TestCases @(
         @{ Case = 'no writer profile'; Change = { $global:Fake.Profiles = @() }; Says = '0 found, expected 1' }
-        @{ Case = 'a member that is not a BFF application user'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'p'; fullname = 'A Person'; applicationid = $null } }; Says = "member 'A Person'" }
-        @{ Case = 'a team as a member'; Change = { $global:Fake.TeamMembers = @([pscustomobject]@{ teamid = 't'; name = 'A Team' }) }; Says = "team 'A Team'" }
+        @{ Case = 'two writer profiles with the same name'; Change = { $global:Fake.Profiles += [pscustomobject]@{ fieldsecurityprofileid = 'second'; name = 'Spaarke Rules Engine Field Writers' } }; Says = "'Spaarke Rules Engine Field Writers': 2 found, expected 1" }
+        @{ Case = 'a member that is not a BFF application user'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'p'; fullname = 'A Person'; applicationid = $null } }; Says = "member 'p', which is not one" }
+        @{ Case = 'a team as a member'; Change = { $global:Fake.TeamMembers = @([pscustomobject]@{ teamid = 't'; name = 'A Team' }) }; Says = "team 't' as a member" }
         @{ Case = 'a BFF application user that is not a member'; Change = { $global:Fake.UserMembers = @($global:Fake.UserMembers[0]) }; Says = '1e40baad-e065-4aea-a8d4-4b7ab273458c is not a member' }
         @{ Case = 'the column there but not secured'; Change = { $global:Fake.Attrs['sprk_event.sprk_engineseal'] = @{ Type = 'String'; Max = 100; IsSecured = $false; IsAuditEnabled = $true } }; Says = 'exists and is not field-secured' }
         @{ Case = 'an incomplete permission of the writers'; Change = { Add-FakePermission $script:WriterId 'Spaarke Rules Engine Field Writers' 4 0 0 }; Says = 'read=4 create=0 update=0, expected' }
@@ -642,6 +650,7 @@ Describe 'sprk_engineseal is created secured and granted to the writers only (ta
             $r = Invoke-Script @{ $mode = $true }
             $r.Exit | Should -Be 2 -Because "$mode : $($r.Out)"
             $r.Out | Should -Match ([regex]::Escape($Says))
+            $r.Out | Should -Not -MatchExactly 'A Person|A Team' -Because 'a member of the profile is named by its id only'
             $global:Fake.Writes.Count | Should -Be 0
         }
     }
@@ -709,11 +718,12 @@ Describe '-Verify part 1, column checks of the seal (task 405h)' {
         @{ Case = 'another profile may read'; Change = { Add-FakePermission 'other' 'Another Profile' 4 0 0 }; Says = "profile 'Another Profile' (other) is granted" }
         @{ Case = 'another profile may update'; Change = { Add-FakePermission 'other' 'Another Profile' 0 0 4 }; Says = "profile 'Another Profile' (other) is granted" }
         @{ Case = 'a custom profile that is only named System Administrator'; Change = { Add-FakePermission 'other' 'System Administrator' 4 4 4 }; Says = "profile 'System Administrator' (other) is granted" }
-        @{ Case = 'a person in the profile'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'p'; fullname = 'A Person'; applicationid = $null } }; Says = "member 'A Person', which is not one of the BFF application users" }
-        @{ Case = 'another application in the profile'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'a'; fullname = 'Other App'; applicationid = '00000000-0000-0000-0000-00000000000a' } }; Says = "member 'Other App', which is not one of the BFF application users" }
-        @{ Case = 'a team in the profile'; Change = { $global:Fake.TeamMembers = @([pscustomobject]@{ teamid = 't'; name = 'A Team' }) }; Says = "team 'A Team' as a member" }
+        @{ Case = 'a person in the profile'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'p'; fullname = 'A Person'; applicationid = $null } }; Says = "member 'p', which is not one of the BFF application users" }
+        @{ Case = 'another application in the profile'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'a'; fullname = 'Other App'; applicationid = '00000000-0000-0000-0000-00000000000a' } }; Says = "member 'a', which is not one of the BFF application users" }
+        @{ Case = 'a team in the profile'; Change = { $global:Fake.TeamMembers = @([pscustomobject]@{ teamid = 't'; name = 'A Team' }) }; Says = "team 't' as a member" }
         @{ Case = 'a BFF application user missing from the profile'; Change = { $global:Fake.UserMembers = @($global:Fake.UserMembers[1]) }; Says = 'BFF application 5967251e-171c-46fe-a6c2-ef843c90309d is not a member' }
         @{ Case = 'no writer profile'; Change = { $global:Fake.Profiles = @() }; Says = "'Spaarke Rules Engine Field Writers': 0 found" }
+        @{ Case = 'two writer profiles with the same name'; Change = { $global:Fake.Profiles += [pscustomobject]@{ fieldsecurityprofileid = 'second'; name = 'Spaarke Rules Engine Field Writers' } }; Says = "'Spaarke Rules Engine Field Writers': 2 found, expected 1" }
         @{ Case = 'the column shared on a record'; Change = { $global:Fake.Shares.Add([pscustomobject]@{ attributeid = 'id-of-sprk_event.sprk_engineseal' }) }; Says = 'sprk_event.sprk_engineseal is shared on single records (1 ' }
         @{ Case = 'shares that cannot be read'; Change = { $global:Fake.Fail['^GET principalobjectattributeaccessset'] = 'denied' }; Says = 'column checks: FAIL. ERROR' }
         @{ Case = 'no metadata id to ask for shares with'; Change = { $global:Fake.NoMetadataId = $true }; Says = 'the metadata id of sprk_event.sprk_engineseal could not be read' }
@@ -724,7 +734,21 @@ Describe '-Verify part 1, column checks of the seal (task 405h)' {
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'Part 1, column checks: FAIL'
         $r.Out | Should -Match ([regex]::Escape($Says))
+        $r.Out | Should -Not -MatchExactly 'A Person|Other App|A Team' -Because 'a member of the profile is named by its id only'
         $r.Out | Should -Match 'Part 2, start of sealing: PASS'
+    }
+
+    It 'says for which account the answer counts, whatever the answer is, and a PASS is what that account reads' {
+        $condition = 'counts only when the signed-in account is a System Administrator of this environment'
+        $pass = Invoke-Script @{ Verify = $true }
+        $pass.Exit | Should -Be 0 -Because $pass.Out
+        $pass.Out | Should -Match $condition
+        $pass.Out | Should -Match 'Part 1, column checks: PASS\. .*, as the signed-in account reads them\.'
+        $pass.Out | Should -Match 'Part 2, start of sealing: PASS\. .*, as the signed-in account reads it\.'
+        (Invoke-Script @{ RecordSealStart = $true }).Out | Should -Match $condition
+        $global:Fake.Permissions.Clear()
+        (Invoke-Script @{ Verify = $true }).Out | Should -Match $condition
+        (Invoke-Script @{ RecordSealStart = $true }).Out | Should -Match $condition
     }
 
     It 'fails when the column is missing, and does not judge the start then (must fire)' {
@@ -819,6 +843,9 @@ Describe '-RecordSealStart records the start once per environment (task 405h)' {
     }
 
     It '-Apply creates the definition in the solution, with no default and no value' {
+        New-Fake -NoStart
+        $null = Invoke-Script @{ Apply = $true }
+        @($global:Fake.Writes | Where-Object { $_ -like 'definition *' }) | Should -Be @('definition sprk_RulesSealStartedOn solution=SpaarkeMaster')
         $global:Fake.Definitions.Count | Should -Be 1
         $global:Fake.Definitions[0].type | Should -Be 100000000
         $global:Fake.Definitions[0].defaultvalue | Should -BeNullOrEmpty
@@ -868,6 +895,19 @@ Describe '-RecordSealStart records the start once per environment (task 405h)' {
         $global:Fake.Attrs.Remove('sprk_event.sprk_engineseal')
         (Invoke-Script @{ RecordSealStart = $true }).Exit | Should -Be 1
         $global:Fake.Writes.Count | Should -Be 0
+    }
+
+    It 'writes nothing while the definition is not as required and there is no value row: <Case> (must fire)' -TestCases @(
+        @{ Case = 'a default value'; Change = { $global:Fake.Definitions[0].defaultvalue = '2027-01-05T09:30:15Z' }; Says = 'has a default value' }
+        @{ Case = 'another type'; Change = { $global:Fake.Definitions[0].type = 100000001 }; Says = 'has type 100000001' }
+        @{ Case = 'two definitions'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-2'; type = 100000000; defaultvalue = $null }) }; Says = '2 environment variable definitions' }
+    ) {
+        & $Change
+        $r = Invoke-Script @{ RecordSealStart = $true }
+        $r.Exit | Should -Be 1
+        @($global:Fake.Calls | Where-Object { $_ -eq 'POST environmentvariablevalues' }).Count | Should -Be 0
+        $r.Out | Should -Match ([regex]::Escape($Says))
+        $r.Out | Should -Match 'Nothing was written'
     }
 
     It 'never replaces a value that is there but not valid (must fire)' {

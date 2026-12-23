@@ -125,7 +125,8 @@
 .PARAMETER Verify
     Read-only check with a pass / fail exit code; names every gap. Two parts, each reported on its own: 1 the column checks (columns,
     key, option, field security), 2 the start of sealing. Part 2 is judged only when sprk_engineseal exists. Before the start is
-    recorded, part 2 is the only part that may fail. Cannot be combined with another mode.
+    recorded, part 2 is the only part that may fail. Run it as a System Administrator of the environment: the answer counts only for
+    such an account. The script says so in its output and does not check the account. Cannot be combined with another mode.
 
 .PARAMETER PlanOnly
     Prints the full plan (every column with its type, the alternate key, the option) and exits 0. Makes NO connection: no token, no
@@ -143,9 +144,11 @@
     Pattern: scripts/ebilling/Deploy-EbillingFirmDescriptionColumn.ps1 (modes) and Deploy-EbillingRuleTypeOptions.ps1 (option insert);
     scripts/Set-AccessInheritanceSchema.ps1 (a column created already secured, and left secured when its grant fails).
     Order: Deploy-RulesPolicyStoreSchema.ps1 -Apply runs first in a new environment, because it creates the writer profile.
-    Auth: the operator's own az CLI identity. No secrets.
+    Needs PowerShell 7 (pwsh). Auth: the operator's own az CLI identity. No secrets.
     Exit codes: 0 = pass / done, 1 = a gap or an error, 2 = escalation (a conflicting existing item).
 #>
+
+#Requires -Version 7.0
 
 using module ..\ebilling\EbillingSchema.psm1
 
@@ -190,6 +193,9 @@ $SealStartVariable = 'sprk_RulesSealStartedOn'
 $SealStartValueId = '405b5ea1-0000-4000-8000-000000000001'
 $EnvironmentVariableString = 100000000
 $SealStartTolerance = [timespan]::FromMinutes(1)
+# What -Verify and -RecordSealStart say about their own answer. No role check: a role can also be held through a team, and an account's
+# own read of its roles is no proof of what else it may read.
+$CallerStatement = 'The answer below counts only when the signed-in account is a System Administrator of this environment. This script does not check the account.'
 
 # The closed list of columns. One source for -PlanOnly, -WhatIf / -Apply and -Verify.
 # Kind: String (Max), Memo (Max), Choice (Labels, values 100000000 upward in this order), Lookup (self-lookup to sprk_event).
@@ -436,7 +442,7 @@ function Assert-ExistingChoicesMatch {
 # -- Field security (task 405h) -----------------------------------------------------------------------------------------------
 
 # The writer profile's row and every way it is not exactly as required (one profile; its members exactly the BFF application users).
-# Read only.
+# A member is named by its id only. Read only.
 function Get-WriterProfile {
     $problems = [System.Collections.Generic.List[string]]::new()
     $found = @((Invoke-Dv "fieldsecurityprofiles?`$select=fieldsecurityprofileid,name&`$filter=name eq '$WriterProfileName'").value)
@@ -445,15 +451,15 @@ function Get-WriterProfile {
         return @{ Id = $null; Problems = $problems }
     }
     $id = "$($found[0].fieldsecurityprofileid)"
-    $users = @((Invoke-Dv "fieldsecurityprofiles($id)/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid").value)
+    $users = @((Invoke-Dv "fieldsecurityprofiles($id)/systemuserprofiles_association?`$select=systemuserid,applicationid").value)
     foreach ($appId in $BffApplicationIds) {
         if (@($users | Where-Object { "$($_.applicationid)".ToLowerInvariant() -eq $appId }).Count -eq 0) { $problems.Add("BFF application $appId is not a member of '$WriterProfileName'") }
     }
     foreach ($u in $users) {
-        if ("$($u.applicationid)".ToLowerInvariant() -notin $BffApplicationIds) { $problems.Add("'$WriterProfileName' has member '$($u.fullname)', which is not one of the BFF application users") }
+        if ("$($u.applicationid)".ToLowerInvariant() -notin $BffApplicationIds) { $problems.Add("'$WriterProfileName' has member '$($u.systemuserid)', which is not one of the BFF application users") }
     }
-    foreach ($t in @((Invoke-Dv "fieldsecurityprofiles($id)/teamprofiles_association?`$select=teamid,name").value)) {
-        $problems.Add("'$WriterProfileName' has team '$($t.name)' as a member; only the BFF application users may be members")
+    foreach ($t in @((Invoke-Dv "fieldsecurityprofiles($id)/teamprofiles_association?`$select=teamid").value)) {
+        $problems.Add("'$WriterProfileName' has team '$($t.teamid)' as a member; only the BFF application users may be members")
     }
     return @{ Id = $id; Problems = $problems }
 }
@@ -721,6 +727,7 @@ if ($PlanOnly) {
 
 if ($Verify -or $RecordSealStart) {
     Write-Host ("Environment: {0}   Mode: {1}" -f $EnvironmentUrl, $(if ($Verify) { 'VERIFY (read only)' } else { 'RECORD THE START OF SEALING' }))
+    Write-Host $CallerStatement -ForegroundColor Yellow
     Write-Host ""
 
     # Part 1: the column checks. A read that fails is a failure of the part, never a pass.
@@ -730,7 +737,7 @@ if ($Verify -or $RecordSealStart) {
         if (-not (Get-DvOrNull "EntityDefinitions(LogicalName='$Table')?`$select=LogicalName" -Retries 4)) { throw "$Table does not exist in $EnvironmentUrl." }
         $gaps = Get-SchemaGaps
         if ($gaps.Count -eq 0) {
-            Write-Host "Part 1, column checks: PASS. $($Specs.Count) columns, alternate key $IntentKeySchema (Active), $SourceColumn option $EngineValue and the field security of $(($SecuredSpecs | ForEach-Object { $_.Column }) -join ', ') are as specified." -ForegroundColor Green
+            Write-Host "Part 1, column checks: PASS. $($Specs.Count) columns, alternate key $IntentKeySchema (Active), $SourceColumn option $EngineValue and the field security of $(($SecuredSpecs | ForEach-Object { $_.Column }) -join ', ') are as specified, as the signed-in account reads them." -ForegroundColor Green
         } else {
             Write-Host "Part 1, column checks: FAIL. GAPS:" -ForegroundColor Red
             foreach ($g in $gaps) { Write-Host "  $g" -ForegroundColor Red }
@@ -756,7 +763,7 @@ if ($Verify -or $RecordSealStart) {
             $start = Get-SealStartState
             $startGaps = Get-SealStartGaps $start
             foreach ($g in $startGaps) { Write-Host "Part 2, start of sealing: FAIL. $g" -ForegroundColor Red }
-            if ($startGaps.Count -eq 0) { $startPass = $true; Write-Host "Part 2, start of sealing: PASS. Recorded: $($start.Values[0].value)" -ForegroundColor Green }
+            if ($startGaps.Count -eq 0) { $startPass = $true; Write-Host "Part 2, start of sealing: PASS. Recorded: $($start.Values[0].value), as the signed-in account reads it." -ForegroundColor Green }
         }
     } catch {
         Write-Host "Part 2, start of sealing: FAIL. It could not be read: $($_.Exception.Message)" -ForegroundColor Red

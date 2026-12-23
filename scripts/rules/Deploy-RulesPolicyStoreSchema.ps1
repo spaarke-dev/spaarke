@@ -273,7 +273,7 @@ function Test-ProfilePreconditions {
             else { $problems.Add("BFF application user '$($u.fullname)' is NOT a member of '$WriterProfileName': the engine could neither write nor READ the release columns (a secured column reads as null)") }
         }
         foreach ($m in $members | Where-Object { $_.systemuserid.ToString().ToLowerInvariant() -notin $allowed }) {
-            $problems.Add("'$WriterProfileName' has member '$($m.fullname)', not a BFF application user - the membership IS the lock")
+            $problems.Add("'$WriterProfileName' has member '$($m.systemuserid)', not a BFF application user - the membership IS the lock")
         }
         foreach ($tm in @((Invoke-Dv "fieldsecurityprofiles($id)/teamprofiles_association?`$select=teamid,name").value)) {
             $problems.Add("'$WriterProfileName' has TEAM '$($tm.name)' as a member - every member of it could write the release columns")

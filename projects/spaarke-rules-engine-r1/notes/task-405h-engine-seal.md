@@ -33,7 +33,7 @@ One start, recorded once. A start is valid only when all of these hold:
 7. it differs from the row's `createdon` by at most one minute, either way;
 8. the row's `overriddencreatedon` is empty.
 
-`-Verify` and `-RecordSealStart` use one function for this, `Get-SealStartGaps`, which names each point that does not hold.
+`-Verify` and `-RecordSealStart` use one function for this, `Get-SealStartGaps`, which names each point that does not hold. It takes the points in order: when point 1 does not hold it names only that, and the points about the row are judged once point 1 holds.
 
 Requirement for every reader in slices 2 to 4: use the same eight points. Without a valid start (also when it cannot be read), the reader fails closed with its own code and logs an error. Rows older than the start are then not treated as fine.
 
@@ -43,14 +43,18 @@ Nobody adds the value to a solution in the maker portal. The solution holds the 
 
 ### Repairing a start that is not valid
 
-The scripts never replace or delete a value. A repair is done by hand, in this order:
+The scripts never replace or delete a value. A repair is done by hand, in this order, with the commands as written under "Live commands":
 
 1. The owner's go in uac-r2's session, with the reason. Record the old row's value, `createdon` and `modifiedon` first, outside git.
-2. Stop the engine jobs. They stay stopped until step 6 is done.
-3. Before anything is deleted, list every engine row created since the earliest known start that has no valid seal. Settle or record each one.
-4. Delete the value row by hand. The script has no switch for it.
-5. Run `-RecordSealStart`, then `-Verify`. Both parts must PASS.
-6. The daily check reports that the start changed. A person confirms it against the record of step 1. Then start the jobs.
+2. Stop the engine jobs. They stay stopped until step 3 ends the repair or step 7 is done.
+3. If point 1 does not hold, correct the definition first, in place. Delete neither the definition nor the value row. Then run `-Verify`, which now judges the row as well:
+   - Both parts PASS and the start is the one of step 1: the repair ends here. The recorded start stands and its row is kept. Start the jobs.
+   - Part 2 names other points: go on with step 4.
+   - Anything else, or a definition that cannot be corrected in place: stop and ask uac-r2.
+4. Before anything is deleted, list every engine row created since the earliest known start that has no valid seal. Settle or record each one.
+5. Delete the value row by hand, only when point 1 holds and another point does not. The script has no switch for it.
+6. Run `-RecordSealStart`, then `-Verify`. Both parts must PASS.
+7. The daily check reports that the start changed. A person confirms it against the record of step 1. Then start the jobs.
 
 Rows from before the repair keep their own seal and are verified by it. The start decides only how a row without a seal is reported; it never makes such a row trusted. A use of the start for anything else in slices 2 to 4 goes to uac-r2 before it is built.
 
@@ -74,9 +78,11 @@ In a new environment `Deploy-RulesPolicyStoreSchema.ps1 -Apply` therefore runs b
 | Part | Passes when | Fails when |
 |---|---|---|
 | 1, column checks | every column, the key and the option are as planned, and the field security is exactly as required above | anything differs, or a read fails |
-| 2, start of sealing | the start is valid, as defined above | any of the eight points does not hold (each is named), or a read fails |
+| 2, start of sealing | the start is valid, as defined above | any of the eight points does not hold (named as described above), or a read fails |
 
 Part 2 is judged only when the column exists. Each part is reported on its own line. The exit code is 0 only when both pass.
+
+The answer counts only for a System Administrator of the environment. `-Verify` and `-RecordSealStart` say so on every run, before the first part, and a PASS says "as the signed-in account reads". The script does not check the account: a role can also be held through a team, so a small check would not be certain.
 
 `-RecordSealStart` runs part 1 itself and is refused until it passes. It does not depend on part 2. It says `RECORDED` or `ALREADY RECORDED` only when the stored start is valid; otherwise it names what is wrong and exits 1. It never replaces or deletes a value. It sends the create once: after a failure, run it again, and it takes the time of that moment.
 
@@ -95,8 +101,14 @@ All in `tests/scripts/Deploy-RulesEventSchema.Tests.ps1`, against an in-memory D
 | The column shared on a record, or shares not readable | "fails in part 1 only, and names it"; before a write: "checks the field security before the first write" and "asks for shares before the first write only when the column exists ..." |
 | Only the start missing: column checks pass and `-RecordSealStart` works | "runs when the missing start is the only thing -Verify reports ..." |
 | A failed grant leaves the column secured | "a failed grant stops with exit 1 and leaves the column secured ..." |
+| Two writer profiles with the same name | "checks the field security before the first write" and "fails in part 1 only, and names it" |
+| A member of the profile is named by its id only | the same two tests; for the neighbour script "stops (exit 2, nothing written) when the writer profile exists with a human member" |
+| The output says for which account the answer counts | "says for which account the answer counts, whatever the answer is ..." |
+| The script requires PowerShell 7 | "the script requires PowerShell 7 before it runs anything" |
 | Created already secured | "the create request itself secures and audits the column ..." |
 | Start written once, also after a rollback and redeploy | "a second run keeps the first time ..."; "two runs at once record one time ..." |
+| `-RecordSealStart` writes nothing while the definition is not as required | "writes nothing while the definition is not as required and there is no value row", one case each |
+| The definition is created in the solution | "-Apply creates the definition in the solution, with no default and no value" |
 | `-RecordSealStart` refused before the column checks pass | "is refused until the column checks pass, and writes nothing" |
 | No BFF code writes the variable; the solution folder has no default and no value | "the start of sealing in the repository", with controls |
 | A re-run changes nothing | "a second run creates nothing and changes nothing (idempotent)" |
@@ -126,32 +138,33 @@ All in `tests/scripts/Deploy-RulesEventSchema.Tests.ps1`, against an in-memory D
 
 ### Live commands
 
-Run from the repository root, signed in with `az login` as a System Administrator of the environment. Outside DEV, add `-EnvironmentUrl <url>` and `-BffApplicationIds <that environment's ids>` to every command.
+Run from the repository root in PowerShell 7 (`pwsh`), signed in with `az login` as a System Administrator of the environment. Every command names its environment with `-EnvironmentUrl`, on DEV too: without it, `$env:DATAVERSE_URL` decides. Put the environment's own URL for `<url>` (DEV: `https://spaarkedev1.crm.dynamics.com`) and check it in the `Environment:` line of the output. Outside DEV, also add `-BffApplicationIds <that environment's ids>` to every command.
 
 | Step | Command | Expected |
 |---|---|---|
 | 1 | Count the rows of `sprk_event` with `sprk_source` = 5 | Outside DEV: 0, otherwise stop for a ruling |
-| 2a | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -WhatIf` | exit 0. On an environment that has the earlier columns, `created : 3`: the column, its permission and the definition |
-| 2b | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Apply` | exit 0, `CREATED sprk_engineseal`, `GRANTED`, `CREATED environment variable definition`, `created : 3` |
-| 2c | the same `-Apply` again | exit 0, `created : 0`, `skipped : 28` |
-| 3 | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Verify` | exit 1. `Part 1, column checks: PASS`, and `Part 2, start of sealing: FAIL. the start of sealing is not recorded`. Any other failure stops the rollout. |
+| 2a | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -WhatIf -EnvironmentUrl <url>` | exit 0. On an environment that has the earlier columns, `created : 3`: the column, its permission and the definition |
+| 2b | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Apply -EnvironmentUrl <url>` | exit 0, `CREATED sprk_engineseal`, `GRANTED`, `CREATED environment variable definition`, `created : 3` |
+| 2c | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Apply -EnvironmentUrl <url>` again | exit 0, `created : 0`, `skipped : 28` |
+| 3 | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Verify -EnvironmentUrl <url>` | exit 1. `Part 1, column checks: PASS`, and `Part 2, start of sealing: FAIL. the start of sealing is not recorded`. Any other failure stops the rollout. |
 | 4, 5 | Stop the engine jobs; deploy the sealing build (slices 2 to 4) | the old process has stopped |
-| 6a | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -RecordSealStart` | exit 0, `RECORDED: sealing started on <UTC time>` |
-| 6b | the same command again | exit 0, `ALREADY RECORDED`, the same time. If 6a or 6b ends with exit 1 and `there is no valid start of sealing`, stop: the named points need an owner decision (see "Repairing a start that is not valid"; first L2 for `was modified after it was created`). The one exception is `is in the future` straight after 6a: wait a few seconds and run it again. |
-| 6c | `-Verify` | exit 0, both parts PASS |
+| 6a | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -RecordSealStart -EnvironmentUrl <url>` | exit 0, `RECORDED: sealing started on <UTC time>` |
+| 6b | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -RecordSealStart -EnvironmentUrl <url>` again | exit 0, `ALREADY RECORDED`, the same time. If 6a or 6b ends with exit 1 and `there is no valid start of sealing`, stop: the named points need an owner decision (see "Repairing a start that is not valid"; first L2 for `was modified after it was created`). The one exception is `is in the future` straight after 6a: wait a few seconds and run it again. |
+| 6c | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Verify -EnvironmentUrl <url>` | exit 0, both parts PASS |
 | 7, 8 | Create and check one engine row (L4); start the jobs | see the task's deployment order |
 
 After step 3, export the solution source and review it as a separate change.
 
 ### Rollback
 
-- Schema: nothing to roll back. The column is optional and unused by an older build. Never un-secure it. If the grant failed, fix the cause and run `-Apply` again.
+- Schema: nothing to roll back. The column is optional and unused by an older build. Never un-secure it. If the grant failed, fix the cause and run step 2b again.
 - Build: after a rollback to a build that does not seal, the engine jobs stay off until a sealing build is back.
 - Start of sealing: a rollback, a redeploy or a later sealing build does not change it and does not record it again.
 
 ### Proof
 
-- `tests/scripts/Deploy-RulesEventSchema.Tests.ps1` (Pester 5.7.1): 121 passed, 0 failed.
+- `tests/scripts/Deploy-RulesEventSchema.Tests.ps1` (Pester 5.7.1): 128 passed, 0 failed. `tests/scripts/Deploy-RulesPolicyStoreSchema.Tests.ps1`: 7 passed, 0 failed.
 - First version of slice 1, against the script as it was before this task: 63 of its 97 tests failed.
 - Seeded defects, one at a time, each caught by at least one test: 21 for the first version (secured create, read-back, checks before the first write, the grant, each column check, the start of sealing, `-RecordSealStart`) and 21 for the rule for a valid start and the shares (each point left out, the limits of one minute and of Dataverse's own time from both sides, the create sent more than once, shares ignored by `-Verify` or by `-Apply`, shares not filtered on the column), and 3 for `overriddencreatedon` (not asked for, its value ignored, its absence from the answer ignored).
+- Review fixes: 15 more seeds, one at a time, each caught (a member named by its name, alone or beside its id, in both scripts; the solution header; the check of the definition before the value is written; two profiles with the same name; the PowerShell version; the statement about the account and the wording of each PASS).
 - `ScriptMetadataStrongConsistencyGuardTests` (2 tests) passes; it covers scripts that read `IsSecured`.
