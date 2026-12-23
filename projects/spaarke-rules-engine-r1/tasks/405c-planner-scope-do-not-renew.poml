@@ -67,7 +67,7 @@
     <criterion testable="true">A missing renewalScope plans nothing and reports the missing fact.</criterion>
     <criterion testable="true">DO_NOT_RENEW for the period gives RaiseRenewal, exactly one closed record Task marked DoNotPayRecord, and the ordinary /due and /grace marked OpenTasks, with no /instruction; one execution creates one side at most; a period below fromPeriod is planned as today.</criterion>
     <criterion testable="true">The record Task is stored closed, Abandoned, closed by the system; a second delivery creates nothing; the miss sweep and open-work queries do not return it.</criterion>
-    <criterion testable="true">A refused period (for example ip_renewal.after_abandon) creates no record Task.</criterion>
+    <criterion testable="true">A period the IP record refuses (W3, for example ip_renewal.after_abandon) creates neither side, and the run records the refusal. A period it takes without confirming the abandonment gets the open Tasks.</criterion>
     <criterion testable="true">Abandon, reversal, payment and hold plan as the latest-decision constraint says.</criterion>
     <criterion testable="true">The projection matches the plan for OFF, MONITOR_ONLY and DO_NOT_RENEW.</criterion>
     <criterion testable="true">Every existing golden plan is unchanged; a plan stored without the new field still loads and executes.</criterion>

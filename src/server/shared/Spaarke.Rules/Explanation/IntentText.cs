@@ -147,7 +147,7 @@ internal static class IntentText
     };
 
     private const string AlternativeExceptions =
-        "Open Tasks of this plan that already exist are kept, and the record is then not created. If the period is already finished in the IP record, the IP module refuses it or cannot answer, or a setting holds Tasks for a person to confirm, neither is created. A later execution may find another answer, so both can come to exist";
+        "Open Tasks of this plan that already exist are kept, and the record is then not created. If the period is already finished in the IP record, or the IP module refuses the period or cannot answer, neither is created. Where a setting holds Tasks for a person to confirm, the record is not created, and an open Task is created only when that person confirms it. A later execution may find another answer, so both can come to exist";
 
     /// <summary>
     /// The due date and, when the intent carries the roll data, the roll as a sentence: "Due Monday 1 Mar 2027. Computed 28 Feb 2027,
