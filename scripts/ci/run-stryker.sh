@@ -167,6 +167,23 @@ jq -n \
 echo "Stryker config for ${label}:"
 cat "$cfg"
 
+# Full paths for the compiler (#1821). Most tests here are compiled from other folders through
+# `<Compile Include="..\..\integration\...">`, and Stryker 5.0.0 keeps such a file under the
+# un-normalised path (".../Sprk.Bff.Api.Tests/../../integration/..."). After the initial test run it
+# matches each test to its file by comparing that path with the one test discovery reports, which
+# has no "..": no linked file ever matches, and it falls back to walking every test file's syntax
+# tree once per test. Measured 2026-12-23 on 4,244 selected tests: about 80 of the job's 190 minutes
+# on the runner (the night was cancelled), and locally still running after 19 min against 2 min 40 s
+# with the paths made full. The targets file is read by this run only: MSBuild imports the file this
+# property names after Microsoft.Common.targets, and an environment variable is an MSBuild property.
+targets="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/stryker-compile-full-paths.targets"
+if [ ! -f "$targets" ]; then
+  echo "::error::missing $targets"
+  exit 1
+fi
+if command -v cygpath >/dev/null 2>&1; then targets="$(cygpath -w "$targets")"; fi
+export CustomAfterMicrosoftCommonTargets="$targets"
+
 cfg_rel="$(realpath --relative-to="$test_dir" "$cfg")"
 (
   cd "$test_dir"
@@ -177,6 +194,12 @@ report="$(find "$out" -name 'mutation-report.json' | sort | tail -1)"
 if [ -z "$report" ]; then
   echo "::error::Stryker finished but wrote no mutation-report.json under $out"
   exit 1
+fi
+# Must-not-regress check for the full-path import above: a test file still keyed by a ".." path
+# means Stryker is back on its per-test search of the whole test project.
+linked="$(jq -r '(.testFiles // {}) | keys[]' "$report" | grep -c '[/\\]\.\.[/\\]' || true)"
+if [ "$linked" != "0" ]; then
+  echo "::warning::Stryker recorded ${linked} test file(s) under an un-normalised '..' path: scripts/ci/stryker-compile-full-paths.targets is not taking effect, so the run pays the per-test file search again (#1821)."
 fi
 echo "$report" > "$out/report.path"
 echo "Report: $report"
