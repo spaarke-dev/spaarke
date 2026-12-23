@@ -1,0 +1,382 @@
+/**
+ * docketClosingService - the three closure routes of the docketing rules engine, as one injected client
+ * (spaarke-rules-engine-r1 task 602, FR-19; the routes are task 409's `Api/Rules/RulesClosuresEndpoints.cs`).
+ *
+ *   POST /api/rules/tasks/{taskId}/close     { outcome, rightId, completedDate? }   200 TaskCloseResponse
+ *   POST /api/rules/tasks/close-bulk         { items: [{ taskId, outcome, rightId, completedDate? }] }   200 TaskBulkCloseResponse
+ *   POST /api/rules/tasks/{taskId}/confirm   { rightId }                             200 TaskConfirmResponse
+ *
+ * The client never decides access or whether a close is allowed: the BFF does (the caller's Write on each Task, the Task type's
+ * outcomes, decision and mandatory members). This module sends the request and turns the answer into one of two shapes. It never throws:
+ *   - `{ ok: true, value }` when the server answered 200;
+ *   - `{ ok: false, status, errorCode, message }` for everything else, where `message` is one of the fixed plain sentences below,
+ *     chosen from the status and the problem's `errorCode` / `reasonCode`, never the server's own `detail` (ADR-015: it may name a record).
+ *
+ * A failure reaches here two ways and both are handled (`utils/thrownFetchError.ts`): the injected `@spaarke/auth` fetch THROWS an
+ * `ApiError` (or an `AuthError` once its 401 retries are spent), and a fetch that returns failures RETURNS a non-2xx `Response`.
+ *
+ * ADR-012 / ADR-028: the fetch is injected; this package holds no token and no host. ADR-015: the log carries ids, the status and the
+ * code only. User wording: the outcome `Missed` is never shown; the person reads "Date passed" (`outcomeLabel`).
+ */
+
+import type { ResponseFetchFn } from '../../utils/fetchTypes';
+import { isApiError, isAuthFailure, problemOf } from '../../utils/thrownFetchError';
+
+// -------------------------------------------------------------------------------------------------------------------------------
+// Contracts (the server's records, camelCase on the wire)
+// -------------------------------------------------------------------------------------------------------------------------------
+
+/** What the Task's completion Action is doing: `Enqueued`, `AlreadyRecorded` or `NothingToRecord` (the server's words). */
+export type DocketCompletionState = string;
+
+/** `TaskCloseResponse`. */
+export interface DocketCloseResult {
+  taskId: string;
+  outcome: string;
+  /** The status the Task is in (`Completed` or `Closed`). */
+  status: string;
+  siblingsClosed: number;
+  siblingsAwaitingConfirmation: number;
+  completion: DocketCompletionState;
+  completionActionId?: string | null;
+  /** True when the Task was already closed with this outcome: nothing was written. */
+  repeated: boolean;
+  siblingsNotClosed?: number;
+  siblingsNotClosedCode?: string | null;
+}
+
+/** `TaskConfirmResponse`. */
+export interface DocketConfirmResult {
+  taskId: string;
+  confirmationState: string;
+  /** True when the item was already confirmed: nothing was written and nothing was created twice. */
+  repeated: boolean;
+  /** Set (with a code) when the Task was confirmed but blank assignee slots were not filled because of a fault. */
+  assigneesNotFilled?: string | null;
+}
+
+/** One Task of a bulk close. */
+export interface DocketBulkItem {
+  taskId: string;
+  outcome: string;
+  rightId: string;
+  completedDate?: string;
+}
+
+/** `TaskBulkCloseItemResult.result`. */
+export type DocketBulkItemOutcome = 'succeeded' | 'forbidden' | 'notFound' | 'failed';
+
+/** One item's answer in a bulk close. */
+export interface DocketBulkItemResult {
+  taskId: string | null;
+  result: DocketBulkItemOutcome;
+  status: number;
+  errorCode?: string | null;
+  close?: DocketCloseResult | null;
+}
+
+/** `TaskBulkCloseResponse`. */
+export interface DocketBulkResult {
+  items: DocketBulkItemResult[];
+  succeeded: number;
+  failed: number;
+}
+
+export interface DocketCloseRequest {
+  taskId: string;
+  outcome: string;
+  /** The right the Task is about; the server confirms it is the Task's own source Action's. */
+  rightId: string;
+  /** `yyyy-MM-dd`; today in the caller's time zone when absent. */
+  completedDate?: string;
+}
+
+export interface DocketConfirmRequest {
+  itemId: string;
+  rightId: string;
+}
+
+/** A failed call: the status (null when no answer arrived), the stable code when the server gave one, and the plain sentence to show. */
+export interface DocketFailure {
+  ok: false;
+  status: number | null;
+  errorCode: string | null;
+  message: string;
+}
+
+export type DocketCall<T> = { ok: true; value: T } | DocketFailure;
+
+/** The injected closing client the three components take. */
+export interface DocketClosingService {
+  close(request: DocketCloseRequest): Promise<DocketCall<DocketCloseResult>>;
+  closeBulk(items: readonly DocketBulkItem[]): Promise<DocketCall<DocketBulkResult>>;
+  confirm(request: DocketConfirmRequest): Promise<DocketCall<DocketConfirmResult>>;
+}
+
+// -------------------------------------------------------------------------------------------------------------------------------
+// User wording
+// -------------------------------------------------------------------------------------------------------------------------------
+
+/** The wire name of the outcome a Task type can be closed with, to the words a person reads. `Missed` is never shown (owner 2026-12-12). */
+const OUTCOME_LABELS: Readonly<Record<string, string>> = {
+  completed: 'Completed',
+  extended: 'Extended',
+  waived: 'Waived',
+  abandoned: 'Abandoned',
+  missed: 'Date passed',
+  notapplicable: 'Not applicable',
+};
+
+/** Words for an outcome code. An outcome this build does not know is shown as the server named it (never a number, never invented). */
+export function outcomeLabel(outcome: string): string {
+  return OUTCOME_LABELS[outcome.replace(/[\s_-]/g, '').toLowerCase()] ?? outcome;
+}
+
+export const SIGN_IN_MESSAGE = 'Your sign-in has expired. Sign in again and retry.';
+export const NO_ANSWER_MESSAGE = 'The server could not be reached. Check your connection and try again.';
+export const TRY_AGAIN_MESSAGE = 'This could not be done right now. Try again.';
+const NOT_AVAILABLE_MESSAGE =
+  "This item isn't available to you. It may have been removed, or you may not have access to it.";
+
+/** Plain sentence per documented `errorCode` (the closure routes, task 409). Keys are the server's stable codes. */
+const CODE_MESSAGES: Readonly<Record<string, string>> = {
+  // Request shape
+  'rules.closure.invalid_request': 'This request is incomplete. Reload the page and try again.',
+  'rules.closure.invalid_outcome': 'That outcome is not one a Task can be closed with.',
+  'rules.close.outcome_not_in_catalog': "This kind of Task can't be closed with that outcome. Pick another outcome.",
+  'rules.close.task_type_not_in_catalog':
+    "This kind of Task isn't in the rules now in use, so it can't be closed here.",
+  'rules.closure.future_completion': "A completion date can't be in the future.",
+  'rules.closure.completion_before_task': "A completion date can't be before the Task was created.",
+  'rules.closure.completed_date_mismatch':
+    'This Task is already closed with this outcome on another date. Use that date, or leave the date empty.',
+  'rules.closure.bulk_over_cap': 'Too many Tasks were selected for one bulk close. Select fewer and try again.',
+  // What a quick close may not do
+  'rules.closure.decision_member': 'This Task needs a decision. Open it in the decision flow instead.',
+  'rules.closure.needs_confirm': 'This Task can be closed here only as Completed. Other outcomes need a confirmation.',
+  'rules.closure.not_engine_task': "This item wasn't created by the rules engine, so it can't be closed here.",
+  'rules.closure.no_source_action': "This item isn't linked to the record it came from, so it can't be closed here.",
+  'rules.closure.no_task_type': "This Task has no type, so it can't be closed here.",
+  'rules.closure.member_unknown': "How this Task closes isn't known, so it can't be closed here.",
+  'rules.closure.block_mismatch': "How this Task closes isn't known, so it can't be closed here.",
+  'rules.closure.stamp_mismatch': "This item doesn't match the record it came from, so it can't be changed here.",
+  'rules.closure.block_plan_untrusted': "This Task's group couldn't be checked, so it can't be closed here.",
+  'rules.closure.write_refused': "This item can't be changed right now.",
+  // Access
+  'rules.closure.sibling_not_writable':
+    "Closing this Task also closes other Tasks in its group, and you can't change all of them.",
+  'rules.closure.source_action_not_writable':
+    'You need permission to change the Action this item came from. Ask someone who can change that Action.',
+  'rules.closure.not_found': NOT_AVAILABLE_MESSAGE,
+  // State
+  'rules.closure.already_closed': 'This Task is already closed with another outcome.',
+  'rules.closure.row_changed': 'This item changed while you were working on it. Reload it and try again.',
+  'rules.closure.not_pending': 'This item is no longer waiting to be confirmed.',
+  'rules.closure.not_confirmable': 'This item is waiting for a person to review it, so it is not confirmed here.',
+  'rules.closure.plan_not_stored': "This item can't be confirmed because the plan that held it was not kept.",
+  'rules.closure.plan_untrusted': "This item can't be confirmed because the plan that held it could not be checked.",
+  'rules.closure.intent_not_in_plan':
+    "This item can't be confirmed because it is no longer part of the plan that held it.",
+  'rules.closure.synthetic_facts': "This item came from sample data and can't be confirmed.",
+  'rules.closure.fact_source_unknown': "This item's source could not be verified, so it can't be confirmed.",
+  // Server side
+  'rules.closure.completion_not_enqueued':
+    "The Task was closed, but its next steps didn't start. Close it again with the same outcome to retry them.",
+  'rules.closure.completion_refused':
+    "The Task was closed, but its next steps can't be started from it. Closing it again won't help; check the Action it came from.",
+  'rules.closure.release_unavailable': 'No set of rules is in use right now, so this cannot be done. Try again later.',
+  'rules.closure.not_configured': 'Closing Tasks is not switched on in this environment.',
+  'rules.closure.unavailable': 'The server could not finish this right now. Try again.',
+};
+
+/** Reason codes the route filters answer with on a 403 (the caller's access, never the engine's). */
+const REASON_MESSAGES: Readonly<Record<string, string>> = {
+  'sdap.access.deny.insufficient_rights': "You can see this item but you don't have permission to change it.",
+  'sdap.access.deny.internal_callers_only': 'Only people inside your organisation can do this.',
+  'sdap.access.error.system_failure': "Your permission to do this couldn't be checked, so it was not done. Try again.",
+};
+
+/** The sentence for a failed answer: the code first, then the status. Never the server's own text. */
+export function messageForFailure(status: number | null, errorCode: string | null, reasonCode: string | null): string {
+  if (errorCode !== null && Object.prototype.hasOwnProperty.call(CODE_MESSAGES, errorCode))
+    return CODE_MESSAGES[errorCode];
+  if (reasonCode !== null && Object.prototype.hasOwnProperty.call(REASON_MESSAGES, reasonCode))
+    return REASON_MESSAGES[reasonCode];
+  switch (status) {
+    case null:
+      return NO_ANSWER_MESSAGE;
+    case 400:
+      return 'This request was not accepted. Check it and try again.';
+    case 401:
+      return SIGN_IN_MESSAGE;
+    case 403:
+      return "You don't have permission to do this.";
+    case 404:
+      return NOT_AVAILABLE_MESSAGE;
+    case 409:
+      return 'This item changed while you were working on it. Reload it and try again.';
+    case 422:
+      return "This item can't be changed here.";
+    case 503:
+      return 'The server could not finish this right now. Try again.';
+    default:
+      return TRY_AGAIN_MESSAGE;
+  }
+}
+
+// -------------------------------------------------------------------------------------------------------------------------------
+// The client
+// -------------------------------------------------------------------------------------------------------------------------------
+
+const asString = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
+
+function failure(
+  label: string,
+  id: string | null,
+  status: number | null,
+  body: Record<string, unknown> | null
+): DocketFailure {
+  const errorCode = asString(body?.errorCode);
+  const reasonCode = asString(body?.reasonCode);
+  // ADR-015: ids, the status and the codes only.
+  console.warn(`[${label}] refused`, { id, status, errorCode, reasonCode });
+  return {
+    ok: false,
+    status,
+    errorCode: errorCode ?? reasonCode,
+    message: messageForFailure(status, errorCode, reasonCode),
+  };
+}
+
+async function post<T>(
+  fetchFn: ResponseFetchFn,
+  label: string,
+  id: string | null,
+  address: string,
+  body: unknown,
+  accept: (json: unknown) => T | null
+): Promise<DocketCall<T>> {
+  let response: Response;
+  try {
+    response = await fetchFn(address, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    if (isApiError(err)) return failure(label, id, err.status, problemOf(err));
+    // An exhausted sign-in is told apart from a network failure: the person's next step differs.
+    if (isAuthFailure(err)) return failure(label, id, 401, null);
+    return failure(label, id, null, null);
+  }
+
+  let json: unknown = null;
+  try {
+    json = await response.json();
+  } catch {
+    json = null;
+  }
+
+  if (!response.ok) {
+    return failure(
+      label,
+      id,
+      response.status,
+      typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : null
+    );
+  }
+
+  // A 200 that is not the contract's shape is never shown as a success.
+  const value = accept(json);
+  if (value === null) return failure(label, id, response.status, null);
+  return { ok: true, value };
+}
+
+const isRecord = (json: unknown): json is Record<string, unknown> => typeof json === 'object' && json !== null;
+
+function acceptClose(json: unknown): DocketCloseResult | null {
+  if (
+    !isRecord(json) ||
+    typeof json.taskId !== 'string' ||
+    typeof json.outcome !== 'string' ||
+    typeof json.status !== 'string'
+  )
+    return null;
+  return json as unknown as DocketCloseResult;
+}
+
+function acceptConfirm(json: unknown): DocketConfirmResult | null {
+  if (!isRecord(json) || typeof json.taskId !== 'string') return null;
+  return json as unknown as DocketConfirmResult;
+}
+
+function acceptBulk(json: unknown): DocketBulkResult | null {
+  if (!isRecord(json) || !Array.isArray(json.items)) return null;
+  return json as unknown as DocketBulkResult;
+}
+
+/** Builds the closing client over an injected fetch (`@spaarke/auth`'s `authenticatedFetch`, or any fetch that returns failures). */
+export function createDocketClosingService(options: {
+  fetch: ResponseFetchFn;
+  /** The BFF base URL, with or without a trailing slash. */
+  baseUrl: string;
+}): DocketClosingService {
+  const { fetch: fetchFn, baseUrl } = options;
+  const base = `${baseUrl.replace(/\/+$/, '')}/api/rules/tasks`;
+  return {
+    close: ({ taskId, outcome, rightId, completedDate }) =>
+      post(
+        fetchFn,
+        'docketClosing.close',
+        taskId,
+        `${base}/${encodeURIComponent(taskId)}/close`,
+        completedDate ? { outcome, rightId, completedDate } : { outcome, rightId },
+        acceptClose
+      ),
+    closeBulk: items => post(fetchFn, 'docketClosing.closeBulk', null, `${base}/close-bulk`, { items }, acceptBulk),
+    confirm: ({ itemId, rightId }) =>
+      post(
+        fetchFn,
+        'docketClosing.confirm',
+        itemId,
+        `${base}/${encodeURIComponent(itemId)}/confirm`,
+        { rightId },
+        acceptConfirm
+      ),
+  };
+}
+
+/** The sentence for one failed item of a bulk close, from its stable code and status. */
+export function messageForBulkItem(item: DocketBulkItemResult): string {
+  const code = item.errorCode ?? null;
+  // The route filters answer an item's `forbidden` with a reason code in `errorCode`; a service refusal uses an errorCode: try both.
+  return messageForFailure(item.status, code, code);
+}
+
+/** Notes on a successful close a person should read (siblings, a retry), or an empty list. */
+export function closeNotes(close: DocketCloseResult): string[] {
+  const notes: string[] = [];
+  if (close.repeated) notes.push('It was already closed with this outcome.');
+  if (close.siblingsClosed > 0) {
+    notes.push(
+      close.siblingsClosed === 1
+        ? '1 related Task was closed with it.'
+        : `${close.siblingsClosed} related Tasks were closed with it.`
+    );
+  }
+  if (close.siblingsAwaitingConfirmation > 0) {
+    notes.push(
+      close.siblingsAwaitingConfirmation === 1
+        ? '1 related Task was left open until it is confirmed.'
+        : `${close.siblingsAwaitingConfirmation} related Tasks were left open until they are confirmed.`
+    );
+  }
+  if ((close.siblingsNotClosed ?? 0) > 0) {
+    notes.push(
+      close.siblingsNotClosed === 1
+        ? '1 related Task was left open because its group could not be checked.'
+        : `${close.siblingsNotClosed} related Tasks were left open because their group could not be checked.`
+    );
+  }
+  return notes;
+}

@@ -4,7 +4,7 @@
     <title>Move pre-fill off the node engine</title>
     <phase>6 Durable</phase>
     <gate>after 020</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; removes a node-engine fallback from two workspace services (.cs).</rigor-reason>
     <model-tier>sonnet</model-tier>

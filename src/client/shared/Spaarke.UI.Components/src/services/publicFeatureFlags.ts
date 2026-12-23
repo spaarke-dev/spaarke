@@ -116,7 +116,11 @@ export function usePublicFeatureFlag(bffBaseUrl: string | undefined, name: strin
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const apply = (result: ILoadResult): void => {
-      if (!cancelled) setState({ host, name, value: result.flags[name] === true });
+      if (cancelled) return;
+      const value = result.flags[name] === true;
+      // A false answer reads the same as the initial state (the hook returns false either way), so keep the previous
+      // state object and let React skip the re-render of the whole host (#1906).
+      setState(prev => (!prev.value && !value ? prev : { host, name, value }));
     };
     void loadCached(host).then(first => {
       apply(first);

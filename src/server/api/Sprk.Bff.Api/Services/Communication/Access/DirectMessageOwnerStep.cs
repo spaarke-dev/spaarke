@@ -21,9 +21,11 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 /// </summary>
 /// <remarks>
 /// <para><b>When.</b> Step 1 runs at the join (<see cref="GrantAtJoinAsync"/>). Steps 2 to 8 (<see cref="OwnDirectAfterContentAsync"/>)
-/// run once the path has written the message's content rows (the send and the inbound capture: after the participant index and
-/// the enrichment), so those rows move with the message and the second grant covers them. A content row created later is owned
-/// by the record ownership resolver's Direct rule, never by a business unit's default team.</para>
+/// run once the path has written the message's content rows (the inbound capture: after the participant index and the enrichment;
+/// the Message send: after the participant index and before the enrichment, so its sender check runs before anything it cannot
+/// undo, #4211), so those rows move with the message and the second grant covers them. A content row created later is owned
+/// by the record ownership resolver's Direct rule, never by a business unit's default team; the send grants again after its
+/// enrichment.</para>
 /// <para><b>Order.</b> (1) The grant (<see cref="IDirectThreadAccessService.GrantMessageAccessAsync"/>) while the message is still
 /// owned by its creator, so its participants read it whatever happens next. (2) Only a <see cref="ThreadGrantAudience.DirectParticipants"/>
 /// join goes on. (3) The lookup: <see cref="DirectMessageOwnerTeamRefusal.NotConfigured"/> stops here with nothing written and nothing
@@ -36,7 +38,9 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 /// keeps the owner, with an Error. There is no default-team fallback, and the message is never dropped. (6) The owner write, conditional
 /// on the version read in (4), evicted and read back. (7) Each content row (<see cref="RestrictedFilingShareBar.ContentRows"/>) that
 /// had the message's previous owner and is not itself filed under a record follows it, in its own conditional write; a row that is
-/// filed under a record, refused or faults stays where it is.
+/// filed under a record, refused or faults stays where it is. On an unfile (#3880, uac-r2 F1) a filed row follows too when it is the
+/// unfiled Message's own attachment still holding only records the message was filed to before the unfile
+/// (<see cref="FollowsTheMessagesFiling"/>): a mirror not yet finished may leave it holding the record the message just left.
 /// (8) The grant again: the message is now Direct-team owned, so the grant takes its participant branch (uac-r2 task 198) and its
 /// gate Decision Records follow the message to the Direct team as <see cref="Sprk.Bff.Api.Services.Signals.GateDecisionRecordSharing"/>
 /// defines it (D-215). No owner is ever rolled back.</para>
@@ -76,6 +80,8 @@ public sealed class DirectMessageOwnerStep
     private const string OwningTeamColumn = "owningteam";
     private const string OwningBusinessUnitColumn = "owningbusinessunit";
     private const string VersionColumn = "versionnumber";
+    private const string DocumentTable = "sprk_document";
+    private const string SourceTypeColumn = "sprk_sourcetype";
     private const string EvictionReason = "direct-message-owner-step";
 
     /// <summary>
@@ -155,7 +161,7 @@ public sealed class DirectMessageOwnerStep
     /// <summary>
     /// Steps 2 to 8 of the class remarks, the one entry to the owner write: a join whose grant ran (<see cref="GrantAtJoinAsync"/>
     /// is the only maker of <paramref name="join"/>). A path calls it after it has written the message's content rows (the
-    /// participant index, the review logs), so they move with the message and the second grant covers them. Never throws for a
+    /// participant index; on the inbound capture the review logs too), so they move with the message and the second grant covers them. Never throws for a
     /// Dataverse fault; cancellation of <paramref name="ct"/> propagates.
     /// </summary>
     public async Task OwnDirectAfterContentAsync(DirectOwnerJoin join, CancellationToken ct)
@@ -166,7 +172,7 @@ public sealed class DirectMessageOwnerStep
         try
         {
             if (await ConfirmDirectMoveAsync(communicationId, assignment.ThreadId, unfile: false, ct).ConfigureAwait(false) is { } move
-                && await WriteDirectMoveAsync(move, leavesSecureOwner: false, ct).ConfigureAwait(false))
+                && await WriteDirectMoveAsync(move, leavesSecureOwner: false, messageFilingBefore: null, ct).ConfigureAwait(false))
                 await _access.GrantMessageAccessAsync(communicationId, assignment, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -220,8 +226,15 @@ public sealed class DirectMessageOwnerStep
         {
             try
             {
+                // #3880 (uac-r2 F1): the message's own attachment may follow while it still holds the message's prior filing only
+                // when the communication, read from its row, is a Message; an email's linked document never does.
+                var messageFilingBefore = follows.MessageFilingBefore.Count > 0
+                                          && await IsAMessageAsync(communicationId, ct).ConfigureAwait(false)
+                    ? follows.MessageFilingBefore
+                    : null;
                 await MoveContentRowsAsync(
-                    communicationId, new EntityReference("team", follows.PreviousOwnerTeamId), follows.TeamId, ct).ConfigureAwait(false);
+                    communicationId, new EntityReference("team", follows.PreviousOwnerTeamId), follows.TeamId, messageFilingBefore, ct)
+                    .ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -243,7 +256,8 @@ public sealed class DirectMessageOwnerStep
 
             var assignment = ThreadAssignment.Direct(due.ThreadId);
             await _access.GrantMessageAccessAsync(communicationId, assignment, ct).ConfigureAwait(false);
-            if (await WriteDirectMoveAsync(move, due.LeavesSecureOwner, ct).ConfigureAwait(false))
+            // The row read back was confirmed a Message (WhyNotAnEligibleUnfile), so its attachments may follow its prior filing.
+            if (await WriteDirectMoveAsync(move, due.LeavesSecureOwner, due.MessageFilingBefore, ct).ConfigureAwait(false))
                 await _access.GrantMessageAccessAsync(communicationId, assignment, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -631,7 +645,10 @@ public sealed class DirectMessageOwnerStep
     /// </summary>
     /// <param name="leavesSecureOwner">Piece 3b: the message was unfiled from the Secure team; its content rows are left to the
     /// secure-child reconcile. <c>false</c> at a join.</param>
-    private async Task<bool> WriteDirectMoveAsync(DirectMove move, bool leavesSecureOwner, CancellationToken ct)
+    /// <param name="messageFilingBefore">#3880: on an unfile of a row confirmed a Message, the records it was filed to before the
+    /// unfile (<see cref="DirectUnfileDue.MessageFilingBefore"/>); <c>null</c> at a join.</param>
+    private async Task<bool> WriteDirectMoveAsync(
+        DirectMove move, bool leavesSecureOwner, IReadOnlySet<(string Table, Guid Id)>? messageFilingBefore, CancellationToken ct)
     {
         var (communicationId, version, previousOwner, teamId) = (move.CommunicationId, move.Version, move.PreviousOwner, move.TeamId);
         if (await WriteDirectTeamOwnerAsync(CommunicationTable, communicationId, version, teamId, ct).ConfigureAwait(false) is { } fault)
@@ -651,7 +668,7 @@ public sealed class DirectMessageOwnerStep
             return true;
         }
 
-        await MoveContentRowsAsync(communicationId, previousOwner, teamId, ct).ConfigureAwait(false);
+        await MoveContentRowsAsync(communicationId, previousOwner, teamId, messageFilingBefore, ct).ConfigureAwait(false);
         return true;
     }
 
@@ -918,7 +935,12 @@ public sealed class DirectMessageOwnerStep
     }
 
     /// <summary>Step 7: each content row that had the message's previous owner follows it, each in its own write.</summary>
-    private async Task MoveContentRowsAsync(Guid communicationId, EntityReference previousOwner, Guid teamId, CancellationToken ct)
+    /// <param name="messageFilingBefore">#3880 (uac-r2 F1): set only on an unfile of a communication read from its row as a Message:
+    /// the records it was filed to before the unfile. A filed row follows only when <see cref="FollowsTheMessagesFiling"/>;
+    /// <c>null</c>: every filed row keeps its owner.</param>
+    private async Task MoveContentRowsAsync(
+        Guid communicationId, EntityReference previousOwner, Guid teamId, IReadOnlySet<(string Table, Guid Id)>? messageFilingBefore,
+        CancellationToken ct)
     {
         foreach (var (table, lookup) in RestrictedFilingShareBar.ContentRows)
         {
@@ -927,7 +949,12 @@ public sealed class DirectMessageOwnerStep
             {
                 var query = new QueryExpression(table)
                 {
-                    ColumnSet = new ColumnSet(new[] { OwnerColumn, VersionColumn }.Concat(RecordLookupsOf(table)).ToArray()),
+                    ColumnSet = new ColumnSet(new[] { OwnerColumn, VersionColumn }.Concat(RecordLookupsOf(table))
+                        .Concat(string.Equals(table, DocumentTable, StringComparison.OrdinalIgnoreCase)
+                            ? EmailDocumentFilingMirror.FilingLinkColumns.Append(lookup).Append(SourceTypeColumn)
+                            : [])
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray()),
                     TopCount = RestrictedFilingShareBar.MaxRowsPerTable,
                 };
                 query.Criteria.AddCondition(lookup, ConditionOperator.Equal, communicationId);
@@ -958,8 +985,11 @@ public sealed class DirectMessageOwnerStep
                     continue;
                 }
 
-                // A row filed under a record is that record's, not the message's: it keeps its owner.
-                if (IsFiledUnderARecord(row))
+                // A row filed under a record is that record's, not the message's: it keeps its owner. #3880 (uac-r2 F1): except
+                // the unfiled Message's own attachment still holding only records the message was filed to before the unfile (the
+                // mirror clears the record it left later, and that re-file keeps the owner it finds). One filed anywhere else, or
+                // linked to an email, keeps its owner: the source type alone never moves a row.
+                if (IsFiledUnderARecord(row) && !FollowsTheMessagesFiling(table, lookup, row, communicationId, messageFilingBefore))
                 {
                     _logger.LogInformation(
                         "Message {CommunicationId} moved to team {TeamId}; its {Table} row {RowId} is filed under a record and keeps its owner.",
@@ -1004,6 +1034,68 @@ public sealed class DirectMessageOwnerStep
                         && Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.IsOwnershipParent(l.Target))
             .Select(l => l.Column)
             .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// #3880 (uac-r2 F1): whether the filed content <paramref name="row"/> follows an unfiled Message although it is filed under a
+    /// record. Only when all hold: <paramref name="messageFilingBefore"/> is set (the caller read the communication from its row as a
+    /// Message) and not empty; the row is a document linked by <paramref name="lookup"/> (<c>sprk_relatedcommunication</c>) to
+    /// <paramref name="communicationId"/> and is a Message Attachment
+    /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeMessageAttachment"/>; that column is not
+    /// field-secured, so it only narrows); and every record it is filed to — every filing link
+    /// (<see cref="EmailDocumentFilingMirror.FiledRecordsOf"/>) and every ownership parent that is not content — is one the message
+    /// was filed to before the unfile. One re-filed on its own anywhere else keeps its owner.
+    /// </summary>
+    private static bool FollowsTheMessagesFiling(
+        string table, string lookup, Entity row, Guid communicationId, IReadOnlySet<(string Table, Guid Id)>? messageFilingBefore)
+    {
+        if (messageFilingBefore is not { Count: > 0 } prior
+            || !string.Equals(table, DocumentTable, StringComparison.OrdinalIgnoreCase)
+            || row.GetAttributeValue<EntityReference>(lookup)?.Id != communicationId
+            || row.GetAttributeValue<OptionSetValue>(SourceTypeColumn)?.Value
+                != Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeMessageAttachment)
+        {
+            return false;
+        }
+
+        var filed = EmailDocumentFilingMirror.FiledRecordsOf(row)
+            .Concat(Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(row)
+                .Where(p => !ContentTables.Contains(p.EntityLogicalName))
+                .Select(p => EmailDocumentFilingMirror.PriorFiling.KeyOf(p.EntityLogicalName, p.RecordId)))
+            .ToHashSet();
+        return filed.Count > 0 && filed.All(prior.Contains);
+    }
+
+    /// <summary>
+    /// #3880 (uac-r2 F1): the records <paramref name="communication"/> (as read before an unfile) is filed to, through its typed
+    /// regarding lookups (<see cref="EmailDocumentFilingMap.FilingOf"/> over <see cref="Engine.RegardingFieldMap.All"/>, the
+    /// mirror's own reading of a prior filing), as (lower-case table, id).
+    /// </summary>
+    internal static IReadOnlySet<(string Table, Guid Id)> MessageFilingOf(Entity communication)
+    {
+        ArgumentNullException.ThrowIfNull(communication);
+        return EmailDocumentFilingMap.FilingOf(communication, Engine.RegardingFieldMap.All)
+            .Select(r => EmailDocumentFilingMirror.PriorFiling.KeyOf(r.LogicalName, r.Id))
+            .ToHashSet();
+    }
+
+    /// <summary>#3880 (uac-r2 F1): whether <paramref name="communicationId"/>'s row reads as a Message. <c>false</c> when it does
+    /// not, does not come back, or cannot be read (the narrower answer: its filed rows keep their owner).</summary>
+    private async Task<bool> IsAMessageAsync(Guid communicationId, CancellationToken ct)
+    {
+        try
+        {
+            var query = new QueryExpression(CommunicationTable) { ColumnSet = new ColumnSet(TypeColumn), TopCount = 1 };
+            query.Criteria.AddCondition(CommunicationTable + "id", ConditionOperator.Equal, communicationId);
+            var row = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
+            return row is not null && WhyNotAMessage(row) is null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "Communication {CommunicationId}: its type could not be read; its filed content rows keep their owner.", communicationId);
+            return false;
+        }
+    }
 
     /// <summary><c>true</c> when the content row names a record it is filed under (any ownership parent that is not content).</summary>
     private static bool IsFiledUnderARecord(Entity row) =>
@@ -1125,7 +1217,21 @@ public sealed record DirectUnfileDecision(DirectUnfileVerdict Verdict, string? R
 /// <param name="ThreadId">The Direct thread the message sits in after the unfile; its participants are granted.</param>
 /// <param name="LeavesSecureOwner">The message was owned in the Secure Record business unit before the unfile: its content rows are
 /// moved by the secure-child reconcile, not by the step.</param>
-public sealed record DirectUnfileDue(Guid ThreadId, bool LeavesSecureOwner);
+public sealed record DirectUnfileDue(Guid ThreadId, bool LeavesSecureOwner)
+{
+    /// <summary>#3880 (uac-r2 F1): the records the message was filed to before the unfile, as the re-file read it
+    /// (<see cref="DirectMessageOwnerStep.MessageFilingOf"/>); an attachment of it still holding only these follows it. Empty: none
+    /// follows while it is filed under a record. Compared as a set.</summary>
+    public IReadOnlySet<(string Table, Guid Id)> MessageFilingBefore { get; init; } = new HashSet<(string Table, Guid Id)>();
+
+    /// <inheritdoc/>
+    public bool Equals(DirectUnfileDue? other) =>
+        other is not null && ThreadId == other.ThreadId && LeavesSecureOwner == other.LeavesSecureOwner
+        && MessageFilingBefore.SetEquals(other.MessageFilingBefore);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(ThreadId, LeavesSecureOwner, MessageFilingBefore.Count);
+}
 
 /// <summary>
 /// uac-r2 task 197a (#2722, round 90 decision): carried on a written unfile's answer
@@ -1139,7 +1245,21 @@ public sealed record DirectUnfileDue(Guid ThreadId, bool LeavesSecureOwner);
 /// message's attachments, participants and review logs stay with the matter team after the message moves.</remarks>
 /// <param name="PreviousOwnerTeamId">The team that owned the communication before the unfile; only content rows it owns move.</param>
 /// <param name="TeamId">The team the communication was settled to.</param>
-public sealed record UnfiledContentMove(Guid PreviousOwnerTeamId, Guid TeamId);
+public sealed record UnfiledContentMove(Guid PreviousOwnerTeamId, Guid TeamId)
+{
+    /// <summary>#3880 (uac-r2 F1): the records the communication was filed to before the unfile
+    /// (<see cref="DirectMessageOwnerStep.MessageFilingOf"/>). Used only when the communication reads as a Message: an attachment of
+    /// it still holding only these follows it. Compared as a set.</summary>
+    public IReadOnlySet<(string Table, Guid Id)> MessageFilingBefore { get; init; } = new HashSet<(string Table, Guid Id)>();
+
+    /// <inheritdoc/>
+    public bool Equals(UnfiledContentMove? other) =>
+        other is not null && PreviousOwnerTeamId == other.PreviousOwnerTeamId && TeamId == other.TeamId
+        && MessageFilingBefore.SetEquals(other.MessageFilingBefore);
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(PreviousOwnerTeamId, TeamId, MessageFilingBefore.Count);
+}
 
 /// <summary>fm task 056: what <see cref="DirectMessageOwnerStep.ClearPrivateFilingAsync"/> did with a row.</summary>
 public enum PrivateFilingClearOutcome

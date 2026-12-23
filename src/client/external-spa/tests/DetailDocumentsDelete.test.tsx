@@ -2015,7 +2015,9 @@ describe('service request: closed (owner decision 2026-10-12)', () => {
       const error = await within(dialog).findByTestId('delete-own-error', undefined, SLOW);
       expect(error.textContent).toBe(SR_CLOSED_MESSAGE);
       expect(error.textContent).not.toMatch(/try again|stored file/i);
-      expectNoDeleteRequest(dialog);
+      // The toolbar's Delete belongs to the record bar, which hears of the withdrawal through
+      // ServiceRequestActions' onDeleteActionChange effect: one render after the error is shown. Wait for it.
+      await waitFor(() => expectNoDeleteRequest(dialog));
       expect(within(dialog).queryByTestId('service-request-has-activity')).toBeNull();
       expect(within(dialog).queryByRole('button', { name: 'Send recall request' })).toBeNull();
       expect(within(dialog).queryByTestId('record-detail-deleted')).toBeNull();

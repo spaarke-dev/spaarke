@@ -1,16 +1,17 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-12 (#4181 merged; working deferred issues while 030/031 wait; #3903 fix UNCOMMITTED in progress)
+> **Last Updated**: 2026-12-22 (task 030 done; 17/18 tasks done; only 090 left)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | **Task 022 complete in PR #4100** (head 07ed5bfbcc = df499acdb8 + master 55069363ab), CI running; sent to uac-r2 for access review. Native sender (ADR-046 A1), 503 on a failed create, new Direct thread for unfiled unrouted sends (owner 2026-12-10), review F1 internal-only floor for record-filed no-ThreadId sends. Size −0.002 MB; communication unit 14,271/0; ArchTests 3,314/0. Notes: notes/task-022-notes.md. **Next tasks:** 023 (BFF ACS removal) needs 022 LIVE on dev and verified (deploy via uac-r2); 024 (provisioning removal, provisioning-r1 reviews) and 025 (cross-ref) can start now on this branch after #4100 merges, or before if kept off 023 files. |
-| **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`; PR #4100 open. Temp worktrees C:\wt022m / C:\wt022b removed (Remove-WorktreeSafe). `package-lock.json` (PCF panel, line endings only) stays uncommitted. |
-| **Portfolio** | Project Issue #3887, Board #2, Tasks Completed = 12 (synced 2026-12-10), Epic #431 |
-| **Next action** | **#4181** (023+024) and **#4199** (#3903/#3904) merged; dev runs candidate 80 (LIVE 17:31:59Z, uac-r2 gate PASS). **#4114 (owner 2026-12-12: "fail send AND warn the sender")**: done in this worktree, re-run after EXPO off; 2 adversarial passes, findings fixed (undo + 503, resolver deletes an unfiled new Direct thread, thread step on afterSendCt, EventId 5430, delete-guard entries); follow-ups filed #4211 (swallowed grant) and #4212 (pair/ThreadId stamp fault) as D8/D9. NEXT: publish size vs fresh master, commit, push (`git push -u`, upstream lost in the crash), PR, uac-r2 access review. Waiting on owner: task 031 go (delete dev ACS resource + Event Grid sub); #3902 close after ACME deploy. Blocked: 030 (#3880 open), 090. |
+| **Active task** | None. **Next: 090 project wrap-up** (FULL, opus/high; includes /test-diet). Not started. |
+| **Previously** | Task 030 done 2026-12-22: UAT passes in all three hosts; D15 (#4423) fixed (PCF 1.18.17, d50202c91b), imported by the owner and re-tested on dev. Evidence: notes/task-030-uat.md. |
+| **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`. PR #4219 merged (447c149ce8), #4114 closed; dev runs candidate 81 (e919ae9070, gate PASS). |
+| **Portfolio** | Project Issue #3887, Board #2, Epic #431. Board says Tasks Completed = 12 (synced 2026-12-10); actual 16/18. Sync failed 2026-12-13: the gh token lacks `read:project`/`project` scope (`gh auth refresh -s project`). |
+| **Next action** | **Ask the owner to approve a PR to master for the D15 fix** (PCF 1.18.17 is live on dev but the source is only on this branch, so a panel build from master would undo it). Close #4423 when merged. Then task 090. Open defects: D13 #4421, D14 #4422. Board sync and Type for #4421–#4423 blocked: gh token lacks project scope. |
 
 ## Open with the owner / others
 

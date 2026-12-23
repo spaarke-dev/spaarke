@@ -77,10 +77,11 @@ public sealed class BulkRecordWriter : IBulkRecordWriter
     /// Record business unit (<c>sprk_securitybu</c>) is the Repair pass's alone. <c>ownerid</c> itself is not listed: the Create
     /// seam binds it and the Update builder never sets it.
     /// </summary>
-    internal static readonly IReadOnlySet<string> OwnershipColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "owningbusinessunit", "owningteam", "owninguser", "sprk_securitybu",
-    };
+    internal static readonly IReadOnlySet<string> OwnershipColumns = new HashSet<string>(
+        Invariants.RecordColumnSets.OwnerColumns
+            .Where(column => !string.Equals(column, OwnerColumn, StringComparison.OrdinalIgnoreCase))
+            .Append("sprk_securitybu"),
+        StringComparer.OrdinalIgnoreCase);
 
     /// <summary><c>ConcurrencyVersionMismatch</c> (0x80060882): the stored row's version differs from the one sent.</summary>
     internal const int ConcurrencyVersionMismatchErrorCode = -2147088254;

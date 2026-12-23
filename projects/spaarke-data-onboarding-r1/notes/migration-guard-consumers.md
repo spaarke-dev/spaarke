@@ -28,6 +28,10 @@
 | #4196 | fix(ai) QueryDataverse node | `Services/Ai/PlaybookSchedulerJob.cs`, `Spaarke.Dataverse/DataverseWebApiService.cs` (lines ~1077-1290) | PlaybookSchedulerJob pending. This task edits DataverseWebApiService in another region (the event select near line 399 and the event mapper near line 2278); expect a clean merge. |
 | #3963, #935 | other | ArchTests csproj, `tests/Spaarke.ArchTests/SourceScan.cs` | Neither file is edited here. |
 
+## Merge of master (2026-12-22)
+
+PR #4263 is on master. `MissSweepJob` and `RecalculationJobHandler` are `not-a-consumer`: both select only Tasks the rules engine wrote (engine stamps, which contract row 1 refuses on a load, and the BFF's own app as creator); recalculation writes no landing row. **Owed:** `EvaluateActionJobHandler` is now editable here, so its `pending-coordination` line must become a verdict, agreed with spaarke-rules-engine-r1.
+
 ## Guarded consumers
 
 | Type | File | Entry method | Table(s) | How the facts arrive | On suppression |

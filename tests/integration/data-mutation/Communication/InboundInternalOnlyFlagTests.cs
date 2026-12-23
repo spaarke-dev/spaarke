@@ -100,7 +100,7 @@ public class InboundInternalOnlyFlagTests
 
     private static (EmailUploadCaptureService Capture, Mock<IGenericEntityService> Entities, List<DataverseEntity> Created) UploadCapture(
         string? privacy, bool resolverReturnsThread = true, bool withResolver = true, bool withEntities = true,
-        Mock<IDataverseService>? dvMock = null, Mock<ICommunicationEnrichmentService>? enrichment = null)
+        Mock<IDataverseService>? dvMock = null, List<Sprk.Bff.Api.Services.Jobs.JobContract>? jobs = null)
     {
         var created = new List<DataverseEntity>();
         var dv = dvMock ?? new Mock<IDataverseService>();
@@ -130,7 +130,8 @@ public class InboundInternalOnlyFlagTests
             NullLogger<IncomingAssociationResolver>.Instance);
 
         var capture = new EmailUploadCaptureService(
-            dv.Object, associationResolver, (enrichment ?? new Mock<ICommunicationEnrichmentService>()).Object,
+            dv.Object, associationResolver, Sprk.Bff.Api.Tests.TestInfrastructure.EmailCaptureEnrichmentQueue.Accepting(jobs),
+            Sprk.Bff.Api.Tests.TestInfrastructure.EmailCaptureEnrichmentQueue.NoScope,
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             NullLogger<EmailUploadCaptureService>.Instance,
             withResolver ? resolver.Object : null,
@@ -341,11 +342,11 @@ public class InboundInternalOnlyFlagTests
     [InlineData("thread read")]
     [InlineData("update")]
     [InlineData("parent read")]
-    public async Task EmailUpload_WhenCancelledWhileLowering_RowStaysInternalOnly_AndEnrichmentStillRuns(string where)
+    public async Task EmailUpload_WhenCancelledWhileLowering_RowStaysInternalOnly_AndEnrichmentIsStillQueued(string where)
     {
-        var enrichment = new Mock<ICommunicationEnrichmentService>();
+        var jobs = new List<Sprk.Bff.Api.Services.Jobs.JobContract>();
         var dv = new Mock<IDataverseService>();
-        var (capture, entities, created) = UploadCapture("open", dvMock: dv, enrichment: enrichment);
+        var (capture, entities, created) = UploadCapture("open", dvMock: dv, jobs: jobs);
         var save = EmailSave();
         switch (where)
         {
@@ -372,9 +373,8 @@ public class InboundInternalOnlyFlagTests
         created[0].GetAttributeValue<bool?>("sprk_isinternalonly").Should().BeTrue();
         if (where != "update")
             VerifyNeverLowered(entities); // (for "update" the lowering write itself was attempted and cancelled)
-        enrichment.Verify(
-            e => e.EnrichAsync(CommId, It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
-            Times.Once, "enrichment runs after the cancelled lowering");
+        jobs.Should().ContainSingle("enrichment is queued after the cancelled lowering")
+            .Which.IdempotencyKey.Should().Be(CommunicationPostSendJobHandler.KeyFor(CommId));
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════

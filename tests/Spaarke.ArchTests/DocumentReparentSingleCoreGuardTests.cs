@@ -23,7 +23,7 @@ namespace Spaarke.ArchTests;
 /// <item>another string literal (<c>"sprk_communication"</c>): not a document, allowed and listed in the census message;</item>
 /// <item>anything else (a variable table, or a request built outside the call): a violation unless the file is in
 /// <see cref="GenericCallerBaseline"/> with that exact count. The baseline is the four generic writers that can reach
-/// <c>sprk_document</c> through a variable table; their runtime delegation to the core is task 156. An entry whose file no
+/// <c>sprk_document</c> through a variable table; at runtime, email-document link changes on them go through <c>EmailDocumentWriteGate</c> (task 156; <c>EmailDocumentLookupWriteGuardTests</c>) and other documents use the writer's own re-file. An entry whose file no
 /// longer makes such a call is reported STALE (the ratchet).</item>
 /// </list>
 /// <para><b>Method groups.</b> A source scan reads text, not types: a method-group reference (<c>resolver.ReparentAsync</c>
@@ -58,13 +58,13 @@ public class DocumentReparentSingleCoreGuardTests
     private static readonly IReadOnlyList<BaselineEntry> GenericCallerBaseline = new[]
     {
         new BaselineEntry("src/server/api/Sprk.Bff.Api/Services/Dataverse/OwnedChildWrite.cs", 1,
-            "The browser re-file routes and the chat update tool (OwnedChildWrite.RefileAsync), any child table. Task 156."),
+            "The browser re-file routes and the chat update tool (OwnedChildWrite.RefileAsync), any child table. Email documents: gated by EmailDocumentWriteGate (task 156; EmailDocumentLookupWriteGuardTests). Other documents: the writer's own re-file."),
         new BaselineEntry("src/server/api/Sprk.Bff.Api/Services/Dataverse/DataverseUpdateHandler.cs", 1,
-            "The generic Dataverse update handler (EntityReference values), any child table. Task 156."),
+            "The generic Dataverse update handler (EntityReference values), any child table. Email documents: gated by EmailDocumentWriteGate (task 156; EmailDocumentLookupWriteGuardTests). Other documents: the writer's own re-file."),
         new BaselineEntry("src/server/api/Sprk.Bff.Api/Services/Ai/Nodes/ActionCore/UpdateRecordActionCore.cs", 1,
-            "The Update Record action core (lookups), any child table. Task 156."),
+            "The Update Record action core (lookups), any child table. Email documents: gated by EmailDocumentWriteGate (task 156; EmailDocumentLookupWriteGuardTests). Other documents: the writer's own re-file."),
         new BaselineEntry("src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs", 1,
-            "The field-mapping push to a child record (targetEntity), any child table. Task 156."),
+            "The field-mapping push to a child record (targetEntity), any child table. task 080 refusal; EmailDocumentLookupWriteGuardTests."),
     };
 
     /// <summary>A member-access call (<c>.ReparentAsync(</c>), or a bare <c>ReparentAsync(</c> not preceded by a name

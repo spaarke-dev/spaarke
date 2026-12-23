@@ -94,3 +94,18 @@ One entry per decision: date, decision, who, rationale, where it binds. Supersed
 
 - Owner: keep the dev test matters MAT-000122 to MAT-000125 until the NFR-03 7-day re-read (on or after 2026-12-17);
   delete them, with their emails and documents, as part of task 090 after that.
+
+## #daily-limit-read-fault — 2026-12-12
+
+- Owner: when the sender account cannot be read, a shared-mailbox send keeps the current behaviour: it goes ahead without the daily
+  limit and logs a warning. No code change. ISS-010 / #4167 closed as won't fix.
+
+## #nfr03-no-wait (2026-12-13, owner)
+
+No 7-day wait for NFR-03: dev traffic is too small to rank routes. Judge it on per-form poll behaviour; produce volume with synthetic, read-only load when needed. Result in `notes/results-2026-12.md` § NFR-03 closed: met.
+
+
+## #keep-test-matters-final (2026-12-13, owner)
+
+Keep test matters MAT-000122..125 and everything linked to them; nothing deleted. Listing (read-only, 2026-12-13): every sprk_matter relationship is RemoveLink, so a matter delete would not remove its emails, threads, documents or decision records. Supersedes the delete-at-090 plan in `#keep-test-matters`.
+

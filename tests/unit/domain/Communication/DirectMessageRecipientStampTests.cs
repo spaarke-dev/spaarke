@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Access;
@@ -68,7 +69,8 @@ public partial class DirectMessageRecipientStampTests
 
     private readonly Mock<IGenericEntityService> _entities = new();
     private readonly Mock<IDirectThreadAccessService> _directAccess = new();
-    private readonly Mock<IDataverseRecordShareService> _shares = new();
+    private readonly Mock<ICommunicationEnrichmentService> _enrichment = new();
+    private readonly Mock<IDataverseRecordShareService> _shares = RecordShareDoubles.SenderCanRead();
     private readonly RecordingLogger<ThreadResolver> _resolverLog = new();
     private readonly RecordingLogger<CommunicationService> _serviceLog = new();
 
@@ -400,7 +402,8 @@ public partial class DirectMessageRecipientStampTests
         Sprk.Bff.Api.Infrastructure.ExternalAccess.IContactIdentityStore? identities = null,
         bool directAccess = true,
         DirectMessageOwnerStep? ownerStep = null,
-        CommunicationParticipantIndexer? participantIndexer = null)
+        CommunicationParticipantIndexer? participantIndexer = null,
+        Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam? ownerTeam = null)
     {
         var options = new CommunicationOptions { ApprovedSenders = Array.Empty<ApprovedSenderConfig>(), DefaultMailbox = "noreply@contoso.com" };
         var senderValidator = new ApprovedSenderValidator(
@@ -425,7 +428,7 @@ public partial class DirectMessageRecipientStampTests
             Mock.Of<IDocumentDataverseService>(),
             null!, // CommunicationAccountService — not reached on the message path
             null!, // JobSubmissionService — not reached on the message path
-            Mock.Of<ICommunicationEnrichmentService>(),
+            _enrichment.Object,
             Options.Create(options),
             Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
@@ -436,7 +439,12 @@ public partial class DirectMessageRecipientStampTests
             recordShares: _shares.Object,
             contactIdentities: identities,
             directMessageOwnerStep: ownerStep,
-            participantIndexer: participantIndexer);
+            participantIndexer: participantIndexer,
+            directMessageOwnerTeam: ownerTeam)
+        {
+            // #4211: the production re-ask count (two), with no wait.
+            SenderReadReaskDelay = attempt => attempt < 3 ? TimeSpan.Zero : null,
+        };
     }
 
     private static SendCommunicationRequest MessageRequest() => new()

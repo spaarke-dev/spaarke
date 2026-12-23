@@ -884,10 +884,10 @@ public sealed class SignalReevaluationJob : IScheduledJob
     }
 
     /// <summary>Task 232 (D-230): the subject table whose stored roll-up a raise of this evaluation's Signals recalculates: the matter or
-    /// project of a base-derived Threshold (spend, budget or utilization), else null.</summary>
+    /// project of a base-derived Threshold (spend, budget or utilization), else null. The test is <see cref="FinanceSignalPolicies.IsFinanceThreshold"/>
+    /// (ebilling-r1 task 201), the one definition the finance alert read also uses.</summary>
     internal static string? RollupSubjectOf(SignalEvaluation evaluation) =>
-        evaluation.DerivedThresholdField is not null
-        && evaluation.SubjectEntity is FinanceBaseValues.MatterEntity or FinanceBaseValues.ProjectEntity
+        FinanceSignalPolicies.IsFinanceThreshold(evaluation.SubjectEntity, evaluation.DerivedThresholdField)
             ? evaluation.SubjectEntity
             : null;
 
@@ -1616,28 +1616,14 @@ public sealed class SignalReevaluationJob : IScheduledJob
     /// (logged at Error with the counts); the callers count a policy failure. The result is sorted by policy code in memory, ordinal and
     /// case-insensitive (<see cref="StringComparer.OrdinalIgnoreCase"/>; task 204), because the cursor reads in id order. That is not Dataverse's
     /// collation, so codes with punctuation can come out in a different order than before; nothing depends on the order.
+    /// ebilling-r1 task 201 (ontology-r1 answer 2): the query is <see cref="FinanceSignalPolicies.ReadEnabledPoliciesAsync"/>, the one copy
+    /// the finance alert read also uses; this job's logger logs it, as before.
     /// </remarks>
     /// <param name="pageSize">Policies per read; a test lowers it. Production uses <see cref="SignalClosureService.NotInForcePageSize"/> (5,000).</param>
     /// <param name="maxPages">Pages before the read is reported truncated; a test lowers it.</param>
-    internal async Task<EnabledPolicies> ReadEnabledPoliciesAsync(
-        CancellationToken ct, int pageSize = SignalClosureService.NotInForcePageSize, int maxPages = SignalEvaluator.MaxPages)
-    {
-        var read = await SignalClosureService.ReadPolicyPagesAsync(
-            _entities, _logger, "enabled policies",
-            new ColumnSet("sprk_policycode", "sprk_lane", "sprk_severity", "sprk_shortname", "sprk_name",
-                "sprk_currentversion", "sprk_tenant", "sprk_matter", "sprk_countstowardsuppression", RuleDomains.PolicyDomainColumn),
-            query =>
-            {
-                query.Criteria.AddCondition("sprk_enabled", ConditionOperator.Equal, true);
-                query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
-                RuleDomains.AddOntologyPolicyAllowlist(query);
-            },
-            pageSize, maxPages, ct).ConfigureAwait(false);
-
-        var policies = read.Rows.Where(RuleDomains.IsOntologyPolicy).Select(ToPolicyRow)
-            .OrderBy(p => p.Code, StringComparer.OrdinalIgnoreCase).ToList();
-        return new EnabledPolicies(policies, read.IsComplete);
-    }
+    internal Task<EnabledPolicies> ReadEnabledPoliciesAsync(
+        CancellationToken ct, int pageSize = SignalClosureService.NotInForcePageSize, int maxPages = SignalEvaluator.MaxPages) =>
+        FinanceSignalPolicies.ReadEnabledPoliciesAsync(_entities, _logger, ct, pageSize, maxPages);
 
     /// <summary>The enabled policies read, and whether the read reached the end (false: a page faulted or the page bound was hit).</summary>
     internal sealed record EnabledPolicies(IReadOnlyList<PolicyRow> Policies, bool IsComplete);
@@ -1648,7 +1634,7 @@ public sealed class SignalReevaluationJob : IScheduledJob
         "sprk_matter", "sprk_enabled", "statecode", "sprk_countstowardsuppression", RuleDomains.PolicyDomainColumn,
     };
 
-    private static PolicyRow ToPolicyRow(Entity row)
+    internal static PolicyRow ToPolicyRow(Entity row)
     {
         var code = row.GetAttributeValue<string>("sprk_policycode") ?? string.Empty;
         var headline = row.GetAttributeValue<string>("sprk_shortname") is { Length: > 0 } s ? s

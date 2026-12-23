@@ -28,6 +28,10 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         // spaarke-data-onboarding-r1 task 036b (uac-r2 gate review): an import batch is created only by its writers.
         { "sprk_importbatch", "caller-webapi" }, { "sprk_importbatch", "caller-mapped" }, { "sprk_importbatch", "system" },
         { "sprk_processingjob", "caller-webapi" }, { "sprk_processingjob", "caller-mapped" }, { "sprk_processingjob", "system" },
+        { "sprk_rulesimulation", "caller-webapi" }, { "sprk_rulesimulation", "caller-mapped" }, { "sprk_rulesimulation", "system" },
+        // spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): registered for their rule columns only (GenericCreateOnlyRefused); the create stays refused.
+        { "sprk_policy", "caller-webapi" }, { "sprk_policy", "caller-mapped" }, { "sprk_policy", "system" },
+        { "sprk_policyversion", "caller-webapi" }, { "sprk_policyversion", "caller-mapped" }, { "sprk_policyversion", "system" },
         { "sprk_notificationoutbox", "caller-webapi" }, { "sprk_notificationoutbox", "caller-mapped" }, { "sprk_notificationoutbox", "system" },
     };
 
@@ -68,6 +72,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     [InlineData("sprk_invoicecorrection")]
     [InlineData("sprk_importbatch")]
     [InlineData("sprk_processingjob")]
+    [InlineData("sprk_rulesimulation")]
     [InlineData("sprk_notificationoutbox")]
     public async Task CreateAsync_ATableOnlyItsWriterCreates_IsRefusedAsAnUnregisteredTableIs(string table)
     {

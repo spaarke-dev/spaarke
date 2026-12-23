@@ -249,7 +249,7 @@
          generator (Invoke-CatalogGenerator.ps1) parses via powershell-yaml.
          No transitive conflicts with any existing package in this project
          (verified: `dotnet add package` resolved cleanly, zero NU1605s). -->
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" /><!-- 18.1.2: GHSA-r5w3-c3gf-w53h (HIGH) fix -->
 
     <!-- Microsoft.Graph — task 130 (Wave G-3, xhigh) H3 SDK port
          (GraphAppRegistrationProvisioner / GraphAdminConsentVerifier —

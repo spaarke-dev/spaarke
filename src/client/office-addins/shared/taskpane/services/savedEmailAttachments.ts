@@ -40,6 +40,89 @@ export function nameKey(name: string): string {
  */
 export type SavedAttachmentCounts = Readonly<Record<string, number>>;
 
+/**
+ * Task 157c (S17): one saved attachment document the server lists (`resolve-email-identity` → `savedAttachmentFiles`): its
+ * name (the `savedAttachmentCounts` key) and its size in bytes (`sprk_filesize`), absent when the document records none.
+ * The server lists only documents the caller may Read, so an unreadable one is never here and never skips a save.
+ */
+export interface SavedAttachmentFile {
+  name: string;
+  size?: number;
+}
+
+/**
+ * Task 157c (S17): the attachments whose saved state the SIZES decide — `true` saved, `false` not — by attachment id. A file
+ * attachment is decided when the server lists its name and EVERY listed entry of that name carries a size: it is saved when
+ * a listed entry has its size, matched one-to-one (two attachments of one size need two entries). A name with an entry
+ * without a size, a name not listed, an attached Outlook item (its stored `.eml` / `.ics` is not Outlook's size) and a
+ * cloud link are not decided here: the name rule (names, then counts) applies, as before. Fix round 1 (D-R3): the size
+ * compared is the attachment's measured content length; an attachment not measured is not decided here either.
+ */
+function sizeDecidedSaved(
+  attachments: readonly AttachmentInfo[],
+  savedFiles: readonly SavedAttachmentFile[] | undefined,
+  contentLengths: ReadonlyMap<string, number> | undefined
+): Map<string, boolean> {
+  const decided = new Map<string, boolean>();
+  if (!contentLengths || contentLengths.size === 0) return decided;
+  const pools = sizedPools(savedFiles);
+  for (const attachment of attachments) {
+    if (!isSizeComparable(attachment)) continue;
+    const pool = pools.get(nameKey(attachment.name));
+    // Fix round 1 (D-R3): the attachment's DECODED content length, never Outlook's `size` (the Exchange attachment size,
+    // with property overhead, is not the stored `sprk_filesize`). Not measured (not read yet, or the read failed) → the
+    // name rule decides, as before.
+    const length = contentLengths.get(attachment.id);
+    if (!pool || length === undefined) continue;
+    const match = pool.indexOf(length);
+    if (match >= 0) pool.splice(match, 1);
+    decided.set(attachment.id, match >= 0);
+  }
+  return decided;
+}
+
+/** Per name key, the listed sizes — only for a name whose EVERY listed entry carries a size. */
+function sizedPools(savedFiles: readonly SavedAttachmentFile[] | undefined): Map<string, number[]> {
+  const sizesByKey = new Map<string, Array<number | undefined>>();
+  for (const file of savedFiles ?? []) {
+    const key = nameKey(file.name);
+    const sizes = sizesByKey.get(key) ?? [];
+    sizes.push(typeof file.size === 'number' && Number.isFinite(file.size) ? file.size : undefined);
+    sizesByKey.set(key, sizes);
+  }
+  const pools = new Map<string, number[]>();
+  for (const [key, sizes] of sizesByKey) {
+    if (sizes.every((size): size is number => size !== undefined)) pools.set(key, [...sizes] as number[]);
+  }
+  return pools;
+}
+
+/** A file attachment (not an attached Outlook item, whose stored `.eml` / `.ics` is not its content, nor a cloud link). */
+function isSizeComparable(attachment: AttachmentInfo): boolean {
+  return attachment.attachmentType !== 'item' && attachment.attachmentType !== 'cloud';
+}
+
+/**
+ * Task 157 fix round 1 (D-R3): the attachments whose content the pane reads to compare its length with the stored size —
+ * ONLY file attachments whose name matches a listed entry and every listed entry of that name has a size. Never one with
+ * no name match (its content is never read for this).
+ */
+export function attachmentsToMeasure(
+  attachments: readonly AttachmentInfo[],
+  savedFiles: readonly SavedAttachmentFile[] | undefined
+): AttachmentInfo[] {
+  const pools = sizedPools(savedFiles);
+  return attachments.filter(attachment => isSizeComparable(attachment) && pools.has(nameKey(attachment.name)));
+}
+
+/** Fix round 1 (D-R3): the number of bytes a base64 string decodes to, or `undefined` when it is not base64. */
+export function decodedBase64Length(base64: string): number | undefined {
+  const text = base64.replace(/\s+/g, '');
+  if (text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined;
+  const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
+  return (text.length / 4) * 3 - padding;
+}
+
 /** The counts by comparison key; `undefined` when none were sent. Non-numeric or negative entries are ignored. */
 function countsByKey(counts: SavedAttachmentCounts | undefined): Map<string, number> | undefined {
   if (!counts) return undefined;
@@ -202,13 +285,21 @@ export function isNeverSavedByTheServer(attachment: AttachmentInfo): boolean {
  * least the number of attachments of that name in the email; a smaller count (none, or some but not all) leaves every
  * attachment of that name `unsaved` (tickable) — the server decides by content which one is already saved
  * ({@link partialSavedNotes} says "1 of 2 …"). A name the counts do not mention, or no counts at all, keeps the name rule.
+ *
+ * Task 157c (S17): with `savedFiles` (the server's `savedAttachmentFiles`) a file attachment whose name is listed WITH sizes
+ * is `saved` only when a listed entry has the same size (same name, other size → a different file → not saved); see
+ * {@link sizeDecidedSaved} for what the sizes do not decide (then the name rule above applies). Fix round 1 (D-R3): the
+ * size compared is `contentLengths` (the attachment's decoded content length, by id, read for {@link attachmentsToMeasure}
+ * only); an attachment without one keeps the name rule.
  */
 export function classifySavedAttachments(
   attachments: readonly AttachmentInfo[],
   savedNames: readonly string[] | undefined,
   notSaveableNames?: readonly string[],
   addingNames?: readonly string[],
-  savedCounts?: SavedAttachmentCounts
+  savedCounts?: SavedAttachmentCounts,
+  savedFiles?: readonly SavedAttachmentFile[],
+  contentLengths?: ReadonlyMap<string, number>
 ): Map<string, AttachmentSavedState> {
   const states = new Map<string, AttachmentSavedState>();
   const saved = new Set((savedNames ?? []).map(nameKey));
@@ -219,7 +310,11 @@ export function classifySavedAttachments(
   // An attachment matches a server list through its stored-name candidates (an attached item is stored as `.eml` / `.ics`).
   const listed = (names: ReadonlySet<string>, attachment: AttachmentInfo): boolean =>
     storedNameCandidates(attachment).some(candidate => names.has(nameKey(candidate)));
+  const bySize =
+    savedNames === undefined ? new Map<string, boolean>() : sizeDecidedSaved(attachments, savedFiles, contentLengths);
   const isSaved = (attachment: AttachmentInfo): boolean => {
+    const sized = bySize.get(attachment.id);
+    if (sized !== undefined) return sized;
     const group = groups?.get(storedNameKey(attachment));
     const count = group ? groupCount(counts, group.candidateKeys) : undefined;
     if (count === undefined) return listed(saved, attachment);
@@ -442,7 +537,7 @@ const UNSAVED_REASON_TEXT: Readonly<Record<UnsavedAttachmentReason, string>> = {
 /**
  * Task 151 (owner 2026-12-03): the "Unsaved attachments" warning's lines, one per reason: the reason, the files and the
  * next step. `canAdd` = the saved email's attachments section offers Save-to-add here; otherwise (and always for one
- * the stored email does not hold) the next step is "Save again as a new document".
+ * the stored email does not hold) there is no next step, and the line says the file cannot be added from here (task 164).
  */
 export function describeUnsavedAttachments(groups: readonly UnsavedAttachmentGroup[], canAdd: boolean): string[] {
   return groups.map(({ reason, names }) => {
@@ -452,7 +547,7 @@ export function describeUnsavedAttachments(groups: readonly UnsavedAttachmentGro
         ? one
           ? 'Tick it below and select Save to add it.'
           : 'Tick them below and select Save to add them.'
-        : `Choose "Save again as a new document" to include ${one ? 'it' : 'them'}.`;
+        : `${one ? 'It' : 'They'} can't be added from here.`;
     return `${UNSAVED_REASON_TEXT[reason]}: ${names.join(', ')}. ${nextStep}`;
   });
 }

@@ -1001,43 +1001,24 @@ public static class ChildRecordEndpoints
                 { LockedWrite: { } locked } => LockedWriteRefused(locked, entity),
                 { Denied: { } denied } => Problem(StatusCodes.Status403Forbidden, DeniedCode, denied),
                 { Forbidden: { } forbidden } => ProblemDetailsHelper.RecordOwnerRefused(forbidden, Noun(entity), httpContext.TraceIdentifier),
+                // rules-engine 408b, uac-r2 pass 1 (F1-a): a row the engine-event lock's read did not find (gone since the caller's row
+                // read above) gets the same 404 as a row that does not exist, never a retryable answer.
+                { OwnerRefusal.RefusalCode: Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound } =>
+                    Problem(StatusCodes.Status404NotFound, NotFoundCode, $"The {Noun(entity)} was not found."),
                 { OwnerRefusal: { } refusal } => ProblemDetailsHelper.RecordOwnerRefused(refusal, Noun(entity), httpContext.TraceIdentifier),
                 { SecureFilingRefused: { } secure } => ProblemDetailsHelper.RecordOwnerRefused(secure, Noun(entity), httpContext.TraceIdentifier),
                 _ => Problem(StatusCodes.Status500InternalServerError, "child_record.no_decision", "The record was not updated."),
             };
         }
 
-        var restamp = await restamper.AfterWriteAsync(entity, id, mapped.Item!.Columns, CancellationToken.None).ConfigureAwait(false);
-        if (!restamp.Complete)
-        {
-            logger.LogWarning(
-                "[CHILD-RECORD] updated {Entity} {Id}, but the core-ancestor re-stamp did not finish (failures={Failures}); " +
-                "the stamp job completes it within one cycle", entity, id, restamp.Failures.Count);
-        }
-
-        // Task 173 (owner rounds 81/84): after a re-file, or a caller's own update of the column on a record that has a
-        // parent (locked on the form), the row shows what its parents give it now. A parentless row is left as written.
-        // Task 189: a document shows max(its own narrowing, what its parents give it); its own narrowing is never widened.
-        if (outcome.Written || mapped.Item!.Columns.Contains(InheritedAccessPermission.Column, StringComparer.OrdinalIgnoreCase))
-            await restamper.RefreshInheritedAccessPermissionAsync(entity, id, CancellationToken.None).ConfigureAwait(false);
-
-        // #2091: not when the reparent moved none of the row's parents (ParentsUnchanged — a re-bind onto the record a column
-        // already holds): written, but no re-file.
-        if (outcome.Written && !outcome.ParentsUnchanged)
-        {
-            // After the re-file, inline (task 147; round 36): the row's own mirror (moved under a secure record → shared with
-            // its sharees now; moved OUT → its mirror goes now, only from a row that WAS isolated — its owning team, read as
-            // the caller before the write, rides along on `row`), then task 148's pass over everything filed under it when
-            // it moved under, out of or between secure records. One implementation for every re-file writer (it also lets a
-            // re-filed communication's thread follow the filing — spaarkeai-word-add-in-r1 task 129).
-            // #2143 round 7 (F1): with the caller the re-file's F3 check acted for, so the thread that follows moves on it.
-            await children.AfterRefileAsync(
-                entity, id,
-                async () => GetString(row.Body, "_owningteam_value") is { } before && Guid.TryParse(before, out var beforeTeam)
-                            && await children.IsSecureOwnerTeamAsync(beforeTeam, CancellationToken.None).ConfigureAwait(false),
-                RefileThreadStep.Reconcile, outcome.SecureExitCaller, outcome.Resolution,
-                CancellationToken.None).ConfigureAwait(false);
-        }
+        // spaarkeai-word-add-in-r1 task 156 (uac-r2 Q4): THE step after a committed re-file — the re-stamp, the inherited Access
+        // Permission refresh and the secure-child follow-up (RefileCompletionStep, moved there unchanged). Whether the row was
+        // isolated before the write is read from its owning team, read as the caller before the write (it rides along on `row`).
+        await RefileCompletionStep.AfterWriteAsync(
+            entity, id, mapped.Item!.Columns, outcome,
+            async () => GetString(row.Body, "_owningteam_value") is { } before && Guid.TryParse(before, out var beforeTeam)
+                        && await children.IsSecureOwnerTeamAsync(beforeTeam, CancellationToken.None).ConfigureAwait(false),
+            restamper, children, logger).ConfigureAwait(false);
 
         // spaarkeai-word-add-in-r1 task 154 (review M3): a written re-file of an email communication whose email documents could not
         // all be re-filed with it is no success: 409 refile_unfinished, naming no record. The communication's change stands and it

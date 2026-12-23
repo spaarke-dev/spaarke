@@ -182,12 +182,7 @@ public static class RecordCreatorPerson
         item.ValueKind == JsonValueKind.Object
         && item.EnumerateObject().Any(p => NamesColumn(p.Name));
 
-    /// <summary>Whether <paramref name="key"/> names the column or its read form.</summary>
-    public static bool NamesColumn(string? key)
-    {
-        var trimmed = key?.Trim();
-        return string.Equals(trimmed, Column, StringComparison.OrdinalIgnoreCase)
-               || string.Equals(trimmed, ValueColumn, StringComparison.OrdinalIgnoreCase)
-               || (trimmed?.StartsWith(Column + "@", StringComparison.OrdinalIgnoreCase) ?? false);
-    }
+    /// <summary>Whether <paramref name="key"/> names the column or its read form. The rule lives in Spaarke.Dataverse ServerOwnedColumnRule (data-onboarding 015 step 4a).</summary>
+    public static bool NamesColumn(string? key) =>
+        Spaarke.Dataverse.Invariants.ServerOwnedColumnRule.NamesCreatorPersonColumn(key);
 }

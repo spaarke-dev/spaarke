@@ -38,6 +38,12 @@ public sealed record RuleDocument
 
     public required RuleType RuleType { get; init; }
 
+    /// <summary>
+    /// Optional life-cycle stage, for browsing and grouping (task 606b). Metadata only: never read by matching or evaluation. Absent means
+    /// not declared (shown as "unset"); there is no default.
+    /// </summary>
+    public RuleStage? Stage { get; init; }
+
     public required ContentAssurance Assurance { get; init; }
 
     /// <summary>Legacy rule ids (tblRuleDefination) this document was assembled from. Required when the assurance is migrated-draft.</summary>

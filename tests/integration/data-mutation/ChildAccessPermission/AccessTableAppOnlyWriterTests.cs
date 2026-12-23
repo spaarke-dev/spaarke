@@ -329,7 +329,7 @@ public class AccessTableAppOnlyWriterTests
     [InlineData("sprk_todo", "sprk_containerid")]
     [InlineData("sprk_invoice", "sprk_issecure")]
     [InlineData("sprk_servicerequest", "sprk_securitybu")]
-    [InlineData("sprk_communication", "sprk_accesspermission")]
+    [InlineData("sprk_event", "sprk_accesspermission")] // #4311: a communication's is refused now, as its own narrowing (not as a root's)
     [InlineData("contact", "sprk_containerid")]
     [InlineData("businessunit", "sprk_name")]
     public void TheSameColumnOnANonRoot_IsNotRefusedAsASecureRoot(string table, string key) =>
@@ -732,7 +732,11 @@ public class AccessTableAppOnlyWriterTests
         // Must not fire: the lane and policy columns on the policy tables (RuleSetService, ontology authoring) and on a
         // Decision Record, and the caller's own write.
         Code("sprk_policy", "sprk_lane").Should().BeNull();
-        Code("sprk_policyversion", "sprk_policy").Should().BeNull();
+        // Rules-engine task 418 made a version's policy lookup writer-only (RecordTableRules, sprk_policyversion): an app-only generic
+        // write of it is refused, but by the writer-only rule, never by the Signal access-column rule this test pins.
+        Code("sprk_policyversion", "sprk_policy").Should()
+            .NotBe(InheritedAccessPermission.AppOnlyAccessColumnWriteReasonCode)
+            .And.StartWith(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
         Code("sprk_decisionrecord", "sprk_policyversion").Should().BeNull();
         CallerCode("sprk_signal", "sprk_lane").Should().BeNull("the caller's own privileges decide");
         CallerCode("sprk_signal", "sprk_policy").Should().BeNull("the caller's own privileges decide");

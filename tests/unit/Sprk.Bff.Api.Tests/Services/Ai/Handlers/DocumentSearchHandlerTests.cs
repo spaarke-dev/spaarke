@@ -365,6 +365,54 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
         payload.Message.Should().Contain("No relevant documents");
     }
 
+    // A search that finds nothing must still reach the Console's Search Results tab (as an empty list), or the tab keeps the
+    // previous search's hits and never shows its empty state.
+    [Fact]
+    public async Task ExecuteChatAsync_SearchDocuments_NoResults_EmitsTheSearchResultsWidgetWithZeroRows()
+    {
+        _ragServiceMock
+            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(BuildRagResponse());
+
+        var result = await CreateHandler().ExecuteChatAsync(
+            BuildChatInvocationContext(toolArgumentsJson: "{\"query\":\"nothing\"}"),
+            BuildDocumentSearchTool("SearchDocuments"), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        result.Metadata.Should().ContainKey(ToolResultMetadataKeys.Widget);
+        var widget = (ToolResultWidget)result.Metadata![ToolResultMetadataKeys.Widget]!;
+        widget.PaneType.Should().Be("output_pane");
+        widget.WidgetType.Should().Be("SearchResults");
+        var data = JsonSerializer.SerializeToElement(widget.Data);
+        data.GetProperty("query").GetString().Should().Be("nothing");
+        data.GetProperty("results").GetArrayLength().Should().Be(0);
+        data.TryGetProperty("isDiscovery", out _).Should().BeFalse("SearchDocuments never sets isDiscovery");
+
+        // The model-facing content is unchanged.
+        var payload = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!;
+        payload.ResultCount.Should().Be(0);
+        payload.Message.Should().Be("No relevant documents found for the given query.");
+        result.Summary.Should().Be("No relevant documents found.");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_PlaybookContext_SearchDocuments_NoResults_EmitsNoWidget()
+    {
+        _ragServiceMock
+            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(BuildRagResponse());
+
+        var tool = BuildAnalysisTool(
+            handlerClass: nameof(DocumentSearchHandler),
+            configuration: JsonSerializer.Serialize(new { method = "SearchDocuments", query = "nothing" }));
+
+        var result = await CreateHandler().ExecuteAsync(BuildToolExecutionContext(), tool, CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        (result.Metadata?.ContainsKey(ToolResultMetadataKeys.Widget) ?? false).Should().BeFalse(
+            "a playbook run has no SSE channel, so no widget is emitted even when nothing is found");
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════
     // ExecuteChatAsync — SearchDiscovery (task 050: the shared as-caller document search)
     // ═════════════════════════════════════════════════════════════════════════════
@@ -527,6 +575,66 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
         var payload = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!;
         payload.ResultCount.Should().Be(0);
         payload.Message.Should().Contain("may be missing");
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_SearchDiscovery_NoResults_EmitsTheDiscoverySearchResultsWidgetWithZeroRows()
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+        world.ExtraPages["nothing matches"] = [];
+
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat("{\"query\":\"nothing matches\"}"), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        result.Metadata.Should().ContainKey(ToolResultMetadataKeys.Widget);
+        var widget = (ToolResultWidget)result.Metadata![ToolResultMetadataKeys.Widget]!;
+        widget.PaneType.Should().Be("output_pane");
+        widget.WidgetType.Should().Be("SearchResults");
+        var data = JsonSerializer.SerializeToElement(widget.Data);
+        data.GetProperty("query").GetString().Should().Be("nothing matches");
+        data.GetProperty("isDiscovery").GetBoolean().Should().BeTrue();
+        data.GetProperty("results").GetArrayLength().Should().Be(0);
+        data.TryGetProperty("warnings", out _).Should().BeFalse("nothing was withheld, so there is no warning");
+
+        // The model-facing content is unchanged.
+        var payload = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!;
+        payload.ResultCount.Should().Be(0);
+        payload.Message.Should().Be("No documents discovered matching the given query.");
+        result.Summary.Should().Be("No documents discovered.");
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_SearchDiscovery_NoResultsWithWithheldRows_CarriesThePartialResultsWarningInTheWidget()
+    {
+        // The same short-page case as above: every row withheld → empty list, PARTIAL_RESULTS warning kept on the widget.
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.NoAccess);
+
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat("{\"query\":\"indemnity cap\",\"topK\":1}"), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        var widget = (ToolResultWidget)result.Metadata![ToolResultMetadataKeys.Widget]!;
+        var data = JsonSerializer.SerializeToElement(widget.Data);
+        data.GetProperty("results").GetArrayLength().Should().Be(0);
+        data.GetProperty("isDiscovery").GetBoolean().Should().BeTrue();
+        data.GetProperty("warnings").EnumerateArray().Select(w => w.GetString()).Should().Contain(SearchWarningCode.PartialResults);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_PlaybookContext_SearchDiscovery_NoResults_EmitsNoWidget()
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+        world.ExtraPages["nothing matches"] = [];
+        var tool = BuildAnalysisTool(
+            handlerClass: nameof(DocumentSearchHandler),
+            configuration: JsonSerializer.Serialize(new { method = "SearchDiscovery", query = "nothing matches" }));
+        var context = BuildToolExecutionContext() with { CallerObjectId = DocumentSearchWorld.CallerOid };
+
+        var result = await world.Handler().ExecuteAsync(context, tool, CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        (result.Metadata?.ContainsKey(ToolResultMetadataKeys.Widget) ?? false).Should().BeFalse(
+            "a playbook run has no SSE channel, so no widget is emitted even when nothing is found");
     }
 
     [Fact]

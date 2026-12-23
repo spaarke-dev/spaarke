@@ -126,7 +126,8 @@ public static class CommunicationModule
         services.AddSingleton<ApprovedSenderValidator>();
         services.AddSingleton<CommunicationService>();
         // ISS-010 part E (#3184; spec ADR Tensions, ADR-052 row): the deferred post-send work of a decision email, ONE ADR-004 job on
-        // the main queue (ServiceBusJobProcessor), scoped like the other queue handlers.
+        // the main queue (ServiceBusJobProcessor), scoped like the other queue handlers. It also runs the enrichment of an email saved
+        // from Outlook (EmailUploadCaptureService queues it; spaarkeai-word-add-in-r1 task 165).
         services.AddScoped<IJobHandler, CommunicationPostSendJobHandler>();
         // Budget Inquiry executor (ontology task 070): called by the decision commit route; scoped because it holds the
         // caller's IDataverseUserClient. The sender delegates to the singleton CommunicationService above.
@@ -208,10 +209,11 @@ public static class CommunicationModule
         // facade (never AI-internal types); ZERO new access logic, ZERO new Dataverse write path (the seam +
         // NotificationService are the only writers). Concrete singleton (ADR-010) — all deps are singletons:
         // IActionSeam + NotificationService (AnalysisServicesModule), OutboxService + SignalRDeliveryService
-        // (NotificationsModule), IGenericEntityService, ISystemUserIdentityResolver (NotificationsModule; the owner's externality, #4177)
-        // and IServiceScopeFactory (the framework's, singleton; opens the scope of the per-owner NotificationRecipientAccess check,
-        // which is scoped, so it is never held by this singleton). MUST be registered BEFORE RuleGatedAssessedConsumer, which
-        // now takes it as a ctor dependency.
+        // (NotificationsModule), IGenericEntityService, ISystemUserIdentityResolver (NotificationsModule; each recipient's externality, #4177),
+        // CommunicationFanOutTargetingService (registered below, unconditionally; the people on the message, #4240) and
+        // IServiceScopeFactory (the framework's, singleton; opens the scopes of the per-recipient NotificationRecipientAccess check and
+        // of ContactUserRepresentation (AddExternalAccess, unconditional) for the parent's assignees, #4240 — both scoped, so never held
+        // by this singleton). MUST be registered BEFORE RuleGatedAssessedConsumer, which now takes it as a ctor dependency.
         services.AddSingleton<CommunicationRiActionService>();
         services.AddSingleton<ICommunicationAssessedProducer, RuleGatedAssessedConsumer>();
 
@@ -468,6 +470,7 @@ public static class CommunicationModule
         services.AddSingleton<IStructuralDetector, ESignCompletionDetector>();
         services.AddSingleton<IStructuralDetector, InvoiceNumberDetector>();
         services.AddSingleton<IStructuralDetector, CourtEFilingDetector>();
+        services.AddSingleton<IStructuralDetector>(sp => sp.GetRequiredService<Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice.OfficeNoticeDetector>()); // task 505 (FR-31): office notices, off until Rules:OfficeNotice:Enabled
         services.AddSingleton<IAssociationRung, StructuralDetectorRung>();     // rung 3 — structural detectors
         // rung 3.5 — deterministic record-NAME/number match (email-r4 UAT 2026-07-17). Runs in the
         // deterministic pass; retrieves candidates from the records index (keyword ranking) then VERIFIES an
@@ -551,6 +554,12 @@ public static class CommunicationModule
         // unconditionally (the resolver and restamper in AddDataverseMetadataServices, the reconciler in ExternalAccessModule, the
         // app-only IGenericEntityService in GraphModule, the index enqueuer in AnalysisServicesModule).
         services.AddScoped<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>();
+
+        // spaarkeai-word-add-in-r1 task 156 — THE email-document write gate: before a generic writer changes a document's link
+        // columns it asks whether the document moves with its email communication (the mirror's own set) and, if so, where the
+        // communication goes instead. Concrete (ADR-010: one implementation). SCOPED, beside the mirror whose listing it reads: it
+        // composes the app-only IGenericEntityService (GraphModule), registered unconditionally.
+        services.AddScoped<Sprk.Bff.Api.Services.Communication.EmailDocumentWriteGate>();
 
         // spaarkeai-word-add-in-r1 task 158 (uac-r2 condition j) — the safety net behind the mirror: every 2 minutes it retries
         // EVERY communication that carries the mirror's retry marker, whenever it was last modified, through the mirror's own

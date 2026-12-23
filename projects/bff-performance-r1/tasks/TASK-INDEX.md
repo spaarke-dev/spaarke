@@ -25,7 +25,7 @@
 | 023 | Refuse an unapproved sender before downloading the send's attachments | 2 | ✅ [done] | 022 | serial | sonnet / high |
 | 035 | Poll the Conversation Panel through the backed-off hook | 4 | ✅ [done] | 034 | serial | sonnet / high |
 | 041 | Re-measure on dev and apply the stop rules | 4 | ✅ [done] | 040 | serial | sonnet / high |
-| 090 | Project wrap-up | 5 | 🔲 [open] | 041 | serial | sonnet / high |
+| 090 | Project wrap-up | 5 | ✅ [done] | 041 | serial | sonnet / high |
 
 **First task ready:** 001 (and the rest of Wave 1). 001 is gated on candidate 66 being live on dev; if it is not yet, start with 002, 005, 011, 020, 030.
 

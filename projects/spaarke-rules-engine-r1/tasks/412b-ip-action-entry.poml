@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="412b" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>IP action entry point (IpActionEntry)</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>done</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <parallel-group>W11b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>401, 403</deps>
+    <tags>bff-api, auth</tags>
+  </metadata>
+  <prompt>Record only. IpActionEntry.RaiseAsync, the service IP calls to enqueue the evaluate job for an Action it created. It was built under the number 412 (branch work/spaarke-rules-engine-r1-t412, PR #4387, merge 352e4e860d) and renumbered 412b on 2026-12-22 because 412 is the reminder dispatch sweep. See notes/task-412b-ip-action-entry.md. The brief and design are in that note.</prompt>
+  <notes>Created 2026-12-22 to keep the index and POML sets equal after the renumber. Not for re-execution.</notes>
+</task>

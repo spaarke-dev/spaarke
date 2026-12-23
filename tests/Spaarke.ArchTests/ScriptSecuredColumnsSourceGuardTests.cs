@@ -5,7 +5,7 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// ISS-069 (#3753): three column locks that dev got from operator scripts ship in the SpaarkeMaster solution SOURCE, so a new stamp
+/// ISS-069 (#3753), #4389: column locks that dev got from operator scripts ship in the SpaarkeMaster solution SOURCE, so a new stamp
 /// gets them from the import alone. For each column the source says what the script applies live: <c>IsSecured</c> 1 in the
 /// table's <c>Entity.xml</c>, one row in "Spaarke BFF-Managed Field Readers" (read 4, create 0, update 0) and one in
 /// "Spaarke BFF-Managed Field Writers" (read/create/update 4).
@@ -13,7 +13,9 @@ namespace Spaarke.ArchTests;
 /// <item>the DocumentNarrowingLinks target of <c>scripts/Set-DocumentPointerFieldSecurity.ps1</c> (read from the script, so a
 /// column added there and not to the source fails here);</item>
 /// <item>the stage column of <c>scripts/Add-ServiceRequestIntakeColumns.ps1</c> (<c>$Table</c>, <c>$StageColumn</c>);</item>
-/// <item><c>sprk_processingjob.sprk_createdbyperson</c> (<c>scripts/Set-ChildRecordCreatorPersonSchema.ps1</c>).</item>
+/// <item><c>sprk_processingjob.sprk_createdbyperson</c> (<c>scripts/Set-ChildRecordCreatorPersonSchema.ps1</c>);</item>
+/// <item>the five person lookups on <c>sprk_importbatch</c> (<see cref="ImportBatchPersonColumns"/>; spaarke-data-onboarding-r1
+/// <c>scripts/dataverse/Setup-OnboardingBatchSchema.ps1</c>, whose default profiles are this pair; #4389).</item>
 /// </list>
 /// The platform System Administrator profile also holds a row on each column on dev; it is not in the source (the platform grants
 /// it), as for every other secured column in <c>Other/FieldSecurityProfiles.xml</c>.
@@ -28,9 +30,16 @@ public class ScriptSecuredColumnsSourceGuardTests
         (InvoiceFamilyFieldLockSourceGuardTests.WriterProfileName, "4", "4", "4"),
     ];
 
+    /// <summary>
+    /// The person lookups on <c>sprk_importbatch</c> that only the BFF writes (D-ON-23). Listed here, not read from a script: the
+    /// onboarding schema script is not on master yet, and the table's <c>Entity.xml</c> is the source these rows guard.
+    /// </summary>
+    internal static readonly string[] ImportBatchPersonColumns =
+        ["sprk_createdbyperson", "sprk_releasedby", "sprk_rolledbackby", "sprk_stagedby", "sprk_triggerpolicyrequestedby"];
+
     private static string Script(string name) => File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "scripts", name));
 
-    /// <summary>The (table.column) pairs the three scripts lock for the BFF, read from the scripts where they list them.</summary>
+    /// <summary>The (table.column) pairs the scripts lock for the BFF: the first two read from the scripts where they list them, the rest listed here.</summary>
     internal static IReadOnlySet<string> ScriptPairs(string documentPointerScript, string serviceRequestScript)
     {
         var pairs = new HashSet<string>(StringComparer.Ordinal);
@@ -49,6 +58,8 @@ public class ScriptSecuredColumnsSourceGuardTests
             pairs.Add($"{table.Groups[1].Value}.{stage.Groups[1].Value}");
 
         pairs.Add("sprk_processingjob.sprk_createdbyperson");
+        foreach (var column in ImportBatchPersonColumns)
+            pairs.Add($"sprk_importbatch.{column}");
         return pairs;
     }
 
@@ -106,7 +117,8 @@ public class ScriptSecuredColumnsSourceGuardTests
     {
         var (pairs, source) = Real();
         Assert.True(pairs.SetEquals(["sprk_document.sprk_parentdocument", "sprk_document.sprk_relatedcommunication",
-                "sprk_servicerequest.sprk_intakestage", "sprk_processingjob.sprk_createdbyperson"]),
+                "sprk_servicerequest.sprk_intakestage", "sprk_processingjob.sprk_createdbyperson",
+                .. ImportBatchPersonColumns.Select(c => $"sprk_importbatch.{c}")]),
             "the scripts' lists parsed to " + string.Join(", ", pairs.Order(StringComparer.Ordinal)) + " — a list changed or its format did");
 
         var problems = SourceProblems(pairs, source);
@@ -138,6 +150,11 @@ public class ScriptSecuredColumnsSourceGuardTests
             .Element("CanUpdate")!.Value = "4";
         Assert.Equal(["sprk_processingjob.sprk_createdbyperson: 'Spaarke BFF-Managed Field Readers' is read=4 create=0 update=4; expected read=4 create=0 update=0"],
             SourceProblems(pairs, source with { Profiles = widened }));
+
+        var withoutBatchReader = new XDocument(source.Profiles);
+        RowsOn(withoutBatchReader, InvoiceFamilyFieldLockSourceGuardTests.ReaderProfileName, "sprk_importbatch", "sprk_releasedby").Single().Remove();
+        Assert.Equal(["sprk_importbatch.sprk_releasedby: 'Spaarke BFF-Managed Field Readers' has 0 permissions, expected 1"],
+            SourceProblems(pairs, source with { Profiles = withoutBatchReader }));
     }
 
     [Fact(DisplayName = "ISS-069 control: a column added to the script's DocumentNarrowingLinks list and not to the source fails (must fire)")]

@@ -163,6 +163,18 @@ public sealed class ExternalFileStoreRouteCensusTests
         ["Sprk.Bff.Api.Services.Rules.Store.RuleStore"] = new(Reach.NotOnAnExternalRoute,
             "Reads the release's bundle and manifest back (OpenForProcessingAsync, by the two deterministic file ids of the applied release) for the "
             + "load check and the compiled index; reached by the import and the rules engine, never by an external route."),
+
+        // spaarke-rules-engine-r1 task 413a-2: the recalculation change-set store. It keeps a run's per-line diff as one Stored File of purpose
+        // Rules simulation report (parent the run's sprk_rulesimulation row). Not mapped to any route in this slice; 413a-3/413a-4 reach it
+        // from the recalculation job and the internal rules routes, never from a Ciam token.
+        ["Sprk.Bff.Api.Services.Rules.Recalculation.ChangeSetStore"] = new(Reach.NotOnAnExternalRoute,
+            "Writes the run's report through StoredFileService.CreateRulesChangeSetReportFileAsync (413a-2b; purpose Rules simulation report, parent the run's sprk_rulesimulation "
+            + "row, deterministic file id) and reads it back through OpenForProcessingAsync by that id; lists and serves no other Stored File."),
+
+        // spaarke-rules-engine-r1 task 413a-4: the Recalculation area's registration builds ChangeSetStore by factory (so its owner question
+        // goes to the registered app-only resolver), which names StoredFileService as a constructor argument. Registration only.
+        ["Sprk.Bff.Api.Infrastructure.DI.RulesModule"] = new(Reach.NotOnAnExternalRoute,
+            "DI registration only (RulesModule.Recalculation.cs): resolves StoredFileService into ChangeSetStore's factory; calls no file-store method."),
     };
 
     private static bool IsFileStoreOwn(Type outermost) =>

@@ -33,11 +33,17 @@
 #      BFF build on a hosted runner), parallel. Added 2026-11-15 by
 #      spaarkeai-mcp-bff-api-r1 task 025 (NFR-09) as an owner-approved §6.5 PATH-A
 #      EXCEPTION, scoped to this one job: see the job's comment.
+#   9. bff-seam-tests         — the BFF seam tests (namespaces *.Tests.Seam.* and
+#      *.Tests.Integration.Seam.* of Sprk.Bff.Api.Tests), BLOCKING, conditional on
+#      anything that compiles into or is read by those tests, parallel. Added
+#      2026-12-14 as an owner-approved §6.5 PATH-A EXCEPTION, scoped to this one
+#      job: see the job's comment.
 #
 # NOT IN TIER 1 (live in ci-tier2-advisory.yml or nightly-health.yml):
 #   whole-solution format (Tier 2 keeps it as an advisory backstop; changed C#
 #   files are format-checked by job 7), lint, markdown link validator,
-#   dependency audit, Trivy, full unit/integration test suite.
+#   dependency audit, Trivy, full unit/integration test suite (the seam tests of
+#   job 9 are the one part of it that blocks).
 #
 # INPUTS (from ci-router.yml `classify` job)
 #   bff_changed       — true if src/server/api/Sprk.Bff.Api/** or shared server changed
@@ -128,6 +134,7 @@ jobs:
       datagrid_gate: ${{ steps.filter.outputs.datagrid_gate }}
       xrm_guard: ${{ steps.filter.outputs.xrm_guard }}
       mcp_conformance: ${{ steps.filter.outputs.mcp_conformance }}
+      bff_seam: ${{ steps.filter.outputs.bff_seam }}
       changed_namespaces: ${{ steps.derive-namespaces.outputs.value }}
     steps:
       - name: Checkout
@@ -140,6 +147,22 @@ jobs:
         uses: dorny/paths-filter@v3
         with:
           filters: |
+            # Added 2026-12-14: runs bff-seam-tests. Mirrors ci-router.yml's `dotnet_tests` filter (what
+            # compiles into the test project, or is read by its tests); any workflow edit also runs it.
+            bff_seam:
+              - 'src/server/**'
+              - 'tests/unit/**'
+              - 'tests/integration/**'
+              - 'tests/fixtures/**'
+              - 'infrastructure/bicep/**'
+              - 'config/**'
+              - 'src/dataverse/**'
+              - 'scripts/**'
+              - 'Directory.Packages.props'
+              - 'Directory.Build.props'
+              - 'Spaarke.sln'
+              - 'global.json'
+              - '.github/workflows/**'
             auth:
               - 'src/server/api/Sprk.Bff.Api/Infrastructure/Auth/**'
               - 'src/server/api/Sprk.Bff.Api/Infrastructure/Graph/**'
@@ -280,6 +303,7 @@ jobs:
             echo "| datagrid_gate (Spaarke.UI.Components, CI workflows) | ${{ steps.filter.outputs.datagrid_gate }} |"
             echo "| xrm_guard (src/client, src/solutions, CI workflows) | ${{ steps.filter.outputs.xrm_guard }} |"
             echo "| mcp_conformance (MCP route, widgets, conformance host, CI workflows) | ${{ steps.filter.outputs.mcp_conformance }} |"
+            echo "| bff_seam (server, .NET tests and their inputs, CI workflows) | ${{ steps.filter.outputs.bff_seam }} |"
             echo ""
             echo "**BFF changed (from router)**: ${{ inputs.bff_changed }}"
             echo "**Smoke namespaces**: ${{ steps.derive-namespaces.outputs.value }}"
@@ -1299,3 +1323,132 @@ jobs:
           name: mcp-conformance-results
           path: ${{ runner.temp }}/conformance-results
           if-no-files-found: ignore
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Job 9 — bff-seam-tests (BLOCKING)
+  #
+  # §6.5 PATH-A EXCEPTION (owner-approved 2026-12-14): the header's "do not extend
+  # without spec amendment" (ci-cd-unit-test-remediation-r1 FR-A02) is waived for
+  # THIS ONE JOB. Reason: the seam tests ran only in Tier 2 (advisory), so on
+  # 2026-12-14 two PRs that each passed alone (#4282, #4283) broke
+  # NoticeGroupSeamTests together and reached master with a green Router (#4294).
+  #
+  # SCOPE: by namespace, `*.Tests.Seam.*` and `*.Tests.Integration.Seam.*`. A test
+  # under tests/integration/seam/ with another namespace is NOT covered.
+  # Tier 2's shards still run these tests too (their filters, and the nightly
+  # mirror, are unchanged).
+  #
+  # COST (measured 2026-12-14): ~3,500 tests, ~870 test-seconds on ubuntu-latest.
+  # Runs in parallel with arch-tests, so a PR waits no longer unless this job
+  # becomes the slowest one.
+  #
+  # FLAKES: same rule as Tier 2 — a failure is real only when it fails twice
+  # (scripts/ci/classify-and-retry.ps1). FAILS CLOSED: no test matched (namespace
+  # renamed), no TRX, a crashed or aborted pass 1, a red pass with no failed test, or a
+  # failed test that did not re-run is red.
+  #
+  # BLOCKING: no continue-on-error; a failure fails `CI / Router` the same way
+  # compile / arch-tests do (no router change). RUNS unless classify-tier1's
+  # `bff_seam` output is exactly 'false', and on workflow_dispatch.
+  # ──────────────────────────────────────────────────────────────────────────
+  bff-seam-tests:
+    name: BFF Seam Tests (blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25   # hang guard
+    needs: classify-tier1
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.classify-tier1.outputs.bff_seam != 'false' }}
+    env:
+      SEAM_FILTER: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.Seam.'
+      SEAM_PROJECT: tests/unit/Sprk.Bff.Api.Tests/Sprk.Bff.Api.Tests.csproj
+    steps:
+      - name: Checkout (with Git-LFS corpus fixtures)
+        uses: actions/checkout@v6
+        with:
+          lfs: true  # the Compose seam tests read tests/fixtures/compose-corpus/*.docx
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        continue-on-error: true  # cache is an optimization, never a gate
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-tier1-seam-${{ hashFiles('**/Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-tier1-seam-
+            ${{ runner.os }}-nuget-
+
+      - name: Build the BFF test project (Debug)
+        run: dotnet build ${{ env.SEAM_PROJECT }} -c Debug
+
+      - name: Run seam tests (pass 1)
+        id: pass1
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dotnet test $env:SEAM_PROJECT -c Debug --no-build `
+            --filter $env:SEAM_FILTER `
+            --logger "trx;LogFilePrefix=seam-pass1" `
+            --results-directory ./TestResults/seam/pass1
+
+      - name: Classify pass-1 failures (decide on retry)
+        id: classify
+        shell: pwsh
+        run: ./scripts/ci/classify-and-retry.ps1 -TrxDirectory ./TestResults/seam/pass1
+
+      - name: Retry pass-1 failures (pass 2)
+        id: pass2
+        if: steps.classify.outputs.retry_needed == 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dotnet test $env:SEAM_PROJECT -c Debug --no-build `
+            --filter "${{ steps.classify.outputs.retry_filter }}" `
+            --logger "trx;LogFilePrefix=seam-pass2" `
+            --results-directory ./TestResults/seam/pass2
+
+      - name: Seam verdict (blocking)
+        shell: pwsh
+        env:
+          PASS1: ${{ steps.pass1.outcome }}
+          PASS2: ${{ steps.pass2.outcome }}
+          RETRY: ${{ steps.classify.outputs.retry_needed }}
+          METHODS: ${{ steps.classify.outputs.retry_methods }}
+        run: |
+          function Read-Results([string]$dir) {
+            foreach ($f in Get-ChildItem -Path $dir -Filter *.trx -Recurse -ErrorAction SilentlyContinue) {
+              ([xml](Get-Content $f.FullName -Raw)).TestRun.Results.UnitTestResult | Where-Object { $_ }
+            }
+          }
+          $p1 = @(Read-Results ./TestResults/seam/pass1)
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "Seam tests: $($p1.Count) result(s) in pass 1."
+          if ($p1.Count -eq 0) { Write-Host "::error::No seam test ran (filter matched nothing, or dotnet test crashed)"; exit 1 }
+          # A crashed or aborted pass 1 left tests unrun: retrying only the recorded failures would
+          # turn the gate green over them (same check as the Tier 2 shard verdict).
+          $aborted = @(Get-ChildItem -Path ./TestResults/seam/pass1 -Filter *.trx -Recurse | Where-Object {
+              $summary = ([xml](Get-Content $_.FullName -Raw)).TestRun.ResultSummary
+              $summary.outcome -in @('Error', 'Aborted', 'Timeout') -or
+                @($summary.RunInfos.RunInfo | Where-Object { $_.outcome -eq 'Error' -and $_.Text -match 'abort|crash' }).Count -gt 0
+            })
+          if ($aborted.Count -gt 0) { Write-Host "::error::Pass 1 aborted or crashed: $($aborted.Name -join ', ')"; exit 1 }
+          if ($env:PASS1 -eq 'success') { exit 0 }
+          if ($env:RETRY -ne 'true') { Write-Host "::error::Pass 1 failed with no failed test to retry (crash or abort)"; exit 1 }
+          $p2 = @(Read-Results ./TestResults/seam/pass2)
+          $ran = @($p2 | ForEach-Object { $_.testName })
+          $notReRun = @($env:METHODS -split ';' | Where-Object { $_ } | Where-Object { $m = $_; -not ($ran | Where-Object { $_ -eq $m -or $_.StartsWith("$m(") }) })
+          $failed = @($p2 | Where-Object { $_.outcome -eq 'Failed' })
+          $failed | ForEach-Object { Write-Host "::error::Seam test failed both passes: $($_.testName)" }
+          $notReRun | ForEach-Object { Write-Host "::error::Failed in pass 1 and did not re-run: $_" }
+          if ($env:PASS2 -ne 'success' -or $failed.Count -gt 0 -or $notReRun.Count -gt 0) { exit 1 }
+          Write-Host "All pass-1 failures passed on retry"
+
+      - name: Upload seam test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: tier1-bff-seam-results
+          path: ./TestResults/seam/
+          if-no-files-found: warn
