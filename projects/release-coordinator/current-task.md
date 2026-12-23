@@ -32,6 +32,7 @@ Merged to master after `b52043428c` (the master base of the live BFF build) and 
 | #4535 one rule index (merged 2026-12-23, `b98af7b13f`) | BFF | spaarke-rules-engine-r1 |
 | #4534 decision reader rule (`28fa3ef6a6`; pages already live) | BFF | intake-pipeline-r1 |
 | #4549 Direct message files (`095fe54491`; pages already live) | BFF | messaging-communication-app-r4 |
+| #4550 intake fix (`f690c9aac5`; BFF only, nothing to run) | BFF | intake-pipeline-r1 |
 | #4513 task 405h | BFF + Dataverse solution files | spaarke-rules-engine-r1 |
 | #4521 405h solution | Dataverse solution / web resources | spaarke-rules-engine-r1 |
 | #4519 document pointer settings | Provisioning control plane service (not the BFF) | customer-provisioning-orchestration-r1 |
@@ -44,7 +45,7 @@ Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; it
 
 ## Queue
 
-1. **#4534 (intake): done 2026-12-23.** Merged as `28fa3ef6a6`; both pages are live and read back (`notes/deploy-log.md`), so a BFF build containing it may go to dev. Intake's #4550 (BFF-only fix, open) can ride any later BFF build. **Owed after the next BFF deploy:** tell intake when a BFF with #4534 is on dev (it then checks the non-internal reader view).
+1. **#4534 (intake): done 2026-12-23.** Merged as `28fa3ef6a6`; both pages are live and read back (`notes/deploy-log.md`), so a BFF build containing it may go to dev. Intake's #4550 merged as `f690c9aac5` and is on the waiting list. **Owed after the next BFF deploy:** tell intake when a BFF with #4534 is on dev (it then checks the non-internal reader view).
 
 2. **Merge order around #4397** (contracts-r2 asked 2026-12-23). Master does not require up-to-date branches, so only conflicting merges matter. #4525 (rules-engine) and #4506 (ebilling) share guard-test ledger files with #4397: both were asked to merge after it; tell them when it lands. #4534, #4535, #4547, #4543 share no file and may merge. #4397's conflict fix (`projects/INDEX.md`) was not pushed yet; after the push it needs clean CI, the unit verdict, the 606b migration test seen passing in CI, uac-r2's agreement on the new head, and the owner's go in its own session.
 3. **After the first master BFF deploy:** tell contracts-r2 when dev is free for its read-only check of the profile routes and MCP tool list (the deploy first brings the external-caller refusal `7b8aa47543` to dev).
