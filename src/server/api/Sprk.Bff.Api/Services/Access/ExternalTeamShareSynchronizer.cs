@@ -401,6 +401,14 @@ public sealed class ExternalTeamShareSynchronizer
         bool parallelProbes = false, RecordOwnerLookupCache? ownerLookups = null) =>
         SyncFamiliesAsync([(rootTable, rootId)], trigger, ct, maxRows, parallelProbes, ownerLookups);
 
+    /// <summary>
+    /// Task 166: whether the row holds no direct share for anyone, by the read this engine decides removals from
+    /// (<c>Pass.ReadSharesAsync</c>). A row missing from the answer is not "nobody"; a fault propagates.
+    /// </summary>
+    internal async Task<bool> IsSharedWithNobodyAsync(string table, Guid id, CancellationToken ct) =>
+        (await _shares.GetPrincipalAccessForRecordsOrThrowAsync(table, [id], ct).ConfigureAwait(false))
+        .TryGetValue(id, out var held) && held.Count == 0;
+
     /// <summary>The most family rows an inline (L1) hook walks and brings into line before returning to its caller; a larger
     /// family is the two-minute pass's, which lists the changed row (F3: a save is not held for a large family).</summary>
     internal const int MaxInlineFamilyRows = 100;

@@ -68,7 +68,9 @@ public static class CommunicationEndpoints
     /// response is the core's, unchanged: a refusal (400/403/404/409) enqueues nothing, and the trigger never fails the re-file.
     /// Task 166: the route passes <paramref name="ownerLookups"/> (its request's business-unit and team configuration cache) and
     /// <paramref name="parallelFamilyProbes"/>, both handed down the re-file explicitly. The in-process callers (the document PUT,
-    /// the invoice submission) pass neither: every read is asked, one at a time, as before.
+    /// the invoice submission) pass neither: every read is asked, one at a time, as before. With
+    /// <paramref name="parallelFamilyProbes"/> the change also walks its families once, at its end: a document shared with nobody
+    /// and with nothing filed under it joins the communication's own walk (<see cref="Sprk.Bff.Api.Services.Access.DeferredFamilyWalks"/>).
     /// </summary>
     internal static async Task<IResult> RefileCommunicationAsync(
         Guid id,
@@ -94,13 +96,25 @@ public static class CommunicationEndpoints
         var before = await Sprk.Bff.Api.Services.Dataverse.RefileCompletionStep
             .ReadBeforeAsync(entities, signalTrigger, id, logger).ConfigureAwait(false);
 
-        var result = await ChildRecordEndpoints.UpdateAsync(
-            "sprk_communication", id, body, user, ownership, restamper, children, httpContext, logger, ct,
-            filingOnly: true,
-            // fm task 056: the app-only reader the re-file core asks whether the message is a private message with.
-            appOnlyEntities: entities,
-            ownerLookups: ownerLookups,
-            parallelFamilyProbes: parallelFamilyProbes).ConfigureAwait(false);
+        var deferredWalks = parallelFamilyProbes ? new Sprk.Bff.Api.Services.Access.DeferredFamilyWalks() : null;
+        IResult result;
+        try
+        {
+            result = await ChildRecordEndpoints.UpdateAsync(
+                "sprk_communication", id, body, user, ownership, restamper, children, httpContext, logger, ct,
+                filingOnly: true,
+                // fm task 056: the app-only reader the re-file core asks whether the message is a private message with.
+                appOnlyEntities: entities,
+                ownerLookups: ownerLookups,
+                parallelFamilyProbes: parallelFamilyProbes,
+                deferredWalks: deferredWalks).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Task 166: the documents no walk has taken yet (the change threw or was refused after they were re-filed, or it
+            // moved no parent of the communication, as a confirm alone). Never throws.
+            await children.WalkDeferredFamiliesAsync(deferredWalks, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+        }
 
         // spaarkeai-word-add-in-r1 task 154: a 409 refile_unfinished re-filed the communication too (only its email documents lag
         // behind, marked for task 158's pass), so the filing changed exactly as on a 204.
