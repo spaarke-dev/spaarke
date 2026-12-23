@@ -210,8 +210,8 @@ internal static class RuleMatcher
 
     /// <summary>
     /// The decision when a version's cycle cannot be computed and the version in force on the Action's date (<paramref name="chosen"/>) plans a
-    /// cycle outside its own window: undecided, with what keeps each such version from being dated. Nothing is said when no version's scope
-    /// and tests match the right.
+    /// cycle outside its own window: undecided, with what keeps each such version from being dated. When no version's scope and tests match the
+    /// right, the rule does not match, with the reason, and nothing is said about the versions' dates.
     /// </summary>
     private static RuleDecision UndatedVersion(
         EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, CycleGoverning cycles, CompiledRule chosen, LocalDate planned, FactReader facts)
