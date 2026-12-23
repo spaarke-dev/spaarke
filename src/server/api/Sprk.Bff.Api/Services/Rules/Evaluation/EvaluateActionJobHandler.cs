@@ -229,17 +229,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>
-    /// The Action columns the job reads: its type code and base date, and (task 411c R3) its right links with what the K3 check of an engine
-    /// Action reads (<see cref="Execution.EngineEventColumns.EngineRightReadColumns"/>).
+    /// The Action columns the job reads: the check's own list (task 405h: <see cref="Execution.EngineRowSeal.ReadColumns"/>), which holds its type
+    /// code, its base date and its right links.
     /// </summary>
-    private static readonly string[] ActionColumns =
-    [
-        "sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns,
-
-        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above), and
-        // (H-4) a completion Action's completed Task.
-        Execution.EngineEventColumns.IntentKey, Execution.EngineEventColumns.SourceAction,
-    ];
+    /// <remarks>
+    /// Task 411c-3 (H-1, H-4): the list also holds what names a TaskMissed Action's missed Task and a completion Action's completed Task (the intent key,
+    /// the source Action, the base date).
+    /// </remarks>
+    private static readonly string[] ActionColumns = Execution.EngineRowSeal.ReadColumns;
 
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
@@ -1158,9 +1155,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>
     /// Task 411c R3 (uac-r2 ruling A, 2026-12-15): the right <paramref name="action"/> is about, from the Action itself, never the queue.
     /// <list type="bullet">
-    /// <item>An Action that claims to be the engine's (<see cref="ClaimsEngine"/>: origin Engine, an engine stamp, or an engine right) is read
+    /// <item>An Action that claims to be the engine's (<see cref="ClaimsEngine"/>: origin Engine, an engine stamp, an engine right, or a seal) is read
     /// only through <see cref="Execution.EngineEventColumns.ReadEngineRight"/>: its own <c>sprk_engineright</c>, trusted only on an
-    /// engine-stamped row this application created for nobody (K3). Failing K3 is <see cref="EngineActionUntrustedCode"/>; a trusted one with no
+    /// engine-stamped row this application created for nobody (K3). Failing K3 is <see cref="EngineActionUntrustedCode"/>; a seal that is
+    /// missing or different is <see cref="Execution.Core.ExecutorCodes.SealRefused"/> (task 405h); a trusted one with no
     /// stamp is <see cref="EngineRightMissingCode"/>. Never its <c>sprk_regardingipright</c> (the engine never writes it on its own rows).</item>
     /// <item>Any other Action is a person's: its <c>sprk_regardingipright</c>, which a person sets through the BFF's checked writers as today
     /// (and which the regarding lock keeps off engine rows). None is <see cref="RightAbsentCode"/>.</item>
@@ -1181,19 +1179,40 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var read = Execution.EngineEventColumns.ReadEngineRight(action, app);
         return read.RightId is { } right
             ? new ActionRight(right, null)
-            : new ActionRight(null, read.ReasonCode == Execution.EngineEventColumns.EngineRightMissingCode ? EngineRightMissingCode : EngineActionUntrustedCode);
+            : new ActionRight(null, read.ReasonCode switch
+            {
+                Execution.EngineEventColumns.EngineRightMissingCode => EngineRightMissingCode,
+                Execution.Core.ExecutorCodes.SealRefused => Execution.Core.ExecutorCodes.SealRefused,
+                _ => EngineActionUntrustedCode,
+            });
     }
 
     /// <summary>
-    /// Task 411c R3: whether a stored Action claims to be an engine row: origin Engine, any of the required stamps, or an engine right. Such a
-    /// row is trusted only through the K3 check; a person's row that carries any of them (a native write) is refused, never read as a person's.
+    /// Task 405h: why an Action read with the check's columns may not be evaluated, for a reader that takes its right from elsewhere: it claims to be the
+    /// engine's (<see cref="ClaimsEngine"/>) and is not verified (<see cref="Execution.EngineRowSeal.Verify"/>). Null for a verified one and for a
+    /// person's or IP's Action, which carries no stamps.
+    /// </summary>
+    internal static async Task<string?> EngineActionRefusalAsync(IGenericEntityService entities, Entity action, ILogger logger, string path, CancellationToken ct)
+    {
+        if (!ClaimsEngine(action))
+            return null;
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var verdict = Execution.EngineRowSeal.VerifyAndLog(action, app, logger, path);
+        return verdict.Verified is not null ? null : verdict.IsSealReason ? Execution.Core.ExecutorCodes.SealRefused : EngineActionUntrustedCode;
+    }
+
+    /// <summary>
+    /// Task 411c R3: whether a stored Action claims to be an engine row: origin Engine, any of the required stamps, an engine right, or (task 405h) a
+    /// seal. Such a row is trusted only through the K3 check; a person's row that carries any of them (a native write) is refused, never read as a person's.
     /// </summary>
     internal static bool ClaimsEngine(Entity action)
     {
         ArgumentNullException.ThrowIfNull(action);
         return action.GetAttributeValue<OptionSetValue>(Execution.EngineEventColumns.Source)?.Value == Execution.EngineEventColumns.EngineSourceValue
                || Execution.EngineEventColumns.RequiredStamps.Any(c => !string.IsNullOrWhiteSpace(action.GetAttributeValue<string>(c)))
-               || action.GetAttributeValue<EntityReference>(Execution.EngineEventColumns.EngineRight) is not null;
+               || action.GetAttributeValue<EntityReference>(Execution.EngineEventColumns.EngineRight) is not null
+               || Execution.EngineRowSeal.HasSeal(action);
     }
 
     /// <summary>

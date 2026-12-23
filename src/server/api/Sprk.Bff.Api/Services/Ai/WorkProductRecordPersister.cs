@@ -140,11 +140,16 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
 
     private readonly IDataverseUserClient _dataverse;
     private readonly ILogger<TopicRegistryWorkProductPersister> _logger;
+    private readonly Spaarke.Dataverse.IGenericEntityService? _appOnlyEntities;
 
+    /// <param name="appOnlyEntities">Reads the stored row for the engine-event lock (rules-engine task 405h), only when the registry row targets an
+    /// event's base date; without it that write is refused.</param>
     public TopicRegistryWorkProductPersister(
         IDataverseUserClient dataverse,
-        ILogger<TopicRegistryWorkProductPersister> logger)
+        ILogger<TopicRegistryWorkProductPersister> logger,
+        Spaarke.Dataverse.IGenericEntityService? appOnlyEntities = null)
     {
+        _appOnlyEntities = appOnlyEntities;
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -216,6 +221,16 @@ public sealed partial class TopicRegistryWorkProductPersister : IWorkProductReco
             throw new InvalidOperationException(
                 $"Work-product persistence for output '{entry.Key}': registry row for topic '{topic}' targets " +
                 $"{mapping.HostEntity}.{mapping.TargetField}, which is not written: {writerOnly.Reason} Fix the registry row.");
+        }
+
+        // rules-engine task 405h: whether an event's base date may change depends on the stored row, so the lock reads it app-only (a fault, or no
+        // app-only reader, refuses). Any other target reads nothing here: the locked columns were refused on shape above.
+        if (await Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.RefuseUpdateAsync(
+                _appOnlyEntities, mapping.HostEntity, recordId, [mapping.TargetField], _logger, cancellationToken).ConfigureAwait(false) is { } lockRefusal)
+        {
+            throw new InvalidOperationException(
+                $"Work-product persistence for output '{entry.Key}': {mapping.HostEntity}.{mapping.TargetField} is not written: " +
+                $"{lockRefusal.Reason} ({lockRefusal.RefusalCode}).");
         }
 
         // ── 2. Derive the envelope VERBATIM from the stored ledger entry (ADR-040: the

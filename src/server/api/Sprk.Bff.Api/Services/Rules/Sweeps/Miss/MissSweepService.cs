@@ -31,7 +31,7 @@ internal sealed record MissSweepRun(
 /// OFF) AND the tenant's kill switches (<see cref="MissSweepSwitch"/>: <c>engine</c> and <c>missSweep</c>) both allow it. Either off: nothing
 /// is read and nothing written.</para>
 /// <para><b>Which rows.</b> The M6 query (<see cref="MissQuery"/>) narrows to open engine-origin rows due on or before today's UTC date; each row
-/// is then decided by <see cref="MissDecision.Decide"/>: only an engine-stamped row this application created for nobody has a zone (K3); a row
+/// is then decided by <see cref="MissDecision.Decide"/>: only a verified engine row has a zone (task 405h); a row
 /// without a trusted zone is skipped and counted by its <c>ReadOfficeTimeZone</c> code (never UTC); a watch item is counted
 /// <see cref="MissDecision.WatchPendingCode"/> and left alone (owner decision W1: until Q-404-1).</para>
 /// <para><b>TaskMissed (task 411c-2; design 8.3, FR-21).</b> After the notice and before the mark, a passed deadline records its TaskMissed
@@ -499,11 +499,8 @@ internal sealed class MissSweepService
     private Task<EngineEventWriteResult> MarkAsync(Entity row, MissVerdict verdict, CancellationToken ct)
     {
         var due = verdict.DueDate!.Value;
-        var stamp = new EngineEventStamp(
-            row.GetAttributeValue<string>(EngineEventColumns.RuleKey), row.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
-            row.GetAttributeValue<string>(EngineEventColumns.ReleaseId), row.GetAttributeValue<string>(EngineEventColumns.ContentHash));
         return _writer.MarkMissedAsync(
-            new EngineRunRoute(EngineRunKind.Miss, MissRunId.For(row.Id, due)), new EngineEventMiss(row.Id, stamp, due, verdict.LocalToday!.Value), ct);
+            new EngineRunRoute(EngineRunKind.Miss, MissRunId.For(row.Id, due)), new EngineEventMiss(row.Id, verdict.Stamp!, due, verdict.LocalToday!.Value), ct);
     }
 
     private static void Count(Dictionary<string, int> counts, string code) => counts[code] = counts.GetValueOrDefault(code) + 1;

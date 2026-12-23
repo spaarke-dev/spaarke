@@ -26,7 +26,7 @@ internal enum ClosureRightCheck
 }
 
 /// <summary>
-/// Asks which right <paramref name="row"/> (the Task or held item, read with <see cref="EngineEventColumns.OwnerCheckColumns"/>) is about, against
+/// Asks which right <paramref name="row"/> (the Task or held item, read with <see cref="EngineRowSeal.ReadColumns"/>) is about, against
 /// its source Action and the right the request names. <paramref name="app"/> is this application's own identity. A read fault throws.
 /// </summary>
 internal delegate Task<ClosureRightCheck> ClosureRightSource(Entity row, Guid sourceAction, Guid requestedRight, Guid app, CancellationToken ct);
@@ -48,7 +48,7 @@ internal delegate Task<ClosureRightCheck> ClosureRightSource(Entity row, Guid so
 internal static class ClosureRight
 {
     /// <summary>What <see cref="EvaluateActionJobHandler.ActionRightOfAsync"/> reads: the engine's own columns, and a person's Action's link.</summary>
-    private static readonly string[] ActionColumns = [.. EngineEventColumns.EngineRightReadColumns, EngineEventRegardingLock.RightColumn];
+    private static readonly string[] ActionColumns = EngineRowSeal.With(EngineEventRegardingLock.RightColumn);
 
     /// <summary>No source: Unavailable. What a <see cref="ClosureService"/> built without one answers.</summary>
     internal static ClosureRightSource None { get; } = (_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Unavailable);

@@ -36,12 +36,10 @@ internal static class MissQuery
     /// Every column a row is decided and noticed on: the stamps, the K3 creator columns, the zone, the state, the due date, the member key, the
     /// slots, and the source Action and intent key the notice's fallback checks the Task's link with (<see cref="MissNotifier.FallbackRecipientsAsync"/>).
     /// </summary>
-    internal static IReadOnlyList<string> Columns { get; } =
+    internal static IReadOnlyList<string> Columns { get; } = EngineRowSeal.With(
     [
-        EngineEventColumns.Source, .. EngineEventColumns.RequiredStamps, .. EngineTaskRow.CreatorColumns, EngineEventColumns.OfficeTimeZone,
-        EventStateColumns.StatusCode, EventStateColumns.StateCode, EventStateColumns.DueDate, EngineEventColumns.ConfirmationState,
-        EngineEventColumns.MemberKey, .. SlotColumns, EngineEventColumns.SourceAction, EngineEventColumns.IntentKey,
-    ];
+        EventStateColumns.StatusCode, EventStateColumns.StateCode, EventStateColumns.DueDate, EngineEventColumns.ConfirmationState, .. SlotColumns,
+    ]);
 
     /// <summary>
     /// One page: rows after <paramref name="after"/> (by id), at most <paramref name="pageSize"/>, due on or before <paramref name="latestDue"/>,
@@ -96,11 +94,12 @@ internal static class MissQuery
 /// <param name="ReasonCode">Why not, a stable code counted per run (<see cref="MissDecision"/> codes or a <c>ReadOfficeTimeZone</c> code).</param>
 /// <param name="DueDate">The due date read (the miss is decided on it).</param>
 /// <param name="LocalToday">The office-local date at the run's instant.</param>
-internal sealed record MissVerdict(bool Missed, string? ReasonCode, DateOnly? DueDate = null, DateOnly? LocalToday = null);
+/// <param name="Stamp">Task 405h: a missed row's own rule stamp, from the verified row the miss was decided on.</param>
+internal sealed record MissVerdict(bool Missed, string? ReasonCode, DateOnly? DueDate = null, DateOnly? LocalToday = null, EngineEventStamp? Stamp = null);
 
 /// <summary>
-/// The pure per-row decision of the miss sweep (task 411b). Only an engine-stamped row this application created for nobody has a zone
-/// (<see cref="EngineEventColumns.ReadOfficeTimeZone"/>, the K3 trust rule); any row it gives no zone for is skipped with ITS reason code: no
+/// The pure per-row decision of the miss sweep (task 411b). Only a verified engine row has a zone (<see cref="EngineEventColumns.ReadOfficeTimeZone"/>;
+/// task 405h: <see cref="EngineRowSeal.Verify"/>); any row it gives no zone for is skipped with ITS reason code: no
 /// miss, never UTC or the server's zone in its place. A watch item is never missed here (owner 2026-12-14: counted as
 /// <see cref="WatchPendingCode"/>; the watch rule is task 411c's).
 /// </summary>
@@ -131,14 +130,14 @@ internal static class MissDecision
         ArgumentNullException.ThrowIfNull(row);
 
         var zone = EngineEventColumns.ReadOfficeTimeZone(row, app);
-        if (zone.Zone is not { } office)
+        if (zone.Zone is not { } office || EngineRowSeal.Verify(row, app).Verified is not { } own)
             return new MissVerdict(false, zone.ReasonCode);
 
         if (!EngineTaskRow.IsOpenWork(row))
             return new MissVerdict(false, NotOpenWorkCode);
-        if (string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), EngineEventWriter.WatchMemberKey, StringComparison.Ordinal))
+        if (string.Equals(own.MemberKey, EngineEventWriter.WatchMemberKey, StringComparison.Ordinal))
             return new MissVerdict(false, WatchPendingCode);
-        if (EngineTaskRow.IsDoNotPayRecord(row, row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id))
+        if (EngineTaskRow.IsDoNotPayRecord(own, own.SourceActionId))
             return new MissVerdict(false, DoNotPayRecordCode);
         if (row.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is not { } stored)
             return new MissVerdict(false, NoDueDateCode);
@@ -147,7 +146,7 @@ internal static class MissDecision
         var local = now.InZone(office).Date;
         var today = new DateOnly(local.Year, local.Month, local.Day);
         return due < today
-            ? new MissVerdict(true, null, due, today)
+            ? new MissVerdict(true, null, due, today, own.Stamp)
             : new MissVerdict(false, NotYetDueCode, due, today);
     }
 }

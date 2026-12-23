@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// W5's outcome entry asks it and trusts nothing its caller says). It replaces IP's stub, which confirms nothing.
 /// </summary>
 /// <remarks>
-/// <para><b>Known</b> needs all of: the renewals switch on; a Task this application created for nobody, whose intent key binds it to its source Action
+/// <para><b>Known</b> needs all of: the renewals switch on; a verified Task (task 405h: <see cref="EngineRowSeal.Verify"/>), whose intent key binds it to its source Action
 /// (<see cref="EngineTaskOrigin"/>); its engine right the given right; the member key that intent key binds the due or grace key of the given
 /// period; the Task closed Completed with that outcome; and a Completed closure record of this application's own
 /// (<see cref="RunRecorder.ReadClosureAsync"/>) for that Task, right, member key and outcome. The Task's own columns are not enough.
@@ -29,7 +29,7 @@ internal sealed class EngineRenewalTaskConfirmation(
     : IIpRenewalTaskConfirmation
 {
     private static readonly string[] TaskColumns =
-        [.. EngineTaskOrigin.TaskColumns.Union(EngineEventColumns.OwnerCheckColumns, StringComparer.Ordinal), EngineEventColumns.CompletionOutcome, EventStateColumns.StatusCode];
+        EngineRowSeal.With(EngineEventColumns.CompletionOutcome, EventStateColumns.StatusCode);
 
     /// <inheritdoc />
     public async Task<IpRenewalTaskConfirmationAnswer> VerifyAsync(Guid taskEventId, Guid rightId, int periodNumber, CancellationToken ct)
@@ -54,15 +54,18 @@ internal sealed class EngineRenewalTaskConfirmation(
             return "task_missing";
 
         var app = await dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-        if (!EngineEventColumns.IsTrustedRowAbout(task, app, rightId))
+        var verdict = EngineRowSeal.VerifyAndLog(task, app, logger, "renewal confirmation");
+        if (verdict.Verified is not { } own)
+            return verdict.Reason;
+        if (own.RightId != rightId)
             return "right";
-        if (task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } action)
+        if (own.SourceActionId is not { } action)
             return "source_action";
         if (await EngineTaskOrigin.RefusalAsync(dataverse, task, action, app, ct).ConfigureAwait(false) is { } origin)
             return origin;
 
         // The intent key binds the member key (above), so this period is the one the Task was created for.
-        var memberKey = task.GetAttributeValue<string>(EngineEventColumns.MemberKey);
+        var memberKey = own.MemberKey;
         if (RenewalTaskMember.DueOrGracePeriodOf(memberKey) != periodNumber)
             return "period";
 

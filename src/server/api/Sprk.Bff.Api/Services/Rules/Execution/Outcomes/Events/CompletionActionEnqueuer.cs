@@ -292,12 +292,8 @@ internal static class TaskMissedRegarding
     /// <summary>The most engine rows filed under one source Action that the lookup reads (a block's Tasks and claim rows: tens).</summary>
     internal const int MaxCandidates = 500;
 
-    private static readonly string[] TaskColumns =
-    [
-        .. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EventStateColumns.DueDate,
-        EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState, EngineEventColumns.CompletionOutcome,
-        EngineEventColumns.OfficeTimeZone,
-    ];
+    private static readonly string[] TaskColumns = EngineRowSeal.With(
+        EventStateColumns.DueDate, EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState, EngineEventColumns.CompletionOutcome);
 
     /// <summary>
     /// The Task <paramref name="action"/> (a TaskMissed Action read with its intent key, source Action, base date and the K3 columns) is about, for
@@ -313,10 +309,10 @@ internal static class TaskMissedRegarding
         try
         {
             var app = await dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-            if (EngineEventColumns.ReadEngineRight(action, app).RightId is not { } actionRight || actionRight != rightId
-                || KeyOf(action.GetAttributeValue<string>(EngineEventColumns.IntentKey)) is not { } key
-                || action.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } source || source == Guid.Empty
-                || action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is not { } baseDate)
+            if (EngineRowSeal.VerifyAndLog(action, app, logger, "TaskMissed Action").Verified is not { } own || own.RightId != rightId
+                || KeyOf(own.IntentKey) is not { } key
+                || own.SourceActionId is not { } source || source == Guid.Empty
+                || own.BaseDate is not { } due)
             {
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.ActionUntrusted);
             }
@@ -328,22 +324,20 @@ internal static class TaskMissedRegarding
             query.Criteria.AddCondition(RunRecorder.CreatedOnBehalfByColumn, ConditionOperator.Null);
             query.Criteria.AddCondition(RecordCreatorPersonColumn.LogicalName, ConditionOperator.Null);
             query.Criteria.AddCondition(EngineEventColumns.MemberKey, ConditionOperator.NotNull);
-            query.Criteria.AddCondition(EventStateColumns.DueDate, ConditionOperator.On, baseDate.Date);
+            query.Criteria.AddCondition(EventStateColumns.DueDate, ConditionOperator.On, due.ToDateTime(TimeOnly.MinValue));
             query.AddOrder($"{EngineEventColumns.Table}id", OrderType.Ascending);
             var rows = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
                        ?? throw new InvalidOperationException("The missed Task read answered no result.");
             if (rows.Count > MaxCandidates)
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.TooMany);
 
-            var due = DateOnly.FromDateTime(baseDate);
             var task = rows.FirstOrDefault(r => r.Id != action.Id && r.Id != Guid.Empty
                                                 && string.Equals(TaskMissedAction.KeyFor(r.Id, due), key, StringComparison.Ordinal));
             if (task is null)
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.TaskNotFound);
 
-            // K3 again on what came back (the query's bound held in memory: ReadEngineRight trusts only an engine-stamped row this application
-            // created for nobody), then the same right as the Action.
-            if (EngineEventColumns.ReadEngineRight(task, app).RightId is not { } taskRight)
+            // What came back is verified (task 405h; the query's bound held in memory), then the same right as the Action.
+            if (EngineRowSeal.VerifyAndLog(task, app, logger, "missed Task").Verified is not { RightId: { } taskRight } missed)
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.TaskUntrusted);
             if (taskRight != rightId)
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.OtherRight);
@@ -358,7 +352,7 @@ internal static class TaskMissedRegarding
                 return TaskMissedRegardingRead.Refused(TaskMissedRegardingCodes.NotMissed);
             }
 
-            var inBlock = !string.IsNullOrWhiteSpace(task.GetAttributeValue<string>(EngineEventColumns.BlockId));
+            var inBlock = !string.IsNullOrWhiteSpace(missed.BlockId);
             if (!inBlock)
             {
                 logger.LogInformation("[RULES-MISSED] TaskMissed Action {ActionId}: its missed Task {TaskId} carries no block id ({Code}); nothing regarded.",
@@ -505,11 +499,8 @@ internal static class CompletionRegarding
     private static readonly ContentCompletionOutcome[] RecordedOutcomes =
         [.. Enum.GetValues<ContentCompletionOutcome>().Where(o => o is not (ContentCompletionOutcome.Missed or ContentCompletionOutcome.NotApplicable))];
 
-    private static readonly string[] TaskColumns =
-    [
-        .. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EventStateColumns.StatusCode,
-        EngineEventColumns.CompletionOutcome, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance,
-    ];
+    private static readonly string[] TaskColumns = EngineRowSeal.With(
+        EventStateColumns.StatusCode, EngineEventColumns.CompletionOutcome, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance);
 
     /// <summary>Whether <paramref name="typeCode"/> is a completion Action code of <paramref name="catalog"/> (some Task type's outcome records it).</summary>
     internal static bool IsCompletionCode(CatalogSet catalog, string? typeCode)
@@ -542,16 +533,16 @@ internal static class CompletionRegarding
         try
         {
             var app = await dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-            if (EngineEventColumns.ReadEngineRight(action, app).RightId is not { } actionRight || actionRight != rightId
-                || action.GetAttributeValue<string>(EngineEventColumns.IntentKey) is not { Length: > 0 } key
-                || action.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is not { } baseDate)
+            if (EngineRowSeal.VerifyAndLog(action, app, logger, "completion Action").Verified is not { } own || own.RightId != rightId
+                || own.IntentKey is not { Length: > 0 } key
+                || own.BaseDate is not { } baseDate)
             {
                 return CompletionRegardingRead.Refused(CompletionRegardingCodes.ActionUntrusted);
             }
 
             // Task 405b: an Action keyed on a renewal period names no Task by its key, and a cycle's Task is in no block: nothing is regarded. Asked
             // before the source Action is required (uac-r2, 2026-12-23): the source Action only says where to look for the Task, so the next period is
-            // planned from K3, the right, the key (which binds right, type code and period) and the date, also after the source Action was deleted.
+            // planned from the verified row's right, key (which binds right, type code and period) and date.
             if (IsPeriodKey(key, rightId, typeCode))
             {
                 logger.LogInformation("[RULES-COMPLETION] Completion Action {ActionId}: keyed on a renewal period ({Code}); nothing regarded.",
@@ -559,7 +550,7 @@ internal static class CompletionRegarding
                 return new CompletionRegardingRead(null, InBlock: false, null, null);
             }
 
-            if (action.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } source || source == Guid.Empty)
+            if (own.SourceActionId is not { } source || source == Guid.Empty)
                 return CompletionRegardingRead.Refused(CompletionRegardingCodes.ActionUntrusted);
 
             var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(TaskColumns), TopCount = MaxCandidates + 1 };
@@ -598,8 +589,8 @@ internal static class CompletionRegarding
             if (task is null)
                 return CompletionRegardingRead.Refused(CompletionRegardingCodes.TaskNotFound);
 
-            // K3 again on what came back (the query's bound held in memory), then the same right as the Action.
-            if (EngineEventColumns.ReadEngineRight(task, app).RightId is not { } taskRight)
+            // What came back is verified (task 405h; the query's bound held in memory), then the same right as the Action.
+            if (EngineRowSeal.VerifyAndLog(task, app, logger, "completed Task").Verified is not { RightId: { } taskRight } completed)
                 return CompletionRegardingRead.Refused(CompletionRegardingCodes.TaskUntrusted);
             if (taskRight != rightId)
                 return CompletionRegardingRead.Refused(CompletionRegardingCodes.OtherRight);
@@ -610,12 +601,12 @@ internal static class CompletionRegarding
             var status = task.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode)?.Value;
             if (status != EngineEventWriter.ClosureStatusFor(choice)
                 || task.GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value != choice
-                || Closures.ClosureService.StoredCloseDate(task, status.Value) != DateOnly.FromDateTime(baseDate))
+                || Closures.ClosureService.StoredCloseDate(task, status.Value) != baseDate)
             {
                 return CompletionRegardingRead.Refused(CompletionRegardingCodes.NotCompleted);
             }
 
-            var inBlock = !string.IsNullOrWhiteSpace(task.GetAttributeValue<string>(EngineEventColumns.BlockId));
+            var inBlock = !string.IsNullOrWhiteSpace(completed.BlockId);
             if (!inBlock)
             {
                 logger.LogInformation("[RULES-COMPLETION] Completion Action {ActionId}: its completed Task {TaskId} carries no block id ({Code}); nothing regarded.",
@@ -869,12 +860,30 @@ internal sealed class CompletionActionEnqueuer
         if (!EngineEventColumns.IsEngineStamped(task))
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NotEngineTask);
 
-        // Review F1: the type code is not writer-only, so a person can clear it; a blank code is a refusal, never an exception from Decide.
-        if (Text(task, CreateTaskHandler.TypeCodeColumn) is not { } taskTypeCode)
+        // Task 409c (review F1): the Action the close checked the caller against must still be the one this records under. Asked of the row as it is,
+        // so a changed one keeps this code; it only refuses.
+        if (outcome.ExpectedSourceAction is { } expected && !EngineEventColumns.StillNames(task, expected, right: null))
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: its source Action changed after the caller was checked ({Code}); nothing recorded.",
+                outcome.TaskEventId, CompletionCodes.StampMismatch);
+            return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch);
+        }
+
+        // Task 405h: the Task's stamps go onto the completion Action, so they are read from the verified row only.
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var verdict = EngineRowSeal.VerifyAndLog(task, app, _logger, "completion");
+        if (verdict.Verified is not { } own)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: its rules marking is not the engine's ({Reason}); nothing recorded.", outcome.TaskEventId, verdict.Reason);
+            return new CompletionRecordResult(CompletionRecordState.Refused, verdict.IsSealReason ? ExecutorCodes.SealRefused : CompletionCodes.StampMismatch);
+        }
+
+        // Review F1: a blank code is a refusal, never an exception from Decide.
+        if (own.TypeCode is not { } taskTypeCode)
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NoTaskType);
 
-        var blockId = Text(task, EngineEventColumns.BlockId);
-        var memberKey = Text(task, EngineEventColumns.MemberKey);
+        var blockId = own.BlockId;
+        var memberKey = own.MemberKey;
         var hasMember = blockId is not null && memberKey is not null;
         var decision = CompletionActions.Decide(new TaskCompletion
         {
@@ -890,21 +899,11 @@ internal sealed class CompletionActionEnqueuer
             return new CompletionRecordResult(CompletionRecordState.NothingToRecord, CompletionCodes.RecordsNothing);
 
         // uac-r2 409a pass 2 K2: the engine's writer-only source Action only, never the person-editable regarding lookup (the close agrees).
-        var sourceAction = task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id;
-        if (sourceAction is not { } parent || parent == Guid.Empty)
+        if (own.SourceActionId is not { } parent || parent == Guid.Empty)
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NoSourceAction);
-
-        // Task 409c (review F1): the Action the close checked the caller against must still be the one this record files under.
-        if (outcome.ExpectedSourceAction is { } expected && expected != parent)
-        {
-            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: its source Action changed after the caller was checked ({Code}); nothing recorded.",
-                outcome.TaskEventId, CompletionCodes.StampMismatch);
-            return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch);
-        }
 
         // uac-r2 409a K3: the stamps are writer-only on BFF paths only, so the link to the Action is re-derived from what a person cannot set
         // natively (the Task's creator and its intent key) before anything is filed under that Action.
-        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         if (await EngineTaskOrigin.RefusalAsync(_dataverse, task, parent, app, ct).ConfigureAwait(false) is { } refusal)
         {
             _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: its link to its source Action is not the engine's ({Reason}); nothing recorded.",
@@ -930,11 +929,8 @@ internal sealed class CompletionActionEnqueuer
         }
 
         var key = outcome.Period is { } period ? CompletionActionKey.For(rightId, action.TypeCode, period) : action.ActionId;
-        var stamp = new EngineEventStamp(
-            Text(task, EngineEventColumns.RuleKey)!, Text(task, EngineEventColumns.RuleVersion)!, Text(task, EngineEventColumns.ReleaseId)!,
-            Text(task, EngineEventColumns.ContentHash)!);
         return await ClaimAndEnqueueAsync(
-                key, outcome.TaskEventId.ToString("D"), parent, rightId, action.TypeCode, action.BaseDate, stamp, "Task " + outcome.TaskEventId.ToString("D"),
+                key, outcome.TaskEventId.ToString("D"), parent, rightId, action.TypeCode, action.BaseDate, own.Stamp, "Task " + outcome.TaskEventId.ToString("D"),
                 correlationId, ct)
             .ConfigureAwait(false);
     }
@@ -1103,9 +1099,11 @@ internal sealed class CompletionActionEnqueuer
 
         // uac-r2 R3: K3 first (IsEngineStamped AND IsAppCreated), then the Task's own right. No stamp, or a row that fails K3: refused, no fallback.
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-        var read = EngineEventColumns.ReadEngineRight(task, app);
-        if (read.RightId is not { } rightId)
-            return MissRefused(miss, TaskMissedCodes.EngineRightUntrusted, read.ReasonCode);
+        var sealVerdict = EngineRowSeal.VerifyAndLog(task, app, _logger, "miss");
+        if (sealVerdict.IsSealReason)
+            return MissRefused(miss, ExecutorCodes.SealRefused, sealVerdict.Reason);
+        if (sealVerdict.Verified is not { RightId: { } rightId } missed || rightId == Guid.Empty)
+            return MissRefused(miss, TaskMissedCodes.EngineRightUntrusted, EngineEventColumns.ReadEngineRight(task, app).ReasonCode);
 
         if (!EngineTaskRow.IsOpenWork(task)
             || task.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is not { } due || DateOnly.FromDateTime(due) != miss.DueDate)
@@ -1114,16 +1112,14 @@ internal sealed class CompletionActionEnqueuer
         }
 
         // uac-r2 409a pass 2 K2: the engine's writer-only source Action only, never the person-editable regarding lookup.
-        if (task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } parent || parent == Guid.Empty)
+        if (missed.SourceActionId is not { } parent || parent == Guid.Empty)
             return MissRefused(miss, TaskMissedCodes.NoSourceAction, null);
         var refusal = await EngineTaskOrigin.RefusalAsync(_dataverse, task, parent, app, ct).ConfigureAwait(false);
-        if (refusal is not null || EngineTaskOrigin.OwnVersionOf(task, parent) is not { } creatingVersion)
+        if (refusal is not null || EngineTaskOrigin.OwnVersionOf(missed, parent) is not { } creatingVersion)
             return MissRefused(miss, TaskMissedCodes.StampMismatch, refusal ?? EngineTaskOrigin.Reasons.TaskIntent);
 
         // Owner decision W1: deadlines only. The class comes from the release (stamped rule key, creating version), never from a column a person writes.
-        var stamp = new EngineEventStamp(
-            Text(task, EngineEventColumns.RuleKey)!, Text(task, EngineEventColumns.RuleVersion)!, Text(task, EngineEventColumns.ReleaseId)!,
-            Text(task, EngineEventColumns.ContentHash)!);
+        var stamp = missed.Stamp;
         // A stamp the creator would reject (a malformed hash, an over-long value) is a deterministic refusal, never a retried fault.
         if (stamp.Problem() is not null)
             return MissRefused(miss, TaskMissedCodes.StampMismatch, "engine_stamp.invalid");
@@ -1282,7 +1278,7 @@ internal sealed class CompletionActionEnqueuer
         var prefix = key + SquattedKeySeparator;
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet([.. HolderColumns, EngineEventColumns.IntentKey, CreatedOnColumn]),
+            ColumnSet = new ColumnSet(EngineRowSeal.With(EngineEventColumns.RunId, CreatedOnColumn)),
             TopCount = 50,
         };
         query.Criteria.AddCondition(EngineEventColumns.RunId, ConditionOperator.Equal, route.RunId.ToString("D"));
@@ -1299,8 +1295,8 @@ internal sealed class CompletionActionEnqueuer
         var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
         foreach (var row in rows)
         {
-            if (Text(row, EngineEventColumns.IntentKey)?.StartsWith(prefix, StringComparison.Ordinal) == true
-                && EngineEventColumns.ReadEngineRight(row, app).RightId is { } right)
+            if (EngineRowSeal.VerifyAndLog(row, app, _logger, "TaskMissed Action").Verified is { RightId: { } right } own
+                && own.IntentKey?.StartsWith(prefix, StringComparison.Ordinal) == true)
             {
                 return (row.Id, right);
             }
@@ -1312,15 +1308,11 @@ internal sealed class CompletionActionEnqueuer
     private const string CreatedOnColumn = "createdon";
 
     /// <summary>The columns the miss path reads of the Task: the origin check's, the right's (K3), and the open-work and due-date state.</summary>
-    internal static readonly string[] MissTaskColumns =
-    [
-        .. EngineTaskOrigin.TaskColumns, EngineEventColumns.EngineRight, EventStateColumns.StatusCode, EventStateColumns.StateCode,
-        EngineEventColumns.ConfirmationState, EventStateColumns.DueDate,
-    ];
+    internal static readonly string[] MissTaskColumns = EngineRowSeal.With(
+        EventStateColumns.StatusCode, EventStateColumns.StateCode, EngineEventColumns.ConfirmationState, EventStateColumns.DueDate);
 
     /// <summary>The columns a claim holder is re-read with: K3 and its right, its parent, its type and its run.</summary>
-    private static readonly string[] HolderColumns =
-        [.. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.SourceAction, CreateTaskHandler.TypeCodeColumn, EngineEventColumns.RunId];
+    private static readonly string[] HolderColumns = EngineRowSeal.With(EngineEventColumns.RunId);
 
     /// <summary>What a held claim's holder is to this miss (<see cref="HolderVerdictOfAsync"/>).</summary>
     private enum HolderVerdict
@@ -1352,9 +1344,9 @@ internal sealed class CompletionActionEnqueuer
         if (row is null)
             return HolderVerdict.Gone;
 
-        if (EngineEventColumns.ReadEngineRight(row, app).RightId is not { } right
-            || row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != parent
-            || !string.Equals(Text(row, CreateTaskHandler.TypeCodeColumn), TaskMissedAction.TypeCode, StringComparison.Ordinal)
+        if (EngineRowSeal.VerifyAndLog(row, app, _logger, "TaskMissed Action").Verified is not { RightId: { } right } own
+            || own.SourceActionId != parent
+            || !string.Equals(own.TypeCode, TaskMissedAction.TypeCode, StringComparison.Ordinal)
             || !string.Equals(Text(row, EngineEventColumns.RunId), run, StringComparison.OrdinalIgnoreCase))
         {
             return HolderVerdict.Untrusted;
@@ -1378,7 +1370,7 @@ internal sealed class CompletionActionEnqueuer
     }
 
     /// <summary>The columns a source Action is read with for its confirmed right: what <see cref="EvaluateActionJobHandler.ClaimsEngine"/> and K3 read.</summary>
-    private static readonly string[] SourceActionColumns = EngineEventColumns.EngineRightReadColumns;
+    private static readonly string[] SourceActionColumns = EngineRowSeal.ReadColumns;
 
     /// <summary>
     /// Task 411c-3: the CONFIRMED trusted right of <paramref name="actionId"/>, or null when it has none. The conventions of the evaluate job
@@ -1424,7 +1416,7 @@ internal sealed class CompletionActionEnqueuer
     }
 
     private Task<Entity?> ReadTaskAsync(Guid taskId, CancellationToken ct) =>
-        ReadRowAsync(taskId, [.. EngineTaskOrigin.TaskColumns, EngineEventColumns.BlockId, CreateTaskHandler.TypeCodeColumn, EngineEventColumns.EngineRight], ct);
+        ReadRowAsync(taskId, EngineRowSeal.ReadColumns, ct);
 
     private async Task<Entity?> ReadRowAsync(Guid id, string[] columns, CancellationToken ct)
     {

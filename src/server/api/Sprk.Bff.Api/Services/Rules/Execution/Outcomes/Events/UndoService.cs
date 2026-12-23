@@ -105,8 +105,12 @@ internal sealed class UndoService
             throw new ArgumentException("The completion Action and its right are required.");
 
         var action = await ReadAsync(EngineEventColumns.Table + "id", completionActionId, 1, ct).ConfigureAwait(false);
-        if (action.Count == 0 || !EngineEventColumns.IsEngineStamped(action[0]))
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (action.Count == 0)
             return new UndoDecision(UndoState.Refused, [], [], UndoCodes.NotEngineAction);
+        var verdict = EngineRowSeal.VerifyAndLog(action[0], app, _logger, "undo");
+        if (verdict.Verified is null)
+            return new UndoDecision(UndoState.Refused, [], [], verdict.IsSealReason ? Core.ExecutorCodes.SealRefused : UndoCodes.NotEngineAction);
 
         // The completion's evaluation (the run CompletionActionEnqueuer enqueued: default pass) must be complete first. Its status is
         // believed only from a row this application alone wrote and that is this completion's run (uac-r2 access review F1).
@@ -134,10 +138,11 @@ internal sealed class UndoService
             return new UndoDecision(UndoState.Pending, [], [], UndoCodes.EvaluationPending);
 
         // D9 (task 413): an untouched claim-only row is left out, so undo never releases a recalculation's claim (the next evaluate would
-        // create a duplicate). A touched one stays in and is refused below as touched (fail closed).
+        // create a duplicate). A touched one stays in and is refused below as touched (fail closed). Task 405h: so does a row that is not verified, whatever
+        // it says it is.
         var rows = await ReadAsync(EngineEventColumns.SourceAction, completionActionId, MaxRows + 1, ct).ConfigureAwait(false);
-        var created = rows.Where(r => r.Id != completionActionId && !IsUntouchedClaimOnlyRow(r) && !IsTaskMissedRecord(r)).ToList();
-        var touched = created.Count > MaxRows ? created.Select(r => r.Id).ToList() : created.Where(r => !IsUntouched(r)).Select(r => r.Id).ToList();
+        var created = rows.Where(r => r.Id != completionActionId && !IsUntouchedClaimOnlyRow(r, app) && !IsTaskMissedRecord(r, app)).ToList();
+        var touched = created.Count > MaxRows ? created.Select(r => r.Id).ToList() : created.Where(r => !IsUntouched(r, app)).Select(r => r.Id).ToList();
         if (touched.Count > 0)
         {
             _logger.LogWarning("[RULES-UNDO] Undo of completion Action {ActionId} refused: {Count} row(s) it created were changed since.",
@@ -148,16 +153,17 @@ internal sealed class UndoService
         return new UndoDecision(UndoState.Ready, created.Select(r => r.Id).ToList(), []);
     }
 
-    /// <summary>Whether a stored row is engine-created and untouched since (see the class remarks). Fail closed.</summary>
-    internal static bool IsUntouched(Entity row)
+    /// <summary>Whether a stored row is engine-created, verified (task 405h) and untouched since (see the class remarks). Fail closed.</summary>
+    internal static bool IsUntouched(Entity row, Guid app)
     {
         ArgumentNullException.ThrowIfNull(row);
+        if (EngineRowSeal.Verify(row, app).Verified is not { } verified)
+            return false;
+
         var createdBy = row.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id;
         var modifiedBy = row.GetAttributeValue<EntityReference>(ModifiedByColumn)?.Id;
-        var source = row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id;
         var filedUnder = row.GetAttributeValue<EntityReference>(EngineEventCreator.RegardingEventColumn)?.Id;
-        return EngineEventColumns.IsEngineStamped(row)
-               && source is { } action && action != Guid.Empty && filedUnder == action
+        return verified.SourceActionId is { } action && action != Guid.Empty && filedUnder == action
                && row.GetAttributeValue<OptionSetValue>(StateColumn)?.Value == 0
                && createdBy is { } creator && creator != Guid.Empty && modifiedBy == creator
                && row.GetAttributeValue<EntityReference>(RescheduledByColumn) is null
@@ -165,28 +171,25 @@ internal sealed class UndoService
     }
 
     /// <summary>D9: a claim-only row (<see cref="ClaimOnlyRow"/>) nobody has touched, which undo neither lists nor cancels.</summary>
-    internal static bool IsUntouchedClaimOnlyRow(Entity row) => ClaimOnlyRow.Is(row) && IsUntouched(row);
+    internal static bool IsUntouchedClaimOnlyRow(Entity row, Guid app) =>
+        EngineRowSeal.Verify(row, app).Verified is { } verified && ClaimOnlyRow.Is(verified) && IsUntouched(row, app);
 
     /// <summary>
     /// #4365: a "Task date passed" Action (<see cref="TaskMissedAction.TypeCode"/>, ordinal): a record of a missed deadline, never cancelled by an undo.
-    /// The type code is read with <see cref="ClaimOnlyRow.ReadColumns"/> (the read pins it).
+    /// Only a verified row's type code says so (task 405h).
     /// </summary>
-    internal static bool IsTaskMissedRecord(Entity row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        return string.Equals(row.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn), TaskMissedAction.TypeCode, StringComparison.Ordinal);
-    }
+    internal static bool IsTaskMissedRecord(Entity row, Guid app) =>
+        EngineRowSeal.Verify(row, app).Verified is { } verified && string.Equals(verified.TypeCode, TaskMissedAction.TypeCode, StringComparison.Ordinal);
 
     private async Task<IReadOnlyList<Entity>> ReadAsync(string column, Guid value, int top, CancellationToken ct)
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(
+            ColumnSet = new ColumnSet(EngineRowSeal.With(
             [
-                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
-                EngineEventColumns.ContentHash, StateColumn, CreatedByColumn, ModifiedByColumn, RescheduledByColumn, ReassignedByColumn,
-                EngineEventColumns.SourceAction, EngineEventCreator.RegardingEventColumn, .. ClaimOnlyRow.ReadColumns,
-            ]),
+                StateColumn, CreatedByColumn, ModifiedByColumn, RescheduledByColumn, ReassignedByColumn, EngineEventCreator.RegardingEventColumn,
+                .. ClaimOnlyRow.ReadColumns,
+            ])),
             TopCount = top,
         };
         query.Criteria.AddCondition(column, ConditionOperator.Equal, value);

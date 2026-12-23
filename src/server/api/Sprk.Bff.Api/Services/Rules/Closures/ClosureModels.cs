@@ -282,8 +282,8 @@ public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? Righ
 /// <param name="Completion">The completion Action's state (<c>Enqueued</c>, <c>AlreadyRecorded</c>, <c>NothingToRecord</c>).</param>
 /// <param name="CompletionActionId">The completion Action's row, when one is recorded or holds the key.</param>
 /// <param name="Repeated">True when the Task was already closed with this outcome: nothing was written, the enqueue ran again.</param>
-/// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available, or because they are not trusted to be about the Task's right.</param>
-/// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/>, <see cref="ClosureCodes.SiblingNotInPlan"/> or <see cref="ClosureCodes.SiblingRightMismatch"/>); null when none was left open.</param>
+/// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available, because they are not trusted to be about the Task's right, or because they are not verified (task 405h; a member the plan names that its block does not hold is counted with them).</param>
+/// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/>, <c>rules.exec.seal_refused</c>, <see cref="ClosureCodes.SiblingNotInPlan"/> or <see cref="ClosureCodes.SiblingRightMismatch"/>, the first that applies); null when none was left open.</param>
 /// <param name="RenewalAlreadyPaid">Task 405b: true when IP already showed the renewal's period paid, so its paid date and person were left as they are. Omitted otherwise.</param>
 /// <param name="RenewalRecordNeedsCorrection">
 /// Task 405b: true when a renewal Task was closed as another outcome than Completed while IP's renewal row of its period was missing or not trusted: that

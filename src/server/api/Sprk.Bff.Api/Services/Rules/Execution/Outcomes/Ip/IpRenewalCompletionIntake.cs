@@ -211,11 +211,8 @@ internal class IpRenewalCompletionIntake
     private const string CreatedOnColumn = "createdon";
     private const string VersionColumn = "versionnumber";
 
-    private static readonly string[] Columns =
-    [
-        .. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.MemberKey, EngineEventColumns.IntentKey, EngineEventColumns.SourceAction,
-        EngineEventColumns.ConfirmationState, EventStateColumns.StatusCode, EventStateColumns.StateCode, CreatedOnColumn, VersionColumn,
-    ];
+    private static readonly string[] Columns = EngineRowSeal.With(
+        EngineEventColumns.ConfirmationState, EventStateColumns.StatusCode, EventStateColumns.StateCode, CreatedOnColumn, VersionColumn);
 
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
@@ -438,18 +435,18 @@ internal class IpRenewalCompletionIntake
     }
 
     /// <summary>The latest verified claim row of the raised period (see the class remarks), or null.</summary>
-    private static PeriodClaim? ClaimOf(IEnumerable<Entity> rows, IpRenewalCompletion raise, Guid app)
+    private PeriodClaim? ClaimOf(IEnumerable<Entity> rows, IpRenewalCompletion raise, Guid app)
     {
         foreach (var row in rows
                      .Where(r => RenewalTaskMember.ClaimPeriodOf(r.GetAttributeValue<string>(EngineEventColumns.MemberKey)) == raise.PeriodNumber)
                      .OrderByDescending(r => r.GetAttributeValue<DateTime?>(CreatedOnColumn) ?? DateTime.MinValue)
                      .ThenBy(r => r.Id))
         {
-            if (EngineEventColumns.ReadEngineRight(row, app).RightId == raise.RightId
-                && row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is { } action && action != Guid.Empty
-                && EngineTaskRow.CreatingVersionOf(row, action, IntentKind.RaiseRenewal) is { } version)
+            if (Verified(row, app) is { } claim && claim.RightId == raise.RightId
+                && claim.SourceActionId is { } action && action != Guid.Empty
+                && EngineTaskRow.CreatingVersionOf(claim, action, IntentKind.RaiseRenewal) is { } version)
             {
-                return new PeriodClaim(action, StampOf(row), version);
+                return new PeriodClaim(action, claim.Stamp, version);
             }
         }
 
@@ -457,7 +454,7 @@ internal class IpRenewalCompletionIntake
     }
 
     /// <summary>The open Tasks the raise closes, each trusted, of this right and bound to its period; the open rows left out are counted by code.</summary>
-    private static List<OpenTask> TasksToClose(IEnumerable<Entity> rows, IpRenewalCompletion raise, Guid app, SortedDictionary<string, int> left)
+    private List<OpenTask> TasksToClose(IEnumerable<Entity> rows, IpRenewalCompletion raise, Guid app, SortedDictionary<string, int> left)
     {
         var tasks = new List<OpenTask>();
         foreach (var row in rows)
@@ -469,15 +466,15 @@ internal class IpRenewalCompletionIntake
                 continue;
             }
 
-            if (EngineEventColumns.ReadEngineRight(row, app).RightId != raise.RightId)
+            if (Verified(row, app) is not { } task || task.RightId != raise.RightId)
                 Count(left, IpRenewalCompletionCodes.RowUntrusted);
             else if (!EngineTaskRow.IsOpenWork(row))
                 Count(left, IpRenewalCompletionCodes.RowPending);
-            else if (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } action
-                     || !EngineTaskOrigin.IsCreateTaskRowOf(row, action) || !EngineEventWriter.TryRowVersion(row, out var version))
+            else if (task.SourceActionId is not { } action
+                     || !EngineTaskOrigin.IsCreateTaskRowOf(task, action) || !EngineEventWriter.TryRowVersion(row, out var version))
                 Count(left, IpRenewalCompletionCodes.RowUnbound);
             else
-                tasks.Add(new OpenTask(row.Id, action, StampOf(row), version));
+                tasks.Add(new OpenTask(row.Id, action, task.Stamp, version));
         }
 
         return tasks;
@@ -487,9 +484,8 @@ internal class IpRenewalCompletionIntake
         row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive
         && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value);
 
-    private static EngineEventStamp StampOf(Entity row) => new(
-        row.GetAttributeValue<string>(EngineEventColumns.RuleKey), row.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
-        row.GetAttributeValue<string>(EngineEventColumns.ReleaseId), row.GetAttributeValue<string>(EngineEventColumns.ContentHash));
+    /// <summary>The verified row (task 405h), or null; a missing or different seal is logged.</summary>
+    private VerifiedEngineRow? Verified(Entity row, Guid app) => EngineRowSeal.VerifyAndLog(row, app, _logger, "renewal completion").Verified;
 
     private static void Count(SortedDictionary<string, int> left, string code) => left[code] = left.GetValueOrDefault(code) + 1;
 
