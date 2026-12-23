@@ -489,9 +489,13 @@ public class RegardingRecordUrlCheckTests
         var loader = new TypeTableLoader(new Dictionary<Guid, string> { [MatterType] = "sprk_matter" });
         var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, loader]);
 
+        // The keyed read declares what it read: row 4 (slice 4d-2) judges an Update naming the pair on every filing column.
         var decisions = await registry.EvaluateAsync(
             table,
-            [Update(table, Pair(table, Id, Type()), stored), Update(table, Pair(table, OtherId, Type()), stored)],
+            [
+                Update(table, Pair(table, Id, Type()), stored, StoredColumns.All),
+                Update(table, Pair(table, OtherId, Type()), stored, StoredColumns.All),
+            ],
             Context);
 
         decisions.Select(d => d.Code).Should().Equal(null, Differs);

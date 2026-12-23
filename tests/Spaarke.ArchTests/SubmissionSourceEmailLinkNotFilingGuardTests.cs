@@ -200,7 +200,17 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
                 continue;
             yield return (Path.GetRelativePath(root, file).Replace('\\', '/'), File.ReadAllText(file));
         }
+
+        // Code that moved from the BFF to the shared library (data-onboarding task 015 slice 4d-2). A missing one fails the read.
+        foreach (var file in MovedSharedFiles)
+            yield return (file, File.ReadAllText(Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar))));
     }
+
+    private static readonly string[] MovedSharedFiles =
+    [
+        "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
+        "src/server/shared/Spaarke.Dataverse/PrivateContextReference.cs",
+    ];
 
     [Fact(DisplayName = "095a guard: only the service, the operation, the route and the citation registration name the source-email link (not the view, the external endpoints, ExternalInvoiceVisibility or any filing file)")]
     public void NoOtherCodeNamesTheSourceEmailLink()
@@ -214,10 +224,14 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
             "Api/ExternalAccess/ExternalInvoiceSubmissionEndpoints.cs",
             "Api/Filters/FinanceAuthorizationFilter.cs",
             "Services/Dataverse/CoreAncestorResolver.cs",
+            "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
         })
         {
             Assert.Contains(files, f => f.RelativePath == protectedFile);
         }
+
+        // The moved core-ancestor lists are still in the file read for them.
+        Assert.Contains("> StampSourceColumns =", files.Single(f => f.RelativePath == MovedSharedFiles[0]).Text, StringComparison.Ordinal);
 
         // The allowed files really do name it (a renamed constant would make the allow-list vacuous).
         foreach (var allowed in AllowedFiles)

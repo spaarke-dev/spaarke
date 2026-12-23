@@ -49,6 +49,17 @@ public class PrivateContextColumnGuardTests
     private static readonly IReadOnlyList<(string File, bool Required, string Reason)> AllowedFiles = new[]
     {
         (Bff + "Services/Communication/Access/PrivateContextColumns.cs", true, "the column names and the about parser"),
+        // Data-onboarding task 015 slice 4d-2: the column names and IsPrivate moved to the shared PrivateContextReference, which
+        // PrivateContextColumns aliases, so the shared derivation's pure half (CoreAncestorTaxonomy) can ask "is this private".
+        ("src/server/shared/Spaarke.Dataverse/PrivateContextReference.cs", true, "the column names and the private-message test"),
+        // Data-onboarding task 015 slice 4d-2 (design agreed with uac-r2 and field-mapping-r1): the bulk path's "a private message
+        // is never filed" check reads the reference of a loaded row and its stored row; it only refuses and writes nothing.
+        ("src/server/shared/Spaarke.Dataverse/Invariants/PrivateMessageNeverFiledCheck.cs", true,
+            "the bulk path's never-filed refusal: reads the reference to refuse a filing, never writes it"),
+        // Data-onboarding task 015 slice 4d-2: the bulk path's core-ancestor rule reads the reference of a loaded row and its
+        // stored row to tell a private message, which holds no core ancestor; it writes no reference.
+        ("src/server/shared/Spaarke.Dataverse/Invariants/CoreAncestorStampJudgment.cs", true,
+            "the bulk path's stamp rule: reads the reference to stamp nothing on a private message, never writes it"),
         (Bff + "Services/Communication/Access/PrivateMessageSendGate.cs", false, "the send path's writer: sets the reference once, at create"),
         (Bff + "Services/Communication/CommunicationThreadReadService.cs", true, "the per-viewer reader: the impersonated about reads and privateContext"),
         // Data-onboarding task 015 step 3b: the BFF-owned communication column list moved from ParentLineage.cs (which now only reads
@@ -76,6 +87,8 @@ public class PrivateContextColumnGuardTests
         Bff + "Infrastructure/ExternalAccess/ExternalModuleRegistry.cs",
         Bff + "Api/ExternalAccess/Tier2ScopeFilterInjector.cs",
         Bff + "Services/Dataverse/CoreAncestorResolver.cs",
+        // The core-ancestor lists, moved out of CoreAncestorResolver (data-onboarding task 015 slice 4d-2).
+        "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
         Bff + "Services/Communication/Engine/RegardingFieldMap.cs",
         Bff + "Services/Access/SecureChildLineage.cs",
         Bff + "Services/Dataverse/RecordFamilyEdges.cs",
@@ -119,6 +132,12 @@ public class PrivateContextColumnGuardTests
         var files = ServerFiles();
         var aliases = AliasFixedPoint(files);
         var problems = new List<string>();
+
+        // Non-vacuity: the file scanned for the core-ancestor lists is the one that holds them.
+        var taxonomy = files.SingleOrDefault(f => f.File.EndsWith("/CoreAncestorTaxonomy.cs", StringComparison.Ordinal)).Lines;
+        Assert.True(taxonomy is not null && taxonomy.Any(l => l.Contains("> IntermediateRootColumns =", StringComparison.Ordinal))
+                    && taxonomy.Any(l => l.Contains("> StampSourceColumns =", StringComparison.Ordinal)),
+            "CoreAncestorTaxonomy.cs is missing or no longer holds the core-ancestor lists: update RegistrySourceFiles.");
         foreach (var path in RegistrySourceFiles)
         {
             var file = files.SingleOrDefault(f => f.File == path);
@@ -244,6 +263,24 @@ public class PrivateContextColumnGuardTests
         Assert.DoesNotContain(dirty, p => p.StartsWith("endpoints/Endpoints.cs:1", StringComparison.Ordinal));
         Assert.Equal(5, clean.Count);
         Assert.DoesNotContain(clean, p => p.StartsWith("endpoints/", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "data-onboarding 015 guard control: a use of the shared PrivateContextReference fires as the BFF type does; its predicate does not")]
+    public void TheSharedType_MustFireAndMustNotFire()
+    {
+        var files = new List<(string File, IReadOnlyList<string> Lines)>
+        {
+            ("other/SharedAll.cs", Lines("""var all = PrivateContextReference.All;""")),
+            ("other/SharedColumn.cs", Lines("""row[Spaarke.Dataverse.PrivateContextReference.Matter] = id;""")),
+            ("other/SharedPredicate.cs", Lines("""if (PrivateContextReference.IsPrivate(row)) return;""")),
+            ("other/SharedCode.cs", Lines("""return Refused(PrivateContextReference.NotFileableCode, reason);""")),
+        };
+
+        var problems = Judge(files, new HashSet<string>(StringComparer.Ordinal), "endpoints/Endpoints.cs");
+
+        Assert.Equal(2, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("other/SharedAll.cs:1", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("other/SharedColumn.cs:1", StringComparison.Ordinal));
     }
 
     // ── rule 3: every reference column is a citation ─────────────────────────────────────────────────────────────────────────
@@ -374,7 +411,9 @@ public class PrivateContextColumnGuardTests
 
     private static IReadOnlyList<string> Lines(string source) => source.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
 
-    private static readonly Regex TypeUse = new(@"\bPrivateContextColumns\b(?:\s*\.\s*(\w+))?", RegexOptions.Compiled);
+    /// <summary>A use of either class that holds the columns: the BFF's, and the shared one its members alias.</summary>
+    private static readonly Regex TypeUse = new(
+        @"\b(?:PrivateContextColumns|PrivateContextReference)\b(?:\s*\.\s*(\w+))?", RegexOptions.Compiled);
 
     private static readonly Regex TypeDeclaration = new(@"\b(?:class|record|struct)\s+(\w+)", RegexOptions.Compiled);
 
@@ -455,9 +494,12 @@ public class PrivateContextColumnGuardTests
     /// (<c>IsPrivate</c>), the columns a read adds so the predicate can answer (<c>PresentColumnsOf</c>) and the OData clause
     /// that keeps private messages out of a read (<c>NotPrivateODataFilterAsync</c>). None can turn a column into a filing,
     /// scope or ownership selector. A line that also names a column, an alias or any other member still fires.
+    /// <c>NotFileableCode</c> (data-onboarding task 015 slice 4d-2) is the refusal's code text: it holds no column name.
     /// </summary>
-    private static readonly IReadOnlySet<string> EncapsulatedMembers =
-        new HashSet<string>(StringComparer.Ordinal) { "IsPrivate", "PresentColumnsOf", "PresentColumnsAsync", "NotPrivateODataFilterAsync" };
+    private static readonly IReadOnlySet<string> EncapsulatedMembers = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "IsPrivate", "PresentColumnsOf", "PresentColumnsAsync", "NotPrivateODataFilterAsync", "NotFileableCode",
+    };
 
     private static List<string> Judge(
         IReadOnlyList<(string File, IReadOnlyList<string> Lines)> files, IReadOnlySet<string> allowed, string endpointsFile)

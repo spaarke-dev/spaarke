@@ -29,10 +29,20 @@ public class RecordInvariantRegistryTests
     [Fact]
     public void GetTableAdmission_RegisteredTable_IsAdmitted_AndAnyOtherIsUnregistered()
     {
-        var registry = Registry([new InvariantEntry(Table, 1, new RejectWhen("c", _ => false))]);
+        var registry = Registry([new InvariantEntry("sprk_organization", 1, new RejectWhen("c", _ => false))]);
 
-        registry.GetTableAdmission("SPRK_MATTER").Should().Be(RecordTableAdmission.Admitted);
+        registry.GetTableAdmission("SPRK_ORGANIZATION").Should().Be(RecordTableAdmission.Admitted);
         registry.GetTableAdmission("sprk_project").Should().Be(RecordTableAdmission.Unregistered);
+    }
+
+    [Theory]
+    [InlineData("sprk_matter")]
+    [InlineData("SPRK_EVENT")]
+    public void GetTableAdmission_ATableClosedToLoads_IsRulesIncomplete_WhateverEntriesTheRegistryHas(string table)
+    {
+        var registry = Registry([new InvariantEntry(table, 1, new RejectWhen("c", _ => false))]);
+
+        registry.GetTableAdmission(table).Should().Be(RecordTableAdmission.RulesIncomplete);
     }
 
     [Fact]
