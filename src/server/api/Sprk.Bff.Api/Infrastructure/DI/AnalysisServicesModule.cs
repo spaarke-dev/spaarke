@@ -59,9 +59,9 @@ public static class AnalysisServicesModule
         // ISearchIndexNameResolver (since task 041, FR-40: only the G-9 default index name) is consumed by
         // RagIndexingJobHandler, PostUploadIndexingEnqueuer and the RAG endpoints, which are registered or mapped
         // unconditionally. Registered HERE at the top of the module (above the documentIntelligence/analysis
-        // conditionals) so it resolves correctly on BOTH AI-ON and AI-OFF paths. Lifetime: scoped (matches consumer
-        // expectations).
-        services.AddScoped<ISearchIndexNameResolver, SearchIndexNameResolver>();
+        // conditionals) so it resolves correctly on BOTH AI-ON and AI-OFF paths. Lifetime: singleton. It holds only the
+        // options value, and the singleton DeliverToIndexNodeExecutor reads it (GitHub #2539).
+        services.AddSingleton<ISearchIndexNameResolver, SearchIndexNameResolver>();
 
         // R6 Pillar 7 (task 065, D-C-18) — IPinnedContextRepository.
         // **Hotfix moved out of compound (Analysis:Enabled && DocumentIntelligence:Enabled) gate**
