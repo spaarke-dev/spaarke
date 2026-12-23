@@ -18,15 +18,13 @@
 ## Agents running (2 of 2; don't duplicate)
 - Rules 412 #4480: pass 1 DONE, CHANGES, held in scratchpad `412-pass1-findings.md`; pass 2 (tests, guards, script) RUNNING (copy `r4480-p2`). Then both together to local_52bf83b9.
 
-Rules 405c with IP PeriodStanding, 37fcbddfa0 (exports `r405cc`, `r405c-rules.diff`, `r405c-ip.diff`):
-- pass 1 DONE: AGREE, known limits only, held in scratchpad `405c-pass1-findings.md`
-- pass 2, tests and planner: `a1c90f8ac9d91de57` (copy `r405cc-p2`)
+- ebilling #4470 one pass: RUNNING (copy `r4470-p1`). Result to local_30cf05b5.
 
-When BOTH are in: one combined list to local_4d54f7e0, the IP part also to local_81160a7a. Then fill the free slots from the queue.
+When a slot is free: next queue item below.
 
 ## Review queue, in order
 1. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`; CI logs clean): see agents above. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
-2. **ebilling #4470**, d61a28b55f (export `r4470`; CI logs clean): one pass, incl. H11c, the workflow line, Write on the Procedure when adding a version.
+2. **ebilling #4470**, d61a28b55f: running, see above.
 3. **Rules 405k** (37fcbddfa0..c4406fc40d, `r405k.diff`) with **405i** (37fcbddfa0..4ac972c75b, `r405i.diff`): one pass together, export to make. 405k: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the lower instruction levels in the fingerprint; the 405k fixtures of #4487 against c4406fc40d. 405i: source read, no objection.
 4. **IP W3 row state** (37fcbddfa0..11370648dc, `rrowstate.diff`, branch ip-r1/renewal-row-state): one pass; source read, no objection; full suites clean, size +0.004 MB.
 5. **Rules 405f** (0d43e5b195..54c519af22, `r405f.diff`): one pass after 405k and 405i.
@@ -39,6 +37,7 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
 ## Waiting for a peer (I check only the fix diff)
+- **Rules 405c with IP PeriodStanding** (37fcbddfa0): both passes done, CHANGES (tests, a guard, two texts; production right); one new head coming, check only the diff. Branches on top merge it in.
 - **Rules 405b part 1** (b5a10e2ea5): both passes done, combined list of 13 and three rulings sent; one new head coming.
 - **ebilling #4460: AGREE at 95efdac473** once its server test job logs show no "Failed!" (they send a line); owner go in their session; build 97.
 - **Rules reader builds: AGREE #4487 at 7f1789af87, then #4490 at 7893315c85** (all conditions met); owner go in their session; both in build 97; they send the SHAs.
