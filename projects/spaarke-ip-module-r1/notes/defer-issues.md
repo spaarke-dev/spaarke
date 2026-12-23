@@ -698,7 +698,7 @@ Read only, on DEV, in uac-r2's session, on the owner's go (uac-r2, 2026-12-22). 
 2. How Dataverse fills `createdby` and `createdonbehalfby` for each kind of impersonation. DEV must already hold such rows; creating one is a write and a separate go.
 3. A read of one column answers the row version (`versionnumber`), and which fault each case gives: a version mismatch, an id that is taken, a row that is not there, a time-out.
 
-**Before the switch (uac-r2, 2026-12-23).** W3 renews the right's lease just before each transaction: built on ip-r1/renewal-lease-confirm, in review.
+**Before the switch (uac-r2, 2026-12-23).** W3 renews the right's lease just before each transaction: built on ip-r1/renewal-lease-confirm, agreed at f5f37046ba. The daily check shows a right with two open periods. Field security on `sprk_officetimezone` is live (DEF-40).
 
 **Later, each before the code that needs it (uac-r2, 2026-12-23).**
 - With engine 405s: the test with a read that times out as a cancellation, for the would-create path.
