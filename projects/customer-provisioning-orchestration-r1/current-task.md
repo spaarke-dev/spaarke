@@ -4,7 +4,7 @@
 
 > **Last Updated**: 2026-12-23 (#4203 item 2 design agreed by uac-r2; build started; last push `62f90c179f`).
 >
-> **NEXT ACTION:** build H9b in `C:\code_files\wt-4203` (branch `work/provisioning-4203-document-pointer-settings`, from master `b52043428c`; no code written yet), with tests and docs in one neutral-worded PR; then one uac-r2 review pass on the PR head. No ACME step is in progress; each needs the owner's go.
+> **NEXT ACTION:** finish #4203 item 2 in `C:\code_files\wt-4203` (branch `work/provisioning-4203-document-pointer-settings`, from master `b52043428c`; WIP commit there, not pushed). Code, wiring and tests are written (H9b, `Handlers/DocumentPointerSettings/`; new `ISlotStickyNameWriter`; `InterStepState.OwedItems`; H13 logs owed items). Left: full control-plane tests + ArchTests; a serializer round-trip test for `OwedItems`; docs (guide §5 step table, §5.1 order, §6.5 both settings, change log; skill: step count, gate list, hand-off report; `provisioning.md` if it lists steps); one independent review; then the PR (neutral wording) and a note to uac-r2. For uac-r2: H9's staging rebuild drops a non-sticky staging-only value, which is why ACME lost the setting on both slots (its sticky list has only `Scheduling__RunScheduledJobs`); H9b makes both names sticky. No ACME step is in progress; each needs the owner's go.
 
 ## 🎯 Quick Recovery
 
