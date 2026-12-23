@@ -26,7 +26,7 @@ W3 makes one attempt per call. A create that finds its id taken ends as `ip_rene
 | W3's own read gives a row without a version | Unavailable | `ip_renewal.unavailable` | no |
 | The row appeared, went or moved since the state was read | Unavailable | `ip_renewal.changed`, whatever `Decide` would answer | no |
 | Same state | what `Decide` answers | as before | |
-| The create faults, and a row is at the id | Unavailable | `ip_renewal.changed`; the right is untouched | no |
+| The create faults, and a row is at the id | Unavailable | `ip_renewal.changed`. W3 can't tell whether its own create landed: a create whose answer was lost may be stored, with the right's next renewal date. The next delivery judges it | no |
 | The create faults, and no row is at the id (or that read faults) | Unavailable | `ip_renewal.unavailable` | no |
 | The conditional update meets another version | Unavailable | `ip_renewal.changed` | no |
 | The standing hand-off is not finished | Unavailable | `ip_renewal.standing_pending`; the next delivery reads a fresh state and gets AlreadyWritten | no |

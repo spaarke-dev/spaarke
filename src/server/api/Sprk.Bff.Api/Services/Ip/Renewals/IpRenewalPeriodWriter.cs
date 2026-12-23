@@ -22,10 +22,10 @@ internal enum IpRenewalWriteOutcome
     /// <summary>Final: nothing was written, and the caller never retries it. Logged at Warning.</summary>
     Refused,
 
-    /// <summary>Retryable: nothing was written (the lease is held, the row is not in the state read before it, or a read or write
-    /// faulted), or (W3, code
-    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>) the period was written but its standing decision was not yet. Logged at Warning;
-    /// the engine retries, and the re-send finishes what is left.</summary>
+    /// <summary>Retryable: the lease is held, the row is not in the state read before it, or a read or write faulted; or (W3, code
+    /// <see cref="IpRenewalPeriodRules.StandingPendingCode"/>) the period was written but its standing decision was not yet. It never promises
+    /// that nothing was written: a write whose answer was lost may be stored. Logged at Warning; the engine retries, and the re-send judges the
+    /// row as it stands and finishes what is left.</summary>
     Unavailable,
 
     /// <summary>W5's standing path only: the right's stored data decides nothing for the period (no standing instruction, ASK, paid by another
@@ -422,8 +422,9 @@ internal sealed class IpRenewalPeriodWriter
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            // A create never overwrites: an id that is taken fails the whole transaction (the right is not touched), and the row is no longer in
-            // the state the caller read. With no row at the id the fault was something else. Both are retryable; neither is tried again here.
+            // A create never overwrites: an id that is taken fails the whole transaction. A row at the id now is that row, or this create's own
+            // when it landed and its answer was lost; W3 can't tell which, and the next delivery judges it. With no row at the id the fault was
+            // something else. Both are retryable; neither is tried again here.
             if (await RowAtAsync(id, ct).ConfigureAwait(false) is null)
                 throw;
             return Unavailable(period, id, IpRenewalPeriodRules.ChangedCode, ex);

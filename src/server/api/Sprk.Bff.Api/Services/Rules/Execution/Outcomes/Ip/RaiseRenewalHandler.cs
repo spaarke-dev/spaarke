@@ -157,9 +157,10 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
 
     /// <summary>
     /// Nothing to undo here: the executor calls this after a refusal or a fault, and the W3 row is IP's. IP owns undoing its own rows
-    /// (<c>UndoService</c>: "the IP renewal rows a completion raises through W3 are the IP module's to undo"). A W3 refusal or an
-    /// Unavailable wrote nothing, and a written row is Done, so there is never a partial effect of this handler's own to undo. The executor
-    /// then releases the claim.
+    /// (<c>UndoService</c>: "the IP renewal rows a completion raises through W3 are the IP module's to undo"). A W3 refusal
+    /// wrote nothing. An Unavailable may have a stored period behind it: <c>standing_pending</c> has one, and W3 can't tell whether a create whose
+    /// answer was lost landed (<c>changed</c>, <c>unavailable</c>). That row is right as it stands and the next delivery judges it, so there is
+    /// never an effect of this handler's own to undo. The executor then releases the claim.
     /// </summary>
     public Task CompensateAsync(OutcomeContext context, CancellationToken ct) => Task.CompletedTask;
 

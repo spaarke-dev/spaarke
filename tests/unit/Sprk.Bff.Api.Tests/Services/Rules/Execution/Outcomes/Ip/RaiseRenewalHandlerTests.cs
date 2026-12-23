@@ -661,11 +661,17 @@ public sealed class RaiseRenewalHandlerTests
         _dataverse.Transactions.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "Row state must-fire: a state read that fails is retried before the final delivery, with W3 never called")]
-    public async Task AFailedStateRead_OnAnEarlierDelivery_IsRetried()
+    /// <summary>A read that times out can surface as a cancellation nobody asked for: a failure like any other.</summary>
+    private static Exception StateReadFault(bool asCancellation) =>
+        asCancellation ? new TaskCanceledException("dataverse") : new TimeoutException("dataverse");
+
+    [Theory(DisplayName = "Row state must-fire: a state read that fails is retried before the final delivery, with W3 never called")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedStateRead_OnAnEarlierDelivery_IsRetried(bool asCancellation)
     {
         var intent = Intent(4);
-        _dataverse.BeforeRead = _ => throw new TimeoutException("dataverse");
+        _dataverse.BeforeRead = _ => throw StateReadFault(asCancellation);
 
         var result = await Executor().ExecuteAsync(Request(Plan(intent)), CancellationToken.None);
 
@@ -677,10 +683,12 @@ public sealed class RaiseRenewalHandlerTests
             .Code.Should().Be(IpRenewalPeriodRules.UnavailableCode);
     }
 
-    [Fact(DisplayName = "Row state must-fire: a state read that fails on the FINAL delivery is still owed like any W3 Unavailable: the rest of the plan runs, and the run ends Failed with ip_renewal.unavailable")]
-    public async Task AFailedStateRead_OnTheFinalDelivery_RunsTheRest_ThenFails()
+    [Theory(DisplayName = "Row state must-fire: a state read that fails on the FINAL delivery is still owed like any W3 Unavailable: the rest of the plan runs, and the run ends Failed with ip_renewal.unavailable")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedStateRead_OnTheFinalDelivery_RunsTheRest_ThenFails(bool asCancellation)
     {
-        _dataverse.BeforeRead = _ => throw new TimeoutException("dataverse");
+        _dataverse.BeforeRead = _ => throw StateReadFault(asCancellation);
 
         await AssertOwedOnTheFinalDelivery("ip_renewal.unavailable");
         _dataverse.Queries.Should().Be(1, "the state read only");
