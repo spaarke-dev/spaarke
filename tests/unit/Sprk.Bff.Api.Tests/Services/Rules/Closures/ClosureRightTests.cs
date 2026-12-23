@@ -47,6 +47,13 @@ public sealed class ClosureRightTests
         row.RowVersion = next.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    /// <summary>The row keeps its right, and is no longer one this application created.</summary>
+    private static void LoseTrust(Entity row)
+    {
+        Rewrite(row, ClosureTestRig.Right);
+        row[ClosureService.CreatedByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
+    }
+
     private void NothingWritten()
     {
         _rig.Writes.Should().BeEmpty();
@@ -115,6 +122,18 @@ public sealed class ClosureRightTests
 
         (refusal!.Status, refusal.ErrorCode).Should().Be((StatusCodes.Status503ServiceUnavailable, ClosureCodes.RightUnavailable));
         NothingWritten();
+    }
+
+    [Fact(DisplayName = "408b B1 must-fire: the source never reads a row's right from the link people set, even when the row carries it")]
+    public async Task LinkWithoutAStamp_HasNoTrustedRight()
+    {
+        // Given to the source directly: the service does not select the link, so a fallback to it would not show there.
+        var row = _rig.Rows[ClosureTestRig.TaskA];
+        row.Attributes.Remove(EngineEventColumns.EngineRight);
+        row[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, ClosureTestRig.Right);
+
+        (await ClosureRight.Over(_rig.Dataverse.Object)(row, ClosureTestRig.SourceAction, ClosureTestRig.Right, ClosureTestRig.Engine, CancellationToken.None))
+            .Should().Be(ClosureRightCheck.NoTrustedRight);
     }
 
     [Fact(DisplayName = "408b B1 must-fire: the source itself answers NoTrustedRight for a row the engine did not create, before it reads the Action")]
@@ -280,6 +299,35 @@ public sealed class ClosureRightTests
         (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((StatusCodes.Status409Conflict, ClosureCodes.RowChanged));
         NothingWritten();
         _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
+    }
+
+    [Theory(DisplayName = "408b B1 must-fire: a Task or its sibling that stops being the engine's own after the check, its right unchanged, is 409 row_changed; neither row is written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TrustLostBeforeTheWrite_Is409(bool sibling)
+    {
+        var caller = new ClosureCaller(ClosureTestRig.Person, ClosureTestRig.Today, (id, _) =>
+        {
+            if (id == ClosureTestRig.SiblingB)
+                LoseTrust(_rig.Rows[sibling ? ClosureTestRig.SiblingB : ClosureTestRig.TaskA]);
+            return Task.FromResult(true);
+        });
+
+        var result = await CloseAsync(caller: caller);
+
+        (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((StatusCodes.Status409Conflict, ClosureCodes.RowChanged));
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "408b B1 must-fire: a held item that stops being the engine's own after the check, its right unchanged, is 409 row_changed; nothing is written")]
+    public async Task HeldItemTrustLostBeforeTheWrite_Is409()
+    {
+        _rig.OnWriterReadOfHeldItem = () => LoseTrust(_rig.Rows[ClosureTestRig.HeldItem]);
+
+        var result = await ConfirmAsync();
+
+        (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((StatusCodes.Status409Conflict, ClosureCodes.RowChanged));
+        _rig.Writes.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "408b B1 must-fire: a held item's right rewritten after the check is 409 row_changed; nothing is written")]

@@ -208,13 +208,16 @@ export const BulkQuickClose: React.FC<BulkQuickCloseProps> = ({ service, tasks, 
     setState(prev => {
       if (prev.kind !== 'done') return prev;
       if (!answer.ok) return { ...prev, resending: false, resendFailed: answer.message };
-      // A Task that was closed stays closed: a retry refused before the server looks at the Task's state must not turn its row into "Not closed".
+      // A retry refused before the server looks at the Task's state says nothing about a Task that is, or may be, closed: it must not turn the row
+      // into "Not closed".
       // The row keeps its state, and the new reason is shown above the list.
       let kept: string | null = null;
       const updated = prev.rows.map(row => {
         const next = answer.value.items.find(item => item.taskId === row.taskId);
         if (!next) return row;
-        if (bulkItemState(row).state !== 'unfinished' || bulkItemState(next).state !== 'notClosed') return next;
+        const before = bulkItemState(row).state;
+        const mayBeClosed = before === 'unfinished' || before === 'unconfirmed';
+        if (!mayBeClosed || bulkItemState(next).state !== 'notClosed') return next;
         kept = messageForBulkItem(next);
         return row;
       });

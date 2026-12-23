@@ -393,6 +393,28 @@ describe('BulkQuickClose: closed, not finished (task 405b)', () => {
     expect(screen.queryByText('Not closed')).toBeNull();
   });
 
+  it.each([
+    ['rules.closure.close_unconfirmed', 'rules.closure.unavailable', 503],
+    ['rules.closure.close_unconfirmed', 'rules.closure.not_found', 404],
+    ['rules.closure.finish_changed', 'rules.closure.right_link_mismatch', 422],
+  ])(
+    'NEGATIVE: a Task that may be closed (%s) stays "not confirmed", with its retry, when the retry answers %s',
+    async (first, second, status) => {
+      const service = makeService({});
+      service.closeBulk
+        .mockResolvedValueOnce(answer(item(TASK, first), item(TASK_B, null), item(TASK_C, null)))
+        .mockResolvedValueOnce(answer(item(TASK, second, status)));
+      await closeAll(service);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Retry 1 task' }));
+      expect(await screen.findByRole('alert')).toBeInTheDocument();
+      expect(within(rowsOf()[0]).getByText('Not confirmed')).toBeInTheDocument();
+      expect(screen.getByText('2 closed as Completed, 1 not confirmed, 0 not closed')).toBeInTheDocument();
+      expect(screen.queryByText('Not closed')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Retry 1 task' })).toBeEnabled();
+    }
+  );
+
   it('asks one date for the Tasks that need one, sends it for those only, and retries with the same date', async () => {
     const service = makeService({});
     service.closeBulk
