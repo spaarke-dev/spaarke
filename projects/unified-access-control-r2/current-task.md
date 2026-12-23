@@ -15,12 +15,11 @@
 | **NEXT ACTION** | Check the IP field-security pass when it reports, answer on the 27 unsecured columns, send one result to IP (local_81160a7a). Ruling on the Ontology writer's profile sent (decisions.md). **OPEN OWNER QUESTION: run the throwaway import test on DEV?** (shared folder `empty-profile-import-test`, read and checked; steps in decisions.md). Then the queue as heads arrive. Mine: the Delete helper's check as an ordinary user; #4530. The coordinator sends me the build 98 SHA for the access review. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (2 of 2; don't duplicate)
-- Rules #4555 (414b) 29a534e42f: Opus pass (`pr4555`, `pr4555-p1`), result to local_40bb426b.
+## Agents running (1 of 2; don't duplicate)
 - IP field-security script 88ebc12a01: Opus pass (`ipfs`, `ipfs-p1`, `ipfs.diff`).
 
 ## Review queue, in order
-- Rules #4535 (414a) MERGED b98af7b13f; next 414b (one pass; local_40bb426b).
+- Rules #4535 (414a) MERGED b98af7b13f; 414b = #4555: CHANGES at 29a534e42f, their fix head comes (I read the diff; local_40bb426b).
 - Messaging #4501 = PR #4549 MERGED 095fe54491; build 98 list.
 - IP renewal landing LANDED 34f916883f. Last changed by: the DEV column step needs the owner's go and the full dry run first (local_81160a7a).
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
