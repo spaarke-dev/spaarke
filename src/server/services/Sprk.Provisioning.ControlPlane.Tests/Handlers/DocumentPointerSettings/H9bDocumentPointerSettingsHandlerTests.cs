@@ -86,6 +86,21 @@ public sealed class H9bDocumentPointerSettingsHandlerTests
         _run.InterStepState.OwedItems.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData("production", "staging")]
+    [InlineData("staging", "production")]
+    public async Task AnExplicitBackfillFalse_IsReplacedWhenAllEqual_AndTheEvidenceSaysWhere(string setSlot, string otherSlot)
+    {
+        _dv.Rows.Add(("A", "A"));
+        _settings.Slots[setSlot][Backfill] = "false";
+
+        await SucceedsAsync();
+
+        BothSlots(Backfill).Should().Equal("true", "true");
+        Completion().GetProperty("written").EnumerateArray().Select(w => w.GetString()).Should().BeEquivalentTo(
+            $"{Backfill} ({setSlot}, replaced an explicit value other than true)", $"{Backfill} ({otherSlot})");
+    }
+
     [Fact]
     public async Task DocumentsWithoutAnItemId_CountAsNone()
     {

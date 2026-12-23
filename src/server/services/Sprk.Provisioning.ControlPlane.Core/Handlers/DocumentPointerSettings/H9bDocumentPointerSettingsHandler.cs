@@ -279,6 +279,7 @@ public sealed class H9bDocumentPointerSettingsHandler : IProvisioningHandler
     /// <summary>Turns one setting on, on both slots, and reads it back. Writes nothing where it is already in place.</summary>
     private async Task WriteAsync(Target target, string name, Pass pass, CancellationToken ct)
     {
+        var before = pass.Slots!;
         var merge = await _writer.MergeAsync(
             new AppServiceSettingsWriteRequest(target.SubscriptionId, target.ResourceGroupName, target.AppServiceName,
                 new Dictionary<string, string>(StringComparer.Ordinal) { [name] = Names.OnValue }), ct).ConfigureAwait(false);
@@ -286,7 +287,10 @@ public sealed class H9bDocumentPointerSettingsHandler : IProvisioningHandler
         {
             throw WriteRefusal(name, mergeFailure.Diagnostic, pass);
         }
-        pass.Written.AddRange(((AppServiceSettingsWriteResult.Success)merge).SlotsWritten.Select(slot => $"{name} ({slot})"));
+        pass.Written.AddRange(((AppServiceSettingsWriteResult.Success)merge).SlotsWritten.Select(slot =>
+            before.In(slot, name) == State.SetNotTrue
+                ? $"{name} ({slot}, replaced an explicit value other than true)"
+                : $"{name} ({slot})"));
 
         pass.Slots = await ReadSlotsAsync(target, ct).ConfigureAwait(false);
         if (pass.Slots.Of(name).Any(s => s != State.On))
@@ -431,6 +435,9 @@ public sealed class H9bDocumentPointerSettingsHandler : IProvisioningHandler
     private sealed class SlotStates(IReadOnlyDictionary<string, string> production, IReadOnlyDictionary<string, string> staging)
     {
         public IReadOnlyList<State> Of(string name) => [Get(production, name), Get(staging, name)];
+
+        public State In(string slot, string name)
+            => Get(slot == ArmAppServiceSettingsWriter.StagingSlotName ? staging : production, name);
 
         public string Text(string name)
             => $"{ArmAppServiceSettingsWriter.ProductionSlotName}: {Word(Get(production, name))}; " +
