@@ -245,6 +245,25 @@ public sealed class ChatServerWrittenTableBlockTests : TypedToolHandlerTestFixtu
         DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage("sprk_billingevent").Should().Contain("Invoice lines").And.NotContain("versions page");
     }
 
+    // ── ebilling-r1 ISS-084 (#4466): the Billing Administrator holds Create on the rate card tables as a marker; this tool must not turn it
+    // into a row. They have no registry entry, so the record service refuses them before any create.
+
+    [Theory(DisplayName = "ISS-084 (must fire): chat execute creates no rate card, rate or timekeeper for a caller who holds Create on the table")]
+    [InlineData("sprk_ratecard", "prvCreatesprk_ratecard")]
+    [InlineData("sprk_ratecardrate", "prvCreatesprk_ratecardrate")]
+    [InlineData("sprk_timekeeper", "prvCreatesprk_Timekeeper")]
+    public async Task CreateRecord_ARateCardTable_IsRefused_NothingIsPosted(string table, string createPrivilege)
+    {
+        _user.Held.Add(createPrivilege);
+
+        var result = await CreateRecord(table, ("sprk_name", JsonSerializer.SerializeToElement("Acme 2027")));
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain($"'{table}' records are not created here");
+        _appCreates.Should().BeEmpty("the row is never created by the application");
+        _user.Posts.Should().BeEmpty("nor as the caller");
+    }
+
     // ── ebilling-r1 task 096b (EB-D-201): an invoice is created only by submission; this tool never creates one ──────────────
     // The block lives in the handler, not in the registry's GenericCreateOnlyRefused flag (which would also refuse the Office
     // quick create and the service seams), so the registry rule is asserted unchanged below.

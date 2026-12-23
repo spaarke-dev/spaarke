@@ -34,9 +34,9 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 012 | Labelled synthetic notice corpus | 0 | ✅ [done] | none | W01a | true | sonnet / high | STANDARD | testing, ai | FR-29, FR-32, FR-33 | startable |
 | 013 | Extraction probe (D-DK-17) | 0 | ✅ [done] | 012 | W02b | true | opus / high | STANDARD | ai, azure-openai, document-intelligence | FR-32, FR-40 | CU arm needs owner-approved resource |
 | 014 | Volume workload model with Helios multipliers | 0 | ✅ [done] | none | W01a | true | sonnet / high | MINIMAL | backend | FR-40, NFR-03 | startable |
-| 015 | Synthetic IP portfolio with planted old-docket discrepancies (SPAARKE-DATA-CLI) | 0 | 🔲 [open] | 014 | gated | true | sonnet / high | FULL | testing | FR-25, FR-40 | **blocked**: onboarding 002 generator; push/PR needs owner OK |
-| 016 | Volume measurements M2, M3, M6, M8 | 0 | 🔲 [open] | 015 | gated | false | sonnet / high | STANDARD | dataverse, testing | FR-40, NFR-03 | owner perf environment (A7); onboarding 003/004 results. M8 settled by owner ruling 2026-12-22 (standard table, not measured; notes/task-306-reminder-table.md); M2, M3, M6 remain |
-| 017 | Volume measurements M1, M4, M5, M7 and D-DK-19 decision | 0 | 🔲 [open] | 016, 107, 109, 203 | gated | false | opus / high | STANDARD | backend, testing | FR-24, FR-25, FR-40 | onboarding 014; separate host needs owner approval (U-03) |
+| 015 | Synthetic IP portfolio with planted old-docket discrepancies (SPAARKE-DATA-CLI) | 0 | 🔲 [open] | 014 | gated | true | sonnet / high | FULL | testing | FR-25, FR-40 | in progress: work finished 2026-12-22; waits for the owner to merge spaarke-data-cli PR 1, then PR 2 |
+| 016 | Volume measurements M2, M3, M6, M8 | 0 | ✅ [done] | 015 | gated | false | sonnet / high | STANDARD | dataverse, testing | FR-40, NFR-03 | owner perf environment (A7); onboarding 003/004 results. M2, M3, M6 and M8 (Standard only) measured on DEV 2026-12-22; owner accepted them as provisional 2026-12-23 (notes/volume-sizing.md). Delivery log settled as a standard table by owner ruling 2026-12-22 (notes/task-306-reminder-table.md); staging table type open |
+| 017 | Volume measurements M1, M4, M5, M7 and D-DK-19 decision | 0 | ✅ [done] | 016, 107, 109, 203 | gated | false | opus / high | STANDARD | backend, testing | FR-24, FR-25, FR-40 | measured on DEV 2026-12-22, provisional; D-DK-19 decided by the owner 2026-12-23: a separate Container Apps Job (notes/volume-sizing.md section 3) |
 | 018 | M9 interactive latency and write identity (U-04) | 0 | 🔲 [open] | 017, 406, 408, 707 | W15 | false | sonnet / high | STANDARD | bff-api, testing | FR-16, FR-40, NFR-02 | owner perf env + DEV deployed |
 | 100 | `Spaarke.Rules` and test project scaffold with purity guard | 0 | ✅ [done] | none | W01b | true | sonnet / high | FULL | backend, unit-test | NFR-01 (FR-01–09 host) | startable |
 | 101 | Rule-body model, canonical JSON and content hash | 1 | ✅ [done] | 001, 100 | W02a | true | sonnet / xhigh | FULL | backend, unit-test | FR-01 | startable after deps |
@@ -93,8 +93,8 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 412 | Reminder dispatch sweep | 1 | ✅ [done] | 306, 402, 418 | W11b | true | sonnet / xhigh | FULL | bff-api, job | FR-22 | 306 done; owner rulings 2026-12-22: digest reminders use the existing Daily Briefing list; a snooze is per person. Ships off; before switch-on: #4472, #4477, task 700. notes/task-412-design-decisions.md |
 | 412b | IP action entry point `IpActionEntry` (IP raises an Action; enqueues the evaluate job) — built first under the number 412; renumbered 2026-12-22 | 1 | ✅ [done] | 401, 403 | W11b | true | opus / high | FULL | bff-api, auth | FR-04, FR-18 | PR #4387 (352e4e860d); notes/task-412b-ip-action-entry.md |
 | 413 | Recalculation change sets, rollback and anchor-date recalculation | 1 | ✅ [done] | 403, 404 | W11b | true | opus / high | FULL | bff-api, job | FR-04, FR-17, FR-24 | startable after deps — was: ✅ merged into the rules branch: 413a-1, 413a-2, 413a-2b, 413a-3, 413a-4 (413a-4 uac-r2 pass 2 accepted c7cd41444b, merged 8125f9ec1c; full gates at 97de940450 2026-12-13). Master only after SpaarkeMaster 1.3.9.0 is imported on every H7c stamp |
-| 414 | Impact preview job | 1 | 🔲 [open] | 017, 303, 413 | W12a | true | opus / high | FULL | bff-api, job | FR-24 | D-DK-19 recorded (U-03) |
-| 415 | Docket build I: batch consumer and as-of-cutover evaluation | 1 | 🔲 [open] | 017, 109, 400, 402 | gated | true | opus / high | FULL | bff-api, job | FR-25 | **blocked**: onboarding 056 + 063 on master; D-DK-19 |
+| 414 | Impact preview job | 1 | 🔲 [open] | 017, 303, 413 | W12a | true | opus / high | FULL | bff-api, job | FR-24 | **blocked**: re-plan for the separate job host (D-DK-19, 2026-12-23), and the owner and uac-r2 must decide where the per-right result rows are stored |
+| 415 | Docket build I: batch consumer and as-of-cutover evaluation | 1 | 🔲 [open] | 017, 109, 400, 402 | gated | true | opus / high | FULL | bff-api, job | FR-25 | **blocked**: onboarding 056 + 063 on master; re-plan for the separate job host (D-DK-19, 2026-12-23); #4471 solved |
 | 416 | Docket build II: reconciliation diff and bulk apply | 1 | 🔲 [open] | 415, 417 | gated | true | opus / high | FULL | bff-api, job, dataverse | FR-23, FR-25 | **blocked**: WP-7 merged (U-07); onboarding 014/015/016 on master |
 | 417 | Bulk-entry contribution: `EngineRun` principal, parity corpus rows, MigrationGuard kind | 1 | 🔲 [open] | 300, 305 | gated | true | sonnet / xhigh | FULL | bff-api, dataverse, testing | FR-25 | **blocked**: onboarding 015 + 016 on master |
 | 418 | Administrator settings service and admin endpoints | 1 | ✅ [done] | 303, 402 | W10b | true | opus / high | FULL | bff-api, endpoints, auth | FR-26, NFR-12 | startable after deps — was: ✅ merged into the rules branch (uac-r2 accepted f9ed9bb1e0; Docketing administrator Organization depth (a)-(c) and K-4 go with task 700) |
@@ -192,7 +192,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 418, 605 | Admin and simulate authorization | Opus; policy-store admin marker; 401/403 negatives in `tests/integration/auth/Rules/` |
 | 505 | PR #3907 collides on `CommunicationService.cs` | Detector registered in `CommunicationModule.cs` only; `/conflict-check`; rebase after #3907 |
 | 506, 508, 509 | AI misclassification or leakage | Never green; quote verification; post-checks force red; ids-only logs; Null-Object kill switch; eval ratchet |
-| 017 | Build host outside the BFF needed | Owner approval (ADR-052 🔔) before any separate host |
+| 017 | Build host outside the BFF needed | Owner approved a separate Container Apps Job 2026-12-23 (D-DK-19) |
 | 210 | Module and endpoint skeleton becomes a merge hotspot | Created once, with one stub per area; later tasks edit only their area file |
 
 ## Parallel Execution Plan
@@ -214,7 +214,7 @@ Wave 7  — W07a (2): 202, 210 · W07b (1): 209                    blocked: 211 
 Wave 8  — W08a (2): 401, 301 · W08b (2): 212, 512 · W08c (2): 506, 507
 Wave 9  — W09 (2): 402, 500 · W09b (1): 700 (deploy)
 Wave 10 — W10a (3): 403, 404, 407 · W10b (1): 418 · W10c (2): 502, 510 · W10d (1): 508
-          gated: 415 (onboarding 056/063 + D-DK-19), 505 (IP 033, PR #3907)
+          gated: 415 (onboarding 056/063 + re-plan for the separate job host), 505 (IP 033, PR #3907)
 Wave 11 — W11a (3): 408, 419, 420 · W11b (4): 409, 411, 412, 413 · W11c (2): 503, 509
           gated: 405 (IP 062/063), 416 (WP-7 + onboarding 014–016)
 Wave 12 — W12a (4): 414, 501, 504, 511 · W12b (3): 601, 602, 606 · W12c (1): 604
@@ -296,7 +296,7 @@ W11a — goal-eligible: YES
 | Question | What it decides | Blocks | Decided by |
 |---|---|---|---|
 | U-02 D-DK-17 extraction engine | Content Understanding vs JPS structured outputs | 506, 508, 509 acceptance numbers; CU resource in 710 | Task 013 (owner approves any CU resource) |
-| U-03 D-DK-19 build host | BFF chunked jobs vs Durable Task worker vs Container Apps Job | 414, 415, 416 (host); 707 | Task 017 (owner approves a separate host) |
+| U-03 D-DK-19 build host | **Decided 2026-12-23**: a separate Container Apps Job, outside the BFF | 414, 415, 416 (re-plan for the host); 707 | Owner, task 017 |
 | U-04 Write identity for interactive writes | Interference design, throttling budget split | 408 identity choice (escalation trigger), 415/416 throttling | Tasks 016/017 (M5) and 018 (M9) |
 | U-05 D-DK-12 field-write trust order | Allow-list and trust order details | 404 (and 413 held-change rules) | Task 010 proposes; owner decides |
 | U-06 Ontology agreements | Official scope, record-time columns, domain-conditional required columns, D-27/D-63 | 302, 303, 305 merge; 210 (Official scope) | Task 009 + ontology owner |

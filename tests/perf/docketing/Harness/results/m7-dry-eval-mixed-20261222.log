@@ -1,0 +1,45 @@
+dry-eval (OFFLINE, no Dataverse; prototype, DEV, provisional): release 2027.Q1-full-draft2 (1,491 rule versions), profile small, as-of 2026-12-22, US share 100%, sample 5,000 of 10,327 Active and In-force rights
+  fact mapping (sprk_ipright row -> IP fact contract 1.3.0 document -> IpFactDocument.Read): PATENT/ACTIVE: US-PAT-UTIL, office US, PENDING, grant null, 76 facts | PATENT/INFORCE: US-PAT-UTIL, office US, IN_FORCE, grant 2026-11-22, 76 facts | TRADEMARK/INFORCE: US-TM-APP, office US, IN_FORCE, grant null, 75 facts | DESIGN/ACTIVE: US-DES-APP, office US, PENDING, grant null, 75 facts
+
+m4 evaluate path, INDEX (CompiledRuleIndex.RulesFor), 5,000 rights, 20 chunk(s):
+  wall 4.114s = 822.9 us per right (map + evaluate, single thread, includes JIT warm-up); Evaluator.Evaluate 3.274s over 17,369 calls (188.5 us per call); fact mapping 0.691s (138.3 us per right)
+  evaluate calls per right 3.47; rules passed to Evaluate 36,543 (mean 2.1 per call); calls with no rules for the trigger 0; errors 0
+  intents 33,931; open Tasks (CreateTask, Task, with due date) 26,507 = 5.301 per right; plans with diagnostics 30 (NotStarted 30)
+  open Tasks by class: active-design 433; active-patent 2,739; active-trademark 1,242; inforce-design 178; inforce-patent 4,106; inforce-trademark 17,809
+  rows written under --tasks-per-right base: 11,650 (3,117 padded to the model, 17,974 evaluated Tasks beyond the model count dropped); evaluated-only mode would write 26,507
+  deterministic names: identical on a second build; 11,650 distinct of 11,650; first PERF-DK-dry-Bdry-0000000-000
+  single-core compute rate 1215 rights/s; Mid (95,000 rights) = 78.2s on one core (formula 95,000 / rights per s; compute only)
+  path contrast on 100 rights (warm): INDEX 82.9 us per Evaluate call, 542 open Tasks; ALL-RULES 1427.4 us per call, 542 open Tasks (17.2x slower)
+
+m7 path (OLD bundle vs NEW bundles with every US patent rule changed), in memory, partial files in a temp folder:
+
+m7 result (prototype, DEV, provisional): 5,000 Active and In-force rights in 20 chunk(s); wall 4.99s
+  time split: read 0.00s (0 pages, 0 read requests), evaluate+diff 4.86s (of which diff 0.07s), partial-result write 0.08s, final merge 0.041s
+  rights/s: 1002.8 overall; 1028.9 evaluate+diff only (all releases: OLD and every NEW per right); 0.0 read only
+  Dataverse write requests sent: 0 (asserted 0; harness write funnels forbidden for this command); read requests: 0
+  --- change 'shift': every US patent rule changed: 118 rule versions shifted +1 day on 208 plus steps and given version+1
+      open Tasks old 26,507 new 26,507: created 0, changed 7,447, closed 0, unchanged 19,060; rights affected 1,749 of 5,000 (35.0%)
+      by rule and version: 97 (rule, old version, new version, kind) rows over 97 rules (97 distinct version transitions); top 5:
+        changed  US-PAT-MAINT-FEE-DISCOUNTED v1->v2: 690
+        changed  US-PAT-MAINT-FEE-DISCOUNTED-NEXT v1->v2: 690
+        changed  US-PAT-MAINT-FEE v1->v2: 362
+        changed  US-PAT-MAINT-FEE-NEXT v1->v2: 362
+        changed  US-PAT-L518 v1->v2: 252
+  --- change 'disable': every US patent rule disabled: 118 rule versions dropped from the bundle
+      open Tasks old 26,507 new 19,060: created 0, changed 0, closed 7,447, unchanged 19,060; rights affected 1,749 of 5,000 (35.0%)
+      by rule and version: 97 (rule, old version, new version, kind) rows over 97 rules (97 distinct version transitions); top 5:
+        closed   US-PAT-MAINT-FEE-DISCOUNTED v1->v0: 690
+        closed   US-PAT-MAINT-FEE-DISCOUNTED-NEXT v1->v0: 690
+        closed   US-PAT-MAINT-FEE v1->v0: 362
+        closed   US-PAT-MAINT-FEE-NEXT v1->v0: 362
+        closed   US-PAT-L518 v1->v0: 252
+  extrapolation to Mid (95,000 Active and In-force rights), linear in rights: t_mid = t_measured x 95,000 / 5,000 = t_measured x 19.000
+      read 0.0s + evaluate+diff 92.3s + partial write 1.6s + merge 0.784s (merge scales with partial count: x 19.00) = 94.7s (1.6 min) against the Mid target of 15 min (NFR-03; volume-model M7)
+      (dry-eval: the read time is 0 here because the rights come from memory; the extrapolation covers compute only and is illustrative.)
+  ADR-052 shape: producing ONE preview report here REQUIRES a fan-in: 20 per-chunk partial result file(s) are merged by a final step (0.041s for 20 files per change). A BFF chunked-job design qualifies under ADR-052 only if that merge is not an orchestrator step (for example the report is an aggregate read over persisted partial rows); otherwise this is the fan-in that points to candidate (b). The ruling is the owner's.
+  NEW 'shift' evaluate: 17,369 calls, errors 0, open Tasks 26,507
+  NEW 'disable' evaluate: 12,742 calls, errors 0, open Tasks 19,060
+
+real	0m13.173s
+user	0m0.046s
+sys	0m0.031s

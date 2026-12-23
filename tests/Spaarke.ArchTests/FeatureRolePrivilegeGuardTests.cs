@@ -541,6 +541,10 @@ public class FeatureRolePrivilegeGuardTests
             Bff + "Api/Finance/BillingAdminAuthorization.cs:121,334", "prvWritesprk_procedure"),
         .. For("Billing: Procedure Version read (record lists)", [BillingAdmin], "Global",
             Bff + "Services/Finance/Procedures/RecordProcedureReadService.cs:568,783,1114", "prvReadsprk_procedureversion"),
+        // Billing (ebilling-r1 ISS-084, #4466, uac-r2 ruling 2026-12-22): the rate card routes ask Create on the three tables, as markers at
+        // any depth. The rows are written as the application; nobody holds Write (RateCardRolePrivilegeGuardTests).
+        .. For("Billing: rate card template, import and publish", [BillingAdmin], "Basic",
+            Bff + "Api/Finance/RateCardImportEndpoints.cs:54-56,94-97,130-134", "prvCreatesprk_ratecard", "prvCreatesprk_ratecardrate", "prvCreatesprk_Timekeeper"),
     ];
 
     internal enum RoleKind { Base, AddOn, AppUsers }
@@ -2534,12 +2538,14 @@ public class FeatureRolePrivilegeGuardTests
     /// G5 (the Billing Administrator's Procedure grants from ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff, raised against
     /// 1.3.7.0) is carried by 1.3.8.0 (Create, Read and Write on sprk_procedure and Read on sprk_procedureversion, all Global) and left the
     /// list. NOTIFICATIONOUTBOX-4177 (#4177: Basic User's Read on sprk_notificationoutbox at Basic), raised against 1.3.9.0, is carried by
-    /// 1.4.0.0 with NOTIFICATIONOUTBOX-4168 and left the list. None now. Core User's Read on the Procedure tables is NOT in the role source
+    /// 1.4.0.0 with NOTIFICATIONOUTBOX-4168 and left the list. ISS-084 (#4466: the Billing Administrator's Create on the three rate card
+    /// tables at Basic), raised against 1.4.0.1, waits for the next release. Core User's Read on the Procedure tables is NOT in the role source
     /// and not in the expectations (uac-r2 e0d6279d0a, option A): Deploy-EbillingBillingAdminRole.ps1 applies it per environment after every
     /// release import.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
+            ["ISS-084"] = new Version(1, 4, 0, 1),
         };
 
     /// <summary>One expectations file: its version and its roles.</summary>
