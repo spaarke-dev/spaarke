@@ -25,7 +25,7 @@
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met. A build with this branch still needs IP's live steps and a master merge I read.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
-- Intake #4534: MERGED 28fa3ef6a6. The coordinator deploys `sprk_spaarkeai` and `sprk_recorddecisions` before a BFF build.
+- Intake #4534: MERGED 28fa3ef6a6. Both pages are live on dev; the BFF part comes with build 98.
 - Rules 405n part 1 LANDED 56b00c6822 (local_4d54f7e0). Next: 405h slices 2-4, 405n part 2 (two passes each).
 
 ## Merge heads AGREED, to land on the IP branch in this order
