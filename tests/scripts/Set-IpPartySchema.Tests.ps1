@@ -17,9 +17,9 @@ BeforeAll {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$tokens, [ref]$errors)
     if ($errors.Count -gt 0) { throw "The script does not parse: $($errors[0].Message)" }
 
-    $wantedVariables = 'IpUserRoleId', 'IpAdminRoleId'
+    $wantedVariables = 'IpUserRoleId', 'IpAdminRoleId', 'Right', 'CloseReasonTable', 'CloseColumns', 'Rank', 'PlatformDefaults', 'EngineCreatedTables'
     $wantedFunctions = 'Get-IpTeams', 'Get-AllBusinessUnits', 'Get-DvCollection', 'Get-IpRoleCopy', 'Get-IpRoleUserHolder', 'Test-IpOwnerTeamUnit',
-        'Test-IpMemberHome', 'Test-IpRoleHolder', 'Test-IpUserInheritance', 'Test-IpRowOwnerCensus', 'Test-IpOwnerAccess'
+        'Test-IpMemberHome', 'Test-IpRoleHolder', 'Test-IpUserInheritance', 'Test-IpRowOwnerCensus', 'Test-IpOwnerAccess', 'Get-UnsecuredCloseColumns', 'Sync-Role'
     $pieces = [System.Collections.Generic.List[string]]::new()
     $found = [System.Collections.Generic.List[string]]::new()
     foreach ($statement in $ast.EndBlock.Statements) {
@@ -384,6 +384,80 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
             Test-IpRowOwnerCensus
             (Get-ReportLine 'FAIL') | Should -BeLike '*1 sprk_ipwizardrun row(s)*'
             @($script:Paths | Where-Object { $_ -like 'EntityDefinitions*' }).Count | Should -Be 10
+        }
+    }
+
+    Describe 'The closed reason privilege comes after the column security of stage and closed reason (DEF-42)' {
+        BeforeAll {
+            $script:CloseGrant = 'prvAppendTosprk_ipclosedreason_ref'
+            $script:OtherGrant = 'prvAppendTosprk_ipstage_ref'
+            function Get-RootBusinessUnitId { $script:Root }
+            function Get-RootRoleByName([string]$Name) { [pscustomobject]@{ roleid = $IpUserRoleId } }
+            function Get-DvOrNull([string]$Path, [int]$Retries) { [pscustomobject]@{ roleid = $IpUserRoleId; name = 'Spaarke IP User'; _businessunitid_value = $script:Root } }
+            function Get-WantedPrivileges([bool]$IsAdmin) {
+                [pscustomobject]@{ NotYet = @(); Forbidden = @(); Wanted = @(
+                        [pscustomobject]@{ Name = $script:OtherGrant; Id = 'p-stage'; Depth = 'Global' }
+                        [pscustomobject]@{ Name = $script:CloseGrant; Id = 'p-close'; Depth = 'Global' }) }
+            }
+            function Get-RolePrivilegeMap([string]$Id) { $m = @{}; foreach ($k in $script:Held.Keys) { $m[$k] = $script:Held[$k] }; $m }
+            function Wait-Settled([scriptblock]$Read, [scriptblock]$Test) { & $Read }
+            function Test-RoleCopies([string]$RoleId, $Wanted, [string]$RoleLabel, [string[]]$AllowedTeams) { $script:CopiesWanted = @($Wanted.Name) }
+            function Test-ColumnSecured([string]$Table, [string]$Column) {
+                if ($Column -in $script:Unreadable) { return $null }
+                [pscustomobject]@{ IsSecured = "$Table.$Column" -in $script:SecuredNow }
+            }
+            function Invoke-Dv([string]$Path, [string]$Method, $Body) {
+                if ($Path -notlike '*AddPrivilegesRole') { throw "unexpected write $Path" }
+                foreach ($p in $Body.Privileges) {
+                    $script:Added.Add($p.PrivilegeId)
+                    $script:Held[$p.PrivilegeId] = [pscustomobject]@{ Name = $(if ($p.PrivilegeId -eq 'p-close') { $script:CloseGrant } else { $script:OtherGrant }); Depth = $p.Depth }
+                }
+            }
+            function Invoke-Sync([bool]$Write) { Sync-Role $IpUserRoleId 'Spaarke IP User' $false '' $Write 6>$null }
+        }
+        BeforeEach {
+            $script:Reports = [System.Collections.Generic.List[object]]::new()
+            $script:Added = [System.Collections.Generic.List[string]]::new()
+            $script:State = [pscustomobject]@{ Skipped = [System.Collections.Generic.List[string]]::new(); Changed = [System.Collections.Generic.List[string]]::new() }
+            $script:Held = @{}; $script:Unreadable = @(); $script:CopiesWanted = @()
+            $script:SecuredNow = @('sprk_ipright.sprk_stageid', 'sprk_ipright.sprk_closedreasonid')
+        }
+
+        It 'must fire: -ApplyRoles refuses it, names the step, and still adds the others (<Case>)' -ForEach @(
+            @{ Case = 'neither is secured'; Secured = @(); Unread = @(); Names = @('sprk_ipright.sprk_stageid', 'sprk_ipright.sprk_closedreasonid') }
+            @{ Case = 'the stage is not secured'; Secured = @('sprk_ipright.sprk_closedreasonid'); Unread = @(); Names = @('sprk_ipright.sprk_stageid') }
+            @{ Case = 'the closed reason is not secured'; Secured = @('sprk_ipright.sprk_stageid'); Unread = @(); Names = @('sprk_ipright.sprk_closedreasonid') }
+            @{ Case = 'the stage cannot be read'; Secured = @('sprk_ipright.sprk_stageid', 'sprk_ipright.sprk_closedreasonid'); Unread = @('sprk_stageid'); Names = @('sprk_ipright.sprk_stageid') }
+        ) {
+            $script:SecuredNow = $Secured; $script:Unreadable = $Unread
+            Invoke-Sync $true
+            $script:Added | Should -Be @('p-stage')
+            $fail = @(Get-ReportLine 'FAIL')
+            $fail.Count | Should -Be 1
+            $fail[0] | Should -Match "is not given $($script:CloseGrant): secure $([regex]::Escape($Names -join ' and ')) first"
+            Get-ReportLine 'OK' | Should -Not -Match 'holds all'
+            $script:CopiesWanted | Should -Be @($script:OtherGrant)
+        }
+        It 'must not fire: with both columns secured -ApplyRoles adds it' {
+            Invoke-Sync $true
+            $script:Added | Should -Be @('p-stage', 'p-close')
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            (Get-ReportLine 'OK') -match 'holds all 2 wanted' | Should -Not -BeNullOrEmpty
+            $script:CopiesWanted | Should -Be @($script:OtherGrant, $script:CloseGrant)
+        }
+        It 'must fire: a role that already holds it without the column security is reported and not changed (write: <Write>)' -ForEach @(@{ Write = $true }, @{ Write = $false }) {
+            foreach ($p in @(@('p-stage', $script:OtherGrant), @('p-close', $script:CloseGrant))) { $script:Held[$p[0]] = [pscustomobject]@{ Name = $p[1]; Depth = 'Global' } }
+            $script:SecuredNow = @()
+            Invoke-Sync $Write
+            $script:Added.Count | Should -Be 0
+            $script:Held.ContainsKey('p-close') | Should -BeTrue
+            @(Get-ReportLine 'FAIL').Count | Should -Be 1
+            @(Get-ReportLine 'FAIL')[0] | Should -Match "holds $($script:CloseGrant) before its columns are secured"
+        }
+        It 'must not fire: -Verify with both columns secured and both privileges held' {
+            foreach ($p in @(@('p-stage', $script:OtherGrant), @('p-close', $script:CloseGrant))) { $script:Held[$p[0]] = [pscustomobject]@{ Name = $p[1]; Depth = 'Global' } }
+            Invoke-Sync $false
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
         }
     }
 
