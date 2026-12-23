@@ -729,3 +729,14 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - **Requirement:** a "View" or "New" button that cannot open what it names shows a message; the created record is named as created.
 - **Shape:** make `IpRightSuccessActions` (`CreateIpRightWizard.tsx`) a shared component and use it in the event, matter, project, report card, work assignment and summarize-files wizards; `WorkspaceGrid.openCreateWizard` reports a failed open as `ip.registration.ts` does.
 - **When:** not an IP piece; next change to the shared wizards.
+
+## DEF-51 (#4554): IP field security ships in the SpaarkeMaster source
+
+**Deadline: before any customer environment uses the IP module** (uac-r2, 2026-12-23).
+
+**What a release requires:** the IP columns that `scripts/Set-IpFieldSecurity.ps1` secures are field-secured in the SpaarkeMaster source, together with their profile rows, before any customer environment uses the IP module.
+
+- **Per target:** `IsSecured` 1 and the rows of the reader, writer and Ontology writer profiles go into the source once the BFF build that the target needs is on master and in every environment that takes that SpaarkeMaster version. The guards that keep `IsSecured` 0 today change in the same PR.
+- **Until then,** a SpaarkeMaster import into an environment where a target is applied is one step with the script's `-Verify` and, if needed, `-Apply`, with no users working in between. The import is finished only when `-Verify` passes. `Rules:IpRenewals:Enabled` is off for that time.
+- `-Verify` says plainly that an unsecured column after an import is this case, and what to run.
+- **Done when:** the source holds the security for all four targets, the guards require it, and `-Verify` passes after an import without an `-Apply`.
