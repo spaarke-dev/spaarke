@@ -21,7 +21,7 @@
 - Onboarding 4d-3 #4507, pass 2 of 2 (e0e7b00e7d, copy `r4507c-p2`). Result to local_88c89de6.
 
 ## Review queue, in order
-1. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
+1. Rules 405b part 2: two passes on bba0a9099e (export `r405b2`, diff `r405b2.diff` from 25c11b518a). Also `IpRenewalRowReader.cs` read-only in IP's two column guards; no-zone date rule; the two new codes. Result to local_4d54f7e0.
 2. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
