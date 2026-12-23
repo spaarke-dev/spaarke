@@ -146,6 +146,9 @@ public sealed class ReleaseImporter
     /// <summary>The longest schema version the <c>sprk_schemaversion</c> column holds (Text 20); the manifest validator has no cap of its own.</summary>
     private const int MaxSchemaVersionLength = 20;
 
+    /// <summary>The longest rule key an answer or a log line shows: the longest a valid key can be (the rule-key pattern).</summary>
+    private const int MaxShownRuleKeyLength = 64;
+
     private const string ContentTypeJson = "application/json";
 
     private readonly IGenericEntityService _entities;
@@ -232,7 +235,8 @@ public sealed class ReleaseImporter
             _logger.LogWarning("Rules release {ReleaseId}: the bundle does not load ({Problems} problems); nothing was written", manifest.ReleaseId, load.Problems.Count);
             var unread = Judge(canonical, content: null);
             return ReleaseImportResult.Refused(
-                ReleaseImportErrors.ContentInvalid, string.Join(" | ", unread.Refusals.Concat(load.Problems).Take(ReleaseBundleReader.MaxProblems)));
+                ReleaseImportErrors.ContentInvalid,
+                RefusalDetail("The bundle does not load; " + CountOf(load.Problems) + " problem(s), " + unread.Headline, load.Problems.Concat(unread.Refusals)));
         }
 
         // TEMPORARY guard (uac-r2 K3, notes/fix-404-k3-held-secure.md): lifted when 413c brings the opaque-token storage for held changes.
@@ -252,15 +256,26 @@ public sealed class ReleaseImporter
         var manifestFileId = ReleaseManifestRow.ManifestFileIdFor(domain, manifest.ReleaseId);
         var existing = await _store.ReadReleaseRowAsync(ruleSetId, ct).ConfigureAwait(false);
 
+        // What the stored row says about this release id answers before its content is judged.
+        if (existing is { ContentHash: null })
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The release row's content hash cannot be read; nothing was changed.");
+        }
+
+        if (existing is { IsRetired: true })
+        {
+            return ReleaseImportResult.Refused(ReleaseImportErrors.Retired, "This release was retired and is never loaded again.");
+        }
+
         // Task 405t: the validator of save and publish. Asked here and not in ReleaseBundleReader, so that a stored release still loads.
         var verdict = Judge(canonical, content);
-        var isRepair = existing is { IsPublished: true, IsRetired: false }
+        var isRepair = existing is { IsPublished: true }
             && string.Equals(existing.ContentHash, ContentHash.OfCanonicalBytes(canonical), StringComparison.Ordinal);
         if (verdict.Refusals.Count > 0 && !isRepair)
         {
             _logger.LogWarning("Rules release {ReleaseId}: {Count} error finding(s) of the validator; nothing was written ({Codes})",
                 manifest.ReleaseId, verdict.Refusals.Count, string.Join(", ", verdict.RefusalCodes));
-            return ReleaseImportResult.Refused(ReleaseImportErrors.ContentInvalid, string.Join(" | ", verdict.Refusals.Take(ReleaseBundleReader.MaxProblems)));
+            return ReleaseImportResult.Refused(ReleaseImportErrors.ContentInvalid, RefusalDetail(verdict.Headline, verdict.Refusals));
         }
 
         if (verdict.Errors.Count > 0)
@@ -274,23 +289,10 @@ public sealed class ReleaseImporter
             _logger.LogWarning("Rules release {ReleaseId}: findings that do not refuse it: {Findings}", manifest.ReleaseId, LogText(verdict.Reported));
         }
 
-        if (existing is not null)
+        if (existing is not null && !string.Equals(existing.ContentHash, manifest.BundleHash, StringComparison.Ordinal))
         {
-            if (existing.ContentHash is null)
-            {
-                return ReleaseImportResult.Refused(ReleaseImportErrors.StoreUnavailable, "The release row's content hash cannot be read; nothing was changed.");
-            }
-
-            if (!string.Equals(existing.ContentHash, manifest.BundleHash, StringComparison.Ordinal))
-            {
-                return ReleaseImportResult.Refused(
-                    ReleaseImportErrors.ContentConflict, "This release id was imported with other content; a release's content never changes. Build a new release id.");
-            }
-
-            if (existing.IsRetired)
-            {
-                return ReleaseImportResult.Refused(ReleaseImportErrors.Retired, "This release was retired and is never loaded again.");
-            }
+            return ReleaseImportResult.Refused(
+                ReleaseImportErrors.ContentConflict, "This release id was imported with other content; a release's content never changes. Build a new release id.");
         }
 
         var result = new ReleaseImportResult
@@ -647,7 +649,7 @@ public sealed class ReleaseImporter
         content.Rules
             .Where(rule => rule.Document.Outcomes?.Any(o => o is UpdateFieldOutcome update
                 && FieldAllowList.Find(update.Field) is { Target: FieldTarget.EngineEvent }) == true)
-            .Select(rule => rule.Document.RuleKey + " v" + rule.Document.Version.ToString(CultureInfo.InvariantCulture))
+            .Select(rule => ShownKey(rule.Document.RuleKey) + " v" + rule.Document.Version.ToString(CultureInfo.InvariantCulture))
             .ToList();
 
     /// <summary>What the validator said about a release.</summary>
@@ -656,7 +658,20 @@ public sealed class ReleaseImporter
     /// <param name="Errors">The same errors, per code: what a repair of the applied release returns.</param>
     /// <param name="Reported">The findings that never refuse it, per code.</param>
     private sealed record ContentVerdict(
-        IReadOnlyList<string> Refusals, IReadOnlyList<string> RefusalCodes, IReadOnlyList<ReleaseImportFinding> Errors, IReadOnlyList<ReleaseImportFinding> Reported);
+        IReadOnlyList<string> Refusals, IReadOnlyList<string> RefusalCodes, IReadOnlyList<ReleaseImportFinding> Errors, IReadOnlyList<ReleaseImportFinding> Reported)
+    {
+        /// <summary>How many errors there are and their codes: what a refusal's detail starts with, so a reader that cuts the detail keeps it.</summary>
+        internal string Headline => Refusals.Count.ToString(CultureInfo.InvariantCulture) + " validator error(s)"
+            + (RefusalCodes.Count > 0 ? ": " + string.Join(", ", RefusalCodes) : string.Empty);
+    }
+
+    /// <summary>A refusal's detail: the headline, then the first problems, separated by <c> | </c>.</summary>
+    private static string RefusalDetail(string headline, IEnumerable<string> problems) =>
+        string.Join(" | ", problems.Take(ReleaseBundleReader.MaxProblems).Prepend(headline));
+
+    /// <summary>The number of the reader's problems; the reader stops listing at its limit.</summary>
+    private static string CountOf(IReadOnlyList<string> problems) =>
+        problems.Count.ToString(CultureInfo.InvariantCulture) + (problems.Count == ReleaseBundleReader.MaxProblems ? " or more" : string.Empty);
 
     /// <summary>
     /// Task 405t: asks <see cref="ContentReleaseValidator.CheckRelease"/>, which the content CLI asks too, about the rule text in
@@ -698,7 +713,7 @@ public sealed class ReleaseImporter
             d.Severity == ContentSeverity.Error && !DiagnosticCodes.IsDraftCitationFinding(d.Code, tiers.GetValueOrDefault(d.Source)));
         return new ContentVerdict(
             refuses[true]
-                .Select(d => d.Code + (versions.TryGetValue(d.Source, out var version) ? " rule " + d.RuleKey + version : string.Empty)
+                .Select(d => d.Code + (versions.TryGetValue(d.Source, out var version) ? " rule " + ShownKey(d.RuleKey) + version : string.Empty)
                     + " (" + d.Location + "): " + SummaryOf(d.Code))
                 .ToList(),
             refuses[true].Select(d => d.Code).Distinct(StringComparer.Ordinal).ToList(),
@@ -711,8 +726,19 @@ public sealed class ReleaseImporter
         diagnostics.GroupBy(d => d.Code, StringComparer.Ordinal)
             .Select(g => new ReleaseImportFinding(
                 g.Key, severity, SummaryOf(g.Key), g.Count(),
-                g.Select(d => d.RuleKey).Where(key => key.Length > 0).Distinct(StringComparer.Ordinal).Take(ReleaseBundleReader.MaxProblems).ToList()))
+                g.Select(d => ShownKey(d.RuleKey)).Where(key => key.Length > 0).Distinct(StringComparer.Ordinal).Take(ReleaseBundleReader.MaxProblems).ToList()))
             .ToList();
+
+    /// <summary>
+    /// A rule key as a detail, a finding or a log line shows it: without control and other invisible characters, and at most
+    /// <see cref="MaxShownRuleKeyLength"/> characters. The key is text from the bundle.
+    /// </summary>
+    private static string ShownKey(string ruleKey)
+    {
+        var shown = string.Concat(ruleKey.Where(c => char.GetUnicodeCategory(c)
+            is not (UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator or UnicodeCategory.Surrogate)));
+        return shown.Length <= MaxShownRuleKeyLength ? shown : shown[..MaxShownRuleKeyLength] + "...";
+    }
 
     /// <summary>Codes, counts and rule keys only.</summary>
     private static string LogText(IEnumerable<ReleaseImportFinding> findings) =>

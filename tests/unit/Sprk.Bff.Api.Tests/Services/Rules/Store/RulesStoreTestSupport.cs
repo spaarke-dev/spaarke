@@ -138,6 +138,18 @@ internal static class RulesReleaseFiles
     public static IReadOnlyList<string> CommittedVersionLabels() =>
         Directory.EnumerateFiles(Path.GetDirectoryName(Root.Value)!, "bundle.json", SearchOption.AllDirectories).Select(file => Path.GetFileName(Path.GetDirectoryName(file))!).ToList();
 
+    /// <summary>The one refusal of a content_invalid answer, after the line with the count and the code (task 405t).</summary>
+    public static string OnlyRefusalOf(ReleaseImportResult result)
+    {
+        var lines = result.Detail!.Split(" | ");
+        if (lines.Length != 2 || lines[0] != "1 validator error(s): " + lines[1].Split(' ')[0])
+        {
+            throw new InvalidOperationException("Not one refusal: " + result.Detail);
+        }
+
+        return lines[1];
+    }
+
     private static (byte[] Bundle, byte[] Manifest) Release(List<(string Kind, string Path, JsonNode Content)> files)
     {
         var artifacts = files.OrderBy(f => f.Path, StringComparer.Ordinal)

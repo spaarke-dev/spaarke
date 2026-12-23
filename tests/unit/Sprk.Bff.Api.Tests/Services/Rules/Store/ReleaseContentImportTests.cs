@@ -52,6 +52,8 @@ public sealed class ReleaseContentImportTests
 
         result.ErrorCode.Should().Be("rules.release.content_invalid", result.Detail);
         Sprk.Bff.Api.Api.Rules.RulesEndpoints.StatusOf(result.ErrorCode).Should().Be(422);
+        result.Detail!.Split(" | ")[0].Should().MatchRegex("(^| )[1-9][0-9]* validator error\\(s\\): .*\\b" + testCase.Code + "\\b", "the detail starts with the count and the codes");
+        AssertNoMessageIsShown(testCase, rig, result);
         var refusals = result.Detail!.Split(" | ").Where(line => line.StartsWith(testCase.Code + " ", StringComparison.Ordinal)).ToList();
         refusals.Should().NotBeEmpty(result.Detail);
         if (files.SingleOrDefault(f => f.Kind == ReleaseArtifactKinds.Rule) is { } rule)
@@ -91,6 +93,7 @@ public sealed class ReleaseContentImportTests
         var keys = files.Where(f => f.Kind == ReleaseArtifactKinds.Rule).Select(f => JsonNode.Parse(f.Json)!["ruleKey"]!.GetValue<string>()).ToList();
         finding.RuleKeys.Should().Equal(keys);
         rig.ImportLog.Lines.Should().ContainSingle(line => line.Contains(testCase.Code + " (1) " + string.Join(", ", keys), StringComparison.Ordinal));
+        AssertNoMessageIsShown(testCase, rig, result);
     }
 
     [Theory(DisplayName = "405t (must-not-fire): every valid schema example imports with the reference data that fits it, and reports nothing (the one that sets the service-start flag is refused, RV069)")]
@@ -104,7 +107,7 @@ public sealed class ReleaseContentImportTests
 
         if (rule["cycle"]?["paidOtherChannelBeforeServiceStart"] is not null)
         {
-            result.Detail.Should().StartWith("RV069 ").And.NotContain(" | ");
+            RulesReleaseFiles.OnlyRefusalOf(result).Should().StartWith("RV069 ");
             return;
         }
 
@@ -178,7 +181,7 @@ public sealed class ReleaseContentImportTests
         var result = await rig.ImportAsync(bundle, manifest);
 
         result.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
-        result.Detail.Should().StartWith(code + " rule US-PAT-GRANT-FIELDS v1 ").And.NotContain(" | ");
+        RulesReleaseFiles.OnlyRefusalOf(result).Should().StartWith(code + " rule US-PAT-GRANT-FIELDS v1 ");
         AssertNothingWritten(rig);
     }
 
@@ -191,26 +194,111 @@ public sealed class ReleaseContentImportTests
         var result = await rig.ImportAsync(bundle, manifest);
 
         result.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
-        result.Detail.Should().StartWith("RV051 rule US-TM-RENEWAL v1 ").And.NotContain(" | ");
+        RulesReleaseFiles.OnlyRefusalOf(result).Should().StartWith("RV051 rule US-TM-RENEWAL v1 ").And.NotContain("TM.NO.SUCH.TASK", "a finding's message can quote content");
         rig.ImportLog.Lines.Should().ContainSingle().Which.Should().Contain("RV051").And.NotContain("TM.NO.SUCH.TASK");
         AssertNothingWritten(rig);
     }
 
-    [Fact(DisplayName = "405t: a release with more refusals than one answer names is refused with the first 20")]
+    [Fact(DisplayName = "405t: a release with more refusals than one answer names is refused with their count, every code, and the first 20")]
     public async Task ManyRefusals_AreLimited()
     {
-        var files = Enumerable.Range(1, 25).Select(i =>
-        {
-            var rule = ValidatorTestSupport.Example("rule.valid.watch.json");
-            rule["version"] = i;
-            rule["sources"] = new JsonArray();
-            return new ReleaseFile(ReleaseArtifactKinds.Rule, rule.ToJsonString());
-        }).Concat(ReferenceFixtures.For(ValidatorTestSupport.Example("rule.valid.watch.json"), []).Files);
+        var (bundle, manifest) = RulesReleaseFiles.Of(
+        [
+            .. Watches(25, (rule, i) =>
+            {
+                rule["sources"] = new JsonArray();
+                if (i == 25)
+                {
+                    rule["slot"] = "NOT A SLOT";
+                }
+            }),
+            .. ReferenceFixtures.For(ValidatorTestSupport.Example("rule.valid.watch.json"), []).Files,
+        ]);
+
+        var result = await new RulesStoreRig().ImportAsync(bundle, manifest);
+
+        var lines = result.Detail!.Split(" | ");
+        lines[0].Should().Be("26 validator error(s): RV026, RV003");
+        lines.Skip(1).Should().HaveCount(ReleaseBundleReader.MaxProblems).And.OnlyContain(line => line.StartsWith("RV026 ", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "405t: in a bundle that does not load, what the reader could not load is named before the validator's lines, so a broken catalog is named beside more than 20 of them")]
+    public async Task ABrokenCatalog_IsNamedBesideManyRefusals()
+    {
+        var reference = ReferenceFixtures.For(ValidatorTestSupport.Example("rule.valid.watch.json"), []).Files.ToList();
+        var catalog = reference.FindIndex(f => f.Kind == ReleaseArtifactKinds.Catalog);
+        var broken = JsonNode.Parse(reference[catalog].Json)!;
+        broken["actionTypes"] = "none";
+        reference[catalog] = reference[catalog] with { Json = broken.ToJsonString() };
+        var (bundle, manifest) = RulesReleaseFiles.Of([.. Watches(25, (rule, _) => rule["slot"] = "NOT A SLOT"), .. reference]);
+        var rig = new RulesStoreRig();
+
+        var result = await rig.ImportAsync(bundle, manifest);
+
+        result.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
+        var lines = result.Detail!.Split(" | ");
+        lines[0].Should().Be("The bundle does not load; 1 problem(s), 25 validator error(s): RV003");
+        lines[1].Should().StartWith("catalog/").And.Contain("actionTypes");
+        lines.Skip(2).Should().HaveCount(ReleaseBundleReader.MaxProblems - 1).And.OnlyContain(line => line.StartsWith("RV003 ", StringComparison.Ordinal));
+        AssertNothingWritten(rig);
+    }
+
+    [Fact(DisplayName = "405t: a rule key is shown without control characters and at most 64 characters long, in the refusal, in a repair's findings and in the log")]
+    public async Task ARuleKey_IsShownCleanAndCapped()
+    {
+        var written = "US-TM-\r\nWarning forged\u001b\u202e\u2028" + new string('X', 500);
+        var shown = ("US-TM-Warning forged" + new string('X', 500))[..64] + "...";
+        var release = RulesReleaseFiles.WithRule("US-TM-RENEWAL", rule => rule["ruleKey"] = written);
+
+        var refused = await new RulesStoreRig().ImportAsync(release.Bundle, release.Manifest);
+
+        refused.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
+        refused.Detail!.Split(" | ").Skip(1).Should().NotBeEmpty().And.OnlyContain(line => line.StartsWith("RV003 rule " + shown + " v1 ", StringComparison.Ordinal));
+        AssertNoControlCharacter(refused.Detail);
+
+        var rig = new RulesStoreRig();
+        await StoreAsAppliedAsync(rig, release);
+        rig.ImportLog.Lines.Clear();
+        var repaired = await rig.ImportAsync(release.Bundle, release.Manifest);
+
+        repaired.Outcome.Should().Be(ReleaseImportOutcome.AlreadyApplied, repaired.Detail);
+        repaired.Findings.Should().NotBeEmpty().And.OnlyContain(f => f.RuleKeys.SequenceEqual(new[] { shown }));
+        rig.ImportLog.Lines.Should().Contain(line => line.Contains(shown, StringComparison.Ordinal));
+        rig.ImportLog.Lines.ToList().ForEach(AssertNoControlCharacter);
+    }
+
+    [Fact(DisplayName = "405t: the held-change refusal shows a rule key without control characters and capped too")]
+    public async Task ARuleKey_InTheHeldChangeRefusal_IsShownCleanAndCapped()
+    {
+        var files = OneUpdateFieldOf("sprk_finalduedate").ToList();
+        var rule = JsonNode.Parse(files[0].Json)!;
+        rule["ruleKey"] = "US-\n" + new string('X', 500);
+        files[0] = files[0] with { Json = rule.ToJsonString() };
         var (bundle, manifest) = RulesReleaseFiles.Of(files);
 
         var result = await new RulesStoreRig().ImportAsync(bundle, manifest);
 
-        result.Detail!.Split(" | ").Should().HaveCount(ReleaseBundleReader.MaxProblems).And.OnlyContain(line => line.StartsWith("RV026 ", StringComparison.Ordinal));
+        result.ErrorCode.Should().Be(ReleaseImportErrors.HeldChangeUnsafe);
+        result.Detail.Should().Contain("(rule US-" + new string('X', 61) + "... v1)");
+        AssertNoControlCharacter(result.Detail!);
+    }
+
+    [Theory(DisplayName = "405t: a retired release, and a row whose content hash cannot be read, answer with their own code before the content is judged; nothing is written")]
+    [InlineData(true, "rules.release.retired")]
+    [InlineData(false, "rules.release.store_unavailable")]
+    public async Task TheStoredRowAnswersBeforeTheContent(bool retired, string code)
+    {
+        var release = RefusedRelease("RV051");
+        var rig = new RulesStoreRig();
+        rig.RuleSets.Add(retired
+            ? RulesStoreRig.ReleaseRow(RulesReleaseFiles.ReleaseId, Spaarke.Rules.Canonical.ContentHash.OfCanonicalBytes(release.Bundle), RulesStoreRig.Now.UtcDateTime, status: 2, state: 1)
+            : RulesStoreRig.ReleaseRow(RulesReleaseFiles.ReleaseId, contentHash: null, appliedOn: RulesStoreRig.Now.UtcDateTime));
+
+        var result = await rig.ImportAsync(release.Bundle, release.Manifest);
+
+        result.ErrorCode.Should().Be(code, result.Detail);
+        rig.RuleSets.Writes.Should().Be(0);
+        rig.StoredFileRows().Should().BeEmpty();
     }
 
     [Theory(DisplayName = "405t (repair, must-not-fire): the applied release posted again is not refused for a rule the validator now refuses: lost files are put back, the after-apply step runs, and the error is returned with its severity and logged")]
@@ -231,10 +319,27 @@ public sealed class ReleaseContentImportTests
         var finding = result.Findings.Should().ContainSingle().Subject;
         (finding.Code, finding.Severity, finding.Count).Should().Be((code, "error", 1));
         finding.RuleKeys.Should().Equal("US-TM-RENEWAL");
+        finding.Summary.Should().Be(DiagnosticCodes.Find(code)!.Summary, "a finding's message can quote content");
         rig.ImportLog.Lines.Should().ContainSingle(line => line.StartsWith("Warning", StringComparison.Ordinal) && line.EndsWith(code + " (1) US-TM-RENEWAL", StringComparison.Ordinal));
         rig.StoredFileRows().Should().HaveCount(2, "the bundle and the manifest are back");
         rig.RuleSets.Writes.Should().Be(ruleSetWrites, "a repair never writes the release row");
         handler.Calls.Should().HaveCount(2, "once for the apply, once for the repair");
+    }
+
+    [Fact(DisplayName = "405t (repair, must-not-fire): the applied release posted again in another format is the same content: it is repaired, not refused")]
+    public async Task TheAppliedReleaseReformatted_IsRepaired()
+    {
+        var rig = new RulesStoreRig();
+        var release = RefusedRelease("RV051");
+        await StoreAsAppliedAsync(rig, release);
+        var reformatted = System.Text.Encoding.UTF8.GetBytes(JsonNode.Parse(release.Bundle)!.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        reformatted.Should().NotEqual(release.Bundle, "the control: other bytes");
+
+        var result = await rig.ImportAsync(reformatted, release.Manifest);
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.AlreadyApplied, result.Detail);
+        result.Findings.Should().ContainSingle().Which.Severity.Should().Be("error");
+        rig.StoredFileRows().Should().HaveCount(2, "the bundle and the manifest are back");
     }
 
     [Fact(DisplayName = "405t (repair, must-fire): the applied release's id with any other content is judged in full: refused, and nothing is written")]
@@ -248,7 +353,7 @@ public sealed class ReleaseContentImportTests
         var result = await rig.ImportAsync(bundle, manifest);
 
         result.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
-        result.Detail.Should().StartWith("RV051 rule US-TM-RENEWAL v1 ");
+        RulesReleaseFiles.OnlyRefusalOf(result).Should().StartWith("RV051 rule US-TM-RENEWAL v1 ");
         rig.RuleSets.Writes.Should().Be(ruleSetWrites);
         rig.StoredFileRows().Should().BeEmpty();
     }
@@ -299,6 +404,28 @@ public sealed class ReleaseContentImportTests
         outcome["field"] = field;
         rule["outcomes"] = new JsonArray(outcome);
         return [new ReleaseFile(ReleaseArtifactKinds.Rule, rule.ToJsonString()), .. ReferenceFixtures.For(rule, []).Files];
+    }
+
+    /// <summary>The watch example as versions 1 to <paramref name="count"/>, each with <paramref name="edit"/> applied (given its version).</summary>
+    private static IEnumerable<ReleaseFile> Watches(int count, Action<JsonObject, int> edit) => Enumerable.Range(1, count).Select(i =>
+    {
+        var rule = ValidatorTestSupport.Example("rule.valid.watch.json");
+        rule["version"] = i;
+        edit(rule, i);
+        return new ReleaseFile(ReleaseArtifactKinds.Rule, rule.ToJsonString());
+    });
+
+    private static void AssertNoControlCharacter(string text) => text.Any(c => char.IsControl(c) || c is '\u202e' or '\u2028').Should().BeFalse(text);
+
+    /// <summary>A finding's message can quote content: neither the answer nor the log carries one, only the code's summary.</summary>
+    private static void AssertNoMessageIsShown(ValidatorCase testCase, RulesStoreRig rig, ReleaseImportResult result)
+    {
+        var shown = string.Join('\n', rig.ImportLog.Lines.Append(result.Detail ?? string.Empty).Concat(result.Findings.Select(f => f.Summary)));
+        foreach (var message in testCase.Run().Of(testCase.Code).Select(d => d.Message))
+        {
+            message.Should().NotBeEmpty();
+            shown.Should().NotContain(message);
+        }
     }
 
     private static void AssertNothingWritten(RulesStoreRig rig)

@@ -347,7 +347,7 @@ public sealed class RuleStoreTests
         });
         var refused = await new RulesStoreRig().ImportAsync(release.Bundle, release.Manifest);
         refused.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
-        refused.Detail.Should().StartWith(code + " rule US-TM-RENEWAL v1 ", "the control: a new import of it is refused");
+        RulesReleaseFiles.OnlyRefusalOf(refused).Should().StartWith(code + " rule US-TM-RENEWAL v1 ", "the control: a new import of it is refused");
 
         var rig = await ImportedAsync();
         var before = Evaluate((await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None)).Index!.Content);
