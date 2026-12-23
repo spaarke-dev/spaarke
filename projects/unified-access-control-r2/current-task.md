@@ -27,6 +27,7 @@
 6. **IP W3 expected row state**, 37fcbddfa0..11370648dc on `ip-r1/renewal-row-state` (`rrowstate.diff`, export still to make): read by me, no objection; one pass after 405c, beside 405k. Look at a create that committed but lost its answer on the final delivery, and the handler read failure. Result to local_81160a7a.
 7. **Rules 405i**, 37fcbddfa0..4ac972c75b (`r405i.diff`): source read, no objection; one pass after 405c, same agent as 405k. Not urgent.
 8. **Rules 405f** (0d43e5b195..54c519af22, `r405f.diff`): one pass after 405k and 405i. **Second reader PR #4490: AGREE at 7893315c85** (read by me; its job logs are clean). **#4487: AGREE at 7f1789af87.** Merge #4487 then #4490 on the owner go in their session; build 97 needs both. 
+9. **IP renewal history slice 2**, c9e480adf9..ef5f016c61 (`rhist2.diff`, branch ip-r1/renewal-history, holds row state and slice 1): TWO passes, after 405c and the row state pass. Look at W3 order, W5 judging only its own row, the one Or query. Result to local_81160a7a.
 - Rules 405c with IP PeriodStanding, 37fcbddfa0, pass 1 (production code): RUNNING. Hold for pass 2; both to local_4d54f7e0, IP part also to local_81160a7a.
 - **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Logs read and clean: #4463, #4480, #4443, #4437; only #4460 fails.
 
