@@ -49,6 +49,34 @@ public sealed partial class IpRenewalPeriodWriterTests
         _transactions.Should().ContainSingle();
     }
 
+    /// <summary>The lease store can't be reached, or times out as a cancellation the caller did not ask for: retryable, never a refusal.</summary>
+    [Theory]
+    [InlineData("create", false)]
+    [InlineData("create", true)]
+    [InlineData("update", false)]
+    [InlineData("update", true)]
+    [InlineData("date restore", false)]
+    [InlineData("date restore", true)]
+    public async Task ALeaseRenewalThatThrowsBeforeATransaction_SendsNothing_AndTheNextDeliveryFinishes(string transaction, bool asCancellation)
+    {
+        var period = await LeadTo(transaction);
+        var row = _renewals.GetValueOrDefault(IdOf(4))?.GetAttributeValue<DateTime>("sprk_duedate");
+        var date = _rights[Right].GetAttributeValue<DateTime?>("sprk_nextrenewaldate");
+        _lease.RenewFault = asCancellation ? new TaskCanceledException("lease store") : new InvalidOperationException("lease store");
+
+        var result = await Writer().WriteFreshAsync(period, CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), "ip_renewal.unavailable", IpRenewalPeriodStanding.Open));
+        _transactions.Should().BeEmpty();
+        _renewals.GetValueOrDefault(IdOf(4))?.GetAttributeValue<DateTime>("sprk_duedate").Should().Be(row);
+        _rights[Right].GetAttributeValue<DateTime?>("sprk_nextrenewaldate").Should().Be(date);
+
+        _lease.RenewFault = null;
+        (await Writer().WriteFreshAsync(period, CancellationToken.None)).Outcome
+            .Should().Be(transaction == "create" ? IpRenewalWriteOutcome.Written : IpRenewalWriteOutcome.Updated);
+        _transactions.Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData("create")]
     [InlineData("update")]

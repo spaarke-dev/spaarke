@@ -496,13 +496,17 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         public int? LoseOnRenew { get; set; }
 
+        /// <summary>What a renewal throws instead of answering (the lease store can't be reached); null: it answers.</summary>
+        public Exception? RenewFault { get; set; }
+
         public bool IsDistributed => _inner.IsDistributed;
 
         public Task<ScheduledJobLeaseGrant> TryAcquireAsync(string jobId, DateTimeOffset? occurrenceUtc, TimeSpan duration, CancellationToken cancellationToken) =>
             _inner.TryAcquireAsync(jobId, occurrenceUtc, duration, cancellationToken);
 
         public Task<bool> RenewAsync(string jobId, string token, TimeSpan duration, CancellationToken cancellationToken) =>
-            ++Renewals == LoseOnRenew ? Task.FromResult(false) : _inner.RenewAsync(jobId, token, duration, cancellationToken);
+            RenewFault is { } fault ? Task.FromException<bool>(fault)
+            : ++Renewals == LoseOnRenew ? Task.FromResult(false) : _inner.RenewAsync(jobId, token, duration, cancellationToken);
 
         public Task ReleaseAsync(string jobId, string token, CancellationToken cancellationToken) => _inner.ReleaseAsync(jobId, token, cancellationToken);
     }
