@@ -16,8 +16,8 @@
 | **Owner questions OPEN (repeat both, and the build 97 go, in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (2 of 2; don't duplicate)
-- Rules 405n part 1, pass 1 and pass 2 at once (b673e8e57a from base 9fabe1bed0; export `r405n`, copies `r405n-p1`, `r405n-p2`, `r405n.diff`). Results to local_4d54f7e0.
+## Agents running (1 of 2; don't duplicate)
+- Rules 405n part 1: pass 1 done (CHANGES, sent); PASS 2 STILL RUNS, then one fix commit and I read its diff (b673e8e57a from base 9fabe1bed0; export `r405n`, copies `r405n-p1`, `r405n-p2`, `r405n.diff`). Results to local_4d54f7e0.
 
 ## Review queue, in order
 1. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
