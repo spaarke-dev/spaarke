@@ -1,0 +1,134 @@
+# Task 405h: the engine Task seal, slices 2 to 4 as built
+
+Slice 1 has its own file, `task-405h-engine-seal.md`. This file holds what slices 2 to 4 require, the reader inventory with a verdict each, and the proofs. The brief is `tasks/405h-intent-key-copy.poml`. Base: `09f5948f53`. Nothing here ran against any environment.
+
+## What is required
+
+1. An engine row carries one value, `sprk_engineseal`, over its id and its stamps. `EventSeal` (`Spaarke.Rules/Plans`) computes it: `v1:sha256:` and 64 hex digits, over 17 named fields that are always present. An empty value and a missing one are the same.
+2. `EngineRowSeal.Verify` is the one check. It gives a `VerifiedEngineRow` or one reason: `not_engine`, `not_app_created`, `seal_missing`, `seal_mismatch`. Only the check makes a `VerifiedEngineRow`. Code that acts on an engine row takes that type.
+3. The creator chooses the row's id and writes the seal in the one create. It refuses a stamp that starts or ends with a space (`rules.create.stamp_not_sealable`).
+4. The writer verifies the row in the read its conditional write is bound to. A write that changes a sealed value stores the new seal in the same write. A field that is held back keeps its stored value in the seal.
+5. A close, a group close, a miss and a close by Action verify and write no seal.
+6. Nothing else computes a seal for a stored row. A row without a seal is refused and is never given one.
+7. A refusal has the code `rules.exec.seal_refused` and the event id `EngineSealRefused` (50532). Logs hold the row's id, the reason and the path; no stamp and no seal.
+8. The start of sealing (`EngineSealStart`) is judged by the eight points of slice 1's note. It only names why a row has no seal (`made_before_seal`, `has_no_seal`). The engine's own paths do not ask it.
+9. The seal is one of the columns only the engine writes, so every generic write path and the onboarding import refuse it.
+10. `EngineEventRegardingLock` locks a row that has a seal, whatever its origin column says, and refuses the base date of an engine row with its own code, `record_update.regarding_locked.base_date` (409). A person's row and a System row keep an editable base date.
+
+## Which writes reseal
+
+| Value | Changed by |
+|---|---|
+| Rule version, release, content hash | rule field update, recalculation, rollback, accepted held change |
+| Type code | confirm of a held item, once |
+| Base date | confirm of a held Action, rule field update, recalculation, accepted held change |
+
+`IdentityStamps` now also holds the source Action, the closure group and the office zone: an update may not name them.
+
+## Reader inventory (redone on this base)
+
+The guard `EngineRowSealGuardTests` holds the complete list for the compiled BFF, with a reason for each method that does not ask. Counts: 42 methods ask the check; 70 methods name a sealed column or an older trust question and do not ask it.
+
+Verdict "verify" (42), by file under `Services/Rules/`:
+
+| File | Methods |
+|---|---|
+| `Execution/EngineEventColumns.cs` | `ReadOfficeTimeZone`, `ReadEngineRight` |
+| `Execution/EngineEventCreator.cs` | `FindClaimAsync`, `HolderOf` |
+| `Execution/EngineEventWriter.cs` | `UpdateAsync`, `CloseAsync`, `MarkMissedAsync`, `CloseByActionAsync`, `ConfirmAsync`, `Verify` |
+| `Execution/Outcomes/Events/EngineTaskOrigin.cs` | `RefusalAsync` |
+| `Execution/Outcomes/Events/CompletionActionEnqueuer.cs` | both `ResolveAsync`, `RecordAsync`, `RecordMissAsync`, `OwnMissActionBesideAsync`, `HolderVerdictOfAsync`, `ConfirmedRightOfAsync` |
+| `Execution/Outcomes/Events/UndoService.cs` | `DecideAsync`, `IsUntouched`, `IsUntouchedClaimOnlyRow`, `IsTaskMissedRecord` |
+| `Execution/Outcomes/Fields/AcceptHeldChange.cs` | `AcceptAsync` |
+| `Execution/Outcomes/Ip/EngineRenewalTaskConfirmation.cs` | `RefusalAsync` (W5) |
+| `Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs` | `ClaimOf`, `TasksToClose`, `Verified` |
+| `Closures/` | `ClosureRightSource.CheckAsync`, `ClosureService.CloseCoreAsync`, `ClosureService.ConfirmCoreAsync` |
+| `Recalculation/` | `RecalculationService.TaskEngineRightAsync`, `RecalculationService.ComputeActionAsync`, `RollbackService.HeldChangesOfRunAsync` |
+| `Evaluation/` | `EvaluateActionJobHandler.ActionRightOfAsync` and `EngineActionRefusalAsync`, `ActionPlanEvaluator.TrustedRightOfAsync`, `EngineOpenBlockReader.Classify` and `BaseDatesAsync`, `RunRecorder.IsCurrentAsync` |
+| `Interactive/InteractiveRulesService.cs` | `EvaluateAsync` |
+| `Sweeps/Miss/` | `MissDecision.Decide`, `MissNotifier.FallbackRecipientsAsync` |
+
+Verdicts of the 70 that do not ask, by the reason the guard gives: declares names (9), another table (10), refuses only (10), display only (9), writes a new row or the writer's own values (7), narrows only (5), a query's filter whose rows are verified afterwards (5), the check and its two older questions (6), schema (1), and 8 that name a column or run after a check of the same row.
+
+New since the brief's list, on this base:
+
+- `EngineEventWriter.CloseByActionAsync`, `IpRenewalCompletionIntake`, `ClosureRightSource` and `ConfirmedRightOfAsync`: verify.
+- `Sweeps/RenewalCheck/RenewalComparison.cs` (405k) compares plans with IP's rows. It reads no engine row, so it has no verdict to give.
+- `IpCreatingActionWriter` changes the base date of IP's own creating Actions only. They carry no engine stamp and no seal.
+
+The brief left two readers open. Both read as the application and feed a plan, so both verify a row that claims to be the engine's: `ActionPlanEvaluator` and `InteractiveRulesService`.
+
+No file under `Services/Ip/` changed.
+
+## Behaviour to know
+
+- **A missing column is read as empty.** Dataverse leaves an empty column out of an answer. The seal can be selected only together with everything it covers, so a row read without the seal is `seal_missing`, and a sealed value that was left out is a mismatch.
+- **Group close.** The rest of the group closes. A sibling that is not verified, or a member the stored plan names and the block does not hold, is reported as not closed with `rules.exec.seal_refused`. A Task alone in its block now reads the stored plan once.
+- **Recalculation.** A Task that is not verified is counted as not selected. It is not moved, superseded or claimed, and its intent is not listed as created.
+- **A miss.** A claim holder that is not verified is recorded beside and never reused.
+- **The source Action was deleted.** Its link on the rows made from it is emptied, so those rows no longer match their seal and are refused. Nothing reseals them. See "Open for uac-r2".
+
+## Component justification (CLAUDE.md section 11)
+
+| New | Overlaps with | Why not extended | Without it |
+|---|---|---|---|
+| `EventSeal`, `EngineRowSeal`, `VerifiedEngineRow` | `IsEngineStamped`, `IsAppCreated`, `EngineTaskOrigin` | They compare a row's columns with one another | Row 7 of `renewal-period-standing.md` is not met |
+| `EngineSealStart` | `Get-SealStartGaps` in slice 1's script | The script cannot be called from the BFF | A row without a seal cannot be named |
+| Optional app-only reader of `TopicRegistryWorkProductPersister` | the lock's reader on the other paths | This writer read no row | Its base date refusal could not look at the row |
+
+No endpoint, package or service registration was added.
+
+## Proofs: each negative test seen to fail
+
+Each seed changes the production code as described, runs the affected suites, and is restored byte for byte. All tests pass without a seed.
+
+| Seed | Failing tests |
+|---|---|
+| The check accepts any stored seal | 118: `EngineRowSealTests` (each value alone, left out of the read, other type, exact form, another row's stamps), `EngineEventWriterSealTests` (the leading condition, 9 writes by 3 changes; Conflict), `ClosureSealTests` (close, confirm, source Action, group close, second send of a close, W5), `CompletionActionEnqueuerTests`, `EngineEventCreatorClaimHolderTests`, `DoNotRenewExecutionTests`, `RecalculationServiceTests`, `RecalculationWriteTimeRecheckTests`, `EvaluateActionJobHandlerRightSourceTests`, `ActionPlanEvaluatorTests`, `InteractiveRulesServiceTests`, `EngineOpenBlockReaderTests`, `CompletionRegardingEvaluationTests`, `ClosureConfirmerTests`, `UndoServiceTests`, `UpdateFieldHandlerTests`, `MissSweepServiceTests`, `TaskMissedTests`, `TaskMissedRegardingTests`, `IpRenewalCompletionIntakeTests`, `EngineEventWriterActionCloseTests`, the pipeline seam tests |
+| The check accepts a row with no seal | 20: `EngineRowSealTests`, `EngineEventWriterSealTests` (9 writes), `ClosureSealTests` (close, confirm, group close, W5), `RecalculationServiceTests`, `EngineEventCreatorClaimHolderTests`, `TaskMissedTests`, `EvaluateActionJobHandlerRightSourceTests`, `CompletionActionEnqueuerTests` |
+| The creator does not refuse a stamp with a leading or trailing space | `EngineCreate_OfAStampThatCannotBeSealed_IsRefused` (7) |
+| The creator leaves the seal out of the create | `EngineCreate_SealsTheRow_InTheOneCreate` (6 row shapes), `EngineCreate_SealsTheRowsOwnId` |
+| The writer keeps the old seal in a write that changes a sealed value | 58: `ASealingWrite_ResealsInTheSameWrite` (4), `ABaseDate_IsSealedAsStored` (2), and the confirm, recalculation, rollback and accept suites |
+| A claim holder is verified on its creator only | `AHolderThatDoesNotMatchItsSeal_IsNotVerified` (2), `AnyOtherHolder_IsNotVerified`, `AnOpenTaskThatIsNotVerified_DoesNotKeepTheOpenSide` |
+| `ClaimsEngine` does not look at the seal | `ARowWithOnlyItsSealLeft_IsRefused`, `ASourceActionThatIsNotVerified_ClosesNothing` (2) |
+| A group close does not name the seal code | `AGroupClose_ClosesTheRest_AndReportsTheOther` (3: member key, block id, no seal) |
+| A row created at the start of sealing counts as older | `AMissingSeal_IsNamedByTheRowsCreation` |
+| The lock does not look at the seal | `TheBaseDateOfAnEngineRow_IsRefused` (2), `ARowWithASeal_IsLocked`, `ABaseDate_OfAnEngineRow_IsRefusedOnEachPath` |
+| The lock does not refuse the base date | `TheBaseDateOfAnEngineRow_IsRefused` (4), `ABaseDate_OfAnEngineRow_IsRefusedOnEachPath` (2: output mapping, Update Record node, confirmed proposal, field-mapping push, re-file core), `UpdateTool_ABaseDate`, `ARepairThatFillsTheBaseDate_IsSkippedOnAnEngineEventOnly`, `PersistAsync_RegistryRowTargetingAnEventsBaseDate_IsWrittenOnlyOffAnEngineEvent` |
+| The seal is not among the writer-only columns | `EngineInvariantTests` (8), `ChildRecordUpdateCore_…_Is403_BeforeAnyReadOrWrite` (2), `ChatUpdate_…_IsRefused_AtValidationAndOnExecute` (2), `PersistAsync_RegistryRowTargetingTheEngineSeal_IsRefusedBeforeAnyWrite`, `TheWriterOnlyArm_Fires` (the onboarding import's rule), `NeverDerivedColumns_Snapshot` |
+
+The guard's proofs are its own controls: probe classes that must fire (a reader of the right alone, `IsEngineStamped` alone, a shared column list, a write of the seal elsewhere, a read as the signed-in person), the real assembly that must not, and a stale entry that must.
+
+## Test runs
+
+Counts as printed, on the final production code (`2af8bac57e`; the later commits hold tests only).
+
+| Run | Result |
+|---|---|
+| `Spaarke.Rules.Tests` | Failed: 0, Passed: 3003, Skipped: 0, Total: 3003 |
+| `Sprk.Bff.Api.Tests`, `~Services.Rules` | Failed: 0, Passed: 3521, Skipped: 0, Total: 3521 |
+| `Sprk.Bff.Api.Tests`, `~Services.Ip`, data mutation, auth, record creation, field mapping, work product | Failed: 4, Passed: 16704, Skipped: 3, Total: 16711 |
+| The three classes of that run this change concerns, after their update | Failed: 0, Passed: 63, Skipped: 0, Total: 63 |
+| `Spaarke.ArchTests`, engine, rules, closure, renewal and recalculation classes | Failed: 1, Passed: 460, Skipped: 0, Total: 461 |
+| `Spaarke.ArchTests`, lock census, seal and right guards, after the census wording | Failed: 0, Passed: 24, Skipped: 0, Total: 24 |
+
+Two failures come from the worktree's sparse checkout, which has no client sources: `PortalRecordTokensAgreementTests` (the 4th above) and `D7EngineImageSourceGuardTests.RealRepo_HasNoCopyOfAnEngineModule`. The full suites and the publish size are measured by the session that merges this.
+
+## Changed tests of earlier tasks
+
+- Test rows of an engine Task or Action are given their seal (`EngineSeals.Sealed`), as the engine's create does.
+- `EngineInvariantTests.TheConfirmedProposal_OtherColumns_AreWritten` named the base date among an engine Task's free columns. It now names the event's name; the base date has its own refusal tests.
+- `EngineTaskCommunicationApplyTests.AdHocCreate_WhosePatchLandsOnAnEngineTask_Succeeds` wrote a base date to an engine Task. It now writes the other columns; the base date has its own test (a person's Task takes it, an engine Task refuses it).
+- `ClosureAuthTests.RightLinkMismatch_…` seals its changed row, so that the right comparison is the check that answers.
+- `RefuseAppOnlyWriteCharacterization.golden.txt` is regenerated: all 60,621 earlier answers are unchanged, and the 258 calls for `sprk_engineseal` are new.
+- `EventStateWriteOwnerGuardTests`: the creator's baseline is 9 (was 8): the seal is in the create.
+
+## Open for uac-r2
+
+1. A completion Action keyed on a renewal period plans the next period also after its source Action was deleted (ruling of 2026-12-23). Deleting the source empties a sealed link, so the completion Action, or a Task made from the deleted Action, is refused by the exact match the brief asks for. Decide whether that stands or a checked step is needed.
+2. Slice 5 counts the refusals. The codes and the event id are here.
+
+## Hand-off
+
+- **data-onboarding-r1:** `RecordColumnSets.EventWriterOnlyColumns` (and `NeverDerivedColumns` with it) gained `sprk_engineseal`.
+- **405l and 405m:** a refusal is `rules.exec.seal_refused` with the reason `seal_missing` or `seal_mismatch`.
