@@ -3645,3 +3645,7 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 ## ISS-092 — a rate card import says "nothing was saved" when creating the card timed out after it was saved
 
 - **GitHub:** #4533. `RateCardImportService`, PR #4506: the card's id is unknown, so the clean-up skips it and the answer is `ratecard.import_failed`. The leftover Draft is on no version and billing never uses it; only the text is wrong. Found by ontology-r1, 2026-12-23.
+
+## ISS-093 — Rule Review offers to edit a published Procedure rule that the server then refuses
+
+- **GitHub:** #4571. The hint says "Edit it to draft a new version"; a Procedure needs a new version first. Nothing is lost or saved wrongly. Found on dev, 2026-12-23.
