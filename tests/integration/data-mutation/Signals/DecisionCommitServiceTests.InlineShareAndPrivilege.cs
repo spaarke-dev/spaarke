@@ -336,6 +336,49 @@ public sealed partial class DecisionCommitServiceTests
         rig.CommunicationReads.Should().ContainSingle().Which.Should().Contain(SubjectMail.ToString("D"));
     }
 
+    // ── #4478: the stored flag follows the worklist's rule for a caller who is not a resolved internal systemuser ─────────
+
+    public static TheoryData<string> NarrowedCallers => new(Sprk.Bff.Api.Tests.Domain.Signals.CallerDouble.Narrowed);
+
+    [Theory(DisplayName = "4478: a narrowed caller's decision about any communication is flagged, without reading its classification")]
+    [MemberData(nameof(NarrowedCallers))]
+    public async Task ANarrowedCaller_WithACommunication_FlagsTheRecord(string caller)
+    {
+        var rig = new Rig { Reader = new(caller) };
+        rig.Signals[Primary]["sprk_evidencerefs"] = Evidence(EvidenceMail);
+        rig.CommunicationClassifications[EvidenceMail] = (int)CommunicationPrivilegeClassification.None; // the caller's own read returns it
+
+        (await RecordedFlagAsync(rig)).Should().BeTrue();
+        rig.CommunicationReads.Should().BeEmpty();
+        rig.Reader.Lookups.Should().Be(1);
+    }
+
+    [Theory(DisplayName = "4478 must-not-fire: a decision about no communication is not flagged and asks nothing about the caller")]
+    [InlineData("internal")]
+    [InlineData("external")]
+    [InlineData("lookup-failed")]
+    public async Task NoCommunication_IsNotFlagged_AndNoLookupIsMade(string caller)
+    {
+        var rig = new Rig { Reader = new(caller) };
+
+        (await RecordedFlagAsync(rig)).Should().BeFalse();
+        rig.Reader.Lookups.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "4478 must-not-fire: an internal caller's flag is still the classification's")]
+    [InlineData((int)CommunicationPrivilegeClassification.None, false)]
+    [InlineData((int)CommunicationPrivilegeClassification.Privileged, true)]
+    public async Task AnInternalCaller_WithACommunication_IsFlaggedByItsClassification(int classification, bool flagged)
+    {
+        var rig = new Rig();
+        rig.Signals[Primary]["sprk_evidencerefs"] = Evidence(EvidenceMail);
+        rig.CommunicationClassifications[EvidenceMail] = classification;
+
+        (await RecordedFlagAsync(rig)).Should().Be(flagged);
+        rig.CommunicationReads.Should().ContainSingle();
+        rig.Reader.Lookups.Should().Be(1);
+    }
+
     /// <summary>The commit's log, for the share-fault tests.</summary>
     private sealed class ListLogger : ILogger<DecisionCommitService>
     {

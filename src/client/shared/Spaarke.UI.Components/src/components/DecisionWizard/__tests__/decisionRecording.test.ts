@@ -10,11 +10,13 @@ import {
   failureKeepsReview,
   isFailedOutcome,
   leftOpenCopy,
+  leftOpenDetail,
+  leftOpenNote,
   needsSendChoice,
   resolutionFromRecord,
   reviewKey,
 } from '../decisionRecording';
-import { failureHeading, failureMessage, describeWarning, lockedNoteText } from '../decisionDisplay';
+import { describeWarning, describeWrites, failureHeading, failureMessage, lockedNoteText } from '../decisionDisplay';
 import { emptyDraft } from '../decisionDraft';
 import type { DecisionCommitFailure, DecisionReview } from '../decisionWizardTypes';
 import { commitResult, pathBItem, pathBPlan, PATH_B_ID } from '../__fixtures__/decisionWizardFixtures';
@@ -112,6 +114,8 @@ describe('task 191 fix round 1', () => {
     const resolution = resolutionFromRecord(pathBPlan, pathBItem, emptyDraft('r'), review, result, new Date());
     expect(resolution.leftOpen).toBe(true);
     expect(resolution.note).toBe('Decision recorded, inquiry not sent - this item is still open');
+    // The finish screen and Confirm read the steps, so they must not say it was sent either.
+    expect(leftOpenDetail(resolution.steps)).toBe('The decision was recorded. This item is still open.');
 
     const sent = commitResult({ signals: [{ signalId: PATH_B_ID, state: 'InquirySent' }] });
     expect(resolutionFromRecord(pathBPlan, pathBItem, emptyDraft('r'), review, sent, new Date()).note).toBeUndefined();
@@ -143,6 +147,19 @@ describe('task 191 fix round 1', () => {
     expect(leftOpenCopy([{ code: 'complete-triage', taken: false }])).toBeNull();
   });
 
+  it('an item left open says an inquiry was sent only when one was (#4478)', () => {
+    const inquiry = (status?: string | null, taken = true) => [{ code: 'send-budget-inquiry', taken, status }];
+    for (const sent of [inquiry(), inquiry('Done')]) {
+      expect(leftOpenDetail(sent)).toMatch(/^The inquiry was sent/);
+      expect(leftOpenNote(sent)).toBe('Inquiry sent, still open');
+    }
+    const nextStepsOnly = inquiry('Skipped', false);
+    for (const notSent of [inquiry('NotSentByChoice'), inquiry(null), nextStepsOnly, [], undefined]) {
+      expect(leftOpenDetail(notSent)).toBe('The decision was recorded. This item is still open.');
+      expect(leftOpenNote(notSent)).toBe('Decision recorded, still open');
+    }
+  });
+
   it('fix round 2: a resumable failure at a landed inquiry may be recorded without sending; others may not', () => {
     const inquiryStep = {
       key: 'k',
@@ -160,6 +177,50 @@ describe('task 191 fix round 1', () => {
     expect(canRecordWithoutSending(failure({ resumable: true, steps: [{ ...inquiryStep, status: 'Done' }] }))).toBe(
       false
     );
+  });
+
+  it('4478: a landed service request the server does not name is still recognised, on every note that asks', () => {
+    const inquiryStep = {
+      key: 'k',
+      code: 'send-budget-inquiry',
+      phase: 4,
+      status: 'Failed',
+      written: [{}],
+      possiblyWritten: [],
+    };
+    const notSent = failure({ resumable: true, steps: [inquiryStep], landed: inquiryStep.written });
+    expect(canRecordWithoutSending(notSent)).toBe(true);
+    expect(lockedNoteText(notSent)).toMatch(/Record without sending records the decision without it/);
+    expect(failureKeepsReview(notSent)).toBe(true);
+  });
+
+  it('4478: writes the server does not name are listed by their own steps, never under another step', () => {
+    const step = (
+      code: string,
+      written: { entity?: string; id?: string }[],
+      possiblyWritten: { id?: string }[] = []
+    ) => ({
+      key: code,
+      code,
+      phase: 3,
+      status: 'Done',
+      written,
+      possiblyWritten,
+    });
+    const steps = [
+      step('revise-budget', [{}, { entity: 'sprk_budget', id: 'b' }]),
+      step('send-budget-inquiry', [{}, {}]),
+      step('add-todo', [], [{}]),
+    ];
+    const partial = failure({ steps, landed: steps.flatMap(s => s.written), possiblyLanded: [{}] });
+    const label = (code: string) => [...pathBPlan.actions, ...pathBPlan.nextSteps].find(a => a.code === code)!.label;
+
+    expect(describeWrites(partial.landed, partial, pathBPlan)).toEqual([
+      label('revise-budget'),
+      label('send-budget-inquiry'),
+    ]);
+    expect(describeWrites(partial.possiblyLanded, partial, pathBPlan)).toEqual([label('add-todo')]);
+    expect(describeWrites([{}], failure({ landed: [{}] }), pathBPlan)).toEqual(['A record']);
   });
 
   it('F2: the locked note names the way on the item offers', () => {
