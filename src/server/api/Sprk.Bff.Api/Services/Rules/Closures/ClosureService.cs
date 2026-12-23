@@ -24,8 +24,9 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// Task as the caller) have already answered. Then: (1) the request shape (400); (2) the Task read app-only (uniform 404 when gone), then
 /// the caller's Read and Write on the Task's source Action, as the caller (task 409c: 403
 /// <see cref="ClosureCodes.SourceActionNotWritable"/>, the same for an absent Action, #4436), then the origin check below; (3) the
-/// right check over the SAME seam as the interactive commit (<see cref="ActionRightSource"/>, asked for the Task's source Action): with the
-/// production source, <see cref="ClosureCodes.Unavailable"/> (503) BEFORE any write; a right that is not the Action's is the uniform 404;
+/// right (<see cref="ClosureRight"/>, task 408b B1), BEFORE any write: the Task's own stamped right that cannot be trusted is
+/// <see cref="ClosureCodes.RightUnavailable"/> (503), an Action without the same right 422 <see cref="ClosureCodes.RightLinkMismatch"/>, and only then a request
+/// that names another right the uniform 404; the write in (7) asks the row's right again;
 /// (4) the release (catalog outcome valid for the Task type, 400; the member's close mode and class, design 8.7); (5) an already-closed Task:
 /// the same outcome again is a 200 that re-runs the enqueue, another outcome is 409; (6) the siblings, each checked as the caller (403
 /// <see cref="ClosureCodes.SiblingNotWritable"/>, no sibling named); (7) ONE all-or-nothing write (<see cref="EngineEventWriter.CloseAsync"/>);
@@ -37,7 +38,8 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// field-secured. So before (3), and after the caller's check, the Task's link to its source Action is re-derived from what a person cannot set (<see cref="EngineTaskOrigin"/>:
 /// the Task's creator and its intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
 /// plan of the Task's run names it (a run that is not trusted: 422 <see cref="ClosureCodes.BlockPlanUntrusted"/>; no plan: the Task alone,
-/// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>).</para>
+/// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>; one
+/// that is not trusted to be about the Task's right: left open, <see cref="ClosureCodes.SiblingRightMismatch"/>).</para>
 /// <para><b>A deleted source Action (task 405b).</b> The check in (2) needs that Action, so a Task whose Action was deleted is refused before anything is
 /// written, with its own answer: 422 <see cref="ClosureCodes.SourceActionDeleted"/>. It is given to a caller who may write the Task (the route
 /// filters), from the Task's own row, or, for an Action deleted after the caller's check in (2) passed, from the origin check.</para>
@@ -73,11 +75,11 @@ internal sealed partial class ClosureService
     }
 
     /// <summary>
-    /// Decision B2: the interactive commit's right source, shared (one implementation for commit and close, task 408b part B). Production
-    /// never sets it, so <see cref="InteractiveRulesService.NoActionRightSource"/> answers Unavailable and every close is
-    /// <see cref="ClosureCodes.Unavailable"/>; tests set it to reach the full path.
+    /// Task 408b B1: which right the row, its source Action and the request name. Production sets <see cref="ClosureRight.Over"/>, in
+    /// <c>RulesModule.AddClosures</c> only (<c>RightSourceWiringGuardTests</c>). Never the interactive commit's seam. Without one, every close and confirm
+    /// is <see cref="ClosureCodes.Unavailable"/>.
     /// </summary>
-    internal ActionRightSource RightSource { get; init; } = InteractiveRulesService.NoActionRightSource;
+    internal ClosureRightSource RightSource { get; init; } = ClosureRight.None;
 
     /// <summary>The applied release as a close reads it. Production: the rule store's current release; tests set a small one.</summary>
     internal Func<CancellationToken, Task<ClosureRelease?>>? ReleaseSource { get; init; }
@@ -186,18 +188,27 @@ internal sealed partial class ClosureService
                 "The Task's rules marking does not match the Action it names, so it cannot be closed here.");
         }
 
-        // (3) The right (decision B2): the same seam as the interactive commit, asked for the Task's source Action, BEFORE any write.
-        switch (await RightSource(action, rightId, ct).ConfigureAwait(false))
+        // (3) The right (task 408b B1): the Task's own, its Action's and the request's must be one, BEFORE any write.
+        switch (await RightSource(task, action, rightId, app, ct).ConfigureAwait(false))
         {
-            case ActionRightCheck.Matches:
+            case ClosureRightCheck.Matches:
                 break;
-            case ActionRightCheck.Mismatch:
-                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the close names a right that is not its Action's; nothing written.", taskId);
+            case ClosureRightCheck.LinkMismatch:
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its right and its source Action {ActionId}'s are not the same ({Code}); nothing written.",
+                    taskId, action, ActionEvaluationCodes.RightLinkMismatch);
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch,
+                    "The Task and the Action it was raised by do not agree on what they are about, so the Task cannot be closed here.");
+            case ClosureRightCheck.RequestMismatch:
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the close names a right that is not the Task's; nothing written.", taskId);
                 return ClosureResult.Refused(ClosureRefusal.NotFound);
+            case ClosureRightCheck.NoTrustedRight:
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: it has no trusted right of its own; nothing written.", taskId);
+                return ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.RightUnavailable,
+                    "The Task cannot be closed here: it does not carry a right the server can trust.");
             default:
-                _logger.LogInformation("[RULES-CLOSE] Task {TaskId}: the Action's right cannot be confirmed on the server; nothing written.", taskId);
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its right cannot be confirmed on the server; nothing written.", taskId);
                 return ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.Unavailable,
-                    "Closing a Task here is not available yet: the Task's right cannot be confirmed.");
+                    "The Task cannot be closed here: its right cannot be confirmed.");
         }
 
         // (4) The release: the outcome must be one the catalog declares for the Task type; the member's close mode and class (design 8.7).
@@ -404,18 +415,25 @@ internal sealed partial class ClosureService
                 {
                     foreach (var row in ids.Select(id => members.First(m => m.Id == id)))
                     {
-                        if (plan.Names(row, action))
+                        // Task 408b B1: and only when its own right is the Task's (the writer asks it again in the read its write is bound to).
+                        if (!plan.Names(row, action))
                         {
-                            siblings.Add(row);
+                            (notClosed, notClosedCode) = (notClosed + 1, ClosureCodes.SiblingNotInPlan);
+                        }
+                        else if (!EngineEventColumns.IsTrustedRowAbout(row, app, rightId))
+                        {
+                            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its sibling {SiblingId} is not trusted to be about the same right ({Code}); left open.",
+                                taskId, row.Id, ActionEvaluationCodes.RightLinkMismatch);
+                            (notClosed, notClosedCode) = (notClosed + 1, notClosedCode ?? ClosureCodes.SiblingRightMismatch);
                         }
                         else
                         {
-                            (notClosed, notClosedCode) = (notClosed + 1, ClosureCodes.SiblingNotInPlan);
+                            siblings.Add(row);
                         }
                     }
 
                     if (notClosed > 0)
-                        _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: {Count} row(s) marked as its siblings are not in its block's plan; left open.", taskId, notClosed);
+                        _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: {Count} row(s) marked as its siblings left open ({Code}).", taskId, notClosed, notClosedCode);
                 }
             }
         }
@@ -440,8 +458,8 @@ internal sealed partial class ClosureService
         using var closing = new CancellationTokenSource(AfterWriteLimit);
         var openRecord = renewal.Close?.OpenRecord;
         var route = new EngineRunRoute(EngineRunKind.Closure, ClosureRunId.For(taskId, choice));
-        var closes = new List<EngineEventUpdate> { Close(task, action, choice, completedOn, caller.SystemUserId) };
-        closes.AddRange(siblings.Select(s => Close(s, action, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
+        var closes = new List<EngineEventUpdate> { Close(task, action, rightId, choice, completedOn, caller.SystemUserId) };
+        closes.AddRange(siblings.Select(s => Close(s, action, rightId, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
         EngineEventWriteResult written;
         try
         {
@@ -588,9 +606,10 @@ internal sealed partial class ClosureService
 
     /// <summary>
     /// A close of one row: its outcome, the outcome's status (and the completed date only with Completed), the person and the close's date, stamped
-    /// by the row's own rule key, and refused when the row no longer names <paramref name="action"/>, the source Action the caller was checked on.
+    /// by the row's own rule key, and refused when the row no longer names <paramref name="action"/>, the source Action the caller was checked on, or is
+    /// no longer about <paramref name="right"/>, the right step (3) confirmed.
     /// </summary>
-    private static EngineEventUpdate Close(Entity row, Guid action, int choice, DateOnly closedOn, Guid person) =>
+    private static EngineEventUpdate Close(Entity row, Guid action, Guid right, int choice, DateOnly closedOn, Guid person) =>
         new(row.Id, new EngineEventStamp(Text(row, EngineEventColumns.RuleKey)!, Text(row, EngineEventColumns.RuleVersion)!,
             Text(row, EngineEventColumns.ReleaseId)!, Text(row, EngineEventColumns.ContentHash)!))
         {
@@ -599,6 +618,7 @@ internal sealed partial class ClosureService
             CompletedDate = EngineEventWriter.ClosureStatusFor(choice) == EventStatusCode.Completed ? closedOn : null,
             ClosedBy = person,
             ExpectedSourceActionId = action,
+            ExpectedRightId = right,
             ClosedOn = closedOn,
         };
 

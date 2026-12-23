@@ -74,7 +74,7 @@ uac-r2's condition 2 (a person must not be able to fake a close by editing the T
 - **The Abandoned refusal.** It belongs in the lone-member branch, before the Mandatory check (`:226`), so both classes give the renewal code. The access order is already right: the
   route filter answers for the Task before the service runs, on the single route (`Api/Rules/RulesClosuresEndpoints.cs:50`) and per bulk item (`CloseBulkItemAsync`), so an unreadable
   Task gets the uniform not-found. It still needs its test.
-- **Production reach today.** `RightSource` is unset (`InteractiveRulesService.NoActionRightSource`), so every production close answers 503 before any write.
+- **Production reach.** When this was written every production close answered 503 before any write. Since task 408b-1 a close whose Task, source Action and request name one right goes through, so this path is reachable wherever that build runs (the renewals switch still decides the IP step).
 
 ## 3. Findings: W5's outcome entry
 

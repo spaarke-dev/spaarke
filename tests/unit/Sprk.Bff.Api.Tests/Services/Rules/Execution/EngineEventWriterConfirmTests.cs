@@ -26,7 +26,7 @@ public sealed class EngineEventWriterConfirmTests
         new(EventOutcomeTestData.RenewalTaskType, EventOutcomeTestData.RenewalTaskType, IsTask: true, BaseDate: null, DueDate: due ?? new DateOnly(2027, 3, 1), FinalDueDate: bar);
 
     private static EngineEventConfirm Confirm(TaskEffect? effect = null, Guid? person = null) =>
-        new(ClosureTestRig.HeldItem, Stamp, ClosureTestRig.SourceAction, effect ?? TaskOf(bar: new DateOnly(2027, 5, 1)), person ?? ClosureTestRig.Person);
+        new(ClosureTestRig.HeldItem, Stamp, ClosureTestRig.SourceAction, effect ?? TaskOf(bar: new DateOnly(2027, 5, 1)), person ?? ClosureTestRig.Person) { ExpectedRightId = ClosureTestRig.Right };
 
     [Fact(DisplayName = "409b D2: one conditional write carries the Task's columns, the first due date without a reschedule stamp, the assignee, Confirmed, and the confirmer in the provenance; no stamp or run id is rewritten")]
     public async Task Confirm_WritesTheTask_InOneWrite()
