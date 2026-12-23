@@ -689,6 +689,8 @@ Also covers a period whose record no longer exists (rules-engine-r1, same day): 
 
 **Office zone for the lapse date (2026-12-22; agreed with rules-engine-r1).** The lapse sweep (064f) and the close of a move away from Abandon judge the lapse date in `sprk_officetimezone`. rules-engine-r1 reports that many renewal rules of its full draft name no calendar, so those periods have no zone. By the ruled fail-safe, such a right is never lapsed by the sweep and its Abandon stays reversible. 064f therefore needs a zone for every office it is to lapse rights at. W3 does not rewrite an Abandoned row, so the zone must be there before the decision. The engine supplies it: its task 405w puts a time zone per office in the release, used when a rule names no calendar. IP adds no column. 405w comes before 064f and is a condition for switching automatic renewals on; its shape goes to IP and uac-r2 first. The UTC date is never used to judge whether a lapse date has passed.
 
+**Two more conditions for the switch (uac-r2, 2026-12-22).** (1) An unknown `renewalScope` value must reach the engine as its own code, as the instruction's does (`IpFactReadModel`); it goes with the next fact contract change, shape to rules-engine-r1 first. (2) Field security on `sprk_paidon` and `sprk_pipeline` is live.
+
 ## Live checks before automatic renewals are switched on
 
 Read only, on DEV, in uac-r2's session, on the owner's go (uac-r2, 2026-12-22). Ask uac-r2 for the run after renewal history slice 2 is merged.
