@@ -7,26 +7,22 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 167 - the Outlook save stops waiting for the AI classification (owner go 2026-12-23: "Yes, build it") |
-| **Step** | 2 of 7: build the save and job changes (steps: 1 worktree, 2 save + job, 3 re-save, 4 tests, 5 independent review, 6 PR + uac-r2, 7 merge + records) |
+| **Step** | 5 of 7: fix the review findings, full test run (steps: 1 worktree, 2 save + job, 3 re-save, 4 tests, 5 independent review, 6 PR + uac-r2, 7 merge + records) |
 | **Status** | in-progress. FULL rigor, opus tier, directional steps |
-| **Next Action** | In `C:\wt167`: add `internal static SignalsOf(IEnumerable<RungMatch>)` to `Engine/AssociationStatusMapper.cs` and use it in `Decide` (the resolver already calls it; the build fails without it), then `dotnet build src/server/api/Sprk.Bff.Api/` |
+| **Next Action** | In `C:\wt167`: commit the review fixes, merge origin/master, build `Spaarke.sln` + ArchTests, run every test project at that head, size + CVE, push, open the PR |
 
-### Uncommitted in `C:\wt167` (branch `work/word-add-in-167-defer-classification`, from master dce8147170; never built yet)
-All under `src/server/api/Sprk.Bff.Api/Services/`:
-- `Communication/Engine/AssociationProvenanceJson.cs` (new): JSON edits of the stored trail (add labels, carry over)
-- `Communication/Engine/AssociationContext.cs`: `DeferClassification`
-- `Communication/IncomingAssociationResolver.cs`: `AddDeferredClassificationAsync`, `ClassifyAsync`, `WithStoredLabelsAsync` (used by `ApplyToExistingRecordAsync`)
-- `Communication/EmailUploadCaptureService.cs`: flag on all three `BuildContext` returns; `BuildEnvelope` internal
-- `Communication/CommunicationPostSendJobHandler.cs`: resolver dependency; labels added before the enrichment start marker
-- `Office/ReconciledEmailFiling.cs`: labels added after a filing
+### State of `C:\wt167` (branch `work/word-add-in-167-defer-classification`, not pushed)
+- `4e7ac5effc`: the whole change with tests and docs. Builds clean.
+- Uncommitted: fixes for the three review findings (done, not built yet): override reason carried inside `decision` (`AssociationProvenanceJson.CarryOver`); a host stop during the label write propagates (`IncomingAssociationResolver`, two catches); `AddDeferredClassificationAsync` listed in uac-r2's `ExternalDocumentNarrowingGuardTests` (tell uac-r2); tests for each.
+- The one full review pass is done (Opus, no access or filing regression found). Later checks cover the fix diff only.
 
-### Still to do for 167
-- Class remarks that say rung 5 runs in the save (`AiClassificationRung`, `PersistedClassificationSignalReader`, handler payload doc) and `docs/architecture/communication-intelligence-architecture.md` (~49-52, 98).
-- Tests: the note's section 8. Handler constructions to update: `BudgetInquiryEmailFilingTests`, `CommunicationPostSendTests` (`CountingHandler`, and the scope in `CommunicationPostSendTests.CapturedEmail.cs`).
-- Full test projects + ArchTests, publish size against fresh master, CVE check, one independent Opus review, PR, uac-r2 agreement at the exact head (send every test project's result), merge under the merge rule. Deploy and timing need separate owner goes.
+### Test facts
+- Before the fixes: BFF `.Services.` half 20,931 passed; Core, Rules, Rules.Cli, Scheduling, Spe.Integration, BFF.IntegrationTests passed. BFF other half: host time-outs because too much ran at once. Run it alone (or 2 parts at most), never beside the other projects.
+- `Spaarke.Rules.Migration.Tests` stage-backfill check fails in this checkout: the committed report has CRLF here (LF in git); not this change; check it is green in CI.
+- Then: publish size (procedure in `.claude/constraints/azure-deployment.md`, `C:\tmp\pubsize\167`), CVE list, PR (placement + component justification for `AssociationProvenanceJson`), uac-r2 agreement at the exact head with every project's result, merge under the merge rule. Deploy and timing need separate owner goes.
 
 ### Critical Context
-Binding design and uac-r2's conditions: `notes/167-defer-ai-classification-design.md`. One change from the note: the conditional write uses `IGenericEntityService.UpdateIfRowVersionMatchesAsync` (already a resolver dependency), not `IFieldMappingDataverseService`; record it in the note and PR and tell uac-r2. uac-r2's agreement is a peer's, not the owner's approval.
+Binding design and uac-r2's conditions: `notes/167-defer-ai-classification-design.md` (the conditional write uses `IGenericEntityService.UpdateIfRowVersionMatchesAsync`; say so to uac-r2). uac-r2's agreement is a peer's, not the owner's approval.
 
 ## Lanes
 - **167** — building in `C:\wt167` (see Quick Recovery).
