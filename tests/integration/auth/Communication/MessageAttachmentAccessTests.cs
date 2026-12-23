@@ -194,7 +194,8 @@ public class MessageAttachmentAccessTests
         VerifyGrantCount(2 * 4);
     }
 
-    /// <summary>Would fail if a share without Read, or a team's share, counted as reading the message.</summary>
+    /// <summary>Would fail if a share without Read counted as reading the message, or if a team's share counted as a reader: a team
+    /// is no user, so it would be reported as a reader that could not be cleared.</summary>
     [Fact]
     public async Task GrantMessageAttachmentAccess_OnlyUsersHoldingReadOnTheMessage_AreGranted()
     {
@@ -213,6 +214,7 @@ public class MessageAttachmentAccessTests
 
         VerifyGrantTo(Sender, Times.Exactly(2));
         VerifyGrantCount(2);
+        Errors().Should().BeEmpty();
     }
 
     /// <summary>Would fail if this path also ran for a message whose files the message grant and the share job already own, or for a
@@ -222,11 +224,10 @@ public class MessageAttachmentAccessTests
     [InlineData(false)]
     public async Task GrantMessageAttachmentAccess_DirectTeamMessageOrRecordThread_GrantsNothingHere(bool directTeam)
     {
-        await StoreAttachmentsAsync(MessageId, "Contract.pdf");
-        if (directTeam)
-            DirectTeamMessageWorld();
-        else
-            OrdinaryMessageWorld(CreatorOwned, Sender);
+        // Its readers and its own rows are there, so only the rule under test stops the grant.
+        Guid? owner = directTeam ? DirectTeamId : CreatorOwned;
+        await StoreAttachmentsAsync(MessageId, owner, "Contract.pdf");
+        OrdinaryMessageWorld(owner, Sender, Recipient);
 
         await DirectSut().GrantMessageAttachmentAccessAsync(MessageId,
             directTeam ? ThreadAssignment.Direct(ThreadId) : ThreadAssignment.Anchored(ThreadId, "sprk_matter", MatterId));
@@ -307,6 +308,7 @@ public class MessageAttachmentAccessTests
 
         VerifyGrant(DocumentSet, documentId, Sender, Times.Exactly(2));
         VerifyGrant(AttachmentSet, attachmentId, Sender, Times.Once());
+        Errors("is not shared with every reader").Should().HaveCount(faults > 1 ? 1 : 0);
     }
 
     /// <summary>Would fail if a secure record's message had its files shared with thread participants: its readers are the record's
@@ -343,9 +345,13 @@ public class MessageAttachmentAccessTests
     }
 
     /// <summary>Would fail if the owner were not read again after the decisions: a message re-owned meanwhile (here while the
-    /// visibility predicate answers) is its new owner's to share.</summary>
-    [Fact]
-    public async Task GrantMessageAttachmentAccess_AMessageReownedDuringTheDecision_GrantsNothing()
+    /// visibility predicate answers) is its new owner's to share. It is an Error unless the Direct team owns it now: only that
+    /// team's messages have a job that shares their files.</summary>
+    [Theory]
+    [InlineData("direct", 0)]
+    [InlineData("team", 1)]
+    [InlineData("user", 1)]
+    public async Task GrantMessageAttachmentAccess_AMessageReownedDuringTheDecision_GrantsNothing(string newOwner, int errors)
     {
         await StoreAttachmentsAsync(MessageId, CreatorOwned, "Contract.pdf");
         OrdinaryMessageWorld(CreatorOwned, Sender, Recipient);
@@ -356,7 +362,10 @@ public class MessageAttachmentAccessTests
         AppOnlyExternalVisibility seam = (rows, ct) =>
         {
             asked = true;
-            _messageOwnerTeam = OrdinaryTeamId;
+            if (newOwner == "user")
+                _messageOwnerUser = Outsider;
+            else
+                _messageOwnerTeam = newOwner == "direct" ? DirectTeamId : OrdinaryTeamId;
             return visibility.Seam(rows, ct);
         };
 
@@ -364,6 +373,154 @@ public class MessageAttachmentAccessTests
 
         asked.Should().BeTrue();
         VerifyGrantCount(0);
+        _log.Entries.Should().ContainSingle(e => e.Message.Contains("changed owner before its files were shared"));
+        Errors("changed owner before its files were shared").Should().HaveCount(errors);
+    }
+
+    /// <summary>Would fail if a message with readers and no files found said nothing, or if one nobody reads were reported.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GrantMessageAttachmentAccess_NoAttachmentRowFound_IsAnErrorOnlyWhenSomebodyReadsTheMessage(bool read)
+    {
+        OrdinaryMessageWorld(CreatorOwned, read ? [Sender] : []);
+
+        await DirectSut().GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        VerifyGrantCount(0);
+        Errors("none of its attachment rows were found").Should().HaveCount(read ? 1 : 0);
+    }
+
+    /// <summary>Would fail if a passing fault of the user read left every file unshared, or a lasting one said nothing.</summary>
+    [Theory]
+    [InlineData(1, 2, 0)]
+    [InlineData(99, 0, 1)]
+    public async Task GrantMessageAttachmentAccess_AFaultingUserRead_IsTriedOnceMore_ThenAnError(int faults, int grants, int errors)
+    {
+        await StoreAttachmentsAsync(MessageId, CreatorOwned, "Contract.pdf");
+        OrdinaryMessageWorld(CreatorOwned, Sender);
+        var users = new UserFlagDirectoryDouble().Internal(Sender);
+        var left = faults;
+        users.Fault = () =>
+        {
+            if (--left == 0)
+                users.Fault = null;
+            return new HttpRequestException("Test: throttled.");
+        };
+
+        await DirectSut(users).GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        VerifyGrantCount(grants);
+        Errors("could not be cleared").Should().HaveCount(errors);
+    }
+
+    /// <summary>Would fail if files were shared while whether the Direct team owns the message is unknown, or if that said nothing.</summary>
+    [Fact]
+    public async Task GrantMessageAttachmentAccess_TheOwningTeamCannotBeRead_GrantsNothing_AndIsAnError()
+    {
+        await StoreAttachmentsAsync(MessageId, OrdinaryTeamId, "Contract.pdf");
+        OrdinaryMessageWorld(OrdinaryTeamId, Sender, Recipient);
+        _directory.Faults = true;
+
+        await DirectSut().GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        VerifyGrantCount(0);
+        Errors("Message attachment grant failed").Should().ContainSingle();
+    }
+
+    // ── a reader flagged external: the no-root exemption, and an answer that is not there yet ──
+
+    /// <summary>Would fail if a member of the unfiled Direct message's stamped pair lost the exemption, if a reader outside the pair got
+    /// it, or if a message filed under a record during the decision kept it. None of them is an open question, so none is an Error.</summary>
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    public async Task GrantMessageAttachmentAccess_NoRootReached_OnlyAMemberOfTheUnfiledPairIsGranted(bool inPair, bool filedMeanwhile, bool granted)
+    {
+        var (documentId, attachmentId) = (await StoreAttachmentsAsync(MessageId, CreatorOwned, "Contract.pdf")).Single();
+        var reader = inPair ? Recipient : ThreadSharee;
+        OrdinaryMessageWorld(CreatorOwned, Sender, reader);
+        var visibility = NoRootReached(documentId, attachmentId);
+        AppOnlyExternalVisibility seam = (rows, ct) =>
+        {
+            if (filedMeanwhile)
+                _messageMatter = MatterId;
+            return visibility.Seam(rows, ct);
+        };
+
+        await DirectSut(FlaggedReader(reader), Scopes(seam)).GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        VerifyGrantTo(Sender, Times.Exactly(2));
+        VerifyGrantTo(reader, granted ? Times.Exactly(2) : Times.Never());
+        Errors().Should().BeEmpty();
+    }
+
+    /// <summary>Would fail if a flagged reader whose answer was not there yet were dropped without a second try, or, still without
+    /// one, without an Error naming how many.</summary>
+    [Theory]
+    [InlineData("throws", 1)]
+    [InlineData("throws", 99)]
+    [InlineData("undecided", 1)]
+    [InlineData("undecided", 99)]
+    public async Task GrantMessageAttachmentAccess_AnUndecidedFlaggedReader_IsDecidedOnceMore_ThenAnError(string how, int times)
+    {
+        var (documentId, attachmentId) = (await StoreAttachmentsAsync(MessageId, CreatorOwned, "Contract.pdf")).Single();
+        OrdinaryMessageWorld(CreatorOwned, Sender, Recipient);
+        var decided = new ExternalVisibilitySeamStub();
+        var notYet = new ExternalVisibilitySeamStub()
+            .Set("sprk_document", documentId, ExternalVisibilityVerdict.Undecided, ExternalVisibilityReason.ReadFailed);
+        if (how == "throws")
+            notYet.Throws = new HttpRequestException("Test: throttled.");
+        var left = times;
+        AppOnlyExternalVisibility seam = (rows, ct) => (left-- > 0 ? notYet : decided).Seam(rows, ct);
+
+        await DirectSut(FlaggedReader(Recipient), Scopes(seam)).GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        var settled = times == 1;
+        (times - left).Should().Be(2, "it is asked exactly once more");
+        VerifyGrantTo(Sender, Times.Exactly(2));
+        VerifyGrant(DocumentSet, documentId, Recipient, settled ? Times.Once() : Times.Never());
+        VerifyGrant(AttachmentSet, attachmentId, Recipient, settled || how == "undecided" ? Times.Once() : Times.Never());
+        Errors("whether 1 of its reader(s) flagged external").Should().HaveCount(settled ? 0 : 1);
+    }
+
+    /// <summary>Would fail if a fault reading whether the message is an unfiled Direct message, before the decision (read 1) or
+    /// after it (read 2), dropped the pair without a second try, or without an Error when it lasts.</summary>
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 1)]
+    [InlineData(1, 99)]
+    [InlineData(2, 99)]
+    public async Task GrantMessageAttachmentAccess_AFaultingRecognition_IsDecidedOnceMore_ThenAnError(int firstFault, int faults)
+    {
+        var (documentId, attachmentId) = (await StoreAttachmentsAsync(MessageId, CreatorOwned, "Contract.pdf")).Single();
+        OrdinaryMessageWorld(CreatorOwned, Sender, Recipient);
+        var reads = 0;
+        _entities
+            .Setup(s => s.RetrieveAsync("sprk_communicationthread", ThreadId, It.Is<string[]>(c => c.Contains("sprk_threadtype")), It.IsAny<CancellationToken>()))
+            .Returns(() => ++reads >= firstFault && reads < firstFault + faults
+                ? Task.FromException<Entity>(new HttpRequestException("Test: throttled."))
+                : Task.FromResult(new Entity("sprk_communicationthread", ThreadId) { ["sprk_threadtype"] = new OptionSetValue(ThreadTypeDirect) }));
+
+        await DirectSut(FlaggedReader(Recipient), Scopes(NoRootReached(documentId, attachmentId).Seam))
+            .GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        VerifyGrantTo(Sender, Times.Exactly(2));
+        VerifyGrantTo(Recipient, faults == 1 ? Times.Exactly(2) : Times.Never());
+        Errors("whether 1 of its reader(s) flagged external").Should().HaveCount(faults == 1 ? 0 : 1);
+    }
+
+    private static ExternalVisibilitySeamStub NoRootReached(Guid documentId, Guid attachmentId) => new ExternalVisibilitySeamStub()
+        .Set("sprk_communication", MessageId, ExternalVisibilityVerdict.Undecided, ExternalVisibilityReason.NoRoot)
+        .Set("sprk_document", documentId, ExternalVisibilityVerdict.Undecided, ExternalVisibilityReason.NoRoot)
+        .Set("sprk_communicationattachment", attachmentId, ExternalVisibilityVerdict.Undecided, ExternalVisibilityReason.NoRoot);
+
+    private static UserFlagDirectoryDouble FlaggedReader(Guid reader)
+    {
+        var users = new UserFlagDirectoryDouble().Internal(Sender);
+        users.Flags[reader] = true;
+        return users;
     }
 
     /// <summary>Would fail if the Restricted bar were not asked for a reader flagged external: the visibility predicate alone reads
@@ -507,17 +664,23 @@ public class MessageAttachmentAccessTests
             g => g.GrantAccessAsync(It.IsAny<string>(), It.IsAny<Guid>(), DataversePrincipalRef.User(user), "ReadAccess", It.IsAny<CancellationToken>()),
             times);
 
+    private readonly Sprk.Bff.Api.Tests.Auth.Finance.CapturingLogger<DirectThreadAccessService> _log = new();
+
+    private IEnumerable<string> Errors(string containing = "") =>
+        _log.Entries.Where(e => e.Level == LogLevel.Error && e.Message.Contains(containing)).Select(e => e.Message);
+
+    private readonly DirectMessageOwnerTeamDouble _directory = new DirectMessageOwnerTeamDouble()
+        .WithDirectTeam(DirectTeamId)
+        .Team(OrdinaryTeamId, "Some Owner Team", DirectMessageOwnerTeamDouble.RootUnitId);
+
     private DirectThreadAccessService DirectSut(UserFlagDirectoryDouble? users = null, IServiceScopeFactory? scopes = null) => new(
         _entities.Object,
         _shares.Object,
         new Lazy<IThreadMembershipDerivationService>(() => Mock.Of<IThreadMembershipDerivationService>()),
         new ConfigurationBuilder().Build(),
-        NullLogger<DirectThreadAccessService>.Instance,
+        _log,
         new Sprk.Bff.Api.Tests.Services.Signals.GateSharingWorld().Sharing,
-        new DirectMessageOwnerTeamDouble()
-            .WithDirectTeam(DirectTeamId)
-            .Team(Guid.Parse("d2d2d2d2-0000-0000-0000-0000000000d2"), "Some Owner Team", DirectMessageOwnerTeamDouble.RootUnitId)
-            .Lookup(),
+        _directory.Lookup(),
         users ?? new UserFlagDirectoryDouble().Internal(Sender, Recipient, ThreadSharee, Outsider),
         // The filing walk the Restricted bar makes for a user flagged external (the host always injects it).
         coreAncestors: scopes is null ? null : new Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver(
@@ -529,6 +692,12 @@ public class MessageAttachmentAccessTests
 
     /// <summary>The team that owns the message now (<c>null</c>: its creator); a test re-owns it mid-grant.</summary>
     private Guid? _messageOwnerTeam;
+
+    /// <summary>The user that owns the message while no team does.</summary>
+    private Guid _messageOwnerUser = Creator;
+
+    /// <summary>The matter the message is filed under (<c>null</c>: unfiled); a test files it mid-grant.</summary>
+    private Guid? _messageMatter;
 
     /// <summary>The message's own Access Permission (<c>null</c>: not set).</summary>
     private int? _messageAccessPermission;
@@ -567,11 +736,13 @@ public class MessageAttachmentAccessTests
                 {
                     [_messageOwnerTeam is null ? "owninguser" : "owningteam"] = _messageOwnerTeam is { } ownerTeam
                         ? new EntityReference("team", ownerTeam)
-                        : new EntityReference("systemuser", Creator),
+                        : new EntityReference("systemuser", _messageOwnerUser),
                     ["sprk_sentby"] = new EntityReference("systemuser", Sender),
                     ["sprk_directrecipient"] = new EntityReference("systemuser", Recipient),
                     ["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", ThreadId),
                 };
+                if (_messageMatter is { } matter)
+                    row["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter);
                 if (_messageAccessPermission is { } permission)
                     row[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(permission);
                 var projected = new Entity(row.LogicalName, row.Id);

@@ -639,7 +639,7 @@ internal sealed class DirectMessageParticipantShares
     }
 
     /// <summary><see cref="RecognizeUnfiledDirectMessageAsync"/>, telling a read fault (<c>Faulted</c>) from "not recognized".</summary>
-    private static async Task<(DirectMessageRecognition? Recognition, bool Faulted)> ReadRecognitionAsync(
+    internal static async Task<(DirectMessageRecognition? Recognition, bool Faulted)> ReadRecognitionAsync(
         IGenericEntityService dataverse, Guid communicationId, ILogger logger, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(dataverse);

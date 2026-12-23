@@ -24,8 +24,11 @@ One adversarial review of the access change: no way found to see a file one shou
 - K2: messages already sent are not repaired; the grant runs on send only.
 - K2: a share removed by hand from a message is not mirrored to its files.
 - K2: a message's readers are read once per send. Someone whose share on the message is removed between that read and the file grant (moments later in the same send) keeps the file until the message moves to the Direct team or an administrator removes it. Reading them again after the grant would only shorten that window.
+- K2: a message with 250 or more linked rows never reports complete in the share reconcile (older than this change).
 
 **uac-r2's review (2026-12-23):** approach agreed; one gap, now closed. When a message moves to the Direct team, `DirectMessageParticipantShares` also removes non-participants' shares on its attachment rows and its Message Attachment documents; before, only on the message. A linked document of another type keeps its shares.
+
+**uac-r2's pass on 01ef302b72:** the access design holds. Fixed after it: a reader flagged external whose answer was not there yet was dropped without a second try or an Error; a message that changed owner during the grant is now an Error unless the Direct team or a secure record covers it. Tests added for every access rule that had none; each fails when its rule is removed. #4522 also covers Cc and Bcc, which the respond control now sends.
 
 **Send paths.** `SendMessageAsync` is the only path that reaches the grant, and only for a join to a Direct thread. A message that carries a private record context passed `PrivateMessageSendGate` before the send. A message filed under a record by a normal lookup has not; its files follow its message's readers, no wider.
 

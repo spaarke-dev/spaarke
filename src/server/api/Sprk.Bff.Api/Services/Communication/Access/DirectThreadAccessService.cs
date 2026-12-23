@@ -389,7 +389,11 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         // The decisions above took reads of their own: a message re-owned meanwhile is its new owner's path to share.
         if (await ReadMessageOwnerAsync(communicationId, ownerColumn, ct) != ownerId)
         {
-            _logger.LogWarning(
+            // The Direct team's rows are the share job's, and a secure message's the secure-child reconcile's. No job covers another owner's.
+            var (stillOrdinary, newTeam) = await ReadMessageOwnershipAsync(communicationId, threadId, ct);
+            var covered = !stillOrdinary || (newTeam is { } moved && await IsDirectMessageOwnerTeamAsync(moved, ct) == true);
+            _logger.Log(
+                covered ? LogLevel.Warning : LogLevel.Error,
                 "Message {CommunicationId} changed owner before its files were shared; they are not shared here (ThreadId={ThreadId}).",
                 communicationId, threadId);
             return;
@@ -465,8 +469,32 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         if (flagged.Count == 0)
             return (_, _) => unflagged;
 
+        // No job repeats this grant, so an answer a later read may change is asked for once more, then logged as an Error. A row the
+        // predicate hides, or withholds for a structural reason, is settled and says nothing.
+        var (flaggedFor, undecided) = await DecideFlaggedReadersAsync(communicationId, rows, flagged, ct);
+        for (var attempt = 1; undecided > 0 && attempt < AttachmentGrantAttempts; attempt++)
+            (flaggedFor, undecided) = await DecideFlaggedReadersAsync(communicationId, rows, flagged, ct);
+        if (undecided > 0)
+        {
+            _logger.LogError(
+                "Message {CommunicationId}: whether {Undecided} of its reader(s) flagged external may read its files could not be " +
+                "decided, so not every file is shared with them (ThreadId={ThreadId}).", communicationId, undecided, threadId);
+        }
+
+        return (table, id) => unflagged.Concat(flaggedFor(table, id)).ToList();
+    }
+
+    /// <summary>
+    /// #4501: one decision of which <paramref name="flagged"/> readers may be granted each row, and how many of them it left
+    /// undecided on some row: the predicate deferred it, or whether the message is the unfiled Direct message its exemption needs
+    /// could not be read. A message found re-filed is decided, not undecided: its new filing's own grant covers it.
+    /// </summary>
+    private async Task<(Func<string, Guid, IReadOnlyList<Guid>> For, int Undecided)> DecideFlaggedReadersAsync(
+        Guid communicationId, IReadOnlyList<(string Table, Guid Id)> rows, IReadOnlyList<Guid> flagged, CancellationToken ct)
+    {
         // 197b bounds (i') and (iii): the no-root exemption is asked only for members of a recognized Direct message's stamped pair.
-        var recognition = await DirectMessageParticipantShares.RecognizeUnfiledDirectMessageAsync(_entityService, communicationId, _logger, ct);
+        var (recognition, recognitionFaulted) =
+            await DirectMessageParticipantShares.ReadRecognitionAsync(_entityService, communicationId, _logger, ct);
         var inPair = flagged.Where(u => recognition?.Pair.Contains(u) == true).ToList();
         var outsidePair = flagged.Except(inPair).ToList();
         var asked = rows.Append((Table: MessageEntity, Id: communicationId)).ToList();
@@ -474,13 +502,37 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
             : await DecideForFlaggedParticipantsAsync(communicationId, asked, directPairRecognized: true, ct);
         var otherAnswers = outsidePair.Count == 0 ? null
             : await DecideForFlaggedParticipantsAsync(communicationId, asked, directPairRecognized: false, ct);
-        if (inPair.Count > 0 && !await StillRecognizedAsync(communicationId, recognition!, "the attachment grants", ct))
-            pairAnswers = null;
 
-        return (table, id) => unflagged
-            .Concat(Allowed(pairAnswers, table, id) ? inPair : [])
+        var undecided = 0;
+        if (pairAnswers is not null)
+        {
+            var (now, recheckFaulted) =
+                await DirectMessageParticipantShares.ReadRecognitionAsync(_entityService, communicationId, _logger, ct);
+            if (recheckFaulted || Defers(pairAnswers))
+                undecided += inPair.Count;
+            if (!recognition!.SameAs(now))
+            {
+                pairAnswers = null;
+                _logger.LogInformation(
+                    "Message {CommunicationId} is no longer read as the unfiled Direct message it was at the external visibility " +
+                    "decision; its pair is not granted its files on that decision.", communicationId);
+            }
+        }
+
+        // Without the recognition nobody was asked with the exemption, so a row not granted here may still be allowed.
+        if (otherAnswers is not null
+            && (Defers(otherAnswers) || (recognitionFaulted && rows.Any(r =>
+                otherAnswers[r] == DirectMessageParticipantShares.FlaggedAnswer.Withhold))))
+        {
+            undecided += outsidePair.Count;
+        }
+
+        return ((table, id) => (Allowed(pairAnswers, table, id) ? inPair : [])
             .Concat(Allowed(otherAnswers, table, id) ? outsidePair : [])
-            .ToList();
+            .ToList(), undecided);
+
+        bool Defers(IReadOnlyDictionary<(string Table, Guid Id), DirectMessageParticipantShares.FlaggedAnswer> answers) =>
+            rows.Any(r => answers[r] == DirectMessageParticipantShares.FlaggedAnswer.Defer);
 
         static bool Allowed(
             IReadOnlyDictionary<(string Table, Guid Id), DirectMessageParticipantShares.FlaggedAnswer>? answers, string table, Guid id) =>

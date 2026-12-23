@@ -132,6 +132,13 @@ public class CommunicationServiceMessageAttachmentSendTests
                 return Task.CompletedTask;
             });
         _entities
+            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_communicationparticipant" || q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new EntityCollection());
+            });
+        _entities
             .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "systemuser"), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) => SystemUsers(q));
 
@@ -459,6 +466,7 @@ public class CommunicationServiceMessageAttachmentSendTests
     public async Task SendMessage_WhenTheRequestIsCancelledAfterTheSend_StillStoresTheMessageAndRunsEveryLaterStep()
     {
         var contract = await SeedAsync("Contract.pdf");
+        _indexAndOwnerStepRead = true; // both take the token into a Dataverse read
         using var disconnect = new CancellationTokenSource();
         _sender.AfterAccepted = disconnect.Cancel;
 
@@ -473,7 +481,8 @@ public class CommunicationServiceMessageAttachmentSendTests
         _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationattachment");
         _uploaded.Should().ContainSingle();
         _events.SkipWhile(e => e != "file:thread").Should().Equal(
-            "file:thread", "grant", "ownDirect", "enrich", "grant", "grant:files", "arrived");
+            "file:thread", "grant", "create:sprk_communicationparticipant", "create:sprk_communicationparticipant", "ownDirect", "enrich",
+            "grant", "grant:files", "arrived");
     }
 
     /// <summary>
@@ -622,6 +631,10 @@ public class CommunicationServiceMessageAttachmentSendTests
         return doc;
     }
 
+    /// <summary>The participant index is composed, and the owner step has a Direct team to look up; without it neither step reads
+    /// anything, so neither could show a cancelled token.</summary>
+    private bool _indexAndOwnerStepRead;
+
     private CommunicationService Service()
     {
         var options = new CommunicationOptions
@@ -660,7 +673,11 @@ public class CommunicationServiceMessageAttachmentSendTests
             NullLogger<MessageAttachmentMaterializer>.Instance, SpeScopeFactoryStub.NonSecureContainerResolver());
 
         var ownerStep = new DirectMessageOwnerStep(
-            _directAccess.Object, _entities.Object, DirectMessageOwnerTeamDouble.Unconfigured(), new OwnerStepLog(_events),
+            _directAccess.Object, _entities.Object,
+            _indexAndOwnerStepRead
+                ? new DirectMessageOwnerTeamDouble().WithDirectTeam(Guid.NewGuid()).Lookup()
+                : DirectMessageOwnerTeamDouble.Unconfigured(),
+            new OwnerStepLog(_events),
             recordShares: _shares.Object);
 
         return new CommunicationService(
@@ -681,6 +698,10 @@ public class CommunicationServiceMessageAttachmentSendTests
                 _spe.Object, SpeScopeFactoryStub.NonSecureContainerResolver(), SourceWorld(),
                 messageAttachmentMaterializer: materializer, documentNarrowing: NothingNarrowed),
             directThreadAccess: _directAccess.Object,
+            participantIndexer: _indexAndOwnerStepRead
+                ? new CommunicationParticipantIndexer(
+                    comm.Object, _entities.Object, new RecordOwnershipResolverDouble(), NullLogger<CommunicationParticipantIndexer>.Instance)
+                : null,
             arrivedProducer: ArrivedProducer(),
             recordShares: _shares.Object,
             contactIdentities: Directory(),
@@ -808,7 +829,8 @@ public class CommunicationServiceMessageAttachmentSendTests
 
     /// <summary>
     /// Marks "ownDirect" when <c>OwnDirectAfterContentAsync</c> reaches its owner decision: with no Direct team configured it logs that
-    /// the message keeps its owner, a line only that step writes (as in the task 001 characterization rig).
+    /// the message keeps its owner, a line only that step writes (as in the task 001 characterization rig). With one configured it
+    /// first looks the team up, then logs that the message (which this rig does not serve to it) could not be read.
     /// </summary>
     private sealed class OwnerStepLog(List<string> events) : ILogger<DirectMessageOwnerStep>
     {
@@ -818,7 +840,9 @@ public class CommunicationServiceMessageAttachmentSendTests
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            if (formatter(state, exception).Contains("keeps its owner: no Direct message owner team is configured"))
+            var line = formatter(state, exception);
+            if (line.Contains("keeps its owner: no Direct message owner team is configured")
+                || line.Contains("keeps its owner: it could not be read before its Direct owner write"))
                 events.Add("ownDirect");
         }
     }

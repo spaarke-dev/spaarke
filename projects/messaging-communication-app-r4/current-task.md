@@ -8,9 +8,13 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, in-progress. FULL, opus/high, prescriptive steps. |
-| **Current step** | Steps 1 to 6 done. 7 (TASK-INDEX `[done]`) and 8 (archive) follow the merge. |
+| **Current step** | uac-r2 reads the fix diff; then the master merge and full suites; then steps 7 and 8 after the merge. |
 | **Branch** | `work/messaging-communication-app-r4`, pushed for uac-r2's review. |
-| **Next action** | uac-r2's answer on the pushed head; the pull request when the owner asks for it. |
+| **Next action** | On uac-r2's answer: merge master, run both suites, push, send it the final head. The owner decides on the pull request. |
+
+## uac-r2's review
+- Its findings on 01ef302b72 are all fixed in one commit on top of it (see `notes/task-090-notes.md`). It reads only that diff.
+- After its answer: master as its own merge commit, then full BFF and ArchTests on that head (scratchpad `t090/run2.sh`; Compose tests need `git lfs pull`, done here). The red dependencies audit is fixed by PR #4536 (intake).
 
 ## State
 - #4501 and #4502 fixed; checks and sizes in `notes/task-090-notes.md`. D21 (#4522) filed.

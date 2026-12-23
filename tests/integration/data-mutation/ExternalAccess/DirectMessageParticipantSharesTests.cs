@@ -799,15 +799,30 @@ public class DirectMessageParticipantSharesTests
         // Only the files carry the third reader, so the first revoke this could make is a file's.
         await _shares.RevokeAccessAsync("sprk_communications", message, DataversePrincipalRef.User(Outsider), CancellationToken.None);
         var before = _shares.WriteLog.Count;
-        _world.AfterQueriesOf("sprk_document", 1,
+        // The message is still the Direct team's when its rows are listed; it moves right before the revoke's own check.
+        _world.AfterQueriesOf("sprk_communication", 2,
             w => w.MoveOwner("sprk_communication", message, DataversePrincipalRef.Team(SecureChildShareWorld.GeneralTeam)));
 
         var outcome = await Reconciler198().AfterRefileAsync(message, CancellationToken.None);
 
         outcome.Complete.Should().BeFalse();
+        outcome.Detail.Should().Be("the message's owner changed before its revokes");
         _shares.WriteLog.Count.Should().Be(before);
         Holds("sprk_communicationattachment", attachment, Outsider).Should().BeTrue();
         Holds("sprk_document", document, Outsider).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "#4501: a file revoke that did not take is not reported as done, and is retried")]
+    public async Task Refile_AFileRevokeThatIsNotConfirmed_IsNotReported_AndIsRetried()
+    {
+        var (message, attachment, _) = SharedWithAThirdReader(MessageAttachmentType);
+        _shares.IgnoreWrites = true;
+
+        var outcome = await Reconciler198().AfterRefileAsync(message, CancellationToken.None);
+
+        _shares.WriteLog.Should().Contain(w => w.Action == "RevokeAccess" && w.RecordId == attachment);
+        outcome.Complete.Should().BeFalse();
+        outcome.FilesRevoked.Should().BeNullOrEmpty();
     }
 
     [Fact(DisplayName = "#4501 must-not-fire: a file re-owned on its own keeps its shares, and the message is retried")]
