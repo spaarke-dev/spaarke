@@ -117,16 +117,17 @@ internal static partial class RecordTableRules
             // in one transaction): refused to every generic create and update and never mapped. A native edit is restored by the engine's
             // next re-send of the open period.
             // DEF-40 (c): the closed reason is the stage change's alone (IpStageChange): a right is created open and then closed there.
+            // "Last changed by" (uac-r2 2026-12-23): the person is the server's checked caller (IpKeyChangePerson), never a request or mapped value.
             WriterOnlyColumns = Columns(
             [
                 .. IpStatusRules.DerivedColumns, IpStatusRules.ClosedReasonColumn, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn, .. landing, .. IpWizardRunKeyRoute.Columns,
-                Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn, .. renewalInstruction,
+                Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn, .. renewalInstruction, IpKeyChangePerson.Column,
             ]),
             MappingProtectedColumns = Columns(
             [
                 .. IpStatusRules.DerivedColumns, IpStatusRules.ClosedReasonColumn, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns, IpFieldOwnership.LocalFieldsColumn,
                 .. landing, .. IpWizardRunKeyRoute.Columns, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.NextRenewalDateColumn,
-                .. renewalInstruction,
+                .. renewalInstruction, IpKeyChangePerson.Column,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads

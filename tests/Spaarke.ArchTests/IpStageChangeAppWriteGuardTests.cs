@@ -41,7 +41,7 @@ namespace Spaarke.ArchTests;
 public class IpStageChangeAppWriteGuardTests
 {
     private const string Entities = "Spaarke.Dataverse.IGenericEntityService";
-    private const string UserClient = "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient";
+    internal const string UserClient = "Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient";
     private const string Logger = "Microsoft.Extensions.Logging.ILogger";
     private const string Ct = "System.Threading.CancellationToken";
     private const string ConditionalUpdate = "UpdateIfRowVersionMatchesAsync";
@@ -234,7 +234,7 @@ public class IpStageChangeAppWriteGuardTests
 
     /// <summary>One of <paramref name="columns"/> (or its bind) anywhere in a string: alone, in a <c>$select</c> or in a JSON literal, but as a whole name,
     /// so neither a longer column name nor a read's <c>_column_value</c>.</summary>
-    private static Regex WholeName(IEnumerable<string> columns) =>
+    internal static Regex WholeName(IEnumerable<string> columns) =>
         new("(?<![A-Za-z0-9_])(" + string.Join("|", columns.Select(Regex.Escape)) + ")(@odata\\.bind)?(?![A-Za-z0-9_])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     /// <summary>The shared lists of those columns: a type that loads one names them all.</summary>
@@ -242,7 +242,7 @@ public class IpStageChangeAppWriteGuardTests
 
     private static readonly HashSet<string> StatusListOwners = new(StringComparer.Ordinal) { "IpStageChange", "IpStatusRules", "IpStatus" };
 
-    private static readonly HashSet<string> WriteRequests = new(StringComparer.Ordinal) { "UpdateRequest", "CreateRequest", "UpsertRequest" };
+    internal static readonly HashSet<string> WriteRequests = new(StringComparer.Ordinal) { "UpdateRequest", "CreateRequest", "UpsertRequest" };
 
     [Fact(DisplayName = "IP stage change: no other type that writes a right names a status column (stage, closed reason, lifecycle, ST.27), outside the reviewed list")]
     public void NoOtherTypeWritesARightsStatus()
@@ -280,13 +280,14 @@ public class IpStageChangeAppWriteGuardTests
     }
 
     /// <summary>The columns one scan looks for: by name, and through the shared lists that hold them.</summary>
-    private sealed record ColumnScan(Regex Column, IReadOnlySet<string> Lists, IReadOnlySet<string> ListOwners);
+    internal sealed record ColumnScan(Regex Column, IReadOnlySet<string> Lists, IReadOnlySet<string> ListOwners);
 
     private static List<(string Type, string Columns)> StatusWriters(ModuleDefinition module) =>
         RightWriters(module, new ColumnScan(StatusColumn, StatusLists, StatusListOwners));
 
-    /// <summary>The outer types that write, name the right and name one of the scan's columns, each with the columns it names.</summary>
-    private static List<(string Type, string Columns)> RightWriters(ModuleDefinition module, ColumnScan scan)
+    /// <summary>The outer types that write, name the right and name one of the scan's columns, each with the columns it names.
+    /// <paramref name="applicationOnly"/>: a write through the user's client does not count.</summary>
+    internal static List<(string Type, string Columns)> RightWriters(ModuleDefinition module, ColumnScan scan, bool applicationOnly = false)
     {
         var found = new List<(string, string)>();
         foreach (var type in module.Types)
@@ -307,6 +308,7 @@ public class IpStageChangeAppWriteGuardTests
                         break;
                     case MethodReference method:
                         writes |= IsDataClient(method.DeclaringType.FullName) && IsWriteName(method.Name)
+                                  && !(applicationOnly && method.DeclaringType.FullName == UserClient)
                                   || method.Name == ".ctor" && WriteRequests.Contains(method.DeclaringType.Name);
                         var list = method.Name.StartsWith("get_", StringComparison.Ordinal) ? method.Name[4..] : method.Name;
                         if (scan.Lists.Contains(list) && scan.ListOwners.Contains(method.DeclaringType.Name))
@@ -448,7 +450,7 @@ public class IpStageChangeAppWriteGuardTests
     }
 
     /// <summary><c>Type::Method</c> of a reference's source, without the namespace, outer types and parameters.</summary>
-    private static string MethodName(string source)
+    internal static string MethodName(string source)
     {
         var name = source[..source.IndexOf('(')];
         return name[(name[..name.IndexOf("::", StringComparison.Ordinal)].LastIndexOfAny(['.', '/']) + 1)..];
@@ -457,7 +459,7 @@ public class IpStageChangeAppWriteGuardTests
     private static IEnumerable<TypeDefinition> Tree(TypeDefinition type) => new[] { type }.Concat(type.NestedTypes.SelectMany(Tree));
 
     /// <summary>Whether <paramref name="type"/> is a Dataverse client or service (the user's, the application's, the writer's or the SDK's).</summary>
-    private static bool IsDataClient(string type)
+    internal static bool IsDataClient(string type)
     {
         if (type == "Microsoft.PowerPlatform.Dataverse.Client.ServiceClient")
             return true;
@@ -468,7 +470,7 @@ public class IpStageChangeAppWriteGuardTests
     }
 
     /// <summary>Whether a client method writes: every method that is not plainly a read or a property (fail closed on a new verb).</summary>
-    private static bool IsWriteName(string method) =>
+    internal static bool IsWriteName(string method) =>
         !method.StartsWith("Get", StringComparison.Ordinal) && !method.StartsWith("get_", StringComparison.Ordinal) && !method.StartsWith("set_", StringComparison.Ordinal)
         && !method.StartsWith("Retrieve", StringComparison.Ordinal) && !method.StartsWith("Query", StringComparison.Ordinal) && !method.StartsWith("Dispose", StringComparison.Ordinal)
         && method != ".ctor";

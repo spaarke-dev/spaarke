@@ -59,7 +59,8 @@
     Create what is missing, wait for the key indexes, publish, then run the checks.
 
 .PARAMETER Verify
-    Read-only check of every column, relationship, key, the negative checks and solution membership.
+    Read-only check of every column, relationship, key, the negative checks and solution membership. It also reports the audit settings of the
+    organisation, sprk_ipright and the columns of $AuditedRightColumns (INFO lines; it changes none of them).
 
 .PARAMETER Probe
     Writes test rows to the (empty) tables, proves the identity key (BASE and UP both written, an equal discriminator refused,
@@ -197,6 +198,7 @@ function Get-RightColumns {
         G 'sprk_lifecycle' 'sprk_Lifecycle' 'Lifecycle' 'sprk_iplifecycle' 'Planned, Pending, In force or Closed. Derived from the stage; written only by the BFF.'
         L 'sprk_stageid' 'sprk_StageId' 'Stage' 'sprk_ipstage_ref' 'The stage (reference data); the lifecycle is derived from it.' -Delete 'Restrict'
         L 'sprk_closedreasonid' 'sprk_ClosedReasonId' 'Closed Reason' 'sprk_ipclosedreason_ref' 'Why the right is closed; required with the closing stage.' -Delete 'Restrict'
+        L 'sprk_keychangebyid' 'sprk_KeyChangeById' 'Key Change By' 'systemuser' 'The person whose change of the stage, key details or dates the application wrote; empty for an automatic change or an import.' -Rel "sprk_systemuser_${Right}_keychangebyid"
         S 'sprk_officestatuscode' 'sprk_OfficeStatusCode' 'Office Status Code' 100 'The office''s own status code (e.g. a USPTO application status or an EPO legal-status event code).'
         S 'sprk_officestatustext' 'sprk_OfficeStatusText' 'Office Status Text' 500 'The office''s own status text.'
         Dt 'sprk_officestatusdate' 'sprk_OfficeStatusDate' 'Office Status Date' 'Date of the office status.'
@@ -287,6 +289,9 @@ $ModeText = if ($Apply) { 'APPLY' } elseif ($Verify) { 'VERIFY (read-only)' } el
 Write-Host ''
 Write-Host "Set-IpRecordSchema  -  $ModeText" -ForegroundColor White
 Write-Host "Environment: $EnvironmentUrl   Tables: $Family, $Right   Solution: $SolutionUniqueName"
+
+# The right's columns whose audit history says who changed its status and its filing approval, with the person the application names.
+$AuditedRightColumns = @('sprk_keychangebyid', 'sprk_stageid', 'sprk_closedreasonid', 'sprk_approvedbyuserid', 'sprk_approvedbycontactid')
 
 $State = Initialize-EbillingSchema -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName $SolutionUniqueName -DryRun:$DryRun -UnqualifiedTallies
 $script:Gaps = [System.Collections.Generic.List[string]]::new()
@@ -419,6 +424,20 @@ function Read-TableChecks($t) {
     return $ent
 }
 
+# Reports the audit settings that the change history of a right depends on: organisation, table, column. Reads only, and never a gap: a setting
+# counts as working after the live check (two changes by one person, then an automatic one), not from this list.
+function Read-AuditSettings {
+    Write-Host '  -- audit settings (reported, never changed)' -ForegroundColor White
+    $org = @((Get-DvOrNull 'organizations?$select=isauditenabled').value)[0]
+    $table = Get-DvOrNull "EntityDefinitions(LogicalName='$Right')?`$select=LogicalName,IsAuditEnabled" -Retries 2
+    Report 'INFO' "audit: organisation $(if ($null -eq $org.isauditenabled) { 'not read' } elseif ($org.isauditenabled) { 'on' } else { 'off' })"
+    Report 'INFO' "audit: table $Right $(if (-not $table) { 'not found' } elseif ($table.IsAuditEnabled.Value) { 'on' } else { 'off' })"
+    foreach ($c in $AuditedRightColumns) {
+        $a = Get-Attr $Right $c 'LogicalName,IsAuditEnabled'
+        Report 'INFO' "audit: column $Right.$c $(if (-not $a) { 'not found' } elseif ($a.IsAuditEnabled.Value) { 'on' } else { 'off' })"
+    }
+}
+
 function Read-Checks {
     $script:Gaps.Clear()
     # New global choices exist with the expected labels.
@@ -505,6 +524,8 @@ function Read-Checks {
             if ($gap) { Report 'FAIL' $gap } else { Report 'OK' "$($t.Name).sprk_importbatchid (delete Restrict)" }
         }
     }
+
+    Read-AuditSettings
 
     Write-Host '  -- solution membership' -ForegroundColor White
     . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')

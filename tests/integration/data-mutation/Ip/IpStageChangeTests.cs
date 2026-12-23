@@ -338,12 +338,13 @@ public partial class IpStageChangeTests
     [Fact]
     public async Task ApplyAsync_ReSendingTheStageAlreadyHeld_StampsNothing_AndKeepsTheApprover()
     {
-        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = ApprovedToFile.ToString("D");
+        StoredStatus(ApprovedToFile, Planned, Unspecified, 659490006);
 
         (await Change(new { sprk_stageid = ApprovedToFile.ToString("D") })).Should().BeOfType<NoContent>();
 
         var written = Written();
-        written.Attributes.Keys.Should().BeEquivalentTo(IpStageChange.NonRoutineCloseColumns, "a retry must not replace the approver or the date");
+        written.Attributes.Keys.Should().BeEquivalentTo(IpStageChange.NonRoutineCloseColumns.Except([IpKeyChangePerson.Column]),
+            "a retry must not replace the approver, the date or the person who made the last change");
     }
 
     [Fact]

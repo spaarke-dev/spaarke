@@ -182,9 +182,10 @@ internal static class IpStageChange
         const string entity = IpFamilyInvariant.RightTable;
 
         // ── The stored right, as the caller ──────────────────────────────────────────────────────────────────────────
-        // Task 062: the right's two base dates ride along on the row's JSON (never in the values the checks see).
+        // Task 062: the right's two base dates ride along on the row's JSON (never in the values the checks see). So do the other columns this
+        // operation writes, for the one question whether the write changes any of them (IpKeyChangePerson.Changes).
         var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(
-            entity, id, user, logger, "[IP-STAGE-CHANGE]", traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
+            entity, id, user, logger, "[IP-STAGE-CHANGE]", traceId, ct, [.. IpBaseDateRule.BaseDateColumns, .. ComparedColumns]).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
 
@@ -382,7 +383,7 @@ internal static class IpStageChange
     /// <summary>
     /// A write the caller may make: the columns to set on a right they hold (<see cref="CallerOnRight"/>), with AppendTo confirmed AS THE CALLER on
     /// every row those columns bind. Only <see cref="CheckLookupsAsync"/> can make one, and it copies the columns it checked, so what is written is
-    /// what was checked. Both writers take it: <see cref="WriteStageAsync"/> and <see cref="CloseNonRoutineAsync"/>.
+    /// what was checked, with the checked caller's own name added when a watched value changes (<see cref="IpKeyChangePerson"/>). Both writers take it: <see cref="WriteStageAsync"/> and <see cref="CloseNonRoutineAsync"/>.
     /// </summary>
     private sealed class CheckedWrite
     {
@@ -422,7 +423,14 @@ internal static class IpStageChange
                     new DataverseWriteItemMapper.MappedLookup(b.Key, b.Value.LogicalName, EntitySetByTable[b.Value.LogicalName], b.Value.Id)).ToArray();
                 var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(user, right.ActingUser, lookups, ct).ConfigureAwait(false);
                 if (appendTo.Denied is null)
-                    return (new CheckedWrite(right, new Dictionary<string, object>(fields, StringComparer.Ordinal)), null);
+                {
+                    // Who made the change, in the same write (IpKeyChangePerson): the server's own record of the checked caller, so it is added
+                    // after the lookups they named are confirmed. A write that changes nothing watched leaves the name.
+                    var columns = new Dictionary<string, object>(fields, StringComparer.Ordinal);
+                    if (IpKeyChangePerson.Changes(right.Stored.Row, columns))
+                        IpKeyChangePerson.Set(columns, right.ActingUser);
+                    return (new CheckedWrite(right, columns), null);
+                }
 
                 var column = appendTo.RefusedColumn;
                 Guid? target = column is not null && bound.TryGetValue(column, out var row) ? row.Id : null;
@@ -443,7 +451,7 @@ internal static class IpStageChange
     }
 
     /// <summary>
-    /// The stage, the closed reason and the derived status columns (<see cref="NonRoutineCloseColumns"/>), typed for the application's write. A value
+    /// The stage, the closed reason and the derived status columns, typed for the application's write. A value
     /// to clear is <see cref="DBNull.Value"/>, never <c>null</c>: <see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/> skips a
     /// <c>null</c>, and a reopened right would keep its old reason.
     /// </summary>
@@ -668,9 +676,21 @@ internal static class IpStageChange
         UserApproverColumn,
         ContactApproverColumn,
         ApprovedOnColumn,
+        IpKeyChangePerson.Column,
     ];
 
-    /// <summary>The columns the writer-identity close sets: the stage, the closed reason and the three derived status columns (a subset of
+    /// <summary>The columns this operation writes that the shared read does not select, by their <c>$select</c> names: read so that a re-send of
+    /// what the right holds is known to change nothing.</summary>
+    private static readonly IReadOnlyList<string> ComparedColumns =
+    [
+        $"_{UserApproverColumn}_value",
+        $"_{ContactApproverColumn}_value",
+        ApprovedOnColumn,
+        IpStatusRules.St27StateColumn,
+        IpStatusRules.St27StageColumn,
+    ];
+
+    /// <summary>The columns the writer-identity close sets: the stage, the closed reason, the three derived status columns and who closed it (a subset of
     /// <see cref="StageChangeColumns"/>; a non-routine close never changes the filing approval).</summary>
     internal static readonly IReadOnlyList<string> NonRoutineCloseColumns =
     [
@@ -679,6 +699,7 @@ internal static class IpStageChange
         IpStatusRules.LifecycleColumn,
         IpStatusRules.St27StateColumn,
         IpStatusRules.St27StageColumn,
+        IpKeyChangePerson.Column,
     ];
 
     /// <summary>
@@ -690,7 +711,7 @@ internal static class IpStageChange
     /// <para><b>Fail closed before any write (condition 1).</b> The caller's rights are asked before this is reached, by the check every stage
     /// change runs (<see cref="CallerOnRight"/>, <see cref="CheckedWrite"/>). No writer wired is 500 <see cref="IpErrorCodes.CheckFailed"/>.</para>
     /// <para><b>The server builds the update (condition 3).</b> <see cref="BuildCloseUpdate"/> sends the checked columns
-    /// (<see cref="NonRoutineCloseColumns"/> only, <see cref="StatusFields"/>), from the rows the server read and derived; nothing in the body
+    /// (<see cref="NonRoutineCloseColumns"/> only: <see cref="StatusFields"/> and the checked caller), from the rows the server read and derived; nothing in the body
     /// passes through (approval columns in the body are refused).</para>
     /// <para><b>Concurrency (condition 5).</b> The update is conditional on the row version the server read in THIS request
     /// (<see cref="IpKeyFieldChange.ReadStoredAsync"/>), never a client value. Known limit (as for Unsecure): the caller's rights are checked

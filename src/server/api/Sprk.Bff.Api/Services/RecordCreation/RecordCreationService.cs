@@ -1347,6 +1347,21 @@ internal sealed partial class RecordCreationService
         var fields = owner is not null
             ? OwnedCreateFields(owner, table, item)
             : IsolatedCreateFields(table, item, isolatedTeam!.Value, creatorPerson);
+        if (string.Equals(table, Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase))
+        {
+            // A right's create sets its stage and key details as the application, so it names the person who asked (IpKeyChangePerson). An IP
+            // table takes no system principal, so the caller step 1 identified is always here; without one nothing is created.
+            if ((owner?.CreatedByPerson ?? callerSystemUserId) is not { } requester || requester == Guid.Empty)
+            {
+                return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.PrincipalUnresolved,
+                    Sprk.Bff.Api.Api.ChildRecordEndpoints.CallerUnresolvedReasonCode,
+                    $"You could not be identified in Dataverse, so the {noun} was not created."));
+            }
+
+            var (key, value) = Sprk.Bff.Api.Services.Ip.IpKeyChangePerson.CreateBind(requester);
+            PutServerValue(fields, key, value);
+        }
+
         trace.Record(RecordCreationStep.CreatorAndDefaults, RecordCreationStepState.Ran,
             RecordCreatorPerson.IsStamped(table)
                 ? "creator person stamped when the requester resolved; \"for\" person and table defaults stay with the adapters"

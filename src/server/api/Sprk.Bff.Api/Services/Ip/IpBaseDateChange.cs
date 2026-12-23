@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Signals;
@@ -32,7 +33,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// a row they cannot read is the one 404); Write on the right is asked as the caller (<see cref="CallerRecordAccessProbe"/>, OBO
 /// RetrievePrincipalAccess, the probe the stage change asks too): a denial is 403, an unknown answer 500
 /// <see cref="IpErrorCodes.CheckFailed"/>, nothing written. The stored stage, lifecycle and closed reason are then compared with the application's
-/// read of them (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), before the rule. The write is the application's, the two date columns only, conditional on the row
+/// read of them (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), before the rule. The write is the application's: the date columns named and, when one of them changes, the checked caller
+/// (<see cref="IpKeyChangePerson"/>), conditional on the row
 /// version read in this request (<see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>): a stage change (itself version-conditional)
 /// committed in between moves the version, so this change answers 409 <see cref="IpErrorCodes.ChangeConflict"/> and writes nothing, and the
 /// reverse holds for the stage change. The two cannot interleave.</para>
@@ -141,7 +143,8 @@ internal static class IpBaseDateChange
             return readFailure;
 
         // ── Write on the right, asked as the caller, before anything is decided or written ───────────────────────────
-        if (await CallerWriteRefusalAsync(id, access, logger, traceId, ct).ConfigureAwait(false) is { } denied)
+        var (actingUser, denied) = await CallerWriteAsync(id, user, access, logger, traceId, ct).ConfigureAwait(false);
+        if (denied is not null)
             return denied;
 
         // ── The stored status the rule decides on, compared with the application's read of it (DEF-40 (c)) ─────────────────────
@@ -178,9 +181,13 @@ internal static class IpBaseDateChange
         if (syncFailure is not null)
             return syncFailure;
 
-        // ── One write, as the application: the right's two date columns only, conditional on the version read; with an Action to keep in step,
+        // ── Who made the change, in the same write (IpKeyChangePerson); a date sent as it is stored changes nothing and leaves the name ──────
+        if (IpKeyChangePerson.Changes(stored!.Row, fields))
+            IpKeyChangePerson.Set(fields, actingUser);
+
+        // ── One write, as the application: the right's two date columns and that name only, conditional on the version read; with an Action to keep in step,
         //    the right's update and the Action's sprk_basedate in ONE transaction (both or neither) ──────────────────────────────────────
-        var rowVersion = stored!.Version.ToString(CultureInfo.InvariantCulture);
+        var rowVersion = stored.Version.ToString(CultureInfo.InvariantCulture);
         try
         {
             if (actions.Count == 0)
@@ -221,7 +228,7 @@ internal static class IpBaseDateChange
         return Results.NoContent();
     }
 
-    /// <summary>The right's update inside the transaction: the named date columns only (a cleared one null), conditional on <paramref name="rowVersion"/>.</summary>
+    /// <summary>The right's update inside the transaction: the named date columns and who changed them (a cleared one null), conditional on <paramref name="rowVersion"/>.</summary>
     private static UpdateRequest RightUpdate(Guid id, string rowVersion, IReadOnlyDictionary<string, object> fields)
     {
         var right = new Entity(IpFamilyInvariant.RightTable, id) { RowVersion = rowVersion };
@@ -351,16 +358,22 @@ internal static class IpBaseDateChange
     }
 
     /// <summary>
-    /// Write on the right, asked AS THE CALLER (<see cref="CallerRecordAccessProbe"/>); <c>null</c> when held. A denial is 403 (the caller-failure
-    /// shape, <c>record_creation.denied</c>); no probe, no answer or a faulted answer is 500 <see cref="IpErrorCodes.CheckFailed"/>. Nothing written.
+    /// Who the caller is (<c>WhoAmI</c> under their own token) and their Write on the right, asked AS THE CALLER
+    /// (<see cref="CallerRecordAccessProbe"/>): their <c>systemuserid</c> when both are held. A denial is 403 (the caller-failure
+    /// shape, <c>record_creation.denied</c>); no person, no probe, no answer or a faulted answer is 500 <see cref="IpErrorCodes.CheckFailed"/>.
+    /// Nothing written.
     /// </summary>
-    private static async Task<IResult?> CallerWriteRefusalAsync(Guid id, WriteAccess? access, ILogger logger, string traceId, CancellationToken ct)
+    private static async Task<(Guid ActingUser, IResult? Refusal)> CallerWriteAsync(
+        Guid id, IDataverseUserClient user, WriteAccess? access, ILogger logger, string traceId, CancellationToken ct)
     {
         IReadOnlyList<AccessRights?>? answers = null;
+        var actingUser = Guid.Empty;
         if (access is not null)
         {
             try
             {
+                var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+                actingUser = me.Failure is null ? me.SystemUserId : Guid.Empty;
                 answers = await access.Probe.GetCallerRightsForRecordsOrUnknownAsync(access.CallerBearerToken, [("sprk_iprights", id)], ct)
                     .ConfigureAwait(false);
             }
@@ -371,22 +384,22 @@ internal static class IpBaseDateChange
             }
         }
 
-        if (answers is not { Count: 1 } || answers[0] is not { } rights)
+        if (actingUser == Guid.Empty || answers is not { Count: 1 } || answers[0] is not { } rights)
         {
-            logger.LogWarning("{Tag} {Id}: the caller's Write could not be verified; nothing was changed (traceId={TraceId})", Tag, id, traceId);
-            return IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
-                "Your permission to change this record could not be verified, so nothing was changed. Try again in a few minutes.", traceId);
+            logger.LogWarning("{Tag} {Id}: the caller or their Write could not be verified; nothing was changed (traceId={TraceId})", Tag, id, traceId);
+            return (Guid.Empty, IpKeyFieldChange.Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "Your permission to change this record could not be verified, so nothing was changed. Try again in a few minutes.", traceId));
         }
 
         if (rights.HasFlag(AccessRights.Write))
-            return null;
+            return (actingUser, null);
 
         logger.LogWarning("{Tag} {Id} refused: the caller lacks Write on the right; nothing was changed (traceId={TraceId})", Tag, id, traceId);
-        return IpKeyFieldChange.CallerFailure(new DataverseUserResponse
+        return (Guid.Empty, IpKeyFieldChange.CallerFailure(new DataverseUserResponse
         {
             IsSuccess = false,
             StatusCode = StatusCodes.Status403Forbidden,
             ErrorCode = RecordCreationRefusal.DeniedCode,
-        }, traceId);
+        }, traceId));
     }
 }
