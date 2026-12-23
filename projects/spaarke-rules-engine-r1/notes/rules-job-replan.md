@@ -1,6 +1,6 @@
 # Rules engine job: re-plan of tasks 414, 415 and 416
 
-> Status: **draft for uac-r2's review and the owner** (2026-12-23). No code is written until uac-r2 has reviewed it. Nothing here is a security sign-off.
+> Status: **uac-r2 agrees with the shape** (design review of a395e0918e, 2026-12-23); its conditions are included below and it still reads this amendment. The owner has not yet approved the job, its identity, the store or the write cap. Nothing here is a security sign-off.
 > Decided by the owner (2026-12-23): docket build and impact preview run outside the BFF (D-DK-19), in **the rules engine's own job**, not an extension of the onboarding import job.
 
 ## 1. Shape
@@ -23,7 +23,9 @@ One Container Apps Job per customer stamp, `Sprk.Rules.Job`, does the heavy read
 
 | Requirement | Proposal |
 |---|---|
-| Identity | A new one for this job. Dataverse: Read only, on the tables it compares; no Create, Write, Delete, Append, Assign or Share anywhere. Azure: receive on its request queue, send on its completion queue, read and write its own container. **It can read restricted rights**, which is its main risk (§5, question 1) |
+| Identity | One new identity for both runs. Dataverse: Read only, on a named list of tables and columns, never "all columns"; no field security profile beyond read on columns it compares; no Create, Write, Delete, Append, Assign or Share anywhere. Azure: receive on its request queue, send on its completion queue, read and write its own container. **It can read restricted rights**, which is its main risk |
+| What leaves the job | Only Dataverse, its two queues, its container and telemetry. Logs, dead letters and error files hold ids and codes only |
+| Restricted rights | "Effectively secure" (unknown counts as secure) is one shared rule, applied by the job before a preview writes anything. Today's check, `UpdateFieldHandler.HeldSecureAsync`, is in the BFF and works on one record at a time. 414c moves it to a shared library in a form that works on pages, and the BFF uses the same one |
 | Trust rule | Unchanged. The BFF creates every Task, so `IsAppCreated` holds and no second identity is trusted |
 | Ownership rules | Stay in the BFF; nothing moves. The bulk entry must refuse a row without a resolved owner |
 | Start and stop | Only through BFF routes with the rules administrator check. The job accepts a message only if the BFF's staged run manifest exists and matches it. Stop is a marker the BFF writes and the job checks between chunks |
@@ -36,11 +38,15 @@ One Container Apps Job per customer stamp, `Sprk.Rules.Job`, does the heavy read
 
 - **Why:** the job then needs no Dataverse write access. It also avoids 33,000 to 95,000 rows per Mid preview, their permanent audit entries, and staging-row removal, which measured about 14 rows/s (volume-sizing §2.9). It settles the open staging-table question for the docket build.
 - **Content:** ids, codes and dates only, one line per right.
-- **Access:** only the job's and the BFF's identities can open the container. No user role, link or shared key.
-- **Reading:** the BFF checks Read on each right as the signed-in user. Rights they cannot read are left out of the lines and of every total.
-- **Restricted rights:** a preview leaves out every effectively secure right (unknown counts as secure), as condition (b) of `sprk_rulesimulation` already requires. A docket build keeps each secure family in its own file, because each needs its own approval.
-- **Notice:** every report shows the same sentence, whether or not anything was left out: "Covers only rights you can open. Restricted rights are never included in previews." A fixed sentence tells the reader the limits without revealing that hidden rights exist. The docket build gets its own version.
-- **Retention:** preview files 30 days; docket build files 90 days, then deleted by a container rule. A storage account has only one lifecycle policy, so these rules must be merged with intake's 7-day rule, never deployed separately.
+- **Own storage account**, not intake's: that one holds untrusted documents. It also gives the job its own lifecycle policy. Only the job's and the BFF's identities get a role, on the container and never on the account. No account keys, no SAS. Read access is logged.
+- **Hashes:** the job checks each bundle against the run manifest. The BFF checks each result file before it shows or applies it.
+- **Reading, up to 95,000 rights:** the BFF does not ask about each right. It runs a paged query of right ids with the reader's own token and keeps only the result lines whose right is in that set. Lines and totals come from the same set, and no total is stored or shared between readers. If the query is cut short or fails, no report is shown. 414e measures this.
+- **Restricted is asked again when a report is read:** a right that became restricted after the run disappears from the report.
+- **Restricted rights in a run:** a preview leaves out every effectively secure right. A docket build keeps each secure family in its own file, because each needs its own approval.
+- **Notice on every report, always the same sentence:** "Covers only rights you can open. Restricted rights are never included in previews."
+- **Nothing else may reveal a count:** progress shows steps ("evaluating", "ready"), never the number of files or chunks, the time per part or the result hash.
+- **Docket build, restricted family waiting for approval:** the people who can approve that family see it in their own list. Everyone else sees only the fixed sentence "Some parts may be waiting for other people's approval.", also when nothing is waiting.
+- **Retention: 30 days for previews, 90 for docket builds, soft delete included** (deleted after 23 and 83 days, plus 7 days of soft delete). The BFF refuses an expired report even while the file exists. After deletion the run record keeps who approved, when, and the file hash.
 - **Row totals:** `sprk_rulesimulation` keeps status and ids. Its count columns stay empty for previews, because a stored total would count rights some readers cannot see.
 
 ## 4. Effect on users and expected times
@@ -49,31 +55,32 @@ These are **calculations from DEV prototype figures**, to be measured again on a
 
 **Docket build.** Evaluation is off the BFF. Writing the approved Tasks is not: it uses the BFF's Dataverse allowance. A cap keeps it small:
 
-| Write cap | Mid Base (221,250 Tasks) | Mid Stress (442,500 Tasks) |
+| Write rate | Mid Base (221,250 Tasks) | Mid Stress (442,500 Tasks) |
 |---|---|---|
+| **4.2 rows/s: what the access follow-up handles on DEV today** | **14.8 h** | **29.5 h** |
 | 10 rows/s | 6.1 h | 12.3 h |
-| **25 rows/s (proposed start)** | **2.5 h** | **4.9 h** |
-| 100 rows/s (about the measured prototype speed) | 0.6 h | 1.2 h |
+| 25 rows/s: proposed **upper limit** | 2.5 h | 4.9 h |
 
-At 25 rows/s the BFF sends one batch of 100 every 4 seconds, outside working hours, and both profiles stay inside the 8-hour target. It pauses on any 429 and stops at the end of the window, then resumes the next night.
+**25 rows/s is a limit, not a promise.** One follow-up job on DEV handled about 15,000 changed rows an hour per table, and 25 rows/s would produce 90,000 (uac-r2; #4471 with #4449). Until that is solved the usable rate is about 4 rows/s, which misses the 8-hour target and spreads a build over two or more nights. The apply runs outside working hours, pauses on any 429, stops at the end of the window and resumes the next night.
 
 **Alternative: the job writes the Tasks itself.** This takes the writes off the BFF's allowance, but the trust rule must accept a second identity, the ownership code must move to a shared library, and the job gets write access to events. Dataverse carries the same load either way. **Not recommended** unless the capped rate still affects users in the re-measurement.
 
 **Impact preview.** Nothing is written to Dataverse, so the case that could miss 15 minutes (about 14 minutes of result rows if every right is affected) goes away. **The new risk is reading.** Today's `ActionPlanEvaluator` makes several Dataverse calls for each Action, one of them an unindexed text search for its evaluate run. The prototype did not include these calls. At 5 calls per right, 100 ms each and 16 in parallel, 95,000 rights would take about 50 minutes. The job therefore needs a reader that fetches rights, Actions, runs and open Tasks in pages, and a measurement before the preview is built on it.
 
-## 5. Questions
+## 5. Approving and applying a docket build (415 and 416)
 
-**For uac-r2**
-1. May one read-only identity serve both runs, given that it reads restricted rights? If not, the BFF would have to export the facts, which puts the portfolio read back on the BFF.
-2. Is a private container acceptable as the store, although it does not carry each record's own access? Every read goes through the BFF's check.
-3. Is the fixed notice acceptable? It is meant to satisfy both "say that some are hidden" and "a hidden record is absent everywhere" (U-22).
-4. Are 30 and 90 days acceptable?
+| Rule | How |
+|---|---|
+| An approval is bound to the file hash the approver saw | Another hash needs a new approval |
+| Facts can change between evaluation and apply | Just before a right's Tasks are written, its inputs are compared again. If they changed, the right is skipped, listed and evaluated again, which gives a new file and needs a new approval. For renewals this is task 405n's guard (`RenewalRightGuard`, with its lease and fingerprint), used and not rebuilt. **It is not on master yet** (branch `t405n-land`). It covers renewal inputs only, so 415 must record the inputs of the other Tasks in the same way |
+| The approver's right at apply time, when nobody is signed in | The BFF asks Dataverse about the approver by their stored user id: `CallerRecordAccessProbe.GetPrincipalRightsAppOnlyOrUnknownAsync` for Write on the right, and `PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync` for the rules administrator privilege on the non-secure part. The id comes from the approval record, never from a request. No answer counts as no: nothing is written for that right, and it stays listed |
+| Exactly once, also against the engine's own runs | The same intent keys and atomic claims as every other engine write; no separate check |
 
-**For the owner, after uac-r2's answer**
-1. Approve the job, its identity and its container (ADR-052, ADR-028).
-2. Approve the write cap and the hours it may run.
-3. Approve the store and the retention periods.
-4. Accept that previews never cover restricted rights. A rules administrator would not see a rule change's effect on them.
+**For the owner, after uac-r2 has read this amendment**
+1. Approve the job, its read-only identity and its own storage account (ADR-052, ADR-028).
+2. Approve 25 rows/s as the upper limit, and the hours the apply may run. The usable rate depends on #4471.
+3. Approve the store and the retention of 30 and 90 days.
+4. **A rule change can go live without anyone having seen its effect on restricted rights,** because previews leave them out. Accept that for now, or add later a preview per restricted family for the people who can open it.
 
 ## 6. Work, in order
 
@@ -81,20 +88,26 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 
 | Piece | What | Waits for |
 |---|---|---|
-| 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there | uac-r2's review of this plan |
-| 414b | Job host, image, CI and Bicep, with a run that does nothing. Not deployed | 414a |
-| 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader. Measure it | 414b; a live IP fact source on master |
+| 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there | Nothing; can start now. One uac-r2 pass |
+| 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. Built, not deployed | 414a. One uac-r2 pass |
+| 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader. Measure it | 414b; **the owner's approval (§5)**; a live IP fact source on master. Two passes |
 | 414d | Impact preview: evaluate old and new, compare, write files, resume after a kill | 414c |
-| 414e | BFF routes: start, stop, status, and the per-reader report | 414d |
-| 415 | Docket build, evaluation half, as a second run type | 414c; onboarding 040, 056 and 063 on master |
-| 416 | Reconciliation, approval and the capped apply in the BFF | 415, 417; onboarding 014, 015 and 016 on master; ADR-002 WP-7 amendment; #4471 |
+| 414e | BFF routes: start, stop, status, and the per-reader report | 414d. Two passes |
+| 415 | Docket build, evaluation half, as a second run type | 414c; onboarding 040, 056 and 063 on master. Two passes |
+| 416 | Reconciliation, approval and the capped apply in the BFF | 415, 417; 405n on master; onboarding 014, 015 and 016 on master; ADR-002 WP-7 amendment; #4471. Two passes |
 | New deploy task | Deploy the job to DEV. Task 707 covers only the BFF | 414e; owner's go through uac-r2 |
 
 **Live IP facts are a blocker for real data.** Master has only `UnavailableIpFactSource`. IP task 061 (the fact read model) is done on the IP project's branch but not on master. 414a and 414b can go ahead without it.
 
 **Tests that must exist**
 - An outsider's report equals an insider's minus the rights they cannot read, with no difference in wording.
-- The job's identity is refused a write to `sprk_event`, and to every other table.
+- The job's real role is refused a write to `sprk_event` and to every other table, tested against the deployed role and not a copy.
+- A right made restricted after the run is absent from the report.
+- A changed result file is refused, for reading and for applying.
+- An approval of one hash does not apply another.
+- A right whose facts changed after approval is not written.
+- An approver who lost access, or about whom Dataverse gives no answer, causes no write.
+- An expired report is refused while its file still exists.
 - A run killed part-way and resumed gives the same result hash.
 - A message without a matching BFF manifest is dead-lettered.
 - The apply never exceeds its cap, pauses on a 429, and writes nothing new when repeated.

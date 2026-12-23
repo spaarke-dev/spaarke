@@ -3,7 +3,7 @@
   <metadata>
     <title>Docket build II: reconciliation diff and bulk apply</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
-    <gate>BLOCKED until notes/rules-job-replan.md is approved, #4471 is solved, the WP-7 amendment (U-07) is merged and onboarding 014, 015 and 016 are on master; needs 415 and 417</gate>
+    <gate>BLOCKED until notes/rules-job-replan.md is approved, #4471 is solved, 405n is on master, the WP-7 amendment (U-07) is merged and onboarding 014, 015 and 016 are on master; needs 415 and 417</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and dataverse; bulk writes through the onboarding bulk entry (ADR-002 Path B) with secure-record handling.</rigor-reason>
