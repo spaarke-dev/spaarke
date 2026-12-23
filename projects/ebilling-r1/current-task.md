@@ -1,6 +1,6 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-22 22:20Z (context-handoff)
+> **Last Updated:** 2026-12-23 04:30Z
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,22 +9,21 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
-| **Status** | Waiting: GitHub CI and the owner's go to merge PR #4460; one owner answer (#4465) |
-| **Next Action** | When CI on #4460 (95efdac473) finishes, read the job logs for "Failed!" and send uac-r2 the result. Do not poll CI |
+| **Status** | PR #4460: every condition met, waits for the owner's go. PR #4470: review fixes written, not pushed. One owner answer (#4465) |
+| **Next Action** | On the owner's go, merge #4460 at the SHA below and send uac-r2 the merge SHA; then merge master into #4470, retest, push |
 
-**Uncommitted:** nothing in this worktree or in `C:\wt082`, `C:\wt083`, `C:\wt084`.
+**Uncommitted:** the #4470 review fixes in `C:\wt084` (commit when the local suites pass). Nothing elsewhere.
 
 ## Open work
 
 - **PR #4460 (ISS-082, #4452)** version rights = Read on the version plus Write on its Procedure. Worktree `C:\wt082`, branch `fix/ebilling-iss082-version-rights`.
   - Head **95efdac47367a0da5e2067cd154aaef3aa6636ec. HOLD IT.**
-  - uac-r2: AGREE at this head (2026-12-22), on condition that its server test job logs show no "Failed!". Send it one line when they are read, and the merge SHA after the merge (it goes with build 97). A clean merge needs nothing more; with conflicts or changes to the write rules, regenerate and compare the golden file again.
-  - Pass 2 asked for changes (a failing golden-file test, a weak read-order test); both done. In src/server only comments changed.
-  - ontology-r1: AGREE at 95efdac473 (2026-12-22).
-  - CI on this head: read the job LOGS for "Failed!" (the "Full Unit Tests (Debug)" jobs say success with failing tests), then send uac-r2 the result.
+  - uac-r2 AGREE stands, all conditions met; ontology-r1 AGREE. Job logs read: the only failure is the wall-clock test of #4246, passed on the retry. A clean merge needs nothing more; with conflicts or changes to the write rules, regenerate and compare the golden file. Send uac-r2 the merge SHA (build 97).
   - Then the owner's go, and `gh pr merge 4460 --merge --match-head-commit <full SHA>`.
-- **PR #4470 (ISS-084, #4466)** rate card rights for billing administrators. Worktree `C:\wt084`, head **d61a28b55f1eaa13f0a36e435ab94af8905578ef, hold it**. CI green, job logs read 2026-12-22: no failed test; ontology-r1 agrees; provisioning-r1 has no objection; uac-r2's one pass follows #4460.
-  - After #4460 merges: take master in, rerun CI, tell uac-r2, ontology-r1 (and provisioning-r1 if H11c or the grants file changes) the new head, then the owner's go.
+- **PR #4470 (ISS-084, #4466)** rate card rights for billing administrators. Worktree `C:\wt084`; pushed head d61a28b55f, with #4460 merged in locally (e177f01798).
+  - uac-r2's pass (2026-12-22): CHANGES. Item 1 (Write on the version) is #4460's change, uac-r2 agrees. Items 2 to 6 and the publish check are written.
+  - Publish: Draft, Active and Superseded versions allowed (the last two stay in force for their window; refusing would leave a version published with a Draft card without rates); Retired or unknown refused; last write conditional on the card's row version.
+  - uac-r2 wants the new head only after #4460 is merged and master is taken in. Then: regenerate and compare the golden file if the write rules changed, retest, push, read the job logs, tell uac-r2 (diff from d61a28b55f), ontology-r1 and provisioning-r1 (H11c is unchanged by the fixes; the feature role matrix gained three rows).
   - Dev order: role script, then BFF build, each on the owner's go in uac-r2's session. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
 - **ISS-083 (#4465)** version publish ignores rate cards. Nothing coded; `C:\wt083` is clean. Build after #4460 merges, own PR, one uac-r2 pass plus ontology-r1. Waits for the owner question below.
 - **ISS-080 (#4432)** PR #4443 merged as 6dac9a3139, NOT live. uac-r2 runs the owner-team script and the build on the owner's gos in its session. Do not test Procedure create before its LIVE notice. #4432 stays open for the page title shown on a definite failure.
