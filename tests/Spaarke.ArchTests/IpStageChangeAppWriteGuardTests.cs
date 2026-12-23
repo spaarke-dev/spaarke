@@ -28,8 +28,10 @@ namespace Spaarke.ArchTests;
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire and must-not-fire controls.
 /// </summary>
 /// <remarks>
-/// <para><b>Limits.</b> The status-writer scan works per outer type and cannot see a column name built at run time or read from data. The generic paths that
-/// pass a caller's columns through are covered by the write-path refusals (<c>RecordTableRules</c>), which have their own tests. The three approval
+/// <para><b>Limits.</b> The column scans work per outer type. They see a column by its whole name, alone or inside a longer string, on a type that also names
+/// the right's table or entity set and calls a write; they cannot see a name built at run time or read from data, a table name held by another type or
+/// inside a longer string, a raw HTTP write, or a client behind an interface of another name. A lookup's <c>_column_value</c> is a read's name and is not
+/// matched. The generic paths that pass a caller's columns through are covered by the write-path refusals (<c>RecordTableRules</c>), which have their own tests. The three approval
 /// columns are ordinary editable columns and are not scanned (DEF-44).</para>
 /// <para><b>Maintenance.</b> (a) A renamed or re-typed method fails with the declared signature in the message: update <see cref="Real"/>. (b) A second write or
 /// a new way to make a check result is refused on purpose: put the columns in the one write, or have uac-r2 review the change. (c) A new type that
@@ -228,8 +230,12 @@ public class IpStageChangeAppWriteGuardTests
             "Reads whether the right is closed; writes the renewal row and the right's next renewal date."),
     };
 
-    private static readonly Regex StatusColumn = new(
-        "^(sprk_stageid|sprk_closedreasonid|sprk_lifecycle|sprk_st27state|sprk_st27stage)(@odata\\.bind)?$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static readonly Regex StatusColumn = WholeName(["sprk_stageid", "sprk_closedreasonid", "sprk_lifecycle", "sprk_st27state", "sprk_st27stage"]);
+
+    /// <summary>One of <paramref name="columns"/> (or its bind) anywhere in a string: alone, in a <c>$select</c> or in a JSON literal, but as a whole name,
+    /// so neither a longer column name nor a read's <c>_column_value</c>.</summary>
+    private static Regex WholeName(IEnumerable<string> columns) =>
+        new("(?<![A-Za-z0-9_])(" + string.Join("|", columns.Select(Regex.Escape)) + ")(@odata\\.bind)?(?![A-Za-z0-9_])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     /// <summary>The shared lists of those columns: a type that loads one names them all.</summary>
     private static readonly HashSet<string> StatusLists = new(StringComparer.Ordinal) { "StageChangeColumns", "NonRoutineCloseColumns", "DerivedColumns" };
@@ -256,7 +262,7 @@ public class IpStageChangeAppWriteGuardTests
         Assert.True(stale.Count == 0, "Stale Reviewed entries: " + string.Join(", ", stale));
     }
 
-    [Fact(DisplayName = "IP stage change status-writer controls: a write as the user, one as the application and one through a shared column list fire; a reference-table writer and a reader do not")]
+    [Fact(DisplayName = "IP stage change status-writer controls: a write as the user, one as the application, one through the SDK's client, one through a shared column list and one inside a JSON literal fire; a longer name, a reference-table writer and a reader do not")]
     public void StatusWriterControls()
     {
         using var module = Controls();
@@ -265,6 +271,10 @@ public class IpStageChangeAppWriteGuardTests
         Assert.Contains(FixtureNamespace + nameof(IpStatusUserWriterFixture), found);
         Assert.Contains(FixtureNamespace + nameof(IpStatusAppWriterFixture), found);
         Assert.Contains(FixtureNamespace + nameof(IpStatusListWriterFixture), found);
+        Assert.Contains(FixtureNamespace + nameof(IpStatusSdkClientFixture), found);
+        Assert.Contains(FixtureNamespace + nameof(IpStatusInALongerStringFixture), found);
+        Assert.DoesNotContain(FixtureNamespace + nameof(IpStatusSdkClientReaderFixture), found);
+        Assert.DoesNotContain(FixtureNamespace + nameof(IpStatusPartOfALongerNameFixture), found);
         Assert.DoesNotContain(FixtureNamespace + nameof(IpStatusReferenceTableFixture), found);
         Assert.DoesNotContain(FixtureNamespace + nameof(IpStatusReaderFixture), found);
     }
@@ -289,8 +299,8 @@ public class IpStageChangeAppWriteGuardTests
                 {
                     case string text when instruction.OpCode.Code == Code.Ldstr:
                         namesRight |= text.TrimStart('/') is "sprk_ipright" or "sprk_iprights" || text.TrimStart('/').StartsWith("sprk_iprights(", StringComparison.Ordinal);
-                        if (scan.Column.IsMatch(text))
-                            columns.Add(text);
+                        foreach (Match column in scan.Column.Matches(text))
+                            columns.Add(column.Value);
                         break;
                     case FieldReference field when scan.Lists.Contains(field.Name) && scan.ListOwners.Contains(field.DeclaringType.Name):
                         columns.Add(field.Name);
@@ -322,8 +332,7 @@ public class IpStageChangeAppWriteGuardTests
 
     /// <summary>The right's key fields and base dates, from the lists the two changes use, so a new one is scanned without an edit here.</summary>
     private static readonly ColumnScan KeyScan = new(
-        new Regex("^(" + string.Join("|", IpKeyFieldChange.KeyColumns(IpFamilyInvariant.RightTable).Concat(IpBaseDateRule.BaseDateColumns).Select(Regex.Escape))
-                  + ")(@odata\\.bind)?$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase),
+        WholeName(IpKeyFieldChange.KeyColumns(IpFamilyInvariant.RightTable).Concat(IpBaseDateRule.BaseDateColumns)),
         new HashSet<string>(StringComparer.Ordinal) { "KeyColumns", "BaseDateColumns", "FactColumns" },
         new HashSet<string>(StringComparer.Ordinal) { "IpKeyFieldChange", "IpBaseDateRule", "IpClassificationRules", "IpClassification" });
 
@@ -400,6 +409,7 @@ public class IpStageChangeAppWriteGuardTests
         var found = RightWriters(module, KeyScan).Select(f => f.Type).ToHashSet(StringComparer.Ordinal);
         Assert.Contains(FixtureNamespace + nameof(IpKeyUserWriterFixture), found);
         Assert.Contains(FixtureNamespace + nameof(IpBaseDateListWriterFixture), found);
+        Assert.Contains(FixtureNamespace + nameof(IpKeyInASelectFixture), found);
         Assert.DoesNotContain(FixtureNamespace + nameof(IpKeyReaderFixture), found);
         Assert.DoesNotContain(FixtureNamespace + nameof(IpKeyOtherTableFixture), found);
 
@@ -449,6 +459,8 @@ public class IpStageChangeAppWriteGuardTests
     /// <summary>Whether <paramref name="type"/> is a Dataverse client or service (the user's, the application's, the writer's or the SDK's).</summary>
     private static bool IsDataClient(string type)
     {
+        if (type == "Microsoft.PowerPlatform.Dataverse.Client.ServiceClient")
+            return true;
         var name = type[(type.LastIndexOfAny(['.', '/']) + 1)..];
         return (name.Contains("Dataverse", StringComparison.Ordinal) || name.Contains("EntityService", StringComparison.Ordinal) || name.Contains("OrganizationService", StringComparison.Ordinal))
                && (name.EndsWith("Service", StringComparison.Ordinal) || name.EndsWith("Client", StringComparison.Ordinal)
@@ -621,6 +633,41 @@ internal static class IpStatusListWriterFixture
 {
     internal static Task Clear(IGenericEntityService entities, Guid id, CancellationToken ct) =>
         entities.UpdateAsync("sprk_ipright", id, IpStageChange.NonRoutineCloseColumns.ToDictionary(c => c, _ => (object)DBNull.Value), ct);
+}
+
+/// <summary>MUST FIRE: a right's lifecycle written with the SDK's own client.</summary>
+internal static class IpStatusSdkClientFixture
+{
+    internal static Task Set(Microsoft.PowerPlatform.Dataverse.Client.ServiceClient client, Guid id, CancellationToken ct) =>
+        client.UpdateAsync(new Microsoft.Xrm.Sdk.Entity("sprk_ipright", id) { ["sprk_lifecycle"] = 1 }, ct);
+}
+
+/// <summary>MUST NOT FIRE: the SDK's own client reading a right's status.</summary>
+internal static class IpStatusSdkClientReaderFixture
+{
+    internal static Task Read(Microsoft.PowerPlatform.Dataverse.Client.ServiceClient client, Guid id, CancellationToken ct) =>
+        client.RetrieveAsync("sprk_ipright", id, new Microsoft.Xrm.Sdk.Query.ColumnSet("sprk_lifecycle"), ct);
+}
+
+/// <summary>MUST FIRE: a right's stage named inside a JSON literal.</summary>
+internal static class IpStatusInALongerStringFixture
+{
+    internal static Task Move(IDataverseUserClient user, Guid id, CancellationToken ct) =>
+        user.PatchAsync($"sprk_iprights({id:D})", "{\"sprk_name\":\"x\",\"sprk_StageId@odata.bind\":null}", ct);
+}
+
+/// <summary>MUST NOT FIRE: a longer name that holds a status column's, and a read's lookup value name.</summary>
+internal static class IpStatusPartOfALongerNameFixture
+{
+    internal static Task Write(IDataverseUserClient user, Guid id, CancellationToken ct) =>
+        user.PatchAsync($"sprk_iprights({id:D})?$select=_sprk_stageid_value,sprk_lifecyclenote", "{\"sprk_name\":\"x\"}", ct);
+}
+
+/// <summary>MUST FIRE: a right's writer that names a key field inside a <c>$select</c>.</summary>
+internal static class IpKeyInASelectFixture
+{
+    internal static Task Write(IDataverseUserClient user, Guid id, CancellationToken ct) =>
+        user.PatchAsync($"sprk_iprights({id:D})?$select=sprk_name,sprk_applicationnumber", "{\"sprk_name\":\"x\"}", ct);
 }
 
 /// <summary>MUST NOT FIRE: the same column names on a reference table.</summary>
