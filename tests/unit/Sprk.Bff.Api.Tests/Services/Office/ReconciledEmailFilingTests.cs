@@ -150,7 +150,8 @@ public class ReconciledEmailFilingTests
                 {
                     var row = new DataverseEntity("sprk_communication", CanonicalId)
                     {
-                        ["sprk_associationprovenance"] = StoredTrail, ["versionnumber"] = 7L,
+                        ["sprk_associationprovenance"] = StoredTrail,
+                        ["versionnumber"] = 7L,
                     };
                     onRead?.Invoke(++reads);
                     return row;
@@ -360,11 +361,9 @@ public class ReconciledEmailFilingTests
     public async Task FileIfUnfiled_AnEmailLeftWithoutLabels_GetsThem(string stored)
     {
         var world = new World(reconciled: true, Unfiled());
-        world.Trail(stored == "unreadable" ? "{ not json" : UnfiledTrail, onRead: read =>
-        {
-            // The first save's job stores labels just after the filing read the trail; the filing's write then replaces them.
-            if (stored == "stored during the filing" && read == 1) world.StoreMeanwhile(LabelledTrail);
-        });
+        // The first save's job stores labels just after the filing read the trail; the filing's write then replaces them.
+        Action<int>? onRead = stored == "stored during the filing" ? read => { if (read == 1) world.StoreMeanwhile(LabelledTrail); } : null;
+        world.Trail(stored == "unreadable" ? "{ not json" : UnfiledTrail, onRead);
 
         var (_, result) = await world.SaveAsync(PaneSave(Matter()));
 
