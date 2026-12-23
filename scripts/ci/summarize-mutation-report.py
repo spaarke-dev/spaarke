@@ -6,9 +6,12 @@ prints a per-file table (killed / survived / no-coverage / score) and every surv
 or uncovered mutant with file:line, and writes:
 
   --out-md       full markdown, for $GITHUB_STEP_SUMMARY
-  --out-alert    shorter markdown, for the quality-alert issue body
-  --out-verdict  one word: `failing` when any file has a surviving or no-coverage
-                 mutant, `ok` otherwise
+  --out-json     the job's result for `mutation-scope.py combine`, which decides the alert:
+                 `path` (--expect-path), `findings` (each counted surviving or no-coverage
+                 mutant), `left_out` (first and last line of each mutant on a changed line that
+                 the `mutate` spans excluded, i.e. what this job did NOT test) and `table`
+
+--expect-path names the file this job mutated. A report without it is an error, not a clean result.
 
 A mutant that survives, or is not covered by any test, on a changed line of a
 security-critical file is the signal. Stryker's `since` mode alone does NOT give that:
@@ -31,7 +34,8 @@ The table lists only files with at least one active mutant; Stryker's report als
 project (all mutants `Ignored` in since-mode), which are counted in one line instead of a row each.
 
 Usage:
-  summarize-mutation-report.py --report LABEL=path/to/mutation-report.json=SOURCE_ROOT ... [--repo-root DIR] [--since SHA]
+  summarize-mutation-report.py --report LABEL=path/to/mutation-report.json=SOURCE_ROOT ... --expect-path FILE
+      --out-md FILE --out-json FILE [--repo-root DIR] [--since SHA]
 
 Controls: scripts/ci/tests/test_summarize_mutation_report.py.
 """
@@ -49,6 +53,7 @@ SURVIVED = {"Survived"}
 UNCOVERED = {"NoCoverage"}
 ACTIVE = KILLED | SURVIVED | UNCOVERED
 MAX_LISTED = 100
+LEFT_OUT = "Removed by mutate filter"  # Stryker's reason for a mutant outside the `mutate` spans
 
 
 def md_code(text: str, limit: int = 90) -> str:
@@ -104,8 +109,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--report", action="append", default=[], help="LABEL=report.json=SOURCE_ROOT")
     ap.add_argument("--out-md", required=True)
-    ap.add_argument("--out-alert", required=True)
-    ap.add_argument("--out-verdict", required=True)
+    ap.add_argument("--out-json", required=True)
+    ap.add_argument("--expect-path", required=True, help="repo-relative path of the file this job mutated")
     ap.add_argument("--repo-root", default=os.environ.get("GITHUB_WORKSPACE") or os.getcwd(),
                     help="checkout root that absolute report paths are made relative to")
     ap.add_argument("--since", default="",
@@ -115,6 +120,8 @@ def main() -> int:
     rows = []       # (repo path, killed, survived, uncovered, ignored, outside the window)
     findings = []   # (repo path, line, status, mutator, replacement, source line)
     missing = []
+    left_out = []   # [first line, last line] of the expected file's untested mutants on changed lines
+    uncompiled = 0  # mutants on changed lines that Stryker could not compile
 
     for spec in args.report:
         label, path, root = load(spec)
@@ -127,7 +134,7 @@ def main() -> int:
             source_lines = (data.get("source") or "").splitlines()
             mutants = data.get("mutants", [])
             window = None
-            if args.since and any(m.get("status") in ACTIVE for m in mutants):
+            if args.since and (repo_path == args.expect_path or any(m.get("status") in ACTIVE for m in mutants)):
                 window = changed_lines(args.repo_root, args.since, repo_path)
             killed = survived = uncovered = ignored = outside = 0
             for m in mutants:
@@ -135,7 +142,8 @@ def main() -> int:
                 loc = m.get("location") or {}
                 first = loc.get("start", {}).get("line", 0)
                 last = max(first, loc.get("end", {}).get("line", first))
-                if status in ACTIVE and window is not None and not any(n in window for n in range(first, last + 1)):
+                changed = window is None or any(n in window for n in range(first, last + 1))
+                if status in ACTIVE and not changed:
                     outside += 1
                 elif status in KILLED:
                     killed += 1
@@ -148,11 +156,18 @@ def main() -> int:
                     findings.append((repo_path, first, status, m.get("mutatorName", "?"), m.get("replacement") or "", src))
                 else:
                     ignored += 1
+                    if changed and repo_path == args.expect_path:
+                        if m.get("statusReason") == LEFT_OUT:
+                            left_out.append([first, last])
+                        elif status == "CompileError":
+                            uncompiled += 1
             rows.append((repo_path, killed, survived, uncovered, ignored, outside))
 
+    if args.expect_path not in {r[0] for r in rows}:
+        print(f"::error::no report covers {args.expect_path}; the run measured nothing", file=sys.stderr)
+        return 1
     failing = any(r[2] or r[3] for r in rows)
     verdict = "failing" if failing else "ok"
-    Path(args.out_verdict).write_text(verdict, encoding="utf8")
 
     active_rows = [r for r in rows if r[1] + r[2] + r[3] > 0]
     inactive = len(rows) - len(active_rows)
@@ -172,16 +187,13 @@ def main() -> int:
             out += ["", f"Not counted: {total} mutant(s) Stryker re-tested on lines that did not change since "
                     f"`{args.since[:10]}` (a test covering them changed), in "
                     + ", ".join(f"`{p}` ({n})" for p, n in outside_rows)
-                    + ". Their results are in the `mutation-report` artifact."]
+                    + ". Their results are in the `mutation-report-*` artifact."]
+        if uncompiled:
+            out += ["", f"Not testable: {uncompiled} mutant(s) on changed lines that Stryker could not compile."]
         return out
 
-    def listing(limit):
-        out = []
-        for path, line, status, mutator, repl, src in findings[:limit]:
-            out.append(f"- `{path}:{line}` — **{status}** — {mutator}: {md_code(src)} → {md_code(repl)}")
-        if len(findings) > limit:
-            out.append(f"- …and {len(findings) - limit} more (see the `mutation-report` artifact)")
-        return out
+    def describe(path, line, status, mutator, repl, src):
+        return f"`{path}:{line}` — **{status}** — {mutator}: {md_code(src)} → {md_code(repl)}"
 
     md = ["# Nightly mutation testing (changed security code)", ""]
     if missing:
@@ -191,17 +203,21 @@ def main() -> int:
            + ("Surviving or uncovered mutants were found on changed lines." if failing
               else "Every active mutant on the changed lines was killed."), ""]
     if findings:
-        md += ["## Surviving and uncovered mutants", ""] + listing(MAX_LISTED) + [""]
-    md += ["Full HTML/JSON reports: the `mutation-report` artifact of this run."]
+        md += ["## Surviving and uncovered mutants", ""] + [f"- {describe(*f)}" for f in findings[:MAX_LISTED]]
+        if len(findings) > MAX_LISTED:
+            md += [f"- …and {len(findings) - MAX_LISTED} more (see the `mutation-report-*` artifact)"]
+        md += [""]
+    if left_out:
+        md += [f"Left for another night: {len(left_out)} mutant(s) on changed lines outside the part this job mutated.", ""]
+    md += ["Full HTML/JSON reports: the `mutation-report-*` artifact of this job."]
     Path(args.out_md).write_text("\n".join(md) + "\n", encoding="utf8")
 
-    alert = []
-    if failing:
-        alert += ["Mutation testing of the security-critical files changed in the last window found mutants that no test kills.", ""]
-        alert += table() + [""]
-        alert += ["### Surviving and uncovered mutants", ""] + listing(40)
-        alert += ["", "A surviving mutant on a changed line means the tests would still pass if that line were broken."]
-    Path(args.out_alert).write_text("\n".join(alert) + "\n", encoding="utf8")
+    Path(args.out_json).write_text(json.dumps({
+        "path": args.expect_path,
+        "findings": [{"line": f[1], "text": describe(*f)} for f in findings],
+        "left_out": left_out,
+        "table": "\n".join(table()),
+    }), encoding="utf8")
 
     print("\n".join(md))
     return 0
