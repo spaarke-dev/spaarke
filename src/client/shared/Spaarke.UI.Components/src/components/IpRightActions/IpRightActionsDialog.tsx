@@ -99,8 +99,16 @@ export interface IIpRightActionsDialogProps {
 
 export type IpRightActionsTab = 'stage' | 'dates' | 'keys';
 
-const TAB_LABELS: Record<IpRightActionsTab, string> = { stage: 'Change stage', dates: 'Set dates', keys: 'Change key fields' };
-const APPLY_LABELS: Record<IpRightActionsTab, string> = { stage: 'Change stage', dates: 'Save dates', keys: 'Save key fields' };
+const TAB_LABELS: Record<IpRightActionsTab, string> = {
+  stage: 'Change stage',
+  dates: 'Set dates',
+  keys: 'Change key fields',
+};
+const APPLY_LABELS: Record<IpRightActionsTab, string> = {
+  stage: 'Change stage',
+  dates: 'Save dates',
+  keys: 'Save key fields',
+};
 
 // ---------------------------------------------------------------------------
 // Styles (embedded mode mirrors WizardShell's embedded root and footer)
@@ -134,7 +142,12 @@ const useStyles = makeStyles({
   },
   body: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL },
   heading: { color: tokens.colorNeutralForeground1, fontWeight: tokens.fontWeightSemibold },
-  loading: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, color: tokens.colorNeutralForeground3 },
+  loading: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: tokens.spacingHorizontalS,
+    color: tokens.colorNeutralForeground3,
+  },
   messageBar: { flexShrink: 0 },
 });
 
@@ -208,7 +221,10 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   const [problem, setProblem] = React.useState<IIpActionProblem | null>(null);
 
   const [stageForm, setStageForm] = React.useState<IIpStageForm>({ stageId: '', closedReasonId: '' });
-  const [datesForm, setDatesForm] = React.useState<IIpDatesForm>({ sprk_filingdate: '', sprk_nationalphaseentrydate: '' });
+  const [datesForm, setDatesForm] = React.useState<IIpDatesForm>({
+    sprk_filingdate: '',
+    sprk_nationalphaseentrydate: '',
+  });
   const [keysForm, setKeysForm] = React.useState<IIpKeyFieldsForm | null>(null);
 
   // ── Load the right, its stages and the closed reasons (as the caller); again after a 409 "Reload" ──────────────────────
@@ -221,7 +237,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
       setLoadError(NO_RIGHT_NAMED);
       return undefined;
     }
-    let live = true;
+    // An object, not a `let`: the cleanup flips it while the reads below are awaited.
+    const run = { live: true };
     setLoaded(null);
     setLoadError(null);
     void (async () => {
@@ -229,27 +246,28 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
       try {
         current = await readIpRightForActions(dataService, id);
       } catch (err) {
-        if (live) setLoadError(messageOf(err, 'The right could not be read'));
+        if (run.live) setLoadError(messageOf(err, 'The right could not be read'));
         return;
       }
       const [stages, reasons] = await Promise.allSettled([
         current.ipType === null ? Promise.resolve([]) : fetchIpRightStageChoices(dataService, current.ipType),
         fetchIpClosedReasonChoices(dataService),
       ]);
-      if (!live) return;
+      if (!run.live) return;
       setLoaded({
         current,
         stages: stages.status === 'fulfilled' ? stages.value : [],
         stagesError: stages.status === 'rejected' ? messageOf(stages.reason, 'The stages could not be loaded') : null,
         reasons: reasons.status === 'fulfilled' ? reasons.value : [],
-        reasonsError: reasons.status === 'rejected' ? messageOf(reasons.reason, 'The closed reasons could not be loaded') : null,
+        reasonsError:
+          reasons.status === 'rejected' ? messageOf(reasons.reason, 'The closed reasons could not be loaded') : null,
       });
       setStageForm({ stageId: current.stage.id, closedReasonId: current.closedReason.id });
       setDatesForm(currentDates(current));
       setKeysForm(currentKeyFields(current));
     })();
     return () => {
-      live = false;
+      run.live = false;
     };
   }, [open, rightId, dataService, loadCount]);
 
@@ -275,7 +293,14 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     !filingType || filingType.parentRule === 'none' || !familyId
       ? null
       : `parents:${filingType.code}:${familyId}:${parentOffice ?? ''}`,
-    () => fetchIpAllowedParents(authenticatedFetch, bffBaseUrl, (filingType as IIpFilingTypeOption).code, familyId, parentOffice),
+    () =>
+      fetchIpAllowedParents(
+        authenticatedFetch,
+        bffBaseUrl,
+        (filingType as IIpFilingTypeOption).code,
+        familyId,
+        parentOffice
+      ),
     'The parent rights could not be loaded'
   );
 
@@ -296,8 +321,10 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     setProblem(null);
     try {
       if (tab === 'stage' && stageBody) await changeIpRightStage(authenticatedFetch, bffBaseUrl, current.id, stageBody);
-      else if (tab === 'dates' && datesBody) await changeIpRightBaseDates(authenticatedFetch, bffBaseUrl, current.id, datesBody);
-      else if (tab === 'keys' && keysBody) await changeIpRightKeyFields(authenticatedFetch, bffBaseUrl, current.id, keysBody);
+      else if (tab === 'dates' && datesBody)
+        await changeIpRightBaseDates(authenticatedFetch, bffBaseUrl, current.id, datesBody);
+      else if (tab === 'keys' && keysBody)
+        await changeIpRightKeyFields(authenticatedFetch, bffBaseUrl, current.id, keysBody);
       else return;
     } catch (err) {
       setProblem(problemOfThrown(err));
@@ -324,7 +351,9 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
       <MessageBarBody>
         <MessageBarTitle>{problem.title}</MessageBarTitle>
         {problem.detail}
-        {problem.status === 409 && <div>The right changed since this dialog read it. Reload to see its current values.</div>}
+        {problem.status === 409 && (
+          <div>The right changed since this dialog read it. Reload to see its current values.</div>
+        )}
       </MessageBarBody>
       {(problem.status === 409 || (problem.code === 'ip_base_date_required' && tab === 'stage')) && (
         <MessageBarActions>
@@ -355,7 +384,11 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     content = (
       <>
         <Text className={styles.heading}>{current.name || 'IP right'}</Text>
-        <TabList selectedValue={tab} onTabSelect={(_, data) => selectTab(data.value as IpRightActionsTab)} disabled={busy}>
+        <TabList
+          selectedValue={tab}
+          onTabSelect={(_, data) => selectTab(data.value as IpRightActionsTab)}
+          disabled={busy}
+        >
           {(Object.keys(TAB_LABELS) as IpRightActionsTab[]).map(t => (
             <Tab key={t} value={t}>
               {TAB_LABELS[t]}
@@ -374,7 +407,13 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
           />
         )}
         {tab === 'dates' && (
-          <DatesSection current={current} form={datesForm} onChange={setDatesForm} problem={datesProblem(datesForm)} disabled={busy} />
+          <DatesSection
+            current={current}
+            form={datesForm}
+            onChange={setDatesForm}
+            problem={datesProblem(datesForm)}
+            disabled={busy}
+          />
         )}
         {tab === 'keys' && (
           <KeyFieldsSection

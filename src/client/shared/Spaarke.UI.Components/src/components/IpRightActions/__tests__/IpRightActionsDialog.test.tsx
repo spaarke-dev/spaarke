@@ -14,7 +14,7 @@
  * ADR-038 class: MAINTAIN - the user-visible change flow of an IP right after create.
  */
 import * as React from 'react';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import { IpRightActionsDialog } from '../IpRightActionsDialog';
@@ -28,7 +28,12 @@ const CLOSED = 659490003;
 const F = '@OData.Community.Display.V1.FormattedValue';
 
 const response = (body: unknown, status = 200): Response =>
-  ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => (body === undefined ? '' : JSON.stringify(body)) }) as unknown as Response;
+  ({
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => (body === undefined ? '' : JSON.stringify(body)),
+  }) as unknown as Response;
 
 const RIGHT_ROW = {
   sprk_name: 'Widget patent',
@@ -66,7 +71,12 @@ function fakeDataService() {
       if (entity === 'sprk_ipclosedreason_ref') {
         return {
           entities: [
-            { sprk_ipclosedreason_refid: G(40), sprk_code: 'ABANDONED', sprk_name: 'Abandoned by applicant', sprk_nonroutine: true },
+            {
+              sprk_ipclosedreason_refid: G(40),
+              sprk_code: 'ABANDONED',
+              sprk_name: 'Abandoned by applicant',
+              sprk_nonroutine: true,
+            },
             { sprk_ipclosedreason_refid: G(41), sprk_code: 'EXPIRED', sprk_name: 'Expired', sprk_nonroutine: false },
           ],
         };
@@ -93,7 +103,12 @@ function fakeBff(patchAnswer: () => Promise<Response> = async () => response(und
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(init.body as string) : undefined });
     if (url.includes('/api/ip/lookups/offices')) {
-      return response({ items: [{ id: G(2), code: 'US', name: 'United States' }, { id: G(3), code: 'EP', name: 'Europe' }] });
+      return response({
+        items: [
+          { id: G(2), code: 'US', name: 'United States' },
+          { id: G(3), code: 'EP', name: 'Europe' },
+        ],
+      });
     }
     if (url.includes('/api/ip/lookups/filing-types') && url.includes('office=US')) {
       return response({
@@ -104,10 +119,14 @@ function fakeBff(patchAnswer: () => Promise<Response> = async () => response(und
       });
     }
     if (url.includes('/api/ip/lookups/filing-types')) {
-      return response({ items: [{ id: G(13), code: 'EP-PAT', name: 'European patent', parentRule: 'none', parentSameOffice: false }] });
+      return response({
+        items: [{ id: G(13), code: 'EP-PAT', name: 'European patent', parentRule: 'none', parentSameOffice: false }],
+      });
     }
     if (url.includes('/api/ip/lookups/allowed-parents')) {
-      return response({ items: [{ id: G(30), referenceNumber: 'P-0001', applicationNumber: '15/900', filingTypeCode: 'UTILITY' }] });
+      return response({
+        items: [{ id: G(30), referenceNumber: 'P-0001', applicationNumber: '15/900', filingTypeCode: 'UTILITY' }],
+      });
     }
     if (method === 'PATCH') return patchAnswer();
     throw new Error(`unexpected request ${method} ${url}`);
@@ -171,7 +190,9 @@ describe('IpRightActionsDialog', () => {
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(onChanged).toHaveBeenCalledTimes(1);
-    expect(bff.patches()).toEqual([{ url: `https://bff.test/api/ip/rights/${RIGHT}/stage`, method: 'PATCH', body: { sprk_stageid: G(21) } }]);
+    expect(bff.patches()).toEqual([
+      { url: `https://bff.test/api/ip/rights/${RIGHT}/stage`, method: 'PATCH', body: { sprk_stageid: G(21) } },
+    ]);
     expect(data.write).not.toHaveBeenCalled();
   });
 
@@ -226,7 +247,12 @@ describe('IpRightActionsDialog', () => {
       {
         url: `https://bff.test/api/ip/sprk_ipright/${RIGHT}/key-fields`,
         method: 'PATCH',
-        body: { sprk_filingtypeid: G(12), sprk_parentrightid: G(30), sprk_applicationnumber: '16/200', sprk_entitysize: null },
+        body: {
+          sprk_filingtypeid: G(12),
+          sprk_parentrightid: G(30),
+          sprk_applicationnumber: '16/200',
+          sprk_entitysize: null,
+        },
       },
     ]);
   });
@@ -246,13 +272,25 @@ describe('IpRightActionsDialog', () => {
   });
 
   test.each([
-    [400, 'Invalid request', 'Nothing was changed: the right needs its filing date before it leaves Planned.', 'ip_base_date_required'],
-    [403, 'Not permitted', 'You do not have permission to make this change, so nothing was changed.', 'ip_access_denied'],
+    [
+      400,
+      'Invalid request',
+      'Nothing was changed: the right needs its filing date before it leaves Planned.',
+      'ip_base_date_required',
+    ],
+    [
+      403,
+      'Not permitted',
+      'You do not have permission to make this change, so nothing was changed.',
+      'ip_access_denied',
+    ],
     [404, 'Not found', 'The record was not found.', 'ip_record_not_found'],
     [409, 'Conflict', 'The right changed since it was read, so nothing was changed.', 'ip_change_conflict'],
     [500, 'Internal Server Error', 'A check could not be completed, so nothing was changed.', 'ip_check_failed'],
   ])('negative: a %i is shown verbatim and the dialog stays open', async (status, title, detail, code) => {
-    const { bff, data, onClose } = renderDialog({ patchAnswer: async () => response({ title, detail, errorCode: code }, status) });
+    const { bff, data, onClose } = renderDialog({
+      patchAnswer: async () => response({ title, detail, errorCode: code }, status),
+    });
     await ready();
     choose(/^Stage/, G(21));
     fireEvent.click(applyButton('Change stage'));
@@ -272,7 +310,8 @@ describe('IpRightActionsDialog', () => {
 
   test('a 409 Reload reads the right again and clears the error', async () => {
     const { data } = renderDialog({
-      patchAnswer: async () => response({ title: 'Conflict', detail: 'The right changed.', errorCode: 'ip_change_conflict' }, 409),
+      patchAnswer: async () =>
+        response({ title: 'Conflict', detail: 'The right changed.', errorCode: 'ip_change_conflict' }, 409),
     });
     await ready();
     choose(/^Stage/, G(21));
@@ -288,7 +327,14 @@ describe('IpRightActionsDialog', () => {
   test('a stage move refused for its base date offers Set dates, which opens that section', async () => {
     renderDialog({
       patchAnswer: async () =>
-        response({ title: 'Invalid request', detail: 'Nothing was changed: set the filing date first.', errorCode: 'ip_base_date_required' }, 400),
+        response(
+          {
+            title: 'Invalid request',
+            detail: 'Nothing was changed: set the filing date first.',
+            errorCode: 'ip_base_date_required',
+          },
+          400
+        ),
     });
     await ready();
     choose(/^Stage/, G(21));
@@ -300,12 +346,58 @@ describe('IpRightActionsDialog', () => {
     expect(screen.getByLabelText('Filing date')).toBeInTheDocument();
   });
 
+  test.each(['answers', 'fails'])(
+    'a read that %s after the dialog moved to another right changes nothing on screen',
+    async how => {
+      const bff = fakeBff();
+      const { dataService, retrieveRecord } = fakeDataService();
+      let settleFirst: () => void = () => undefined;
+      retrieveRecord.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settleFirst = () =>
+              how === 'answers'
+                ? resolve({ ...RIGHT_ROW, sprk_name: 'The earlier right' })
+                : reject(new Error('Forbidden'));
+          })
+      );
+      const dialogFor = (rightId: string) => (
+        <IpRightActionsDialog
+          open
+          onClose={jest.fn()}
+          rightId={rightId}
+          dataService={dataService}
+          authenticatedFetch={bff.fetch}
+          bffBaseUrl="https://bff.test"
+        />
+      );
+      const view = renderWithProviders(dialogFor(RIGHT));
+      view.rerender(dialogFor(G(7)));
+      await ready();
+
+      await act(async () => {
+        settleFirst();
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      expect(screen.getByText('Widget patent')).toBeInTheDocument();
+      expect(screen.queryByText('The earlier right')).not.toBeInTheDocument();
+      expect(screen.queryByText(/The right could not be read/)).not.toBeInTheDocument();
+    }
+  );
+
   test('negative: a right that cannot be read says so and nothing can be sent', async () => {
     const bff = fakeBff();
     const { dataService, write } = fakeDataService();
     (dataService.retrieveRecord as jest.Mock).mockRejectedValueOnce(new Error('Not found'));
     renderWithProviders(
-      <IpRightActionsDialog open onClose={jest.fn()} rightId={RIGHT} dataService={dataService} authenticatedFetch={bff.fetch} bffBaseUrl="https://bff.test" />
+      <IpRightActionsDialog
+        open
+        onClose={jest.fn()}
+        rightId={RIGHT}
+        dataService={dataService}
+        authenticatedFetch={bff.fetch}
+        bffBaseUrl="https://bff.test"
+      />
     );
     await screen.findByText('The right could not be read: Not found');
     expect(applyButton('Change stage')).toBeDisabled();
@@ -316,7 +408,14 @@ describe('IpRightActionsDialog', () => {
   test('negative: no right named says so and reads nothing', async () => {
     const { dataService } = fakeDataService();
     renderWithProviders(
-      <IpRightActionsDialog open onClose={jest.fn()} rightId="" dataService={dataService} authenticatedFetch={jest.fn()} bffBaseUrl="https://bff.test" />
+      <IpRightActionsDialog
+        open
+        onClose={jest.fn()}
+        rightId=""
+        dataService={dataService}
+        authenticatedFetch={jest.fn()}
+        bffBaseUrl="https://bff.test"
+      />
     );
     await screen.findByText(/No IP right was named/);
     expect(dataService.retrieveRecord).not.toHaveBeenCalled();
@@ -329,7 +428,14 @@ describe('IpRightActionsDialog', () => {
     const bff = fakeBff();
     const { dataService } = fakeDataService();
     renderWithProviders(
-      <IpRightActionsDialog open onClose={jest.fn()} rightId={bad} dataService={dataService} authenticatedFetch={bff.fetch} bffBaseUrl="https://bff.test" />
+      <IpRightActionsDialog
+        open
+        onClose={jest.fn()}
+        rightId={bad}
+        dataService={dataService}
+        authenticatedFetch={bff.fetch}
+        bffBaseUrl="https://bff.test"
+      />
     );
     await screen.findByText(/No IP right was named/);
     expect(applyButton('Change stage')).toBeDisabled();

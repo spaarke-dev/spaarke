@@ -108,7 +108,8 @@ export function readIpRightActionsLaunch(params: Record<string, string | undefin
 }
 
 /** The refusal of an id that is not a GUID: nothing is read or sent. */
-export const NO_RIGHT_NAMED = 'No IP right was named, so there is nothing to change. Close this dialog and open it from the right.';
+export const NO_RIGHT_NAMED =
+  'No IP right was named, so there is nothing to change. Close this dialog and open it from the right.';
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -228,7 +229,10 @@ const RIGHT_SELECT = [
 export async function readIpRightForActions(dataService: IDataService, rightId: string): Promise<IIpRightCurrent> {
   const id = bareGuidOrEmpty(rightId);
   if (!id) throw new IpRightActionError({ status: 0, title: NO_RIGHT_NAMED });
-  const row = (await dataService.retrieveRecord('sprk_ipright', id, `?$select=${RIGHT_SELECT}`)) as Record<string, unknown>;
+  const row = (await dataService.retrieveRecord('sprk_ipright', id, `?$select=${RIGHT_SELECT}`)) as Record<
+    string,
+    unknown
+  >;
   return {
     id,
     name: text(row['sprk_name']),
@@ -263,7 +267,12 @@ export async function fetchIpRightStageChoices(dataService: IDataService, ipType
     const name = text(row['sprk_name']);
     const lifecycle = row['sprk_lifecycle'];
     if (!id || !name || typeof lifecycle !== 'number') continue;
-    stages.push({ id, name, lifecycle, order: typeof row['sprk_order'] === 'number' ? (row['sprk_order'] as number) : 0 });
+    stages.push({
+      id,
+      name,
+      lifecycle,
+      order: typeof row['sprk_order'] === 'number' ? (row['sprk_order'] as number) : 0,
+    });
   }
   return stages.sort((a, b) => a.order - b.order);
 }
@@ -335,7 +344,10 @@ export function datesProblem(form: IIpDatesForm): string | null {
 }
 
 /** The base-date route's body: each changed date, as `yyyy-MM-dd` or `null` (cleared). `null` when nothing changed or a date is malformed. */
-export function buildBaseDateChange(current: IIpRightCurrent, form: IIpDatesForm): Record<string, string | null> | null {
+export function buildBaseDateChange(
+  current: IIpRightCurrent,
+  form: IIpDatesForm
+): Record<string, string | null> | null {
   if (datesProblem(form) !== null) return null;
   const before = currentDates(current);
   const body: Record<string, string | null> = {};
@@ -379,7 +391,10 @@ export function keyFieldsProblem(form: IIpKeyFieldsForm): string | null {
  * The key-fields route's body: each changed field only, in the route's shapes (a lookup as a bare GUID or `null`, a choice as its
  * number or `null`, text trimmed or `null`). `null` when nothing changed or the form cannot be sent.
  */
-export function buildKeyFieldChange(current: IIpRightCurrent, form: IIpKeyFieldsForm): Record<string, string | number | null> | null {
+export function buildKeyFieldChange(
+  current: IIpRightCurrent,
+  form: IIpKeyFieldsForm
+): Record<string, string | number | null> | null {
   if (keyFieldsProblem(form) !== null) return null;
   // A lookup that is neither empty nor a GUID is never sent (it would be the route's shape refusal at best).
   if (LOOKUP_KEYS.some(field => form[field] !== '' && !bareGuidOrEmpty(form[field]))) return null;
@@ -402,12 +417,13 @@ export function buildKeyFieldChange(current: IIpRightCurrent, form: IIpKeyFields
 // ---------------------------------------------------------------------------
 
 function joinUrl(bffBaseUrl: string, path: string): string {
-  return `${(bffBaseUrl ?? '').replace(/\/+$/, '')}${path}`;
+  return `${bffBaseUrl.replace(/\/+$/, '')}${path}`;
 }
 
 function problemFromBody(status: number, problem: Record<string, unknown> | null | undefined): IIpActionProblem {
   const title = typeof problem?.['title'] === 'string' && problem['title'] ? (problem['title'] as string) : '';
-  const detail = typeof problem?.['detail'] === 'string' && problem['detail'] ? (problem['detail'] as string) : undefined;
+  const detail =
+    typeof problem?.['detail'] === 'string' && problem['detail'] ? (problem['detail'] as string) : undefined;
   const code = problem?.['errorCode'] ?? problem?.['reasonCode'];
   return {
     status,
@@ -418,20 +434,12 @@ function problemFromBody(status: number, problem: Record<string, unknown> | null
 }
 
 async function problemOfResponse(response: Response): Promise<IIpActionProblem> {
-  let body: Record<string, unknown> | null = null;
-  try {
-    const raw = await response.text();
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as unknown;
-        if (typeof parsed === 'object' && parsed !== null) body = parsed as Record<string, unknown>;
-      } catch {
-        // Not ProblemDetails: the status alone (the body could carry anything).
-      }
-    }
-  } catch {
-    // An unreadable body: the status alone.
-  }
+  // An unreadable body, or one that is not ProblemDetails (it could carry anything): the status alone.
+  const parsed = await response
+    .text()
+    .then(raw => JSON.parse(raw) as unknown)
+    .catch(() => null);
+  const body = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
   return problemFromBody(response.status, body);
 }
 
