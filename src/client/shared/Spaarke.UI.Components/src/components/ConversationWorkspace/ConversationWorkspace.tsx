@@ -501,12 +501,17 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   const unreadAskedRef = React.useRef<Set<string>>(new Set());
   const unreadGenerationRef = React.useRef(0);
 
+  // A new scope asks again for its rows. Answers still on their way are kept: a count belongs to its thread, not to the scope,
+  // and the new scope can hold the same rows, which would not be asked for again.
   React.useEffect(() => {
     unreadAskedRef.current = new Set();
-    return () => {
-      unreadGenerationRef.current += 1;
-    };
   }, [regardingKey, client]);
+  React.useEffect(
+    () => () => {
+      unreadGenerationRef.current += 1;
+    },
+    [client]
+  );
 
   React.useEffect(() => {
     const asked = unreadAskedRef.current;

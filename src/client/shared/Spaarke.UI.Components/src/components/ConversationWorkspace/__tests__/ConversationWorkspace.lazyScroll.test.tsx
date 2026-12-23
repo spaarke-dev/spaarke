@@ -278,6 +278,31 @@ describe('ConversationWorkspace — lazy scroll (#2936, ADR-051)', () => {
     expect(unreadUrls().map(u => /threads\/([^/]+)\//.exec(u)?.[1])).toEqual(['1', '2', '3']);
   });
 
+  it('an unread count still on its way when the scope changes to the same rows is shown', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const list = makeFetch({ 'all:': { threads: [thread('r1')] }, 'about:': { threads: [] } }) as unknown as (
+      url: string
+    ) => Promise<Response>;
+    const authenticatedFetch = throwingAuthenticatedFetch(async (url: string) => {
+      if (/\/unread-count/.test(url)) await held;
+      return list(url);
+    });
+    const ui = (regarding?: ConversationWorkspaceProps['regarding']) => (
+      <FluentProvider theme={webLightTheme}>
+        <ConversationWorkspace authenticatedFetch={authenticatedFetch} regarding={regarding} />
+      </FluentProvider>
+    );
+    const { rerender } = render(ui());
+    await screen.findByText('Thread r1');
+
+    rerender(ui({ entityType: 'sprk_matter', id: 'rec1' }));
+    await screen.findByText('Record thread');
+    await act(async () => release());
+
+    expect(await screen.findByLabelText('2 unread messages')).toBeInTheDocument();
+  });
+
   it('renaming a thread from a later page reloads from the first page and keeps its name in the pane', async () => {
     const { listUrls } = renderWorkspace({
       'all:': { threads: [thread('1')], next: 'tok-2' },
