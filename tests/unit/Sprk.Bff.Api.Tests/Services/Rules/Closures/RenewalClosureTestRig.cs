@@ -9,6 +9,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ip;
@@ -38,7 +39,7 @@ internal sealed class RenewalClosureTestRig
     internal static readonly Guid GraceTask = Guid.Parse("40500000-0000-4000-8000-0000000000a2");
     internal static readonly Guid InstructionTask = Guid.Parse("40500000-0000-4000-8000-0000000000a3");
     internal static readonly Guid OtherPerson = Guid.Parse("40500000-0000-4000-8000-000000000002");
-    internal static readonly Guid Renewal = IpRenewalPeriodRules.RowIdOf(ClosureTestRig.Right, null, Period);
+    internal static readonly Guid Renewal = IpRenewalRowId.RowIdOf(ClosureTestRig.Right, null, Period);
     internal static readonly string Outcome = nameof(ContentCompletionOutcome.Completed);
 
     private readonly Mock<IGenericEntityService> _ip = new(MockBehavior.Strict);
@@ -169,7 +170,7 @@ internal sealed class RenewalClosureTestRig
     }
 
     /// <summary>IP's row of a period, not paid.</summary>
-    private static Entity RowOf(int period) => new(IpRenewalPeriodWriter.Table, IpRenewalPeriodRules.RowIdOf(ClosureTestRig.Right, null, period))
+    private static Entity RowOf(int period) => new(IpRenewalPeriodWriter.Table, IpRenewalRowId.RowIdOf(ClosureTestRig.Right, null, period))
     {
         ["createdby"] = new EntityReference("systemuser", ClosureTestRig.Engine),
         ["sprk_rightid"] = new EntityReference("sprk_ipright", ClosureTestRig.Right),

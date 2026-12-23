@@ -199,6 +199,22 @@ public static class IpRefusalCodes
     /// <summary>A renewal decision on a period that is not open.</summary>
     public const string RenewalPeriodNotOpen = "ip_renewal_period_not_open";
 
+    /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal create names no right, or no period from 1 to
+    /// <see cref="IpRenewalRowId.MaxPeriod"/>.</summary>
+    public const string RenewalIdentityIncomplete = "ip_renewal_identity_incomplete";
+
+    /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal create is not at the id computed from its right, design item and
+    /// period (<see cref="IpRenewalRowId.RowIdOf"/>), or its id column holds another id.</summary>
+    public const string RenewalRowIdInvalid = "ip_renewal_row_id_invalid";
+
+    /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a renewal update names the right, design item or period, and the stored
+    /// row does not show the same value. The three are fixed at create.</summary>
+    public const string RenewalIdentityFixed = "ip_renewal_identity_fixed";
+
+    /// <summary>Registry path (<see cref="IpRenewalRowIdCheck"/>): a registry host creates or updates a renewal. Imports of renewals open only
+    /// with the evidence that identifies the importing application (one renewal history, slice 4).</summary>
+    public const string RenewalImportNotOpen = "ip_renewal_import_not_open";
+
     // ── The write path's own (task 021) ───────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An IP check could not decide (a read it needed failed): nothing was written (fail closed). 500.</summary>
@@ -212,10 +228,6 @@ public static class IpRefusalCodes
 
     /// <summary>The record does not exist or the caller cannot see it (one uniform answer). 404.</summary>
     public const string RecordNotFound = "ip_record_not_found";
-
-    /// <summary>Task 023 criterion 4 (uac-r2 condition 1): the caller's rights for a non-routine close (Write and Append on the right,
-    /// AppendTo on the stage and the closed reason) could not be established, so nothing was written. Never treated as allowed. 403.</summary>
-    public const string CloseAccessUnverified = "ip_close_access_unverified";
 
     /// <summary>Task 062 (owner decision 2026-12-17): a routine move out of Planned, or a create straight into an active stage (owner decision
     /// 2026-12-17, dateless active create), for a right without the base date its filing type's creating Action code names. The date is the base

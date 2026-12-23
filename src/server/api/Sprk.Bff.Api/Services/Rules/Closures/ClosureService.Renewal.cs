@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -315,7 +316,7 @@ internal sealed partial class ClosureService
                     IpRenewalPeriodWriter.RightColumn, IpRenewalPeriodWriter.DesignItemColumn, IpRenewalDecisionRules.OutcomeColumn),
                 TopCount = 1,
             };
-            query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, IpRenewalPeriodRules.RowIdOf(rightId, designItemId: null, period));
+            query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, IpRenewalRowId.RowIdOf(rightId, designItemId: null, period));
             var answer = await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
                          ?? throw new InvalidOperationException("The renewal row read answered no result.");
             if (answer.Entities.FirstOrDefault() is not { } row)
@@ -416,7 +417,7 @@ internal sealed partial class ClosureService
     /// </remarks>
     internal async Task<IpRenewalWriteResult> RecordRenewalPaidAsync(RenewalClose close, CancellationToken ct)
     {
-        var renewalId = IpRenewalPeriodRules.RowIdOf(close.RightId, designItemId: null, close.Period);
+        var renewalId = IpRenewalRowId.RowIdOf(close.RightId, designItemId: null, close.Period);
         if (!RenewalWritesOn)
         {
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: IP not told of its renewal ({Code}).", close.Closure.TaskId, RaiseRenewalHandler.Codes.SwitchedOff);

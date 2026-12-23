@@ -199,37 +199,38 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         };
     }
 
-    [Fact]
-    public async Task CreateAsync_ARightClosedForANonRoutineReason_Is400NeedsStageChange_NothingCreated()
+    [Theory]
+    [InlineData("routine")]
+    [InlineData("non-routine")]
+    public async Task CreateAsync_ARightNamingAClosedReason_IsRefusedWriterOnly_NothingCreated(string kind)
     {
-        // Task 023 c4 slice C: the create cannot write the Decision Record, so it refuses with its own 400 code (not the 500
-        // ip_check_failed it was), naming the two-step route: create open, then close through the stage route.
+        // DEF-40 (c): the closed reason is the stage change's alone, so a right is created open (or Planned) and closed there. That covers the
+        // non-routine reason the create refused before (task 023 c4 slice C) and the routine one it used to accept.
         IpWorld();
         ClosedStageAndReasons();
 
-        var outcome = await Service().CreateAsync(RightRequestAtStage(IpStageClosed, IpReasonAbandoned), AsCaller(), CancellationToken.None);
+        var outcome = await Service().CreateAsync(
+            RightRequestAtStage(IpStageClosed, kind == "routine" ? IpReasonExpired : IpReasonAbandoned), AsCaller(), CancellationToken.None);
 
         outcome.Succeeded.Should().BeFalse();
-        outcome.Refusal!.Code.Should().Be(IpErrorCodes.NonRoutineCloseNeedsStageChange);
-        outcome.Refusal.Kind.Should().Be(RecordCreationRefusalKind.Invalid, "a 400 the client can act on, not a 500");
-        outcome.Refusal.Detail.Should().Contain("/api/ip/rights/{id}/stage").And.Contain("create the right open");
+        outcome.Refusal!.Kind.Should().Be(RecordCreationRefusalKind.BlockedColumn);
+        outcome.Refusal.Code.Should().Be(RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode);
+        outcome.Refusal.Detail.Should().Contain(IpStatusRules.ClosedReasonColumn);
         _creates.Should().NotContain(c => c.Table == IpFamilyInvariant.RightTable);
         _creates.Where(c => c.Table == IpFamilyInvariant.FamilyTable).Select(c => c.Id)
             .Should().BeSubsetOf(_deletedFamilies, "nothing is left written, not even a one-member family");
     }
 
     [Fact]
-    public async Task CreateAsync_ARightClosedForARoutineReason_IsCreatedClosed_Unchanged()
+    public async Task CreateAsync_ARightAtAClosingStageWithNoReason_IsStillRefused_SoNoCreateMakesAClosedRight()
     {
         IpWorld();
         ClosedStageAndReasons();
 
-        var outcome = await Service().CreateAsync(RightRequestAtStage(IpStageClosed, IpReasonExpired), AsCaller(), CancellationToken.None);
+        var outcome = await Service().CreateAsync(RightRequestAtStage(IpStageClosed), AsCaller(), CancellationToken.None);
 
-        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
-        var (_, _, rightFields) = _creates.Single(c => c.Table == IpFamilyInvariant.RightTable);
-        Text(rightFields, "sprk_lifecycle").Should().Be("659490003");
-        Text(rightFields, "sprk_st27state").Should().Be("659490003", "a Closed right's ST.27 state comes from the closed reason");
+        outcome.Refusal!.Code.Should().Be(IpErrorCodes.CloseWithoutReason);
+        _creates.Should().NotContain(c => c.Table == IpFamilyInvariant.RightTable);
     }
 
     // =====================================================================================

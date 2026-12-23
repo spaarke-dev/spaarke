@@ -193,6 +193,24 @@ public class IpFamilyWizardPreviewTests
             && !m.ConfirmationRequired);
     }
 
+    /// <summary>DEF-40 (c): a lifecycle the caller may not read is null in their read. It counts as open (only a readable Closed is not a duplicate), so
+    /// the member is refused on a one-per-office route and needs a confirmation on the others, whatever is stored.</summary>
+    [Fact]
+    public void ARightWhoseLifecycleCannotBeRead_CountsAsOpen_InTheDuplicateCheck()
+    {
+        var reference = Seed.Value;
+        var national = new IpFamilyWizardService.ExistingRight(Guid.NewGuid(), Pct, reference.Office("US").Id, reference.FilingType("US-PAT-NS").Id, null, null, null);
+        var divisional = new IpFamilyWizardService.ExistingRight(
+            Guid.NewGuid(), Provisional, reference.Office("CN").Id, reference.FilingType("XX-PAT-DIV").Id, null, null, null);
+
+        Compose(PctBasis(rights: [national]), "pct-national-phase", Members("US")).Single()
+            .Should().Match<IpFamilyWizardMemberPreview>(m => m.Status == IpWizardMemberStatus.CannotCreate
+                && m.ErrorCode == IpRefusalCodes.MemberDuplicateOpen && m.Duplicate!.ExistingRightId == national.Id);
+        Compose(Basis("XX-PAT-NP", "CN", Provisional, rights: [divisional]), "divisional", Members("CN")).Single()
+            .Should().Match<IpFamilyWizardMemberPreview>(m => m.Status == IpWizardMemberStatus.NeedsConfirmation && m.ConfirmationRequired
+                && m.Duplicate!.ExistingRightId == divisional.Id);
+    }
+
     [Fact]
     public void ASecondDivisionalFromOneParentAtOneOffice_IsCreatable_WithAPossibleDuplicateWarning_ThatNeedsConfirmation()
     {

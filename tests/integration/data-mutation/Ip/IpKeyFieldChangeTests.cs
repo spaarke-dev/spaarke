@@ -77,6 +77,37 @@ public partial class IpKeyFieldChangeTests
             .ReturnsAsync(() => new EntityCollection(Enumerable.Range(0, AppOnlyChildren).Select(_ => new Entity("sprk_ipright")).ToList()));
         _appOnly.Setup(e => e.RetrieveAsync("sprk_ipfilingtype_ref", MissingFilingType, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<Entity>(null!));
+        // DEF-40 (c): before any rule, who the caller is and their Write on the right, then the application's read of the stored status.
+        _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = Caller.ToString("D") };
+        ApplicationReadsTheStoredStatus(_appOnly, _caller, RightId);
+    }
+
+    /// <summary>The application's read of right <paramref name="id"/>: the row as stored (<see cref="ScriptedCaller.Rows"/>, never what a column
+    /// profile hides from the caller), in the SDK's types. Recorded among the caller's reads as <see cref="ApplicationRead"/>, for the order.</summary>
+    internal static void ApplicationReadsTheStoredStatus(Mock<IGenericEntityService> application, ScriptedCaller caller, Guid id) =>
+        application.Setup(e => e.RetrieveAsync("sprk_ipright", id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid right, string[] columns, CancellationToken _) =>
+            {
+                caller.Reads.Add(ApplicationRead);
+                return Task.FromResult(StoredAsApplication(caller, table, right, columns));
+            });
+
+    internal const string ApplicationRead = "[application read: the stored status]";
+
+    internal static Entity StoredAsApplication(ScriptedCaller caller, string table, Guid id, string[] columns)
+    {
+        columns.Should().BeEquivalentTo(["sprk_stageid", "sprk_lifecycle", "sprk_closedreasonid", "versionnumber"], "the comparison reads nothing else");
+        var stored = caller.Rows[$"sprk_iprights({id:D})"];
+        object? Of(string name) => stored.TryGetValue(name, out var value) ? value : null;
+        var row = new Entity(table, id) { ["versionnumber"] = Convert.ToInt64(stored["versionnumber"], System.Globalization.CultureInfo.InvariantCulture) };
+        // An empty column is absent from the SDK's row, as Dataverse returns it.
+        if (Of("_sprk_stageid_value") is string stage)
+            row["sprk_stageid"] = new EntityReference("sprk_ipstage_ref", Guid.Parse(stage));
+        if (Of("_sprk_closedreasonid_value") is string reason)
+            row["sprk_closedreasonid"] = new EntityReference("sprk_ipclosedreason_ref", Guid.Parse(reason));
+        if (Of("sprk_lifecycle") is { } lifecycle)
+            row["sprk_lifecycle"] = new OptionSetValue(Convert.ToInt32(lifecycle, System.Globalization.CultureInfo.InvariantCulture));
+        return row;
     }
 
     /// <summary>A filing type valid at the office TT only (a code list), for a patent, with no parent rule.</summary>
@@ -227,9 +258,9 @@ public partial class IpKeyFieldChangeTests
         return (new IpKeyFieldChange.FamilyMove(ownership.Object, _stamps.Restamper, Children(), null), reparents);
     }
 
-    private Task<IResult> ChangeWith(object body, IpKeyFieldChange.FamilyMove? move) =>
+    private Task<IResult> ChangeWith(object body, IpKeyFieldChange.FamilyMove? move, CancellationToken ct = default) =>
         IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
-            NullLogger.Instance, "trace-030", CancellationToken.None, move);
+            NullLogger.Instance, "trace-030", ct, move);
 
     [Fact]
     public async Task ApplyAsync_MovingARightToAnotherFamily_WritesTheFamilyAndItsStampOnce_InsideTheReparent_AndRestampsItsRows()
@@ -467,6 +498,7 @@ public partial class IpKeyFieldChangeTests
     {
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: "entitySize");
         _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = Stage.ToString("D");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = 659490001;
 
         Problem(await Change(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredFactMissing);
         _caller.Patches.Should().BeEmpty();
@@ -480,6 +512,7 @@ public partial class IpKeyFieldChangeTests
     {
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: "entitySize");
         _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = Stage.ToString("D");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = 659490000;
         _caller.Rows[$"sprk_ipstage_refs({Stage:D})"]["sprk_lifecycle"] = 659490000;
 
         (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
@@ -490,6 +523,7 @@ public partial class IpKeyFieldChangeTests
     {
         _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"] = FilingTypeRow("TEST-PAT-UP", requiredFacts: null, requiredLinks: "MADRID_BASIC");
         _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = Stage.ToString("D");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = 659490001;
 
         Problem(await Change(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredLinkMissing);
         _caller.Patches.Should().BeEmpty();
@@ -744,6 +778,46 @@ public partial class IpKeyFieldChangeTests
         written.RootElement.TryGetProperty("sprk_st27state", out _).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not a number")]
+    public async Task ApplyAsync_ARightWithAStageButNoReadableLifecycle_IsCheckFailed_BeforeAnyRule_AndWritesNothing(string? lifecycle)
+    {
+        // DEF-40 (c): the one read every IP change shares refuses it, so this change, the stage change and the base-date change all stop here.
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = Stage.ToString("D");
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = lifecycle;
+
+        Problem(await Change(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+
+        _caller.Patches.Should().BeEmpty();
+        _caller.Reads.Should().ContainSingle("only the right itself was read: no link, no rule");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not an id")]
+    public async Task ApplyAsync_ARightWithALifecycleButNoReadableStage_IsCheckFailed_BeforeAnyRule_AndWritesNothing(string? stage)
+    {
+        // The other direction: every writer sets the stage and the lifecycle together, so one without the other is not "no stage yet".
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = stage;
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = 659490000;
+
+        Problem(await Change(new { sprk_applicationnumber = "17/123,456" }), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed)
+            .ProblemDetails.Detail.Should().StartWith("The record has a lifecycle but its stage could not be read, so nothing was changed.");
+
+        _caller.Patches.Should().BeEmpty();
+        _caller.Reads.Should().ContainSingle("only the right itself was read: no link, no rule");
+    }
+
+    [Fact]
+    public async Task ApplyAsync_ARightWithNoStageAtAll_HasNoLifecycle_AndIsChangedAsUsual()
+    {
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["_sprk_stageid_value"] = null;
+        _caller.Rows[$"sprk_iprights({RightId:D})"]["sprk_lifecycle"] = null;
+
+        (await Change(new { sprk_applicationnumber = "17/123,456" })).Should().BeOfType<NoContent>();
+    }
+
     // ── Task 023 c4 slice C: the key-field change and a non-routine close ───────────────────────────────────────────────
 
     private static readonly Guid ClosedStage = Guid.Parse("a0230000-0000-4000-8000-0000000000b1");
@@ -807,13 +881,37 @@ public partial class IpKeyFieldChangeTests
             ["sprk_countryregion_ref"] = "sprk_countryregion_refs",
             ["sprk_ipstage_ref"] = "sprk_ipstage_refs",
             ["sprk_ipclosedreason_ref"] = "sprk_ipclosedreason_refs",
+            ["contact"] = "contacts",
+            ["systemuser"] = "systemusers",
         };
+
+        /// <summary>How Dataverse says the tables the stage change binds are owned (DEF-40 (c)). RetrievePrincipalAccess refuses every one of
+        /// them that is not user-owned (400 0x80040800); AppendTo there is the table's privilege. The other tables keep the plain answer.</summary>
+        private static readonly Dictionary<string, string> Ownership = new()
+        {
+            ["sprk_ipstage_ref"] = "OrganizationOwned",
+            ["sprk_ipclosedreason_ref"] = "OrganizationOwned",
+            ["systemuser"] = "BusinessOwned",
+            ["contact"] = "UserOwned",
+        };
+
+        /// <summary>The business unit every grant is anchored at and a <c>systemusers</c> row may name (<c>_businessunitid_value</c>).</summary>
+        public static readonly Guid RootBusinessUnit = Guid.Parse("a0230000-0000-4000-8000-0000000000bb");
+
+        /// <summary>Tables whose AppendTo privilege the caller does not hold.</summary>
+        public HashSet<string> NoAppendToPrivilege { get; } = new();
+
+        /// <summary>Answers or throws ahead of the script, by path; <c>null</c> lets the script answer.</summary>
+        public Func<string, DataverseUserResponse?>? OnGet { get; set; }
 
         public Dictionary<string, Dictionary<string, object?>> Rows { get; } = new();
 
         /// <summary>Records the caller may not append to (RetrievePrincipalAccess answers read only).</summary>
         public HashSet<Guid> NoAppendTo { get; } = new();
         public HashSet<string> Denied { get; } = new();
+
+        /// <summary>Right columns (their Web API names) a column profile keeps from the caller: null in their answer, with no error.</summary>
+        public HashSet<string> Masked { get; } = new();
         public HashSet<string> Missing { get; } = new();
         public List<string> Faulted { get; } = new();
         public List<string> Reads { get; } = new();
@@ -821,18 +919,47 @@ public partial class IpKeyFieldChangeTests
         public int PatchStatus { get; set; } = StatusCodes.Status204NoContent;
         public Action? OnPatch { get; set; }
 
+        /// <summary>The write's own answer (a failure without a status included); <c>null</c>: <see cref="PatchStatus"/> decides.</summary>
+        public DataverseUserResponse? PatchAnswer { get; set; }
+
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
         {
             Reads.Add(relativePath);
+            if (OnGet?.Invoke(relativePath) is { } scripted)
+                return Task.FromResult(scripted);
             if (relativePath.StartsWith("EntityDefinitions(LogicalName='", StringComparison.Ordinal))
             {
                 var table = relativePath["EntityDefinitions(LogicalName='".Length..relativePath.IndexOf('\'', "EntityDefinitions(LogicalName='".Length)];
-                return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { EntitySetName = EntitySets[table] })));
+                return Task.FromResult(DataverseUserResponse.Ok(200, Ownership.TryGetValue(table, out var ownership)
+                    ? JsonSerializer.SerializeToElement(new
+                    {
+                        EntitySetName = EntitySets[table],
+                        OwnershipType = ownership,
+                        PrimaryIdAttribute = table + "id",
+                        Privileges = new[] { new { PrivilegeType = "AppendTo", Name = "prvAppendTo" + table } },
+                    })
+                    : JsonSerializer.SerializeToElement(new { EntitySetName = EntitySets[table] })));
+            }
+
+            if (relativePath.Contains("RetrieveUserSetOfPrivilegesByNames", StringComparison.Ordinal))
+            {
+                var asked = Uri.UnescapeDataString(relativePath[(relativePath.IndexOf("@p1=", StringComparison.Ordinal) + 4)..]);
+                var held = Ownership.Keys.Where(t => asked.Contains($"\"prvAppendTo{t}\"", StringComparison.Ordinal) && !NoAppendToPrivilege.Contains(t));
+                return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
+                {
+                    RolePrivileges = held.Select(t => new { Depth = "Global", BusinessUnitId = RootBusinessUnit, PrivilegeName = "prvAppendTo" + t }),
+                })));
             }
 
             if (relativePath.Contains("RetrievePrincipalAccess", StringComparison.Ordinal))
             {
                 var target = Uri.UnescapeDataString(relativePath[(relativePath.IndexOf("@p1=", StringComparison.Ordinal) + 4)..]);
+                if (Ownership.Any(o => o.Value != "UserOwned" && target.Contains($"\"{EntitySets[o.Key]}(", StringComparison.Ordinal)))
+                {
+                    return Task.FromResult(DataverseUserResponse.Fail(400, DataverseUserClientErrorCodes.BadRequest,
+                        "0x80040800: the 'RetrievePrincipalAccess' method does not support entities of this type."));
+                }
+
                 var hidden = NoAppendTo.Any(id => target.Contains(id.ToString("D"), StringComparison.OrdinalIgnoreCase));
                 return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
                 {
@@ -847,12 +974,16 @@ public partial class IpKeyFieldChangeTests
                 return Task.FromResult(DataverseUserResponse.Fail(403, DataverseUserClientErrorCodes.AccessDenied, "No read."));
             if (Missing.Contains(row) || !Rows.TryGetValue(row, out var values))
                 return Task.FromResult(DataverseUserResponse.Fail(404, DataverseUserClientErrorCodes.NotFound, "Does not exist."));
+            if (Masked.Count > 0 && row.StartsWith("sprk_iprights(", StringComparison.Ordinal))
+                values = values.ToDictionary(v => v.Key, v => Masked.Contains(v.Key) ? null : v.Value);
             return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(values)));
         }
 
         public Task<DataverseUserResponse> PatchAsync(string relativePath, string jsonBody, long expectedVersion, CancellationToken cancellationToken)
         {
             OnPatch?.Invoke();
+            if (PatchAnswer is { } answer)
+                return Task.FromResult(answer);
             if (PatchStatus >= 400)
                 return Task.FromResult(DataverseUserResponse.Fail(PatchStatus, DataverseUserClientErrorCodes.BadRequest, "Precondition failed."));
             Patches.Add((relativePath, jsonBody, expectedVersion));

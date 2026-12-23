@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -75,29 +76,26 @@ internal static class IpBaseDateRule
     /// The right's two base dates (the columns <see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/> maps a code to). Fixed after create on
     /// every generic update path (<c>RecordTableRules.Ip.cs</c>, B4); changed only by the typed base-date change (<see cref="IpBaseDateChange"/>).
     /// </summary>
-    internal static readonly IReadOnlyList<string> BaseDateColumns =
-        [Engine.IpCreatingActionRaiser.FilingDateColumn, Engine.IpCreatingActionRaiser.NationalPhaseEntryDateColumn];
+    internal static readonly IReadOnlyList<string> BaseDateColumns = IpBaseDateMap.BaseDateColumns;
 
     /// <summary>The verdict, with the date column a <see cref="VerdictKind.BaseDateRequired"/> names.</summary>
     internal sealed record Verdict(VerdictKind Kind, string? DateColumn = null);
 
     /// <summary>
     /// The decision on a code that was read: <paramref name="hasDate"/> answers whether the right has a value in a date column. Pure; the one
-    /// place the code is mapped to its date (<see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/>).
+    /// place the code is mapped to its date (the shared <see cref="IpBaseDateMap"/>, which the registry's <see cref="IpBaseDateRequiredCheck"/> reads too).
     /// </summary>
     internal static Verdict Decide(string? actionCode, Func<string, bool> hasDate)
     {
         ArgumentNullException.ThrowIfNull(hasDate);
-        if (string.IsNullOrWhiteSpace(actionCode))
-            return new Verdict(VerdictKind.NoCode);
-        if (string.Equals(actionCode.Trim(), Engine.IpCreatingActionRaiser.NoActionSentinel, StringComparison.Ordinal))
-            return new Verdict(VerdictKind.Allowed);
-
-        var column = Engine.IpCreatingActionRaiser.BaseDateColumnOf(actionCode);
-        if (column is null)
-            return new Verdict(VerdictKind.UnknownCode);
-
-        return hasDate(column) ? new Verdict(VerdictKind.Allowed) : new Verdict(VerdictKind.BaseDateRequired, column);
+        var mapping = IpBaseDateMap.Resolve(actionCode);
+        return mapping.Kind switch
+        {
+            IpBaseDateMapKind.NoCode => new Verdict(VerdictKind.NoCode),
+            IpBaseDateMapKind.Exempt => new Verdict(VerdictKind.Allowed),
+            IpBaseDateMapKind.Column => hasDate(mapping.Column!) ? new Verdict(VerdictKind.Allowed) : new Verdict(VerdictKind.BaseDateRequired, mapping.Column),
+            _ => new Verdict(VerdictKind.UnknownCode),
+        };
     }
 
     /// <summary>Whether a derived status is ACTIVE: neither Planned nor Closed (the lifecycles the base-date rule and the raise wait on).</summary>
@@ -147,7 +145,7 @@ internal static class IpBaseDateRule
 
     /// <summary>The create path's pre-write rule over <see cref="CheckCreateAsync"/>: registered on the right after its checks, before the number.</summary>
     internal static readonly PreWriteRule CreateRule = IpRuleRow.Rule(
-        new NamedRule("IpActiveCreateBaseDate",
+        new NamedRule(IpBaseDateRequiredCheck.RuleCode,
             "spaarke-ip-module-r1 (owner decision 2026-12-17): a right created straight into an active stage (neither Planned nor Closed) needs " +
             "the base date its filing type's creating Action code names (filing date or national-phase entry date) and a filing type; the code " +
             "NONE needs no date; a code that cannot be read, is empty or names no known date fails closed. Create only."),

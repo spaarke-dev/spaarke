@@ -388,7 +388,7 @@ public class CompletionRegardingEvaluationTests
         {
             "noSource, another right's period key" => CompletionActionKey.For(Guid.NewGuid(), CompletionCode, 3),
             "noSource, another code's period key" => CompletionActionKey.For(Right, "US.TM.RENEWAL.OTHER", 3),
-            "noSource, a period past the last" => CompletionActionKey.For(Right, CompletionCode, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.MaxPeriod + 1),
+            "noSource, a period past the last" => CompletionActionKey.For(Right, CompletionCode, Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod + 1),
             _ => action.GetAttributeValue<string>(EngineEventColumns.IntentKey),
         };
 

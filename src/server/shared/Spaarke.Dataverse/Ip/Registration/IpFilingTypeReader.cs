@@ -74,7 +74,7 @@ public static class IpFilingTypeReader
     public const string StageTable = "sprk_ipstage_ref";
 
     /// <summary>The lifecycle option of a Planned stage (global choice <c>sprk_iplifecycle</c>: Planned, Pending, In force, Closed).</summary>
-    public const long PlannedLifecycle = 659490000;
+    public const long PlannedLifecycle = IpStatus.PlannedLifecycle;
 
     /// <summary>The columns a filing type is read with.</summary>
     public static readonly string[] FilingTypeColumns =

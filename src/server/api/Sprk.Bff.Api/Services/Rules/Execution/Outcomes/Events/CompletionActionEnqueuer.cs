@@ -521,10 +521,10 @@ internal static class CompletionRegarding
 
     /// <summary>
     /// Whether <paramref name="key"/> is <see cref="CompletionActionKey.For"/> of this right and type for a period IP can hold (1 to
-    /// <see cref="Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.MaxPeriod"/>).
+    /// <see cref="Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod"/>).
     /// </summary>
     internal static bool IsPeriodKey(string key, Guid rightId, string typeCode) =>
-        Enumerable.Range(1, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.MaxPeriod)
+        Enumerable.Range(1, Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod)
             .Any(period => string.Equals(CompletionActionKey.For(rightId, typeCode, period), key, StringComparison.Ordinal));
 
     /// <summary>

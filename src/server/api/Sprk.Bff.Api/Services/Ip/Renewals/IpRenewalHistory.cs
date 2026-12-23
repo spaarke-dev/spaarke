@@ -1,3 +1,5 @@
+using Spaarke.Dataverse.Ip;
+
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
 
 /// <summary>The stored values of a <c>sprk_iprenewal</c> row that decide whether, at which period and how far, it counts as renewal history.</summary>
@@ -32,8 +34,8 @@ internal interface IIpRenewalHistoryRow
 /// <c>createdonbehalfby</c> empty) AND that sit at a W3 id of this right (and design item). A row a person created natively is ignored
 /// entirely; users hold native Write on the table, so its stored values are not engine evidence. An unknown application identity
 /// (<see cref="Guid.Empty"/>) trusts nothing.</para>
-/// <para><b>At which period.</b> A row's period is the one its deterministic W3 id encodes (<see cref="IpRenewalPeriodRules.RowIdOf"/>,
-/// periods 1 to <see cref="IpRenewalPeriodRules.MaxPeriod"/> recomputed), never its stored number, so a user's native edit of the number
+/// <para><b>At which period.</b> A row's period is the one its deterministic W3 id encodes (<see cref="IpRenewalRowId.RowIdOf"/>,
+/// periods 1 to <see cref="IpRenewalRowId.MaxPeriod"/> recomputed), never its stored number, so a user's native edit of the number
 /// never moves it. An application row at NO W3 id is ignored (uac-r2 063a AGREE, follow-up 1): its stored period would be the only evidence,
 /// and that number is user-editable, as is <c>sprk_rightid</c> (a W3 row re-pointed from another right sits at no W3 id of this one).
 /// Onboarding's import writer (task 070) must give its rows a discriminator users cannot edit (for example a deterministic import-id

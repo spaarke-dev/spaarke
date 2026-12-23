@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using NodaTime;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -488,7 +489,7 @@ public class IpFactReadModelTests
     {
         // (a) A user natively edits the stored period number of W3's open row for period 4 to 9. The row's id still encodes period 4.
         var right = Fixtures.Stable("pat-ep-up");
-        var edited = new IpFactRenewal(right, 9, null, null) { Id = IpRenewalPeriodRules.RowIdOf(right, null, 4), CreatedBy = Fixtures.AppIdentity };
+        var edited = new IpFactRenewal(right, 9, null, null) { Id = IpRenewalRowId.RowIdOf(right, null, 4), CreatedBy = Fixtures.AppIdentity };
 
         var doc = Fixtures.Build("patent-family.json", "pat-ep-up", extraRenewals: [edited]);
 
@@ -529,7 +530,7 @@ public class IpFactReadModelTests
         };
         var paid3 = new IpRenewalRow
         {
-            Id = IpRenewalPeriodRules.RowIdOf(right, null, 3),
+            Id = IpRenewalRowId.RowIdOf(right, null, 3),
             CreatedBy = Fixtures.AppIdentity,
             ModifiedBy = Fixtures.AppIdentity,
             RightId = right,
@@ -578,7 +579,7 @@ public class IpFactReadModelTests
         var other = Fixtures.Stable("pat-us-ns");
         var moved = new IpFactRenewal(right, 7, IpFactCodes.OutcomePaid, new DateOnly(2026, 3, 1))
         {
-            Id = IpRenewalPeriodRules.RowIdOf(other, null, 7),
+            Id = IpRenewalRowId.RowIdOf(other, null, 7),
             CreatedBy = Fixtures.AppIdentity,
         };
 
@@ -915,7 +916,7 @@ public class IpFactReadModelTests
         /// W3 id counts).
         /// </summary>
         internal static IpFactRenewal AppRow(IpFactRenewal row) =>
-            row with { Id = IpRenewalPeriodRules.RowIdOf(row.RightId, null, row.PeriodNumber!.Value), CreatedBy = AppIdentity };
+            row with { Id = IpRenewalRowId.RowIdOf(row.RightId, null, row.PeriodNumber!.Value), CreatedBy = AppIdentity };
 
         private static List<IpPartyRules.OwnershipRow> OwnershipOf(
             JsonElement root, string familyKey, (bool IsRight, long Role, string Org, string From, string? To)[]? extra)

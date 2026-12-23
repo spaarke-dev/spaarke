@@ -36,7 +36,7 @@ public partial class IpStageChangeTests
     private bool FilingTypeCodeWasRead => _caller.Reads.Any(r => r.Contains($"sprk_ipfilingtype_refs({FilingType:D})?$select={CreatingCodeColumn}", StringComparison.Ordinal));
 
     [Fact]
-    public async Task BaseDate_PlannedToPending_WithNoDate_Is400BaseDateRequired_AndSendsNoPatch()
+    public async Task BaseDate_PlannedToPending_WithNoDate_Is400BaseDateRequired_AndWritesNothing()
     {
         NoBaseDate();
 
@@ -44,7 +44,7 @@ public partial class IpStageChangeTests
 
         var problem = Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
         problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right into an active stage. Nothing was changed.");
-        _caller.Patches.Should().BeEmpty("a refused move writes nothing");
+        _writes.Should().BeEmpty("a refused move writes nothing");
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
         IpErrorCodes.BaseDateRequired.Should().Be("ip_base_date_required");
@@ -57,7 +57,7 @@ public partial class IpStageChangeTests
 
         Problem(await Change(new { sprk_stageid = Granted.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
 
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     private const string FilingCode = "ASSET.FILING.RECORDED";
@@ -71,7 +71,7 @@ public partial class IpStageChangeTests
 
         (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         FilingTypeCodeWasRead.Should().BeTrue("the code names the date that is needed, so it is read even when a date is set");
     }
 
@@ -84,7 +84,7 @@ public partial class IpStageChangeTests
 
         (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public partial class IpStageChangeTests
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
 
         problem.ProblemDetails.Detail.Should().Contain("Set the filing date before moving the right into an active stage. Nothing was changed.");
-        _caller.Patches.Should().BeEmpty("the raise reads the filing date only, so this right would leave Planned and never be docketed");
+        _writes.Should().BeEmpty("the raise reads the filing date only, so this right would leave Planned and never be docketed");
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public partial class IpStageChangeTests
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
 
         problem.ProblemDetails.Detail.Should().Contain("Set the national-phase entry date before moving the right into an active stage. Nothing was changed.");
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact]
@@ -132,10 +132,10 @@ public partial class IpStageChangeTests
         var log = new IpCreatingActionRaiseTests.ListLogger<object>();
 
         var result = await IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(new { sprk_stageid = Filed.ToString("D") }),
-            _caller, _appOnly.Object, log, "trace-062c", CancellationToken.None, new FixedClock(Now));
+            _caller, _appOnly.Object, Access, log, "trace-062c", CancellationToken.None, new FixedClock(Now));
 
         Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
-        _caller.Patches.Should().BeEmpty("fail closed: nothing is written");
+        _writes.Should().BeEmpty("fail closed: nothing is written");
         var line = log.Entries.Should().ContainSingle(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning).Subject.Message;
         line.Should().Contain("ip_creating_action.unknown_code").And.Contain(RightId.ToString("D")).And.NotContain(code);
     }
@@ -150,7 +150,7 @@ public partial class IpStageChangeTests
 
         (await Change(new { sprk_stageid = Filed.ToString("D") })).Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         FilingTypeCodeWasRead.Should().BeTrue("with no date the code decides");
     }
 
@@ -166,10 +166,10 @@ public partial class IpStageChangeTests
         var log = new IpCreatingActionRaiseTests.ListLogger<object>();
 
         var result = await IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(new { sprk_stageid = Filed.ToString("D") }),
-            _caller, _appOnly.Object, log, "trace-062d", CancellationToken.None, new FixedClock(Now));
+            _caller, _appOnly.Object, Access, log, "trace-062d", CancellationToken.None, new FixedClock(Now));
 
         Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
-        _caller.Patches.Should().BeEmpty("fail closed: nothing is written");
+        _writes.Should().BeEmpty("fail closed: nothing is written");
         var line = log.Entries.Should().ContainSingle(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning).Subject.Message;
         line.Should().Contain("ip_creating_action.no_code").And.Contain(RightId.ToString("D"));
     }
@@ -181,7 +181,7 @@ public partial class IpStageChangeTests
 
         Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
 
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact]
@@ -200,7 +200,7 @@ public partial class IpStageChangeTests
         var result = await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") });
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         FilingTypeCodeWasRead.Should().BeFalse("a close is not a move out of Planned");
     }
 
@@ -211,7 +211,7 @@ public partial class IpStageChangeTests
 
         (await Change(new { sprk_stageid = ApprovedToFile.ToString("D") })).Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
     }
 
     [Fact]
@@ -222,7 +222,7 @@ public partial class IpStageChangeTests
 
         (await Change(new { sprk_stageid = Granted.ToString("D") })).Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
     }
 
     [Fact]
@@ -236,10 +236,10 @@ public partial class IpStageChangeTests
                 : ((IDataverseUserClient)_caller).GetAsync(path, ct));
 
         var result = await IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(new { sprk_stageid = Filed.ToString("D") }),
-            failing.Object, _appOnly.Object, NullLogger.Instance, "trace-062b", CancellationToken.None, new FixedClock(Now));
+            failing.Object, _appOnly.Object, Access, NullLogger.Instance, "trace-062b", CancellationToken.None, new FixedClock(Now));
 
         Problem(result, StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
-        _caller.Patches.Should().BeEmpty("fail closed: a check that cannot decide writes nothing");
+        _writes.Should().BeEmpty("fail closed: a check that cannot decide writes nothing");
     }
 
     [Fact]
@@ -250,11 +250,11 @@ public partial class IpStageChangeTests
 
         Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
 
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task BaseDate_APlannedRightWithADateButNoFilingType_Is400FilingTypeRequired_AndSendsNoPatch()
+    public async Task BaseDate_APlannedRightWithADateButNoFilingType_Is400FilingTypeRequired_AndWritesNothing()
     {
         // sprk_filingtypeid is not required on a right: the type decides which date the move needs, so the user must set it first.
         StoredRight["_sprk_filingtypeid_value"] = null;
@@ -262,7 +262,7 @@ public partial class IpStageChangeTests
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired);
 
         problem.ProblemDetails.Detail.Should().Be("Set the filing type before moving the right into an active stage. Nothing was changed.");
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
         FilingTypeCodeWasRead.Should().BeFalse("there is no filing type to read");
         IpErrorCodes.FilingTypeRequired.Should().Be("ip_filing_type_required");
     }
@@ -277,7 +277,7 @@ public partial class IpStageChangeTests
         var problem = Problem(await Change(new { sprk_stageid = Filed.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired);
 
         problem.ProblemDetails.Detail.Should().Contain("Set the filing type before moving the right into an active stage.");
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
     }
 
     [Fact]
@@ -302,7 +302,7 @@ public partial class IpStageChangeTests
     [Theory]
     [InlineData("FILED")]
     [InlineData("GRANTED")]
-    public async Task BaseDate_AClosedRightReopenedIntoAnActiveStage_WithoutTheDate_Is400BaseDateRequired_AndSendsNoPatch(string stage)
+    public async Task BaseDate_AClosedRightReopenedIntoAnActiveStage_WithoutTheDate_Is400BaseDateRequired_AndWritesNothing(string stage)
     {
         StoredClosed();
         NoBaseDate();
@@ -310,20 +310,20 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = (stage == "FILED" ? Filed : Granted).ToString("D") }, RaiserForStage());
 
         Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
-        _caller.Patches.Should().BeEmpty("a reopen into an active stage needs the base date, as leaving Planned does");
+        _writes.Should().BeEmpty("a reopen into an active stage needs the base date, as leaving Planned does");
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task BaseDate_AClosedRightReopenedWithNoFilingType_Is400FilingTypeRequired_AndSendsNoPatch()
+    public async Task BaseDate_AClosedRightReopenedWithNoFilingType_Is400FilingTypeRequired_AndWritesNothing()
     {
         StoredClosed();
         StoredRight["_sprk_filingtypeid_value"] = null;
 
         Problem(await Change(new { sprk_stageid = Granted.ToString("D") }), StatusCodes.Status400BadRequest, IpErrorCodes.FilingTypeRequired);
 
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
         FilingTypeCodeWasRead.Should().BeFalse("there is no filing type to read");
     }
 
@@ -336,7 +336,7 @@ public partial class IpStageChangeTests
 
         (await Change(new { sprk_stageid = Granted.ToString("D") })).Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         FilingTypeCodeWasRead.Should().BeFalse("only a move from a not-active lifecycle into an active one runs the base-date rule");
     }
 }

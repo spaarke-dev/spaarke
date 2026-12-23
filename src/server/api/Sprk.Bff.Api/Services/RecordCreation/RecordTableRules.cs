@@ -1262,9 +1262,12 @@ internal sealed record NamedRule
 /// caller may not read is checked to exist app-only and comes back with no values. Null: such a rule fails closed.</param>
 /// <param name="RecordTypes">Task 045d: the APP-ONLY reader of a table's <c>sprk_recordtype_ref</c> row. Null: such a rule
 /// fails closed.</param>
+/// <param name="ActingUser">spaarke-ip-module-r1: the caller's <c>systemuserid</c>, as the create resolved it before step 5, for a rule that
+/// names the caller on the row. Null: such a rule fails closed.</param>
 internal sealed record PreWriteRow(
     IDataverseUserClient Caller, string Table, DataverseWriteItemMapper.MappedItem Item,
-    InvoiceFamilyCoreRecordGuard.RecordLookup? Records = null, InvoiceFamilyCoreRecordGuard.RecordTypeLookup? RecordTypes = null);
+    InvoiceFamilyCoreRecordGuard.RecordLookup? Records = null, InvoiceFamilyCoreRecordGuard.RecordTypeLookup? RecordTypes = null,
+    Guid? ActingUser = null);
 
 /// <summary>
 /// Task 045d (owner ruling Q8 (a)): a pre-write rule's answer — a <see cref="PreWriteRefusal"/> (nothing is created), or the

@@ -1163,7 +1163,7 @@ internal sealed partial class RecordCreationService
         if (rule.PreWriteRules.Count > 0)
         {
             trace.Begin(RecordCreationStep.PreWriteRules);
-            var preWrite = await RunPreWriteRulesAsync(table, rule, user, item, noun, ct).ConfigureAwait(false);
+            var preWrite = await RunPreWriteRulesAsync(table, rule, user, callerSystemUserId, item, noun, ct).ConfigureAwait(false);
             if (preWrite.Refusal is { } preWriteRefusal)
                 return Decision.Refuse(preWriteRefusal);
 
@@ -2696,7 +2696,7 @@ internal sealed partial class RecordCreationService
     /// after step 5's AppendTo.
     /// </summary>
     private async Task<(RecordCreationRefusal? Refusal, IReadOnlyDictionary<string, object?> Columns)> RunPreWriteRulesAsync(
-        string table, RecordTableRule rule, IDataverseUserClient? user, DataverseWriteItemMapper.MappedItem item, string noun,
+        string table, RecordTableRule rule, IDataverseUserClient? user, Guid? actingUser, DataverseWriteItemMapper.MappedItem item, string noun,
         CancellationToken ct)
     {
         var columns = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -2713,7 +2713,7 @@ internal sealed partial class RecordCreationService
         // before. The catalog row stays app-only (it names no record's values).
         var row = new PreWriteRow(user, table, item,
             OwnedChildWrite.CallerDisplayRecords(_entities, OwnedChildWrite.CallerRecordDisplay(user)),
-            RecordTypeRowAsync);
+            RecordTypeRowAsync, actingUser);
         foreach (var preWrite in rule.PreWriteRules)
         {
             var result = await preWrite.Check(row, ct).ConfigureAwait(false);

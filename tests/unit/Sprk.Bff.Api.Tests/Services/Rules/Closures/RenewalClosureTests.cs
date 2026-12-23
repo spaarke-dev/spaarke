@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -587,7 +588,7 @@ public sealed class RenewalClosureTests
 
         (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15))).Refusal.Should().BeNull();
 
-        _r.StateReads.Select(r => r.Row).Should().Equal(IpRenewalPeriodRules.RowIdOf(ClosureTestRig.Right, null, period));
+        _r.StateReads.Select(r => r.Row).Should().Equal(IpRenewalRowId.RowIdOf(ClosureTestRig.Right, null, period));
         (_r.IpWrites, _r.PaidOnAtIp).Should().Be((1, new DateTime(2027, 1, 15)));
         _r.Rig.Claims.Rows.Keys.Should().Equal(KeyOf(period));
     }

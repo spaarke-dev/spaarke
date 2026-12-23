@@ -20,11 +20,16 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// names (ADR-044) or <c>null</c> to clear it; the IP type is its choice value; a number is printed text or <c>null</c>. The
 /// lifecycle is refused with <see cref="IpErrorCodes.LifecycleWrittenDirectly"/>; any other column (the derived identity
 /// columns, the reference number, anything else) with <see cref="IpErrorCodes.KeyChangeInvalid"/>; a family clear with
-/// <see cref="IpErrorCodes.FamilyMissing"/>. Other columns are edited as before, through the generic paths.</para>
+/// <see cref="IpErrorCodes.FamilyMissing"/>. A right's family is sent on its own: with any other field it is
+/// <see cref="IpErrorCodes.KeyChangeInvalid"/>. Other columns are edited as before, through the generic paths.</para>
 /// <para><b>As the caller.</b> The stored row is read and the change written through the caller's own client
 /// (<see cref="IDataverseUserClient"/>), so Dataverse applies their Read, Write, Append and AppendTo; a row they cannot read and a
 /// row that does not exist get one 404. The checks read the records the row names as the caller
 /// (<see cref="OwnedChildWrite.CallerDisplayRecords"/>).</para>
+/// <para><b>A right's stored status is confirmed first (DEF-40 (c), uac-r2 2026-12-22).</b> Before any rule, the caller's Write on the right (and
+/// Append when the change points a lookup at another record) is asked as the caller (<see cref="CallerWriteRefusalAsync"/>: one 403
+/// <c>record_creation.denied</c>), then the stage, lifecycle and closed reason their read returned are compared with the application's read of them
+/// (<see cref="StoredStatusRefusalAsync"/>). A family has none of the three, so its change asks neither.</para>
 /// <para><b>Identity.</b> The identity columns are derived again from the row as it will be (<see cref="IpIdentity.DeriveAsync"/>,
 /// the same derive as the create). The write is conditional on the row's version as read: a write in between answers 412 and
 /// nothing is written. A 412 with the row unchanged is the identity key (the change touches no other alternate key), refused with
@@ -175,12 +180,20 @@ internal static class IpKeyFieldChange
             }
         }
 
+        // A right's family is changed on its own (uac-r2, 2026-12-22), the family it already holds included: decided on the shape, before any read.
+        if (change.Count > 1 && change.ContainsKey(IpFamilyInvariant.FamilyColumn))
+        {
+            return (null, new ShapeRefusal(IpErrorCodes.KeyChangeInvalid,
+                "The family is changed on its own. Send the family change by itself, then the other changes."));
+        }
+
         return (change, null);
     }
 
     /// <summary>
-    /// Applies the key-field change to <paramref name="table"/> <paramref name="id"/> as the caller: shape, read, the IP checks on
-    /// the row as it will be, then one version-conditional write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
+    /// Applies the key-field change to <paramref name="table"/> <paramref name="id"/> as the caller: shape, read, for a right the caller's
+    /// Write (<see cref="CallerWriteRefusalAsync"/>) and the comparison of its stored status (<see cref="StoredStatusRefusalAsync"/>), the IP checks
+    /// on the row as it will be, then one version-conditional write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         string table, Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, ILogger logger,
@@ -199,12 +212,22 @@ internal static class IpKeyFieldChange
 
         // ── The stored row, as the caller (a row they cannot read and a missing row: one 404) ──────────────────────────
         // B4: a right's two base dates ride along on the row's JSON (never in the values the checks see), for the base-date rule on a new filing type.
-        var (stored, readFailure) = await ReadStoredAsync(entity, id, user, traceId, ct,
+        var (stored, readFailure) = await ReadStoredAsync(entity, id, user, logger, "[IP-KEY-CHANGE]", traceId, ct,
             entity == IpFamilyInvariant.RightTable ? IpBaseDateRule.BaseDateColumns : null).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
         var storedRow = stored!.Row;
         var version = stored.Version;
+
+        // ── A right: Write on it, asked as the caller, then its stored status compared with the application's read (DEF-40 (c)). Both come before
+        // any rule: the rules decide on that status, and a caller who could not make the change is told nothing about it ──────────────────────
+        if (entity == IpFamilyInvariant.RightTable)
+        {
+            if (await CallerWriteRefusalAsync(id, change!, stored, user, logger, traceId, ct).ConfigureAwait(false) is { } denied)
+                return denied;
+            if (await StoredStatusRefusalAsync(id, stored, entities, logger, "[IP-KEY-CHANGE]", traceId, ct).ConfigureAwait(false) is { } unconfirmed)
+                return unconfirmed;
+        }
 
         var values = new Dictionary<string, object?>(stored.Values, StringComparer.OrdinalIgnoreCase);
         foreach (var (column, value) in change!)
@@ -313,6 +336,7 @@ internal static class IpKeyFieldChange
         // caller's write inside it; then the restamper carries the stamp to every row filed under the right.
         var movedTo = MovedToFamily(entity, change, storedRow, fields);
         DataverseUserResponse written;
+        var writeSent = true;
         if (movedTo is { } newFamily)
         {
             patch[$"{IpFamilyInvariant.StampNavigationProperty}@odata.bind"] = $"/{IpFamilyInvariant.FamilyEntitySet}({newFamily:D})";
@@ -329,7 +353,7 @@ internal static class IpKeyFieldChange
             (IResult? Refused, DataverseUserResponse? Failure) moved;
             try
             {
-                moved = await MoveFamilyAsync(id, path, patch.ToJsonString(), version, newFamily, user, move, state, traceId, ct)
+                moved = await MoveFamilyAsync(id, path, patch.ToJsonString(), version, newFamily, user, move, state, logger, traceId, ct)
                     .ConfigureAwait(false);
             }
             finally
@@ -369,10 +393,18 @@ internal static class IpKeyFieldChange
             }
 
             written = moved.Failure;
+            writeSent = state.WriteAttempted;
         }
         else
         {
-            written = await user.PatchAsync(path, patch.ToJsonString(), version, ct).ConfigureAwait(false);
+            try
+            {
+                written = await user.PatchAsync(path, patch.ToJsonString(), version, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                written = NoAnswer(ex, id, logger, traceId);
+            }
         }
 
         if (written.IsSuccess)
@@ -398,7 +430,22 @@ internal static class IpKeyFieldChange
 
         logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id}: the write failed (status {Status}, {ErrorCode}) (traceId={TraceId})",
             entity, id, written.StatusCode, written.ErrorCode, traceId);
-        return written.StatusCode == StatusCodes.Status404NotFound ? NotFound(traceId) : CallerFailure(written, traceId);
+        if (written.StatusCode == StatusCodes.Status404NotFound)
+            return NotFound(traceId);
+
+        // A 5xx, a timeout, or no answer to a write that was sent may have landed: never "nothing was changed".
+        return writeSent && !WriteRefused(written.StatusCode) ? NotConfirmed(written, traceId) : CallerFailure(written, traceId);
+    }
+
+    /// <summary>Whether the write's own answer says it was refused, so wrote nothing: a 4xx that is not a timeout (408).</summary>
+    private static bool WriteRefused(int status) => status is >= 400 and < 500 and not StatusCodes.Status408RequestTimeout;
+
+    /// <summary>A write that got no answer (a fault or a timeout the caller did not cause), as the answer without a status the caller's client gives for
+    /// a failed transport, so it ends as <see cref="NotConfirmed"/>.</summary>
+    private static DataverseUserResponse NoAnswer(Exception ex, Guid id, ILogger logger, string traceId)
+    {
+        logger.LogError("[IP-KEY-CHANGE] {Id}: the write got no answer ({ExceptionType}) (traceId={TraceId})", id, ex.GetType().Name, traceId);
+        return DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.ServiceError, "The write got no answer.");
     }
 
     /// <summary>A stored row, as read for a change: its JSON, version, the values the checks decide on, and a right's link-type codes.</summary>
@@ -410,10 +457,16 @@ internal static class IpKeyFieldChange
     /// the row's version and owning team, and for a right its links (the required-link check asks for their link-type codes). Shared
     /// by the key-field change and the stage change (<see cref="IpStageChange"/>). The failure is the HTTP answer: a row the caller
     /// cannot read and a missing row are one 404; a read that did not answer is 500 <see cref="IpErrorCodes.CheckFailed"/>.
+    /// A right with a stage but no readable lifecycle, or a lifecycle but no readable stage, is that same 500 (DEF-40 (c), uac-r2 rulings
+    /// 2026-12-22): every writer sets the two together, so its status is not known and no change of it is decided (one Error line names the right
+    /// and the column that was not read, under <paramref name="logTag"/>, never a value). A right with neither is read as
+    /// one that has no stage yet; whether that is what is stored is <see cref="StoredStatusRefusalAsync"/>'s question, which every change of a right
+    /// asks after this read, once the caller's rights on it are confirmed.
     /// <paramref name="extraColumns"/> (task 062): plain column names also selected and left on <see cref="StoredRow.Row"/> only.
     /// </summary>
     internal static async Task<(StoredRow? Stored, IResult? Failure)> ReadStoredAsync(
-        string entity, Guid id, IDataverseUserClient user, string traceId, CancellationToken ct, IReadOnlyList<string>? extraColumns = null)
+        string entity, Guid id, IDataverseUserClient user, ILogger logger, string logTag, string traceId, CancellationToken ct,
+        IReadOnlyList<string>? extraColumns = null)
     {
         var fields = FieldsByTable[entity];
         var contextFields = entity == IpFamilyInvariant.RightTable ? ContextFields : [];
@@ -449,6 +502,18 @@ internal static class IpKeyFieldChange
         if (entity != IpFamilyInvariant.RightTable)
             return (new StoredRow(storedRow.Clone(), version, values, null), null);
 
+        // Every caller (stage, key-field, base-date) decides on whether the right is active: a stage without a lifecycle, or a lifecycle without a
+        // stage, cannot say, so it stops here, before any rule. (A null stage or lifecycle is not in values at all; an unreadable one neither.)
+        var hasStage = values.TryGetValue(IpClassificationRules.StageColumn, out var stage) && stage is Guid stageId && stageId != Guid.Empty;
+        if (hasStage != values.ContainsKey(IpStatusRules.LifecycleColumn))
+        {
+            logger.LogError("{Tag} {Id}: the right's stage and lifecycle were not both read; nothing was changed | Missing: {Column} (traceId={TraceId})",
+                logTag, id, hasStage ? IpStatusRules.LifecycleColumn : IpClassificationRules.StageColumn, traceId);
+            return (null, Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                (hasStage ? "The record has a stage but its lifecycle could not be read" : "The record has a lifecycle but its stage could not be read")
+                + ", so nothing was changed. Ask your administrator to check the record.", traceId));
+        }
+
         var links = await user.GetAsync(
                 $"sprk_iprightlinks?$select=_sprk_linktypeid_value&$expand=sprk_LinkTypeId($select=sprk_code)&$filter=_sprk_fromrightid_value eq {id:D}",
                 ct)
@@ -472,6 +537,117 @@ internal static class IpKeyFieldChange
                 .OfType<string>(),
         ];
         return (new StoredRow(storedRow.Clone(), version, values, linkCodes), null);
+    }
+
+    /// <summary>The stored status columns the rules decide on: a right's stage, lifecycle and closed reason.</summary>
+    private static readonly IReadOnlyList<string> StoredStatusColumns = [.. RuleContext.Select(c => c.Column)];
+
+    private const string VersionColumn = "versionnumber";
+
+    /// <summary>
+    /// DEF-40 (c) (uac-r2, 2026-12-22): the ONE comparison of the stage, lifecycle and closed reason the caller's read returned
+    /// (<paramref name="stored"/>) with the same columns read AS THE APPLICATION. A column-secured value the caller may not read comes back empty,
+    /// with no error, so the rules may run on the caller's read only when both reads agree. The stage change (inside its caller check), the
+    /// key-field change and the base-date change all ask it AFTER the caller's rights on the right are confirmed and before any rule or write.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Answers.</b> <c>null</c> when the versions and the three values are the same. A version that moved is the ordinary 409
+    /// <see cref="IpErrorCodes.ChangeConflict"/>. The same version with a different value is 500 <see cref="IpErrorCodes.CheckFailed"/>: the caller is
+    /// told only to ask an administrator to check the record, and the log names the right and the columns, never a value. A read that fails, returns no
+    /// row or returns no version is 500 <see cref="IpErrorCodes.CheckFailed"/> too. Nothing has been written when this answers.</para>
+    /// <para>The application's read is used here only: it reaches no rule and no answer. It requires the application to hold Read on all
+    /// three columns (its field-security profile; proved by the live step's <c>-Verify</c>).</para>
+    /// </remarks>
+    internal static async Task<IResult?> StoredStatusRefusalAsync(
+        Guid id, StoredRow stored, IGenericEntityService entities, ILogger logger, string logTag, string traceId, CancellationToken ct)
+    {
+        Microsoft.Xrm.Sdk.Entity? asApplication = null;
+        string? fault = null;
+        try
+        {
+            asApplication = await entities.RetrieveAsync(IpFamilyInvariant.RightTable, id, [.. StoredStatusColumns, VersionColumn], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            fault = ex.GetType().Name;
+        }
+
+        if (asApplication is null || ApplicationVersionOf(asApplication) is not { } version)
+        {
+            logger.LogError("{Tag} {Id}: the application could not read the right's stored status and version ({Reason}); nothing was changed (traceId={TraceId})",
+                logTag, id, fault ?? "no row or no version", traceId);
+            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "A check could not be completed, so nothing was changed.", traceId);
+        }
+
+        if (version != stored.Version)
+        {
+            logger.LogWarning("{Tag} {Id} refused before any rule: {Code} (traceId={TraceId})", logTag, id, IpErrorCodes.ChangeConflict, traceId);
+            return Problem(StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict,
+                "The record changed while this change was being checked, so nothing was changed. Reload it and try again.", traceId);
+        }
+
+        var different = StoredStatusColumns
+            .Where(c => !Equals(stored.Values.TryGetValue(c, out var asCaller) ? asCaller : null, ApplicationValue(asApplication, c)))
+            .ToList();
+        if (different.Count == 0)
+            return null;
+
+        logger.LogError("{Tag} {Id}: the caller's read of the right's stored status is not the application's; nothing was changed | Columns: {Columns} (traceId={TraceId})",
+            logTag, id, string.Join(",", different), traceId);
+        return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+            "The record could not be checked, so nothing was changed. Ask your administrator to check the record.", traceId);
+    }
+
+    /// <summary>An application-read status column in the shape <see cref="StoredRow.Values"/> holds it: a lookup's id, a choice as <see cref="long"/>,
+    /// <c>null</c> when empty. Any other type is returned as it is, so it equals nothing the caller's read can hold (fail closed).</summary>
+    private static object? ApplicationValue(Microsoft.Xrm.Sdk.Entity row, string column) =>
+        !row.Attributes.TryGetValue(column, out var value) ? null : value switch
+        {
+            Microsoft.Xrm.Sdk.EntityReference { Id: var target } => target,
+            Microsoft.Xrm.Sdk.OptionSetValue { Value: var option } => (long)option,
+            _ => value,
+        };
+
+    /// <summary>The version of an application-read row (<see cref="Microsoft.Xrm.Sdk.Entity.RowVersion"/>, else its <c>versionnumber</c>), or <c>null</c>.</summary>
+    private static long? ApplicationVersionOf(Microsoft.Xrm.Sdk.Entity row) =>
+        long.TryParse(row.RowVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var version) ? version
+        : row.Attributes.TryGetValue(VersionColumn, out var value) && value is long number ? number
+        : null;
+
+    /// <summary>
+    /// DEF-40 (c): Write on the right, asked AS THE CALLER before the comparison above and any rule, and Append too when the change points a lookup at
+    /// another record (what Dataverse asks at the write). <c>null</c> when held. Denied, unknown and faulted are the stage change's one 403
+    /// <c>record_creation.denied</c>. AppendTo on the records named, and the write itself, stay Dataverse's to decide.
+    /// </summary>
+    private static async Task<IResult?> CallerWriteRefusalAsync(
+        Guid id, IReadOnlyDictionary<string, object?> change, StoredRow stored, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+    {
+        var needed = AccessRights.Write;
+        if (change.Any(c => c.Value is Guid && !Equals(c.Value, stored.Values.TryGetValue(c.Key, out var was) ? was : null)))
+            needed |= AccessRights.Append;
+
+        string? fault = null;
+        try
+        {
+            var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+            if (me.Failure is null)
+            {
+                var rights = await CallerWriteAuthorization.RightsOnAsync(user, me.SystemUserId, EntitySetByTable[IpFamilyInvariant.RightTable], id, ct)
+                    .ConfigureAwait(false);
+                if (rights.HasFlag(needed))
+                    return null;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            fault = ex.GetType().Name;
+        }
+
+        logger.LogWarning("[IP-KEY-CHANGE] {Id} refused: {Code} | Needed: {Needed} | Fault: {Fault} (traceId={TraceId})",
+            id, RecordCreationRefusal.DeniedCode, needed, fault, traceId);
+        return Problem(StatusCodes.Status403Forbidden, RecordCreationRefusal.DeniedCode,
+            "Your permission to make this change could not be confirmed, so nothing was changed.", traceId);
     }
 
     /// <summary>
@@ -743,7 +919,7 @@ internal static class IpKeyFieldChange
     /// </summary>
     private static async Task<(IResult? Refused, DataverseUserResponse? Failure)> MoveFamilyAsync(
         Guid id, string path, string patchJson, long version, Guid newFamily, IDataverseUserClient user,
-        FamilyMove move, MoveState state, string traceId, CancellationToken ct)
+        FamilyMove move, MoveState state, ILogger logger, string traceId, CancellationToken ct)
     {
         var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
         if (me.Failure is { } whoAmIFailure)
@@ -759,7 +935,7 @@ internal static class IpKeyFieldChange
                 [new DataverseWriteItemMapper.MappedLookup(IpFamilyInvariant.FamilyColumn, IpFamilyInvariant.FamilyTable,
                     IpFamilyInvariant.FamilyEntitySet, newFamily)], ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             return (Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
                 "Nothing was changed: the permission check on the family could not be completed.", traceId), null);
@@ -799,12 +975,21 @@ internal static class IpKeyFieldChange
                 async token =>
                 {
                     state.WriteAttempted = true;
-                    var written = await user.PatchAsync(path, patchJson, version, token).ConfigureAwait(false);
+                    DataverseUserResponse written;
+                    try
+                    {
+                        written = await user.PatchAsync(path, patchJson, version, token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+                    {
+                        written = NoAnswer(ex, id, logger, traceId);
+                    }
+
                     if (!written.IsSuccess)
                     {
                         // Pass 2 (K4): a definite refusal (4xx: 403, 412, ...) wrote nothing, so nothing under the right needs
-                        // a restamp; a 5xx or no answer may have landed, so the restamp still runs.
-                        if (written.StatusCode is >= 400 and < 500)
+                        // a restamp; a 5xx, a timeout or no answer may have landed, so the restamp still runs.
+                        if (WriteRefused(written.StatusCode))
                             state.WriteAttempted = false;
                         throw new OwnedChildWrite.CallerWriteFailedException(written);
                     }
@@ -886,6 +1071,11 @@ internal static class IpKeyFieldChange
             _ => "Dataverse could not be reached, so nothing was changed. Try again in a few minutes.",
         }, traceId);
     }
+
+    /// <summary>A write that was sent and whose outcome is not known: <see cref="CallerFailure"/>'s status and code, with the base-date change's words.</summary>
+    private static IResult NotConfirmed(DataverseUserResponse failure, string traceId) =>
+        Problem(StatusCodes.Status503ServiceUnavailable, failure.ErrorCode ?? RecordCreationRefusal.UpstreamCode,
+            "The change could not be confirmed. Reload the record to see whether it was saved before trying again.", traceId);
 
     internal static IResult Problem(int status, string code, string detail, string traceId) =>
         Results.Problem(statusCode: status, title: status switch

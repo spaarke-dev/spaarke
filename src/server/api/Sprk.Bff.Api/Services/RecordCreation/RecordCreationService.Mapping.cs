@@ -851,7 +851,7 @@ internal sealed partial class RecordCreationService
 
         if (rule.PreWriteRules.Count > 0)
         {
-            var preWrite = await RunPreWriteRulesAsync(table, rule, user, stripped, noun, ct).ConfigureAwait(false);
+            var preWrite = await RunPreWriteRulesAsync(table, rule, user, displaced.Me, stripped, noun, ct).ConfigureAwait(false);
             if (preWrite.Refusal is { } preWriteRefusal)
                 return (preWriteRefusal, item, mappedValues, defaultColumns);
 

@@ -337,7 +337,7 @@ public class IpWritePathFoundationTests
     {
         var (change, refusal) = IpKeyFieldChange.ParseChange("sprk_ipright", Json($$"""
             {"sprk_officeid":"{{Office:D}}","sprk_iptype":100000001,"sprk_filingtypeid":"{{FilingType:D}}","sprk_applicationnumber":" 17/123,456 ",
-             "sprk_internationalnumber":"","sprk_familyid":"{{Family:D}}"}
+             "sprk_internationalnumber":""}
             """));
 
         refusal.Should().BeNull();
@@ -348,8 +348,12 @@ public class IpWritePathFoundationTests
             ["sprk_filingtypeid"] = FilingType,
             ["sprk_applicationnumber"] = "17/123,456",
             ["sprk_internationalnumber"] = null,
-            ["sprk_familyid"] = Family,
         });
+
+        // The family is the one key field changed on its own (DEF-40 (c), uac-r2 2026-12-22).
+        var (family, familyRefusal) = IpKeyFieldChange.ParseChange("sprk_ipright", Json($$"""{"sprk_familyid":"{{Family:D}}"}"""));
+        familyRefusal.Should().BeNull();
+        family.Should().BeEquivalentTo(new Dictionary<string, object?> { ["sprk_familyid"] = Family });
     }
 
     [Fact]
@@ -454,7 +458,7 @@ public class IpWritePathFoundationTests
     {
         RecordTableRules.Get("sprk_ipright").PreWriteRules.Should().Equal(
             IpFamilyInvariant.Rule, IpLinkRules.ParentRule, IpIdentity.Rule, IpClassificationRules.Rule, IpStatusRules.Rule,
-            IpBaseDateRule.CreateRule, IpReferenceNumberAllocator.Rule);
+            IpBaseDateRule.CreateRule, IpCreateApprovalRule.Rule, IpReferenceNumberAllocator.Rule);
         // Dateless active create (owner 2026-12-17): the base-date rule is the create's only; the key-field change never moves a stage.
         // The key-field change runs the same checks' cores, in the same order (one list, IpRightChecks).
         IpRightChecks.All.Select(c => c.Core).Should().Equal(

@@ -23,13 +23,19 @@ public static class IpInvariants
         new(IpNumbering.RightTable, 100, IpNumberCollisionCheck.Instance),
         new(IpNumbering.RightTable, 200, IpFamilyRequiredCheck.Instance),
         new(IpNumbering.RightTable, 300, IpClassificationCheck.Instance),
+        new(IpNumbering.RightTable, 400, IpBaseDateRequiredCheck.Instance),
+        new(IpNumbering.RightTable, 900, IpLookupIdCheck.Instance),
         new(IpLinks.LinkTable, 100, IpLinkDerivation.Instance),
         new(IpLinks.LinkTable, 100, IpLinkCheck.Instance),
+        new(IpLinks.LinkTable, 900, IpLookupIdCheck.Instance),
         new(IpParties.InventorLinkTable, 100, IpPartyRowCheck.Instance),
         new(IpParties.InventorLinkTable, 200, IpInventorOrderCheck.Instance),
+        new(IpParties.InventorLinkTable, 900, IpLookupIdCheck.Instance),
         new(IpParties.OwnershipTable, 100, IpPartyRowCheck.Instance),
+        new(IpParties.OwnershipTable, 900, IpLookupIdCheck.Instance),
         new(IpClassDesign.ClassTable, 100, IpClassDesignCheck.Instance),
         new(IpClassDesign.DesignItemTable, 100, IpClassDesignCheck.Instance),
+        new(IpRenewalRowIdCheck.Table, 100, IpRenewalRowIdCheck.Instance),
     ];
 }
 

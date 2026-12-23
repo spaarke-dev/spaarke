@@ -23,15 +23,16 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <c>sprk_nationalphaseentrydate</c>, each a date as <c>yyyy-MM-dd</c> or <c>null</c> (cleared). Any other column, a column named twice, an empty
 /// body, another value or a date before 1753-01-01 (the earliest Dataverse stores) is 400 <see cref="IpErrorCodes.KeyChangeInvalid"/>.</para>
 /// <para><b>The rule.</b> Setting a date (a first date, or a corrected one after the creating Action was raised) is always allowed. Clearing a date
-/// of a right that is active (stored lifecycle neither Planned nor Closed, or a stored stage with no readable lifecycle) reads its filing type's
+/// of a right that is active (stored lifecycle neither Planned nor Closed; a stage with no readable lifecycle is refused at the read) reads its filing type's
 /// creating-Action code AS THE CALLER and decides with <see cref="IpBaseDateRule.Decide"/> on the right as it will be: clearing the date the code
 /// needs is 400 <see cref="IpErrorCodes.BaseDateRequired"/>; clearing the other date is allowed; no filing type is 400
 /// <see cref="IpErrorCodes.FilingTypeRequired"/>; a code that cannot be read, is empty or names no known date is 500
 /// <see cref="IpErrorCodes.CheckFailed"/>. A Planned, Closed or stageless right may have either date cleared.</para>
 /// <para><b>Checked as the caller, written as the app.</b> The stored right is read as the caller (<see cref="IpKeyFieldChange.ReadStoredAsync"/>:
 /// a row they cannot read is the one 404); Write on the right is asked as the caller (<see cref="CallerRecordAccessProbe"/>, OBO
-/// RetrievePrincipalAccess, as the stage change's non-routine close asks it): a denial is 403, an unknown answer 500
-/// <see cref="IpErrorCodes.CheckFailed"/>, nothing written. The write is the application's, the two date columns only, conditional on the row
+/// RetrievePrincipalAccess, the probe the stage change asks too): a denial is 403, an unknown answer 500
+/// <see cref="IpErrorCodes.CheckFailed"/>, nothing written. The stored stage, lifecycle and closed reason are then compared with the application's
+/// read of them (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), before the rule. The write is the application's, the two date columns only, conditional on the row
 /// version read in this request (<see cref="IGenericEntityService.UpdateIfRowVersionMatchesAsync"/>): a stage change (itself version-conditional)
 /// committed in between moves the version, so this change answers 409 <see cref="IpErrorCodes.ChangeConflict"/> and writes nothing, and the
 /// reverse holds for the stage change. The two cannot interleave.</para>
@@ -120,8 +121,8 @@ internal static class IpBaseDateChange
     private static IpKeyFieldChange.ShapeRefusal Invalid(string detail) => new(IpErrorCodes.KeyChangeInvalid, detail);
 
     /// <summary>
-    /// Changes right <paramref name="id"/>'s base dates: shape, the caller's read, the caller's Write, the rule on a clear, then one
-    /// version-conditional application write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
+    /// Changes right <paramref name="id"/>'s base dates: shape, the caller's read, the caller's Write, the comparison of the stored status
+    /// (<see cref="IpKeyFieldChange.StoredStatusRefusalAsync"/>), the rule on a clear, then one version-conditional application write. The HTTP result (204, or ProblemDetails with an <c>ip_</c> code).
     /// </summary>
     internal static async Task<IResult> ApplyAsync(
         Guid id, JsonElement body, IDataverseUserClient user, IGenericEntityService entities, WriteAccess? access, ILogger logger, string traceId,
@@ -135,13 +136,17 @@ internal static class IpBaseDateChange
 
         // ── The stored right, as the caller (a row they cannot read and a missing row: one 404) ──────────────────────────
         var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(
-            IpFamilyInvariant.RightTable, id, user, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
+            IpFamilyInvariant.RightTable, id, user, logger, Tag, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
 
         // ── Write on the right, asked as the caller, before anything is decided or written ───────────────────────────
         if (await CallerWriteRefusalAsync(id, access, logger, traceId, ct).ConfigureAwait(false) is { } denied)
             return denied;
+
+        // ── The stored status the rule decides on, compared with the application's read of it (DEF-40 (c)) ─────────────────────
+        if (await IpKeyFieldChange.StoredStatusRefusalAsync(id, stored!, entities, logger, Tag, traceId, ct).ConfigureAwait(false) is { } unconfirmed)
+            return unconfirmed;
 
         // ── The rule: only a clear of an active right's date is checked; a set is always allowed ───────────────────────
         var cleared = change!.Cleared;

@@ -21,9 +21,12 @@
 | DEF-15 | A right's own family copy is not re-derived outside the BFF; `sprk_familyid` not form-locked (task 030) | to file | OPEN: IP forms task + uac-r2 reconciliation |
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
+| DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
+| DEF-47 | Record a renewal period as Not payable or Cancelled | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4475 |
+| DEF-48 | IP writes other than stage, base date and key fields: say when a change could not be confirmed; own answer on a read timeout; one approver on a create at every stage | IP module. Before the first customer | #4491 |
 | DEF-40 | Native writes to sprk_ipright bypass the BFF's stage, key-field and base-date rules (dateless slice review) | IP module; uac-r2 reviews (c) with two Opus passes. Blocks the module merge | #4405 |
 | DEF-38 | sprk_iprenewal engine and decision columns writable only by the BFF (task 063) | IP module after #4228 | #4395 |
-| DEF-37 | Re-raise sweep for creating Actions that did not reach the rules engine (task 062) | IP module | #4390 |
+| DEF-37 | Re-raise sweep for creating Actions that did not reach the rules engine (task 062) and for renewal completions (before automatic renewals are switched on) | IP module | #4390 |
 | DEF-36 | IP Right form trademark/design gaps: language, dates by type, goods text in class view, DesignFacts section (task 054) | IP module (forms) | #4115 |
 | DEF-35 | IP create wizard: family lookup cannot search by reference number (task 042) | IP module (wizard / lookups) | #4097 |
 | DEF-34 | International-number identity keys still office-blind outside WO (PCT/ at national offices, Madrid IR); follows DEF-27 | IP module (before onboarding imports with international-only rights) | #4091 |
@@ -468,6 +471,8 @@ A creating Action written but not accepted by the engine (Unavailable, or the re
 
 **Suggested fix**: an ADR-036 scheduled sweep that only re-raises existing Actions, under uac-r2's amended criterion. It must not create Actions; it reports dated rights with no Action, and repairs `ip_creating_action.id_foreign` rows. It needs uac-r2 review before its caller-pin entry. **Blockers**: 062 merged.
 
+**Also covers renewal completions (2026-12-22, contract section 2.4).** IP raises a completion only after its write has committed. A raise that does not reach the engine must be sent again: the sweep re-raises every recorded outcome of the kinds IP itself raises (the standing path, the payment route and the lapse sweep). A repeat is safe on the engine side. **Required before automatic renewals are switched on**, with 064b and 064f.
+
 ## DEF-38: sprk_iprenewal engine and decision columns writable only by the BFF (from task 063)
 
 **Found**: 2026-12-17, uac-r2 on task 063 (option b: generic PATCH as user). **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4395. **Status**: Open. **Urgency**: medium; known limit accepted by uac-r2. **Blockers**: #4228.
@@ -661,4 +666,41 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 - The same merge holds the engine handler's first use, and IP makes that edit (rules-engine-r1's OK, 2026-12-22): only the state read just before the call, inside `RaiseRenewalHandler.ApplyAsync`. Base it on engine 405c, whose `ResultOf` ends the run Failed on a final Unavailable. Add one test there: `ip_renewal.changed` on an earlier delivery is retried; on the final one the run ends Failed with that code. 405n then moves the read and the call into its guard.
 - uac-r2 reviews the change before it merges.
 
+**Service start date, conditions from uac-r2's AGREE on 064c-1 (dedc0288b9, 2026-12-22).**
+- For 064c-3 and the switch-on list: no service start date is set on real data until 064c-3 (the re-judge job) is live. 064c-3 judges a stored standing pay again when the service start changes.
+- Before the switch: W5 and the engine's planner compare the service start with the same due date. Settled 2026-12-22 (uac-r2, rules-engine-r1): the date stored on the renewal row, rolled to a working day. W5 does this already; the planner changes in 405f. Shared case `service-start-between-unrolled-and-rolled-due`.
+
+**W3 "would create" read, 2026-12-22 (rules-engine-r1, for engine 405s "Plan this period again"; before the renewal switch).** A read-only answer from W3: would it create the row for this right, design item and period now? Yes, or no with W3's own code.
+- Built with `IpRenewalRowState`, same files. It runs the write's own checks in the same order (shape, right, scope, `IpRenewalPeriodRules.Decide`) from one shared method, never a copy, and writes nothing.
+- Input: the same `IpRenewalPeriod` the write takes, because shape is part of the decision. A failed read is Unavailable, never a yes.
+- A yes holds only at the time of the read; the write still decides.
+- Tests: for each refusal code, the read and the write give the same answer; no write is sent.
+- rules-engine-r1 says uac-r2 agreed the shape of 405s. It starts after 405h, 405l, 405m, 405n and 405o.
+
 **Lookup ids, follow-up (uac-r2, optional):** a guard that fails when an IP rule reads a lookup through `Id(...)` that is neither in `IpLookupIdCheck.ColumnsByTable` nor in a short list of rules that require it themselves. Take it with the one-history slice.
+
+## DEF-46: a checked way to correct a renewal record the daily check reports (https://github.com/spaarke-dev/spaarke/issues/4474)
+
+Asked by rules-engine-r1, 2026-12-22; it reports that uac-r2 agrees IP owns it. For a period whose record is not the application's, or a history that can't be read. No route exists today. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after the one-history slice.
+
+Also covers a period whose record no longer exists (rules-engine-r1, same day): the correction puts the record or its result back. Until then the engine's 405s refuses to plan that period again if the record may have held a result.
+
+**Who sees an unreadable renewal history, and what they do (uac-r2's question, 2026-12-22).** W3 and W5 answer `ip_renewal.history_unreadable` and log one warning. The daily check shows it for the right as "Renewal history can't be read", with the rows; its fingerprint includes that state, so a corrected right gets a new attempt. Proposed: the paralegal is told, and an administrator corrects (owner question, open). A row whose right, design item or period number was changed is corrected by restoring that value. A row of another application needs the route of this item. Automatic renewals stay off until the daily check is live.
+
+**Office zone for the lapse date (2026-12-22; agreed with rules-engine-r1).** The lapse sweep (064f) and the close of a move away from Abandon judge the lapse date in `sprk_officetimezone`. rules-engine-r1 reports that many renewal rules of its full draft name no calendar, so those periods have no zone. By the ruled fail-safe, such a right is never lapsed by the sweep and its Abandon stays reversible. 064f therefore needs a zone for every office it is to lapse rights at. W3 does not rewrite an Abandoned row, so the zone must be there before the decision. The engine supplies it: its task 405w puts a time zone per office in the release, used when a rule names no calendar. IP adds no column. 405w comes before 064f and is a condition for switching automatic renewals on; its shape goes to IP and uac-r2 first. The UTC date is never used to judge whether a lapse date has passed.
+
+**Two more conditions for the switch (uac-r2, 2026-12-22).** (1) An unknown `renewalScope` value must reach the engine as its own code, as the instruction's does (`IpFactReadModel`); built as contract 1.8.0 on ip-r1/renewal-scope-unknown (2026-12-22, not merged); the engine's review item is its task 405x. (2) Field security on `sprk_paidon` and `sprk_pipeline` is live.
+
+## Live checks before automatic renewals are switched on
+
+Read only, on DEV, in uac-r2's session, on the owner's go (uac-r2, 2026-12-22). Ask uac-r2 for the run after renewal history slice 2 is merged.
+1. The one renewal query of `IpRenewalHistorySource.ReadRowsAsync` with 200 and with 400 ids answers, in one page.
+2. How Dataverse fills `createdby` and `createdonbehalfby` for each kind of impersonation. DEV must already hold such rows; creating one is a write and a separate go.
+
+## DEF-47: record a period as Not payable or Cancelled (https://github.com/spaarke-dev/spaarke/issues/4475)
+
+Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` and close the period, but no route sets them. Paid by another channel comes with engine 405b part 2. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after DEF-46's or together with it.
+
+## DEF-48: consistent answers when a change could not be confirmed (https://github.com/spaarke-dev/spaarke/issues/4491)
+
+Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, section 6). The issue lists each write and read. Required before the first customer; not for DEV.

@@ -91,7 +91,18 @@ public static class IpRuleFacts
     /// right. The host supplies it (onboarding: the rows of the same released batch). Absent = none staged.
     /// </summary>
     public static readonly ReferenceFactKind<IpClassDesignKey, IpClassDesignRows> StagedClassDesignRows = new("ip.staged-class-design-rows");
+
+    // ── DEF-40: the base-date rule ───────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// A filing type's creating Action code (<c>sprk_creatingactioncode</c>), keyed by the filing type's id: the code the base-date rule maps
+    /// to the base date a right in an active stage needs (<see cref="IpBaseDateMap"/>).
+    /// </summary>
+    public static readonly ReferenceFactKind<Guid, IpCallerRead<IpCreatingActionCode>> FilingTypeCreatingAction = new("ip.filing-type-creating-action");
 }
+
+/// <summary>A filing type's creating Action code; <c>null</c> when the filing type was read and has none (a missing value, never the exemption).</summary>
+public sealed record IpCreatingActionCode(string? Code);
 
 /// <summary>A right's IP type (<c>sprk_iptype</c>); <c>null</c> when the right was read but has none readable.</summary>
 public sealed record IpRightIpType(long? IpType);
