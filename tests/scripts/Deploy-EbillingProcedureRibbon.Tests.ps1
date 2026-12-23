@@ -67,6 +67,44 @@ Describe 'Deploy-EbillingProcedureRibbon: the script and the checked-in diff agr
         }
     }
 
+    It '<table>: the button shows on every saved record, also on a form the user can only read' -ForEach @(@{ table = 'sprk_procedure' }, @{ table = 'sprk_procedureversion' }) {
+        $rules = @((Get-Diff $table).SelectNodes("//RuleDefinitions/DisplayRules/DisplayRule[@Id='sprk.$table.FormExisting.DisplayRule']/*"))
+        $rules.Count | Should -Be 1
+        # State="Existing" is false on a read-only form (form type 3), and nobody has Write on a version, so it hid the button from everyone.
+        $rules[0].OuterXml | Should -Be '<FormStateRule State="Create" InvertResult="true" />'
+    }
+
+    It 'sprk_procedure hides the platform New everywhere it can show: the locked form has no field to fill in' {
+        $hidden = @((Get-Diff 'sprk_procedure').SelectNodes('//CustomActions/HideCustomAction') | ForEach-Object { $_.GetAttribute('Location') } | Sort-Object)
+        $hidden | Should -Be @('Mscrm.Form.sprk_procedure.NewRecord', 'Mscrm.Form.sprk_procedure.SaveAndNew', 'Mscrm.HomepageGrid.sprk_procedure.NewRecord',
+            'Mscrm.SubGrid.sprk_procedure.AddNewStandard', 'Mscrm.SubGrid.sprk_procedure.NewRecord')
+    }
+
+    It '<table>: the check passes only with the button, its function, the checked-in display rule and no hidden button left' -ForEach @(@{ table = 'sprk_procedure' }, @{ table = 'sprk_procedureversion' }) {
+        $v = Get-Values $table; $diffXml = Get-Diff $table
+        foreach ($n in 'ButtonId', 'CommandId', 'Library', 'FunctionName') { Set-Variable -Name $n -Value $v[$n] }
+        $SourceDiff = 'RibbonDiff.xml'
+        foreach ($f in 'ConvertTo-Canonical', 'Test-Applied') {
+            . ([scriptblock]::Create(($script:Ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $f }, $true)).Extent.Text)) }
+        foreach ($n in 'RuleId', 'sourceRule', 'HiddenIds', 'Superseded') {
+            . ([scriptblock]::Create(($script:Ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -eq $n } | Select-Object -First 1).Extent.Text)) }
+
+        $good = $diffXml.OuterXml
+        Test-Applied ([xml]$good) | Should -BeNullOrEmpty
+        $old = $good.Replace('<FormStateRule State="Create" InvertResult="true" />', '<FormStateRule State="Existing" />')
+        $old | Should -Not -Be $good
+        Test-Applied ([xml]$old) | Should -Match 'display rule .* is not the checked-in one'
+        $HiddenIds.Count | Should -BeGreaterThan 0
+        Test-Applied ([xml]$good.Replace('</CustomActions>', "<Button Id=`"$($HiddenIds[-1])`" /></CustomActions>")) | Should -Match ([regex]::Escape($HiddenIds[-1]))
+        Test-Applied ([xml]$good.Replace($v.FunctionName, 'Other.fn')) | Should -Match 'calls Other.fn'
+        Test-Applied ([xml]'<RibbonDefinitions />') | Should -Match 'not in the effective ribbon'
+
+        # Only our own first release of the rule may be replaced; any other stored definition is still drift.
+        $canonical = { param($text) ConvertTo-Canonical ([xml]$text).SelectSingleNode("//RuleDefinitions/DisplayRules/DisplayRule[@Id='$RuleId']") }
+        $Superseded[$RuleId] -contains (& $canonical $old) | Should -BeTrue
+        $Superseded[$RuleId] -contains (& $canonical $good.Replace('State="Create"', 'State="ReadOnly"')) | Should -BeFalse
+    }
+
     It 'refuses (exit 2, nothing changed) on a library without the function, a missing icon, a missing page, a missing group, stored drift and lost rows' {
         foreach ($needle in @('REFUSED: the web resource', 'REFUSED: the icon web resource', 'REFUSED: the Procedures page web resource', 'REFUSED: the target group', "REFUSED: dev's stored ribbon", 'REFUSED: $Table carries stored ribbon customizations')) {
             $i = $script:ScriptText.IndexOf($needle)
