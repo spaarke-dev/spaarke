@@ -9,16 +9,16 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
-| **Status** | PRs #4460 and #4470 merged, NOT live; uac-r2 started the build 97 deploy (edd015abb0) 2026-12-23. ISS-083 (#4465) is PR #4506: CI clean (logs read, 0 Failed), reviews asked of uac-r2 and ontology-r1 2026-12-23 |
-| **Next Action** | (1) PR #4506, head 15fdecd24c30baef990f058f29554f9427429e93: wait for both reviews, fix findings, then ask the owner's go to merge. (2) No live tests until uac-r2's LIVE notice for build 97; then the role step in uac-r2's session, then the owner's retest (checklist AT) |
+| **Status** | Build 97 (edd015abb0, holds #4460 and #4470) LIVE on dev since 2026-12-23 13:13:26Z (uac-r2; gate result to follow). ISS-083 (#4465) is PR #4506: CI clean, ontology-r1 AGREE, uac-r2's review running |
+| **Next Action** | (1) PR #4506, head 15fdecd24c30baef990f058f29554f9427429e93 (keep it still): uac-r2's review, fix findings, then the owner's go to merge. (2) Owner's retest of checklist AT, Guideline Procedure only. (3) Rate card role step in uac-r2's session: script Deploy-EbillingBillingAdminRole.ps1 at edd015abb0; `-WhatIf`, then a PLAIN run applies (there is no -Apply switch), then `-Verify` |
 
 **Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
 
 ## Open work
 
-- **PR #4460 (ISS-082, #4452)** MERGED as 603949dc896408e9b42c3c72fe55aa2b076eb0b8 on the owner's go; uac-r2 has the SHA (build 97). NOT live. #4452 stays open until it is checked on DEV.
-- **PR #4470 (ISS-084, #4466)** MERGED as ca078b4984db2016b05ecf451d63fc56c8705fd5 by ontology-r1, on the owner's go given in its session; uac-r2 has the SHA (build 97). NOT live. #4466 stays open until it is checked on DEV.
-  - Then the live role step in uac-r2's session (dry run, `-Apply` on the owner's go there, `-Verify`), once build 97 runs on dev. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
+- **PR #4460 (ISS-082, #4452)** MERGED as 603949dc896408e9b42c3c72fe55aa2b076eb0b8 on the owner's go; LIVE in build 97. #4452 stays open until it is checked on DEV.
+- **PR #4470 (ISS-084, #4466)** MERGED as ca078b4984db2016b05ecf451d63fc56c8705fd5 by ontology-r1, on the owner's go given in its session; LIVE in build 97. #4466 stays open until it is checked on DEV.
+  - Then the live role step in uac-r2's session (`-WhatIf`, a plain run on the owner's go there, `-Verify`), once build 97 runs on dev. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
 - **ISS-083 (#4465)** OWNER DECISION 2026-12-23: "leave and warn", plus a billing administrator can delete an unused Draft card; the publish refusal is to be fixed in this session. One PR, server and page:
   - Version publish (Rate card Procedure): 409 when no Published rate applies in the version's window, or when Published rates conflict. Conflict = `RateCardResolver` answers Ambiguous (same code as billing).
   - Card publish: refused when it would conflict with the version's other Published cards (a Published card cannot be withdrawn, so a conflict would be a dead end).

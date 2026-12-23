@@ -377,7 +377,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 
 
 
-## AT. Procedures page: create, version, file, draft, publish (task 196; ISS-080 PR #4443, ISS-082 PR #4460): NOT READY, neither fix is on dev
+## AT. Procedures page: create, version, file, draft, publish (task 196; ISS-080 PR #4443, ISS-082 PR #4460): READY, both fixes are live on dev in build 97 since 2026-12-23 13:13Z
 
 Sign in as a billing administrator who is not homed in the root business unit (Test User 1). A user in the root unit is refused by design.
 
