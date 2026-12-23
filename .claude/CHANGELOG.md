@@ -9,7 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 ---
 ###### 2026-12-23 - Prompt-audit fixes (prune group 4)
 
-From `/doctor prompt-audit` (`projects/claude-code-autonomy-r1/notes/prompt-audit-2026-12.md`). Root `CLAUDE.md` 222 bytes ("Sonnet 5" is now "Sonnet"), no new lines.
+From `/doctor prompt-audit` (`projects/claude-code-autonomy-r1/notes/prompt-audit-2026-12.md`). Root `CLAUDE.md` -2 bytes ("Sonnet 5" is now "Sonnet"), no new lines.
 
 - **`task-execute`**: Steps 4, 4a, 8.5 and 9.5 no longer say MANDATORY / NOT optional; the Step 0.5 rigor table decides their depth, as it always claimed to.
 - **12 files deleted from `.claude/commands/`**: each had a skill of the same name, and the skill wins (Claude Code docs), so they were never loaded. `/project-status` stays and gets a description.
