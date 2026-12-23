@@ -906,7 +906,9 @@ Describe 'The owner rule is the C# rule (task 171, D-197)' {
         foreach ($pair in @(@('NameColumn', 'name'), @('TeamTypeColumn', 'teamtype'), @('IsDefaultColumn', 'isdefault'), @('BusinessUnitColumn', 'businessunitid'))) {
             $secure | Should -Match "$($pair[0]) = `"$($pair[1])`""
         }
-        $restricted | Should -Match 'AddCondition\(SecureRecordOwnerTeam\.NameColumn, ConditionOperator\.Equal, OwnerTeamName\(configuration\)\)'
+        # The configured name goes to the shared identification, whose query compares that name.
+        $restricted | Should -Match 'return await IdentifyAsync\(dataverse, OwnerTeamName\(configuration\), topBusinessUnitId, secureBusinessUnitId, ct\)'
+        $restricted | Should -Match 'AddCondition\(SecureRecordOwnerTeam\.NameColumn, ConditionOperator\.Equal, teamName\)'
         $restricted | Should -Match 'AddCondition\(SecureRecordOwnerTeam\.TeamTypeColumn, ConditionOperator\.Equal, SecureRecordOwnerTeam\.OwnerTeamType\)'
         $restricted | Should -Match 'AddCondition\(SecureRecordOwnerTeam\.IsDefaultColumn, ConditionOperator\.Equal, false\)'
         $restricted | Should -Match 'AddCondition\(SecureRecordOwnerTeam\.BusinessUnitColumn, ConditionOperator\.Equal, topBusinessUnitId\)'
