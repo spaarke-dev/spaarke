@@ -37,7 +37,7 @@ The generic paths can reach only the three approval columns: every other watched
 
 `tests/Spaarke.ArchTests/IpKeyChangePersonGuardTests.cs`: every application writer of a watched column, with controls for a write that sets, one that clears and one with neither; the later writers named with a reason, stale entries fail. It also requires every watched column to be audited in the solution source, and refuses field security on a column compared on the caller's read (all but stage, lifecycle and closed reason).
 
-**Known limits.** The writer scan does not see columns built in another type, raw Web API JSON, a table name passed as a parameter, or a new write inside a reviewed type that uses only its listed columns. The field-security check reads the solution source, not an environment: the field-security script's `-Verify` reports that. A caller without Write whose identity can't be read either gets 500, not 403.
+**Known limits.** The writer scan does not see columns built in another type, raw Web API JSON, a table name passed as a parameter, or a new write inside a reviewed type that uses only its listed columns. The field-security check reads the solution source, not an environment: the field-security script's `-Verify` reports that. A caller without Write whose identity can't be read either gets 500, not 403. `Set-LookupAudit` sends the whole column back: in a new environment an old metadata read could set `sprk_familyid`, made required just before, back to optional. The check at the end of `-Apply` reports that as FAIL and a second `-Apply` repairs it; keep the order, because the other way round could switch the audit off with only an INFO line.
 
 ## Order of the live steps (each on the owner's go)
 

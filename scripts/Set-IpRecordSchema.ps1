@@ -342,7 +342,7 @@ function Set-TableAudit([string]$Table) {
     }
 }
 
-# Turns the audit of one lookup on: a read-modify-PUT of the attribute, read back (as Set-LookupAudit in ebilling/Deploy-EbillingStoredFileSchema.ps1).
+# Turns the audit of one lookup on: a read-modify-PUT of the attribute, read back (as Set-LookupAudit in ebilling/Deploy-EbillingSettingsSchema.ps1).
 function Set-LookupAudit([string]$Table, [string]$Column) {
     $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.LookupAttributeMetadata"
     $a = Get-DvOrNull $path -Retries 4
