@@ -4,6 +4,8 @@ using System.Text.RegularExpressions;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using Sprk.Bff.Api.Api.Intake;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Intake;
@@ -100,6 +102,57 @@ public sealed class IntakeRunnerBehaviourPinTests
         bed.RequestStage().Should().Be(IntakeRequestStages.NeedsTriage);
         runId.Should().Be(Guid.Parse(DefaultRunId));
         StoredMarkers(bed, runId).Should().Contain("triage", "intake-triage:cdfbbeab64285f70b9c4724b7991816d");
+    }
+
+    // The doors' own pass values, through a real submit: live rows hold them, and they decide whether a run is sent again.
+    [Fact]
+    public async Task FrontDoorSubmit_StoresTheRunTheMarkerAndTheSendKeyUnderTheseLiterals()
+    {
+        var requester = Guid.Parse("063c0000-0000-4000-8000-0000000000e1");
+        var document = Guid.Parse("063c0000-0000-4000-8000-0000000000d2");
+        var bed = new IntakeRunTestBed(intakeStage: null);
+        bed.Dataverse.Seed(new Entity(IntakeRunStore.DocumentEntity, document)
+        {
+            ["statecode"] = new OptionSetValue(0),
+            ["createdon"] = new DateTime(2026, 12, 2, 9, 0, 0, DateTimeKind.Utc),
+            [IntakeRunStore.DocumentRequest] = new EntityReference(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId),
+            [IntakeRunStore.DocumentCreatedByContact] = new EntityReference("contact", requester),
+        });
+        var caller = new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            ContactId = requester,
+            SystemUserId = null,
+            Email = "staff@customer.test",
+            ProjectAccess = Array.Empty<CallerProjectAccess>(),
+        };
+        var door = new FrontDoorIntake(bed.Store, bed.Jobs.Object, bed.CreateClassifier(), bed.Time, bed.Logs.CreateLogger<FrontDoorIntake>());
+
+        var result = await door.SubmitAsync(
+            IntakeRunTestBed.RequestId, caller, [document], [], "trace-1", (_, _) => Task.FromResult<bool?>(true), CancellationToken.None);
+
+        var runId = Guid.Parse("570627bf-879e-50c8-8096-f7351c9355c3"); // passKey "frontdoor", derived in section 1
+        const string key = "intake-run:013000000000400080000000000000a1:frontdoor";
+        result.Should().Be(FrontDoorSubmitResult.Accepted(runId));
+        StoredMarkers(bed, runId).Should().BeEquivalentTo(new Dictionary<string, string> { ["frontdoor-enqueued"] = key });
+        bed.Enqueued.Should().ContainSingle().Which.IdempotencyKey.Should().Be(key);
+    }
+
+    // Names: "intake-request|{tenantId}|{objectId}|{key}" of the submit world's caller and key; "intake-run|{requestId:N}|console".
+    [Fact]
+    public async Task ConsoleSubmit_StoresTheRunTheMarkerAndTheSendKeyUnderTheseLiterals()
+    {
+        var world = new IntakeSubmitTestWorld();
+
+        var result = await world.Submit();
+
+        var runId = Guid.Parse("bf685310-9848-5432-ac43-dc72d149ed9c");
+        const string key = "intake-run:eb865eef7b5650c8bfbe1f8900984fff:console";
+        result.Outcome.Should().Be(IntakeSubmitOutcome.Accepted);
+        result.RunId.Should().Be(runId);
+        StoredMarkers(world.Bed, runId).Should().BeEquivalentTo(new Dictionary<string, string> { ["console-enqueued"] = key });
+        world.Bed.Enqueued.Where(j => j.JobType == IntakeRunJobHandler.JobTypeName).Should().ContainSingle().Which.IdempotencyKey.Should().Be(key);
+        IntakeSubmitEndpoints.ConsolePass.EnqueueKey(IntakeRunTestBed.RequestId).Should().Be("intake-run:013000000000400080000000000000a1:console");
     }
 
     // ── 3. A row that is not this request's intake run; an invalid payload ──────────────────────────
