@@ -387,7 +387,9 @@ Sign in as a billing administrator who is not homed in the root business unit (T
 - [ ] (needs #4460) Review the rules, then publish the version. It shows as Active.
 - [ ] On a Procedure's form, "Manage in Procedures page" opens that Procedure.
 
-Not a fault, for now: importing or publishing a rate card, and adding version 2 to a Rate card Procedure, are refused for a billing administrator until the role gets its rate card privileges (separate change).
+- [ ] (role step done 2026-12-23) Create a Rate card Procedure and add a version to it.
+
+Not a fault, for now: the page has no buttons yet to import or publish rates; they come with PR #4506.
 
 ## AS. Stacked spend timeline (task 207): LIVE on dev 2026-12-13 (BFF candidate 81, RecordSection 1.0.4, layout re-applied from master 19:18Z). PASSED 2026-12-13 (owner: Pending stack shows for a recently dated In Review invoice)
 Hard-refresh the browser first (Ctrl+Shift+R). On a record, click Refresh in the Financials section once, so the timeline is rewritten with pending amounts.

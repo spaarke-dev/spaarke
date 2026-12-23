@@ -9,8 +9,8 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
-| **Status** | Build 97 (edd015abb0, holds #4460 and #4470) LIVE on dev since 2026-12-23 13:13:26Z (uac-r2; gate result to follow). ISS-083 (#4465) is PR #4506: CI clean, ontology-r1 AGREE, uac-r2's review running |
-| **Next Action** | (1) PR #4506, head 15fdecd24c30baef990f058f29554f9427429e93 (keep it still): uac-r2's review, fix findings, then the owner's go to merge. (2) Owner's retest of checklist AT, Guideline Procedure only. (3) Rate card role step in uac-r2's session: script Deploy-EbillingBillingAdminRole.ps1 at edd015abb0; `-WhatIf`, then a PLAIN run applies (there is no -Apply switch), then `-Verify` |
+| **Status** | Build 97 (edd015abb0, holds #4460 and #4470) LIVE on dev, gate passed 2026-12-23. Rate card role step DONE on dev 2026-12-23 (uac-r2, owner's go; -Verify PASS). ISS-083 (#4465) is PR #4506: ontology-r1 AGREE at 15fdecd24c; uac-r2 CHANGES (F1 a card reachable during its import, F2 a refusal for other cards' conflict): both fixed in C:/wt083, NOT committed until tests and break-checks are clean |
+| **Next Action** | (1) PR #4506: commit and push the fixes, read CI logs, then uac-r2 one scoped pass on the import's write order (the card names its version LAST) and tell ontology-r1 the new commits and RateCardResolver.CheckVersion(ofCard). (2) Owner's retest of checklist AT. Importing and publishing rates has no screen on dev until #4506's page is live |
 
 **Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
 
