@@ -627,13 +627,13 @@ internal sealed class IpRenewalDecisionWriter
             : IpRenewalDecisionRules.NotFoundCode;
     }
 
-    private async Task<IpRenewalDecisionRow?> RowAsync(Guid id, CancellationToken ct)
+    private async Task<IpRenewalDecisionRow?> RowAsync(Guid id, CancellationToken ct) =>
+        await IpRenewalHistorySource.ReadRowAsync(_entities, id, RowColumns, ct).ConfigureAwait(false) is { } row ? RowOf(row) : null;
+
+    /// <summary>The stored row W5 judges, from a read of <see cref="RowColumns"/>.</summary>
+    internal static IpRenewalDecisionRow RowOf(Entity e)
     {
-        var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet(RowColumns), TopCount = 1 };
-        query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, id);
-        var e = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault();
-        if (e is null)
-            return null;
+        ArgumentNullException.ThrowIfNull(e);
         return new IpRenewalDecisionRow
         {
             Id = e.Id,

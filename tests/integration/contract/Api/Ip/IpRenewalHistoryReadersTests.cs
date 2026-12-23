@@ -4,8 +4,10 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using NodaTime;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Scheduling;
@@ -421,5 +423,44 @@ public sealed class IpRenewalHistoryReadersTests
             "sprk_rightid", "sprk_designitemid", "sprk_periodnumber", "sprk_periodscovered", "sprk_outcome", "createdby", "createdonbehalfby");
         foreach (var columns in new[] { IpFactSource.RenewalColumns, IpRenewalPeriodWriter.RowColumns, IpRenewalDecisionWriter.RowColumns })
             columns.Should().Contain(IpRenewalHistorySource.Columns).And.OnlyHaveUniqueItems();
+    }
+
+    [Fact(DisplayName = "A block payment: the row W5 reads carries the stored number of periods, and is paid through the same period as the document says")]
+    public async Task ABlockPayment_IsPaidThroughTheSamePeriod_InW5sRowAndInTheDocument()
+    {
+        var scenario = Scenario();
+        var stored = IpRenewalHistoryCases.With(IpRenewalHistoryCases.With(
+            IpRenewalHistoryCases.Row(Right, 4, IpFactCodes.OutcomePaid), "sprk_periodscovered", 3), "sprk_paidon", InMemoryEntityWorld.Day("2026-05-20"));
+        scenario.World.Add(stored.LogicalName, stored.Id, stored.Attributes.Select(a => (a.Key, (object?)a.Value)).ToArray());
+
+        var read = await IpRenewalHistorySource.ReadRowAsync(scenario.World.Entities.Object, stored.Id, IpRenewalDecisionWriter.RowColumns, CancellationToken.None);
+        var row = IpRenewalDecisionWriter.RowOf(read!);
+
+        (row.PeriodNumber, row.PeriodsCovered, row.DesignItemId).Should().Be((4, 3, null));
+        var history = IpRenewalHistory.Judge([row], Right, IpRenewalHistoryCases.Me, new Dictionary<Guid, IpRenewalCreatorKind>())
+            .Should().BeOfType<IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable>().Subject;
+        IpRenewalHistory.LastPaid(history, null, r => r.PaidOn)!.Value.Period.Should().Be(6);
+        (await DocumentAsync(scenario)).GetProperty("renewal").GetProperty("lastPaidPeriod").GetInt32().Should().Be(6);
+    }
+
+    [Fact(DisplayName = "The one-row read asks for the judge's columns and the caller's, and tells no row from no answer")]
+    public async Task TheOneRowRead_AsksForTheJudgesColumnsToo_AndNoAnswerIsNotNoRow()
+    {
+        var id = IpRenewalRowId.RowIdOf(Right, null, 4);
+        QueryExpression? asked = null;
+        EntityCollection? answer = new([new Entity("sprk_iprenewal", id)]);
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Callback((QueryExpression q, CancellationToken _) => asked = q).ReturnsAsync(() => answer!);
+        var read = () => IpRenewalHistorySource.ReadRowAsync(entities.Object, id, ["sprk_paidon", "sprk_outcome"], CancellationToken.None);
+
+        (await read())!.Id.Should().Be(id);
+        asked!.ColumnSet.Columns.Should().BeEquivalentTo(IpRenewalHistorySource.Columns.Append("sprk_paidon"));
+        asked.Criteria.Conditions.Should().ContainSingle().Which.Values.Should().Equal(id);
+
+        answer = new EntityCollection();
+        (await read()).Should().BeNull();
+        answer = null;
+        await read.Should().ThrowAsync<InvalidOperationException>();
     }
 }

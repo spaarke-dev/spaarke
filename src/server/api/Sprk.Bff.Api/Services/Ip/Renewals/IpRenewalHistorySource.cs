@@ -60,6 +60,23 @@ internal static class IpRenewalHistorySource
     }
 
     /// <summary>
+    /// The one row at <paramref name="rowId"/>, with the columns the judge needs and <paramref name="columns"/>; null when a completed read finds
+    /// none. No answer at all throws: it is not "no row". W5 and the engine's read of one period's row ask here, so each has what
+    /// <see cref="IpRenewalHistory.CountedPeriod"/> judges.
+    /// </summary>
+    internal static async Task<Entity?> ReadRowAsync(
+        IGenericEntityService entities, Guid rowId, IReadOnlyList<string> columns, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(columns);
+        var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet([.. Columns.Union(columns)]), TopCount = 1 };
+        query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, rowId);
+        var answer = await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
+                     ?? throw new InvalidOperationException("The renewal row was not answered.");
+        return answer.Entities.FirstOrDefault();
+    }
+
+    /// <summary>
     /// The kind of every creator of <paramref name="rows"/> that is not <paramref name="me"/>, and of every on-behalf-of user of a person's row:
     /// each user read once, none when every row is this application's. A completed read that finds no such user is an answer
     /// (<see cref="IpRenewalCreatorKind.NotKnown"/>). A creator's read that fails throws, and nothing is kept between calls, so the retry asks
