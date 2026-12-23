@@ -15,8 +15,8 @@
 | **NEXT ACTION** | Handle the review queue as heads arrive. Mine: PR #4540 for #4530 (C:/wt4530): merge when CI is clean, then build 98 list; the Delete helper's check as an ordinary user. Build 98 needs a new owner go for an exact SHA. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (0 of 2)
-- None.
+## Agents running (1 of 2; don't duplicate)
+- Intake #4534 at 4074d4a6ab: Opus pass (`pr4534`, `pr4534-p1`); result to local_2df7a54d.
 
 ## Review queue, in order
 - Rules #4535 (414a): AGREED 976cd36609; they merge when CI is clean (local_40bb426b), then the build 98 list.
@@ -25,7 +25,7 @@
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1) LANDED on the IP branch 307d38130c. DEPLOY CONDITION: no BFF build carries it without 405n part 1; 405n brings the test through the real close route.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
-- Intake #4478 is PR #4534: WAIT for their final head, then two passes (local_2df7a54d). RELEASE ORDER: Decision wizard pages before any BFF build with it; they ask me before merging. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
+- Intake #4534: pass running; merge only after the build 98 commit is fixed (I tell them). RELEASE ORDER: merge, wizard pages, then a BFF build. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
 - Rules: 405n part 1 AGREED 4a787d0e35, its merge head after 405f (PlannerNumber 2); then part 2 (two).
 
 ## Merge heads AGREED, to land on the IP branch in this order
