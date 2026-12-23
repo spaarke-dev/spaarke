@@ -313,8 +313,7 @@ internal sealed partial class ClosureService
                 // date is a conflict, a retry naming none uses the stored one. A stored close whose date cannot be read refuses (no guessed date).
                 // Task 405b: a renewal's repeat first finishes its closure record and IP's outcome, on the record's own date (a person can edit the Task's).
                 var closedOn = StoredCloseDate(task, stored.Value);
-                var resumed
- = await ResumeRenewalAsync(task, action, app, rightId, renewalPeriod, outcome, closedOn, request.CompletedDate, caller, ct).ConfigureAwait(false);
+                var resumed = await ResumeRenewalAsync(task, action, app, rightId, renewalPeriod, outcome, closedOn, request.CompletedDate, caller, ct).ConfigureAwait(false);
                 if (resumed.Refusal is { } resumeRefused)
                     return resumeRefused;
 

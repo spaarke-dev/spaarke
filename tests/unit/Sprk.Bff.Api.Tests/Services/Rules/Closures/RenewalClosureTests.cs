@@ -820,7 +820,8 @@ public sealed class RenewalClosureTests
         _r.Rig.AfterWriteLimit = TimeSpan.FromSeconds(3);
         (_r.HangIp, _r.Rig.HangJobs) = (ip, !ip);
 
-        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(code);
+        // The test's own limit: a step on a token that never ends fails here instead of waiting for ever.
+        (await _r.CloseAsync(DueTask).WaitAsync(TimeSpan.FromSeconds(30))).Refusal!.ErrorCode.Should().Be(code);
 
         _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed);
         (_r.HangIp, _r.Rig.HangJobs) = (false, false);
@@ -1094,7 +1095,8 @@ public sealed class RenewalClosureTests
             case "before the evaluation is asked for": (_r.Rig.HangJobs, _r.Rig.AfterWriteLimit) = (true, TimeSpan.FromSeconds(3)); break;
         }
 
-        (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15))).Refusal!.Status.Should().Be(503);
+        // The test's own limit, as in AStepThatHangs_EndsAtTheLimit.
+        (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15)).WaitAsync(TimeSpan.FromSeconds(30))).Refusal!.Status.Should().Be(503);
 
         _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed, "the close is kept");
         _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.Completed);
