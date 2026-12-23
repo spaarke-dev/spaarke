@@ -9,8 +9,8 @@
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
-| **Status** | PRs #4460 (603949dc89) and #4470 (ca078b4984) merged 2026-12-23, NOT live (build 97). One owner answer (#4465) |
-| **Next Action** | On the owner's #4465 answer, build ISS-083 in `C:\wt083` from a fresh master. After uac-r2's LIVE notice, the owner's retest below |
+| **Status** | PRs #4460 (603949dc89) and #4470 (ca078b4984) merged 2026-12-23, NOT live (build 97). ISS-083 (#4465) being built in `C:\wt083` |
+| **Next Action** | Build ISS-083 per the design under Open work, in `C:\wt083` (branch `fix/ebilling-iss083-version-publish-card`, on master ca078b4984); then tests, PR, uac-r2 and ontology-r1 |
 
 **Uncommitted:** nothing.
 
@@ -19,7 +19,11 @@
 - **PR #4460 (ISS-082, #4452)** MERGED as 603949dc896408e9b42c3c72fe55aa2b076eb0b8 on the owner's go; uac-r2 has the SHA (build 97). NOT live. #4452 stays open until it is checked on DEV.
 - **PR #4470 (ISS-084, #4466)** MERGED as ca078b4984db2016b05ecf451d63fc56c8705fd5 by ontology-r1, on the owner's go given in its session; uac-r2 has the SHA (build 97). NOT live. #4466 stays open until it is checked on DEV.
   - Then the live role step in uac-r2's session (dry run, `-Apply` on the owner's go there, `-Verify`), once build 97 runs on dev. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
-- **ISS-083 (#4465)** version publish ignores rate cards. Nothing coded; `C:\wt083` is clean. Build after #4460 merges, own PR, one uac-r2 pass plus ontology-r1. #4460 is merged; waits for the owner question below.
+- **ISS-083 (#4465)** OWNER DECISION 2026-12-23: "leave and warn", plus a billing administrator can delete an unused Draft card; the publish refusal is to be fixed in this session. One PR, server and page:
+  - Version publish (Rate card Procedure): 409 when no Published rate applies in the version's window, or when Published rates conflict. Conflict = `RateCardResolver` answers Ambiguous (same code as billing).
+  - Card publish: refused when it would conflict with the version's other Published cards (a Published card cannot be withdrawn, so a conflict would be a dead end).
+  - Delete a Draft card: new route, the same checks as card publish, the application deletes conditionally on the row version, rates cascade. No role change.
+  - Page: NO screen imports or publishes rate cards today, so the refusal alone would block every rate card version. The page needs the card list, Import, Publish, Delete draft, and the leftover-draft warning.
 - **ISS-080 (#4432)** PR #4443 merged as 6dac9a3139, NOT live. uac-r2 runs the owner-team script and the build on the owner's gos in its session. Do not test Procedure create before its LIVE notice. #4432 stays open for the page title shown on a definite failure.
 - **Filed 2026-12-22:** ISS-085 (#4482, who published is not recorded; before a customer), ISS-086 (#4483, Read on the version for dates, publish and retire), and the same timeout filter in `StoredFileService.TryReadRowAsync` (issue number in `notes/defer-issues.md`, ISS-087). ISS-088 (#4489): a no-answer on the first rights question reads as a missing right; own PR, with #4351. ISS-089 (#4496): wrong text on a refused rate card publish.
 
@@ -31,7 +35,6 @@
 
 ## Open owner questions
 
-- **#4465, asked 2026-12-22:** leftover Draft rate cards. "Leave and warn" (recommended, uac-r2 agrees) or "Replace drafts".
 - ISS-081 (#4433): who may open the Spaarke Administration app. Can wait.
 - Owner checks on dev: ISS-076 (#4301, Rule Review) and task 201 (Copilot matter finance alerts); close both once accepted.
 - 079 step 10 and 161 (live runs); billing firm K1 and K2; #3805; #3925 (provisioning-r1).
