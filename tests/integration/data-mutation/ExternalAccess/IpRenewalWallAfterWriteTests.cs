@@ -12,6 +12,7 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Tests.AccessControl;
@@ -30,7 +31,7 @@ public class IpRenewalWallAfterWriteTests
     private static readonly Guid MembersTeam = Guid.Parse("0e5c0063-0000-4063-8063-0000000005a2");
     private static readonly Guid FamilyId = Guid.Parse("0e5c0063-0000-4063-8063-0000000005f1");
     private static readonly Guid RightId = Guid.Parse("0e5c0063-0000-4063-8063-0000000005f2");
-    private static readonly Guid RenewalId = IpRenewalPeriodRules.RowIdOf(RightId, null, 2);
+    private static readonly Guid RenewalId = IpRenewalRowId.RowIdOf(RightId, null, 2);
 
     private readonly SecureChildShareWorld _world = SecureChildShareWorld.Standard();
     private readonly SecureChildOrdinaryParentMoveTests.ConditionalOwnerWebApi _webApi;

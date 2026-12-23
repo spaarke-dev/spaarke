@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Xunit;
@@ -263,7 +264,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     public async Task AnotherRenewalsRecordOfTheSameRightAndInstant_IsNotCounted()
     {
         var record = await WrittenStandingAbandon();
-        AnotherRecord(record, IpRenewalPeriodRules.RowIdOf(Right, null, 5));
+        AnotherRecord(record, IpRenewalRowId.RowIdOf(Right, null, 5));
 
         (await Standing()).PeriodStanding.Should().Be(IpRenewalPeriodStanding.StandingAbandoned);
     }
@@ -306,7 +307,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     {
         var record = await WrittenStandingAbandon();
         for (var period = 5; period < 4 + IpRenewalDecisionWriter.StandingRecordPageSize; period++)
-            AnotherRecord(record, IpRenewalPeriodRules.RowIdOf(Right, null, period));
+            AnotherRecord(record, IpRenewalRowId.RowIdOf(Right, null, period));
         _records.Should().HaveCount(IpRenewalDecisionWriter.StandingRecordPageSize);
 
         (await Standing()).PeriodStanding.Should().Be(IpRenewalPeriodStanding.Open);

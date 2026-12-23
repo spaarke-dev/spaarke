@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -69,10 +67,10 @@ internal sealed record IpRenewalDecision(IpRenewalDecisionKind Kind, string Code
 /// <para><b>What the checks trust</b> (uac-r2 binding addition (a), 2026-12-17). Users hold native Write on <c>sprk_iprenewal</c>, so a stored
 /// period number, due date or other engine-only value may have been edited in Dataverse. The checks therefore key on what W3 can verify:</para>
 /// <list type="bullet">
-/// <item>The row identity is the deterministic id of (right, design item, period) (<see cref="RowIdOf"/>), never the stored period number.</item>
+/// <item>The row identity is the deterministic id of (right, design item, period) (<see cref="IpRenewalRowId.RowIdOf"/>), never the stored period number.</item>
 /// <item>A row counts only when the application wrote it (<c>createdby</c> = the BFF identity, <c>createdonbehalfby</c> empty). Rows a person
 /// created natively are ignored by the invariant; one at the period's id is refused (<see cref="IdForeignCode"/>), never adopted.</item>
-/// <item>The period of a W3 row is the one its id encodes (ids of periods 1 to <see cref="MaxPeriod"/> are recomputed), so a user-edited
+/// <item>The period of a W3 row is the one its id encodes (ids of periods 1 to <see cref="IpRenewalRowId.MaxPeriod"/> are recomputed), so a user-edited
 /// period number never moves it. An application row at no W3 id (onboarding's import writer, task 070, or a W3 row re-pointed from
 /// another right) is ignored: its stored period is user-editable, so it is no evidence until task 070 gives import rows a discriminator users
 /// cannot edit (#4395; <see cref="IpRenewalHistory"/>).</item>
@@ -84,9 +82,6 @@ internal sealed record IpRenewalDecision(IpRenewalDecisionKind Kind, string Code
 /// </remarks>
 internal static class IpRenewalPeriodRules
 {
-    /// <summary>The highest period number the table takes (<c>sprk_periodnumber</c>, 1 to 200).</summary>
-    internal const int MaxPeriod = 200;
-
     internal const string WrittenCode = "ip_renewal.written";
     internal const string UpdatedCode = "ip_renewal.updated";
     internal const string AlreadyWrittenCode = "ip_renewal.already_written";
@@ -201,9 +196,9 @@ internal static class IpRenewalPeriodRules
     {
         if (period.DesignItemKey is not null || period.DesignItemId is not null)
             return DesignItemUnsupportedCode;
-        if (period.PeriodNumber is < 1 or > MaxPeriod)
+        if (period.PeriodNumber is < 1 or > IpRenewalRowId.MaxPeriod)
             return PayloadInvalidCode;
-        if (period.ThroughPeriodNumber is { } through && (through < period.PeriodNumber || through > MaxPeriod))
+        if (period.ThroughPeriodNumber is { } through && (through < period.PeriodNumber || through > IpRenewalRowId.MaxPeriod))
             return PayloadInvalidCode;
         if (period.BasisDateKind is { } kind && !BasisKinds.ContainsKey(kind))
             return PayloadInvalidCode;
@@ -214,24 +209,9 @@ internal static class IpRenewalPeriodRules
         return null;
     }
 
-    /// <summary>
-    /// The row id of (right, design item, period): derived, so every delivery of the same period names the same row (version 8, RFC 9562; the
-    /// creating-Action writer's derivation, under its own namespace text). Created with Create, never upserted.
-    /// </summary>
-    internal static Guid RowIdOf(Guid rightId, Guid? designItemId, int periodNumber)
-    {
-        var design = designItemId is { } d ? d.ToString("D") : "-";
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(
-            $"ip-renewal-period|{rightId:D}|{design}|{periodNumber.ToString(CultureInfo.InvariantCulture)}"));
-        var bytes = hash[..16];
-        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x80);
-        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
-        return new Guid(bytes, bigEndian: true);
-    }
-
-    /// <summary>The period each W3 row id of the right encodes (periods 1 to <see cref="MaxPeriod"/>).</summary>
+    /// <summary>The period each W3 row id of the right encodes (periods 1 to <see cref="IpRenewalRowId.MaxPeriod"/>).</summary>
     internal static IReadOnlyDictionary<Guid, int> PeriodsById(Guid rightId, Guid? designItemId) =>
-        Enumerable.Range(1, MaxPeriod).ToDictionary(p => RowIdOf(rightId, designItemId, p), p => p);
+        Enumerable.Range(1, IpRenewalRowId.MaxPeriod).ToDictionary(p => IpRenewalRowId.RowIdOf(rightId, designItemId, p), p => p);
 
     /// <summary>Whether the application wrote <paramref name="row"/>: created by <paramref name="me"/>, not on anyone's behalf (the shared
     /// judgement, <see cref="IpRenewalHistory.CreatedByApplication"/>).</summary>
@@ -282,7 +262,7 @@ internal static class IpRenewalPeriodRules
         if (ShapeProblem(period) is { } shape)
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, shape);
 
-        var id = RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
+        var id = IpRenewalRowId.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
 
         // The row at the period's id: W3's own, or refused. Its stored values never refuse the engine's open period.
         if (atId is not null)

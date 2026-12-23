@@ -202,13 +202,15 @@ public sealed record InvariantWriteContext
 public sealed record InvariantRowDecision
 {
     private InvariantRowDecision(
-        bool accepted, string? code, string? column, string? reason, IReadOnlyDictionary<string, object?> derivedValues)
+        bool accepted, string? code, string? column, string? reason, IReadOnlyDictionary<string, object?> derivedValues,
+        IReadOnlyDictionary<string, string>? details = null)
     {
         IsAccepted = accepted;
         Code = code;
         Column = column;
         Reason = reason;
         DerivedValues = derivedValues;
+        Details = details;
     }
 
     /// <summary>True when every check accepted the row.</summary>
@@ -224,6 +226,12 @@ public sealed record InvariantRowDecision
     public string? Reason { get; }
 
     /// <summary>
+    /// For a rejection by a check that names machine-readable facts (<see cref="CheckResult.Details"/>: ids and codes only), those facts;
+    /// <c>null</c> otherwise. A host that reads only <see cref="Code"/>, <see cref="Column"/> and <see cref="Reason"/> is unchanged.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? Details { get; }
+
+    /// <summary>
     /// For an accepted row, the derived values to fill (contract §2.3). Each names a column the row did NOT supply
     /// (<see cref="RowSupply.IsSupplied"/>); the writer refuses the row (its <c>DerivationConflict</c> code) rather than
     /// overwrite a supplied value or a writer-owned landing column.
@@ -235,10 +243,13 @@ public sealed record InvariantRowDecision
         new(true, null, null, null, derivedValues ?? EmptyValues);
 
     /// <summary>The row fails a check and is never sent.</summary>
-    public static InvariantRowDecision Reject(string code, string? column, string reason)
+    public static InvariantRowDecision Reject(string code, string? column, string reason) => Reject(code, column, reason, details: null);
+
+    /// <summary>The row fails a check that names <paramref name="details"/> (ids and codes only) and is never sent.</summary>
+    public static InvariantRowDecision Reject(string code, string? column, string reason, IReadOnlyDictionary<string, string>? details)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
-        return new(false, code, column, reason, EmptyValues);
+        return new(false, code, column, reason, EmptyValues, details);
     }
 
     private static readonly IReadOnlyDictionary<string, object?> EmptyValues = new Dictionary<string, object?>();

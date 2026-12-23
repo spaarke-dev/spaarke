@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Extensions.Options;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -128,7 +129,7 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         }
 
         var result = expected is null
-            ? new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IpRenewalPeriodRules.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber),
+            ? new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IpRenewalRowId.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber),
                 IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodStanding.Open)
             : await _writer.WriteAsync(period, expected, ct).ConfigureAwait(false);
 

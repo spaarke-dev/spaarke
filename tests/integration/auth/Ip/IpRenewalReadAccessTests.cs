@@ -2,6 +2,7 @@ using System.Text.Json;
 using FluentAssertions;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Facts;
@@ -36,7 +37,7 @@ public class IpRenewalReadAccessTests
     }
 
     private static void AddPaidW3Row(IpFactsScenario s, Guid right, int period) =>
-        s.World.Add("sprk_iprenewal", IpRenewalPeriodRules.RowIdOf(right, null, period), ("sprk_rightid", InMemoryEntityWorld.Ref("sprk_ipright", right)),
+        s.World.Add("sprk_iprenewal", IpRenewalRowId.RowIdOf(right, null, period), ("sprk_rightid", InMemoryEntityWorld.Ref("sprk_ipright", right)),
             ("sprk_periodnumber", period), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)), ("sprk_paidon", InMemoryEntityWorld.Day("2026-10-05")),
             ("createdby", InMemoryEntityWorld.Ref("systemuser", InMemoryEntityWorld.ApplicationIdentity)));
 

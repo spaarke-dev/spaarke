@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Spaarke.Scheduling;
@@ -66,7 +67,7 @@ public sealed class RaiseRenewalHandlerTests
         // One W3 transaction: the row's create and the right's next renewal date, together.
         _dataverse.Transactions.Should().ContainSingle().Which.Should().HaveCount(2);
         var row = _dataverse.Renewals.Should().ContainSingle().Subject.Value;
-        row.Id.Should().Be(IpRenewalPeriodRules.RowIdOf(Right, null, 4), "the row id is W3's, per (right, design item, period)");
+        row.Id.Should().Be(IpRenewalRowId.RowIdOf(Right, null, 4), "the row id is W3's, per (right, design item, period)");
         row.GetAttributeValue<EntityReference>("sprk_rightid").Id.Should().Be(Right, "the job-verified right of the run");
         row.GetAttributeValue<int>("sprk_periodnumber").Should().Be(4);
         row.GetAttributeValue<int>("sprk_periodscovered").Should().Be(2, "Q-109-4: ThroughPeriodNumber reaches W3 as the periods covered (5 - 4 + 1)");
@@ -593,7 +594,7 @@ public sealed class RaiseRenewalHandlerTests
     public async Task AChangedRow_OnAnEarlierDelivery_IsRetried()
     {
         var intent = Intent(4);
-        TheRowMovesInsideEveryW3Call(IpRenewalPeriodRules.RowIdOf(Right, null, 4));
+        TheRowMovesInsideEveryW3Call(IpRenewalRowId.RowIdOf(Right, null, 4));
 
         var first = await Executor().ExecuteAsync(Request(Plan(intent)), CancellationToken.None);
 
@@ -615,7 +616,7 @@ public sealed class RaiseRenewalHandlerTests
     [Fact(DisplayName = "Row state must-fire: a row that changed on the FINAL delivery leaves the period and its Tasks owed, the rest of the plan runs, and the run ends Failed with ip_renewal.changed")]
     public async Task AChangedRow_OnTheFinalDelivery_FailsTheRunWithItsCode()
     {
-        TheRowMovesInsideEveryW3Call(IpRenewalPeriodRules.RowIdOf(Right, null, 4));
+        TheRowMovesInsideEveryW3Call(IpRenewalRowId.RowIdOf(Right, null, 4));
 
         await AssertOwedOnTheFinalDelivery("ip_renewal.changed");
     }

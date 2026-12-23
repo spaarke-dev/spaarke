@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Xunit;
@@ -14,7 +15,7 @@ public sealed class IpRenewalPeriodStandingRulesTests
     private static readonly Guid Right = IpRenewalSamples.Right;
     private static readonly Guid Me = IpRenewalSamples.Me;
     private static readonly Guid Person = IpRenewalSamples.Person;
-    private static readonly Guid Renewal = IpRenewalPeriodRules.RowIdOf(Right, null, 4);
+    private static readonly Guid Renewal = IpRenewalRowId.RowIdOf(Right, null, 4);
     private const long Closed = IpStatusRules.ClosedLifecycle;
     private const long InForce = 659490002;
     private const string Dnr = IpRenewalDecisionKey.DoNotRenew;

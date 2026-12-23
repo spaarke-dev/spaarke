@@ -446,8 +446,8 @@ Export-ModuleMember -Function *
     Context '-CheckRowIds: every renewal row must have its computed id' {
         BeforeAll {
             # RowIdOf compiled from the C# source itself, so the script's function cannot drift from it.
-            $cs = Get-Content (Join-Path $PSScriptRoot '../../src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodRules.cs') -Raw
-            $body = [regex]::Match($cs, '(?s)internal (static Guid RowIdOf\(.*?\n    \})')
+            $cs = Get-Content (Join-Path $PSScriptRoot '../../src/server/shared/Spaarke.Dataverse/Ip/IpRenewalRowId.cs') -Raw
+            $body = [regex]::Match($cs, '(?s)public (static Guid RowIdOf\(.*?\n    \})')
             $body.Success | Should -BeTrue
             Add-Type -TypeDefinition "using System; using System.Globalization; using System.Security.Cryptography; using System.Text; public static class IprRowId { public $($body.Groups[1].Value) }"
             . ([scriptblock]::Create(([regex]::Match($script:Text, '(?s)function Get-ComputedRowId.*?\n\}').Value -replace '^function ', 'function script:')))
@@ -457,7 +457,7 @@ Export-ModuleMember -Function *
                 @{ sprk_iprenewalid = "$(if ($Id) { $Id } else { [IprRowId]::RowIdOf($Right, $Design, $Period) })"; _sprk_rightid_value = "$Right"; _sprk_designitemid_value = $(if ($Design) { "$Design" }); sprk_periodnumber = $Period }
             }
         }
-        It 'computes the id the BFF computes, with and without a design item' {
+        It 'computes the id the shared C# class computes, with and without a design item' {
             foreach ($period in 1, 3, 20, 200) {
                 Get-ComputedRowId $script:RightA $null $period | Should -Be ([IprRowId]::RowIdOf($script:RightA, $null, $period))
                 Get-ComputedRowId $script:RightA $script:DesignA $period | Should -Be ([IprRowId]::RowIdOf($script:RightA, $script:DesignA, $period))

@@ -72,6 +72,9 @@ public static class IpStatus
     /// <summary>The closed-reason table.</summary>
     public const string ClosedReasonTable = "sprk_ipclosedreason_ref";
 
+    /// <summary>The lifecycle option of a Planned stage (global choice <c>sprk_iplifecycle</c>: Planned, Pending, In force, Closed).</summary>
+    public const long PlannedLifecycle = 659490000;
+
     /// <summary>The lifecycle option of a Closed stage (global choice <c>sprk_iplifecycle</c>: Planned, Pending, In force, Closed).</summary>
     public const long ClosedLifecycle = 659490003;
 

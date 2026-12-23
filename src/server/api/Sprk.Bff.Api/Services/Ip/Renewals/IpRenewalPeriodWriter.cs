@@ -2,6 +2,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
 
@@ -76,7 +77,7 @@ internal sealed class IpRenewalRowState
         _version = version;
     }
 
-    /// <summary>The id of the period's row (<see cref="IpRenewalPeriodRules.RowIdOf"/>), whether or not the row exists.</summary>
+    /// <summary>The id of the period's row (<see cref="IpRenewalRowId.RowIdOf"/>), whether or not the row exists.</summary>
     public Guid RowId { get; }
 
     /// <summary>One read, as the application, of the row at the period's id. Throws when the read fails, and for a row that comes back without a
@@ -85,7 +86,7 @@ internal sealed class IpRenewalRowState
         IGenericEntityService entities, Guid rightId, Guid? designItemId, int periodNumber, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
-        var id = IpRenewalPeriodRules.RowIdOf(rightId, designItemId, periodNumber);
+        var id = IpRenewalRowId.RowIdOf(rightId, designItemId, periodNumber);
         var query = new QueryExpression(IpRenewalPeriodWriter.Table) { ColumnSet = new ColumnSet(IpRenewalPeriodWriter.VersionColumn), TopCount = 1 };
         query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, id);
 
@@ -157,7 +158,7 @@ internal abstract record IpRenewalWouldCreate
 /// <para><b>One set of checks.</b> <see cref="JudgeAsync"/> holds every check, for the write and for <see cref="WouldCreateAsync"/>.</para>
 /// <para><b>Race.</b> A per-right lease (<see cref="IScheduledJobLease"/> as a keyed mutex, the task 143 / AssignedAccessCreateGrantJobHandler
 /// pattern) serializes W3 per right; a held lease is <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.BusyCode"/>).
-/// The row id is deterministic (<see cref="IpRenewalPeriodRules.RowIdOf"/>) and created with Create, never upserted. One attempt per call: a
+/// The row id is deterministic (<see cref="IpRenewalRowId.RowIdOf"/>) and created with Create, never upserted. One attempt per call: a
 /// create that collides is <see cref="IpRenewalPeriodRules.ChangedCode"/>, and the next delivery judges the row it met (a row the application did
 /// not write is then refused, <see cref="IpRenewalPeriodRules.IdForeignCode"/>, never adopted).</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <c>RecordCreationService</c> (no caller-chosen id: its create is an upsert
@@ -263,7 +264,7 @@ internal sealed class IpRenewalPeriodWriter
     internal async Task<IpRenewalWouldCreate> WouldCreateAsync(IpRenewalPeriod period, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(period);
-        var id = IpRenewalPeriodRules.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
+        var id = IpRenewalRowId.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
         try
         {
             var judged = await JudgeAsync(period, id, expected: null, ct).ConfigureAwait(false);
@@ -313,7 +314,7 @@ internal sealed class IpRenewalPeriodWriter
     {
         ArgumentNullException.ThrowIfNull(period);
         ArgumentNullException.ThrowIfNull(expected);
-        var id = IpRenewalPeriodRules.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
+        var id = IpRenewalRowId.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
 
         // Both before the lease and before any read. The shape rule is JudgeAsync's first check too; it reads nothing.
         if (IpRenewalPeriodRules.ShapeProblem(period) is { } shape)

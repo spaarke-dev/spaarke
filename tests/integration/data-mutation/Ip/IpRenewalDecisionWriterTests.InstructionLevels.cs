@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Tests.Shared.Ip;
 using Xunit;
@@ -32,7 +33,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         IpRenewalInstructionLevelCases.Store(_rights[Right], c.Right);
         IpRenewalInstructionLevelCases.Store(ParentRow(), c.Parent);
         IpRenewalInstructionLevelCases.Store(FamilyRow(), c.Family);
-        var renewal = IpRenewalPeriodRules.RowIdOf(Right, null, period);
+        var renewal = IpRenewalRowId.RowIdOf(Right, null, period);
         var row = _renewals[renewal] = RowAt(renewal, Right, Me);
         row["sprk_periodnumber"] = period;
         row["sprk_duedate"] = p.DueDate?.ToDateTime(TimeOnly.MinValue);
