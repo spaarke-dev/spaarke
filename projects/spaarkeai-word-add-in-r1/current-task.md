@@ -6,7 +6,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
+| **Tasks** | 167 (designed, not built), 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
 | **Status** | All merged. 164 live on the dev add-in site (#4467). 165 (#4462) live on dev since build 96. 166 step 1 (#4488) live on dev in build 97 (edd015abb0, 2026-12-23T13:13:26Z, gate PASSED per uac-r2). 166 step 2 merged 2026-12-23 (#4515, merge commit 27419ebfea), not deployed: goes into build 98 |
 | **Next Action** | Build 97 timed 2026-12-23: save 16.5 s (was 21.8), Change 19.2-22.4 s (was 28.2); table in `notes/164-166-slow-save-and-change.md`. Wait for build 98 (166 step 2), then time Change again with a new go. Task 167 (save stops waiting for the AI classification) is designed: `notes/167-defer-ai-classification-design.md`. uac-r2 agreed with conditions (in the note). Build it only after the owner's go; POML + TASK-INDEX row first |
 
@@ -19,6 +19,7 @@
 - Expected Change (estimates): build 97 about 244 calls; build 98 about 195-205 calls, 18-20 s, from 264 calls / 28.2 s.
 
 ## Open owner questions (none answered yet)
+0. **Asked 2026-12-23, waiting:** build task 167 ("Yes, build it" / "Not now")? On yes: write POML 167 + TASK-INDEX row, fresh short-path worktree of master (`C:\wt167`), task-execute at FULL, one independent Opus review, then send uac-r2 the head with a complete run (every test project named).
 1. Change: finish part of the work after the user sees "done"? (recommended: yes, design it; uac-r2 must agree too)
 2. Look into moving the dev BFF closer to Dataverse? (78 ms floor per call; Dataverse region inferred, not confirmed)
 3. Save attachments that were not stored with a saved email on their own? (recommended yes)
