@@ -80,6 +80,6 @@ public sealed class RenewalStampReads
             row[EngineEventColumns.MemberKey] = member;
         }
 
-        return new EntityCollection([row]);
+        return new EntityCollection([row.To(query.ColumnSet)]);
     }
 }

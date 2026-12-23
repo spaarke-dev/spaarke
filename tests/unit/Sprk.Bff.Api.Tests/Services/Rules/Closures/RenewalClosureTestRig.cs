@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
 
@@ -54,7 +55,7 @@ internal sealed class RenewalClosureTestRig
             OnStateRead?.Invoke();
             if (FailStateReads)
                 throw new TimeoutException("secret-77: the renewal state read timed out");
-            return new EntityCollection(RenewalRow is { } row && StateReads[^1].Row == row.Id ? [Copy(row)] : []);
+            return new EntityCollection(RenewalRow is { } row && StateReads[^1].Row == row.Id ? [row.To(query.ColumnSet)] : []);
         };
         foreach (var (id, member) in new[] { (DueTask, Due), (GraceTask, Grace), (InstructionTask, Instruction) })
         {
@@ -64,20 +65,13 @@ internal sealed class RenewalClosureTestRig
 
         Rig.CatalogOverride = EventOutcomeTestData.Catalog(
             """{ "outcome": "Abandoned", "completionAction": "US.TM.RENEWAL.FILED" }, { "outcome": "Waived" }, { "outcome": "Extended" }""");
-        RenewalRow = new Entity(IpRenewalPeriodWriter.Table, Renewal)
-        {
-            ["createdby"] = new EntityReference("systemuser", ClosureTestRig.Engine),
-            ["sprk_rightid"] = new EntityReference("sprk_ipright", ClosureTestRig.Right),
-            ["sprk_periodnumber"] = Period,
-            ["sprk_duedate"] = new DateTime(2027, 3, 1),
-            ["sprk_graceperiodend"] = new DateTime(2027, 9, 1),
-            RowVersion = "1",
-        };
+        RenewalRow = RowOf(Period);
 
         _ip.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(ClosureTestRig.Engine);
         _ip.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns(async (QueryExpression q, CancellationToken ct) =>
             {
+                OnIpRead?.Invoke();
                 ct.ThrowIfCancellationRequested();
                 IpReads++;
                 if (HangIp)
@@ -87,19 +81,19 @@ internal sealed class RenewalClosureTestRig
                 var id = (Guid)q.Criteria.Conditions.Single().Values.Single();
                 Entity? found = q.EntityName switch
                 {
-                    IpRenewalPeriodWriter.Table when id == Renewal => RenewalRow,
+                    IpRenewalPeriodWriter.Table when id == RenewalRow?.Id => RenewalRow,
                     IpRenewalPeriodWriter.RightTable when id == ClosureTestRig.Right =>
                         new Entity(IpRenewalPeriodWriter.RightTable, id) { ["statecode"] = new OptionSetValue(0) },
                     _ => null,
                 };
-                return new EntityCollection(found is null ? [] : [Copy(found)]);
+                return new EntityCollection(found is null ? [] : [found.To(q.ColumnSet)]);
             });
         _ip.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken ct) =>
             {
                 ct.ThrowIfCancellationRequested();
                 var update = requests.Should().ContainSingle().Which.Should().BeOfType<UpdateRequest>().Subject.Target;
-                update.Id.Should().Be(Renewal);
+                update.Id.Should().Be(RenewalRow!.Id);
                 OnIpWrite?.Invoke();
                 IpWrites++;
                 foreach (var (column, value) in update.Attributes)
@@ -157,6 +151,9 @@ internal sealed class RenewalClosureTestRig
     /// <summary>Runs as the close reads IP's renewal row.</summary>
     public Action? OnStateRead { get; set; }
 
+    /// <summary>Runs as W5 reads, before the read looks at its own token.</summary>
+    public Action? OnIpRead { get; set; }
+
     /// <summary>Runs just before W5's write lands.</summary>
     public Action? OnIpWrite { get; set; }
 
@@ -171,8 +168,30 @@ internal sealed class RenewalClosureTestRig
         RenewalRow["sprk_paidon"] = new DateTime(2027, 1, 10);
     }
 
+    /// <summary>IP's row of a period, not paid.</summary>
+    private static Entity RowOf(int period) => new(IpRenewalPeriodWriter.Table, IpRenewalPeriodRules.RowIdOf(ClosureTestRig.Right, null, period))
+    {
+        ["createdby"] = new EntityReference("systemuser", ClosureTestRig.Engine),
+        ["sprk_rightid"] = new EntityReference("sprk_ipright", ClosureTestRig.Right),
+        ["sprk_periodnumber"] = period,
+        ["sprk_duedate"] = new DateTime(2027, 3, 1),
+        ["sprk_graceperiodend"] = new DateTime(2027, 9, 1),
+        RowVersion = "1",
+    };
+
+    /// <summary>Makes the due Task and IP's row those of another period.</summary>
+    public void UsePeriod(int period)
+    {
+        var member = $"period:{period}/due";
+        Rig.Rows[DueTask] = ClosureTestRig.RenewalTask(DueTask, member);
+        Rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, member)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Recommended);
+        RenewalRow = RowOf(period);
+    }
+
     /// <summary>The key of the period's one completion Action, for whichever side records it.</summary>
-    public static string ActionKey => CompletionActionKey.For(ClosureTestRig.Right, EventOutcomeTestData.RenewalFiled, Period);
+    public static string ActionKey => KeyOf(Period);
+
+    public static string KeyOf(int period) => CompletionActionKey.For(ClosureTestRig.Right, EventOutcomeTestData.RenewalFiled, period);
 
     /// <summary>The Task's one closure record, whatever it is closed as.</summary>
     public static Guid RecordId(Guid task) =>
@@ -189,15 +208,20 @@ internal sealed class RenewalClosureTestRig
         (_, _) => throw new InvalidOperationException("the outcome entry writes no decision record"),
         Clock, NullLogger<IpRenewalDecisionWriter>.Instance);
 
-    public Task<ClosureResult> CloseAsync(Guid task, string outcome = nameof(ContentCompletionOutcome.Completed), DateOnly? on = null, Guid? by = null, CancellationToken ct = default) =>
-        Rig.Service().CloseAsync(task, ClosureTestRig.Request(outcome, on),
-            by is { } person ? Rig.Caller() with { SystemUserId = person } : Rig.Caller(), bulk: false, "corr-405b", ct);
+    /// <summary>
+    /// Closes <paramref name="task"/>. A first close as Completed names a date, as it must (<see cref="CloseWithoutADateAsync"/> names none); today unless the
+    /// test gives one. A repeat names one only when the test does.
+    /// </summary>
+    public Task<ClosureResult> CloseAsync(
+        Guid task, string outcome = nameof(ContentCompletionOutcome.Completed), DateOnly? on = null, Guid? by = null, CancellationToken ct = default) =>
+        SendAsync(task, outcome, on ?? (outcome == Outcome && Rig.Status(task) == EventStatusCode.Open ? ClosureTestRig.Today : null), by, ct);
 
-    private static Entity Copy(Entity e)
-    {
-        var copy = new Entity(e.LogicalName, e.Id) { RowVersion = e.RowVersion };
-        foreach (var (k, v) in e.Attributes)
-            copy[k] = v;
-        return copy;
-    }
+    /// <summary>The same close with no completion date in the request.</summary>
+    public Task<ClosureResult> CloseWithoutADateAsync(Guid task, string outcome = nameof(ContentCompletionOutcome.Completed)) =>
+        SendAsync(task, outcome, on: null, by: null, CancellationToken.None);
+
+    private Task<ClosureResult> SendAsync(Guid task, string outcome, DateOnly? on, Guid? by, CancellationToken ct) =>
+        Rig.Service()
+.CloseAsync(task, ClosureTestRig.Request(outcome, on),
+            by is { } person ? Rig.Caller() with { SystemUserId = person } : Rig.Caller(), bulk: false, "corr-405b", ct);
 }

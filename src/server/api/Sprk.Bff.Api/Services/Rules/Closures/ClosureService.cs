@@ -311,36 +311,33 @@ internal sealed partial class ClosureService
             {
                 // uac-r2 409a pass 2 F1: the repeat records the completion under the date the close STORED, never the retry's: a retry naming another
                 // date is a conflict, a retry naming none uses the stored one. A stored close whose date cannot be read refuses (no guessed date).
-                if (StoredCloseDate(task, stored.Value) is not { } closedOn)
-                {
-                    _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: a repeat close found no stored close date; nothing recorded.", taskId);
-                    return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch,
-                        "The Task's close date cannot be read, so its next steps cannot be retried here.");
-                }
-
-                if (request.CompletedDate is { } asked && asked != closedOn)
-                {
-                    return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch,
-                        "The Task is already closed with this outcome on another date.");
-                }
-
-                // Task 405b: a renewal's repeat first finishes its closure record and IP's outcome, on the record's own date.
-                var resumed = await ResumeRenewalAsync(task, action, app, rightId, renewalPeriod, outcome, closedOn, caller, ct).ConfigureAwait(false);
+                // Task 405b: a renewal's repeat first finishes its closure record and IP's outcome, on the record's own date (a person can edit the Task's).
+                var closedOn = StoredCloseDate(task, stored.Value);
+                var resumed
+ = await ResumeRenewalAsync(task, action, app, rightId, renewalPeriod, outcome, closedOn, request.CompletedDate, caller, ct).ConfigureAwait(false);
                 if (resumed.Refusal is { } resumeRefused)
                     return resumeRefused;
 
                 ct.ThrowIfCancellationRequested();
                 using var resuming = new CancellationTokenSource(AfterWriteLimit);
-                if (await FinishRenewalAsync(resumed.Close, resuming.Token).ConfigureAwait(false) is { } resumeStopped)
+                var resumedRenewal = await FinishRenewalAsync(resumed.Close, action, app, resuming.Token).ConfigureAwait(false);
+                if (resumedRenewal.Refusal is { } resumeStopped)
                     return resumeStopped;
 
-                return await RecordCompletionAsync(taskId, action, rightId, outcome, resumed.Close?.PaidOn ?? closedOn, release.Catalog, choice,
+                return await RecordCompletionAsync(taskId, action, rightId, outcome, resumedRenewal.Close?.PaidOn ?? closedOn!.Value, release.Catalog, choice,
                         new SiblingCounts(0, 0, 0, null), repeated: true, correlationId, period: actionPeriod,
-                        renewalAlreadyPaid: resumed.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: resumed.RowProblem is not null, resuming.Token)
+                        renewalAlreadyPaid: resumedRenewal.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: resumed.RowProblem is not null, resuming.Token)
                     .ConfigureAwait(false);
             }
 
             return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.AlreadyClosed, "The Task is already closed with another outcome.");
+        }
+
+        // Task 405b (uac-r2 ruling, 2026-12-22): the date becomes IP's paid date, so the person names it; today is never filled in for them.
+        if (renewalPeriod is not null && outcome == ContentCompletionOutcome.Completed && request.CompletedDate is null && RenewalWritesOn)
+        {
+            return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.CompletedDateRequired,
+                "A renewal task is closed as Completed with the date its fee was paid. Give the completion date.");
         }
 
         // (6) The firstCompletes siblings (task 403's decision), each a row the caller must be able to write (decision 3).
@@ -468,13 +465,14 @@ internal sealed partial class ClosureService
         }
 
         // Task 405b: IP's outcome recorded, before the completion Action. The record was completed by the write above.
-        if (await FinishRenewalAsync(renewal.Close is { } closed ? closed with { OpenRecord = null } : null, closing.Token).ConfigureAwait(false) is { } renewalStopped)
+        var finished = await FinishRenewalAsync(renewal.Close is { } closed ? closed with { OpenRecord = null } : null, action, app, closing.Token).ConfigureAwait(false);
+        if (finished.Refusal is { } renewalStopped)
             return renewalStopped;
 
         // (8) The completion Action (claim-idempotent); a failure keeps the close (decision 2).
         return await RecordCompletionAsync(taskId, action, rightId, outcome, completedOn, release.Catalog, choice,
                 new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode), repeated: false, correlationId, period: actionPeriod,
-                renewalAlreadyPaid: renewal.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: renewal.RowProblem is not null, closing.Token)
+                renewalAlreadyPaid: finished.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: renewal.RowProblem is not null, closing.Token)
             .ConfigureAwait(false);
     }
 
@@ -585,6 +583,24 @@ internal sealed partial class ClosureService
                && DateOnly.TryParseExact(text, EngineEventWriter.ClosedOnFormat, System.Globalization.CultureInfo.InvariantCulture,
                    System.Globalization.DateTimeStyles.None, out var closedOn)
             ? closedOn
+            : null;
+    }
+
+    /// <summary>
+    /// Why a repeat cannot go on with <paramref name="closedOn"/>, the date the close is stored with: it cannot be read, or the repeat asks for another.
+    /// Null when it can.
+    /// </summary>
+    private ClosureResult? CloseDateRefusal(Guid taskId, DateOnly? closedOn, DateOnly? asked)
+    {
+        if (closedOn is not { } stored)
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: a repeat close found no stored close date; nothing recorded.", taskId);
+            return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch,
+                "The Task's close date cannot be read, so its next steps cannot be retried here.");
+        }
+
+        return asked is { } date && date != stored
+            ? ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch, "The Task is already closed with this outcome on another date.")
             : null;
     }
 

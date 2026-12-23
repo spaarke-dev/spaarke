@@ -68,7 +68,8 @@ public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid Tas
 /// <param name="RenewalRowProblem">
 /// Set when the close went through as another outcome than Completed although IP's renewal row of the period was missing or not trusted: the stable code
 /// that says which (<c>rules.closure.renewal_missing</c>, <c>rules.closure.renewal_untrusted</c>). Such a close says nothing about whether the period is
-/// paid. Null: the row was read and trusted.
+/// paid. It is recorded only when that close replaces an open closure record; where no record exists the close's log line and its answer name the code.
+/// Null on a record: the row was read and trusted when the close was recorded.
 /// </param>
 public sealed record RunClosure(Guid TaskId, string MemberKey, string Outcome, string CompletedOn, Guid ClosedBy, string? RenewalRowProblem = null);
 

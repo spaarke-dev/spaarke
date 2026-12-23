@@ -98,6 +98,8 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         builder.Services.AddSingleton(callers.Object);
         builder.Services.AddSingleton(identities.Object);
         builder.Services.AddSingleton(_rig.Dataverse.Object);
+        if (_clock is not null)
+            builder.Services.AddSingleton(_clock);
         builder.Services.AddOptions<ClosureOptions>().Configure(o => o.BulkCap = 3);
         // The aggregator maps every Rules area; the other areas' handlers only need their parameters to be services (never built here).
         builder.Services.AddScoped<ReleaseImporter>(_ => throw new NotSupportedException("not under test"));
@@ -260,7 +262,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         var renewal = await WithRenewalsAsync();
         Probe.Grant(RenewalClosureTestRig.DueTask, AccessRights.Read | AccessRights.Write);
 
-        var response = await CloseAsync(RenewalClosureTestRig.DueTask);
+        var response = await CloseAsync(RenewalClosureTestRig.DueTask, on: ClosureTestRig.Today);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         renewal.Record(RenewalClosureTestRig.DueTask)!.Closure!.ClosedBy.Should().Be(ClosureTestRig.Person);
@@ -275,6 +277,8 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     [InlineData("paid and not applicable", 409, ClosureCodes.RenewalAlreadyPaid)]
     [InlineData("ip unavailable", 503, ClosureCodes.RenewalNotRecorded)]
     [InlineData("ip refuses", 422, ClosureCodes.RenewalRefused)]
+    [InlineData("period abandoned", 409, ClosureCodes.RenewalEnded)]
+    [InlineData("no date", 400, ClosureCodes.CompletedDateRequired)]
     public async Task RenewalRefusals_CarryCodesOnly(string how, int status, string code)
     {
         var renewal = await WithRenewalsAsync();
@@ -284,6 +288,8 @@ public sealed class ClosureAuthTests : IAsyncLifetime
             renewal.PaidByAnotherChannel();
         if (how == "no renewal row")
             renewal.RenewalRow = null;
+        if (how == "period abandoned")
+            renewal.RenewalRow!["sprk_outcome"] = new Microsoft.Xrm.Sdk.OptionSetValue(100000003);
         renewal.FailIpReads = how == "ip unavailable";
         if (how == "ip refuses")
             renewal.Rig.OnWritten = () => renewal.RenewalRow = null; // gone between the close's check and IP's own
@@ -293,7 +299,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
             "abandoned" => "Abandoned",
             "paid and not applicable" => "NotApplicable",
             _ => "Completed",
-        });
+        }, on: how == "no date" ? null : ClosureTestRig.Today);
 
         ((int)response.StatusCode).Should().Be(status);
         (await ErrorCode(response)).Should().Be(code);
@@ -301,12 +307,15 @@ public sealed class ClosureAuthTests : IAsyncLifetime
             "secret-77", "2027-01-10", RenewalClosureTestRig.Renewal.ToString("D"), ClosureTestRig.Person.ToString("D"));
     }
 
+    private TimeProvider? _clock;
+
     /// <summary>The same host over a rig with IP's side of a renewal attached and the renewals switch on.</summary>
     private async Task<RenewalClosureTestRig> WithRenewalsAsync()
     {
         var renewal = new RenewalClosureTestRig();
         await DisposeAsync();
         _rig = renewal.Rig;
+        _clock = renewal.Clock; // a close as Completed names a date, which is not after the caller's today
         await InitializeAsync();
         return renewal;
     }
@@ -330,7 +339,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         http.Items[RulesEndpoints.CloserItemKey] = ClosureTestRig.Person;
         var body = new TaskBulkCloseRequest(
         [
-            new TaskBulkCloseItem(RenewalClosureTestRig.DueTask, "Completed", ClosureTestRig.Right, null),
+            new TaskBulkCloseItem(RenewalClosureTestRig.DueTask, "Completed", ClosureTestRig.Right, ClosureTestRig.Today),
             new TaskBulkCloseItem(E1, "Completed", ClosureTestRig.Right, null),
         ]);
 
@@ -840,11 +849,11 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     private void Repoint(Guid task, Guid action) =>
         _rig.Repoint(task, action, _rig.Rows[task].GetAttributeValue<string>(EngineEventColumns.MemberKey));
 
-    private async Task<HttpResponseMessage> CloseAsync(Guid task, string outcome = "Completed", bool authenticated = true)
+    private async Task<HttpResponseMessage> CloseAsync(Guid task, string outcome = "Completed", bool authenticated = true, DateOnly? on = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/rules/tasks/{task:D}/close")
         {
-            Content = JsonContent.Create(new { outcome, rightId = ClosureTestRig.Right }),
+            Content = JsonContent.Create(new { outcome, rightId = ClosureTestRig.Right, completedDate = on }),
         };
         return await SendAsync(request, authenticated);
     }

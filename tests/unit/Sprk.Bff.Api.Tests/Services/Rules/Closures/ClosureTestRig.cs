@@ -25,6 +25,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
 
@@ -32,6 +33,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
 /// spaarke-rules-engine-r1 task 409a: an in-memory <c>sprk_event</c> table behind the REAL <see cref="EngineEventWriter"/> (its all-or-nothing
 /// conditional write modelled with row versions), the REAL <see cref="CompletionActionEnqueuer"/> over an in-memory alternate-key claim store, and
 /// a small release (the task 403 test catalog and one block rule). "Nothing written" is a count of conditional writes and of changed rows.
+/// Every read answers with the columns it asked for and no others, as Dataverse does (<see cref="ColumnProjection"/>).
 /// </summary>
 internal sealed class ClosureTestRig
 {
@@ -120,21 +122,26 @@ internal sealed class ClosureTestRig
                 }
 
                 return Rows.TryGetValue(id, out var row)
-                    ? Task.FromResult(Clone(row))
+                    ? Task.FromResult(row.To(columns))
                     : Task.FromException<Entity>(new FaultException<OrganizationServiceFault>(
                         new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, "Does Not Exist"));
             });
         Dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>((_, id, version, fields, _) =>
+            .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>(async (_, id, version, fields, _) =>
             {
+                if (BeforeRunUpdate is { } between)
+                {
+                    BeforeRunUpdate = null;
+                    await between();
+                }
+
                 if (RunUpdateFault is { } fault)
-                    return Task.FromException(fault);
+                    throw fault;
                 if (!ConfirmRuns.TryGetValue(id, out var row) || row.RowVersion != version)
-                    return Task.FromException(new DBConcurrencyException("the run row changed"));
+                    throw new DBConcurrencyException("the run row changed");
                 foreach (var (column, value) in fields)
                     row[column] = value is DBNull ? null : value;
                 row.RowVersion = (long.Parse(version) + 1).ToString();
-                return Task.CompletedTask;
             });
         Dataverse.Setup(d => d.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .Returns<Entity, CancellationToken>((entity, _) =>
@@ -151,20 +158,20 @@ internal sealed class ClosureTestRig
                 return Task.FromResult(entity.Id);
             });
         Dataverse.Setup(d => d.RetrieveAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) =>
+            .Returns<string, Guid, string[], CancellationToken>((_, id, columns, _) =>
             {
                 RunReads++;
                 return id == Run && RunRow() is { } row
-                    ? Task.FromResult(row)
-                    : ConfirmRuns.TryGetValue(id, out var confirmation) ? Task.FromResult(Clone(confirmation))
+                    ? Task.FromResult(row.To(columns))
+                    : ConfirmRuns.TryGetValue(id, out var confirmation) ? Task.FromResult(confirmation.To(columns))
                     : Task.FromException<Entity>(new FaultException<OrganizationServiceFault>(
                         new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, "Does Not Exist"));
             });
         Dataverse.Setup(d => d.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))
-            .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, _) => BulkWrite(updates));
+            .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, ct) => BulkWrite(updates, ct));
         // Task 405b: the renewal close's one transaction, the Task's rows and its closure record.
         Dataverse.Setup(d => d.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
-            .Returns<IReadOnlyList<OrganizationRequest>, CancellationToken>((requests, _) => TransactionWrite(requests));
+            .Returns<IReadOnlyList<OrganizationRequest>, CancellationToken>((requests, ct) => TransactionWrite(requests, ct));
 
         var options = new Mock<IOptions<ServiceBusOptions>>();
         options.Setup(o => o.Value).Returns(new ServiceBusOptions
@@ -229,6 +236,12 @@ internal sealed class ClosureTestRig
     /// <summary>Runs once, after a close has built its transaction and before Dataverse applies it: another close in between.</summary>
     public Func<Task>? BeforeTransaction { get; set; }
 
+    /// <summary>Runs once, after a run row was read and before its conditional update applies: another close of the same Task in between.</summary>
+    public Func<Task>? BeforeRunUpdate { get; set; }
+
+    /// <summary>Runs as the close's write reaches Dataverse, before the write looks at its own token.</summary>
+    public Action? OnWriting { get; set; }
+
     /// <summary>Runs each time a close has been written (the request going away right then, for example).</summary>
     public Action? OnWritten { get; set; }
 
@@ -273,8 +286,6 @@ internal sealed class ClosureTestRig
     /// <summary>While set, the active-contact query times out.</summary>
     public bool FailContactQueries { get; set; }
 
-    /// <summary>When set, a by-id read of the held item returns only the columns it asks for, as Dataverse does.</summary>
-    public bool ProjectHeldItemReads { get; set; }
 
     /// <summary>The logger the engine writer is built with (a test swaps in a capturing one).</summary>
     public ILogger<EngineEventWriter> WriterLogger { get; set; } = NullLogger<EngineEventWriter>.Instance;
@@ -577,7 +588,7 @@ internal sealed class ClosureTestRig
         if (query.EntityName == RunRecorder.RunEntity)
         {
             var name = query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == RunRecorder.NameColumn)?.Values.Single();
-            return new EntityCollection(ConfirmRuns.Values.Where(r => Equals(r.GetAttributeValue<string>(RunRecorder.NameColumn), name)).Select(Clone).ToList());
+            return new EntityCollection(ConfirmRuns.Values.Where(r => Equals(r.GetAttributeValue<string>(RunRecorder.NameColumn), name)).Select(r => r.To(query.ColumnSet)).ToList());
         }
 
         if (query.EntityName == "contact")
@@ -625,15 +636,7 @@ internal sealed class ClosureTestRig
                     : Equals(r.GetAttributeValue<object>(condition.AttributeName), value));
         }
 
-        var rows = found.Select(Clone).ToList();
-        if (ProjectHeldItemReads && !query.ColumnSet.AllColumns)
-        {
-            foreach (var row in rows.Where(r => r.Id == HeldItem))
-            {
-                foreach (var column in row.Attributes.Keys.Where(k => !query.ColumnSet.Columns.Contains(k)).ToList())
-                    row.Attributes.Remove(column);
-            }
-        }
+        var rows = found.Select(r => r.To(query.ColumnSet)).ToList();
 
         return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
     }
@@ -642,8 +645,10 @@ internal sealed class ClosureTestRig
     /// One <c>ExecuteTransaction</c> over event rows and closure records: every request is a version-conditional update, and one that does not apply rolls
     /// all of them back, with the fault <c>ExecuteTransactionAsync</c> throws for it.
     /// </summary>
-    private async Task TransactionWrite(IReadOnlyList<OrganizationRequest> requests)
+    private async Task TransactionWrite(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct)
     {
+        OnWriting?.Invoke();
+        ct.ThrowIfCancellationRequested();
         if (BeforeTransaction is { } between)
         {
             BeforeTransaction = null;
@@ -699,8 +704,10 @@ internal sealed class ClosureTestRig
         }
     }
 
-    private Task BulkWrite(List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates)
+    private Task BulkWrite(List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates, CancellationToken ct)
     {
+        OnWriting?.Invoke();
+        ct.ThrowIfCancellationRequested();
         ChangesBeforeTheWrite();
 
         // A row that is gone fails the whole transaction as Dataverse does (the by-id "does not exist" fault, 0x80040217 in text).

@@ -106,17 +106,18 @@ public partial class RunRecorder
 
     /// <summary>
     /// Completes an open record as it stands, for a Task that is already closed with exactly what the record holds (a repeat close). A Completed one is
-    /// left as it is.
+    /// left as it is. <see cref="RunWriteOutcome.Written"/> only when this call completed it: on any other answer the stored record may be of another
+    /// close, so the caller reads it again before it uses what the record says.
     /// </summary>
-    internal virtual async Task CompleteClosureAsync(ClosureRecord open, CancellationToken ct)
+    internal virtual async Task<RunWriteOutcome> CompleteClosureAsync(ClosureRecord open, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(open);
         if (open.IsCompleted)
-            return;
+            return RunWriteOutcome.Superseded;
 
         var state = RulesRunState.TryParse(open.State.Serialize())!;
         state.Status = RulesRunStatus.Completed;
-        await FinishAsync(state, ct).ConfigureAwait(false);
+        return await FinishAsync(state, ct).ConfigureAwait(false);
     }
 
     /// <summary>

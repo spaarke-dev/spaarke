@@ -123,8 +123,9 @@ internal static class ClosureCodes
 
     /// <summary>
     /// Task 405b (uac-r2 item 6 and the ruling after it): IP has no renewal row for the Task's right and period, so a close as Completed is refused until the
-    /// renewal record is corrected. Nothing is written. Also the logged and recorded reason of a close as another outcome, which goes through
-    /// (<see cref="TaskCloseResponse.RenewalRecordNeedsCorrection"/>).
+    /// renewal record is corrected. Nothing is written. A close as another outcome goes through: this code is logged, the answer says so
+    /// (<see cref="TaskCloseResponse.RenewalRecordNeedsCorrection"/>), and the closure record says so too when the close replaces an open one. Such a close
+    /// opens no record of its own; the log and the answer are enough then (uac-r2 ruling, 2026-12-22).
     /// </summary>
     internal const string RenewalMissing = "rules.closure.renewal_missing";
 
@@ -133,6 +134,18 @@ internal static class ClosureCodes
 
     /// <summary>Task 405b (uac-r2 item 3): IP already shows the period paid, so its Task is closed as Completed and no other way. Nothing is written.</summary>
     internal const string RenewalAlreadyPaid = "rules.closure.renewal_already_paid";
+
+    /// <summary>
+    /// Task 405b (uac-r2, 2026-12-22): IP's renewal row of the period has a final outcome that is not a payment, so its Task is not closed as Completed.
+    /// Refused before anything is written.
+    /// </summary>
+    internal const string RenewalEnded = "rules.closure.renewal_ended";
+
+    /// <summary>
+    /// Task 405b (uac-r2 ruling, 2026-12-22): a renewal due or grace Task is closed as Completed with the date the period was paid, and the request names
+    /// none. The server never fills in today, because the date becomes IP's paid date. Nothing is written. A repeat needs no date.
+    /// </summary>
+    internal const string CompletedDateRequired = "rules.closure.completed_date_required";
 
     /// <summary>
     /// Task 405b (uac-r2 item 2): the Task is open, but its closure record says it was closed. A person must look at it; there is never a second record.
@@ -207,7 +220,10 @@ internal static class ConfirmationRunId
 /// <summary>A quick close of one Task (<c>POST /api/rules/tasks/{id}/close</c>).</summary>
 /// <param name="Outcome">The catalog outcome name (<see cref="ContentCompletionOutcome"/>: Completed, Extended, Waived, Abandoned, Missed, NotApplicable).</param>
 /// <param name="RightId">The right the Task is about; the server must confirm it is the Task's source Action's own (decision B2).</param>
-/// <param name="CompletedDate">The completion date; today in the caller's time zone when absent. Never after that day (design 8.7).</param>
+/// <param name="CompletedDate">
+/// The completion date; today in the caller's time zone when absent. Never after that day (design 8.7). Task 405b: a renewal due or grace Task closed as
+/// Completed must name it while renewals are switched on (<see cref="ClosureCodes.CompletedDateRequired"/>).
+/// </param>
 public sealed record TaskCloseRequest(string? Outcome, Guid? RightId, DateOnly? CompletedDate);
 
 /// <summary>A bulk quick close (<c>POST /api/rules/tasks/close-bulk</c>).</summary>
