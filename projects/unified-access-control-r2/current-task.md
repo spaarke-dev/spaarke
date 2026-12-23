@@ -50,7 +50,7 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 intake #4463 at 5d6fabbd80 (PR text edited first; send the SHA); rules #4476 at 19008bed15; IP history slice 1 at 6c132b846e; IP base-date check 50fc70db1b; IP import batch links 347c180f01; IP 064c-1 at 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Designs agreed, builds coming
-- **Rules:** 405s (two passes on s1 and s2, one on s3); 405k (one for slices 1, 3, 4; two for 5, 6, 6a, 7); 405h (two); 405m, 405n, 405o, 405q, 405r; 405u confirm a held renewal (short shape first, then two, after 405n); 408b B1 (two); 412 routes PR #4473 (two). #4479 (four checks on the state code) must be live before "Cancelled" becomes active; tell rules-engine-r1 the owner's decision on question 2.
+- **Rules:** 405s (two passes on s1 and s2, one on s3); 405k (one for slices 1, 3, 4; two for 5, 6, 6a, 7); 405h (two); 405m, 405n, 405o, 405q, 405r; 405u confirm a held renewal (short shape first, then two, after 405n); 405v calendar check in the validator plus held dates (shape of the second half first; after 405t); 408b B1 (two); 412 routes PR #4473 (two). #4479 (four checks on the state code) must be live before "Cancelled" becomes active; tell rules-engine-r1 the owner's decision on question 2.
 - **IP:** field-security script (one); 064c-2 to -4; 064g-2; 064f; history slice 4 (two); a one-row read in `IpRenewalHistorySource` (small diff, after the slice 2 passes); date slices 1 (two) and 2 (one); DEF-46 and DEF-47 short shapes.
 - **Onboarding:** 4d-3, 4d-4 (two each); 4e owner derivation; 4f; task 049 script (two).
 - **Others:** intake #4439 shape, #4478; ebilling #4465 PR (one).
