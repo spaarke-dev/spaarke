@@ -3048,3 +3048,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 rules 405k merge: AGREE at 57fb0ffe1e (code equals a clean merge of d5108920de and f61650477c; one task file resolved to the agreed text), subject to ArchTests, size and the full suites.
 - 2026-12-23 IP closing role: AGREE moves to 5c504d5232 (one notes line since 06f775b04f). Live order unchanged.
 - 2026-12-23 IP last changed by, slice 1, at ff27cade44: one pass queued. Agreed subject to it: unknown caller 500 on the base-date route; the server's own person lookup outside the AppendTo check; "really changes" on the caller's read, with a guard that fails when one of those columns becomes secured. Column and audit step on DEV: owner's go here.
+- 2026-12-23 rules #4523 (408b B1), Opus pass on 8d047252f8: server side agreed; one client fix (bulk retry keeps an unconfirmed row) and two tests, then AGREE at the head with 405c. DEPLOY CONDITION: no BFF build carries B1 without 405n's guard against a second Task for the same renewal period, tested with the renewals switch off.
+- 2026-12-23 IP last changed by, slice 1: the Opus pass on ff27cade44 is running.

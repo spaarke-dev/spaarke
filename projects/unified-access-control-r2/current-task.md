@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); I don't merge theirs. |
 | **Owner go, given 2026-12-23 in this session** | "Yes merge #4511 and deploy build 97 and add new events column" (update permissions and build 96 were done before). #4511 MERGED dd3849aa92. |
-| **NEXT ACTION** | (1) Event column step DONE and reported (created 3; then 0; verify as expected). (2) Gate of build 97 PASSED and reported. (3) Rate card role step DONE on the owner's go (changed 3, -Verify PASS). (4) Rules #4523 (408b B1) at 8d047252f8: one Opus pass running, result to local_864c1c8b. No open owner question. |
+| **NEXT ACTION** | (1) Event column step DONE and reported (created 3; then 0; verify as expected). (2) Gate of build 97 PASSED and reported. (3) Rate card role step DONE on the owner's go (changed 3, -Verify PASS). (4) Rules #4523 (408b B1): pass done, one client fix and two tests to come with the 405c merge head (local_864c1c8b); no deploy of B1 without 405n's second-Task guard. No open owner question. |
 | **Owner answers 2026-12-23 in this session** | (1) "Delete should come with the permissions assigned to user": the Delete right in the roles decides; roles stay as they are; the shared grid must offer Delete only to holders (MINE to design next, with "delete an Action with its Tasks"). (2) All project sessions merge without asking when checks are green, test logs are read and my AGREE stands; a relevant failing test is fixed in the same merge, an irrelevant one deleted. Sent to all sessions. NO open owner questions. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
@@ -21,7 +21,7 @@
 - Not an agent: rules 405n part 1: both passes done, CHANGES sent (b673e8e57a); one fix commit comes, I read only its diff, then AGREE with full ArchTests, size and Linux hashes.
 
 ## Review queue, in order
-- NEXT when an agent slot is free: IP last changed by slice 1, ff27cade44 (export `iplcb`, diff `iplcb.diff`, base 47204fb1a4), one Opus pass, result to local_81160a7a.
+- IP last changed by slice 1, ff27cade44: Opus pass running (export `iplcb`), result to local_81160a7a.
 - On master for build 98: #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4521 (no server code).
 - Rules #4525 (reminder routes) at ad45e409ee: one Opus pass running (export `pr4525`), result to local_52bf83b9.
 - Messaging #4501: one pass when the pushed head comes (result to local_200a8a1d). Ebilling #4506: CHANGES sent, fix diff to come. 405n part 1 AGREED 20b3557fe7, 405c merge AGREED 5fa54496b1: compare the landed heads.
