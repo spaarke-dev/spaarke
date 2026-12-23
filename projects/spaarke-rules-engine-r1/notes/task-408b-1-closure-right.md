@@ -23,12 +23,12 @@ The caller's checks (internal, Write on the Task, 409c's Read/Write on the sourc
 - `EngineRightStampGuardTests`: `ClosureRightSource.cs` may name the stamp (reads only); `EngineEventWriter` joins the owner checkers (reads only).
 
 ## Known limits
-- A person with Write on both rows who rewrites the Task's stamp and the Action's right to the same other right makes them agree, and a close naming that right then goes through: its completion Action, and for a renewal Task IP's paid mark, are about that right. A confirm and a block close with siblings do not (the engine's own run must be for the same right). The stamp column is not field-secured yet (task 700 §8); 405h's seal closes it, so 405h belongs before the renewals switch (asked of uac-r2).
+- The seal (405h) is required before the renewals switch is turned on.
 - The writer re-checks the row, not the Action: an Action whose right changes between the check and the write is not seen. The completion enqueuer and the evaluate job each check what they read again.
 - A 409 at the write leaves the confirmation's or the renewal's own run row open, as before this task; no Task is changed.
 - Rows made before the stamp existed answer 503 `right_unavailable`. DEV data was not checked.
 
-- **An Action re-filed to another right blocks its open Tasks.** The regarding lock covers engine and system Actions only, so a person's Action, or one IP records, can be corrected from right R1 to R2. Its Tasks stay stamped R1, and every close of them, NotApplicable included, is then the 422. This follows the ruling (freeze, flag, void and re-docket), but nothing voids those Tasks yet: asked of uac-r2.
+- **An Action re-filed to another right blocks its open Tasks.** The regarding lock covers engine and system Actions only, so a person's Action, or one IP records, can be corrected from right R1 to R2. Its Tasks stay stamped R1, and every close of them, NotApplicable included, is then the 422. This follows the ruling (freeze, flag, void and re-docket), but nothing voids those Tasks yet. uac-r2, 2026-12-23: it does not block this task and the 422 stays, NotApplicable included. The engine voids them itself, in a task of its own whose shape uac-r2 agrees first; that task is also required before the renewals switch is turned on.
 
 ## Evidence
 - Two Opus reviews (authorization; behaviour on real data) of 7da4587a3b: no route to a write without an established right. Fixed after them: the writer refuses a close that does not name the expected Action and right; `right_unavailable` has its own code and sentence; the note about siblings left open is true for every cause; a bulk retry never turns a closed Task into "Not closed"; stale text; tests for the registration, a confirm under a person's Action and a renewal close whose right changes before the write.
@@ -45,6 +45,9 @@ rework: fix-round-1 task 408b-1
 - `PersonsAction(right)` is new: it turns the source Action into one a person recorded (no engine mark, the right in the link people set).
 - `ProductionService()` is now `UnwiredService()`: a service without a right source. Production has one.
 - Direct writer tests: a close names `ExpectedSourceActionId` and `ExpectedRightId`, or it is refused as malformed.
+
+## uac-r2's rulings, 2026-12-23
+Agreed: the writer as an owner checker and `ClosureRightSource.cs` as a naming file; an untrusted sibling stays open and is reported; `right_unavailable` as its own code, with no "try again" on the client (its sentence says trying again won't help); 503 then `source_action_deleted` for an Action deleted between the checks; the writer re-checks the row, not the Action. Its AGREE on the final head follows its own review pass.
 
 ## Placement (CLAUDE.md §10)
 In the BFF, in the request that closes the Task: it reads Dataverse app-only after the caller's checks. No endpoint, package, table or column is added.

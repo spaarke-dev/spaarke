@@ -230,7 +230,7 @@ public sealed class ClosureRightTests
         NothingWritten();
     }
 
-    [Fact(DisplayName = "408b B1: a Task and an Action both rewritten to one other right still refuse a request that names the first (known limit: they agree, so a request naming the new one passes)")]
+    [Fact(DisplayName = "408b B1: a Task and an Action both rewritten to one other right still refuse a request that names the first")]
     public async Task BothRewrittenAlike_RefusesTheOldRight()
     {
         Stamp(_rig.Rows[ClosureTestRig.TaskA], OtherRight);
