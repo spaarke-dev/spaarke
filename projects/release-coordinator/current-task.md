@@ -45,6 +45,11 @@ Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; it
 
 2. **Merge order around #4397** (contracts-r2 asked 2026-12-23). Master does not require up-to-date branches, so only conflicting merges matter. #4525 (rules-engine) and #4506 (ebilling) share guard-test ledger files with #4397: both were asked to merge after it; tell them when it lands. #4534, #4535, #4547, #4543 share no file and may merge. #4397's conflict fix (`projects/INDEX.md`) was not pushed yet; after the push it needs clean CI, the unit verdict, the 606b migration test seen passing in CI, uac-r2's agreement on the new head, and the owner's go in its own session.
 3. **After the first master BFF deploy:** tell contracts-r2 when dev is free for its read-only check of the profile routes and MCP tool list (the deploy first brings the external-caller refusal `7b8aa47543` to dev).
+4. **Conditions from rules-engine-r1 (2026-12-23; a peer's information).** No objection to a master BFF build with #4480, #4513, #4521 (#4513's schema script already ran on dev; no master BFF code writes that column yet). rre-412 holds #4525 until told #4397 is on master (session `local_52bf83b9-7ac4-4740-9c89-e8672c8ec736`); rre-414 merges #4535 when green and sends the merge commit. Later builds:
+   - #4525: its reminder table must exist on dev before the feature is used; the table is a schema change and needs the owner's go.
+   - IP branch (`work/spaarke-ip-module-r1`, not on master): a BFF build with it needs tasks 408b-1 and 405n part 1 together, IP's live steps on dev first, a master merge uac-r2 has read, and the owner's go.
+   - `Rules:IpRenewals:Enabled` and `Rules:MissSweep:Enabled` stay off; each needs its own owner go. Check both by name at every gate.
+   - Task 405h (in progress): before a build that writes the engine seal, the BFF application user must be in "Spaarke Rules Engine Field Writers" in that environment; engine jobs are off during a deploy or rollback of such a build until the old process stops. Exact steps come with that PR.
 
 ## Next actions
 
