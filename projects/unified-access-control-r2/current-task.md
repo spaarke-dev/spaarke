@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 95 e78fd50b83; build 96 (677b7e8079) DEPLOYING since 05:26:09Z.** Rollback = 95 (`C:/wtdep95`).
+> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 96 677b7e8079** (started 2026-12-23T06:20:57Z; gate running). Rollback = 95 (e78fd50b83, `C:/wtdep95`).
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. The PC is at 100% CPU: pushes can time out, run them in the background.
 
@@ -11,18 +11,17 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
-| **Owner go, given 2026-12-23** | "1. yes update permissions 2. yes deploy build 96 when ready". Permission update DONE and `-Verify` PASS. Build 96 deploying. |
-| **NEXT ACTION** | Background deploy (log `S/deploy96.log`, t0 in `S/t0-96.txt`; at last look: search-results widget). When it ends: exit 0 → "Application started" after t0 → LIVE notices → about 30 minutes later the gate → GATE notices (also provisioning) → record. BEFORE notices are sent. Failure → look, report, don't retry blindly. |
+| **Owner go, given 2026-12-23** | "1. yes update permissions 2. yes deploy build 96 when ready". Both DONE. |
+| **NEXT ACTION** | Build 96 is LIVE, LIVE notices sent. Gate runs in the background, result in `S/gate96.log` at about 06:55Z. Then: compare with the baseline and Dataverse p95, GATE notices (also provisioning and rules 414), record. `Rules:IpRenewals` settings: none present, checked after the start. |
 | **Owner questions OPEN (repeat both in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (1 of 2; the second slot waits for LIVE, to keep the PC free)
-- IP renewal history slice 2, pass 1 of 2 (92e7dceba8, copy `rhist2-p1`). Result to local_81160a7a; pass 2 (behaviour and tests) next.
+## Agents running (2 of 2; don't duplicate)
+- IP renewal history slice 2, pass 2 of 2 (92e7dceba8, copy `rhist2-p2`). Pass 1: CHANGES, two findings, already sent; send pass 2's list to local_81160a7a, then ONE new head, fix diff only.
+- Rules 405f, one pass (54c519af22, copy `r405f-p1`). Result to local_4d54f7e0.
 
 ## Review queue, in order
-1. IP history slice 2, pass 2 (`rhist2.diff`, export `rhist2`).
-2. Rules 405f (0d43e5b195..54c519af22, `r405f.diff`): one pass; NEXT to start, after LIVE (export to make).
-2a. Word-add-in 166 step 2 (62a68b84d0 plus one coming commit with two tests, local branch, `r166b.diff` from master b52043428c, export to make): two passes. Look at: removals never wait; "nothing under it" versus "read nothing"; the metadata memo side effect; a process stop between the two points.
+2a. Word-add-in 166 step 2 (fd930b2344, frozen, local branch, `r166b.diff` from master b52043428c, export to make): two passes. Look at: removals never wait; "nothing under it" versus "read nothing"; the metadata memo side effect; a process stop between the two points.
 3. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
 4. Rules 405h slice 1 (schema script; 55111128bc..050baccce7): one pass. Look at the single request without retry and the eight start conditions.
 5. IP unknown scope + office zone + lease renewal, head f5f37046ba (from c7362e2698; `rzone-lease.diff` from d40cc98243): one pass, waits for full suites and size on that head.
@@ -66,4 +65,4 @@ BEFORE notices → t0 file → background from the build worktree, node on PATH:
 ACME B consent; #4183; #4187; Console deploy for #4271; Miss sweep off until rules 700/702; `ContractAgents__EngineOperations__Enabled` needs the owner's go; the temporary DEV test role (ebilling) stays until the Procedure test is done.
 
 ## Worktrees and leave alone
-`C:/wtdep96` (deploying), `C:/wtdep95` (live, rollback), `C:/wtdep94`. Removable with Remove-WorktreeSafe: `C:/wtam`, `C:/wtdep90` to `C:/wtdep93`. Leave: untracked 0-byte DirectMessageParticipantSharesTests.cs; stash e7cf90513a; `C:\wtD\scripts\logs\`; C:/wtrib RibbonDiff.xml; uncommitted `.claude/agent-memory/researcher/*`; peers' worktrees.
+`C:/wtdep96` (live), `C:/wtdep95` (rollback), `C:/wtdep94`. Removable with Remove-WorktreeSafe: `C:/wtam`, `C:/wtdep90` to `C:/wtdep93`. Leave: untracked 0-byte DirectMessageParticipantSharesTests.cs; stash e7cf90513a; `C:\wtD\scripts\logs\`; C:/wtrib RibbonDiff.xml; uncommitted `.claude/agent-memory/researcher/*`; peers' worktrees.
