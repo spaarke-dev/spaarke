@@ -703,7 +703,8 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 ## 2026-12-23: uac-r2 pass 1 on slice 4d-3: AGREE; fixes in 31c13d83bc
 
 - **Changed on request:** literal tests of who supplies the access columns; a reference with an id and key attributes is refused (filing lookups, and the pair's type); `ForChecks()` guarded to the registry; own refusal texts (row version not read, already filed under these records, a document's IP links); the pair's answer held to its own parent.
-- **Ruling: email documents.** A load refuses a document that comes from an email or a message and names no communication (`EmailDocumentLinkCheck`, order 290), until we send uac-r2 a short shape for them. Never loaded as Standard. Source files must load communications before their documents (tasks 034, 037).
+- **Ruling: email documents (head e0e7b00e7d).** No load creates a document that comes from an email or a message yet: no source row may name its communication (`RecordColumnSupply`: nobody's). `EmailDocumentLinkCheck` (order 190, before row 1) refuses it with "leave this document out of the file". Mapping and staging (tasks 034, 037) must leave such documents out and report them.
+- **To open them, send uac-r2 a short shape:** the communication column gets its own supplier rule; the communication is already stored or in an earlier chunk; it counts among the document's parents for the level.
 - **Binding on 4e, before any table opens:**
   1. Show which job removes a raised row's existing shares, and how soon.
   2. A parent in the same load goes first, in an earlier chunk; a row whose parent is in the same chunk is refused.
