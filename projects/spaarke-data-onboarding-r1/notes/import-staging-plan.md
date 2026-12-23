@@ -31,6 +31,8 @@
 | B7 | Automation suppressed for the load (A7/A8) that the customer still needs once | **Post-load automation pass:** each suppressed item with the disposition "deferred" runs once over the batch's rows, as one batched job rather than N per-row triggers, before Release. | 062 + runbook 080 | **GAP** |
 | B6 | Assigned-To access grants (row 12) and membership junctions (row 13) | **Post-load access pass:** the `AssignedAccessMaterializer` batch entry and a membership reconcile trigger, run by the job before Verify | 061 / 062 | **CHECK:** confirm the tasks automate them |
 
+**Load order (uac-r2, 2026-12-22):** parents load before children, in separate chunks, because a row is judged against its parent as stored before the chunk. After a re-file of a parent, the reconciliation job restamps its children.
+
 ## C. Gates that must not become dead ends
 
 | # | Gate | Today | Proposal | Owner task |
