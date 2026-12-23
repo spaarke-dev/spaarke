@@ -490,6 +490,12 @@ jobs:
     outputs:
       result: ${{ steps.report.outputs.result }}
     steps:
+      - name: Checkout (verdict script only; BEFORE the download — checkout empties the workspace)
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            scripts/ci
+
       - name: Download shard verdicts
         continue-on-error: true
         uses: actions/download-artifact@v7
@@ -497,12 +503,6 @@ jobs:
           pattern: tier2-unit-verdict-*
           path: ./verdicts
           merge-multiple: true
-
-      - name: Checkout (verdict script only)
-        uses: actions/checkout@v6
-        with:
-          sparse-checkout: |
-            scripts/ci
 
       - name: Report result
         id: report
