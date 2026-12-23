@@ -44,6 +44,8 @@ name: CI Standalone Checks
 #                                                                 Secure Record unit refusal, the owner-decision
 #                                                                 dry-run exit code), and the NativeCreate ribbon,
 #                                                                 ThemeSwitch ribbon and solution-publish scripts.
+#   rules-script-tests      (new)                                  Pester controls for the rules engine scripts in
+#                                                                 scripts/rules/ (#4508).
 #   agent-guard-tests       (new)                                  Must-fire/must-not-fire controls for the agent
 #                                                                 hooks (scripts/quality/*.py) and
 #                                                                 Remove-WorktreeSafe.ps1. Windows: junctions.
@@ -554,7 +556,7 @@ jobs:
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Apply-DoLanePolicies.Tests.ps1, tests/scripts/Seed-BillingSystemPolicy.Tests.ps1, tests/scripts/Invoke-OntologyStampBackfill.Tests.ps1, tests/scripts/Deploy-Release.OntologyConfig.Tests.ps1, tests/scripts/Deploy-EbillingInvoiceReviewDetailColumn.Tests.ps1, tests/scripts/Set-FeatureRolePrivileges.Tests.ps1, tests/scripts/Set-BffDecisionRecordReaderRole.Tests.ps1, tests/scripts/Deploy-EbillingRolePrivileges.Tests.ps1, tests/scripts/Check-TaskStatusDrift.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Apply-DoLanePolicies.Tests.ps1, tests/scripts/Seed-BillingSystemPolicy.Tests.ps1, tests/scripts/Invoke-OntologyStampBackfill.Tests.ps1, tests/scripts/Deploy-Release.OntologyConfig.Tests.ps1, tests/scripts/Deploy-EbillingInvoiceReviewDetailColumn.Tests.ps1, tests/scripts/Set-FeatureRolePrivileges.Tests.ps1, tests/scripts/Set-BffDecisionRecordReaderRole.Tests.ps1, tests/scripts/Deploy-EbillingRolePrivileges.Tests.ps1, tests/scripts/Deploy-EbillingBillingAdminRole.Tests.ps1, tests/scripts/Check-TaskStatusDrift.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -608,6 +610,44 @@ jobs:
           Import-Module Pester -RequiredVersion 5.7.1
           $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+
+  # --------------------------------------------------------------------------
+  # rules-script-tests: the Pester controls for the rules engine scripts in scripts/rules/ (#4508): the schema, team and
+  # role deployments, the release import and the DEV smoke test. Dataverse, Service Bus, the BFF and az are replaced in
+  # the tests; nothing connects to an environment (the import suite uses a listener on 127.0.0.1).
+  # Besides scripts and tests/scripts, the suites read config/ (the owner-role definitions), content/docketing/releases
+  # (the checked-in release matches its manifest) and the project's notes (the smoke test's portfolio table).
+  # From task 405h, Deploy-RulesEventSchema.Tests.ps1 also reads the environment variable definitions of SpaarkeMaster
+  # and searches src/server with `git grep`, which sees only what is checked out: without src/server that check is empty.
+  # A suite that does not load is counted in FailedContainersCount, not in FailedCount, so both are checked.
+  # Pester 5.7.1, the same pin as the other Pester jobs.
+  # --------------------------------------------------------------------------
+  rules-script-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
+    name: Rules engine script tests (Pester)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            scripts
+            config
+            tests/scripts
+            content/docketing/releases
+            projects/spaarke-rules-engine-r1/notes
+            src/dataverse/solutions/SpaarkeMaster/environmentvariabledefinitions
+            src/server
+
+      - name: Pester
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 5.7.1
+          $r = Invoke-Pester -Path tests/scripts/Deploy-RulesEventSchema.Tests.ps1, tests/scripts/Deploy-RulesEventTypeSchema.Tests.ps1, tests/scripts/Deploy-RulesPolicyStoreSchema.Tests.ps1, tests/scripts/Deploy-RulesProcessingJobType.Tests.ps1, tests/scripts/Deploy-RulesProductContentOwnerTeam.Tests.ps1, tests/scripts/Deploy-RulesReminderTable.Tests.ps1, tests/scripts/Deploy-RulesSimulationTable.Tests.ps1, tests/scripts/Import-RulesRelease.Tests.ps1, tests/scripts/Invoke-RulesSmokeTest.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
   # agent-guard-tests: the controls for the Claude Code hooks in scripts/quality/ (unittest) and
@@ -767,7 +807,7 @@ jobs:
   # --------------------------------------------------------------------------
   summary:
     name: Summary
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: (always()) && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -783,7 +823,7 @@ jobs:
             echo
             echo "| Check | Result |"
             echo "|---|---|"
-            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests agent-guard-tests accelerator-tests trivy-fs; do
+            for j in dependency-audit release-build compose-client-gate client-typecheck pcf-eslint verdict-script-tests ontology-script-tests owner-teams-script-tests rules-script-tests agent-guard-tests accelerator-tests trivy-fs; do
               r="$(jq -r --arg j "$j" '.[$j].result' <<<"$NEEDS_JSON")"
               case "$r" in success) icon="✅" ;; *) icon="❌" ;; esac
               echo "| \`${j}\` | ${icon} ${r} |"
@@ -801,7 +841,7 @@ jobs:
   # --------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
+    needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, rules-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
     if: always() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -834,6 +874,8 @@ jobs:
             job: ontology-script-tests
           - check: ci-standalone/owner-teams-script-tests
             job: owner-teams-script-tests
+          - check: ci-standalone/rules-script-tests
+            job: rules-script-tests
           - check: ci-standalone/agent-guard-tests
             job: agent-guard-tests
           - check: ci-standalone/accelerator-tests

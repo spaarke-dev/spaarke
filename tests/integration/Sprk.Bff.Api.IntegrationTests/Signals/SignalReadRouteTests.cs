@@ -27,6 +27,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Membership.Models;
@@ -2549,6 +2550,51 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
 
         /// <summary>App-only reads of these tables throw, like a Dataverse timeout.</summary>
         public HashSet<string> FaultAppOnlyTables { get; } = new(StringComparer.Ordinal);
+
+        // ── #4155: THE internal plane's document narrowing (InternalRouteDocumentNarrowing), as this world answers it ──────────────
+
+        /// <summary>#4155: the documents the external document narrowing hides (every other asked document is visible).</summary>
+        public HashSet<Guid> HiddenByNarrowing { get; } = [];
+
+        /// <summary>#4155: the narrowing answers "could not decide" (<see cref="DocumentNarrowingResult.ReadFailed"/>) or throws.</summary>
+        public bool NarrowingUnanswered { get; set; }
+        public bool NarrowingThrows { get; set; }
+
+        /// <summary>#4155: every narrowing call, with the ids it was asked.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<Guid[]> NarrowingCalls { get; } = new();
+
+        /// <summary>#4155: the app-only <c>sprk_analysis</c> reads (none: an analysis is withheld whole), and the caller's external-flag reads.</summary>
+        public int AnalysisAppReads => Volatile.Read(ref _analysisAppReads);
+        private int _analysisAppReads;
+        public int ExternalFlagReads => Volatile.Read(ref _externalFlagReads);
+        private int _externalFlagReads;
+        internal void CountExternalFlagRead() => Interlocked.Increment(ref _externalFlagReads);
+
+        /// <summary>#4155: the call stack of the request's first caller lookup, so a test can tell which consumer asked first.</summary>
+        public string? FirstLookupStack { get; private set; }
+        internal void RecordLookup() => FirstLookupStack ??= Environment.StackTrace;
+
+        public Task<DocumentNarrowingResult> Narrowing(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+        {
+            NarrowingCalls.Enqueue([.. ids]);
+            if (NarrowingThrows) throw new TimeoutException("narrowing read timed out");
+            if (NarrowingUnanswered) return Task.FromResult(DocumentNarrowingResult.ReadFailed);
+            var decided = ids.Distinct().ToDictionary(
+                id => new DocumentNarrowingRow(id, default, Guid.Empty, Guid.Empty),
+                id => HiddenByNarrowing.Contains(id) ? DocumentNarrowingReason.OwnRestricted : DocumentNarrowingReason.Visible);
+            return Task.FromResult(new DocumentNarrowingResult(decided, faulted: false));
+        }
+
+        /// <summary>#4155: an analysis the readers read as themselves, with its app-only row (its document and service request).</summary>
+        public Guid Analysis(Guid[] readers, Guid? document = null, Guid? serviceRequest = null)
+        {
+            var id = Record("sprk_analysis", readers);
+            var row = new Entity("sprk_analysis", id);
+            if (document is { } d) row["sprk_documentid"] = new EntityReference("sprk_document", d);
+            if (serviceRequest is { } r) row["sprk_regardingservicerequest"] = new EntityReference("sprk_servicerequest", r);
+            AppRows.Add(row);
+            return id;
+        }
         public Dictionary<Guid, Guid> UserOfContact { get; } = [];
         public Dictionary<Guid, int> ZoneCodeOfUser { get; } = [];
         public List<string> Requests { get; } = [];
@@ -2958,6 +3004,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
 
             if (q.EntityName == "sprk_policy" && FaultPolicyReadFrom > 0 && PolicyReads.Count >= FaultPolicyReadFrom)
                 throw new TimeoutException("app-only read of sprk_policy timed out");
+            if (q.EntityName == "sprk_analysis") Interlocked.Increment(ref _analysisAppReads);
             if (FaultAppOnlyTables.Contains(q.EntityName)) throw new TimeoutException($"app-only read of {q.EntityName} timed out");
             switch (q.EntityName)
             {
@@ -3161,7 +3208,8 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
             }
 
             var set = path[..path.IndexOf('?')];
-            var table = set[..^1];
+            // #4155: the one witness entity set that is not "{table}s" (live metadata, SecureChildLineage).
+            var table = set == "sprk_analysises" ? "sprk_analysis" : set[..^1];
             if (FaultingTables.Contains(table)) return DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.ServiceError, "boom");
             if (ThrowingTables.Contains(table)) throw new TimeoutException("witness read timed out");
             if (UnauthorizedTables.Contains(table)) return DataverseUserResponse.Fail(401, DataverseUserClientErrorCodes.AccessDenied, "token expired");
@@ -3407,6 +3455,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         public Task<CallerSystemUserResolution> ResolveAsync(ClaimsPrincipal? caller, CancellationToken ct)
         {
             var world = factory.World;
+            world.RecordLookup();
             if (world.CallerResolverThrows) throw new TimeoutException("caller resolution timed out");
             if (world.CallerUnresolved)
                 return Task.FromResult(new CallerSystemUserResolution { IsResolved = false, UnresolvedReason = world.CallerUnresolvedReason });
@@ -3426,6 +3475,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
 
         public Task<bool> IsExternalAsync(Guid systemUserId, CancellationToken ct = default)
         {
+            factory.World.CountExternalFlagRead();
             if (factory.World.ExternalFlagReadThrows) throw new TimeoutException("external flag read timed out");
             return Task.FromResult(factory.World.CallerIsExternal);
         }
@@ -3541,6 +3591,9 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
                 services.AddSingleton<ISystemUserIdentityResolver>(_ => new FakeSystemUsers(this));
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(new WorldClock(this));
+                // #4155: THE internal plane's document narrowing, as the current world answers it.
+                services.RemoveAll<InternalRouteDocumentNarrowing>();
+                services.AddScoped<InternalRouteDocumentNarrowing>(_ => (ids, ct) => World.Narrowing(ids, ct));
                 // The writer's own identity (WhoAmI on its dedicated connection): the createdby of every genuine Decision Record.
                 services.RemoveAll<OntologyWriterDataverseClient>();
                 services.AddSingleton(_ =>

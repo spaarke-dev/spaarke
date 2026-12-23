@@ -441,7 +441,7 @@ function Get-ProfileByName([string]$Name) {
 }
 
 # The profile pair must exist exactly once each; the writer must hold an application user and no human or team (membership IS the lock).
-# This script never creates a profile and never changes a member.
+# This script never creates a profile and never changes a member. A member is named by its id only.
 function Test-ProfilePreconditions {
     $problems = [System.Collections.Generic.List[string]]::new()
     $readers = Get-ProfileByName $ReaderProfileName
@@ -450,10 +450,10 @@ function Test-ProfilePreconditions {
     if ($writers.Count -ne 1) { $problems.Add("$($writers.Count) profiles are named '$WriterProfileName' - exactly one is required (uac-r2 creates it)") }
     else {
         $script:WriterId = $writers[0].fieldsecurityprofileid
-        $members = @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/systemuserprofiles_association?`$select=systemuserid,fullname,applicationid").value)
+        $members = @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/systemuserprofiles_association?`$select=systemuserid,applicationid").value)
         if (@($members | Where-Object { $_.applicationid }).Count -eq 0) { $problems.Add("'$WriterProfileName' holds no BFF application user: the BFF could not write the secured lookups") }
-        foreach ($h in @($members | Where-Object { -not $_.applicationid })) { $problems.Add("'$WriterProfileName' has a HUMAN member '$($h.fullname)' - only the BFF may write these columns") }
-        foreach ($t in @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/teamprofiles_association?`$select=teamid,name").value)) { $problems.Add("'$WriterProfileName' has TEAM '$($t.name)' as a member") }
+        foreach ($h in @($members | Where-Object { -not $_.applicationid })) { $problems.Add("'$WriterProfileName' has a HUMAN member '$($h.systemuserid)' - only the BFF may write these columns") }
+        foreach ($t in @((Invoke-Dv "fieldsecurityprofiles($($script:WriterId))/teamprofiles_association?`$select=teamid").value)) { $problems.Add("'$WriterProfileName' has TEAM '$($t.teamid)' as a member") }
     }
     if ($problems.Count -gt 0) { throw [EscalationException]::new("Field security profile preconditions failed (nothing was written):`n    - " + ($problems -join "`n    - ")) }
     Write-Host "  field security profiles: reader '$ReaderProfileName', writer '$WriterProfileName' (reused; members are never changed)"
