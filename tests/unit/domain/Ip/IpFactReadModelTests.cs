@@ -13,7 +13,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Domain.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; fact contract 1.6.0): the fact read model's rules. Domain-logic tests (ADR-038): the builder
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; fact contract 1.7.0): the fact read model's rules. Domain-logic tests (ADR-038): the builder
 /// takes already-read rows and a time, so nothing is mocked and nothing does I/O. The worked examples (patent, Madrid, Hague and EU design)
 /// run over <c>tests/fixtures/ip-module</c>, converted to rows by the one adapter at the bottom of this file, so the fixtures and the document
 /// cannot drift apart; the engine's own reader (<see cref="IpFactDocument"/>) reads every document built here.
@@ -399,7 +399,7 @@ public class IpFactReadModelTests
     [Fact]
     public void RenewalInstruction_TopOfTheDocument_IsTheFirstLevelHoldingAnInstruction_ForEveryCombination()
     {
-        long?[] values = [null, 659490000, 659490002, 659490003];
+        long?[] values = [null, 659490000, 659490002, 659490003, 1]; // 1: a value this code does not know (1.7.0)
         int?[] froms = [null, 4];
         var checkedCombinations = 0;
         foreach (var r in values) foreach (var rf in froms) foreach (var p in values) foreach (var pf in froms) foreach (var f in values) foreach (var ff in froms)
@@ -415,14 +415,14 @@ public class IpFactReadModelTests
                 : ((long?)null, (int?)null, "DEFAULT", (string?)null);
             var why = $"right {r}/{rf}, parent {p}/{pf}, family {f}/{ff}";
 
-            At(doc, "renewalInstruction.code").Should().Be(IpFactCodes.RenewalInstruction(value) ?? "ASK", why);
+            At(doc, "renewalInstruction.code").Should().Be(value is null ? "ASK" : IpFactCodes.RenewalInstruction(value) ?? "UNKNOWN", why);
             At(doc, "renewalInstruction.source").Should().Be(source, why);
             doc["renewalInstruction"]!["fromPeriod"]?.GetValue<int>().Should().Be(from, why);
             At(doc, "renewalInstruction.serviceStartDate").Should().Be(start, why);
             checkedCombinations++;
         }
 
-        checkedCombinations.Should().Be(4 * 2 * 4 * 2 * 4 * 2);
+        checkedCombinations.Should().Be(5 * 2 * 5 * 2 * 5 * 2);
     }
 
     // =====================================================================================
@@ -520,7 +520,7 @@ public class IpFactReadModelTests
     [Fact]
     public void TheDocument_ReadAtAPeriod_IsTheResolversAnswer_ForEveryCombination()
     {
-        long?[] values = [null, PayAutoValue, DoNotRenewValue];
+        long?[] values = [null, PayAutoValue, DoNotRenewValue, 1];
         int?[] froms = [null, 3];
         var count = 0;
         foreach (var r in values) foreach (var rf in froms) foreach (var p in values) foreach (var pf in froms) foreach (var f in values) foreach (var ff in froms)
@@ -544,7 +544,7 @@ public class IpFactReadModelTests
             count++;
         }
 
-        count.Should().Be(3 * 2 * 3 * 2 * 3 * 2);
+        count.Should().Be(4 * 2 * 4 * 2 * 4 * 2);
     }
 
     private static (string Code, string Source) ReadAt(JsonObject top, int period)

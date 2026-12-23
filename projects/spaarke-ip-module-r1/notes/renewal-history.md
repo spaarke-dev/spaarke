@@ -89,6 +89,21 @@ Each change was made to the code, the IP renewal, fact, instruction and `DoNotRe
 | The history judged before the state | 4 | `ARowWhoseVersionMoved_IsChanged_WhateverItHolds`, `ARowThatAppeared_IsChanged_WhateverItHolds` |
 | W5 answers `not_found` for an unreadable row (extra) | 6 | `ARowThatDoesNotCount_IsRefused_ByWhatItIs` |
 
+## An unknown instruction value (its own commit; contract 1.7.0)
+
+A level that holds an option value the BFF does not know gives the code `UNKNOWN` (`IpFactCodes.InstructionUnknownCode`), not `ASK`, on every level of `renewalInstruction`, with that level's source, from-period and service start date. It covers its periods and decides nothing; it never falls through to the next level up for them. A level with no instruction is passed over as before, and no level holding one is still `ASK` (`DEFAULT`).
+
+- **Readers of the code:** W5's `StandingDecisionOf` (only `PAY_AUTO` and `DO_NOT_RENEW` decide) and the engine's `CyclePlanner`, which only tests for `PAY_AUTO`, `DO_NOT_RENEW` and `PAID_OTHER_CHANNEL`, so `UNKNOWN` plans as `ASK` does. No client and no rule content reads it. The IP form shows the stored column, not the code.
+- **Log:** one warning for a document (right id, `UNKNOWN`, the sources of the levels that hold one, joined by a comma), from what the caller's document gives, so a parent the caller cannot read is not named. One for W5's standing entry, for the level that covers the period.
+- **Shared cases:** two changed (`right-unknown-code`, `right-unknown-code-from-5-over-family`), six added: parent and family, at the top and below a from-period, one with its own from-period and service start date, one on two levels. The document, W5's derivation and W5's write run over them.
+
+| Mutant | Failed |
+|---|---|
+| `ASK` put back | 25 |
+| An unknown value falls through to the next level | 27 |
+| The document does not log it | 9 |
+| W5 logs every undecided period | 48 |
+
 ## Limits
 
 - **Design items.** A design item's row that was moved off its right is found only from the right it names now, because its id holds the design item. No writer makes such rows. The slice that lets W3 write them adds those ids to the query.
@@ -109,6 +124,8 @@ Each change was made to the code, the IP renewal, fact, instruction and `DoNotRe
 > - W3 refuses with the final `ip_renewal.history_unreadable` and writes nothing. It corrects no row's right, design item or period number; it still restores dates and other engine values.
 > - W5 gives the same code for its own row. A person's row stays `not_found`.
 > - Rows a person created are ignored, as before.
+>
+> - `renewalInstruction.code` is `UNKNOWN` when a level holds an option value the BFF does not know (it was `ASK`). It decides nothing, as before; one warning names the right and the level.
 >
 > No registration, package, column, endpoint or setting. Rollback: the BFF alone; no stored data changes.
 >

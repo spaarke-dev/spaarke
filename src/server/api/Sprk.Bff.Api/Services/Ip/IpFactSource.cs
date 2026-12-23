@@ -430,7 +430,23 @@ internal sealed class IpFactSource : IIpFactSource
         _logger.LogInformation(
             "IP facts read | RightId: {RightId} | Caller: {CallerKind} | Links: {Links} | Classes: {Classes} | DesignItems: {DesignItems} | LinksPending: {LinksPending}",
             rightId, userSystemUserId is null ? "background" : "user", links.Count, classes.Count, designItems.Count, linksPending);
+        LogUnknownInstruction(rightId, IpFactReadModel.InstructionChainOf(world));
         return IpFactReadResult.Found(IpFactReadModel.ToElement(IpFactReadModel.Build(world, asOf)));
+    }
+
+    /// <summary>One warning for a document that gives an instruction this code does not know, naming every level that holds one; ids and codes only.</summary>
+    private void LogUnknownInstruction(Guid rightId, IpInstructionChain chain)
+    {
+        var sources = new List<string>();
+        for (var level = chain; level is not null; level = level.BelowFromPeriod)
+        {
+            if (level.Code == IpFactCodes.InstructionUnknownCode)
+                sources.Add(level.Source);
+        }
+
+        if (sources.Count > 0)
+            _logger.LogWarning("IP facts: renewal instruction | RightId: {RightId} | Code: {Code} | Source: {Source}",
+                rightId, IpFactCodes.InstructionUnknownCode, string.Join(',', sources));
     }
 
     /// <summary>

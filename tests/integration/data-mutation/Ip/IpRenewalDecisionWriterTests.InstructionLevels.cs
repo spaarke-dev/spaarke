@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
@@ -8,7 +9,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.6.0, §1.12): what the standing path writes for the shared cases
+/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.7.0, §1.12): what the standing path writes for the shared cases
 /// (<see cref="IpRenewalInstructionLevelCases"/>), and the renewal service start date, which belongs to the level that covers the period.
 /// </summary>
 public sealed partial class IpRenewalDecisionWriterTests
@@ -39,6 +40,12 @@ public sealed partial class IpRenewalDecisionWriterTests
         row["sprk_duedate"] = p.DueDate?.ToDateTime(TimeOnly.MinValue);
 
         var result = await Writer().RecordStandingDecisionAsync(IpRenewalDecisionInput.ForStanding(renewal), CancellationToken.None);
+
+        // One line, only when the period's level holds an unknown value: the right, the code and the level's source.
+        string[] warnings = p.Expected.Code == IpRenewalInstructionLevelCases.Unknown
+            ? [$"[IP-RENEWAL-DECISION] renewal instruction | RightId: {Right} | Code: UNKNOWN | Source: {p.Expected.Source}"]
+            : [];
+        _log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should().Equal(warnings);
 
         if (p.Expected.Standing == IpRenewalInstructionLevelCases.Undecided)
         {

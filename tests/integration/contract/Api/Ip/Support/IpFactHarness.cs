@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
@@ -16,12 +17,12 @@ namespace Sprk.Bff.Api.Tests.Shared.Ip;
 internal static class IpFactHarness
 {
     internal static (IpFactSource Source, CallerRecordAccessProbeDouble Probe) SourceFor(
-        IpFactsScenario scenario, Func<IpFactsScenario, CallerRecordAccessProbeDouble> probe)
+        IpFactsScenario scenario, Func<IpFactsScenario, CallerRecordAccessProbeDouble> probe, ILogger<IpFactSource>? log = null)
     {
         var access = probe(scenario);
         var runs = new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,
             NullLogger<IpWizardRunWriter>.Instance);
-        return (new IpFactSource(scenario.World.Entities.Object, access, runs, NullLogger<IpFactSource>.Instance), access);
+        return (new IpFactSource(scenario.World.Entities.Object, access, runs, log ?? NullLogger<IpFactSource>.Instance), access);
     }
 
     internal static ClaimsPrincipal UserPrincipal(Guid? oid = null) =>

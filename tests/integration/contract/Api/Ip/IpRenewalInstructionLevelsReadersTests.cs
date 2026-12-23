@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NodaTime;
@@ -8,6 +9,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 using Sprk.Bff.Api.Tests.Shared.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -15,7 +17,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.6.0, §1.12): the fact document (<see cref="IpFactSource.ReadAsync"/>) and W5's standing
+/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.7.0, §1.12): the fact document (<see cref="IpFactSource.ReadAsync"/>) and W5's standing
 /// path (<see cref="IpRenewalDecisionWriter.StandingFactsAsync"/>) read the SAME stored rows and give the same instruction, level and service
 /// start date for every period, as the shared cases state (<see cref="IpRenewalInstructionLevelCases"/>). The in-memory Dataverse returns only
 /// the columns a query names, so a column either reader leaves out is seen here.
@@ -39,13 +41,17 @@ public sealed class IpRenewalInstructionLevelsReadersTests
         IpRenewalInstructionLevelCases.Store(scenario.AddRight(Parent, IpFactsScenario.FamilyId, "2020-01-01"), c.Parent);
         IpRenewalInstructionLevelCases.Store(scenario.World.Row("sprk_ipfamily", IpFactsScenario.FamilyId), c.Family);
 
-        var (source, _) = IpFactHarness.SourceFor(scenario, _ => new CallerRecordAccessProbeDouble());
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpFactSource>();
+        var (source, _) = IpFactHarness.SourceFor(scenario, _ => new CallerRecordAccessProbeDouble(), log);
         var read = await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun());
         var document = read.Document!.Value.GetProperty("renewalInstruction");
         var facts = await DecisionWriter(scenario).StandingFactsAsync(IpFactsScenario.Open, CancellationToken.None);
 
         JsonNode.DeepEquals(JsonNode.Parse(document.GetRawText()), JsonNode.Parse(c.ExpectedDocument.GetRawText()))
             .Should().BeTrue($"{id}: the document gives {document.GetRawText()}, the case {c.ExpectedDocument.GetRawText()}");
+        string[] warnings = IpRenewalInstructionLevelCases.UnknownSources(c) is { Count: > 0 } unknown ? [Warning(string.Join(',', unknown))] : [];
+        log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should()
+            .Equal(warnings, $"{id}: one line, only when a level holds an unknown value, with the right, the code and the levels' sources");
         foreach (var period in Enumerable.Range(1, 12).Union(c.Periods.Select(p => p.Number)))
         {
             var at = IpFactCodes.InstructionFor(facts.InstructionLevels, period);
@@ -65,6 +71,41 @@ public sealed class IpRenewalInstructionLevelsReadersTests
     [Fact]
     public void TheSharedCases_AreUsable() =>
         IpRenewalInstructionLevelCases.Problems(IpRenewalInstructionLevelCases.All).Should().BeEmpty();
+
+    [Fact]
+    public void TheSharedCases_HoldAnUnknownValueOnEveryLevel_AtTheTopAndBelowAFromPeriod()
+    {
+        var top = IpRenewalInstructionLevelCases.All.Where(c => c.ExpectedDocument.GetProperty("code").GetString() == IpRenewalInstructionLevelCases.Unknown);
+        var all = IpRenewalInstructionLevelCases.All.Select(c => (c, Sources: IpRenewalInstructionLevelCases.UnknownSources(c))).ToList();
+
+        top.Select(c => c.ExpectedDocument.GetProperty("source").GetString()).Distinct().Should().BeEquivalentTo("RIGHT", "PARENT", "FAMILY");
+        all.Where(x => x.c.ExpectedDocument.GetProperty("code").GetString() != IpRenewalInstructionLevelCases.Unknown)
+            .SelectMany(x => x.Sources).Distinct().Should().BeEquivalentTo("PARENT", "FAMILY");
+        all.Should().Contain(x => x.Sources.Count > 1, "one line names every level");
+    }
+
+    /// <summary>The warning is about the document the caller gets: a parent the caller may not read is not in it, so its value is not named.</summary>
+    [Theory]
+    [InlineData(true, "PARENT")]
+    [InlineData(false, "FAMILY")]
+    public async Task AnUnknownValueOnAParent_IsLoggedOnlyWhenTheDocumentGivesIt(bool mayReadTheParent, string source)
+    {
+        var c = IpRenewalInstructionLevelCases.ById("parent-unknown-code");
+        var scenario = new IpFactsScenario();
+        scenario.World.Row("sprk_ipright", IpFactsScenario.Open)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Walled);
+        IpRenewalInstructionLevelCases.Store(scenario.World.Row("sprk_ipright", IpFactsScenario.Walled), c.Parent);
+        IpRenewalInstructionLevelCases.Store(scenario.World.Row("sprk_ipfamily", IpFactsScenario.FamilyId), c.Family);
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpFactSource>();
+        var (reader, _) = IpFactHarness.SourceFor(scenario, s => mayReadTheParent ? s.Insider() : s.Outsider(), log);
+
+        var read = await reader.ReadAsync(IpFactsScenario.Open, Now, IpFactHarness.UserCaller());
+
+        read.Document!.Value.GetProperty("renewalInstruction").GetProperty("source").GetString().Should().Be(source);
+        log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should().Equal(mayReadTheParent ? [Warning("PARENT")] : Array.Empty<string>());
+    }
+
+    /// <summary>The whole line: the right's id, the code and the levels' sources, and nothing else.</summary>
+    private static string Warning(string sources) => $"IP facts: renewal instruction | RightId: {IpFactsScenario.Open} | Code: UNKNOWN | Source: {sources}";
 
     [Fact]
     public void AnEmptyTable_ACaseWithNoPeriods_AndAReasonItsDataDoesNotGive_AreProblems_AndTheEnginesPlannerIsNot()

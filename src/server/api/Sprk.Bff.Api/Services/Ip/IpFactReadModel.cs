@@ -170,7 +170,7 @@ internal static class IpFactReadModel
                 ["filingBatchId"] = Text(right.FilingBatchId),
                 ["targetFilingDate"] = Date(right.TargetFilingDate),
             },
-            ["renewalInstruction"] = RenewalInstruction(right, parent, family),
+            ["renewalInstruction"] = InstructionNode(InstructionChainOf(world)),
             ["renewalScope"] = RenewalScope(right, family),
         };
 
@@ -403,24 +403,28 @@ internal static class IpFactReadModel
     /// for the periods before its from-period, nested at most <see cref="IpFactCodes.MaxInstructionDepth"/> levels. Every level has the same members;
     /// <c>serviceStartDate</c> is the date of the level that supplied that <c>code</c>.
     /// </summary>
-    private static JsonObject RenewalInstruction(IpFactRight right, IpFactRight? parent, IpFactFamily? family)
+    private static JsonObject InstructionNode(IpInstructionChain c) => new()
     {
-        var chain = IpFactCodes.InstructionChain(
+        ["code"] = c.Code,
+        ["source"] = c.Source,
+        ["fromPeriod"] = c.FromPeriod,
+        ["serviceStartDate"] = Date(c.ServiceStartDate),
+        ["belowFromPeriod"] = c.BelowFromPeriod is { } below ? InstructionNode(below) : null,
+    };
+
+    /// <summary>The instruction levels of the document's right as resolved: what the document gives, and what its reader logs about it.</summary>
+    internal static IpInstructionChain InstructionChainOf(IpFactWorld world)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        var right = world.Subject;
+        var parent = right.ParentId is { } parentId ? world.Rights.GetValueOrDefault(parentId) : null;
+        var family = right.FamilyId is { } familyId ? world.Families.GetValueOrDefault(familyId) : null;
+        return IpFactCodes.InstructionChain(
         [
             new(IpFactCodes.InstructionSourceRight, right.RenewalInstruction, right.RenewalInstructionFromPeriod, right.RenewalServiceStartDate),
             new(IpFactCodes.InstructionSourceParent, parent?.RenewalInstruction, parent?.RenewalInstructionFromPeriod, parent?.RenewalServiceStartDate),
             new(IpFactCodes.InstructionSourceFamily, family?.RenewalInstruction, family?.RenewalInstructionFromPeriod, family?.RenewalServiceStartDate),
         ]);
-        return Node(chain);
-
-        static JsonObject Node(IpInstructionChain c) => new()
-        {
-            ["code"] = c.Code,
-            ["source"] = c.Source,
-            ["fromPeriod"] = c.FromPeriod,
-            ["serviceStartDate"] = Date(c.ServiceStartDate),
-            ["belowFromPeriod"] = c.BelowFromPeriod is { } below ? Node(below) : null,
-        };
     }
 
     /// <summary>
@@ -794,6 +798,12 @@ internal static class IpFactCodes
     internal const string InstructionDefaultCode = "ASK";
 
     /// <summary>
+    /// The instruction of a level that holds an option value this code does not know (contract 1.7.0, §1.12). The level still holds an
+    /// instruction and covers its periods; it decides nothing. Not <c>ASK</c>, so a reader can tell it from a real one.
+    /// </summary>
+    internal const string InstructionUnknownCode = "UNKNOWN";
+
+    /// <summary>
     /// The most levels a resolution (and so the fact document's <c>belowFromPeriod</c> nesting) ever holds: right, procedural parent, family. A
     /// longer list is cut here, the same way for <see cref="InstructionFor"/> and <see cref="InstructionChain"/>.
     /// </summary>
@@ -804,8 +814,8 @@ internal static class IpFactCodes
     /// W5's standing derivation, and the governed set and W3's cross-check of the later 064c slices all call it; no other code resolves the levels.
     /// For period N it takes the first level, in the order given (right, procedural parent, family), that holds an instruction whose from-period is
     /// null (it applies to every period) or at most N. A level that holds an instruction with N before its from-period passes the period to
-    /// the next level up. When no level qualifies the answer is <c>ASK</c> (<c>DEFAULT</c>). An unknown option value on a level is <c>ASK</c> with
-    /// that level's source (it holds an instruction; it decides nothing).
+    /// the next level up. When no level qualifies the answer is <c>ASK</c> (<c>DEFAULT</c>). An unknown option value on a level is
+    /// <see cref="InstructionUnknownCode"/> with that level's source, from-period and service start date (it holds an instruction; it decides nothing).
     /// </summary>
     internal static IpInstructionAt InstructionFor(IReadOnlyList<IpInstructionLevel> levels, int period)
     {
@@ -858,7 +868,8 @@ internal static class IpFactCodes
         return levels.Where(l => l.Instruction is not null).Take(MaxInstructionDepth);
     }
 
-    private static string InstructionCodeOf(long? value) => RenewalInstruction(value) ?? InstructionDefaultCode;
+    /// <summary>The code of a level that holds an instruction (<see cref="HoldingInstruction"/>).</summary>
+    private static string InstructionCodeOf(long? value) => RenewalInstruction(value) ?? InstructionUnknownCode;
 
     // Renewal scope (global choice sprk_iprenewalscope, on sprk_ipright and sprk_ipfamily): Engine-managed, Monitor only, Off.
     internal const long RenewalScopeEngineManaged = 659490000;

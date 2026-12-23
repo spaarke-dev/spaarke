@@ -428,7 +428,8 @@ internal static class IpRenewalDecisionRules
     /// first (<see cref="IpFactCodes.ResolveRenewalScope"/>: Off refuses, Monitor only decides nothing), then the instruction resolved right,
     /// procedural parent, family, by <see cref="IpFactCodes.InstructionFor"/> (task 064c-1: the one resolver the fact document uses): the first
     /// level whose instruction applies to the period. Before a level's from-period the period is the next level up's (contract 1.6.0, §1.12),
-    /// and ASK when no level above holds an instruction. Only PAY_AUTO and DO_NOT_RENEW decide; ASK and PAID_OTHER_CHANNEL (owner O2) decide nothing.
+    /// and ASK when no level above holds an instruction. Only PAY_AUTO and DO_NOT_RENEW decide; ASK, PAID_OTHER_CHANNEL (owner O2)
+    /// and an option value this code does not know (<see cref="IpFactCodes.InstructionUnknownCode"/>) decide nothing.
     /// PAY_AUTO decides only a period due on or after the covering level's service start date (<see cref="IpFactCodes.IsBeforeServiceStart"/>):
     /// before it, or with no <paramref name="dueDate"/> on the row, a person decides.
     /// </summary>

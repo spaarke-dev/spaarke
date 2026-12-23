@@ -280,9 +280,16 @@ internal sealed class IpRenewalDecisionWriter
                 string? standingDecision = null;
                 if (input.Entry == IpRenewalDecisionEntry.Standing)
                 {
-                    var derived = IpRenewalDecisionRules.StandingDecisionOf(await StandingFactsAsync(rightId, ct).ConfigureAwait(false), period, row.DueDate);
+                    var facts = await StandingFactsAsync(rightId, ct).ConfigureAwait(false);
+                    var derived = IpRenewalDecisionRules.StandingDecisionOf(facts, period, row.DueDate);
                     if (derived.Decision is not { } standing)
                     {
+                        if (IpFactCodes.InstructionFor(facts.InstructionLevels, period) is { Code: IpFactCodes.InstructionUnknownCode } unknown)
+                        {
+                            _logger.LogWarning("[IP-RENEWAL-DECISION] renewal instruction | RightId: {RightId} | Code: {Code} | Source: {Source}",
+                                rightId, unknown.Code, unknown.Source);
+                        }
+
                         var undecided = derived.Code == IpRenewalDecisionRules.ScopeOffCode
                             ? Refused(input, derived.Code)
                             : Done(IpRenewalWriteOutcome.NotDecided, input, rightId, derived.Code);
