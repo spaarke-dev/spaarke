@@ -20,6 +20,42 @@ Branch `work/spaarke-rules-engine-r1-t405f`, on 405k with 405i merged. Brief: `t
 - The evaluator always writes it. Absent means a plan stored before this task: it reads as null and is written back without the member.
 - An explicit null, another text or a value that is not a string is refused at `/intents/{i}/standingDecision`. A reader built before this task refuses the member itself, so a reader that knows it is deployed one build before this writer.
 - It is not part of the intent id, the member key or a Task key.
+- A fifth value needs its own reader, deployed one build before the value is first written.
+
+## An instruction code the engine does not know (uac-r2 2026-12-22)
+
+The period is planned as for ASK, `standingDecision` is `NONE`, and the plan also carries one `ContentDefect` with the member key of the period (`period:{N}`). Its message names the fact and the code. Only the level that covers the period is reported. ASK, no covering level and Monitor only report nothing.
+
+`ContentDefect` is the kind the engine already gives for a fact it cannot use ("The fact ... is not a code"). Its text now says that this one case stands beside a planned period. Every reader of diagnostics was checked:
+
+| Reader | What it does |
+|---|---|
+| `RunDiagnostics` | Review severity, so the run ends `CompletedWithDiagnostics`; the plan is executed as usual. The run's short form keeps kind, rule and member, no message |
+| Interactive preview, commit, and the two rule tools | The intents are shown and applied; the diagnostic is a row without its message. The rule list says "plans N item(s); also ContentDefect" |
+| `ExpectedRenewal` | `Planned`. The diagnostic is in the new `ExpectedRenewalResult.Review`, empty otherwise |
+| `RenewalComparison` | Compares the period as any planned one. It does not read `Review`: 405l decides how to show it |
+| `ProjectionRun` | Projects as for ASK and reports a `ContentDefect` at each period the code covers |
+| `IntentText` | Changed: a diagnostic about an intent the plan holds is under "Planned, and for review", not under "Reasons nothing was decided" |
+| Rule golden | A case with such a code fails, as for any diagnostic it does not expect |
+
+The code follows the rule for a renewal scope code (`ScopeOff`): it is in the plan's message, and not in a log, the run's short form or the preview.
+
+**What the engine sees.** IP's fact document gives `ASK` for a stored option value it does not map (`IpFactReadModel.InstructionCodeOf`, and the shared cases `right-unknown-code*`). The engine cannot tell that from a real ASK, so it reports a code only when the document carries one. Showing an unmapped option value to a person is for IP's side.
+
+## Who reads the value; null is "not known"
+
+Nothing decides on it in this branch. `RaiseRenewalIntent.StandingDecision` is copied to `ExpectedRenewalResult.StandingDecision` (null stays null), checked in `OutcomePlan.Validate`, printed, and compared by the rule golden. The RaiseRenewal handler does not pass it to W3. The first consumer (405n's guard, and what is handed to W3) must pin with a test that null neither sets nor clears a standing on the period.
+
+## A held item confirmed after this change
+
+A held item is judged by the plan of the run that created it, so a newer plan of the same right with another hash does not refuse it. Paths are under `Services/Rules`.
+
+- **Confirm** reads the plan of the item's own run (`Closures/ClosureService.Confirm.cs:139`, `Closures/ClosureService.cs:599`) and records that plan's hash (`ClosureService.Confirm.cs:198`).
+- **Who confirmed** compares the recorded hash with that same run's stored hash (`Evaluation/RunRecorder.Confirmation.cs:228`).
+- **The run's plan is fixed** once execution began: a later delivery resumes it and does not evaluate again (`Evaluation/EvaluateActionJobHandler.cs:468`).
+- **Accepting a held field change** reads no run and no plan hash; it compares the field with the value the change was raised over (`Execution/EngineEventWriter.cs:541`).
+
+Pinned by `ClosureConfirmerTests.APlanStoredBeforeTheMember_IsJudgedByItsOwnRun`, and for the field change by `HeldChangeAcceptAuthTests.InternalUser_WithWriteAndRead_AcceptsTheHeldChange`, whose Dataverse double answers no run read.
 
 ## Choices
 
@@ -68,8 +104,12 @@ Each was put in the file, the suite run, and the file restored.
 | Monitor only says the code | 0 | `StandingDecision_Values` |
 | Parameter 14b with the computed date; 14b before Do not renew | 0 | `ServiceStartFlag_PastItsRefusal` |
 | A value outside the four is accepted | 0 | `AnUnknownValue_IsRefused` |
+| An unknown code is not reported | 0 | `AnUnknownCode_IsReported`; `InteractiveRulesServiceTests.AnUnknownInstructionCode_IsPlanned_AndForReview` |
+| ASK is reported too | 51 tests in all | `NothingToReport` |
+| The daily check reads the reported period as could not plan, or drops the diagnostic | 0 | `AnUnknownCode_IsReported` |
+| An absent member is filled in with `NONE` on reading | 0 | `APlanStoredBeforeTheMember_IsJudgedByItsOwnRun` |
 
 ## For the tasks that build on this
 
-- **405l, 405m:** `ExpectedRenewalResult.StandingDecision` is set when the period is planned and null otherwise. `missing_fact` can now name a lower level. `RenewalComparison` does not compare the decision.
+- **405l, 405m:** `ExpectedRenewalResult.StandingDecision` is set when the period is planned and null otherwise. `missing_fact` can now name a lower level. `RenewalComparison` does not compare the decision. `Review` holds what a person must look at beside a planned period.
 - **405n and W3's check:** compare `RaiseRenewalIntent.StandingDecision` with the decision of today's facts. Null means an older plan: not known, never `NONE`.
