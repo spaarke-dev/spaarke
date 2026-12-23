@@ -7,7 +7,7 @@ using Sprk.Bff.Api.Services.Ip.Renewals;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.6.0): the IP fact read model. Builds the
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.7.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
 /// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
 /// </summary>
@@ -28,7 +28,11 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Links pending (task 037b run row).</b> A right created by a family-wizard run whose links are not yet written
 /// (<see cref="IpFactWorld.LinksPending"/>) answers <c>linksPending: true</c>, an empty <c>links</c>, a null <c>dates.earliestPriority</c> and
 /// lists both in <c>unavailableFacts</c>: a half-written link set must never read as "no priority claim". When nothing is pending,
-/// <c>linksPending</c> is <c>false</c> and <c>unavailableFacts</c> is absent.</para>
+/// <c>linksPending</c> is <c>false</c>.</para>
+/// <para><b>Renewal history that cannot be read (1.7.0).</b> The right's (<see cref="IpRenewalHistory"/>): <c>renewal</c> is left out, not null,
+/// and named in <c>unavailableFacts</c>. Its parent's: <c>parent.lastPaidPeriod</c> and <c>parent.lastPaidOn</c> are, and the rest of
+/// <c>parent</c> stays. <c>renewal: null</c> says one thing only: no row counts.</para>
+/// <para><b><c>unavailableFacts</c></b> lists both sets, and is absent when it would be empty.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpPartyRules"/> (effective owners, reused) and the engine's
 /// <c>IpFactDocument</c> (the one reader, not changed); no producer of the document exists. (2) Extension: neither can build the document
 /// from the IP tables. (3) Cost of doing nothing: the rules engine has no facts to evaluate (contract 1.4.0, FR-21).</para>
@@ -36,7 +40,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal static class IpFactReadModel
 {
     /// <summary>The contract version this builder emits.</summary>
-    internal const string ContractVersion = "1.6.0";
+    internal const string ContractVersion = "1.7.0";
 
     private const int MaxChainDepth = 25;
 
@@ -168,12 +172,29 @@ internal static class IpFactReadModel
             },
             ["renewalInstruction"] = RenewalInstruction(right, parent, family),
             ["renewalScope"] = RenewalScope(right, family),
-            ["renewal"] = Renewal(Trusted(world, right.Id)),
-            ["linksPending"] = world.LinksPending,
         };
 
+        var unavailable = new JsonArray();
         if (world.LinksPending)
-            doc["unavailableFacts"] = new JsonArray("links", "dates.earliestPriority");
+        {
+            unavailable.Add("links");
+            unavailable.Add("dates.earliestPriority");
+        }
+
+        // Left out, never null: null is "no renewal row", from which a plan is made.
+        if (world.HistoryOf(right.Id) is IpRenewalJudgedHistory<IpFactRenewal>.Readable history)
+            doc["renewal"] = Renewal(history);
+        else
+            unavailable.Add("renewal");
+        if (parent is not null && world.HistoryOf(parent.Id) is not IpRenewalJudgedHistory<IpFactRenewal>.Readable)
+        {
+            unavailable.Add("parent.lastPaidPeriod");
+            unavailable.Add("parent.lastPaidOn");
+        }
+
+        doc["linksPending"] = world.LinksPending;
+        if (unavailable.Count > 0)
+            doc["unavailableFacts"] = unavailable;
 
         return doc;
     }
@@ -203,8 +224,7 @@ internal static class IpFactReadModel
         var ft = parent.FilingTypeId is { } ftId ? world.FilingTypes.GetValueOrDefault(ftId) : null;
         var office = parent.OfficeId is { } oId ? world.Offices.GetValueOrDefault(oId) : null;
         var stage = parent.StageId is { } sId ? world.Stages.GetValueOrDefault(sId) : null;
-        var (lastPaidPeriod, lastPaidOn) = LastPaid(Trusted(world, parent.Id));
-        return new JsonObject
+        var facts = new JsonObject
         {
             ["rightId"] = Id(parent.Id),
             ["filingTypeCode"] = ft?.Code,
@@ -220,9 +240,17 @@ internal static class IpFactReadModel
                 ["grant"] = Date(parent.GrantDate),
                 ["registration"] = Date(parent.RegistrationDate),
             },
-            ["lastPaidPeriod"] = lastPaidPeriod,
-            ["lastPaidOn"] = Date(lastPaidOn),
         };
+
+        // Left out when the parent's history cannot be read (Build names both).
+        if (world.HistoryOf(parent.Id) is IpRenewalJudgedHistory<IpFactRenewal>.Readable history)
+        {
+            var (lastPaidPeriod, lastPaidOn) = LastPaid(history);
+            facts["lastPaidPeriod"] = lastPaidPeriod;
+            facts["lastPaidOn"] = Date(lastPaidOn);
+        }
+
+        return facts;
     }
 
     /// <summary>The procedural ancestors, nearest first (contract 1.3.0, G-3). A cycle or an unreadable ancestor ends the chain.</summary>
@@ -406,27 +434,20 @@ internal static class IpFactReadModel
         ["source"] = right.RenewalScope is not null ? "RIGHT" : family?.RenewalScope is not null ? "FAMILY" : "DEFAULT",
     };
 
-    /// <summary>
-    /// The renewal rows of <paramref name="rightId"/> that count, each at its trusted period: THE judgement W3's invariant uses
-    /// (<see cref="IpRenewalHistory.Trusted{T}"/>, uac-r2 pass 1 F2, ruling 2b). Only rows the application created with no on-behalf-of
-    /// count; a W3 row is at the period its id encodes, never its stored number; a row a person created is ignored.
-    /// </summary>
-    private static IReadOnlyList<(int Period, IpFactRenewal Row)> Trusted(IpFactWorld world, Guid rightId) =>
-        IpRenewalHistory.Trusted(world.RenewalsOf(rightId), rightId, designItemId: null, world.ApplicationIdentity);
-
-    /// <summary>The right's own renewal state (contract 1.3.0): null when the right has no renewal row that counts.</summary>
-    private static JsonObject? Renewal(IReadOnlyList<(int Period, IpFactRenewal Row)> rows)
+    /// <summary>The right's own renewal state (contract 1.3.0), of the series that renews the right as a whole: a design item's rows change nothing
+    /// here. Null when no row of it counts.</summary>
+    private static JsonObject? Renewal(IpRenewalJudgedHistory<IpFactRenewal>.Readable history)
     {
-        if (rows.Count == 0)
+        if (history.Series(designItemId: null).Count == 0)
             return null;
         // Task 063: a recorded block counts through the periods it covers.
-        var (lastPaid, paidOn) = LastPaid(rows);
+        var (lastPaid, paidOn) = LastPaid(history);
         return new JsonObject
         {
-            ["lastRecordedPeriod"] = IpRenewalHistory.LastRecordedPeriod(rows),
+            ["lastRecordedPeriod"] = IpRenewalHistory.LastRecordedPeriod(history, designItemId: null),
             ["lastPaidPeriod"] = lastPaid,
             ["lastPaidOn"] = Date(paidOn),
-            ["openPeriodNumber"] = IpRenewalHistory.OpenPeriod(rows),
+            ["openPeriodNumber"] = IpRenewalHistory.OpenPeriod(history, designItemId: null),
         };
     }
 
@@ -435,8 +456,8 @@ internal static class IpFactReadModel
     /// a paid block (periods 3 to 5) is paid through 5, the same count as <c>lastRecordedPeriod</c>, so the planner never reads the block's
     /// first term as "paid below recorded" (an abandon) and stops the series.
     /// </summary>
-    private static (int? Period, DateOnly? PaidOn) LastPaid(IReadOnlyList<(int Period, IpFactRenewal Row)> rows) =>
-        IpRenewalHistory.LastPaid(rows, r => r.PaidOn) is { } paid ? (paid.Period, paid.Row.PaidOn) : (null, null);
+    private static (int? Period, DateOnly? PaidOn) LastPaid(IpRenewalJudgedHistory<IpFactRenewal>.Readable history) =>
+        IpRenewalHistory.LastPaid(history, designItemId: null, r => r.PaidOn) is { } paid ? (paid.Period, paid.Row.PaidOn) : (null, null);
 
     // ── Wire helpers ────────────────────────────────────────────────────────────────────────────
 
@@ -546,12 +567,15 @@ internal sealed record IpFactDesignItem(Guid Id, int? ItemNumber, string? Locarn
 
 /// <summary>
 /// A <c>sprk_iprenewal</c> row (period, outcome choice value, paid date and, task 063, <c>sprk_periodscovered</c>: null reads as 1). Task 063
-/// (uac-r2 pass 1 F2): the row id and its creator decide whether, and at which period, it counts (<see cref="IpRenewalHistory"/>).
+/// (uac-r2 pass 1 F2): the row id, its creator and its stored right, design item and period decide whether it counts (<see cref="IpRenewalHistory"/>).
 /// </summary>
-internal sealed record IpFactRenewal(Guid RightId, int? PeriodNumber, long? Outcome, DateOnly? PaidOn, int? PeriodsCovered = null) : IIpRenewalHistoryRow
+internal sealed record IpFactRenewal(Guid? RightId, int? PeriodNumber, long? Outcome, DateOnly? PaidOn, int? PeriodsCovered = null) : IIpRenewalHistoryRow
 {
     /// <summary>The row id (<c>sprk_iprenewalid</c>).</summary>
     public Guid Id { get; init; }
+
+    /// <summary><c>sprk_designitemid</c>.</summary>
+    public Guid? DesignItemId { get; init; }
 
     /// <summary><c>createdby</c>.</summary>
     public Guid? CreatedBy { get; init; }
@@ -591,12 +615,8 @@ internal sealed class IpFactWorld
 
     public IReadOnlyList<IpFactDesignItem> DesignItems { get; init; } = [];
 
-    /// <summary>The renewal rows of the subject and of its procedural parent.</summary>
-    public IReadOnlyList<IpFactRenewal> Renewals { get; init; } = [];
-
-    /// <summary>The BFF's own identity (<c>createdby</c> of the rows the application wrote). Only its rows count as renewal history
-    /// (<see cref="IpRenewalHistory"/>); <see cref="Guid.Empty"/> trusts none.</summary>
-    public Guid ApplicationIdentity { get; init; }
+    /// <summary>The judged renewal history (<see cref="IpRenewalHistory.Judge{T}"/>) of the subject and of its procedural parent, by right.</summary>
+    public required IReadOnlyDictionary<Guid, IpRenewalJudgedHistory<IpFactRenewal>> RenewalHistories { get; init; }
 
     public IReadOnlyList<IpPartyRules.OwnershipRow> FamilyOwnership { get; init; } = [];
 
@@ -605,7 +625,11 @@ internal sealed class IpFactWorld
     /// <summary>Whether the wizard run that created the subject has not completed its links (task 037b run row).</summary>
     public bool LinksPending { get; init; }
 
-    internal IReadOnlyList<IpFactRenewal> RenewalsOf(Guid rightId) => Renewals.Where(r => r.RightId == rightId).ToList();
+    /// <summary>The judged history of <paramref name="rightId"/>. One that was not read throws: it is not an empty history.</summary>
+    internal IpRenewalJudgedHistory<IpFactRenewal> HistoryOf(Guid rightId) =>
+        RenewalHistories.TryGetValue(rightId, out var history)
+            ? history
+            : throw new InvalidOperationException("The renewal history of a right in the document was not read.");
 }
 
 /// <summary>The option-value to contract-code tables. An unknown value answers null: an unmapped choice is "unknown", never a guess.</summary>

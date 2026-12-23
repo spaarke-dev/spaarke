@@ -36,11 +36,19 @@ public sealed partial class IpRenewalPeriodWriterTests
             "cancelled, same values" => WithOutcome(StoredRowFor(engine, Me), OutcomeCancelled),
             "cancelled, other values" => WithOutcome(StoredRowFor(earlier, Me), OutcomeCancelled),
             "foreign" => StoredRowFor(engine, Person),
+            "unreadable" => Renumbered(StoredRowFor(engine, Me), 9),
             _ => throw new ArgumentOutOfRangeException(nameof(otherwise)),
         };
     }
 
     private const long OutcomeCancelled = 100000004;
+
+    /// <summary>The row with another stored period number: its id is no longer the computed one of its columns.</summary>
+    private static Entity Renumbered(Entity row, int number)
+    {
+        row["sprk_periodnumber"] = number;
+        return row;
+    }
 
     private static Entity WithOutcome(Entity row, long outcome)
     {
@@ -75,6 +83,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         { "cancelled, same values", IpRenewalPeriodRules.AlreadyWrittenCode },
         { "cancelled, other values", IpRenewalPeriodRules.PeriodNotOpenCode },
         { "foreign", IpRenewalPeriodRules.IdForeignCode },
+        { "unreadable", IpRenewalPeriodRules.HistoryUnreadableCode },
     };
 
     // =====================================================================================

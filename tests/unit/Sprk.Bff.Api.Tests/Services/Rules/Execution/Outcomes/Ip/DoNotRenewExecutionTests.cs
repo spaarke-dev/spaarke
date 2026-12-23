@@ -681,7 +681,7 @@ public sealed partial class DoNotRenewExecutionTests
                         RenewalReads++;
                     if (RecordReadsFault && q.EntityName == IpRenewalDecisionWriter.RecordTable)
                         throw new TimeoutException("dataverse");
-                    return new EntityCollection(Table(q.EntityName).Where(r => q.Criteria.Conditions.All(c => Matches(r, c))).Select(Copy).ToList());
+                    return new EntityCollection(Table(q.EntityName).Where(r => Matches(r, q.Criteria)).Select(Copy).ToList());
                 });
             Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
@@ -822,6 +822,12 @@ public sealed partial class DoNotRenewExecutionTests
             "sprk_ipfamily" => [],
             _ => throw new InvalidOperationException($"Unexpected query of {name}"),
         };
+
+        private static bool Matches(Entity row, FilterExpression filter)
+        {
+            var parts = filter.Conditions.Select(c => Matches(row, c)).Concat(filter.Filters.Select(f => Matches(row, f))).ToList();
+            return parts.Count == 0 || (filter.FilterOperator == LogicalOperator.Or ? parts.Any(p => p) : parts.All(p => p));
+        }
 
         private static bool Matches(Entity row, ConditionExpression condition)
         {

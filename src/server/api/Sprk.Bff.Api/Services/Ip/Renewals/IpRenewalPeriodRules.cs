@@ -64,18 +64,15 @@ internal sealed record IpRenewalDecision(IpRenewalDecisionKind Kind, string Code
 /// spaarke-ip-module-r1 task 063 (slice 063a): the pure rules of W3, the one-open-period invariant and the row identity. No I/O.
 /// </summary>
 /// <remarks>
-/// <para><b>What the checks trust</b> (uac-r2 binding addition (a), 2026-12-17). Users hold native Write on <c>sprk_iprenewal</c>, so a stored
-/// period number, due date or other engine-only value may have been edited in Dataverse. The checks therefore key on what W3 can verify:</para>
+/// <para><b>What the checks trust.</b> The right's history as <see cref="IpRenewalHistory"/> judges it, the one judgement the fact document uses too:</para>
 /// <list type="bullet">
-/// <item>The row identity is the deterministic id of (right, design item, period) (<see cref="IpRenewalRowId.RowIdOf"/>), never the stored period number.</item>
-/// <item>A row counts only when the application wrote it (<c>createdby</c> = the BFF identity, <c>createdonbehalfby</c> empty). Rows a person
-/// created natively are ignored by the invariant; one at the period's id is refused (<see cref="IdForeignCode"/>), never adopted.</item>
-/// <item>The period of a W3 row is the one its id encodes (ids of periods 1 to <see cref="IpRenewalRowId.MaxPeriod"/> are recomputed), so a user-edited
-/// period number never moves it. An application row at no W3 id (onboarding's import writer, task 070, or a W3 row re-pointed from
-/// another right) is ignored: its stored period is user-editable, so it is no evidence until task 070 gives import rows a discriminator users
-/// cannot edit (#4395; <see cref="IpRenewalHistory"/>).</item>
-/// <item>A W3 row at the period's id whose stored engine values differ from the engine's is overwritten (Updated), never a reason to refuse
-/// (addition (b)). Only a recorded row at the id is left as it is (history is not rewritten).</item>
+/// <item>An unreadable history refuses the period (<see cref="HistoryUnreadableCode"/>), whether or not a row is at its id. W3 corrects no row's
+/// right, design item or period number: an administrator does.</item>
+/// <item>A row counts only when the application created it, on no one's behalf, at the computed id of its stored right, design item and period
+/// (<see cref="IpRenewalRowId.RowIdOf"/>). A row a person created is ignored by the invariant; one at the period's id is refused
+/// (<see cref="IdForeignCode"/>), never adopted.</item>
+/// <item>The open row at the period's id whose dates or other engine values differ from the engine's is overwritten (Updated), never a reason to
+/// refuse. Only a recorded row at the id is left as it is (history is not rewritten).</item>
 /// </list>
 /// <para><b>Known limit.</b> A recorded row's span is its stored <c>sprk_periodscovered</c>: no other evidence of a block payment exists. A
 /// native edit of that column on a recorded row moves <c>lastRecordedPeriod</c> (task-063-notes.md, 063a known limits).</para>
@@ -94,6 +91,10 @@ internal static class IpRenewalPeriodRules
 
     /// <summary>A row the application did not write holds the period's id: never adopted.</summary>
     internal const string IdForeignCode = "ip_renewal.id_foreign";
+
+    /// <summary>Final: the right's renewal history cannot be read, because a row of it is not one the judge can place
+    /// (<see cref="IpRenewalHistory"/>). Nothing is written, the right's next renewal date included. W5's code for its own row too.</summary>
+    internal const string HistoryUnreadableCode = "ip_renewal.history_unreadable";
 
     /// <summary>The intent names a design item; until rules task 405 resolves its key to an id, W3 takes none.</summary>
     internal const string DesignItemUnsupportedCode = "ip_renewal.design_item_unsupported";
@@ -209,13 +210,9 @@ internal static class IpRenewalPeriodRules
         return null;
     }
 
-    /// <summary>The period each W3 row id of the right encodes (periods 1 to <see cref="IpRenewalRowId.MaxPeriod"/>).</summary>
+    /// <summary>The period each computed row id of the right encodes (periods 1 to <see cref="IpRenewalRowId.MaxPeriod"/>).</summary>
     internal static IReadOnlyDictionary<Guid, int> PeriodsById(Guid rightId, Guid? designItemId) =>
         Enumerable.Range(1, IpRenewalRowId.MaxPeriod).ToDictionary(p => IpRenewalRowId.RowIdOf(rightId, designItemId, p), p => p);
-
-    /// <summary>Whether the application wrote <paramref name="row"/>: created by <paramref name="me"/>, not on anyone's behalf (the shared
-    /// judgement, <see cref="IpRenewalHistory.CreatedByApplication"/>).</summary>
-    internal static bool WrittenByApplication(IpRenewalRow row, Guid me) => IpRenewalHistory.CreatedByApplication(row, me);
 
     /// <summary>Whether someone other than the application changed <paramref name="row"/> last.</summary>
     internal static bool TouchedByOthers(IpRenewalRow row, Guid me) => row.ModifiedBy != me || row.ModifiedOnBehalfBy is not null;
@@ -246,28 +243,25 @@ internal static class IpRenewalPeriodRules
         string.Equals(row.OfficeZoneId ?? "", period.OfficeZoneId ?? "", StringComparison.Ordinal);
 
     /// <summary>
-    /// The last recorded period of the trusted rows: the highest last period a recorded row covers (period + covered − 1). The fact read
-    /// model's <c>lastRecordedPeriod</c> is the same call (<see cref="IpRenewalHistory.LastRecordedPeriod{T}"/>).
+    /// The W3 decision for <paramref name="period"/>, given the row at its id (if any) and the right's judged history, which holds that row when it
+    /// counts. Both come from one read, as the application (<paramref name="me"/>). Shape is checked first (<see cref="ShapeProblem"/>), then the
+    /// history.
     /// </summary>
-    internal static int? LastRecordedPeriod(IEnumerable<(int Period, IpRenewalRow Row)> trusted) => IpRenewalHistory.LastRecordedPeriod(trusted);
-
-    /// <summary>
-    /// The W3 decision for <paramref name="period"/>, given the row at its id (if any) and the right's other rows, read as the application by
-    /// <paramref name="me"/>. Shape is checked first (<see cref="ShapeProblem"/>).
-    /// </summary>
-    internal static IpRenewalDecision Decide(IpRenewalPeriod period, Guid me, IpRenewalRow? atId, IReadOnlyList<IpRenewalRow> rightRows)
+    internal static IpRenewalDecision Decide(IpRenewalPeriod period, Guid me, IpRenewalRow? atId, IpRenewalJudgedHistory<IpRenewalRow> judged)
     {
         ArgumentNullException.ThrowIfNull(period);
-        ArgumentNullException.ThrowIfNull(rightRows);
+        ArgumentNullException.ThrowIfNull(judged);
         if (ShapeProblem(period) is { } shape)
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, shape);
+        if (judged is not IpRenewalJudgedHistory<IpRenewalRow>.Readable history)
+            return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, HistoryUnreadableCode);
 
-        var id = IpRenewalRowId.RowIdOf(period.RightId, period.DesignItemId, period.PeriodNumber);
+        var series = history.Series(period.DesignItemId);
 
-        // The row at the period's id: W3's own, or refused. Its stored values never refuse the engine's open period.
+        // The row at the period's id: one that counts, or refused (a person's). Its stored values never refuse the engine's open period.
         if (atId is not null)
         {
-            if (!WrittenByApplication(atId, me))
+            if (series.All(t => t.Row.Id != atId.Id))
                 return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IdForeignCode);
 
             var matches = EngineValuesMatch(atId, period);
@@ -290,19 +284,16 @@ internal static class IpRenewalPeriodRules
                 IpFactCodes.IsRecordedOutcome(atId.Outcome) ? PeriodRecordedCode : PeriodNotOpenCode);
         }
 
-        // No row at the id: the invariant over the right's trusted rows (the application's), each at its trusted period. The fact read model
-        // judges the same history with the same helper (uac-r2 pass 1 F2), so the engine plans from what W3 enforces.
-        var trusted = IpRenewalHistory.Trusted(
-            rightRows.Where(r => r.Id != id && r.DesignItemId == period.DesignItemId), period.RightId, period.DesignItemId, me);
-
-        if (LastRecordedPeriod(trusted) is { } last && period.PeriodNumber <= last)
+        // No row at the id: the invariant over the rows that count. The fact document is built from the same judgement, so the engine plans from
+        // what W3 enforces.
+        if (IpRenewalHistory.LastRecordedPeriod(history, period.DesignItemId) is { } last && period.PeriodNumber <= last)
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodRecordedCode);
 
-        // Task 064a (owner 2026-12-19, rules-engine reply (c)): nothing follows an abandoned period. Judged on the trusted rows only, at the
-        // period their W3 id encodes, and (task 064g, D-21a) on each one's CURRENT decision.
-        if (trusted.Any(t => t.Period < period.PeriodNumber && IsCurrentlyAbandoned(t.Row)))
+        // Task 064a (owner 2026-12-19, rules-engine reply (c)): nothing follows an abandoned period. Judged on the rows that count and (task
+        // 064g, D-21a) on each one's CURRENT decision.
+        if (series.Any(t => t.Period < period.PeriodNumber && IsCurrentlyAbandoned(t.Row)))
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, AfterAbandonCode);
-        if (trusted.Any(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome)))
+        if (series.Any(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome)))
             return new IpRenewalDecision(IpRenewalDecisionKind.Refuse, PeriodNotOpenCode);
 
         return new IpRenewalDecision(IpRenewalDecisionKind.Create, WrittenCode);

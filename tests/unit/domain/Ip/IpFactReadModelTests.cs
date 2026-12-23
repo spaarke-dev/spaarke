@@ -36,7 +36,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20");
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.6.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.7.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -227,7 +227,7 @@ public class IpFactReadModelTests
             "family", "numbers", "planning", "renewalInstruction", "renewalScope", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.6.0");
+        read.ContractVersion.Should().Be("1.7.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -566,7 +566,7 @@ public class IpFactReadModelTests
 
         var read = IpFactDocument.Read(JsonSerializer.SerializeToElement(doc));
 
-        read.ContractVersion.Should().Be("1.6.0");
+        read.ContractVersion.Should().Be("1.7.0");
         string Text(string name) => read.Facts.TryGet(name, out var v) ? v.Text ?? "<null>" : "<missing>";
         Text("asset.renewalInstruction.code").Should().Be("PAY_AUTO");
         Text("asset.renewalInstruction.belowFromPeriod.code").Should().Be("DO_NOT_RENEW");
@@ -672,24 +672,6 @@ public class IpFactReadModelTests
     private static readonly Guid Person = Guid.Parse("a0630000-0000-4000-8000-0000000000d1");
 
     [Fact]
-    public void History_AUsersNativeEditOfTheOpenW3RowsPeriodNumber_IsNotSeenByTheFacts_AndW3RestoresIt()
-    {
-        // (a) A user natively edits the stored period number of W3's open row for period 4 to 9. The row's id still encodes period 4.
-        var right = Fixtures.Stable("pat-ep-up");
-        var edited = new IpFactRenewal(right, 9, null, null) { Id = IpRenewalRowId.RowIdOf(right, null, 4), CreatedBy = Fixtures.AppIdentity };
-
-        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", extraRenewals: [edited]);
-
-        doc["renewal"]!["openPeriodNumber"]!.GetValue<int>().Should().Be(4, "a W3 row's period is the one its id encodes, never its stored number");
-
-        // W3, on the engine's next delivery of period 4, restores the number (an update with the restore Warning), never refuses it.
-        var period = IpRenewalSamples.Period(4, right: right);
-        var stored = IpRenewalSamples.RowFor(period) with { CreatedBy = Fixtures.AppIdentity, ModifiedBy = Person, PeriodNumber = 9 };
-        IpRenewalPeriodRules.Decide(period, Fixtures.AppIdentity, stored, [])
-            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: true));
-    }
-
-    [Fact]
     public void History_ARowAPersonCreated_IsIgnoredByTheFactsAndByW3()
     {
         // (b) A person creates renewal rows at period 15 natively (one open, one marked paid). Neither is engine evidence.
@@ -724,68 +706,127 @@ public class IpFactReadModelTests
             PeriodNumber = 3,
             Outcome = IpFactCodes.OutcomePaid,
         };
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4, right: right), Fixtures.AppIdentity, null, [paid3, Row(personOpen), Row(personPaid)])
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4, right: right), Fixtures.AppIdentity, null, [paid3, Row(personOpen), Row(personPaid)])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Create, IpRenewalPeriodRules.WrittenCode));
     }
 
-    [Fact]
-    public void History_AnApplicationRowAtNoW3Id_IsIgnoredByTheFactsAndByW3()
+    public static TheoryData<string> UnreadableRows => new() { "period number", "id", "right", "another application", "on behalf of" };
+
+    /// <summary>One row that cannot be placed, at <paramref name="right"/> or moved off it.</summary>
+    private static IpFactRenewal UnreadableRow(string kind, Guid right)
     {
-        // (c) uac-r2 063a AGREE follow-up 1: an application row at an id W3 never derives (onboarding's import writer, task 070) no longer
-        // counts. Its stored period number is user-editable, so it is no evidence until task 070 gives import rows a discriminator users
-        // cannot edit (#4395).
-        var right = Fixtures.Stable("pat-ep-up");
-        var import = new IpFactRenewal(right, 3, IpFactCodes.OutcomePaid, new DateOnly(2026, 3, 1), 3) { Id = Guid.NewGuid(), CreatedBy = Fixtures.AppIdentity };
-
-        Fixtures.Build("patent-family.json", "pat-ep-up", extraRenewals: [import])["renewal"]
-            .Should().BeNull("an application row at no W3 id is not history");
-        var withW3 = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals: [(1, IpFactCodes.OutcomePaid, null)], extraRenewals: [import]);
-        withW3["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(1, "only the W3 row of period 1 counts");
-        withW3["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(1);
-
-        var row = new IpRenewalRow
+        var intact = Fixtures.AppRow(new IpFactRenewal(right, 4, null, null));
+        return kind switch
         {
-            Id = import.Id,
-            CreatedBy = Fixtures.AppIdentity,
-            ModifiedBy = Fixtures.AppIdentity,
-            RightId = right,
-            PeriodNumber = 3,
-            PeriodsCovered = 3,
-            Outcome = IpFactCodes.OutcomePaid,
+            "period number" => intact with { PeriodNumber = 9 },
+            "id" => intact with { Id = Guid.NewGuid() },
+            "right" => intact with { RightId = Guid.NewGuid() },
+            "another application" => intact with { CreatedBy = IpRenewalSamples.OtherApplication },
+            "on behalf of" => intact with { CreatedOnBehalfBy = Person },
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5, right: right), Fixtures.AppIdentity, null, [row])
-            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Create, IpRenewalPeriodRules.WrittenCode), "W3 judges it the same way");
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadableRows))]
+    public void History_ThatCannotBeRead_LeavesRenewalOut_AndNamesIt_AndNothingElse(string kind)
+    {
+        var paid3 = (3, (long?)IpFactCodes.OutcomePaid, (int?)null);
+
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals: [paid3], extraRenewals: [UnreadableRow(kind, Fixtures.Stable("pat-ep-up"))]);
+
+        doc.ContainsKey("renewal").Should().BeFalse("absent, never null: null says no row counts");
+        Unavailable(doc).Should().Equal("renewal");
+        doc["linksPending"]!.GetValue<bool>().Should().BeFalse("the links are there");
+        doc["parent"]!.AsObject().Should().ContainKeys("lastPaidPeriod", "lastPaidOn");
+        var readable = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals: [paid3]);
+        readable["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(3, "the control");
+        readable.Remove("renewal");
+        doc.Remove("unavailableFacts");
+        JsonNode.DeepEquals(doc, readable).Should().BeTrue("every other fact is the same");
+    }
+
+    [Theory]
+    [MemberData(nameof(UnreadableRows))]
+    public void History_OfTheParentThatCannotBeRead_LeavesItsTwoFactsOut_AndNamesThem_AndTheRestOfTheParentStays(string kind)
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals: [(3, IpFactCodes.OutcomePaid, null)],
+            extraRenewals: [UnreadableRow(kind, ParentOf("pat-ep-up"))]);
+
+        Unavailable(doc).Should().Equal("parent.lastPaidPeriod", "parent.lastPaidOn");
+        doc["parent"]!.AsObject().Should().NotContainKeys("lastPaidPeriod", "lastPaidOn");
+        doc["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(3, "the right's own history can be read");
+        var readable = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals: [(3, IpFactCodes.OutcomePaid, null)]);
+        readable["parent"]!.AsObject().Remove("lastPaidPeriod");
+        readable["parent"]!.AsObject().Remove("lastPaidOn");
+        JsonNode.DeepEquals(doc["parent"], readable["parent"]).Should().BeTrue("the other facts of the parent stay");
     }
 
     [Fact]
-    public void History_AW3RowRePointedFromAnotherRight_IsIgnoredByTheFactsAndByW3()
+    public void History_ThatCannotBeRead_AndLinksPending_AreBothNamed_InTheContractsOrder()
     {
-        // uac-r2 063a AGREE follow-up 1 (K3): a person natively re-points another right's W3 row (recorded, period 7) at this right. Its id is
-        // the OTHER right's W3 id, so it sits at no W3 id of this right and counts nowhere here.
-        var right = Fixtures.Stable("pat-ep-up");
-        var other = Fixtures.Stable("pat-us-ns");
-        var moved = new IpFactRenewal(right, 7, IpFactCodes.OutcomePaid, new DateOnly(2026, 3, 1))
-        {
-            Id = IpRenewalRowId.RowIdOf(other, null, 7),
-            CreatedBy = Fixtures.AppIdentity,
-        };
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", linksPending: true,
+            extraRenewals: [UnreadableRow("id", Fixtures.Stable("pat-ep-up")), UnreadableRow("id", ParentOf("pat-ep-up"))]);
 
-        Fixtures.Build("patent-family.json", "pat-ep-up", extraRenewals: [moved])["renewal"]
-            .Should().BeNull("a re-pointed W3 row is not this right's history");
-
-        var row = new IpRenewalRow
-        {
-            Id = moved.Id,
-            CreatedBy = Fixtures.AppIdentity,
-            ModifiedBy = Person,
-            RightId = right,
-            PeriodNumber = 7,
-            Outcome = IpFactCodes.OutcomePaid,
-        };
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4, right: right), Fixtures.AppIdentity, null, [row])
-            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Create, IpRenewalPeriodRules.WrittenCode),
-                "period 4 is neither refused as recorded (7) nor blocked by the moved row");
+        doc["linksPending"]!.GetValue<bool>().Should().BeTrue();
+        Unavailable(doc).Should().Equal("links", "dates.earliestPriority", "renewal", "parent.lastPaidPeriod", "parent.lastPaidOn");
+        doc.ContainsKey("renewal").Should().BeFalse();
+        doc["links"]!.AsArray().Should().BeEmpty();
     }
+
+    [Fact]
+    public void History_WithNoRow_OrADesignItemsAlone_IsNull_AndNothingIsUnavailable()
+    {
+        var right = Fixtures.Stable("pat-ep-up");
+        var item = Guid.NewGuid();
+        var ofADesignItem = new IpFactRenewal(right, 7, IpFactCodes.OutcomePaid, null)
+        {
+            Id = IpRenewalRowId.RowIdOf(right, item, 7),
+            DesignItemId = item,
+            CreatedBy = Fixtures.AppIdentity,
+        };
+
+        foreach (IpFactRenewal[] rows in new IpFactRenewal[][] { [], [ofADesignItem] })
+        {
+            var doc = Fixtures.Build("patent-family.json", "pat-ep-up", extraRenewals: rows);
+            doc.ContainsKey("renewal").Should().BeTrue();
+            doc["renewal"].Should().BeNull();
+            doc.ContainsKey("unavailableFacts").Should().BeFalse();
+        }
+
+        var withPaid = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals: [(3, IpFactCodes.OutcomePaid, null)], extraRenewals: [ofADesignItem]);
+        withPaid["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(3, "a design item's row changes no fact of the right as a whole");
+        withPaid["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(3);
+    }
+
+    // =====================================================================================
+    // 1.7.0 with the engine's own planner
+    // =====================================================================================
+
+    [Fact]
+    public void Planner_WhenTheRenewalHistoryCannotBeRead_PlansNoRenewal_AndSaysTheFactsAreMissing_WhileNullPlansTheCurrentPeriod()
+    {
+        JsonObject Granted2015(params IpFactRenewal[] rows)
+        {
+            var doc = Fixtures.Build("patent-family.json", "pat-us-ns", extraRenewals: rows);
+            Granted(doc, "2015-03-10");
+            return doc;
+        }
+
+        var none = Granted2015();
+        none.ContainsKey("renewal").Should().BeTrue();
+        none["renewal"].Should().BeNull();
+        PlannedRenewal(none).Should().ContainSingle("no renewal row: the current period is planned");
+
+        var unreadable = PlanOf(Granted2015(UnreadableRow("period number", Fixtures.Stable("pat-us-ns"))));
+        unreadable.Intents.OfType<Spaarke.Rules.Plans.RaiseRenewalIntent>().Should().BeEmpty("nothing is planned from a history that cannot be read");
+        unreadable.Diagnostics.Should().NotBeEmpty();
+        System.Text.Json.JsonSerializer.Serialize(unreadable.Diagnostics).Should().Contain("asset.renewal");
+    }
+
+    private static Guid ParentOf(string key) => Guid.Parse(Fixtures.Build("patent-family.json", key)["parent"]!["rightId"]!.GetValue<string>());
+
+    private static IEnumerable<string> Unavailable(JsonObject doc) => doc["unavailableFacts"]!.AsArray().Select(f => f!.GetValue<string>());
 
     /// <summary>The document of a granted right (the maintenance-fee series starts at a granted stage).</summary>
     private static void Granted(JsonObject doc, string grant)
@@ -798,11 +839,18 @@ public class IpFactReadModelTests
     /// <summary>The renewal periods the committed release plans for <paramref name="doc"/> when a maintenance fee is recorded as paid.</summary>
     private static List<Spaarke.Rules.Plans.RaiseRenewalIntent> PlannedRenewal(JsonObject doc)
     {
+        var plan = PlanOf(doc);
+        plan.Diagnostics.Should().BeEmpty();
+        return plan.Intents.OfType<Spaarke.Rules.Plans.RaiseRenewalIntent>().ToList();
+    }
+
+    private static Spaarke.Rules.Plans.OutcomePlan PlanOf(JsonObject doc)
+    {
         var release = Sprk.Bff.Api.Services.Rules.Store.ReleaseBundleReader.Read(
             Sprk.Bff.Api.Tests.Services.Rules.Store.RulesReleaseFiles.CanonicalBundle).Content!;
         var facts = Sprk.Bff.Api.Services.Rules.Facts.IpFactMapper.Map(
             IpFactReadModel.ToElement(doc), AsOf, "action-063", Sprk.Bff.Api.Services.Rules.Facts.FactSource.Ip);
-        var plan = Evaluator.Evaluate(new EvaluationContext
+        return Evaluator.Evaluate(new EvaluationContext
         {
             Action = new EvaluationAction
             {
@@ -820,8 +868,6 @@ public class IpFactReadModelTests
             AsOf = new LocalDate(2026, 12, 13),
             CalendarKnownAt = AsOf,
         });
-        plan.Diagnostics.Should().BeEmpty();
-        return plan.Intents.OfType<Spaarke.Rules.Plans.RaiseRenewalIntent>().ToList();
     }
 
     // =====================================================================================
@@ -983,6 +1029,12 @@ public class IpFactReadModelTests
             var links = root.GetProperty("links").EnumerateArray().Select(LinkOf).ToList();
             var owners = OwnershipOf(root, familyKey, extraOwners);
 
+            var renewalRows = RenewalsOf(subjectId, renewals).Concat(parentKey is null ? [] : RenewalsOf(Stable(parentKey), parentRenewals))
+                .Concat((coveredRenewals ?? []).Select(r => AppRow(new IpFactRenewal(subjectId, r.Period, r.Outcome, null, r.Covered))))
+                .Concat(parentKey is null ? [] : (parentCoveredRenewals ?? []).Select(r => AppRow(new IpFactRenewal(Stable(parentKey), r.Period, r.Outcome, null, r.Covered))))
+                .Concat(extraRenewals ?? [])
+                .ToList();
+
             var world = new IpFactWorld
             {
                 Subject = subject,
@@ -999,12 +1051,8 @@ public class IpFactReadModelTests
                 Links = links.Where(l => l.FromRightId == subjectId || l.ToRightId == subjectId || (parentKey is not null && l.FromRightId == Stable(parentKey))).ToList(),
                 Classes = ClassesOf(root, key),
                 DesignItems = DesignItemsOf(root, key),
-                Renewals = RenewalsOf(subjectId, renewals).Concat(parentKey is null ? [] : RenewalsOf(Stable(parentKey), parentRenewals))
-                    .Concat((coveredRenewals ?? []).Select(r => AppRow(new IpFactRenewal(subjectId, r.Period, r.Outcome, null, r.Covered))))
-                    .Concat(parentKey is null ? [] : (parentCoveredRenewals ?? []).Select(r => AppRow(new IpFactRenewal(Stable(parentKey), r.Period, r.Outcome, null, r.Covered))))
-                    .Concat(extraRenewals ?? [])
-                    .ToList(),
-                ApplicationIdentity = AppIdentity,
+                RenewalHistories = new[] { subjectId }.Concat(parentKey is null ? [] : [Stable(parentKey)])
+                    .ToDictionary(r => r, r => IpRenewalSamples.Judge(renewalRows, r, AppIdentity)),
                 FamilyOwnership = owners.Where(o => o.RightId is null).ToList(),
                 RightOwnership = owners.Where(o => o.RightId == subjectId).ToList(),
                 LinksPending = linksPending,
@@ -1099,11 +1147,10 @@ public class IpFactReadModelTests
         internal static readonly Guid AppIdentity = Guid.Parse("a0630000-0000-4000-8000-0000000000ee");
 
         /// <summary>
-        /// A row W3 wrote: the application created it, at the W3 id of its right and period (uac-r2 063a AGREE follow-up 1: only a row at a
-        /// W3 id counts).
+        /// A row W3 wrote: the application created it, at the computed id of its right and period.
         /// </summary>
         internal static IpFactRenewal AppRow(IpFactRenewal row) =>
-            row with { Id = IpRenewalRowId.RowIdOf(row.RightId, null, row.PeriodNumber!.Value), CreatedBy = AppIdentity };
+            row with { Id = IpRenewalRowId.RowIdOf(row.RightId!.Value, null, row.PeriodNumber!.Value), CreatedBy = AppIdentity };
 
         private static List<IpPartyRules.OwnershipRow> OwnershipOf(
             JsonElement root, string familyKey, (bool IsRight, long Role, string Org, string From, string? To)[]? extra)

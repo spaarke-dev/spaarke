@@ -21,6 +21,12 @@ public sealed class InMemoryEntityWorld
         Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) => Run(query));
         Entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(ApplicationIdentity);
+        Entities.Setup(e => e.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid id, string[] columns, CancellationToken _) =>
+            {
+                UsersRead.Add(id);
+                return Select(Row("systemuser", id), columns.Contains);
+            });
     }
 
     /// <summary>The BFF's own systemuser (WhoAmI): the <c>createdby</c> of a row the application wrote (task 063, renewal history).</summary>
@@ -31,6 +37,9 @@ public sealed class InMemoryEntityWorld
 
     /// <summary>Every query run, in order (table names only), so a test can see what was read.</summary>
     public List<string> Queried { get; } = [];
+
+    /// <summary>Every <c>systemuser</c> read by id (what the user is), in order. A user the world does not hold is a failed read.</summary>
+    public List<Guid> UsersRead { get; } = [];
 
     /// <summary>Adds a row of <paramref name="table"/> with id <paramref name="id"/> and the attribute values given.</summary>
     public Entity Add(string table, Guid id, params (string Column, object? Value)[] values)
@@ -73,21 +82,21 @@ public sealed class InMemoryEntityWorld
 
         var result = new EntityCollection();
         foreach (var row in matches)
-        {
-            var copy = new Entity(row.LogicalName, row.Id);
-            foreach (var attribute in row.Attributes)
-            {
-                if (query.ColumnSet.AllColumns || query.ColumnSet.Columns.Contains(attribute.Key))
-                    copy[attribute.Key] = attribute.Value;
-            }
-
-            result.Entities.Add(copy);
-        }
+            result.Entities.Add(Select(row, c => query.ColumnSet.AllColumns || query.ColumnSet.Columns.Contains(c)));
 
         return result;
     }
 
-    private static bool Matches(Entity row, FilterExpression filter)
+    private static Entity Select(Entity row, Func<string, bool> selected)
+    {
+        var copy = new Entity(row.LogicalName, row.Id) { RowVersion = row.RowVersion };
+        foreach (var attribute in row.Attributes.Where(a => selected(a.Key)))
+            copy[attribute.Key] = attribute.Value;
+        return copy;
+    }
+
+    /// <summary>Whether <paramref name="row"/> meets <paramref name="filter"/>, nested filters included.</summary>
+    internal static bool Matches(Entity row, FilterExpression filter)
     {
         var parts = filter.Conditions.Select(c => Holds(row, c)).Concat(filter.Filters.Select(f => Matches(row, f))).ToList();
         if (parts.Count == 0)

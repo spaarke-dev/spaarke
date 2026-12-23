@@ -2,19 +2,25 @@ using Spaarke.Dataverse.Ip;
 
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
 
-/// <summary>The stored values of a <c>sprk_iprenewal</c> row that decide whether, at which period and how far, it counts as renewal history.</summary>
+/// <summary>The stored values of a <c>sprk_iprenewal</c> row that decide whether it counts as renewal history, and what it says.</summary>
 internal interface IIpRenewalHistoryRow
 {
     /// <summary>The row id (<c>sprk_iprenewalid</c>).</summary>
     Guid Id { get; }
 
-    /// <summary><c>createdby</c>.</summary>
+    /// <summary><c>createdby</c>, set by Dataverse.</summary>
     Guid? CreatedBy { get; }
 
-    /// <summary><c>createdonbehalfby</c>.</summary>
+    /// <summary><c>createdonbehalfby</c>, set by Dataverse.</summary>
     Guid? CreatedOnBehalfBy { get; }
 
-    /// <summary>The stored <c>sprk_periodnumber</c>: never evidence (a trusted row's period is the one its W3 id encodes).</summary>
+    /// <summary>The stored <c>sprk_rightid</c>.</summary>
+    Guid? RightId { get; }
+
+    /// <summary>The stored <c>sprk_designitemid</c>; null for a right that renews as a whole.</summary>
+    Guid? DesignItemId { get; }
+
+    /// <summary>The stored <c>sprk_periodnumber</c>.</summary>
     int? PeriodNumber { get; }
 
     /// <summary>The stored <c>sprk_periodscovered</c> (null reads as 1).</summary>
@@ -24,81 +30,213 @@ internal interface IIpRenewalHistoryRow
     long? Outcome { get; }
 }
 
+/// <summary>What a <c>systemuser</c> is. There is no "unknown": a user whose kind could not be read is a failed read.</summary>
+internal enum IpRenewalCreatorKind
+{
+    /// <summary>A person (<c>applicationid</c> empty).</summary>
+    Person,
+
+    /// <summary>An application user.</summary>
+    Application,
+}
+
+/// <summary>What one stored renewal row is to a right's history. The last three make the history unreadable.</summary>
+internal enum IpRenewalRowKind
+{
+    /// <summary>This application created it, on no one's behalf, and its id is the computed one: it counts.</summary>
+    Counts,
+
+    /// <summary>A person created it: ignored, wherever its id sits.</summary>
+    Person,
+
+    /// <summary>A person's, with an application in <c>createdonbehalfby</c>: ignored too, and carried in the answer
+    /// (<see cref="IpRenewalJudgedHistory{T}.PersonRowsWithApplication"/>).</summary>
+    PersonWithApplication,
+
+    /// <summary>An application created it on someone's behalf: unreadable.</summary>
+    ApplicationOnBehalfOf,
+
+    /// <summary>Another application created it: unreadable.</summary>
+    OtherApplication,
+
+    /// <summary>This application's, but its id is not the computed one of its stored right, design item and period: unreadable.</summary>
+    IdMismatch,
+}
+
+/// <summary>A row that makes a history unreadable, and why (one of the last three <see cref="IpRenewalRowKind"/>s).</summary>
+internal readonly record struct IpRenewalUnreadableRow(Guid RowId, IpRenewalRowKind Reason);
+
 /// <summary>
-/// spaarke-ip-module-r1 task 063 (uac-r2 pass 1 F2, ruling 2b): THE one judgement of a right's renewal history, shared by W3's invariant
-/// (<see cref="IpRenewalPeriodRules.Decide"/>) and the fact read model's <c>renewal</c> and <c>parent.lastPaidPeriod</c>
-/// (<see cref="IpFactReadModel"/>), so the engine plans from exactly the history W3 enforces.
+/// The answer about one right's renewal history: <see cref="Readable"/> (these rows) or <see cref="Unreadable"/> (because of these rows). Made
+/// only by <see cref="IpRenewalHistory.Judge{T}"/>. The history questions take <see cref="Readable"/> alone, so a caller has to say what it does
+/// with the other answer.
+/// </summary>
+internal abstract class IpRenewalJudgedHistory<T>
+    where T : IIpRenewalHistoryRow
+{
+    private IpRenewalJudgedHistory(IReadOnlyList<Guid> personRowsWithApplication) => PersonRowsWithApplication = personRowsWithApplication;
+
+    /// <summary>The ignored rows of kind <see cref="IpRenewalRowKind.PersonWithApplication"/>, by id.</summary>
+    internal IReadOnlyList<Guid> PersonRowsWithApplication { get; }
+
+    /// <summary>Every row that counts, of every design item. No row at all is a readable history too.</summary>
+    internal sealed class Readable : IpRenewalJudgedHistory<T>
+    {
+        private readonly IReadOnlyList<(int Period, T Row)> _rows;
+
+        internal Readable(IReadOnlyList<(int Period, T Row)> rows, IReadOnlyList<Guid> personRowsWithApplication)
+            : base(personRowsWithApplication) => _rows = rows;
+
+        /// <summary>The rows of one series, each at its period: <paramref name="designItemId"/>'s, or (null) the right's as a whole.</summary>
+        internal IReadOnlyList<(int Period, T Row)> Series(Guid? designItemId) => _rows.Where(r => r.Row.DesignItemId == designItemId).ToList();
+    }
+
+    /// <summary>The history cannot be read, because of <see cref="Rows"/> (at least one). It is never "no history".</summary>
+    internal sealed class Unreadable : IpRenewalJudgedHistory<T>
+    {
+        internal Unreadable(IReadOnlyList<IpRenewalUnreadableRow> rows, IReadOnlyList<Guid> personRowsWithApplication)
+            : base(personRowsWithApplication) => Rows = rows;
+
+        internal IReadOnlyList<IpRenewalUnreadableRow> Rows { get; }
+    }
+}
+
+/// <summary>
+/// spaarke-ip-module-r1: THE one judgement of a right's renewal history, shared by the fact document (<see cref="IpFactReadModel"/>), W3
+/// (<see cref="IpRenewalPeriodRules.Decide"/>) and, for its one row, W5 (<see cref="IpRenewalDecisionRules"/>), so the engine plans from exactly
+/// the history W3 enforces. Pure: the rows and the creators' kinds are read by <see cref="IpRenewalHistorySource"/>.
 /// </summary>
 /// <remarks>
-/// <para><b>Which rows count.</b> Only rows the application created with no on-behalf-of (<c>createdby</c> = the BFF identity,
-/// <c>createdonbehalfby</c> empty) AND that sit at a W3 id of this right (and design item). A row a person created natively is ignored
-/// entirely; users hold native Write on the table, so its stored values are not engine evidence. An unknown application identity
-/// (<see cref="Guid.Empty"/>) trusts nothing.</para>
-/// <para><b>At which period.</b> A row's period is the one its deterministic W3 id encodes (<see cref="IpRenewalRowId.RowIdOf"/>,
-/// periods 1 to <see cref="IpRenewalRowId.MaxPeriod"/> recomputed), never its stored number, so a user's native edit of the number
-/// never moves it. An application row at NO W3 id is ignored (uac-r2 063a AGREE, follow-up 1): its stored period would be the only evidence,
-/// and that number is user-editable, as is <c>sprk_rightid</c> (a W3 row re-pointed from another right sits at no W3 id of this one).
-/// Onboarding's import writer (task 070) must give its rows a discriminator users cannot edit (for example a deterministic import-id
-/// namespace) before its rows count; until then they do not (#4395).</para>
-/// <para><b>User-editable values that still feed the facts (accepted known limit, #4395).</b> On a trusted row: <c>sprk_rightid</c> (a
-/// person re-pointing a W3 row away from its right drops it from that right's history; it is still found and restored at its id by W3),
-/// <c>sprk_outcome</c>, <c>sprk_paidon</c> and <c>sprk_periodscovered</c> (a recorded row's span: no other evidence of a block payment
-/// exists, so a native edit moves <c>lastRecordedPeriod</c> and <c>lastPaidPeriod</c>). The BFF's generic update refuses all four
-/// (<c>IpRenewalRules</c>); native Write reaches them until #4395 closes them.</para>
+/// <para><b>Which rows count.</b> The table in <c>notes/renewal-history.md</c> and the fact contract §1.12 (<see cref="KindOf"/>). The creator
+/// columns are set by Dataverse. A row a person created is ignored, so no person can stop a right's renewals by creating one. Every other row
+/// that does not count makes the history unreadable: it is reported, never skipped.</para>
+/// <para><b>The whole right.</b> All design items are judged together: a row whose design item changed belongs to no series that can be named,
+/// so one unreadable row makes every series of the right unreadable. The readable rows are then split (<c>Readable.Series</c>).</para>
+/// <para><b>Its period</b> is the stored number, which the computed id proves.</para>
+/// <para><b>Stored values that still feed the facts (accepted known limit, #4395).</b> On a row that counts: <c>sprk_outcome</c>,
+/// <c>sprk_paidon</c> and <c>sprk_periodscovered</c> (a recorded row's span: no other evidence of a block payment exists).</para>
+/// <para><b>Failed reads.</b> An unknown application identity, a creator whose kind is not given, and a row with no creator throw: the caller
+/// retries. None of them is an answer about the history.</para>
 /// </remarks>
 internal static class IpRenewalHistory
 {
-    /// <summary>Whether the application created <paramref name="row"/>: created by <paramref name="me"/>, not on anyone's behalf.</summary>
-    internal static bool CreatedByApplication(IIpRenewalHistoryRow row, Guid me) =>
-        me != Guid.Empty && row.CreatedBy == me && row.CreatedOnBehalfBy is null;
-
     /// <summary>
-    /// The rows of right <paramref name="rightId"/> (and <paramref name="designItemId"/>) that count, each at the period its W3 id encodes.
-    /// Rows a person created, and application rows at no W3 id of this right (an import, or a W3 row re-pointed from another right), are
-    /// left out.
+    /// The history of right <paramref name="rightId"/>. Judged are the rows of <paramref name="rows"/> whose stored right it is, and those at a
+    /// computed right-level id of it (a row that was moved off it). Other rights' rows are left out, so one read of several rights can be judged
+    /// right by right.
     /// </summary>
-    internal static IReadOnlyList<(int Period, T Row)> Trusted<T>(IEnumerable<T> rows, Guid rightId, Guid? designItemId, Guid me)
+    /// <param name="me">The application's own <c>systemuserid</c>.</param>
+    /// <param name="creators">The kind of every creator that is not <paramref name="me"/> (<see cref="IpRenewalHistorySource.CreatorKindsAsync{T}"/>).</param>
+    internal static IpRenewalJudgedHistory<T> Judge<T>(
+        IEnumerable<T> rows, Guid rightId, Guid me, IReadOnlyDictionary<Guid, IpRenewalCreatorKind> creators)
         where T : IIpRenewalHistoryRow
     {
         ArgumentNullException.ThrowIfNull(rows);
-        var byId = IpRenewalPeriodRules.PeriodsById(rightId, designItemId);
-        var trusted = new List<(int Period, T Row)>();
-        foreach (var row in rows.Where(r => CreatedByApplication(r, me)))
+        var ids = IpRenewalPeriodRules.PeriodsById(rightId, designItemId: null);
+        var counted = new List<(int Period, T Row)>();
+        var unreadable = new List<IpRenewalUnreadableRow>();
+        var withApplication = new List<Guid>();
+        foreach (var row in rows.Where(r => r.RightId == rightId || ids.ContainsKey(r.Id)))
         {
-            // uac-r2 063a AGREE follow-up 1: only a W3 id is evidence. An application row at no W3 id (the import writer's, task 070, or a
-            // W3 row re-pointed here from another right) is ignored until task 070 gives import rows a discriminator users cannot edit
-            // (#4395); its stored period number is user-editable.
-            if (byId.TryGetValue(row.Id, out var period))
-                trusted.Add((period, row));
+            switch (KindOf(row, me, creators))
+            {
+                case IpRenewalRowKind.Counts:
+                    counted.Add((row.PeriodNumber!.Value, row));
+                    break;
+                case IpRenewalRowKind.Person:
+                    break;
+                case IpRenewalRowKind.PersonWithApplication:
+                    withApplication.Add(row.Id);
+                    break;
+                case var reason:
+                    unreadable.Add(new IpRenewalUnreadableRow(row.Id, reason));
+                    break;
+            }
         }
 
-        return trusted;
+        return unreadable.Count > 0
+            ? new IpRenewalJudgedHistory<T>.Unreadable(unreadable, withApplication)
+            : new IpRenewalJudgedHistory<T>.Readable(counted, withApplication);
     }
 
-    /// <summary>The last recorded period: the highest last period a recorded row covers (period + covered − 1), or null.</summary>
-    internal static int? LastRecordedPeriod<T>(IEnumerable<(int Period, T Row)> trusted)
-        where T : IIpRenewalHistoryRow =>
-        trusted.Where(t => IpFactCodes.IsRecordedOutcome(t.Row.Outcome))
-            .Select(t => (int?)IpFactCodes.LastPeriodCovered(t.Period, t.Row.PeriodsCovered))
-            .Max();
+    /// <summary>The kind of one row, whatever right it is asked about.</summary>
+    internal static IpRenewalRowKind KindOf(IIpRenewalHistoryRow row, Guid me, IReadOnlyDictionary<Guid, IpRenewalCreatorKind> creators)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(creators);
+        if (me == Guid.Empty)
+            throw new InvalidOperationException("The application's own identity is unknown; the renewal history cannot be judged.");
+        if (row.CreatedBy is not { } creator)
+            throw new InvalidOperationException("A renewal row was read without its creator; the renewal history cannot be judged.");
+
+        if (IsApplication(creator, me, creators))
+        {
+            return row.CreatedOnBehalfBy is not null ? IpRenewalRowKind.ApplicationOnBehalfOf
+                : creator != me ? IpRenewalRowKind.OtherApplication
+                : CountedPeriod(row, me) is null ? IpRenewalRowKind.IdMismatch
+                : IpRenewalRowKind.Counts;
+        }
+
+        return row.CreatedOnBehalfBy is { } actual && IsApplication(actual, me, creators)
+            ? IpRenewalRowKind.PersonWithApplication
+            : IpRenewalRowKind.Person;
+    }
 
     /// <summary>
-    /// The paid row that pays furthest, and the last period it covers (uac-r2 pass 1 F1: a paid block is paid through its last period, the
-    /// same count as <see cref="LastRecordedPeriod{T}"/>); ties go to the later paid date (<paramref name="paidOn"/>). Null when nothing is paid.
+    /// The period of a row that counts: created by <paramref name="me"/> on no one's behalf, at the computed id
+    /// (<see cref="IpRenewalRowId.RowIdOf"/>) of its own stored right, design item and period. Null for every other row, whatever it is.
     /// </summary>
-    internal static (int Period, T Row)? LastPaid<T>(IEnumerable<(int Period, T Row)> trusted, Func<T, DateOnly?> paidOn)
+    internal static int? CountedPeriod(IIpRenewalHistoryRow row, Guid me)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return me != Guid.Empty && row.CreatedBy == me && row.CreatedOnBehalfBy is null
+               && row.RightId is { } right && row.PeriodNumber is >= 1 and <= IpRenewalRowId.MaxPeriod and { } period
+               && row.Id == IpRenewalRowId.RowIdOf(right, row.DesignItemId, period)
+            ? period
+            : null;
+    }
+
+    /// <summary>Whether a row of <paramref name="kind"/> makes the history unreadable.</summary>
+    internal static bool IsUnreadable(IpRenewalRowKind kind) =>
+        kind is IpRenewalRowKind.ApplicationOnBehalfOf or IpRenewalRowKind.OtherApplication or IpRenewalRowKind.IdMismatch;
+
+    private static bool IsApplication(Guid user, Guid me, IReadOnlyDictionary<Guid, IpRenewalCreatorKind> creators) =>
+        user == me || (creators.TryGetValue(user, out var kind)
+            ? kind == IpRenewalCreatorKind.Application
+            : throw new InvalidOperationException("The kind of a renewal row's creator is unknown; the renewal history cannot be judged."));
+
+    /// <summary>The last recorded period of a series: the highest last period a recorded row covers (period + covered − 1), or null.</summary>
+    internal static int? LastRecordedPeriod<T>(IpRenewalJudgedHistory<T>.Readable history, Guid? designItemId)
         where T : IIpRenewalHistoryRow
     {
+        ArgumentNullException.ThrowIfNull(history);
+        return history.Series(designItemId).Where(t => IpFactCodes.IsRecordedOutcome(t.Row.Outcome))
+            .Select(t => (int?)IpFactCodes.LastPeriodCovered(t.Period, t.Row.PeriodsCovered))
+            .Max();
+    }
+
+    /// <summary>
+    /// The paid row of a series that pays furthest, and the last period it covers (uac-r2 pass 1 F1: a paid block is paid through its last
+    /// period, the same count as <see cref="LastRecordedPeriod{T}"/>); ties go to the later paid date (<paramref name="paidOn"/>). Null when
+    /// nothing is paid.
+    /// </summary>
+    internal static (int Period, T Row)? LastPaid<T>(IpRenewalJudgedHistory<T>.Readable history, Guid? designItemId, Func<T, DateOnly?> paidOn)
+        where T : IIpRenewalHistoryRow
+    {
+        ArgumentNullException.ThrowIfNull(history);
         ArgumentNullException.ThrowIfNull(paidOn);
-        return trusted.Where(t => IpFactCodes.IsPaidOutcome(t.Row.Outcome))
+        return history.Series(designItemId).Where(t => IpFactCodes.IsPaidOutcome(t.Row.Outcome))
             .Select(t => (Period: IpFactCodes.LastPeriodCovered(t.Period, t.Row.PeriodsCovered), t.Row))
             .OrderByDescending(t => t.Period).ThenByDescending(t => paidOn(t.Row) ?? DateOnly.MinValue)
             .Select(t => ((int Period, T Row)?)t)
             .FirstOrDefault();
     }
 
-    /// <summary>The lowest open period (no outcome, or on hold), or null.</summary>
-    internal static int? OpenPeriod<T>(IEnumerable<(int Period, T Row)> trusted)
-        where T : IIpRenewalHistoryRow =>
-        trusted.Where(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome)).Select(t => (int?)t.Period).Min();
+    /// <summary>The lowest open period of a series (no outcome, or on hold), or null.</summary>
+    internal static int? OpenPeriod<T>(IpRenewalJudgedHistory<T>.Readable history, Guid? designItemId)
+        where T : IIpRenewalHistoryRow
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        return history.Series(designItemId).Where(t => IpFactCodes.IsOpenOutcome(t.Row.Outcome)).Select(t => (int?)t.Period).Min();
+    }
 }

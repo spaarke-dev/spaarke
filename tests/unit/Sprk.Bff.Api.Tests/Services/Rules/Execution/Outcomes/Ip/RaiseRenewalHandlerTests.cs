@@ -991,6 +991,10 @@ public sealed class RaiseRenewalHandlerTests
 
         private EntityCollection Query(QueryExpression q)
         {
+            // The right's renewal rows: by the right they name, or by their id.
+            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0)
+                return new EntityCollection(Renewals.Values.Where(r => Shared.Ip.InMemoryEntityWorld.Matches(r, q.Criteria)).Select(Copy).ToList());
+
             var condition = q.Criteria.Conditions.Single();
             var value = (Guid)condition.Values.Single();
             IEnumerable<Entity> rows = q.EntityName switch
@@ -999,8 +1003,6 @@ public sealed class RaiseRenewalHandlerTests
                     Rights.TryGetValue(value, out var r) ? [r] : [],
                 IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.IdColumn =>
                     Renewals.TryGetValue(value, out var r) ? [r] : [],
-                IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.RightColumn =>
-                    Renewals.Values.Where(r => r.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightColumn)?.Id == value),
                 "sprk_ipfamily" => [],
                 IpRenewalDecisionWriter.RecordTable => Records.TryGetValue(value, out var d) ? [d] : [],
                 _ => throw new InvalidOperationException($"Unexpected query {q.EntityName}.{condition.AttributeName}"),

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Mono.Cecil;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Xunit;
@@ -168,6 +169,80 @@ public class IpRenewalPeriodWriterCallerGuardTests
         }
 
         return problems.Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>
+    /// The files that may name the renewal table, by what they do with it. A renewal history is read through <c>IpRenewalHistorySource</c> and
+    /// judged by <c>IpRenewalHistory</c>, never by a new query: a file added here states why it reads no history.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> RenewalTableFiles = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["Services/Ip/Renewals/IpRenewalHistorySource.cs"] = "THE read of the history",
+        ["Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "W3: the state of one row, and whether an id is taken",
+        ["Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = "W5: its one row, by the judge's per-row check",
+        ["Services/Ip/Renewals/IpRenewalRules.cs"] = "column classification",
+        ["Services/RecordCreation/RecordTableRules.Ip.cs"] = "table registry",
+        ["Services/RecordCreation/RecordCreationService.Repair.cs"] = "table registry",
+        ["Services/Dataverse/RecordCreatorPerson.cs"] = "table registry",
+        ["Services/Dataverse/RecordFamilyEdges.cs"] = "record relations",
+        ["Services/Dataverse/RecordFamilyReader.cs"] = "record relations",
+        ["Services/Dataverse/RecordOwnershipResolver.cs"] = "record relations",
+        ["Services/Access/SecureChildLineage.cs"] = "record access",
+        ["Services/Signals/Actions/DecisionActionCatalog.cs"] = "a lookup parameter's table",
+        ["Spaarke.Dataverse/Ip/IpLanding.cs"] = "table registry",
+        ["Spaarke.Dataverse/Ip/IpRenewalRowIdCheck.cs"] = "the computed row id",
+        ["Spaarke.Dataverse/Ip/IpInvariants.cs"] = "the registry of that check",
+    };
+
+    private static readonly Regex NamesRenewalTable = new(
+        "\"sprk_iprenewals?\"|\\bIpRenewal(?:PeriodWriter|Rules|RowIdCheck)\\.Table\\b", RegexOptions.CultureInvariant);
+
+    private static readonly Regex MakesAnAnswer = new(@"new\s+IpRenewalJudgedHistory\s*<[^>]*>\s*\.\s*(?:Readable|Unreadable)\b", RegexOptions.CultureInvariant);
+
+    /// <summary>The problems in <paramref name="code"/> (path → comment-free code): the renewal table named in a file that is not listed, or an
+    /// answer about a history made outside the judge.</summary>
+    internal static List<string> HistoryProblems(IReadOnlyDictionary<string, string> code) =>
+        code.Select(c => (Path: c.Key.Replace('\\', '/'), c.Value)).SelectMany(c => new[]
+        {
+            NamesRenewalTable.IsMatch(c.Value) && !RenewalTableFiles.Keys.Any(f => c.Path.EndsWith("/" + f, StringComparison.Ordinal)) ? $"{c.Path} names the renewal table" : null,
+            MakesAnAnswer.IsMatch(c.Value) && !c.Path.EndsWith("/Services/Ip/Renewals/IpRenewalHistory.cs", StringComparison.Ordinal) ? $"{c.Path} makes a judged history" : null,
+        }).OfType<string>().ToList();
+
+    [Fact(DisplayName = "IP renewal history: only the listed files name the renewal table, and only the judge makes an answer about a history")]
+    public void TheRenewalHistory_IsReadAndJudgedInOnePlace()
+    {
+        var code = SourceScan.ServerSourceFiles().Where(f => !f.Replace('\\', '/').Contains("/src/server/services/", StringComparison.Ordinal))
+            .ToDictionary(f => f, f => SourceScan.CodeText(File.ReadAllLines(f)), StringComparer.Ordinal);
+        Assert.True(code.Count > 500, $"Only {code.Count} server files scanned; the scan is looking at the wrong folder.");
+
+        var problems = HistoryProblems(code);
+        Assert.True(problems.Count == 0, "Read the renewal history through IpRenewalHistorySource and judge it with IpRenewalHistory.Judge:\n  " + string.Join("\n  ", problems));
+        foreach (var file in RenewalTableFiles.Keys)
+        {
+            Assert.True(code.Any(c => c.Key.Replace('\\', '/').EndsWith("/" + file, StringComparison.Ordinal) && NamesRenewalTable.IsMatch(c.Value)),
+                $"{file} no longer names the renewal table (update RenewalTableFiles)");
+        }
+    }
+
+    [Fact(DisplayName = "IP renewal history guard controls: a new file naming the table (each form) or making an answer fires; the listed files, the judge, a comment and another table do not")]
+    public void TheRenewalHistory_GuardControls()
+    {
+        static List<string> Of(string path, string code) =>
+            HistoryProblems(new Dictionary<string, string>(StringComparer.Ordinal) { ["src/server/api/Sprk.Bff.Api/Services/" + path] = SourceScan.CodeText([code]) });
+
+        foreach (var named in new[]
+                 {
+                     "var q = new QueryExpression(\"sprk_iprenewal\");", "var rows = await http.GetAsync(\"sprk_iprenewals\");",
+                     "var q = new QueryExpression(IpRenewalPeriodWriter.Table);", "var q = new QueryExpression(IpRenewalRules.Table);",
+                 })
+            Assert.Single(Of("Ip/NewReader.cs", named));
+        Assert.Single(Of("Ip/IpFactSource.cs", "var h = new IpRenewalJudgedHistory<IpFactRenewal>.Readable([], []);"));
+        Assert.Single(Of("Ip/Renewals/IpRenewalPeriodWriter.cs", "var h = new IpRenewalJudgedHistory<IpRenewalRow>.Unreadable(rows, []);"));
+
+        Assert.Empty(Of("Ip/Renewals/IpRenewalHistorySource.cs", "var q = new QueryExpression(IpRenewalPeriodWriter.Table);"));
+        Assert.Empty(Of("Ip/Renewals/IpRenewalHistory.cs", "return new IpRenewalJudgedHistory<T>.Readable(counted, ids);"));
+        Assert.Empty(Of("Ip/NewReader.cs", "// new QueryExpression(\"sprk_iprenewal\")"));
+        Assert.Empty(Of("Ip/NewReader.cs", "var q = new QueryExpression(\"sprk_iprenewalfee\"); if (h is IpRenewalJudgedHistory<IpFactRenewal>.Readable r) { }"));
     }
 
     [Fact(DisplayName = "IP renewal W3 (uac-r2 pass 1 F3): the payload is constructed only inside FromIntent")]

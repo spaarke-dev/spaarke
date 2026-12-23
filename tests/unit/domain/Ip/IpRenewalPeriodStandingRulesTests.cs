@@ -82,7 +82,8 @@ public sealed class IpRenewalPeriodStandingRulesTests
 
     public static TheoryData<string> OpenRows => new()
     {
-        "no row", "a person-created row", "a row at no W3 id of its right", "an inactive right", "no right",
+        "no row", "a person-created row", "a row at no W3 id of its right", "another application's row", "a row on someone's behalf",
+        "a row that names another period", "a row that names a design item", "an inactive right", "no right",
         "undecided", "a person's Pay", "a person's Hold", "a standing Pay", "an Abandon with no actor",
         "standing Abandon, instruction now nothing (ASK, Monitor only, Off)", "standing Abandon, instruction now PAY_AUTO",
         "standing Abandon, record not intact", "standing Abandon, outcome not Abandoned", "Abandoned outcome, no standing decision on the row",
@@ -99,6 +100,10 @@ public sealed class IpRenewalPeriodStandingRulesTests
             "no row" => Of(null, derived: Dnr, intact: true),
             "a person-created row" => Of(Row(outcome: IpFactCodes.OutcomePaid, createdBy: Person), derived: Dnr, intact: true),
             "a row at no W3 id of its right" => Of(Row(outcome: IpFactCodes.OutcomePaid) with { Id = Guid.NewGuid() }),
+            "another application's row" => Of(Row(outcome: IpFactCodes.OutcomePaid, createdBy: IpRenewalSamples.OtherApplication)),
+            "a row on someone's behalf" => Of(Row(outcome: IpFactCodes.OutcomePaid) with { CreatedOnBehalfBy = Person }),
+            "a row that names another period" => Of(Row(outcome: IpFactCodes.OutcomePaid) with { PeriodNumber = 5 }),
+            "a row that names a design item" => Of(Row(outcome: IpFactCodes.OutcomePaid) with { DesignItemId = Guid.NewGuid() }),
             "an inactive right" => Of(Row(outcome: IpFactCodes.OutcomePaid), new IpRenewalRightStatus(false, InForce, null)),
             "no right" => IpRenewalDecisionRules.PeriodStandingOf(Row(outcome: IpFactCodes.OutcomePaid), Me, null, null, false),
             "undecided" => Of(Row(), derived: Dnr, intact: true),

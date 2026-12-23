@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Facts;
 
 namespace Sprk.Bff.Api.Services.Ip;
@@ -75,11 +76,8 @@ internal sealed class IpFactSource : IIpFactSource
         "sprk_renewalinstruction", "sprk_renewalinstructionfromperiod", "sprk_renewalservicestartdate", "sprk_renewalscope",
     ];
 
-    /// <summary>The renewal columns read: the period state, and (task 063, uac-r2 pass 1 F2) the creator columns the history is judged by.</summary>
-    internal static readonly string[] RenewalColumns =
-    [
-        "sprk_rightid", "sprk_periodnumber", "sprk_outcome", "sprk_paidon", "sprk_periodscovered", "createdby", "createdonbehalfby",
-    ];
+    /// <summary>The renewal columns read: the shared ones the history is judged by (<see cref="IpRenewalHistorySource.Columns"/>), and the paid date.</summary>
+    internal static readonly string[] RenewalColumns = [.. IpRenewalHistorySource.Columns, "sprk_paidon"];
 
     private readonly IGenericEntityService _entities;
     private readonly CallerRecordAccessProbe _probe;
@@ -367,23 +365,26 @@ internal sealed class IpFactSource : IIpFactSource
         var renewalOwners = new List<Guid> { subject.Id };
         if (parent is not null)
             renewalOwners.Add(parent.Id);
-        // Task 063 (uac-r2 pass 1 F2, ruling 2b): the row id and its creator decide whether, and at which period, a row counts; the read model
-        // judges them with W3's own helper (IpRenewalHistory) against the application's identity. An unknown identity fails the read: a
-        // document that silently trusts no row would read as "no renewal history".
+        // The judgement W3 enforces (IpRenewalHistory), over the same rows and columns. An unknown application identity or creator fails the
+        // read: it is no answer about the history.
         var applicationIdentity = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
-        if (applicationIdentity == Guid.Empty)
-            throw new InvalidOperationException("The application's own identity is unknown; the renewal history cannot be judged.");
-        var renewals = (await WhereAsync("sprk_iprenewal", RenewalColumns,
-            q => q.Criteria.AddCondition("sprk_rightid", ConditionOperator.In, renewalOwners.Cast<object>().ToArray()), ct).ConfigureAwait(false))
-            .Where(e => Ref(e, "sprk_rightid") is not null)
-            .Select(e => new IpFactRenewal(Ref(e, "sprk_rightid")!.Value, Int(e, "sprk_periodnumber"), Opt(e, "sprk_outcome"), Date(e, "sprk_paidon"),
+        var renewals = (await IpRenewalHistorySource.ReadRowsAsync(_entities, renewalOwners, RenewalColumns, ct).ConfigureAwait(false))
+            .Select(e => new IpFactRenewal(Ref(e, "sprk_rightid"), Int(e, "sprk_periodnumber"), Opt(e, "sprk_outcome"), Date(e, "sprk_paidon"),
                 Int(e, "sprk_periodscovered"))
             {
                 Id = e.Id,
+                DesignItemId = Ref(e, "sprk_designitemid"),
                 CreatedBy = Ref(e, "createdby"),
                 CreatedOnBehalfBy = Ref(e, "createdonbehalfby"),
             })
             .ToList();
+        var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, renewals, applicationIdentity, _logger, ct).ConfigureAwait(false);
+        var histories = renewalOwners.ToDictionary(r => r, r => IpRenewalHistory.Judge(renewals, r, applicationIdentity, creators));
+        foreach (var (owner, history) in histories)
+        {
+            if (history is IpRenewalJudgedHistory<IpFactRenewal>.Unreadable unreadable)
+                IpRenewalHistorySource.LogUnreadable(_logger, owner, unreadable);
+        }
 
         IReadOnlyList<IpPartyRules.OwnershipRow> familyOwners = [];
         IReadOnlyList<IpPartyRules.OwnershipRow> rightOwners = [];
@@ -420,8 +421,7 @@ internal sealed class IpFactSource : IIpFactSource
             Links = links,
             Classes = classes,
             DesignItems = designItems,
-            Renewals = renewals,
-            ApplicationIdentity = applicationIdentity,
+            RenewalHistories = histories,
             FamilyOwnership = familyOwners,
             RightOwnership = rightOwners,
             LinksPending = linksPending,

@@ -30,7 +30,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         _transactions.Should().BeEmpty();
         _standing.Requests.Should().BeEmpty();
         _resolver.Requests.Should().BeEmpty("the owner is resolved only at the write");
-        _entities.Invocations.Select(i => i.Method.Name).Distinct().Should().BeSubsetOf(["RetrieveMultipleAsync", "GetCurrentIdentityIdAsync"]);
+        _entities.Invocations.Select(i => i.Method.Name).Distinct().Should().BeSubsetOf(["RetrieveMultipleAsync", "RetrieveAsync", "GetCurrentIdentityIdAsync"]);
     }
 
     private sealed record RefusalCase(string Code, IpRenewalPeriod Period, Action<IpRenewalPeriodWriterTests> Arrange);
@@ -55,6 +55,23 @@ public sealed partial class IpRenewalPeriodWriterTests
         {
             t.SetScope(IpFactCodes.RenewalScopeOff, null);
             t.StoreRow("foreign");
+        }),
+        ["scope off, before an unreadable history"] = new(IpRenewalPeriodRules.ScopeOffCode, IpRenewalSamples.Period(4), t =>
+        {
+            t.SetScope(IpFactCodes.RenewalScopeOff, null);
+            t.StoreRow("unreadable");
+        }),
+        ["history unreadable, at the id"] = new(IpRenewalPeriodRules.HistoryUnreadableCode, IpRenewalSamples.Period(4), t => t.StoreRow("unreadable")),
+        ["history unreadable, no row at the id"] = new(IpRenewalPeriodRules.HistoryUnreadableCode, IpRenewalSamples.Period(5), t => t.StoreRow("unreadable")),
+        ["history unreadable, an intact row at the id"] = new(IpRenewalPeriodRules.HistoryUnreadableCode, IpRenewalSamples.Period(4), t =>
+        {
+            t.StoreRow("updated");
+            t._renewals[IdOf(3)] = Renumbered(StoredRowFor(IpRenewalSamples.Period(3), Me), 9);
+        }),
+        ["history unreadable, before a foreign row"] = new(IpRenewalPeriodRules.HistoryUnreadableCode, IpRenewalSamples.Period(4), t =>
+        {
+            t.StoreRow("foreign");
+            t._renewals[IdOf(3)] = Renumbered(StoredRowFor(IpRenewalSamples.Period(3), Me), 9);
         }),
         ["foreign row"] = new(IpRenewalPeriodRules.IdForeignCode, IpRenewalSamples.Period(4), t => t.StoreRow("foreign")),
         ["recorded, at the id"] = new(IpRenewalPeriodRules.PeriodRecordedCode, IpRenewalSamples.Period(4), t => t.StoreRow("paid, other values")),
@@ -137,11 +154,12 @@ public sealed partial class IpRenewalPeriodWriterTests
     public async Task AFaultAtAnyRead_IsUnavailable_NeverAYesOrANo()
     {
         SetScope(null, IpFactCodes.RenewalScopeEngineManaged);
+        _renewals[IdOf(9)] = StoredRowFor(IpRenewalSamples.Period(9), Person);
         var reads = 0;
         _beforeRead = _ => reads++;
         (await WouldCreate(IpRenewalSamples.Period(4))).Should().Be(new IpRenewalWouldCreate.Yes(), "the control: every read answers");
         var total = reads;
-        total.Should().BeGreaterThanOrEqualTo(6, "the identity, the right, the scope's right and family, the row and the right's rows");
+        total.Should().BeGreaterThanOrEqualTo(6, "the identity, the right, the scope's right and family, the right's rows and their creator");
 
         for (var faulted = 1; faulted <= total; faulted++)
         {
@@ -159,8 +177,8 @@ public sealed partial class IpRenewalPeriodWriterTests
         }
 
         AssertOnlyRead();
-        _log.Entries.Should().HaveCount(total).And.OnlyContain(
-            e => e.Message.Contains(IpRenewalPeriodRules.UnavailableCode) && !e.Message.Contains("must not be logged"));
+        _log.Entries.Count(e => e.Message.Contains(IpRenewalPeriodRules.UnavailableCode)).Should().Be(total);
+        _log.Entries.Should().NotContain(e => e.Message.Contains("must not be logged"));
     }
 
     [Fact]

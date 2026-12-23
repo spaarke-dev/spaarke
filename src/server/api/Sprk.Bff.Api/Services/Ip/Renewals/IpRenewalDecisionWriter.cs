@@ -46,8 +46,10 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// route, as the caller. W5 does not check them a second time: it reads the decider from the verified Decision Record's
 /// <c>sprk_confirmedby</c>, never from the payload.</para>
 /// <para><b>Checks, in order</b> (task-064-notes.md §2): (1) the per-right lease (W3's, <see cref="IpRenewalPeriodWriter.LeaseIdOf"/>; held:
-/// Unavailable <c>ip_renewal.busy</c>); (2) the trusted row, read app-only: created by the application at a W3 id of its right, the right
-/// active (else Refused <c>ip_renewal.not_found</c>, one generic code); (3) closure: the Decision Record at the id RECOMPUTED by
+/// Unavailable <c>ip_renewal.busy</c>); (2) the row, read app-only and judged by the history's own per-row check
+/// (<see cref="IpRenewalHistory.KindOf"/>): it must count, and its right be active. A row that would make a history unreadable is Refused
+/// <c>ip_renewal.history_unreadable</c>; no row, a person's row or an inactive right is Refused <c>ip_renewal.not_found</c>. The right's other
+/// rows are not read: a decision on a sound row stands whatever they are; (3) closure: the Decision Record at the id RECOMPUTED by
 /// <see cref="IpRenewalDecisionKey"/>; outcome: the engine's confirmation of the Task; (4)-(6) <see cref="IpRenewalDecisionRules.Decide"/>;
 /// (7) one transaction, the row update conditional on the version read in (2) (a mismatch is Unavailable <c>ip_renewal.changed</c>).</para>
 /// <para><b>Will lapse (owner 2026-12-19).</b> An ABANDON also moves the right to the "Will lapse" stage in the same transaction and records
@@ -98,11 +100,10 @@ internal sealed class IpRenewalDecisionWriter
     internal const string ParentColumn = "sprk_parentrightid";
     internal const string FamilyIdColumn = "sprk_ipfamilyid";
 
-    private static readonly string[] RowColumns =
+    /// <summary>The columns W5 judges a row by: the shared ones of the history (<see cref="IpRenewalHistorySource.Columns"/>), and its own.</summary>
+    internal static readonly string[] RowColumns =
     [
-        IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn, IpRenewalPeriodWriter.RightColumn,
-        IpRenewalPeriodWriter.DesignItemColumn, IpRenewalPeriodWriter.PeriodColumn, IpRenewalPeriodWriter.PeriodsCoveredColumn,
-        IpRenewalDecisionRules.OutcomeColumn, IpRenewalDecisionRules.DecisionColumn, IpRenewalDecisionRules.DecisionActorColumn,
+        .. IpRenewalHistorySource.Columns, IpRenewalDecisionRules.DecisionColumn, IpRenewalDecisionRules.DecisionActorColumn,
         IpRenewalDecisionRules.DecidedByColumn, IpRenewalDecisionRules.DecidedOnColumn, IpRenewalDecisionRules.PaidOnColumn,
         IpRenewalPeriodWriter.DueDateColumn, IpRenewalPeriodWriter.GraceEndColumn, IpRenewalPeriodWriter.VersionColumn,
         IpRenewalDecisionRules.PipelineColumn,
@@ -197,9 +198,12 @@ internal sealed class IpRenewalDecisionWriter
     {
         // The row names its right; the lease is the right's. The row is read again, and judged, under the lease.
         IpRenewalDecisionRow? first;
+        string? noRight = null;
         try
         {
             first = await RowAsync(input.RenewalId, ct).ConfigureAwait(false);
+            if (first is { RightId: null })
+                noRight = await RowProblemAsync(first, await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -207,7 +211,7 @@ internal sealed class IpRenewalDecisionWriter
         }
 
         if (first?.RightId is not { } rightId)
-            return Refused(input, IpRenewalDecisionRules.NotFoundCode);
+            return Refused(input, noRight ?? IpRenewalDecisionRules.NotFoundCode); // no right, so no lease to judge it under
 
         var leaseId = IpRenewalPeriodWriter.LeaseIdOf(rightId);
         ScheduledJobLeaseGrant grant;
@@ -257,9 +261,11 @@ internal sealed class IpRenewalDecisionWriter
             // (condition 3: changed after a retry).
             for (var attempt = 1; ; attempt++)
             {
-                // (2) The trusted row, re-read under the lease: the application's, at a W3 id of the right it names, and the right active.
+                // (2) The row, re-read under the lease: it counts as history, it names the leased right, and the right is active.
                 var read = await RowAsync(input.RenewalId, ct).ConfigureAwait(false);
-                if (read is null || read.RightId != rightId || IpRenewalDecisionRules.TrustedPeriod(read, me) is not { } period
+                if (read is not null && await RowProblemAsync(read, me, ct).ConfigureAwait(false) is { } rowProblem)
+                    return Unapplied(standingRecord, Refused(input, rowProblem));
+                if (read is null || read.RightId != rightId || IpRenewalHistory.CountedPeriod(read, me) is not { } period
                     || await RightStatusAsync(rightId, ct).ConfigureAwait(false) is not { Active: true } right)
                 {
                     return Unapplied(standingRecord, Refused(input, IpRenewalDecisionRules.NotFoundCode));
@@ -598,6 +604,17 @@ internal sealed class IpRenewalDecisionWriter
     /// recorded on the renewal and the right keeps its stage. 064f seeds the stage (task 017's mechanism) and fills this in.
     /// </summary>
     internal static IReadOnlyList<OrganizationRequest> WillLapseStageMove(Guid rightId) => [];
+
+    /// <summary>Why the row takes no decision, as a final code, by the history's per-row check (<see cref="IpRenewalHistory.KindOf"/>): a row that
+    /// would make a history unreadable, or a person's. Null for a row that counts. A creator that cannot be read throws.</summary>
+    private async Task<string?> RowProblemAsync(IpRenewalDecisionRow row, Guid me, CancellationToken ct)
+    {
+        var creators = await IpRenewalHistorySource.CreatorKindsAsync(_entities, [row], me, _logger, ct).ConfigureAwait(false);
+        var kind = IpRenewalHistory.KindOf(row, me, creators);
+        return kind == IpRenewalRowKind.Counts ? null
+            : IpRenewalHistory.IsUnreadable(kind) ? IpRenewalPeriodRules.HistoryUnreadableCode
+            : IpRenewalDecisionRules.NotFoundCode;
+    }
 
     private async Task<IpRenewalDecisionRow?> RowAsync(Guid id, CancellationToken ct)
     {

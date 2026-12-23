@@ -13,8 +13,8 @@ namespace Sprk.Bff.Api.Tests.Domain.Ip;
 /// <summary>
 /// spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3 W3, uac-r2 conditions and binding additions 2026-12-17): the pure rules of the
 /// renewal period writer (<see cref="IpRenewalPeriodRules"/>): the payload built only from the engine's intent, the deterministic row id, the
-/// shape refusals and every branch of the one-open-period invariant, keyed on the row id and the application's authorship (never on a stored
-/// engine value). Domain-logic tests (ADR-038): no mocks, no I/O.
+/// shape refusals and every branch of the one-open-period invariant, over the right's judged history (<see cref="IpRenewalHistoryTests"/>).
+/// Domain-logic tests (ADR-038): no mocks, no I/O.
 /// </summary>
 public class IpRenewalPeriodRulesTests
 {
@@ -74,7 +74,7 @@ public class IpRenewalPeriodRulesTests
         var p = IpRenewalSamples.Period(4, designItem: "D-1");
 
         p.DesignItemKey.Should().Be("D-1");
-        IpRenewalPeriodRules.Decide(p, Me, null, []).Should().Be(
+        IpRenewalSamples.Decide(p, Me, null, []).Should().Be(
             new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.DesignItemUnsupportedCode));
     }
 
@@ -84,7 +84,7 @@ public class IpRenewalPeriodRulesTests
     [InlineData(4, 3, null)]
     [InlineData(4, null, "PRIORITY")]
     public void AShapeW3CannotWrite_IsRefused(int period, int? through, string? kind) =>
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(period, through: through, kind: kind), Me, null, [])
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(period, through: through, kind: kind), Me, null, [])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.PayloadInvalidCode));
 
     // =====================================================================================
@@ -93,7 +93,7 @@ public class IpRenewalPeriodRulesTests
 
     [Fact]
     public void NoRow_AndNoOtherPeriod_IsCreated() =>
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, null, [])
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, null, [])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Create, IpRenewalPeriodRules.WrittenCode));
 
     [Fact]
@@ -101,7 +101,7 @@ public class IpRenewalPeriodRulesTests
     {
         var p = IpRenewalSamples.Period(4);
 
-        IpRenewalPeriodRules.Decide(p, Me, IpRenewalSamples.RowFor(p), [])
+        IpRenewalSamples.Decide(p, Me, IpRenewalSamples.RowFor(p), [])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, IpRenewalPeriodRules.AlreadyWrittenCode));
     }
 
@@ -111,32 +111,49 @@ public class IpRenewalPeriodRulesTests
         var written = IpRenewalSamples.RowFor(IpRenewalSamples.Period(4));
         var recalculated = IpRenewalSamples.Period(4, due: new LocalDate(2026, 7, 1));
 
-        IpRenewalPeriodRules.Decide(recalculated, Me, written, [])
+        IpRenewalSamples.Decide(recalculated, Me, written, [])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: false));
     }
 
     [Fact]
-    public void AUserEditedPeriodNumberOrDueDate_IsRestored_AndNeverRefusesTheEnginesPeriod()
+    public void AUserEditedDueDate_IsRestored_AndNeverRefusesTheEnginesPeriod()
     {
-        // uac-r2 addition (c): a person natively edits the stored period number and due date of W3's open row.
+        // uac-r2 addition (c): a person natively edits the due date of W3's open row, whose identity is intact.
         var p = IpRenewalSamples.Period(4);
-        var edited = IpRenewalSamples.RowFor(p) with { PeriodNumber = 9, DueDate = new DateOnly(2030, 1, 1), ModifiedBy = Person };
+        var edited = IpRenewalSamples.RowFor(p) with { DueDate = new DateOnly(2030, 1, 1), ModifiedBy = Person };
 
-        IpRenewalPeriodRules.Decide(p, Me, edited, [edited])
+        IpRenewalSamples.Decide(p, Me, edited, [edited])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: true));
     }
 
     [Fact]
-    public void ARowAtTheIdTheApplicationDidNotWrite_IsRefusedAsForeign_NeverAdopted()
+    public void ARowAtTheIdThatAPersonCreated_IsRefusedAsForeign_NeverAdopted()
     {
         var p = IpRenewalSamples.Period(4);
 
-        IpRenewalPeriodRules.Decide(p, Me, IpRenewalSamples.RowFor(p) with { CreatedBy = Person }, []).Code
+        IpRenewalSamples.Decide(p, Me, IpRenewalSamples.RowFor(p) with { CreatedBy = Person }, []).Code
             .Should().Be(IpRenewalPeriodRules.IdForeignCode);
-        IpRenewalPeriodRules.Decide(p, Me, IpRenewalSamples.RowFor(p) with { CreatedOnBehalfBy = Person }, []).Code
-            .Should().Be(IpRenewalPeriodRules.IdForeignCode, "a row created on a person's behalf is not the application's");
-        IpRenewalPeriodRules.Decide(p, Guid.Empty, IpRenewalSamples.RowFor(p) with { CreatedBy = Guid.Empty }, []).Code
-            .Should().Be(IpRenewalPeriodRules.IdForeignCode, "an unknown identity never matches");
+        IpRenewalSamples.Decide(p, Me, IpRenewalSamples.RowFor(p) with { CreatedBy = Person, CreatedOnBehalfBy = IpRenewalSamples.OtherApplication }, []).Code
+            .Should().Be(IpRenewalPeriodRules.IdForeignCode, "created by an application acting for the person: still the person's");
+    }
+
+    [Fact]
+    public void AnUnreadableHistory_RefusesThePeriod_WithARowAtItsIdOrWithout_AfterTheShape()
+    {
+        // The unreadable row at the id itself, whose stored number names another period: W3 corrects no identity.
+        var p = IpRenewalSamples.Period(4);
+        var refused = new IpRenewalDecision(IpRenewalDecisionKind.Refuse, "ip_renewal.history_unreadable");
+        var renumbered = IpRenewalSamples.RowFor(p) with { PeriodNumber = 9, ModifiedBy = Person };
+        IpRenewalPeriodRules.HistoryUnreadableCode.Should().Be("ip_renewal.history_unreadable");
+
+        IpRenewalSamples.Decide(p, Me, renumbered, []).Should().Be(refused);
+        IpRenewalSamples.Decide(p, Me, null, [renumbered with { Id = IpRenewalRowId.RowIdOf(Right, null, 3) }]).Should().Be(refused, "no row at the id");
+        IpRenewalSamples.Decide(p, Me, IpRenewalSamples.RowFor(p), [renumbered with { Id = IpRenewalRowId.RowIdOf(Right, null, 3) }])
+            .Should().Be(refused, "an intact row at the id, and another one unreadable");
+        IpRenewalSamples.Decide(p, Me, IpRenewalSamples.RowFor(p) with { CreatedBy = Person }, [renumbered with { Id = IpRenewalRowId.RowIdOf(Right, null, 3) }])
+            .Should().Be(refused, "the history comes before the foreign row");
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4, kind: "PRIORITY"), Me, renumbered, []).Code
+            .Should().Be(IpRenewalPeriodRules.PayloadInvalidCode, "the shape comes first");
     }
 
     [Fact]
@@ -145,10 +162,10 @@ public class IpRenewalPeriodRulesTests
         var p = IpRenewalSamples.Period(4);
         var recorded = IpRenewalSamples.RowFor(p) with { Outcome = IpFactCodes.OutcomePaid };
 
-        IpRenewalPeriodRules.Decide(p, Me, recorded, []).Kind.Should().Be(IpRenewalDecisionKind.AlreadyWritten);
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4, due: new LocalDate(2026, 8, 1)), Me, recorded, [])
+        IpRenewalSamples.Decide(p, Me, recorded, []).Kind.Should().Be(IpRenewalDecisionKind.AlreadyWritten);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4, due: new LocalDate(2026, 8, 1)), Me, recorded, [])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.PeriodRecordedCode));
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4, due: new LocalDate(2026, 8, 1)), Me, recorded with { Outcome = 100000004 }, [])
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4, due: new LocalDate(2026, 8, 1)), Me, recorded with { Outcome = 100000004 }, [])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.PeriodNotOpenCode), "a cancelled period is not open");
     }
 
@@ -235,16 +252,16 @@ public class IpRenewalPeriodRulesTests
         var withZone = IpRenewalSamples.Period(4, zone: "America/New_York");
         var predates = IpRenewalSamples.RowFor(withZone) with { OfficeZoneId = null };
 
-        IpRenewalPeriodRules.Decide(withZone, Me, IpRenewalSamples.RowFor(withZone), []).Kind
+        IpRenewalSamples.Decide(withZone, Me, IpRenewalSamples.RowFor(withZone), []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "the zone is the engine's");
-        IpRenewalPeriodRules.Decide(withZone, Me, predates, [])
+        IpRenewalSamples.Decide(withZone, Me, predates, [])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: false),
                 "a row written before the column existed is filled in");
-        IpRenewalPeriodRules.Decide(withZone, Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
+        IpRenewalSamples.Decide(withZone, Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
             .Should().Be(IpRenewalDecisionKind.Update, "a natively edited zone is restored");
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
             .Should().Be(IpRenewalDecisionKind.Update, "the engine now has no calendar for the office: the zone is cleared");
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { OfficeZoneId = "" }, []).Kind
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { OfficeZoneId = "" }, []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "an empty stored zone is no zone");
     }
 
@@ -254,7 +271,7 @@ public class IpRenewalPeriodRulesTests
         var withZone = IpRenewalSamples.Period(4, zone: "America/New_York");
         var recorded = IpRenewalSamples.RowFor(withZone) with { OfficeZoneId = null, Outcome = IpFactCodes.OutcomePaid };
 
-        IpRenewalPeriodRules.Decide(withZone, Me, recorded, []).Kind
+        IpRenewalSamples.Decide(withZone, Me, recorded, []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "history is not rewritten; the zone alone is no reason to refuse it either");
     }
 
@@ -265,9 +282,9 @@ public class IpRenewalPeriodRulesTests
         var withZone = IpRenewalSamples.Period(4, zone: "America/New_York");
         var abandoned = IpRenewalSamples.RowFor(withZone) with { OfficeZoneId = null, Outcome = IpFactCodes.OutcomeAbandoned };
 
-        IpRenewalPeriodRules.Decide(withZone, Me, abandoned, []).Kind
+        IpRenewalSamples.Decide(withZone, Me, abandoned, []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "an Abandoned row is not rewritten for a zone");
-        IpRenewalPeriodRules.Decide(withZone, Me, abandoned with { OfficeZoneId = "Europe/London" }, []).Kind
+        IpRenewalSamples.Decide(withZone, Me, abandoned with { OfficeZoneId = "Europe/London" }, []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "nor changed to another one");
     }
 
@@ -280,9 +297,9 @@ public class IpRenewalPeriodRulesTests
     {
         var open3 = IpRenewalSamples.RowFor(IpRenewalSamples.Period(3));
 
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, null, [open3])
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, null, [open3])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.PeriodNotOpenCode));
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, null, [open3 with { Outcome = IpFactCodes.OutcomeOnHold }])
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, null, [open3 with { Outcome = IpFactCodes.OutcomeOnHold }])
             .Code.Should().Be(IpRenewalPeriodRules.PeriodNotOpenCode, "on hold is open");
     }
 
@@ -292,9 +309,9 @@ public class IpRenewalPeriodRulesTests
         // Period 3 recorded as a block of three (3 to 5): the last recorded period is 5.
         var block = IpRenewalSamples.RowFor(IpRenewalSamples.Period(3, through: 5)) with { Outcome = IpFactCodes.OutcomePaid };
 
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [block]).Code.Should().Be(IpRenewalPeriodRules.PeriodRecordedCode);
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(2), Me, null, [block]).Code.Should().Be(IpRenewalPeriodRules.PeriodRecordedCode);
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(6), Me, null, [block]).Kind.Should().Be(IpRenewalDecisionKind.Create);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(5), Me, null, [block]).Code.Should().Be(IpRenewalPeriodRules.PeriodRecordedCode);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(2), Me, null, [block]).Code.Should().Be(IpRenewalPeriodRules.PeriodRecordedCode);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(6), Me, null, [block]).Kind.Should().Be(IpRenewalDecisionKind.Create);
     }
 
     [Fact]
@@ -304,26 +321,14 @@ public class IpRenewalPeriodRulesTests
         var abandoned = IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { Outcome = IpFactCodes.OutcomeAbandoned };
         var paid = IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { Outcome = IpFactCodes.OutcomePaid };
 
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [abandoned])
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(5), Me, null, [abandoned])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.AfterAbandonCode));
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(9), Me, null, [abandoned]).Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode);
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [paid]).Kind.Should().Be(IpRenewalDecisionKind.Create);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(9), Me, null, [abandoned]).Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(5), Me, null, [paid]).Kind.Should().Be(IpRenewalDecisionKind.Create);
 
         // A row a person created is no evidence either way.
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(5), Me, null, [abandoned with { CreatedBy = Person }])
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(5), Me, null, [abandoned with { CreatedBy = Person }])
             .Kind.Should().Be(IpRenewalDecisionKind.Create);
-    }
-
-    [Fact]
-    public void TheOpenPeriodScan_ReadsAW3RowsPeriodFromItsId_NotFromTheStoredNumber()
-    {
-        // W3's open row of period 3, its stored number edited to 4: the engine's period 4 is still a second open period.
-        var open3 = IpRenewalSamples.RowFor(IpRenewalSamples.Period(3)) with { PeriodNumber = 4, ModifiedBy = Person };
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, null, [open3]).Code.Should().Be(IpRenewalPeriodRules.PeriodNotOpenCode);
-
-        // W3's recorded row of period 3, its stored number edited to 9: the engine's period 4 is not refused as recorded.
-        var paid3 = IpRenewalSamples.RowFor(IpRenewalSamples.Period(3)) with { Outcome = IpFactCodes.OutcomePaid, PeriodNumber = 9, ModifiedBy = Person };
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, null, [paid3]).Kind.Should().Be(IpRenewalDecisionKind.Create);
     }
 
     [Fact]
@@ -332,37 +337,19 @@ public class IpRenewalPeriodRulesTests
         var foreignOpen = new IpRenewalRow { Id = Guid.NewGuid(), CreatedBy = Person, ModifiedBy = Person, RightId = Right, PeriodNumber = 2 };
         var foreignPaid = foreignOpen with { Id = Guid.NewGuid(), PeriodNumber = 9, Outcome = IpFactCodes.OutcomePaid };
 
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, null, [foreignOpen, foreignPaid]).Kind.Should().Be(IpRenewalDecisionKind.Create);
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, null, [foreignOpen, foreignPaid]).Kind.Should().Be(IpRenewalDecisionKind.Create);
     }
 
     [Fact]
-    public void AnApplicationRowAtNoW3Id_IsIgnored_OpenOrRecorded()
+    public void AnApplicationRowAtAnIdThatIsNotComputed_RefusesEveryPeriod_WhateverItsOutcome()
     {
-        // uac-r2 063a AGREE follow-up 1: an application row at no W3 id (onboarding's import writer, task 070) is no evidence; its stored
-        // period number is user-editable. Neither a recorded one (refusing period 6 as recorded) nor an open one (blocking period 8) counts.
-        var imported = new IpRenewalRow { Id = Guid.NewGuid(), CreatedBy = Me, ModifiedBy = Me, RightId = Right, PeriodNumber = 7, Outcome = IpFactCodes.OutcomePaid };
-        var importedOpen = imported with { Id = Guid.NewGuid(), PeriodNumber = 9, Outcome = null };
+        var elsewhere = new IpRenewalRow { Id = Guid.NewGuid(), CreatedBy = Me, ModifiedBy = Me, RightId = Right, PeriodNumber = 7, Outcome = IpFactCodes.OutcomePaid };
 
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(6), Me, null, [imported]).Kind.Should().Be(IpRenewalDecisionKind.Create);
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(8), Me, null, [imported, importedOpen]).Kind.Should().Be(IpRenewalDecisionKind.Create);
-    }
-
-    [Fact]
-    public void AW3RowRePointedFromAnotherRight_IsIgnored()
-    {
-        // uac-r2 063a AGREE follow-up 1: another right's W3 row (open, period 3), its sprk_rightid natively re-pointed here, sits at no W3 id
-        // of this right, so it does not block this right's period 4.
-        var otherRight = Guid.Parse("a0630000-0000-4000-8000-0000000000f2");
-        var moved = new IpRenewalRow
+        foreach (var row in new[] { elsewhere, elsewhere with { Outcome = null }, elsewhere with { Id = IpRenewalRowId.RowIdOf(Guid.NewGuid(), null, 7) } })
         {
-            Id = IpRenewalRowId.RowIdOf(otherRight, null, 3),
-            CreatedBy = Me,
-            ModifiedBy = Person,
-            RightId = Right,
-            PeriodNumber = 3,
-        };
-
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4), Me, null, [moved]).Kind.Should().Be(IpRenewalDecisionKind.Create);
+            foreach (var period in new[] { 6, 7, 8 })
+                IpRenewalSamples.Decide(IpRenewalSamples.Period(period), Me, null, [row]).Code.Should().Be(IpRenewalPeriodRules.HistoryUnreadableCode);
+        }
     }
 }
 
@@ -379,7 +366,7 @@ public class IpRenewalPeriodRulesPass1Tests
     {
         // uac-r2 pass 1 known limit (fixed): sprk_engineruleref holds 100 characters. A longer key would fail every transaction (retryable,
         // never clearing); it is refused as a payload W3 cannot write.
-        IpRenewalPeriodRules.Decide(IpRenewalSamples.Period(4, ruleKey: new string('K', 101)), Me, null, [])
+        IpRenewalSamples.Decide(IpRenewalSamples.Period(4, ruleKey: new string('K', 101)), Me, null, [])
             .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Refuse, IpRenewalPeriodRules.PayloadInvalidCode));
         IpRenewalPeriodRules.ShapeProblem(IpRenewalSamples.Period(4, ruleKey: new string('K', IpRenewalPeriodRules.RuleRefMaxLength))).Should().BeNull();
         IpRenewalPeriodRules.RuleVersionText(int.MinValue).Length.Should().BeLessThanOrEqualTo(IpRenewalPeriodRules.RuleVersionMaxLength,
@@ -395,11 +382,12 @@ public class IpRenewalPeriodRulesPass1Tests
         var p = IpRenewalSamples.Period(4);
         var dead = IpRenewalSamples.RowFor(p) with { Outcome = outcome };
 
-        IpRenewalPeriodRules.Decide(p, Me, dead, []).Should().Be(
+        IpRenewalSamples.Decide(p, Me, dead, []).Should().Be(
             new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, IpRenewalPeriodRules.AlreadyWrittenCode, ClosedReplanned: true));
-        IpRenewalPeriodRules.Decide(p, Me, dead with { Outcome = IpFactCodes.OutcomePaid }, []).ClosedReplanned
+        IpRenewalSamples.Decide(p, Me, dead with { Outcome = IpFactCodes.OutcomePaid }, []).ClosedReplanned
             .Should().BeFalse("a recorded period's re-send is an ordinary re-send");
-        IpRenewalPeriodRules.LastRecordedPeriod([(4, dead)]).Should().BeNull("not counted as recorded");
+        IpRenewalSamples.Judge([dead], p.RightId, Me).Should().BeOfType<IpRenewalJudgedHistory<IpRenewalRow>.Readable>().Which
+            .Invoking(h => IpRenewalHistory.LastRecordedPeriod(h, null)).Invoke().Should().BeNull("not counted as recorded");
     }
 
     [Fact]
@@ -407,9 +395,9 @@ public class IpRenewalPeriodRulesPass1Tests
     {
         // U1: the application last modified the row, but on someone's behalf: that is a person's edit too.
         var p = IpRenewalSamples.Period(4);
-        var row = IpRenewalSamples.RowFor(p) with { ModifiedBy = Me, ModifiedOnBehalfBy = Person, PeriodNumber = 9 };
+        var row = IpRenewalSamples.RowFor(p) with { ModifiedBy = Me, ModifiedOnBehalfBy = Person, DueDate = new DateOnly(2030, 1, 1) };
 
-        IpRenewalPeriodRules.Decide(p, Me, row, []).Should().Be(
+        IpRenewalSamples.Decide(p, Me, row, []).Should().Be(
             new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: true));
     }
 
@@ -448,6 +436,34 @@ internal static class IpRenewalSamples
     internal static readonly Guid Me = Guid.Parse("06300000-0000-4000-8000-0000000000ee");
     internal static readonly Guid Person = Guid.Parse("06300000-0000-4000-8000-0000000000d1");
     internal static readonly Guid Run = Guid.Parse("06300000-0000-4000-8000-0000000000c1");
+
+    /// <summary>An application user that is not the BFF's.</summary>
+    internal static readonly Guid OtherApplication = Guid.Parse("06300000-0000-4000-8000-0000000000e2");
+
+    /// <summary>A user whose row cannot be read.</summary>
+    internal static readonly Guid UnknownUser = Guid.Parse("06300000-0000-4000-8000-0000000000e3");
+
+    /// <summary>The <c>systemuser</c> row of <paramref name="id"/>: every user but <see cref="OtherApplication"/> is a person;
+    /// <see cref="UnknownUser"/>'s read fails.</summary>
+    internal static Microsoft.Xrm.Sdk.Entity UserRow(Guid id)
+    {
+        if (id == UnknownUser)
+            throw new TimeoutException();
+        var row = new Microsoft.Xrm.Sdk.Entity("systemuser", id);
+        if (id == OtherApplication)
+            row["applicationid"] = Guid.Parse("06300000-0000-4000-8000-0000000000e4");
+        return row;
+    }
+
+    /// <summary>The history of <paramref name="right"/> as W3 judges it: every other creator but <see cref="OtherApplication"/> is a person.</summary>
+    internal static IpRenewalJudgedHistory<T> Judge<T>(IReadOnlyList<T> rows, Guid right, Guid me)
+        where T : IIpRenewalHistoryRow =>
+        IpRenewalHistory.Judge(rows, right, me, rows.SelectMany(r => new[] { r.CreatedBy, r.CreatedOnBehalfBy }).OfType<Guid>().Distinct()
+            .ToDictionary(u => u, u => u == OtherApplication ? IpRenewalCreatorKind.Application : IpRenewalCreatorKind.Person));
+
+    /// <summary>W3's decision over stored rows: the row at the period's id (if any) and the right's others, judged together.</summary>
+    internal static IpRenewalDecision Decide(IpRenewalPeriod period, Guid me, IpRenewalRow? atId, IReadOnlyList<IpRenewalRow> others) =>
+        IpRenewalPeriodRules.Decide(period, me, atId, Judge(others.Where(r => r.Id != atId?.Id).Concat(atId is null ? [] : [atId]).ToList(), period.RightId, me));
 
     /// <summary>A period as the engine raises it: by default year 4 of an annuity, basis grant date 2022-06-01, due 2026-06-01.</summary>
     internal static IpRenewalPeriod Period(
