@@ -5,7 +5,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Auth.FieldMapping;
 
 /// <summary>
-/// spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22): the stage a new IP right starts in (<see cref="CallerWriteAuthorization.StageOfANewRight"/>) may be
+/// spaarke-ip-module-r1 DEF-40 (uac-r2, 2026-12-22): the stage a new IP right starts in (<see cref="CallerWriteAuthorization.CheckCallerMayCreateAsync"/>) may be
 /// named on a create while its column is field-secured, as a locked invoice-family column may: AppendTo on the stage row is still asked AS THE PERSON.
 /// Every other secured column of the right, and a column of that name on any other table, is still refused.
 /// </summary>
@@ -30,10 +30,6 @@ public partial class CallerChecksConcurrencyTests
 
     private Task<OwnedChildWrite.Outcome> MayCreate(string table, DataverseWriteItemMapper.MappedItem item) =>
         CallerWriteAuthorization.CheckCallerMayCreateAsync(_caller, Me, table, item, null, CancellationToken.None);
-
-    [Fact]
-    public void StageOfANewRight_IsThatOneColumnOfThatOneTable() =>
-        CallerWriteAuthorization.StageOfANewRight.Should().Be((RightTable, StageColumn));
 
     [Fact]
     public async Task StageOfANewRight_WhileSecured_IsAllowed_AndAppendToOnTheStageIsAskedAsThePerson()
