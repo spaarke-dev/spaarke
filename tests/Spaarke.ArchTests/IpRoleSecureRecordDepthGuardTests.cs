@@ -215,6 +215,55 @@ public class IpRoleSecureRecordDepthGuardTests
             $"{Path.GetFileName(newest)} must list these as absent (renewal rows come only from the BFF's app-only writers):\n  " + string.Join("\n  ", problems));
     }
 
+    /// <summary>The reference tables both IP roles link to (AppendTo at Global): the three the Create IP Right wizard binds, and the closed reason, because
+    /// both roles may close a right (owner, 2026-12-23; DEF-42). Closed: a link type is never linked to by a person.</summary>
+    internal static readonly string[] LinkedReferenceTables =
+        ["sprk_countryregion_ref", "sprk_ipclosedreason_ref", "sprk_ipfilingtype_ref", "sprk_ipstage_ref"];
+
+    /// <summary>What differs from <see cref="LinkedReferenceTables"/> in a role file: the reference tables it holds AppendTo on, and their depth.</summary>
+    internal static List<string> LinkedReferenceProblems(string roleXml)
+    {
+        var held = Held(roleXml).Where(p => p.Verb == "AppendTo" && GlobalReferenceTables.Contains(p.Table, StringComparer.OrdinalIgnoreCase)).ToList();
+        var problems = held.Where(p => !LinkedReferenceTables.Contains(p.Table, StringComparer.OrdinalIgnoreCase)).Select(p => $"{p.Table} is not one the roles link to").ToList();
+        problems.AddRange(held.Where(p => p.Level != "Global").Select(p => $"{p.Table} is held at {p.Level}, expected Global"));
+        problems.AddRange(LinkedReferenceTables.Where(t => held.All(p => p.Table != t)).Select(t => $"{t} is missing"));
+        return problems;
+    }
+
+    [Fact(DisplayName = "IP roles: both role files, Set-IpPartySchema.ps1 and the newest expectations file agree on the reference tables the roles link to (DEF-42)")]
+    public void BothRolesLinkToTheSameReferenceTables_InEveryPlaceThatStatesIt()
+    {
+        Assert.Equal(LinkedReferenceTables, ScriptList(SetIpPartySchemaScript(), "BindAppendToTables")!.OrderBy(t => t, StringComparer.Ordinal));
+
+        var directory = Path.Combine(SourceScan.RepoRoot, "scripts", "provisioning", "role-privilege-expectations");
+        var expectations = FeatureRolePrivilegeGuardTests.LoadExpectations(FeatureRolePrivilegeGuardTests.NewestExpectationsFile(directory));
+        foreach (var role in IpRoles)
+        {
+            Assert.Empty(LinkedReferenceProblems(File.ReadAllText(RolePath(role))));
+            foreach (var table in LinkedReferenceTables)
+                Assert.Contains(expectations[role].Present, p => p.Key.Equals("prvAppendTo" + table, StringComparison.OrdinalIgnoreCase) && p.Value == "Global");
+        }
+    }
+
+    [Fact(DisplayName = "IP roles link control: a missing, a lowered and an extra AppendTo on a reference table are reported (must fire)")]
+    public void LinkedReferenceControlsFire()
+    {
+        string Mutate(Action<XDocument> change)
+        {
+            var d = XDocument.Parse(File.ReadAllText(RolePath("Spaarke IP User")));
+            change(d);
+            return d.ToString();
+        }
+
+        XElement Of(XDocument d, string name) => d.Descendants().Single(e => (string?)e.Attribute("name") == name);
+        const string Closed = "prvAppendTosprk_ipclosedreason_ref";
+
+        Assert.Equal(["sprk_ipclosedreason_ref is missing"], LinkedReferenceProblems(Mutate(d => Of(d, Closed).Remove())));
+        Assert.Equal(["sprk_ipclosedreason_ref is held at Deep, expected Global"], LinkedReferenceProblems(Mutate(d => Of(d, Closed).SetAttributeValue("level", "Deep"))));
+        Assert.Equal(["sprk_iplinktype_ref is not one the roles link to"], LinkedReferenceProblems(Mutate(d => Of(d, Closed).AddAfterSelf(
+            new XElement("RolePrivilege", new XAttribute("name", "prvAppendTosprk_iplinktype_ref"), new XAttribute("level", "Global"))))));
+    }
+
     [Fact(DisplayName = "IP roles expectations controls: an IP role without the renewal Create or Delete in its absent list is reported (must fire); the newest file is not (must not fire)")]
     public void RenewalExpectationsControlsFireAndStaySilent()
     {

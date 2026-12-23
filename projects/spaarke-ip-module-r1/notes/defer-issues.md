@@ -567,7 +567,7 @@ Rules-engine task 601 builds DocketTimelineWidget (Spaarke.AI.Widgets, context {
 ## DEF-42: closing a right is refused for users with only the IP roles (https://github.com/spaarke-dev/spaarke/issues/4444)
 
 Found 2026-12-22 while shaping DEF-40 (c). It fails closed; nothing is written.
-- **Role gap, confirmed on dev (read-only query):** both IP roles lack AppendTo on `sprk_ipclosedreason_ref`. Fix: a separate reviewed role change (owner decides; live go).
+- **Role gap, confirmed on dev (read-only query):** both IP roles lack AppendTo on `sprk_ipclosedreason_ref`. Fix: a separate reviewed role change. **Owner, 2026-12-23: both roles.** Built in the repo on ip-r1/close-role (role files, `Set-IpPartySchema.ps1`, expectations 1.4.0.2, guard). **Live order:** the closed reason and stage are secured first (DEF-40), then the roles, each on the owner's go.
 - **Non-routine close check, from source, not confirmed live:** `IpStageChange.CallerCloseAccessAsync` asks for record-level access on two organization-owned tables. Fix in the DEF-40 (c) change.
 - Shape and evidence: `def40-c-stage-change-shape.md` F1, F2, OQ-1, OQ-8.
 

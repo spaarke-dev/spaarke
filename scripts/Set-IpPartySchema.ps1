@@ -41,7 +41,8 @@
     root business unit, SpaarkeMaster:
       IP User            Create, Read, Write, Append, AppendTo at Deep on the IP record tables (the depth Spaarke Core User holds on
                          sprk_matter); Read at Global on the IP reference tables and on sprk_countryregion_ref (self-contained: no dependence on Core User); AppendTo at Global on sprk_countryregion_ref,
-                         sprk_ipfilingtype_ref and sprk_ipstage_ref (the Create IP Right wizard binds them; task 046). Never Delete, Assign or Share.
+                         sprk_ipfilingtype_ref and sprk_ipstage_ref (the Create IP Right wizard binds them; task 046) and on
+                         sprk_ipclosedreason_ref (closing a right names one; DEF-42). Never Delete, Assign or Share.
                          sprk_iprenewal is the exception to Create: Read, Write, Append, AppendTo at Deep and NO Create, NO Delete (task 063; the BFF's
                          app-only writers create the rows; see $EngineCreatedTables). -Verify and -ApplyRoles FAIL on a held Create; apply never removes it.
       IP Administrator   everything IP User holds, plus Write at Global on sprk_ipfilingtype_ref (a marker; the BFF enforces what an
@@ -175,8 +176,9 @@ $EngineCreatedTables = @('sprk_iprenewal')
 $ServerWrittenTables = @('sprk_ipwizardrun')
 $RefTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_iplinktype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
 # The Create IP Right wizard binds the office, filing type and stage lookups, and Dataverse needs AppendTo on each bound target (0x80040220 without it).
-# Both IP roles hold Read (Global) and AppendTo (Global) on these three themselves, so they do not depend on Spaarke Core User being assigned.
-$BindAppendToTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_ipstage_ref')
+# Both IP roles hold Read (Global) and AppendTo (Global) on these themselves, so they do not depend on Spaarke Core User being assigned.
+# The closed reason is the fourth: both roles may close a right (owner, 2026-12-23; DEF-42). Its order in an environment is in DEF-42.
+$BindAppendToTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
 $CoreVerbs = @('Create', 'Read', 'Write', 'Append', 'AppendTo')
 $EngineCreatedVerbs = @('Read', 'Write', 'Append', 'AppendTo')
 $AllVerbs = @('Create', 'Read', 'Write', 'Delete', 'Append', 'AppendTo', 'Assign', 'Share')
