@@ -25,9 +25,9 @@
 3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes (job logs read, clean). Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
 5. **Rules 405k**, 37fcbddfa0..c4406fc40d (`r405k.diff`, export still to make): one pass after 405c. Look at: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the two lower instruction levels in the fingerprint.
-6. **IP W3 expected row state**, 37fcbddfa0..91f1b07f8e on `ip-r1/renewal-row-state` (`rrowstate.diff`, export still to make): read by me, no objection; one pass after 405c, beside 405k. Look at a create that committed but lost its answer on the final delivery, and the handler read failure. Result to local_81160a7a.
+6. **IP W3 expected row state**, 37fcbddfa0..11370648dc on `ip-r1/renewal-row-state` (`rrowstate.diff`, export still to make): read by me, no objection; one pass after 405c, beside 405k. Look at a create that committed but lost its answer on the final delivery, and the handler read failure. Result to local_81160a7a.
 7. **Rules 405i**, 37fcbddfa0..4ac972c75b (`r405i.diff`): source read, no objection; one pass after 405c, same agent as 405k. Not urgent.
-- **Reader-first PR #4487 (rules, 7f1789af87; they send it when CI and ArchTests are green):** one pass, goes ahead of the long reviews. It must be LIVE one build before the IP module (405c/f/k writers); afterwards rollback goes no further back than that build.
+- **NEXT FREE SLOT: rules reader build #4487**, 7f1789af87, base 8cfee13198 (export `r4487` + `r4487.done`, `r4487.diff`): one pass. Source and CI job logs read, clean. The pass also checks the refusal to execute and the informational kinds everywhere a diagnostic is shown. Result to local_4d54f7e0.
 - **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Logs read and clean: #4463, #4480, #4443, #4437; only #4460 fails.
 
 ## Waiting for a peer (I check only the fix diff)
