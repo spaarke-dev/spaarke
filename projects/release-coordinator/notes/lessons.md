@@ -58,3 +58,8 @@ Next time: after every BFF read-back, run the ancestor check against `origin/mas
 
 After a good import, `customcontrols.version` stayed at the old value for both messaging controls. I re-imported the first one before finding that this is known: `scripts/lib/Publish-SolutionComponents.ps1` (type 66 comment) and `projects/bff-performance-r1/notes/lessons-learned.md` both say so. A scoped publish does not refresh that row.
 **Next time:** verify a PCF deploy by the solution version, the import job, and the sha256 of the live `cc_<namespace>.<control>/bundle.js` against the local build. Ignore the row, and do not read a control's live version from it either (the read-back method above lists `customcontrols`: use the bundle). Candidate: add the bundle check to `pcf-deploy` Step 6.
+
+## 2026-12-23 — A button in the effective ribbon can still be hidden
+
+#4562's version-form button passed `-Verify` and my own effective-ribbon check, but users did not see it: its display rule is false on a read-only form, and that same deploy made the form read-only.
+**Next time:** report a ribbon read-back as "defined", never "visible", and read the command's display and enable rules against the form's state, above all when the same change locks the form.
