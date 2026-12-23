@@ -2381,7 +2381,9 @@ no solution import can create. Since T256, **H7b creates it on every run**, afte
   Right Writers first in the release after 1.4.0.1. **Deploy a control plane with procedure version 19 only after that
   release is published**: until then every run stops here (`secure_setup.ontology_writer_profile_unresolved`). IP Right
   Writers ships without permission rows, which S24 accepts; do not add the writer to it by hand on a stamp that an older
-  control plane still serves, because that one quarantines the run. The writer unit's default team holds no role and is in **no**
+  control plane still serves, because that one quarantines the run
+  (`secure_setup.ontology_writer_holds_other_profile`). **Rolling the control plane back** below procedure version 19 has the
+  same effect on every stamp where a run has already added that member: roll forward again before the next run there. The writer unit's default team holds no role and is in **no**
   field-security profile: S11/S16 skip it (it is the one default team not added to the Readers profiles). H7b adds the
   role and the missing memberships, then reads both back. It never removes anything and never moves a user. Before
   writing anything it refuses:
