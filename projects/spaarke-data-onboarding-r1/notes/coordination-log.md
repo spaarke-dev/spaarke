@@ -722,3 +722,10 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
   6. A second load never moves a record back that a person has moved since. If the stored filing is not what the load last wrote, the filing is left and reported. Send uac-r2 a short shape first.
   7. A reference with an id and key attributes is refused on EVERY lookup that decides owner or access (a document's service request, for example).
 - **Done in 0e7586cd33.** Beyond the findings: the document type Email is a mark too (found by scanning every choice column of the document for Email and Message labels), and `sprk_issecure` on a matter or project gets the same "leave this row out" advice.
+
+## 2026-12-23: uac-r2 AGREE on slice 4d-3 at 0e7586cd33 (both passes done)
+
+- Condition: the full suites, full ArchTests and size on that head. Read the logs of the PR's unit test jobs for "Failed!" before asking to merge; those jobs show success either way. Time-outs whose class passes alone are accepted (#4511, #4512).
+- `sprk_issecure` with "leave this row out": right. Document type Email as a mark: accepted for now; the email document shape gets priority, because filed emails are common in exports of document systems.
+- `.msg` and `.eml` with no mark: uac-r2 checked the server side too; no server code treats these names differently for access.
+- **4d-4 is next (two passes).** Its design opens with the 4e conditions: parents before children; level and stamps from one read; every filing Update conditional on the row version; a person's later move is never undone; id plus key refused on every owner or access lookup.

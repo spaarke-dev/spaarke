@@ -30,6 +30,10 @@
 | B5 | Family links that need Write (IP first filing, parent right) | **Second pass:** the pinned two-column updater (task 070, uac-r2 ruling), after both ends exist | 070 | designed |
 | B7 | Automation suppressed for the load (A7/A8) that the customer still needs once | **Post-load automation pass:** each suppressed item with the disposition "deferred" runs once over the batch's rows, as one batched job rather than N per-row triggers, before Release. | 062 + runbook 080 | **GAP** |
 | B6 | Assigned-To access grants (row 12) and membership junctions (row 13) | **Post-load access pass:** the `AssignedAccessMaterializer` batch entry and a membership reconcile trigger, run by the job before Verify | 061 / 062 | **CHECK:** confirm the tasks automate them |
+| B8 | **Documents that come from an email or a message.** Marked by any email column, a source or document type the schema names Email or Message, any relationship type, or a named communication (`EmailDocumentLinkCheck`, 015 slice 4d-3). Who may see one depends on its communication, which no source row may name. | **Email document stage:** the communications load first, in an earlier chunk; the communication column gets its own supplier rule; the communication counts among the document's parents. Until it exists, preflight counts these documents and tells the planner, and the load leaves them out and lists them. | shape to uac-r2 before 4f; 034 and 037 report them | **GAP, PRIORITY** (uac-r2, 2026-12-23: filed emails are common in exports of document systems, so most customers need it) |
+| B9 | **Documents under another document** (`sprk_parentdocument`), such as attachments | With B8, parents before children. Left out and listed until then. | with B8 | **GAP** |
+
+An `.eml` or `.msg` file with none of B8's marks loads as an ordinary document, as a hand upload does (uac-r2 ruling, 2026-12-23).
 
 **Load order (uac-r2, 2026-12-22):** parents load before children, in separate chunks, because a row is judged against its parent as stored before the chunk. After a re-file of a parent, the reconciliation job restamps its children.
 
