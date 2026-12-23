@@ -234,7 +234,7 @@ internal static class MappingSourceReadProbe
             return new CallerReadCheck(CallerReadDecision.EntityTypeNotAuthorizable, string.Empty, AccessRights.None, null);
         }
 
-        return await AskReadAsync(probe, callerBearerToken, entitySet, recordId, ct).ConfigureAwait(false);
+        return await CheckCallerReadOnSetAsync(probe, callerBearerToken, entitySet, recordId, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -259,11 +259,15 @@ internal static class MappingSourceReadProbe
             return new CallerReadCheck(CallerReadDecision.EntityTypeNotAuthorizable, string.Empty, AccessRights.None, null);
         }
 
-        return await AskReadAsync(probe, callerBearerToken, entitySet, recordId, ct).ConfigureAwait(false);
+        return await CheckCallerReadOnSetAsync(probe, callerBearerToken, entitySet, recordId, ct).ConfigureAwait(false);
     }
 
-    /// <summary>The probe, then <c>HasRequiredRights(rights, "read")</c>, on a resolved entity set (the shared second half).</summary>
-    private static async Task<CallerReadCheck> AskReadAsync(
+    /// <summary>
+    /// The probe, then <c>HasRequiredRights(rights, "read")</c>, on a resolved entity set: the shared second half. Called directly
+    /// only by a caller with its own table list (<see cref="TodoSourceAccessFilter"/>, #2137), which denies a miss itself.
+    /// Never throws except a cancellation of <paramref name="ct"/>.
+    /// </summary>
+    internal static async Task<CallerReadCheck> CheckCallerReadOnSetAsync(
         CallerRecordAccessProbe probe, string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct)
     {
         AccessRights rights;
