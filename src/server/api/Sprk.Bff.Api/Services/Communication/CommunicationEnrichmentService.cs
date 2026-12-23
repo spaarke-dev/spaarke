@@ -426,7 +426,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// <c>sprk_communication.sprk_associationprovenance</c> JSON (see
     /// <see cref="PersistedClassificationSignalReader"/>) rather than re-derived, since rung 5 runs at a
     /// different call site (the Association Engine, via <c>IncomingAssociationResolver</c>) than this
-    /// enrichment step.
+    /// enrichment step. (An email saved from Outlook: the job that calls this service runs it, just before; task 167.)
     /// </summary>
     /// <remarks>
     /// <para>
