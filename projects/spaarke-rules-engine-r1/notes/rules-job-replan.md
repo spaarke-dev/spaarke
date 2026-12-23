@@ -1,6 +1,6 @@
 # Rules engine job: re-plan of tasks 414, 415 and 416
 
-> Status: **uac-r2 agrees with the shape** (design review of a395e0918e, 2026-12-23); its conditions are included below and it still reads this amendment. The owner has not yet approved the job, its identity, the store or the write cap. Nothing here is a security sign-off.
+> Status: **uac-r2 agrees** (design review, 90b50925d5, 2026-12-23, with one change, made here). The owner has not yet approved the job, its identity, the store or the write cap. Nothing here is a security sign-off.
 > Decided by the owner (2026-12-23): docket build and impact preview run outside the BFF (D-DK-19), in **the rules engine's own job**, not an extension of the onboarding import job.
 
 ## 1. Shape
@@ -41,6 +41,7 @@ One Container Apps Job per customer stamp, `Sprk.Rules.Job`, does the heavy read
 - **Own storage account**, not intake's: that one holds untrusted documents. It also gives the job its own lifecycle policy. Only the job's and the BFF's identities get a role, on the container and never on the account. No account keys, no SAS. Read access is logged.
 - **Hashes:** the job checks each bundle against the run manifest. The BFF checks each result file before it shows or applies it.
 - **Reading, up to 95,000 rights:** the BFF does not ask about each right. It runs a paged query of right ids with the reader's own token and keeps only the result lines whose right is in that set. Lines and totals come from the same set, and no total is stored or shared between readers. If the query is cut short or fails, no report is shown. 414e measures this.
+- **No Access decisions:** the reader's own query does not know them. Before a restricted family's docket file is shown or approved, the BFF asks for a No Access decision for that person (condition 3 in §5). No answer counts as no.
 - **Restricted is asked again when a report is read:** a right that became restricted after the run disappears from the report.
 - **Restricted rights in a run:** a preview leaves out every effectively secure right. A docket build keeps each secure family in its own file, because each needs its own approval.
 - **Notice on every report, always the same sentence:** "Covers only rights you can open. Restricted rights are never included in previews."
@@ -73,10 +74,10 @@ These are **calculations from DEV prototype figures**, to be measured again on a
 |---|---|
 | An approval is bound to the file hash the approver saw | Another hash needs a new approval |
 | Facts can change between evaluation and apply | Just before a right's Tasks are written, its inputs are compared again. If they changed, the right is skipped, listed and evaluated again, which gives a new file and needs a new approval. For renewals this is task 405n's guard (`RenewalRightGuard`, with its lease and fingerprint), used and not rebuilt. **It is not on master yet** (branch `t405n-land`). It covers renewal inputs only, so 415 must record the inputs of the other Tasks in the same way |
-| The approver's right at apply time, when nobody is signed in | The BFF asks Dataverse about the approver by their stored user id: `CallerRecordAccessProbe.GetPrincipalRightsAppOnlyOrUnknownAsync` for Write on the right, and `PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync` for the rules administrator privilege on the non-secure part. The id comes from the approval record, never from a request. No answer counts as no: nothing is written for that right, and it stays listed |
+| The approver's right at apply time, when nobody is signed in | uac-r2's three conditions for work done for a person who is not signed in (ruling 2026-12-11), asked about the approver's stored user id: **(1)** an enabled, real user, by `InternalShareEndpoints.ClassifyEligibility` (a disabled user, an application user or an unreadable flag names nobody); **(2)** Write on the right, by `CallerRecordAccessProbe.GetPrincipalRightsAppOnlyOrUnknownAsync`; **(3)** no No Access decision for that person on the right or on what it is filed under, by `SecureShareNoAccessGuard`. The non-secure part also needs the rules administrator privilege (`PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync`). No answer to any of them counts as no: nothing is written for that right, and it stays listed. Reuse `RunOnBehalfOfResolver` and `NotificationRecipientAccess`, which combine these conditions on master; extend them to ask for Write (today both ask for Read), never a second evaluator. 416 first checks that the No Access guard knows what an IP right is filed under |
 | Exactly once, also against the engine's own runs | The same intent keys and atomic claims as every other engine write; no separate check |
 
-**For the owner, after uac-r2 has read this amendment**
+**For the owner**
 1. Approve the job, its read-only identity and its own storage account (ADR-052, ADR-028).
 2. Approve 25 rows/s as the upper limit, and the hours the apply may run. The usable rate depends on #4471.
 3. Approve the store and the retention of 30 and 90 days.
@@ -90,7 +91,7 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 |---|---|---|
 | 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there | Nothing; can start now. One uac-r2 pass |
 | 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. Built, not deployed | 414a. One uac-r2 pass |
-| 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader. Measure it | 414b; **the owner's approval (§5)**; a live IP fact source on master. Two passes |
+| 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. Measure it | 414b; **the owner's approval (§5)**; a live IP fact source on master. Two passes |
 | 414d | Impact preview: evaluate old and new, compare, write files, resume after a kill | 414c |
 | 414e | BFF routes: start, stop, status, and the per-reader report | 414d. Two passes |
 | 415 | Docket build, evaluation half, as a second run type | 414c; onboarding 040, 056 and 063 on master. Two passes |
@@ -106,7 +107,7 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 - A changed result file is refused, for reading and for applying.
 - An approval of one hash does not apply another.
 - A right whose facts changed after approval is not written.
-- An approver who lost access, or about whom Dataverse gives no answer, causes no write.
+- An approver who lost access, was disabled or got a No Access decision after the approval, or about whom Dataverse gives no answer, causes no write.
 - An expired report is refused while its file still exists.
 - A run killed part-way and resumed gives the same result hash.
 - A message without a matching BFF manifest is dead-lettered.
