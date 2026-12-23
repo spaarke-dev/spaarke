@@ -46,6 +46,8 @@ The code follows the rule for a renewal scope code (`ScopeOff`): it is in the pl
 
 Nothing decides on it in this branch. `RaiseRenewalIntent.StandingDecision` is copied to `ExpectedRenewalResult.StandingDecision` (null stays null), checked in `OutcomePlan.Validate`, printed, and compared by the rule golden. The RaiseRenewal handler does not pass it to W3. The first consumer (405n's guard, and what is handed to W3) must pin with a test that null neither sets nor clears a standing on the period.
 
+The explanation of the renewal says the instruction in plain words (`IntentText.StandingInstruction`): null is "not known", never the text of `NONE`, and the text of `NONE` names no cause.
+
 ## A held item confirmed after this change
 
 A held item is judged by the plan of the run that created it, so a newer plan of the same right with another hash does not refuse it. Paths are under `Services/Rules`.

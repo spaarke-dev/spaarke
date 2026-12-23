@@ -194,6 +194,7 @@ internal static class IntentText
         lines.Add("Counted from " + ExplanationFormat.Date(renewal.BasisDate)
             + (renewal.BasisDateKind is null ? string.Empty : " (" + renewal.BasisDateKind + ")")
             + ", due " + ExplanationFormat.Date(renewal.DueDate), 1);
+        lines.Add(StandingInstruction(renewal.StandingDecision), 1);
         if (renewal.PaidOtherChannel == true)
         {
             lines.Add("Recorded as paid by another channel: due before the renewal service start date", 1);
@@ -214,6 +215,20 @@ internal static class IntentText
             lines.Add("The next renewal after this period is " + ExplanationFormat.Date(next), 1);
         }
     }
+
+    /// <summary>
+    /// The standing instruction of the period, in plain words. <c>NONE</c> has several causes, so the text names none of them.
+    /// Null is a plan stored before the plan carried the decision: not known, never the text of <c>NONE</c>.
+    /// </summary>
+    private static string StandingInstruction(string? decision) => decision switch
+    {
+        RenewalStandingDecision.PayAuto => "Standing instruction for this period: pay automatically",
+        RenewalStandingDecision.DoNotRenew => "Standing instruction for this period: do not renew",
+        RenewalStandingDecision.PaidOtherChannel => "Standing instruction for this period: paid by another channel",
+        RenewalStandingDecision.None => "No standing instruction decides this period",
+        null => "Standing instruction for this period: not known",
+        _ => throw new ExplanationException("The standing decision is not one of the four the plan can hold."),
+    };
 
     /// <param name="diagnostic">The diagnostic.</param>
     /// <param name="planned">The plan holds the intent the diagnostic is about: it is said beside a decision, not instead of one.</param>
