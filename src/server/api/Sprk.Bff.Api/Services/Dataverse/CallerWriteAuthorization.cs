@@ -431,9 +431,10 @@ internal static class CallerWriteAuthorization
 
     /// <summary>
     /// Awaits every task to the end, whatever each ends in, without throwing: the caller then reads each one in its own
-    /// order (a fault rethrows there). WhenAll observes each task's fault, so none surfaces as unobserved.
+    /// order (a fault rethrows there). WhenAll observes each task's fault, so none surfaces as unobserved. Also the settle of
+    /// <see cref="Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer.DescendantsAsync"/>'s parallel probes (task 166).
     /// </summary>
-    private static async Task WhenAllSettledAsync(IEnumerable<Task> tasks)
+    internal static async Task WhenAllSettledAsync(IEnumerable<Task> tasks)
     {
         try
         {
