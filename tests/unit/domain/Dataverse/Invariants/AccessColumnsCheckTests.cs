@@ -371,8 +371,16 @@ public class AccessColumnsCheckTests
             return (await Registry.EvaluateAsync("sprk_communication", [WithOwnerBind(row)], Context)).Single().Reason!;
         }
 
-        (await Reason(new EntityReference("sprk_matter", Guid.NewGuid()))).Should()
-            .Contain("private message").And.Contain("leave this row out of the file").And.NotContain("omit");
+        foreach (var value in new[]
+                 {
+                     new EntityReference("sprk_matter", Guid.NewGuid()),
+                     new EntityReference("sprk_matter", "sprk_matternumber", "M-1"),
+                 })
+        {
+            (await Reason(value)).Should()
+                .Contain("private message").And.Contain("leave this row out of the file").And.NotContain("omit");
+        }
+
         if (other is not null)
             (await Reason(null)).Should().Contain("omit").And.NotContain("private message");
     }

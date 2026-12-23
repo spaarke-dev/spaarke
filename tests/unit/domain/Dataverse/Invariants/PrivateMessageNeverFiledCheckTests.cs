@@ -180,11 +180,11 @@ public class PrivateMessageNeverFiledCheckTests
         Check(Update([("sprk_regardingmatter", Ref())], [], ReadAllBut("sprk_regardingperson"))).IsAccepted.Should().BeTrue();
 
     [Fact]
-    public void AReferenceBoundByAlternateKey_WithAFiling_IsUndecided_NeverReadAsNotPrivate()
+    public void AReferenceBoundByAlternateKey_WithAFiling_IsRefusedAsFiled()
     {
-        ShouldBeUndecided(Check(Create((Marker, ByKey()), ("sprk_regardingmatter", Ref()))), Marker);
-        ShouldBeUndecided(Check(Update([(Marker, ByKey())], [("sprk_regardingmatter", Ref())])), Marker);
-        ShouldBeUndecided(Check(Update([("sprk_regardingmatter", Ref())], [(Marker, ByKey())])), Marker);
+        Check(Create((Marker, ByKey()), ("sprk_regardingmatter", Ref()))).Code.Should().Be(Filed);
+        Check(Update([(Marker, ByKey())], [("sprk_regardingmatter", Ref())])).Code.Should().Be(Filed);
+        Check(Update([("sprk_regardingmatter", Ref())], [(Marker, ByKey())])).Code.Should().Be(Filed);
     }
 
     // ── Through the registry over RecordInvariants.Entries ────────────────────────────────────────────────────────────
