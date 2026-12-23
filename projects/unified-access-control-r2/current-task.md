@@ -19,7 +19,7 @@
 - None.
 
 ## Review queue, in order
-- Rules #4535 (414a): AGREED 976cd36609; they merge when CI is clean (local_40bb426b), then the build 98 list.
+- Rules #4535 (414a) MERGED b98af7b13f; next 414b (one pass; local_40bb426b).
 - Messaging #4501 = PR #4549: AGREED 806e9b3f82; they merge when CI is clean (local_200a8a1d), then the build 98 list.
 - IP renewal landing LANDED 34f916883f. Last changed by: the DEV column step needs the owner's go and the full dry run first (local_81160a7a).
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
@@ -31,7 +31,7 @@
 ## Merge heads AGREED, to land on the IP branch in this order
 LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 34f916883f landed. Next: 405n part 1. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
-**Build 98 = master only, after #4397 is merged** (AGREED d94284fa5d; waits for clean CI and the owner go in their session). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
+**Build 98 = master only, after #4397 is merged** (AGREED d94284fa5d; waits for clean CI and the owner go in their session). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add), #4535 (b98af7b13f); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
 **CI rule:** since #4518 (e36ae2fda5) read the unit-test verdict in Router; "no verdict" is not a pass. For older CI runs read each "Full Unit Tests" job LOG for "Failed!". PRs on the IP branch have no CI.
 
