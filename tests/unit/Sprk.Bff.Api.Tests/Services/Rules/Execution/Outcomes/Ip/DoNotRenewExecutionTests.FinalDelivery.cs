@@ -229,22 +229,22 @@ public sealed partial class DoNotRenewExecutionTests
         private readonly RenewalInputsReader _inputs;
         private readonly EvaluateActionPayload _payload = new(EvaluationRig.ActionId, Right);
 
-        private JobPath(EvaluationRig rig, World world, StubFactResolver facts, bool realInputs)
+        private JobPath(EvaluationRig rig, World world, StubFactResolver facts, bool realInputs, bool switchedOn)
         {
             _rig = rig;
             _facts = facts;
             rig.Facts = facts;
-            _inputs = realInputs ? RealInputs(rig, world) : new RenewalInputsDouble(world.Entities.Object);
+            _inputs = realInputs ? RealInputs(rig, world, switchedOn) : new RenewalInputsDouble(world.Entities.Object, switchedOn);
             _executor = RenewalGuards.Executor(
                 new OutcomeHandlerRegistry(
                 [
-                    Handler(world), new CreateTaskHandler(), Notices.Handler(),
+                    Handler(world, switchedOn), new CreateTaskHandler(), Notices.Handler(),
                 ]),
                 world, GateSettings.None, null, world.Entities.Object, _inputs, tasks: world.Entities.Object);
         }
 
         /// <summary>Task 405n: the real reader, over the rig's Action, release and facts, and the world's renewal rows.</summary>
-        private static RenewalInputsReader RealInputs(EvaluationRig rig, World world)
+        private static RenewalInputsReader RealInputs(EvaluationRig rig, World world, bool switchedOn)
         {
             var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
             entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
@@ -260,7 +260,7 @@ public sealed partial class DoNotRenewExecutionTests
                     return row;
                 });
             return new RenewalInputsReader(entities.Object, new ServiceCollection().AddSingleton(rig.Store.Store).AddSingleton(rig.Facts).BuildServiceProvider(),
-                rig.Time, NullLogger<RenewalInputsReader>.Instance);
+                rig.Time, RenewalGuards.Switch(switchedOn), NullLogger<RenewalInputsReader>.Instance);
         }
 
         /// <summary>The evaluation rig: its Action, runs and release (task 405n's tests change the first two).</summary>
@@ -290,7 +290,7 @@ public sealed partial class DoNotRenewExecutionTests
 
         public string? RunErrorCode => _rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ErrorCodeColumn);
 
-        public static async Task<JobPath> CreateAsync(DoNotRenewExecutionTests test, bool doNotRenew, bool realInputs = false)
+        public static async Task<JobPath> CreateAsync(DoNotRenewExecutionTests test, bool doNotRenew, bool realInputs = false, bool switchedOn = true)
         {
             var rig = await EvaluationRig.CreateAsync();
             rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.GRANTED", new DateTime(Grant.Year, Grant.Month, Grant.Day));
@@ -312,7 +312,7 @@ public sealed partial class DoNotRenewExecutionTests
             }));
             if (!doNotRenew)
                 test._world.SetInstruction(Ask);
-            return path = new JobPath(rig, test._world, facts, realInputs);
+            return path = new JobPath(rig, test._world, facts, realInputs, switchedOn);
 
             Dictionary<string, FactValue> Changed(int read)
             {

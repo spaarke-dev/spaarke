@@ -758,12 +758,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         state.Diagnostics = RunDiagnostics.Capped(diagnostics, out var truncated);
         state.DiagnosticsTruncated = truncated;
 
-        // 5b. Task 405n: what the plan's renewal parts were made from, on the run before anything is written. Not known now: retried, never executed without.
+        // 5b. Task 405n: what the plan's renewal parts were made from, on the run before anything is written. Not known now: retried, never executed
+        // without. While the renewal switch is off the comparison decides nothing: the plan is executed, and the run says that its inputs are not recorded.
         if (RenewalInputsReader.HasRenewalPart(plan))
         {
-            state.RenewalInputs = await _services.GetRequiredService<RenewalInputsReader>().RecordAsync(
+            var inputs = _services.GetRequiredService<RenewalInputsReader>();
+            state.RenewalInputs = await inputs.RecordAsync(
                 plan, content, index.Key.ContentHash, snapshot, action.TypeCode!, baseDate, rightId, ct).ConfigureAwait(false);
-            if (state.RenewalInputs is null)
+            if (state.RenewalInputs is null && inputs.Decides(FactCaller.ForBackgroundRun()))
             {
                 return await FailAsync(job, recorder, state, ExecutorCodes.RenewalInputsUnavailable, retryable: true, stopwatch, ct).ConfigureAwait(false);
             }
@@ -951,7 +953,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // Task 402: the partial state. Set before the run's status is decided, so a run is never written Failed without every intent's outcome
         // (one guarded write holds both), and a re-drive of it takes up the stored plan (task 405c).
         state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents);
-        state.Diagnostics = RunDiagnostics.WithExecution(state.Diagnostics, result.Intents, state.RenewalInputs);
+        state.Diagnostics = RunDiagnostics.WithExecution(state.Diagnostics, result.Intents, state.RenewalInputs, result.Reviews, out var leftOut);
+        state.DiagnosticsTruncated |= leftOut;
         return result.State == PlanExecutionState.Failed
             ? await FailAsync(job, recorder, state, result.Code ?? "rules.exec.failed", retryable: true, stopwatch, ct).ConfigureAwait(false)
             : null;

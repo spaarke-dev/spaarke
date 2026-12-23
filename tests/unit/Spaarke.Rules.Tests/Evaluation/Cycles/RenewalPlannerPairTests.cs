@@ -38,10 +38,11 @@ public sealed class RenewalPlannerPairTests
     private static readonly IReadOnlyList<Line> History =
     [
         new(1, "31ebe5759f980b43db007166760fffa7", "The first number: the planner with the standing instruction by period and both sides of a period that is not renewed."),
+        new(2, "754b1fb04b2329aa238d83d5f1467f19", "Two more cases, no other plan: a rule's range that is the cycle date alone, and an open period that is not the first term of its payment."),
     ];
 
     /// <summary>How many lines are closed, and the hash chained over them (<see cref="Chain"/>). Every line of <see cref="History"/> is closed once it is merged.</summary>
-    private static readonly (int Lines, string Chain) Pin = (1, "abd2cba0cfa54fb276b117db97b262d5");
+    private static readonly (int Lines, string Chain) Pin = (2, "270d7e5557975355b0109ab8fec74b0d");
 
     private static readonly Lazy<IReadOnlyDictionary<string, JsonObject>> Rules = new(() =>
         JsonNode.Parse(File.ReadAllText(RepoPath("tests", "fixtures", "renewal-planner", "rules.json")))!.AsArray()
@@ -325,6 +326,8 @@ public sealed class RenewalPlannerPairTests
         yield return ("an open period before a paid one", Case(Patent("2023-08-15").Recorded(2, 2).With("asset.renewal.openPeriodNumber", Whole(1))));
         yield return ("the Action says the period was abandoned", Case(Patent("2023-08-15"),
             regarding: new ActionRegarding { BlockId = "period", MemberKey = "period:1/due", Outcome = ContentCompletionOutcome.Abandoned }));
+        yield return ("an open period that is not the first term of its payment", Case(
+            Trademark("2017-03-01").With("asset.renewal.openPeriodNumber", Whole(2)), Registered, c => c["termsPerBlock"] = 2));
         yield return ("an open period that is no term", Case(Patent("2023-08-15").With("asset.renewal.openPeriodNumber", Whole(9))));
 
         // Nothing due.
@@ -332,6 +335,7 @@ public sealed class RenewalPlannerPairTests
         yield return ("every period past", Case(Patent("2005-02-15")));
         yield return ("not at a start stage", Case(Patent("2023-08-15").With("asset.status.stageCode", "LAPSED")));
         yield return ("outside the rule's range", Case(Patent("2023-08-15"), edit: c => c["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2026-12-31" }));
+        yield return ("the rule's range is the cycle date alone", Case(Patent("2023-08-15"), edit: c => c["appliesWhenCycleDate"] = new JsonObject { ["from"] = "2027-02-15", ["to"] = "2027-02-15" }));
         yield return ("no rule for the right", Case(Patent("2023-08-15").With("asset.filingType.code", "US-PAT-PLANT")));
 
         // The scope.

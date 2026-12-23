@@ -148,11 +148,11 @@ public sealed partial class DoNotRenewExecutionTests
         (inputs.TextFormat, inputs.PlannerNumber).Should().Be((RenewalInputsFingerprint.TextFormat, RenewalInputsFingerprint.PlannerNumber),
             "read before the fingerprints are compared, and never inside them");
         inputs.Periods.Should().ContainSingle().Which.Should().Match<RenewalPeriodInput>(p =>
-            p.RuleKey == RuleKey && p.Period == 1 && p.Slot.Length > 0 && p.Fingerprint.Length > 0);
+            p.RuleKey == RuleKey && p.Period == 1 && p.Slot.Length > 0 && p.Fingerprint!.Length > 0);
         var stored = path.Rig.Rows.Rows[path.RunId].GetAttributeValue<string>(RunRecorder.ResultColumn);
         stored.Should().NotContain(IpRenewalRowId.RowIdOf(Right, null, 1).ToString("D")).And.NotContain("rowVersion").And.NotContain("rowState");
         path.Executed!.Should().NotBeNull();
-        System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(path.Executed!)).Should().NotContain(inputs.Periods[0].Fingerprint, "not in the plan or its hash");
+        System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(path.Executed!)).Should().NotContain(inputs.Periods[0].Fingerprint!, "not in the plan or its hash");
     }
 
     [Fact(DisplayName = "405n: facts that cannot be read again are retried with nothing of the period written, and the retry finishes")]
@@ -178,19 +178,111 @@ public sealed partial class DoNotRenewExecutionTests
         _world.Renewals.Should().Be(1);
     }
 
+    [Theory(DisplayName = "405n: IP has no stored date for the milestone the Action records, before the write or still at it: the plan counts from the Action's own date both times, so the period and its Task are written")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheRecordedDate_IsTheActionsOwn(bool arrivesBeforeTheWrite)
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
+        path.ChangeFacts = (read, facts) => facts["asset.dates.grant"] = read > 1 && arrivesBeforeTheWrite ? FactValue.OfDate(Grant) : FactValue.Null;
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.State.Status.Should().Be(RulesRunStatus.Completed);
+        _world.Renewals.Should().Be(1);
+        Members().Should().Equal(DueMember);
+    }
+
+    /// <summary>What keeps the comparison of a renewal plan from answering "equal", on the whole job path.</summary>
+    private async Task<JobPath> NotEqualAsync(string why, bool switchedOn, bool doNotRenew = false)
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew, realInputs: true, switchedOn);
+        if (why == "not recorded")
+        {
+            // The period's row is open, and the plan's facts were read before it was there.
+            await RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
+            path.ChangeFacts = (_, facts) => NoRenewalYet(facts);
+            return path;
+        }
+
+        path.ChangeFacts = (read, facts) =>
+        {
+            if (read == 1)
+                return;
+            if (why == "not read again")
+                throw new TimeoutException("facts");
+            facts["asset.entitySize"] = FactValue.OfText("SMALL");
+        };
+        return path;
+    }
+
+    private static void NoRenewalYet(Dictionary<string, FactValue> facts)
+    {
+        facts["asset.renewal.lastRecordedPeriod"] = FactValue.Null;
+        facts["asset.renewal.lastPaidPeriod"] = FactValue.Null;
+        facts["asset.renewal.openPeriodNumber"] = FactValue.Null;
+        facts.Remove("asset.renewal");
+    }
+
+    [Theory(DisplayName = "405n (uac-r2 2026-12-23): while the renewal switch is off the comparison holds back no Task and asks for no retry: one delivery creates the period's Tasks and the rest, and the run is shown for review with what the comparison answered")]
+    [InlineData("a changed fact", false, ExecutorCodes.RenewalSuperseded)]
+    [InlineData("a changed fact", true, ExecutorCodes.RenewalSuperseded)]
+    [InlineData("not read again", false, ExecutorCodes.RenewalInputsUnavailable)]
+    [InlineData("not recorded", false, ExecutorCodes.RenewalInputsUnavailable)]
+    public async Task WhileTheSwitchIsOff_TheTasksAreCreated(string why, bool doNotRenew, string code)
+    {
+        var path = await NotEqualAsync(why, switchedOn: false, doNotRenew);
+        var renewals = _world.Renewals;
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        Members().Should().Equal(DueMember);
+        (OtherTasks(), _world.Renewals).Should().Be((1, renewals));
+        path.State.RenewalInputs.Should().Match<RenewalInputs>(i => (i == null) == (why == "not recorded"));
+        path.State.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics);
+        path.State.Diagnostics.Should().ContainSingle().Which.Should().Match<RunDiagnostic>(d =>
+            d.Kind == RunDiagnostics.RenewalInputsReviewKind && d.Severity == RunDiagnosticSeverity.Review && d.RuleKey == RuleKey && d.MemberKey == "period:1" && d.Code == code);
+    }
+
+    [Fact(DisplayName = "405n must-not-fire: while the renewal switch is off, a plan whose inputs are equal creates its Tasks and shows nothing")]
+    public async Task WhileTheSwitchIsOff_EqualInputs_ShowNothing()
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: false);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        Members().Should().Equal(DueMember);
+        KindsOf(path).Should().BeEmpty();
+        path.State.Status.Should().Be(RulesRunStatus.Completed);
+    }
+
+    [Fact(DisplayName = "405n: while the renewal switch is on, a plan whose facts name no open period although the period's row is open is not executed; the delivery is retried")]
+    public async Task AnOpenRowTheFactsDoNotName_IsRetried()
+    {
+        var path = await NotEqualAsync("not recorded", switchedOn: true);
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Failed);
+
+        path.State.ErrorCode.Should().Be(ExecutorCodes.RenewalInputsUnavailable);
+        path.Executed.Should().BeNull();
+        Members().Should().BeEmpty();
+
+        path.ChangeFacts = (_, facts) =>
+        {
+            NoRenewalYet(facts);
+            facts["asset.renewal.openPeriodNumber"] = FactValue.OfInteger(1);
+        };
+        (await path.DeliverAsync(2)).Outcome.Status.Should().Be(JobStatus.Completed);
+        Members().Should().Equal(DueMember);
+    }
+
     [Fact(DisplayName = "405n: a plan whose facts count other renewal rows than the ones there now is not executed; the delivery is retried")]
     public async Task RowsThatChangedAfterTheFacts_AreRetried()
     {
         var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
         await RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
         Finish("paid"); // the facts below were read before it
-        path.ChangeFacts = (_, facts) =>
-        {
-            facts["asset.renewal.lastRecordedPeriod"] = FactValue.Null;
-            facts["asset.renewal.lastPaidPeriod"] = FactValue.Null;
-            facts["asset.renewal.openPeriodNumber"] = FactValue.Null;
-            facts.Remove("asset.renewal");
-        };
+        path.ChangeFacts = (_, facts) => NoRenewalYet(facts);
         var (rows, version) = (_world.Rows.Count, _world.Renewal.RowVersion);
 
         (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Failed);
@@ -308,6 +400,25 @@ public sealed partial class DoNotRenewExecutionTests
         state.Status.Should().Be(RulesRunStatus.Completed, "who planned is information: there is nothing for a person to do");
     }
 
+    [Fact(DisplayName = "405n: what the execution adds to a run that already holds as many review items as it keeps comes first, and the run says that something was left out")]
+    public async Task AFullRun_SaysWhatWasLeftOut()
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
+        _world.FaultCreateOf = DueMember;
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Failed);
+        var stored = path.State;
+        stored.DiagnosticsTruncated.Should().BeFalse("the test's premise");
+        stored.Diagnostics = Enumerable.Range(0, RulesRunState.MaxDiagnostics).Select(i => new RunDiagnostic("MissingFact", RunDiagnosticSeverity.Review, RuleKey: "R" + i)).ToList();
+        path.Rig.Rows.ForeignWrite(path.RunId, new Dictionary<string, object> { [RunRecorder.ResultColumn] = stored.Serialize() });
+
+        _world.FaultCreateOf = null;
+        path.ChangeFacts = (_, facts) => facts["asset.entitySize"] = FactValue.OfText("SMALL");
+        (await path.DeliverAsync(2)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.State.DiagnosticsTruncated.Should().BeTrue();
+        KindsOf(path).Should().HaveCount(RulesRunState.MaxDiagnostics).And.StartWith(RunDiagnostics.RenewalSupersededKind);
+    }
+
     [Theory(DisplayName = "405n (#4382): a begun run whose inputs changed gets nothing more of the period, whichever planner made its plan: superseded by name, the Tasks it made stay as they are, no new plan, and the rest of its plan runs")]
     [InlineData(0, DueMember)]
     [InlineData(-1, DueMember)]
@@ -346,7 +457,8 @@ public sealed partial class DoNotRenewExecutionTests
     [InlineData(1, 1, false)]
     [InlineData(0, 1, true)]
     [InlineData(-1, 1, true)]
-    [InlineData(-1, -1, false)] // a run that recorded no number reads as 0
+    [InlineData(-1, -1, false)] // the text before this one
+    [InlineData(-RenewalInputsFingerprint.PlannerNumber, -RenewalInputsFingerprint.TextFormat, false)] // a run that recorded no number reads as 0
     public async Task ABegunRun_InAnotherText_WritesNothingOfThePeriod(int plannerOffset, int textOffset, bool factsChangedToo)
     {
         var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);

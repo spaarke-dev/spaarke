@@ -28,7 +28,7 @@ public sealed class ExpectedRenewalTests
         Assert.Null(result.Period);
         Assert.Null(result.DueDate);
         Assert.Empty(result.Tasks);
-        Assert.Equal(code == ExpectedRenewalCodes.MissingFact, result.MissingFacts.Count > 0);
+        Assert.Equal(code is ExpectedRenewalCodes.MissingFact or ExpectedRenewalCodes.FactNotCounted, result.MissingFacts.Count > 0);
     }
 
     // ── a period ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -321,6 +321,14 @@ public sealed class ExpectedRenewalTests
         var perClass = ContentRule("US-PAT-MAINT-FEE");
         perClass["cycle"]!["granularity"] = "class";
         Reason(ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.ContentDefect, Of(Patent("2023-08-15"), PatentSlot, [perClass]));
+
+        // A rule that reads a fact the inputs fingerprint does not count plans a period nobody could compare later: the rule and the fact are named.
+        var uncounted = ContentRule("US-PAT-MAINT-FEE");
+        uncounted["match"]!["tests"]!.AsArray().Add(new JsonObject { ["attr"] = "asset.claimsCount", ["test"] = "isNull", ["value"] = true });
+        var refused = Of(Patent("2023-08-15").With("asset.claimsCount", FactValue.Null), PatentSlot, [uncounted]);
+        Reason(ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.FactNotCounted, refused);
+        Assert.Equal("US-PAT-MAINT-FEE", refused.RuleKey);
+        Assert.Equal(["asset.claimsCount"], refused.MissingFacts);
 
         // Registered 2028: due 2038, past the calendar's last covered day.
         Reason(ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.OutsideCalendarCoverage, Of(Trademark("2028-03-01"), TrademarkSlot));

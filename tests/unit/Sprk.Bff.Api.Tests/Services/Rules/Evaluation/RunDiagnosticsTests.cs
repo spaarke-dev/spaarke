@@ -8,6 +8,9 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 /// <summary>Run diagnostics and the result document (task 401; review R4c-7).</summary>
 public class RunDiagnosticsTests
 {
+    private static IReadOnlyList<RunDiagnostic> WithExecution(IReadOnlyList<RunDiagnostic>? diagnostics, IReadOnlyList<IntentOutcome>? intents, RenewalInputs? inputs) =>
+        RunDiagnostics.WithExecution(diagnostics, intents, inputs, null, out _);
+
     [Fact]
     public void EveryPlanDiagnosticKind_IsClassified()
     {
@@ -57,12 +60,12 @@ public class RunDiagnosticsTests
         RunDiagnostic[] plan = [new("NotStarted", RunDiagnosticSeverity.Info)];
         IntentOutcome Outcome(string state, string? code) => new("i", "RaiseRenewal", "Auto", state, code);
 
-        var superseded = RunDiagnostics.WithExecution(plan, [Outcome("Applied", null), Outcome("NotChosen", "rules.exec.renewal_superseded")], null);
+        var superseded = WithExecution(plan, [Outcome("Applied", null), Outcome("NotChosen", "rules.exec.renewal_superseded")], null);
         superseded.Select(d => d.Kind).Should().Equal(RunDiagnostics.RenewalSupersededKind, "NotStarted");
         RunDiagnostics.StatusOf(superseded).Should().Be(RulesRunStatus.CompletedWithDiagnostics);
-        RunDiagnostics.WithExecution(superseded, [Outcome("NotChosen", "rules.exec.renewal_superseded")], null).Should().HaveCount(2);
+        WithExecution(superseded, [Outcome("NotChosen", "rules.exec.renewal_superseded")], null).Should().HaveCount(2);
 
-        var applied = RunDiagnostics.WithExecution(superseded, [Outcome("Applied", null), Outcome("NotChosen", "rules.exec.period_settled")], null);
+        var applied = WithExecution(superseded, [Outcome("Applied", null), Outcome("NotChosen", "rules.exec.period_settled")], null);
         applied.Should().Equal(plan);
         RunDiagnostics.StatusOf(applied).Should().Be(RulesRunStatus.Completed);
     }
@@ -77,13 +80,13 @@ public class RunDiagnosticsTests
         string[] said = kind is null ? [] : [kind];
         IntentOutcome[] applied = [new("i", "RaiseRenewal", "Auto", "Applied", null)];
 
-        var first = RunDiagnostics.WithExecution([], applied, inputs);
+        var first = WithExecution([], applied, inputs);
         first.Select(d => d.Kind).Should().Equal(said);
         RunDiagnostics.StatusOf(first).Should().Be(RulesRunStatus.Completed);
-        RunDiagnostics.WithExecution(first, applied, inputs).Select(d => d.Kind).Should().Equal(said);
-        RunDiagnostics.WithExecution(first, [new("i", "RaiseRenewal", "Auto", "NotChosen", "rules.exec.renewal_superseded")], inputs).Select(d => d.Kind)
+        WithExecution(first, applied, inputs).Select(d => d.Kind).Should().Equal(said);
+        WithExecution(first, [new("i", "RaiseRenewal", "Auto", "NotChosen", "rules.exec.renewal_superseded")], inputs).Select(d => d.Kind)
             .Should().BeEquivalentTo([RunDiagnostics.RenewalSupersededKind, .. said]);
-        RunDiagnostics.WithExecution(first, applied, null).Should().BeEmpty("a plan with no renewal part says nothing about planners");
+        WithExecution(first, applied, null).Should().BeEmpty("a plan with no renewal part says nothing about planners");
     }
 
     [Theory(DisplayName = "405n (uac-r2): a run that found a renewal period a person must look at is completed with diagnostics; one that found the period finished is not")]
@@ -95,11 +98,32 @@ public class RunDiagnosticsTests
     [InlineData("rules.exec.period_settled", false)]
     public void A_period_to_look_at_asks_for_review(string code, bool review)
     {
-        var diagnostics = RunDiagnostics.WithExecution([], [new("i", "CreateTask", "Auto", "NotChosen", code)], null);
+        var diagnostics = WithExecution([], [new("i", "CreateTask", "Auto", "NotChosen", code)], null);
 
         diagnostics.Select(d => d.Kind).Should().Equal(review ? [RunDiagnostics.RenewalPeriodReviewKind] : Array.Empty<string>());
         RunDiagnostics.StatusOf(diagnostics).Should().Be(review ? RulesRunStatus.CompletedWithDiagnostics : RulesRunStatus.Completed);
-        RunDiagnostics.WithExecution(diagnostics, [new("i", "CreateTask", "Auto", "Applied", null)], null).Should().BeEmpty("a later delivery that applied it says so");
+        WithExecution(diagnostics, [new("i", "CreateTask", "Auto", "Applied", null)], null).Should().BeEmpty("a later delivery that applied it says so");
+    }
+
+    [Fact(DisplayName = "405n: the renewal periods a delivery shows come first and replace an earlier delivery's; when the cap leaves something out, the caller is told")]
+    public void What_the_execution_shows_comes_first_and_the_cap_is_told()
+    {
+        var plan = Enumerable.Range(0, RulesRunState.MaxDiagnostics - 1).Select(i => new RunDiagnostic("MissingFact", RunDiagnosticSeverity.Review, RuleKey: "R" + i)).ToList();
+        RunDiagnostic Shown(string kind, string code) => new(kind, RunDiagnosticSeverity.Review, RuleKey: "US-PAT-MAINT-FEE", MemberKey: "period:1", Code: code);
+        var first = Shown(RunDiagnostics.RenewalInputsReviewKind, "rules.exec.renewal_superseded");
+        var second = Shown(RunDiagnostics.RenewalPeriodReviewKind, "rules.exec.neighbour_outcome_unknown");
+
+        var kept = RunDiagnostics.WithExecution(plan, null, null, [first], out var truncated);
+        truncated.Should().BeFalse();
+        kept.Should().HaveCount(RulesRunState.MaxDiagnostics).And.StartWith(first);
+
+        kept = RunDiagnostics.WithExecution(kept, null, null, [second], out truncated);
+        truncated.Should().BeFalse("the earlier delivery's is replaced");
+        kept.Should().HaveCount(RulesRunState.MaxDiagnostics).And.StartWith(second).And.NotContain(first);
+
+        kept = RunDiagnostics.WithExecution(kept, null, null, [first, second], out truncated);
+        truncated.Should().BeTrue();
+        kept.Should().HaveCount(RulesRunState.MaxDiagnostics).And.StartWith([first, second]);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -16,6 +17,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 
@@ -23,14 +25,15 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 
 /// <summary>
 /// The renewal guards of a plan executor under test (task 405n): the real guard and proof over a rows service and a lease, with inputs that are
-/// <see cref="Now"/> until a test changes them. <see cref="InputsOf"/> gives a request the inputs that are equal to it.
+/// <see cref="Now"/> until a test changes them. <see cref="InputsOf"/> gives a request the inputs that are equal to it. It refuses the callers the real reader
+/// refuses: that check is the reader's own (<see cref="RenewalInputsReader.ReadAsync"/>).
 /// </summary>
 internal sealed class RenewalInputsDouble : RenewalInputsReader
 {
     private readonly IGenericEntityService _rows;
 
-    public RenewalInputsDouble(IGenericEntityService rows)
-        : base(rows, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, NullLogger<RenewalInputsReader>.Instance) => _rows = rows;
+    public RenewalInputsDouble(IGenericEntityService rows, bool switchedOn = true)
+        : base(rows, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(switchedOn), NullLogger<RenewalInputsReader>.Instance) => _rows = rows;
 
     /// <summary>Every fact that counts, unknown.</summary>
     public static Spaarke.Rules.Evaluation.FactSnapshot Facts(params (string Name, FactValue Value)[] known) => Spaarke.Rules.Evaluation.FactSnapshot.Create(
@@ -43,7 +46,7 @@ internal sealed class RenewalInputsDouble : RenewalInputsReader
 
     /// <summary>The inputs that are equal to <see cref="Now"/> for every renewal part of <paramref name="plan"/>; null when it has none.</summary>
     public static RenewalInputs? InputsOf(OutcomePlan plan, Guid rightId, Func<RenewalInputsRead, RenewalInputsRead>? with = null) =>
-        HasRenewalPart(plan) ? Of(plan, null, (with ?? (n => n))(Now(rightId)), _ => "RENEWAL") : null;
+        HasRenewalPart(plan) ? Of(plan, null, (with ?? (n => n))(Now(rightId)), _ => "RENEWAL", (_, _) => null) : null;
 
     /// <summary>What a test changes about the inputs as they are read; null: the Action is gone.</summary>
     public Func<RenewalInputsRead, RenewalInputsRead?> With { get; set; } = n => n;
@@ -53,7 +56,7 @@ internal sealed class RenewalInputsDouble : RenewalInputsReader
 
     public int Reads { get; private set; }
 
-    public override async Task<RenewalInputsRead?> ReadAsync(PlanExecutionRequest request, CancellationToken ct)
+    protected override async Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, FactCaller caller, CancellationToken ct)
     {
         Reads++;
         BeforeRead?.Invoke();
@@ -68,6 +71,9 @@ internal sealed class RenewalInputsDouble : RenewalInputsReader
 /// <summary>Builds the guards, and an executor with them, for a test.</summary>
 internal static class RenewalGuards
 {
+    /// <summary>The renewal switch (<c>Rules:IpRenewals:Enabled</c>), on or off.</summary>
+    public static IOptions<IpRenewalsOptions> Switch(bool on) => Options.Create(new IpRenewalsOptions { Enabled = on });
+
     /// <summary>The calendars of a test plan's release, with their zones: a renewal is raised only when they could be read.</summary>
     public static IReadOnlyDictionary<string, string> Zones { get; } = new Dictionary<string, string>(StringComparer.Ordinal) { ["USPTO"] = "America/New_York" };
 
@@ -107,7 +113,7 @@ internal static class RenewalGuards
     public static async Task<OutcomeApplyResult> RaiseAsync(
         IRenewalOutcomeHandler handler, OutcomeContext context, IGenericEntityService entities, CancellationToken ct = default)
     {
-        // The comparison is the guard's own subject (RenewalRightGuardTests): here the plan is always the one of now.
+        // The comparison is the guard's own subject (RenewalGuardTests, RenewalExecutorGuardTests): here the plan is always the one of now.
         var inputs = new RenewalInputsDouble(entities) { With = n => n with { Rows = [] } };
         await using var session = Guard(entities, inputs).Begin(context.Request);
         var pass = await session.PassAsync(context.Intent.Rule.RuleKey, ((RaiseRenewalIntent)context.Intent).PeriodNumber, [], ct);

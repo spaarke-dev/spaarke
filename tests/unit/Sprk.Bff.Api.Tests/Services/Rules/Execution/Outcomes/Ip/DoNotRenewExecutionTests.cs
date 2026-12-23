@@ -451,7 +451,7 @@ public sealed partial class DoNotRenewExecutionTests
         var result = await RenewalGuards.Executor(new OutcomeHandlerRegistry([asked, new CreateTaskHandler()]), _world, entities: _world.Entities.Object, inputs: inputs,
                 tasks: _world.Entities.Object)
             .ExecuteAsync(new PlanExecutionRequest(LaterRun, Action, Right, Family, later.Release!, "settings-1", "corr-405n", later, OfficeZones: RenewalGuards.Zones,
-                RenewalInputs: RenewalInputsDouble.InputsOf(later, Right)), CancellationToken.None);
+                RenewalInputs: RenewalInputsDouble.InputsOf(later, Right), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun()), CancellationToken.None);
 
         asked.Calls.Should().Be(changed ? 0 : 1);
         _world.Renewal[IpRenewalPeriodWriter.DueDateColumn].Equals(due).Should().Be(changed, "the later plan's dates reach the row only when IP is asked");
@@ -670,9 +670,9 @@ public sealed partial class DoNotRenewExecutionTests
         bool plannedNow = false) =>
         RenewalGuards.Executor(
                 new OutcomeHandlerRegistry([renewal ?? Handler(_world, switchedOn), new CreateTaskHandler()]),
-                _world, GateSettings.None, log, _world.Entities.Object, tasks: _world.Entities.Object)
+                _world, GateSettings.None, log, _world.Entities.Object, new RenewalInputsDouble(_world.Entities.Object, switchedOn), tasks: _world.Entities.Object)
             .ExecuteAsync(new PlanExecutionRequest(run, Action, Right, Family, plan.Release!, "settings-1", "corr-405c", plan, FinalDelivery: finalDelivery, OfficeZones: RenewalGuards.Zones,
-                RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right, n => plannedNow ? n with { Rows = _world.TrustedRenewals() } : n)), CancellationToken.None);
+                RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right, n => plannedNow ? n with { Rows = _world.TrustedRenewals() } : n), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun()), CancellationToken.None);
 
     /// <summary>
     /// The real RaiseRenewal handler over the real W3 and W5, counted. A <paramref name="standing"/> replaces the one in its answer; null leaves

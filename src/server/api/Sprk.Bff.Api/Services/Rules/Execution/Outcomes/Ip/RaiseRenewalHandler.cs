@@ -145,7 +145,8 @@ internal sealed class RaiseRenewalHandler : IRenewalOutcomeHandler
 
         var period = IpRenewalPeriod.FromIntent(intent, request.RightId, request.ReleaseId, request.RunId, officeZoneId: zone.ZoneId);
 
-        var expected = await proof.SpendAsync(request.RightId, request.RunId, intent.Rule.RuleKey, intent.PeriodNumber, ct).ConfigureAwait(false);
+        var expected = await proof.SpendAsync(request.RightId, request.RunId, intent.Rule.RuleKey, intent.PeriodNumber, ct).ConfigureAwait(false)
+                       ?? throw new InvalidOperationException("A renewal period is raised only with the state of its row.");
         var result = await _writer.WriteAsync(period, expected, ct).ConfigureAwait(false);
 
         var answer = ResultOf(result, request.FinalDelivery);

@@ -45,7 +45,7 @@ public sealed class RenewalInputsFingerprintTests
 
     [Fact(DisplayName = "The fingerprint of fixed inputs is a fixed value under the text format's number: nothing else, such as today's date, goes into it; a change of the text raises TextFormat")]
     public void FixedInputs_FixedValue() =>
-        Assert.Equal((1, "3c13e9d9bf4bc849782204b6114c4e50"), (RenewalInputsFingerprint.TextFormat, Value(Compute(Right1, ReissueSlot))));
+        Assert.Equal((2, "a9d73da319b988cb15e4a96c678dd26e"), (RenewalInputsFingerprint.TextFormat, Value(Compute(Right1, ReissueSlot))));
 
     [Fact(DisplayName = "The same facts on two days give one fingerprint, whatever is planned on each day")]
     public void TwoDays_Equal()
@@ -91,7 +91,8 @@ public sealed class RenewalInputsFingerprintTests
     [Fact(DisplayName = "The facts of the ruling all count: dates, stage, lifecycle, filing type, entity size, instruction and its from-period at every level, scope and the parent's facts")]
     public void TheRulingsInputs_AllCount() => Assert.Equal(
         [
-            "asset.dates.grant", "asset.dates.registration", "asset.entitySize", "asset.filingType.code", "asset.ipType", "asset.office.st3Code",
+            "asset.dates.earliestPriority", "asset.dates.filing", "asset.dates.grant", "asset.dates.registration", "asset.entitySize", "asset.filingType.code",
+            "asset.filingType.routeCode", "asset.ipType", "asset.office.st3Code",
             "asset.parent.dates.grant", "asset.parent.filingTypeCode", "asset.parent.lastPaidPeriod",
             "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.code", "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.fromPeriod",
             "asset.renewalInstruction.belowFromPeriod.belowFromPeriod.serviceStartDate",
@@ -307,6 +308,25 @@ public sealed class RenewalInputsFingerprintTests
         }
     }
 
+    private const string FullRelease = "2027.Q1-full-draft2";
+    private const string FilingRule = "AE-TM-C1007";
+
+    [Fact(DisplayName = "A right whose renewal counts from its filing date: another filing date gives another due date and another fingerprint")]
+    public void AFilingBasedRenewal_FollowsTheFilingDate()
+    {
+        var rules = ReleaseRules(FullRelease);
+        var (first, second) = (FilingBased("2018-03-01"), FilingBased("2018-09-01"));
+        LocalDate? Due(Dictionary<string, FactValue> facts)
+        {
+            var planned = ExpectedRenewal.For(Right(facts, rules)).Single(r => r.Slot == FilingRule);
+            Assert.Equal((ExpectedRenewalStatus.Planned, FilingRule), (planned.Status, planned.RuleKey));
+            return planned.DueDate;
+        }
+
+        Assert.Equal((Date("2028-03-01"), Date("2028-09-01")), (Due(first), Due(second)));
+        Assert.NotEqual(Value(Compute(first, FilingRule, period: 1)), Value(Compute(second, FilingRule, period: 1)));
+    }
+
     /// <summary>What keeps a rule from being used with the fingerprint: a fact it reads that is not decided to be an input.</summary>
     private static List<string> Undecided(IEnumerable<string> read, bool byThePlanner = false) => read
         .Where(name => !(RenewalInputsFingerprint.Facts.TryGetValue(name, out var decision) && (decision.IsInput || (byThePlanner && decision.PlannerMayRead))))
@@ -322,6 +342,64 @@ public sealed class RenewalInputsFingerprintTests
         // Not vacuous: the facts the maintenance fees and the renewals are known to read are found.
         var read = rules.SelectMany(FactsOf).ToHashSet(StringComparer.Ordinal);
         Assert.Superset(new HashSet<string> { "asset.dates.grant", "asset.dates.registration", "asset.entitySize", "asset.filingType.code", "asset.parent.dates.grant", "asset.parent.filingTypeCode" }, read);
+    }
+
+    /// <summary>What the cycle rules among <paramref name="rules"/> read and the fingerprint does not count.</summary>
+    private static List<(string Rule, string Fact)> NotCountedIn(IEnumerable<(string Where, JsonObject Rule)> rules) => rules
+        .Where(r => r.Rule["ruleType"]!.GetValue<string>() == "CycleSchedule")
+        .SelectMany(r => Undecided(FactsOf(r.Rule)).Select(fact => (r.Rule["ruleKey"]!.GetValue<string>(), fact)))
+        .Distinct().ToList();
+
+    [Fact(DisplayName = "Pinned: every fact a cycle rule of any committed release or any rule folder reads is an input of the fingerprint; the one exception, a spike draft in no release, counts from the Action's own date")]
+    public void EveryFactACycleRuleOfAnyReleaseReads_IsAnInput()
+    {
+        var all = EveryRenewalRule();
+        Assert.Equal([("US-TM-MADRID-S71", "action.baseDate")], NotCountedIn(all));
+        Assert.Empty(NotCountedIn(all.Where(r => !r.Where.Contains("spike", StringComparison.Ordinal))));
+
+        // The scan sees the rule folders and every release, and the facts only the full releases' cycles read.
+        var releases = Directory.EnumerateDirectories(RepoPath("content", "docketing", "releases")).Select(path => Path.GetFileName(path)!).ToList();
+        Assert.True(releases.Count >= 4);
+        foreach (var release in releases)
+        {
+            var read = all.Where(r => r.Where == release && r.Rule["ruleType"]!.GetValue<string>() == "CycleSchedule").ToList();
+            Assert.True(read.Count >= (release.Contains("full", StringComparison.Ordinal) ? 57 : 12), release + ": " + read.Count);
+        }
+
+        var facts = all.Where(r => r.Where == FullRelease && r.Rule["ruleType"]!.GetValue<string>() == "CycleSchedule").SelectMany(r => FactsOf(r.Rule)).ToHashSet(StringComparer.Ordinal);
+        Assert.Superset(new HashSet<string> { "asset.dates.filing", "asset.dates.earliestPriority", "asset.filingType.routeCode" }, facts);
+
+        // A field derivation is evaluated first and its result is read in place of the fact: none of them derives a fact that counts.
+        var derived = all.Where(r => r.Rule["ruleType"]!.GetValue<string>() == "FieldDerivation")
+            .SelectMany(r => r.Rule["outcomes"]!.AsArray().Select(outcome => outcome!["field"]?.GetValue<string>())).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        Assert.Contains("asset.dates.expiry", derived);
+        Assert.DoesNotContain(derived, field => RenewalInputsFingerprint.Facts.TryGetValue(field, out var decision) && decision.IsInput);
+
+        // Must fire: a release rule that reads one more fact.
+        var changed = ReleaseRules(FullRelease).Single(rule => rule["ruleKey"]!.GetValue<string>() == FilingRule);
+        changed["match"]!["tests"]!.AsArray().Add(new JsonObject { ["attr"] = "asset.claimsCount", ["test"] = "isNull", ["value"] = false });
+        Assert.Equal([(FilingRule, "asset.claimsCount")], NotCountedIn([(FullRelease, changed)]));
+    }
+
+    [Fact(DisplayName = "The rules as they are used are asked too: the engine finds in every rule the facts the pinned scan finds, and names the first rule of the slot, the planning one first, that reads a fact that does not count")]
+    public void NotCounted_NamesTheRuleAndTheFact()
+    {
+        Assert.All(EveryRenewalRule(), r => Assert.Equal(FactsOf(r.Rule), RenewalInputsFingerprint.FactsOf(Compile(r.Rule).Document)));
+
+        static JsonObject Reading(string rule, string key, string fact) => Variant(ContentRule(rule), key,
+            r => r["match"]!["tests"]!.AsArray().Add(new JsonObject { ["attr"] = fact, ["test"] = "isNull", ["value"] = true }));
+        static (string, string)? Ask(string slot, string plannedBy, params JsonObject[] rules) =>
+            RenewalInputsFingerprint.NotCounted(rules.Select(Compile), slot, plannedBy) is { } found ? (found.RuleKey, found.Fact) : null;
+
+        Assert.Null(Ask(PatentSlot, "US-PAT-MAINT-FEE", [.. RenewalRules()]));
+        var (own, sibling) = (Reading("US-PAT-MAINT-FEE", "US-PAT-Z", "asset.claimsCount"), Reading("US-PAT-MAINT-FEE", "US-PAT-A", "asset.markForm"));
+        Assert.Equal(("US-PAT-Z", "asset.claimsCount"), Ask(PatentSlot, "US-PAT-Z", sibling, own));
+        Assert.Equal(("US-PAT-A", "asset.markForm"), Ask(PatentSlot, "US-PAT-MAINT-FEE", own, sibling, ContentRule("US-PAT-MAINT-FEE")));
+        Assert.Null(Ask(TrademarkSlot, "US-TM-RENEWAL", own, ContentRule("US-TM-RENEWAL"))); // another slot's rule
+
+        var action = ContentRule("US-TM-RENEWAL");
+        action["cycle"]!["base"] = new JsonObject { ["kind"] = "actionBaseDate" };
+        Assert.Equal(("US-TM-RENEWAL", "action.baseDate"), Ask(TrademarkSlot, "US-TM-RENEWAL", action));
     }
 
     [Fact(DisplayName = "Pinned, must fire: a rule or a condition that reads the next renewal date, the right's or its parent's, or a fact nobody decided on")]

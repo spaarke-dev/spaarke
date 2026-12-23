@@ -3,6 +3,7 @@ using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
 
@@ -104,7 +105,11 @@ internal static class RenewalCheckCodes
     /// </summary>
     internal const string OpenTasksLeft = "open_tasks_left";
 
-    /// <summary>The expected period could not be worked out. The reason is an <see cref="ExpectedRenewalCodes"/> code.</summary>
+    /// <summary>
+    /// The expected period could not be worked out, or not compared: never "equal". The reason is an <see cref="ExpectedRenewalCodes"/> code, or the code the
+    /// evaluation gives for the same state: <see cref="ExecutorCodes.RenewalFactNotCounted"/> with the rule and the fact,
+    /// <see cref="ExecutorCodes.PeriodOutcomeUnknown"/> or <see cref="ExecutorCodes.NeighbourOutcomeUnknown"/> with the ids of the rows (task 405n).
+    /// </summary>
     internal const string CouldNotPlan = "could_not_plan";
 
     /// <summary>
@@ -253,7 +258,8 @@ internal sealed record RenewalRowState
     /// <summary>This application created it (<c>IpRenewalHistory.Trusted</c>).</summary>
     public required bool Trusted { get; init; }
 
-    public required RenewalPeriodOutcome Outcome { get; init; }
+    /// <summary>What it holds (<c>IpRenewalRowReader.OutcomeOf</c>); null for an outcome this build does not know.</summary>
+    public required RenewalPeriodOutcome? Outcome { get; init; }
 
     public required LocalDate? DueDate { get; init; }
 }
@@ -383,8 +389,11 @@ internal sealed record RenewalCheckResult(string Code)
     /// <summary>A stable code that says more: why nothing is due or could not be planned, or the run's refusal code.</summary>
     public string? Reason { get; init; }
 
-    /// <summary>The facts that are missing, when that is the reason.</summary>
+    /// <summary>The facts that are missing, or the one the inputs fingerprint does not count, when that is the reason.</summary>
     public IReadOnlyList<string> MissingFacts { get; init; } = [];
+
+    /// <summary>The rule that reads the fact that is not counted; null otherwise.</summary>
+    public string? RuleKey { get; init; }
 
     public LocalDate? StoredDate { get; init; }
 
@@ -456,6 +465,22 @@ internal static class RenewalComparison
                 [new RenewalCheckResult(RenewalCheckCodes.HistoryUnreadable) { RowIds = unreadable, MissingFacts = expected.MissingFacts }], input.Remembered);
         }
 
+        // Task 405n (uac-r2 2026-12-23): the same for an outcome this build does not know. Such a row says neither open nor settled, so the period is not known
+        // either; the evaluation answers with the same code. The period is compared again once the outcome is known.
+        if (input.Rows.Where(r => r is { Trusted: true, Outcome: null }).OrderBy(r => r.Period).ToList() is { Count: > 0 } unknown)
+        {
+            var own = unknown.Where(r => r.Period == expected.Period).ToList();
+            return new RenewalComparisonOutcome(
+                [
+                    new RenewalCheckResult(RenewalCheckCodes.CouldNotPlan)
+                    {
+                        Reason = own.Count > 0 ? ExecutorCodes.PeriodOutcomeUnknown : ExecutorCodes.NeighbourOutcomeUnknown,
+                        Period = expected.Period,
+                        RowIds = (own.Count > 0 ? own : unknown).Select(r => r.Id).ToList(),
+                    },
+                ], input.Remembered);
+        }
+
         var slot = new Slot(input, now);
         slot.TwoOpenPeriods();
         slot.Seals();
@@ -474,7 +499,13 @@ internal static class RenewalComparison
                 return slot.Outcome(new RenewalCheckResult(RenewalCheckCodes.NothingDue) { Reason = expected.Code }, kept);
 
             default:
-                slot.Add(new RenewalCheckResult(RenewalCheckCodes.CouldNotPlan) { Reason = expected.Code, MissingFacts = expected.MissingFacts });
+                var notCounted = expected.Code == ExpectedRenewalCodes.FactNotCounted;
+                slot.Add(new RenewalCheckResult(RenewalCheckCodes.CouldNotPlan)
+                {
+                    Reason = notCounted ? ExecutorCodes.RenewalFactNotCounted : expected.Code,
+                    MissingFacts = expected.MissingFacts,
+                    RuleKey = notCounted ? expected.RuleKey : null,
+                });
                 return new RenewalComparisonOutcome(slot.Results, input.Remembered); // not known, so what was remembered stands
         }
     }
@@ -629,7 +660,7 @@ internal static class RenewalComparison
             foreach (var row in input.Rows.Where(r => r.Trusted))
             {
                 var against = _tasks.Where(t => t.Counts && t.Period == row.Period && IsWork(t)).GroupBy(t => t.Slot)
-                    .SelectMany(work => Against(row.Outcome, [.. work])).ToList();
+                    .SelectMany(work => row.Outcome is { } outcome ? Against(outcome, [.. work]) : []).ToList();
                 if (against.Count > 0)
                 {
                     Add(OfClosed(RenewalCheckCodes.ContradictsPayment, row.Period, against));

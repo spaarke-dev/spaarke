@@ -256,7 +256,7 @@ public sealed class RenewalGuardTests
     private static async Task<RenewalWriteProof> PassAsync(RenewalRightGuard.Session session, params Guid[] tasks) =>
         (await session.PassAsync(RenewalWorld.RuleKey, RenewalWorld.Period, tasks, CancellationToken.None)).Proof!;
 
-    private static Task<IpRenewalRowState> SpendAsync(RenewalWriteProof proof) =>
+    private static Task<IpRenewalRowState?> SpendAsync(RenewalWriteProof proof) =>
         proof.SpendAsync(RenewalWorld.RightId, Run, RenewalWorld.RuleKey, RenewalWorld.Period, CancellationToken.None);
 
     private async Task<EngineEventWriteResult> WriteDateAsync(RenewalWriteProof proof, Guid task, DateOnly due, bool final = false)

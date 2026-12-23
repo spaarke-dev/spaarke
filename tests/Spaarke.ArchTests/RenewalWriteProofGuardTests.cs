@@ -134,7 +134,7 @@ internal static class RenewalProofControls
     internal static async Task<bool> UsesOneAsync(RenewalWriteProof proof, CancellationToken ct) =>
         await proof.SpendAsync(Guid.Empty, Guid.Empty, "R", 1, ct).ConfigureAwait(false) is not null;
 
-    internal static Func<Guid, Guid, string, int, CancellationToken, Task<IpRenewalRowState>> KeepsItsUse(RenewalWriteProof proof) => proof.SpendAsync;
+    internal static Func<Guid, Guid, string, int, CancellationToken, Task<IpRenewalRowState?>> KeepsItsUse(RenewalWriteProof proof) => proof.SpendAsync;
 
     internal static string HoldsOne(RenewalWriteProof proof) => proof.ToString() ?? string.Empty;
 }

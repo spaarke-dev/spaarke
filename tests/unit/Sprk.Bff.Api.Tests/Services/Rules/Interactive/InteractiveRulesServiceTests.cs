@@ -98,8 +98,8 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         h.Executor.Requests.Should().BeEmpty("a preview never reaches the executor");
     }
 
-    [Fact(DisplayName = "405c must-fire: preview and commit of a do-not-renew period show both possibilities: each side marked and explained, and the one not created answered NotChosen with its reason")]
-    public async Task DoNotRenew_PreviewAndCommit_ShowBothPossibilities()
+    [Fact(DisplayName = "405c must-fire: the preview of a do-not-renew period shows both possibilities, each side marked and explained")]
+    public async Task DoNotRenew_Preview_ShowsBothPossibilities()
     {
         var h = await CreateAsync(p => p.Intents.OfType<RaiseRenewalIntent>().Any() && p.Intents.OfType<CreateTaskIntent>().Any());
         h.Facts.Answer = request => WithInstruction(h, request, "DO_NOT_RENEW");
@@ -112,42 +112,40 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         var open = preview.Intents.Where(i => i.Alternative == "OpenTasks").ToList();
         open.Should().NotBeEmpty().And.OnlyContain(i => i.Explanation.Contains("An execution creates the open Tasks if the IP module does not confirm that the renewal is abandoned"));
         preview.Intents.Where(i => i.Kind != "CreateTask").Should().OnlyContain(i => i.Alternative == null);
-
-        // No RaiseRenewal handler answers here (the switch off): the commit creates the open side and says why the record was not created.
-        var claims = new InMemoryClaims();
-        var executor = RenewalGuards.Executor(new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims);
-        var commit = (await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Value!;
-
-        commit.Intents.Should().HaveCount(preview.Intents.Count);
-        commit.Intents.Single(i => i.IntentId == record.IntentId).Should().Match<InteractiveCommittedIntent>(i =>
-            i.State == "NotChosen" && i.Code == ExecutorCodes.PeriodHeldBySwitch && i.EventId == null);
-        commit.Intents.Where(i => open.Any(o => o.IntentId == i.IntentId)).Should().HaveCount(open.Count).And.OnlyContain(i => i.State == "Applied" && i.EventId != null);
     }
 
-    [Theory(DisplayName = "405n must-fire: a commit whose renewal inputs changed after its evaluation applies the rest of its plan and names the renewal parts with rules.exec.renewal_superseded; its run is completed with diagnostics. Unchanged inputs: every part is applied")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Commit_WhoseRenewalInputsChanged_SkipsTheRenewalParts(bool changed)
+    [Theory(DisplayName = "405n (uac-r2 ruling 2b): a commit reads its facts as the signed-in person, so no renewal part is written from it: with the switch on or off, and with unchanged or changed inputs, it is a 503 with the stable code, nothing of the period is created, the run stays open, and the same commit answers the same again")]
+    [InlineData("ASK", true, false)]
+    [InlineData("ASK", true, true)]
+    [InlineData("ASK", false, false)]
+    [InlineData("ASK", false, true)]
+    [InlineData("DO_NOT_RENEW", true, false)]
+    [InlineData("DO_NOT_RENEW", false, false)]
+    public async Task Commit_WithARenewalPart_IsNotApplied(string instruction, bool switchedOn, bool changed)
     {
         var h = await CreateAsync(p => p.Intents.OfType<RaiseRenewalIntent>().Any() && p.Intents.OfType<CreateTaskIntent>().Any());
-        h.Facts.Answer = request => WithInstruction(h, request, "ASK");
+        h.Facts.Answer = request => WithInstruction(h, request, instruction);
         var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
-        var inputs = new RenewalInputsDouble(RenewalGuards.NoRows());
+        var inputs = new RenewalInputsDouble(RenewalGuards.NoRows(), switchedOn);
         if (changed)
             inputs.With = n => n with { ReleaseContentHash = "sha256:" + new string('7', 64) };
         var claims = new InMemoryClaims();
         var executor = RenewalGuards.Executor(new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims, inputs: inputs);
-
-        var commit = (await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Value!;
-
-        var tasks = preview.Intents.Where(i => i.Kind == "CreateTask" && i.MemberKey!.StartsWith("period:", StringComparison.Ordinal)).Select(i => i.IntentId).ToHashSet();
+        var tasks = preview.Intents.Where(i => i.Kind == "CreateTask" && i.MemberKey!.StartsWith("period:", StringComparison.Ordinal)).Select(i => i.IntentId).ToList();
         tasks.Should().NotBeEmpty();
-        commit.Intents.Where(i => tasks.Contains(i.IntentId)).Should().HaveCount(tasks.Count).And.OnlyContain(i => changed
-            ? i.State == "NotChosen" && i.Code == ExecutorCodes.RenewalSuperseded && i.EventId == null
-            : i.State == "Applied" && i.Code == null && i.EventId != null);
-        var run = RulesRunState.TryParse(h.Rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ResultColumn))!;
-        run.RenewalInputs!.Periods.Should().NotBeEmpty();
-        run.Diagnostics!.Any(d => d.Kind == RunDiagnostics.RenewalSupersededKind).Should().Be(changed);
+
+        for (var time = 1; time <= 2; time++)
+        {
+            var refusal = (await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Refusal!;
+
+            (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should()
+                .Be((StatusCodes.Status503ServiceUnavailable, InteractiveCodes.CommitIncomplete, ExecutorCodes.RenewalInputsUnavailable));
+            claims.Rows.Keys.Should().NotIntersectWith(tasks);
+            inputs.Reads.Should().Be(0, "no fact is read as anyone but a background run");
+            var run = RulesRunState.TryParse(h.Rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ResultColumn))!;
+            (run.Status, run.ErrorCode).Should().Be((RulesRunStatus.InProgress, ExecutorCodes.RenewalInputsUnavailable));
+            run.RenewalInputs!.Periods.Should().NotBeEmpty();
+        }
     }
 
     [Fact(DisplayName = "405n: a commit whose renewal inputs cannot be recorded now is a 503 with the stable code; no run is recorded and nothing is executed")]
@@ -169,7 +167,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
     }
 
     private sealed class UnreadableInputs(IGenericEntityService rows) : RenewalInputsReader(
-        rows, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, NullLogger<RenewalInputsReader>.Instance)
+        rows, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(true), NullLogger<RenewalInputsReader>.Instance)
     {
         public override Task<RenewalInputs?> RecordAsync(OutcomePlan plan, Sprk.Bff.Api.Services.Rules.Store.ReleaseBundleContent content, string releaseContentHash,
             FactSnapshot facts, string actionTypeCode, NodaTime.LocalDate actionBaseDate, Guid rightId, CancellationToken ct) => Task.FromResult<RenewalInputs?>(null);

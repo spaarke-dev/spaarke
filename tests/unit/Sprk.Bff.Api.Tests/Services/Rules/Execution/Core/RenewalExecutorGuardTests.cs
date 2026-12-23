@@ -59,7 +59,7 @@ public sealed class RenewalExecutorGuardTests
             .Equal("read state", "facts", "create " + Due);
     }
 
-    [Fact(DisplayName = "405n: the lease is confirmed just before each write: after the period's Tasks were looked up, and before W3 and every create")]
+    [Fact(DisplayName = "405n: the lease is confirmed just before each write: after the period's Tasks were looked up and before the last read of its row, and before W3's write")]
     public async Task TheLeaseIsConfirmedBeforeEachWrite()
     {
         await _world.RunAsync(_world.Make(), Run);
@@ -67,6 +67,33 @@ public sealed class RenewalExecutorGuardTests
         var ours = RenewalRightGuard.LeaseIdOf(RenewalWorld.RightId);
         _world.Lease.Calls.Where(c => c.EndsWith(ours, StringComparison.Ordinal)).Should().Equal(
             "acquire " + ours, "renew " + ours, "renew " + ours, "renew " + ours, "renew " + ours, "release " + ours);
+
+        // Between the first renewal and the first write there are W3's own reads only: it starts with the right.
+        var beforeW3 = _world.Log.Take(_world.Log.IndexOf("w3 write")).SkipWhile(l => l != "renew").ToList();
+        beforeW3.Should().StartWith(["renew", "read right"]);
+        beforeW3.Skip(1).Should().NotContain(l => l == "renew" || l == "facts" || l == "read state" || l == "read tasks");
+        foreach (var member in new[] { Instruction, Due, Grace })
+        {
+            var create = _world.Log.IndexOf("create " + member);
+            _world.Log.GetRange(create - 3, 3).Should().Equal(["read tasks", "renew", "read row"], member);
+        }
+    }
+
+    [Fact(DisplayName = "405n: the lease is the right's own: one right's renewal writes do not wait for another right's")]
+    public async Task ALease_HoldsUpItsOwnRightOnly()
+    {
+        var request = _world.RequestOf(_world.Make(), Run);
+        await using var one = _world.Guard().Begin(request);
+        await using var two = _world.Guard().Begin(request with { RightId = RenewalWorld.OtherRight, RunId = NewRun });
+        await using var sameRight = _world.Guard().Begin(request with { RunId = NewRun });
+
+        (await one.PassAsync(RenewalWorld.RuleKey, RenewalWorld.Period, [], CancellationToken.None)).Proof.Should().NotBeNull();
+        await two.PassAsync(RenewalWorld.RuleKey, RenewalWorld.Period, [], CancellationToken.None);
+
+        _world.Lease.IsHeld(RenewalRightGuard.LeaseIdOf(RenewalWorld.RightId)).Should().BeTrue();
+        _world.Lease.IsHeld(RenewalRightGuard.LeaseIdOf(RenewalWorld.OtherRight)).Should().BeTrue();
+        await FluentActions.Awaiting(() => sameRight.PassAsync(RenewalWorld.RuleKey, RenewalWorld.Period, [], CancellationToken.None))
+            .Should().ThrowAsync<RenewalGuardUnavailableException>();
     }
 
     [Fact(DisplayName = "405n must-not-fire: a plan with no renewal part reads nothing more and takes no lease, with no recorded inputs")]

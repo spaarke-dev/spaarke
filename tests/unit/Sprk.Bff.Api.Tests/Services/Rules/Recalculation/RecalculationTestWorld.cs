@@ -158,7 +158,7 @@ internal sealed class RecalculationWorld
     /// <summary>A <c>rules.evaluate</c> run of <paramref name="plan"/> through the real executor.</summary>
     public Task<PlanExecutionResult> EvaluateAsync(OutcomePlan plan, Guid run, string release, Guid? action = null) =>
         Executor().ExecuteAsync(new PlanExecutionRequest(run, action ?? Action, Right, null, release, "settings-1", "corr-413a3", plan,
-            RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right)), CancellationToken.None);
+            RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun()), CancellationToken.None);
 
     public UpdateFieldHandler Fields() =>
         new(new EngineEventWriter(_dataverse.Object,

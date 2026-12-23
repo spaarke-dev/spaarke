@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Options;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Canonical;
@@ -47,6 +48,12 @@ internal enum RenewalInputsAnswer
 
     /// <summary>They cannot be computed now: the write is retried, never taken for equal.</summary>
     NotComputable,
+
+    /// <summary>A rule of the period's slot reads a fact the fingerprint does not count, so nobody could tell when it changes. Another read would say the same.</summary>
+    FactNotCounted,
+
+    /// <summary>Another period of the right has an outcome this build does not know, so its history cannot be compared. Another read would say the same.</summary>
+    NeighbourUnknown,
 }
 
 /// <summary>Which planner made a plan, next to this version's own.</summary>
@@ -67,10 +74,13 @@ internal enum RenewalPlannerAnswer
 /// <param name="Planner">About the planner.</param>
 internal readonly record struct RenewalPlanComparison(RenewalInputsAnswer Inputs, RenewalPlannerAnswer Planner);
 
-/// <summary>What the executor learns before a renewal write (<see cref="RenewalInputsReader.AskAsync"/>): two answers and no fact.</summary>
+/// <summary>What the executor learns before a renewal write (<see cref="RenewalInputsReader.AskAsync"/>): two answers, what a person needs to act on them, and no fact's value.</summary>
 /// <param name="Row">What the period's own row says.</param>
 /// <param name="Inputs">What became of the plan's inputs.</param>
-internal readonly record struct RenewalInputsNow(IpRenewalPeriodRowState Row, RenewalInputsAnswer Inputs);
+/// <param name="NotCounted">The rule and the fact's name, for <see cref="RenewalInputsAnswer.FactNotCounted"/>.</param>
+/// <param name="UnknownRows">The ids of the rows, for <see cref="RenewalInputsAnswer.NeighbourUnknown"/>; never what they hold.</param>
+internal readonly record struct RenewalInputsNow(
+    IpRenewalPeriodRowState Row, RenewalInputsAnswer Inputs, RenewalFactNotCounted? NotCounted = null, IReadOnlyList<Guid>? UnknownRows = null);
 
 /// <summary>
 /// What a renewal plan is made from (spaarke-rules-engine-r1 task 405n): recorded with the plan (<see cref="RecordAsync"/>), and read again and compared
@@ -86,6 +96,8 @@ internal readonly record struct RenewalInputsNow(IpRenewalPeriodRowState Row, Re
 /// release in force, the facts through <see cref="IFactResolver"/> (as the background run the request names, never as a caller of its own), and the right's renewal rows, active and inactive
 /// (<see cref="IpRenewalRowReader.ReadRightAsync"/>). The fact source and the rule store are resolved when a renewal part is met, so nothing else needs them.</para>
 /// <para><b>The Action</b> is compared beside the fingerprint: the daily check computes the same fingerprint for a right with no Action.</para>
+/// <para><b>The renewal switch</b> (<see cref="IpRenewalsOptions.Enabled"/>) is asked in one place, <see cref="Decides"/>. While it is off the comparison is
+/// still made, and its answer is shown to a person, but it holds back no Task and asks for no retry.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the evaluate job reads the same things once, before it plans. (2) Extension:
 /// that read is part of the job's own flow and is gone when the executor writes. (3) Cost of doing nothing: a plan taken up again has nothing to be
 /// compared with.</para>
@@ -95,15 +107,25 @@ internal class RenewalInputsReader
     private readonly IGenericEntityService _entities;
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
+    private readonly IOptions<IpRenewalsOptions> _renewals;
     private readonly ILogger<RenewalInputsReader> _logger;
 
-    public RenewalInputsReader(IGenericEntityService entities, IServiceProvider services, TimeProvider time, ILogger<RenewalInputsReader> logger)
+    public RenewalInputsReader(
+        IGenericEntityService entities, IServiceProvider services, TimeProvider time, IOptions<IpRenewalsOptions> renewals, ILogger<RenewalInputsReader> logger)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _time = time ?? throw new ArgumentNullException(nameof(time));
+        _renewals = renewals ?? throw new ArgumentNullException(nameof(renewals));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    /// <summary>
+    /// Whether the comparison of the inputs decides about a renewal write: always while the renewal switch is on. While it is off it decides nothing for a
+    /// background run, whose Tasks are then created as planned and shown for review (uac-r2 2026-12-23). A plan made from facts read as a user
+    /// (<paramref name="caller"/> is no background run) is never written, whichever way the switch stands.
+    /// </summary>
+    internal bool Decides(FactCaller? caller) => _renewals.Value.Enabled || caller is not { Kind: FactCallerKind.BackgroundSystem };
 
     /// <summary>Whether <paramref name="plan"/> has a renewal part. One that has none records nothing, reads nothing and takes no lease.</summary>
     internal static bool HasRenewalPart(OutcomePlan plan)
@@ -142,8 +164,10 @@ internal class RenewalInputsReader
 
             var read = new RenewalInputsRead(actionTypeCode, actionBaseDate, rightId, releaseContentHash, facts.Facts, rows);
             var recordedFact = content.Catalog.FindActionType(actionTypeCode) is { Kind: CatalogActionKind.Milestone, RecordsFact: { Length: > 0 } fact } ? fact : null;
-            return Of(plan, recordedFact, read, rule => content.Rules.FirstOrDefault(r =>
-                string.Equals(r.Document.RuleKey, rule.RuleKey, StringComparison.Ordinal) && r.Document.Version == rule.Version)?.Document.Slot);
+            return Of(plan, recordedFact, read,
+                rule => content.Rules.FirstOrDefault(r =>
+                    string.Equals(r.Document.RuleKey, rule.RuleKey, StringComparison.Ordinal) && r.Document.Version == rule.Version)?.Document.Slot,
+                (slot, rule) => RenewalInputsFingerprint.NotCounted(content.Rules, slot, rule.RuleKey));
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -157,11 +181,17 @@ internal class RenewalInputsReader
     /// read that faults, and facts that cannot be read, are thrown. The facts are read as the background run the request
     /// names (<see cref="PlanExecutionRequest.Caller"/>); with none, or with a user, nothing is read.
     /// </summary>
-    public virtual async Task<RenewalInputsRead?> ReadAsync(PlanExecutionRequest request, CancellationToken ct)
+    public async Task<RenewalInputsRead?> ReadAsync(PlanExecutionRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Caller is not { Kind: FactCallerKind.BackgroundSystem } caller)
-            throw new InvalidOperationException("The request names no background run to read the facts as.");
+        return request.Caller is { Kind: FactCallerKind.BackgroundSystem } caller
+            ? await ReadAsAsync(request, caller, ct).ConfigureAwait(false)
+            : throw new InvalidOperationException("The request names no background run to read the facts as.");
+    }
+
+    /// <summary>The reads of <see cref="ReadAsync"/>, as the background run <paramref name="caller"/>.</summary>
+    protected virtual async Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, FactCaller caller, CancellationToken ct)
+    {
         if (await EvaluateActionJobHandler.ReadActionAsync(_entities, request.ActionEventId, ct).ConfigureAwait(false) is not { } action
             || action.TypeCode is not { } typeCode || action.BaseDate is not { } baseDate
             || (await EvaluateActionJobHandler.ActionRightOfAsync(_entities, action.Row, ct).ConfigureAwait(false)).RightId is not { } actionRight)
@@ -195,14 +225,34 @@ internal class RenewalInputsReader
     {
         var now = await ReadAsync(request, ct).ConfigureAwait(false);
         var row = now?.RowAt(period) is { } own ? IpRenewalRowReader.StateOf(own) : IpRenewalPeriodRowState.NoRow;
-        return new RenewalInputsNow(row, row == IpRenewalPeriodRowState.UnknownOutcome
-            ? RenewalInputsAnswer.NotComputable
-            : Compare(request.RenewalInputs, ruleKey, period, request.RightId, now).Inputs);
+        if (row == IpRenewalPeriodRowState.UnknownOutcome)
+            return new RenewalInputsNow(row, RenewalInputsAnswer.NotComputable);
+
+        if (WithoutReading(request.RenewalInputs, ruleKey, period) is { } known)
+            return known with { Row = row };
+        var inputs = Compare(request.RenewalInputs, ruleKey, period, request.RightId, now).Inputs;
+        return new RenewalInputsNow(row, inputs, UnknownRows: inputs == RenewalInputsAnswer.NeighbourUnknown ? UnknownNeighbours(now!, period) : null);
     }
 
-    /// <summary>Whether <paramref name="recorded"/> has an entry for one period of one rule.</summary>
-    internal static bool Records(RenewalInputs? recorded, string ruleKey, int period) =>
-        recorded?.Periods.Any(p => p.Period == period && string.Equals(p.RuleKey, ruleKey, StringComparison.Ordinal)) == true;
+    /// <summary>
+    /// The answer <paramref name="recorded"/> gives by itself for one period of one rule, whatever is read now: no entry, an entry in another text, or an
+    /// entry that says why it has no fingerprint. Null: the inputs of now decide. Its row state is not one: the caller reads it.
+    /// </summary>
+    internal static RenewalInputsNow? WithoutReading(RenewalInputs? recorded, string ruleKey, int period)
+    {
+        if (EntryOf(recorded, ruleKey, period) is not { } entry)
+            return new RenewalInputsNow(default, RenewalInputsAnswer.Changed);
+        if (!IsComparable(recorded!))
+            return new RenewalInputsNow(default, RenewalInputsAnswer.NotComparable);
+        if (entry is { NotCountedRule: { } rule, NotCountedFact: { } fact })
+            return new RenewalInputsNow(default, RenewalInputsAnswer.FactNotCounted, new RenewalFactNotCounted(rule, fact));
+        if (entry.UnknownOutcomeRows is { Count: > 0 } rows)
+            return new RenewalInputsNow(default, RenewalInputsAnswer.NeighbourUnknown, UnknownRows: rows);
+        return entry.Fingerprint is null ? new RenewalInputsNow(default, RenewalInputsAnswer.Changed) : null;
+    }
+
+    private static RenewalPeriodInput? EntryOf(RenewalInputs? recorded, string ruleKey, int period) =>
+        recorded?.Periods.FirstOrDefault(p => p.Period == period && string.Equals(p.RuleKey, ruleKey, StringComparison.Ordinal));
 
     /// <summary>Whether <paramref name="recorded"/>'s fingerprints are made from this version's text. Asked before anything is read or compared.</summary>
     internal static bool IsComparable(RenewalInputs recorded) => recorded.TextFormat == RenewalInputsFingerprint.TextFormat;
@@ -224,11 +274,11 @@ internal class RenewalInputsReader
 
     private static RenewalInputsAnswer InputsOf(RenewalInputs? recorded, string ruleKey, int period, Guid rightId, RenewalInputsRead? now)
     {
-        if (recorded is not null && Records(recorded, ruleKey, period) && !IsComparable(recorded))
-            return RenewalInputsAnswer.NotComparable;
-        if (recorded?.Periods.FirstOrDefault(p => p.Period == period && string.Equals(p.RuleKey, ruleKey, StringComparison.Ordinal)) is not { } planned
-            || now is null
-            || now.ActionRightId != rightId || recorded.ActionRightId != rightId
+        if (WithoutReading(recorded, ruleKey, period) is { } known)
+            return known.Inputs;
+        var planned = EntryOf(recorded, ruleKey, period)!;
+        if (now is null
+            || now.ActionRightId != rightId || recorded!.ActionRightId != rightId
             || !string.Equals(recorded.ActionTypeCode, now.ActionTypeCode, StringComparison.Ordinal)
             || !string.Equals(recorded.ActionBaseDate, Text(now.ActionBaseDate), StringComparison.Ordinal))
         {
@@ -236,19 +286,30 @@ internal class RenewalInputsReader
         }
 
         var fingerprint = FingerprintOf(planned.Slot, period, recorded.RecordedFact, now);
-        return fingerprint.Value is not { } value
-            ? RenewalInputsAnswer.NotComputable
-            : string.Equals(value, planned.Fingerprint, StringComparison.Ordinal) ? RenewalInputsAnswer.Equal : RenewalInputsAnswer.Changed;
+        if (fingerprint.Value is not { } value)
+            return RenewalInputsAnswer.NotComputable;
+        if (UnknownNeighbours(now, period) is not null)
+            return RenewalInputsAnswer.NeighbourUnknown;
+        return string.Equals(value, planned.Fingerprint, StringComparison.Ordinal) ? RenewalInputsAnswer.Equal : RenewalInputsAnswer.Changed;
     }
 
+    /// <summary>The ids of the rows of the right's other periods whose outcome this build does not know, by period; null when there are none.</summary>
+    private static List<Guid>? UnknownNeighbours(RenewalInputsRead read, int period) =>
+        read.Rows.Where(r => r.Period != period && IpRenewalRowReader.OutcomeOf(r.Row) is null).OrderBy(r => r.Period).Select(r => r.Row.Id).ToList() is { Count: > 0 } ids ? ids : null;
+
     /// <summary>
-    /// The inputs of <paramref name="plan"/> from one read; null when a fingerprint cannot be computed or <paramref name="slotOf"/> gives a rule no slot. Pure.
+    /// The inputs of <paramref name="plan"/> from one read; null when a fingerprint cannot be computed or <paramref name="slotOf"/> gives a rule no slot. A
+    /// period <paramref name="notCounted"/> names a fact for, or one beside a period whose outcome this build does not know, gets an entry that says so and no
+    /// fingerprint: another read would give none either. Pure.
     /// </summary>
-    internal static RenewalInputs? Of(OutcomePlan plan, string? recordedFact, RenewalInputsRead read, Func<PlanRuleReference, string?> slotOf)
+    internal static RenewalInputs? Of(
+        OutcomePlan plan, string? recordedFact, RenewalInputsRead read, Func<PlanRuleReference, string?> slotOf,
+        Func<string, PlanRuleReference, RenewalFactNotCounted?> notCounted)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(read);
         ArgumentNullException.ThrowIfNull(slotOf);
+        ArgumentNullException.ThrowIfNull(notCounted);
         var periods = new List<RenewalPeriodInput>();
         foreach (var intent in plan.Intents)
         {
@@ -263,15 +324,28 @@ internal class RenewalInputsReader
             if (read.RowAt(period) is { } own && IpRenewalRowReader.StateOf(own) == IpRenewalPeriodRowState.UnknownOutcome)
                 continue;
 
-            if (slotOf(intent.Rule) is not { } slot || FingerprintOf(slot, period, recordedFact, read).Value is not { } fingerprint)
+            if (slotOf(intent.Rule) is not { } slot)
                 return null;
-            periods.Add(new RenewalPeriodInput(intent.Rule.RuleKey, slot, period, fingerprint));
+            if (notCounted(slot, intent.Rule) is { } uncounted)
+            {
+                periods.Add(new RenewalPeriodInput(intent.Rule.RuleKey, slot, period, null, uncounted.RuleKey, uncounted.Fact));
+                continue;
+            }
+
+            if (FingerprintOf(slot, period, recordedFact, read).Value is not { } fingerprint)
+                return null;
+            var unknown = UnknownNeighbours(read, period);
+            periods.Add(new RenewalPeriodInput(intent.Rule.RuleKey, slot, period, unknown is null ? fingerprint : null, UnknownOutcomeRows: unknown));
         }
 
         return new RenewalInputs(
             RenewalInputsFingerprint.TextFormat, RenewalInputsFingerprint.PlannerNumber, read.ActionTypeCode, Text(read.ActionBaseDate), read.ActionRightId, recordedFact, periods);
     }
 
+    /// <summary>
+    /// The fingerprint of one read. A row of another period whose outcome this build does not know is left out, so that the answer says whether everything
+    /// else could be read; the caller then never uses the value (<see cref="UnknownNeighbours"/>).
+    /// </summary>
     private static RenewalFingerprint FingerprintOf(string slot, int period, string? recordedFact, RenewalInputsRead read)
     {
         var unavailable = read.Facts.TryGet("asset.unavailableFacts", out var named) ? named.Codes ?? [] : [];
@@ -285,16 +359,17 @@ internal class RenewalInputsReader
             PeriodOutcome = read.RowAt(period) is { } own ? IpRenewalRowReader.OutcomeOf(own) : RenewalPeriodOutcome.NoOutcome,
             History = unavailable.Contains("renewal", StringComparer.Ordinal)
                 ? RenewalHistory.Unreadable
-                : RenewalHistory.Of(read.Rows.Select(r => new RenewalHistoryEntry(
+                : RenewalHistory.Of(read.Rows.Where(r => r.Period == period || IpRenewalRowReader.OutcomeOf(r.Row) is not null).Select(r => new RenewalHistoryEntry(
                     r.Period, IpFactCodes.LastPeriodCovered(r.Period, r.Row.PeriodsCovered), IpRenewalRowReader.OutcomeOf(r.Row))).ToList()),
             ParentHistoryUnreadable = unavailable.Contains("parent.lastPaidPeriod", StringComparer.Ordinal),
         });
     }
 
-    /// <summary>Whether the rows give the last recorded and last paid period the facts state: IP counts both from the same rows.</summary>
+    /// <summary>Whether the rows give the last recorded, last paid and lowest open period the facts state: IP counts all three from the same rows.</summary>
     private static bool Agrees(FactSnapshot facts, IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> rows) =>
         Says(facts, "asset.renewal.lastRecordedPeriod", IpRenewalHistory.LastRecordedPeriod(rows))
-        && Says(facts, "asset.renewal.lastPaidPeriod", IpRenewalHistory.LastPaid(rows, r => r.PaidOn)?.Period);
+        && Says(facts, "asset.renewal.lastPaidPeriod", IpRenewalHistory.LastPaid(rows, r => r.PaidOn)?.Period)
+        && Says(facts, "asset.renewal.openPeriodNumber", IpRenewalHistory.OpenPeriod(rows));
 
     // A fact the document does not hold says nothing: the fingerprint decides whether it is needed.
     private static bool Says(FactSnapshot facts, string name, int? counted) => !facts.TryGet(name, out var value) || value.Integer == counted;

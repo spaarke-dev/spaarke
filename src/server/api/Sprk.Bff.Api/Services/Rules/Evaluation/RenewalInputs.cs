@@ -30,5 +30,9 @@ public sealed record RenewalInputs(
 /// <param name="RuleKey">The rule that planned the period.</param>
 /// <param name="Slot">That rule's slot.</param>
 /// <param name="Period">The period.</param>
-/// <param name="Fingerprint">The fingerprint of the right's facts for that slot and period.</param>
-public sealed record RenewalPeriodInput(string RuleKey, string Slot, int Period, string Fingerprint);
+/// <param name="Fingerprint">The fingerprint of the right's facts for that slot and period; null when one of the next two says why there is none.</param>
+/// <param name="NotCountedRule">The rule of the slot that reads a fact the fingerprint does not count (<c>RenewalInputsFingerprint.NotCounted</c>); null when none does.</param>
+/// <param name="NotCountedFact">That fact's name, never its value; null when there is none.</param>
+/// <param name="UnknownOutcomeRows">The renewal rows of the right's other periods whose outcome this build did not know when it planned; null when there were none.</param>
+public sealed record RenewalPeriodInput(
+    string RuleKey, string Slot, int Period, string? Fingerprint, string? NotCountedRule = null, string? NotCountedFact = null, IReadOnlyList<Guid>? UnknownOutcomeRows = null);

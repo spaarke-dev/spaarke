@@ -8,9 +8,17 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
 
 /// <summary>One pass through the guard. A lease or a read that is not available is thrown, never an answer here.</summary>
 /// <param name="Proof">For the write that follows; null when nothing of the period is written.</param>
-/// <param name="Row">What the period's own row says (<see cref="IpRenewalRowReader.StateOf"/>), for the caller's decision whether a Task is created.</param>
-/// <param name="Inputs">What became of the plan's inputs; <see cref="RenewalInputsAnswer.Equal"/> with a proof.</param>
-internal readonly record struct RenewalPass(RenewalWriteProof? Proof, IpRenewalPeriodRowState Row, RenewalInputsAnswer Inputs);
+/// <param name="Now">What the period's own row says (<see cref="IpRenewalRowReader.StateOf"/>), for the caller's decision whether a Task is created, and what
+/// became of the plan's inputs: <see cref="RenewalInputsAnswer.Equal"/> with a proof, unless the comparison decides nothing
+/// (<see cref="RenewalInputsReader.Decides"/>).</param>
+internal readonly record struct RenewalPass(RenewalWriteProof? Proof, RenewalInputsNow Now)
+{
+    /// <summary>What the period's own row says.</summary>
+    public IpRenewalPeriodRowState Row => Now.Row;
+
+    /// <summary>What became of the plan's inputs.</summary>
+    public RenewalInputsAnswer Inputs => Now.Inputs;
+}
 
 /// <summary>
 /// One writer per right, and no write from a plan whose inputs have changed (spaarke-rules-engine-r1 task 405n, G2 and G4; uac-r2 2026-12-22). Every write
@@ -23,6 +31,9 @@ internal readonly record struct RenewalPass(RenewalWriteProof? Proof, IpRenewalP
 /// <para><b>Lease.</b> <see cref="IScheduledJobLease"/>, key <see cref="LeaseIdOf"/>: not W3's own key, or W3 would answer busy to its own caller. Taken at
 /// the first pass, renewed by each proof just before its write, released when the session ends. Not obtained, lost, or the store unavailable:
 /// <see cref="RenewalGuardUnavailableException"/>, and the run is retried.</para>
+/// <para><b>While the renewal switch is off</b> (<see cref="RenewalInputsReader.Decides"/>; uac-r2 2026-12-23) the comparison withholds and delays nothing: a pass
+/// gives a proof whatever the answer is, the answer goes with it for a person to look at, and a read of the inputs or of the period's row that faults is an
+/// answer, not a retry. The lease and the versions of named Tasks stay as they are. W3's state is not read: no period is raised.</para>
 /// <para><b>Accepted.</b> A fact that changes after the comparison and before the write, when no newer plan has written yet: that change starts its own
 /// evaluation, or the next daily check finds it. An outcome that lands after the last read of the period's row (<see cref="RenewalWriteProof.ReadPeriodRowAsync"/>) and before the
 /// Task is stored, while the create does its own reads: the daily check shows the Task. A create has no
@@ -83,32 +94,32 @@ internal sealed class RenewalRightGuard
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(ruleKey);
             ArgumentNullException.ThrowIfNull(tasks);
-            if (!RenewalInputsReader.Records(_request.RenewalInputs, ruleKey, period))
-                return NotApplied(ruleKey, period, await ReadPeriodRowAsync(period, ct).ConfigureAwait(false), RenewalInputsAnswer.Changed); // Nothing to compare with, whatever the facts are now.
-            if (!RenewalInputsReader.IsComparable(_request.RenewalInputs!))
-                return NotApplied(ruleKey, period, await ReadPeriodRowAsync(period, ct).ConfigureAwait(false), RenewalInputsAnswer.NotComparable); // No read would make it comparable.
+            var decides = _guard._inputs.Decides(_request.Caller);
+            if (decides && RenewalInputsReader.WithoutReading(_request.RenewalInputs, ruleKey, period) is { } known)
+                return NotApplied(ruleKey, period, known with { Row = await ReadPeriodRowAsync(period, ct).ConfigureAwait(false) }); // No read of the inputs would change the answer.
 
             await HoldLeaseAsync(ct).ConfigureAwait(false);
 
             try
             {
                 // The rows first (see the class remarks): never after the facts.
-                var state = await _guard._periods.ReadRowStateAsync(_request.RightId, designItemId: null, period, ct).ConfigureAwait(false);
+                var state = decides ? await _guard._periods.ReadRowStateAsync(_request.RightId, designItemId: null, period, ct).ConfigureAwait(false) : null;
                 var versions = new Dictionary<Guid, string>();
                 foreach (var task in tasks)
                     versions[task] = await VersionOfAsync(task, ct).ConfigureAwait(false);
 
-                var (row, inputs) = await _guard._inputs.AskAsync(_request, ruleKey, period, ct).ConfigureAwait(false);
-                if (row == IpRenewalPeriodRowState.UnknownOutcome)
-                    return NotApplied(ruleKey, period, row, inputs); // Another read would not say more: a person looks at the row.
-                return inputs switch
+                var now = decides
+                    ? await _guard._inputs.AskAsync(_request, ruleKey, period, ct).ConfigureAwait(false)
+                    : await AskForReviewAsync(ruleKey, period, ct).ConfigureAwait(false);
+                if (!decides || now is { Inputs: RenewalInputsAnswer.Equal, Row: not IpRenewalPeriodRowState.UnknownOutcome })
                 {
-                    RenewalInputsAnswer.Equal => new RenewalPass(
-                        RenewalWriteProof.Give(_request.RightId, _request.RunId, ruleKey, period, state, versions, ConfirmLeaseAsync,
-                            token => ReadPeriodRowAsync(period, token)), row, RenewalInputsAnswer.Equal),
-                    RenewalInputsAnswer.Changed => NotApplied(ruleKey, period, row, RenewalInputsAnswer.Changed),
-                    _ => throw new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable),
-                };
+                    return new RenewalPass(RenewalWriteProof.Give(_request.RightId, _request.RunId, ruleKey, period, state, versions, ConfirmLeaseAsync,
+                        token => ReadLastAsync(period, decides, token)), now);
+                }
+
+                return now is { Inputs: RenewalInputsAnswer.NotComputable, Row: not IpRenewalPeriodRowState.UnknownOutcome }
+                    ? throw new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable)
+                    : NotApplied(ruleKey, period, now); // Another read would not say more.
             }
             catch (Exception ex) when (ex is not RenewalGuardUnavailableException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
             {
@@ -118,12 +129,41 @@ internal sealed class RenewalRightGuard
             }
         }
 
-        private RenewalPass NotApplied(string ruleKey, int period, IpRenewalPeriodRowState row, RenewalInputsAnswer inputs)
+        /// <summary>The comparison for a person to look at, while it decides nothing: a read that faults, or a run that recorded nothing, is "cannot be computed".</summary>
+        private async Task<RenewalInputsNow> AskForReviewAsync(string ruleKey, int period, CancellationToken ct)
+        {
+            try
+            {
+                var now = await _guard._inputs.AskAsync(_request, ruleKey, period, ct).ConfigureAwait(false);
+                return _request.RenewalInputs is null ? now with { Inputs = RenewalInputsAnswer.NotComputable } : now;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _guard._logger.LogWarning("[RULES-RENEWAL] run {RunId}: right {RightId}, period {Period}: the plan's inputs could not be read ({ExceptionType}); its Tasks are not held back.",
+                    _request.RunId, _request.RightId, period, ex.GetType().Name);
+                return new RenewalInputsNow(IpRenewalPeriodRowState.NoRow, RenewalInputsAnswer.NotComputable);
+            }
+        }
+
+        /// <summary>The proof's last read of the period's row. While the comparison decides nothing, a read that faults says nothing about the period.</summary>
+        private async Task<IpRenewalPeriodRowState> ReadLastAsync(int period, bool decides, CancellationToken ct)
+        {
+            try
+            {
+                return await ReadPeriodRowAsync(period, ct).ConfigureAwait(false);
+            }
+            catch (RenewalGuardUnavailableException) when (!decides)
+            {
+                return IpRenewalPeriodRowState.NoRow;
+            }
+        }
+
+        private RenewalPass NotApplied(string ruleKey, int period, RenewalInputsNow now)
         {
             _guard._logger.LogInformation(RulesExecutionEvents.RenewalPlanSuperseded,
                 "[RULES-RENEWAL] run {RunId}: right {RightId}, rule {RuleKey}, period {Period}: the plan's inputs are not the ones of now, or cannot be compared ({Inputs}, {Row}); nothing written.",
-                _request.RunId, _request.RightId, ruleKey, period, inputs, row);
-            return new RenewalPass(null, row, inputs);
+                _request.RunId, _request.RightId, ruleKey, period, now.Inputs, now.Row);
+            return new RenewalPass(null, now);
         }
 
         /// <summary>What the period's own row says now. A read that faults is not an answer.</summary>

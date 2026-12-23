@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Microsoft.Extensions.Logging.Abstractions;
+using Spaarke.Rules.Evaluation.Cycles;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
@@ -82,6 +83,27 @@ public class SyntheticPortfolioTests
     }
 
     // ----- the gate, case by case (pure) -----
+
+    [Fact(DisplayName = "405n: each synthetic document has every fact the renewal inputs fingerprint counts, so a renewal plan made from it can be recorded")]
+    public async Task Every_document_gives_a_renewal_fingerprint()
+    {
+        foreach (var (name, right) in Rights)
+        {
+            var read = await Selector(Portfolio(enabled: true, Dev, Dev)).ResolveAsync(RulesFactTestSupport.Request(right, FactCaller.ForBackgroundRun()));
+            var fingerprint = RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
+            {
+                Slot = "ANY",
+                ReleaseContentHash = "sha256:" + new string('1', 64),
+                Period = 1,
+                Facts = read.Snapshot!.Facts,
+                RecordedDate = null,
+                PeriodOutcome = RenewalPeriodOutcome.NoOutcome,
+                History = RenewalHistory.Of([]),
+                ParentHistoryUnreadable = false,
+            });
+            (fingerprint.Value is not null, fingerprint.NotReadable).Should().Be((true, (string?)null), name);
+        }
+    }
 
     [Theory]
     [InlineData(Dev, Dev)]

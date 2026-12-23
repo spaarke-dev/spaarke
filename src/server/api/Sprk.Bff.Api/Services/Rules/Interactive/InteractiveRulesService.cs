@@ -429,7 +429,8 @@ internal sealed class InteractiveRulesService
 
             var result = await ExecuteAsync(request0 with { RenewalInputs = state.RenewalInputs }, ct).ConfigureAwait(false);
             state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents);
-            state.Diagnostics = RunDiagnostics.WithExecution(state.Diagnostics, result.Intents, state.RenewalInputs);
+            state.Diagnostics = RunDiagnostics.WithExecution(state.Diagnostics, result.Intents, state.RenewalInputs, result.Reviews, out var leftOut);
+            state.DiagnosticsTruncated |= leftOut;
             if (result.State == PlanExecutionState.Executed)
             {
                 state.Status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);

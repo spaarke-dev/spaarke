@@ -92,7 +92,9 @@ public enum PlanExecutionState
 /// <param name="State">How it ended.</param>
 /// <param name="Code">A stable code (<c>rules.exec.none</c>), never text built from rule, fact or document content (ADR-015). Null when there is nothing to say.</param>
 /// <param name="Intents">Task 402: what happened to each intent, in the plan's order (the run's partial state). Null when nothing ran.</param>
-public sealed record PlanExecutionResult(PlanExecutionState State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null);
+/// <param name="Reviews">Task 405n: the renewal periods this execution shows to a person, for the run's diagnostics (<c>RunDiagnostics.WithExecution</c>). Null when there are none.</param>
+public sealed record PlanExecutionResult(
+    PlanExecutionState State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null, IReadOnlyList<RunDiagnostic>? Reviews = null);
 
 /// <summary>
 /// Task 402: what the executor did with one intent: ids, kind and gate names and a stable code, never rule or document text (ADR-015).

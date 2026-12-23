@@ -125,6 +125,20 @@ internal static class ExecutorCodes
     /// </summary>
     internal const string RenewalInputsNotComparable = "rules.exec.renewal_inputs_not_comparable";
 
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-23): a rule of the period's slot reads a fact the inputs fingerprint does not count, so nobody could tell when that fact
+    /// changes: nothing of the period is written, and the run is not retried. The review item names the rule and the fact. What to do: report both; the period
+    /// is planned once a build counts the fact, or a release no longer reads it.
+    /// </summary>
+    internal const string RenewalFactNotCounted = "rules.exec.renewal_fact_not_counted";
+
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-23): another renewal period of the right holds an outcome this version does not know, so the right's history cannot be compared:
+    /// nothing of the period is written, and the run is not retried. The review item holds the ids of the rows. What to do: open those rows and check their
+    /// outcome; report the value when it is a right one. The period is planned once the outcome is known.
+    /// </summary>
+    internal const string NeighbourOutcomeUnknown = "rules.exec.neighbour_outcome_unknown";
+
     /// <summary>Task 405n (G1): the period already has this member's Task, under another Action or rule version. Its id is on the outcome.</summary>
     internal const string PeriodTaskExists = "rules.exec.period_task_exists";
 
@@ -146,7 +160,7 @@ internal static class ExecutorCodes
         HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused, ClaimHolderUnverified, ClosedRecordHeld,
         AlternativeMissing, PeriodNotConfirmed, PeriodHeldBySwitch, PeriodSettled, PeriodAbandoned, PeriodOpenSideKept,
         PeriodStandingAbandoned, PeriodRowUntrusted, PeriodOutcomeUnknown, PeriodTaskUnproven,
-        RenewalSuperseded, RenewalInputsNotComparable, PeriodTaskExists, PeriodTaskLookalike, PeriodTasksUnread, RenewalLeaseUnavailable, RenewalInputsUnavailable,
+        RenewalSuperseded, RenewalInputsNotComparable, RenewalFactNotCounted, NeighbourOutcomeUnknown, PeriodTaskExists, PeriodTaskLookalike, PeriodTasksUnread, RenewalLeaseUnavailable, RenewalInputsUnavailable,
     ];
 }
 
@@ -214,7 +228,9 @@ internal enum IntentState
 /// <para><b>The guards of a renewal period (task 405n; uac-r2 2026-12-22).</b> Every part of one (<see cref="RenewalTaskMember.PeriodOf"/>) passes
 /// <see cref="RenewalRightGuard"/> before its claim: one writer per right, and the plan's inputs compared with the ones of now. Other inputs: the part and
 /// the rest of its period are <see cref="IntentState.NotChosen"/> with <see cref="ExecutorCodes.RenewalSuperseded"/>
-/// (<see cref="ExecutorCodes.RenewalInputsNotComparable"/> when the two cannot be compared), and every other intent runs. A
+/// (<see cref="ExecutorCodes.RenewalInputsNotComparable"/>, <see cref="ExecutorCodes.RenewalFactNotCounted"/> or
+/// <see cref="ExecutorCodes.NeighbourOutcomeUnknown"/> when they cannot be compared), and every other intent runs. While the renewal switch is off the
+/// comparison holds nothing back (<see cref="RenewalInputsReader.Decides"/>): the Tasks are created and the answer is one of <see cref="PlanExecutionResult.Reviews"/>. A
 /// finished period (IP's answer, or its row at that read) gets no Task (<see cref="ExecutorCodes.PeriodSettled"/>); one that is open already stays. Then,
 /// just before a Task's create, <see cref="RenewalPeriodTaskGuard"/> looks for the Task the period already has, the proof renews the lease, and the period's
 /// own row is read once more (<see cref="NoTaskCodeOf"/> says what it means). A lease or
@@ -307,6 +323,9 @@ internal sealed class PlanExecutor : IPlanExecutor
         var answers = new Dictionary<(string RuleKey, string Period), PeriodAnswer>();
         var choices = new Dictionary<(string RuleKey, string Period), PeriodChoice>();
 
+        // Task 405n: the renewal periods a person is shown, once each per reason.
+        List<RunDiagnostic>? reviews = null;
+
         // Task 405n: one use of the renewal guard for the whole plan; it holds the right's lease from the first renewal part to the end.
         await using var renewals = _renewals.Begin(request);
         for (var index = 0; index < intents.Count; index++)
@@ -331,7 +350,7 @@ internal sealed class PlanExecutor : IPlanExecutor
                     if (await ChooseSideAsync(request, period, answers.GetValueOrDefault(period), ct).ConfigureAwait(false) is not { } chosen)
                     {
                         outcomes.Add(Outcome(intent, gate, IntentState.Failed, ExecutorCodes.ClaimFault));
-                        return Stop(intents, index, outcomes, owedCode ?? ExecutorCodes.ClaimFault);
+                        return Stop(intents, index, outcomes, owedCode ?? ExecutorCodes.ClaimFault, reviews);
                     }
 
                     choices[period] = choice = chosen;
@@ -362,14 +381,14 @@ internal sealed class PlanExecutor : IPlanExecutor
                 {
                     // A period IP says is settled gets no Task, whatever kind of plan it is: no read is needed for it.
                     pass = isTask && answers.GetValueOrDefault((intent.Rule.RuleKey, periodKey)) is { Standing: IpRenewalPeriodStanding.Settled }
-                        ? new RenewalPass(null, IpRenewalPeriodRowState.Finished, RenewalInputsAnswer.Equal)
+                        ? new RenewalPass(null, new RenewalInputsNow(IpRenewalPeriodRowState.Finished, RenewalInputsAnswer.Equal))
                         : await renewals.PassAsync(intent.Rule.RuleKey, renewalPeriod, [], ct).ConfigureAwait(false);
                 }
                 catch (RenewalGuardUnavailableException unavailable)
                 {
                     outcomes.Add(Outcome(intent, gate, IntentState.Failed, unavailable.Code));
                     if (!request.FinalDelivery)
-                        return Stop(intents, index, outcomes, owedCode ?? unavailable.Code);
+                        return Stop(intents, index, outcomes, owedCode ?? unavailable.Code, reviews);
 
                     // The period is still owed after the last delivery: the rest of the plan runs, then the execution fails (task 405c's rule).
                     owedCode ??= unavailable.Code;
@@ -383,14 +402,12 @@ internal sealed class PlanExecutor : IPlanExecutor
                     continue;
                 }
 
+                if (ReviewOf(pass, intent.Rule.RuleKey, periodKey) is { } review && reviews?.Exists(r => r.RuleKey == review.RuleKey && r.MemberKey == review.MemberKey && r.Code == review.Code) != true)
+                    (reviews ??= []).Add(review);
+
                 if (pass.Proof is null)
                 {
-                    var why = pass switch
-                    {
-                        { Row: IpRenewalPeriodRowState.UnknownOutcome } => ExecutorCodes.PeriodOutcomeUnknown,
-                        { Inputs: RenewalInputsAnswer.NotComparable } => ExecutorCodes.RenewalInputsNotComparable,
-                        _ => ExecutorCodes.RenewalSuperseded,
-                    };
+                    var why = pass.Row == IpRenewalPeriodRowState.UnknownOutcome ? ExecutorCodes.PeriodOutcomeUnknown : CodeOf(pass.Inputs);
                     outcomes.Add(Outcome(intent, gate, IntentState.NotChosen, why));
                     (blockedPeriods ??= []).Add((intent.Rule.RuleKey, periodKey + "/", why, IntentState.NotChosen));
                     continue;
@@ -409,18 +426,18 @@ internal sealed class PlanExecutor : IPlanExecutor
                 (blockedPeriods ??= []).Add((intent.Rule.RuleKey, intent.MemberKey + "/", outcome.Code ?? ExecutorCodes.ClaimRefused, IntentState.Refused));
             owedCode ??= owed;
             if (failed)
-                return Stop(intents, index, outcomes, owedCode ?? outcome.Code ?? ExecutorCodes.HandlerFault);
+                return Stop(intents, index, outcomes, owedCode ?? outcome.Code ?? ExecutorCodes.HandlerFault, reviews);
         }
 
         if (owedCode is not null)
         {
             _logger.LogWarning("[RULES-EXEC] run {RunId}: {Count} intents executed and at least one is still owed ({Code}); the execution fails.",
                 request.RunId, intents.Count, owedCode);
-            return new PlanExecutionResult(PlanExecutionState.Failed, owedCode, outcomes);
+            return new PlanExecutionResult(PlanExecutionState.Failed, owedCode, outcomes, reviews);
         }
 
         _logger.LogInformation("[RULES-EXEC] run {RunId}: {Count} intents executed.", request.RunId, intents.Count);
-        return new PlanExecutionResult(PlanExecutionState.Executed, null, outcomes);
+        return new PlanExecutionResult(PlanExecutionState.Executed, null, outcomes, reviews);
     }
 
     /// <summary>What IP said about a period at this delivery: its standing (null: no answer), or that nobody asked because the handler is off.</summary>
@@ -469,6 +486,29 @@ internal sealed class PlanExecutor : IPlanExecutor
         }
 
         return null;
+    }
+
+    /// <summary>The code of an answer about the plan's inputs that is not "equal".</summary>
+    private static string CodeOf(RenewalInputsAnswer inputs) => inputs switch
+    {
+        RenewalInputsAnswer.NotComparable => ExecutorCodes.RenewalInputsNotComparable,
+        RenewalInputsAnswer.NotComputable => ExecutorCodes.RenewalInputsUnavailable,
+        RenewalInputsAnswer.FactNotCounted => ExecutorCodes.RenewalFactNotCounted,
+        RenewalInputsAnswer.NeighbourUnknown => ExecutorCodes.NeighbourOutcomeUnknown,
+        _ => ExecutorCodes.RenewalSuperseded,
+    };
+
+    /// <summary>
+    /// What a person is shown of one pass, with the rule, the fact's name and the ids of the rows where there are any: every answer but "equal" for a write that goes
+    /// on without the comparison (the renewal switch is off), and the two answers whose rule, fact or rows a person must know. Null: nothing beyond the intent's code.
+    /// </summary>
+    private static RunDiagnostic? ReviewOf(RenewalPass pass, string ruleKey, string period)
+    {
+        var (_, inputs, fact, rows) = pass.Now;
+        if (inputs == RenewalInputsAnswer.Equal || (pass.Proof is null && inputs is not (RenewalInputsAnswer.FactNotCounted or RenewalInputsAnswer.NeighbourUnknown)))
+            return null;
+        return new RunDiagnostic(pass.Proof is null ? RunDiagnostics.RenewalPeriodReviewKind : RunDiagnostics.RenewalInputsReviewKind, RunDiagnosticSeverity.Review,
+            fact?.RuleKey ?? ruleKey, period, fact is null ? null : [fact.Fact], Code: CodeOf(inputs), RowIds: rows);
     }
 
     /// <summary>
@@ -974,11 +1014,11 @@ internal sealed class PlanExecutor : IPlanExecutor
         return space < 0 ? entry : entry[..space];
     }
 
-    private PlanExecutionResult Stop(IReadOnlyList<PlanIntent> intents, int index, List<IntentOutcome> outcomes, string code)
+    private PlanExecutionResult Stop(IReadOnlyList<PlanIntent> intents, int index, List<IntentOutcome> outcomes, string code, IReadOnlyList<RunDiagnostic>? reviews)
     {
         for (var rest = index + 1; rest < intents.Count; rest++)
             outcomes.Add(Outcome(intents[rest], GatePolicy.Effective(intents[rest], _settings), IntentState.NotReached, null));
-        return new PlanExecutionResult(PlanExecutionState.Failed, code, outcomes);
+        return new PlanExecutionResult(PlanExecutionState.Failed, code, outcomes, reviews);
     }
 
     private static IntentOutcome Outcome(PlanIntent intent, ContentGate gate, IntentState state, string? code, Guid? eventId = null) =>

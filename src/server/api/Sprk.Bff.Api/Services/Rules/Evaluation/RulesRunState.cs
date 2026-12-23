@@ -36,10 +36,12 @@ public enum RunDiagnosticSeverity
 /// <param name="Severity">What it asks of a person.</param>
 /// <param name="RuleKey">The rule concerned, when one is.</param>
 /// <param name="MemberKey">The member concerned, when one is.</param>
-/// <param name="MissingFacts">The missing fact names, when the kind is a missing fact.</param>
+/// <param name="MissingFacts">The missing fact names, when the kind is a missing fact; the fact that is not counted, for a renewal period's review (task 405n).</param>
 /// <param name="ActionTypeCode">A not-started diagnostic's start Action type code.</param>
 /// <param name="StageCode">A not-started diagnostic's right stage.</param>
 /// <param name="StartStageCodes">A not-started diagnostic's start stages.</param>
+/// <param name="Code">Task 405n: why a renewal period is shown, an executor code (<c>rules.exec.*</c>).</param>
+/// <param name="RowIds">Task 405n: the renewal rows a person looks at; never what they hold.</param>
 public sealed record RunDiagnostic(
     string Kind,
     RunDiagnosticSeverity Severity,
@@ -48,7 +50,9 @@ public sealed record RunDiagnostic(
     IReadOnlyList<string>? MissingFacts = null,
     string? ActionTypeCode = null,
     string? StageCode = null,
-    IReadOnlyList<string>? StartStageCodes = null);
+    IReadOnlyList<string>? StartStageCodes = null,
+    string? Code = null,
+    IReadOnlyList<Guid>? RowIds = null);
 
 /// <summary>What the executor did with the plan (<see cref="PlanExecutionResult"/>), as the run records it.</summary>
 /// <param name="State">The execution state name, or <c>NothingToExecute</c> when the plan has no intent, or <c>Skipped</c> (task 405a,

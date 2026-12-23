@@ -17,14 +17,14 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
 internal sealed class RenewalWriteProof
 {
     private readonly (Guid Right, Guid Run, string RuleKey, int Period) _for;
-    private readonly IpRenewalRowState _state;
+    private readonly IpRenewalRowState? _state;
     private readonly IReadOnlyDictionary<Guid, string> _taskVersions;
     private readonly Func<CancellationToken, Task> _confirmLease;
     private readonly Func<CancellationToken, Task<IpRenewalPeriodRowState>> _readRow;
     private int _spent;
 
     private RenewalWriteProof(
-        (Guid Right, Guid Run, string RuleKey, int Period) @for, IpRenewalRowState state, IReadOnlyDictionary<Guid, string> taskVersions,
+        (Guid Right, Guid Run, string RuleKey, int Period) @for, IpRenewalRowState? state, IReadOnlyDictionary<Guid, string> taskVersions,
         Func<CancellationToken, Task> confirmLease, Func<CancellationToken, Task<IpRenewalPeriodRowState>> readRow)
     {
         _for = @for;
@@ -34,9 +34,9 @@ internal sealed class RenewalWriteProof
         _readRow = readRow;
     }
 
-    /// <summary>The guard's own factory.</summary>
+    /// <summary>The guard's own factory. <paramref name="state"/> is null while the renewal switch is off: no period is raised then, and nothing reads its state.</summary>
     internal static RenewalWriteProof Give(
-        Guid rightId, Guid runId, string ruleKey, int period, IpRenewalRowState state, IReadOnlyDictionary<Guid, string> taskVersions,
+        Guid rightId, Guid runId, string ruleKey, int period, IpRenewalRowState? state, IReadOnlyDictionary<Guid, string> taskVersions,
         Func<CancellationToken, Task> confirmLease, Func<CancellationToken, Task<IpRenewalPeriodRowState>> readRow) =>
         new((rightId, runId, ruleKey, period), state, taskVersions, confirmLease, readRow);
 
@@ -45,10 +45,10 @@ internal sealed class RenewalWriteProof
     public string VersionOf(Guid taskId) =>
         _taskVersions.TryGetValue(taskId, out var version) ? version : throw new InvalidOperationException("The proof holds no version of this Task.");
 
-    /// <summary>Uses the proof, just before the write it is for: renews the lease and gives IP's row state.</summary>
+    /// <summary>Uses the proof, just before the write it is for: renews the lease and gives IP's row state (null: none was read, so the period itself is not raised with it).</summary>
     /// <exception cref="InvalidOperationException">The proof is for another write, or was used before.</exception>
     /// <exception cref="RenewalGuardUnavailableException">The lease is no longer held, or the lease store cannot be reached.</exception>
-    public async Task<IpRenewalRowState> SpendAsync(Guid rightId, Guid runId, string ruleKey, int period, CancellationToken ct)
+    public async Task<IpRenewalRowState?> SpendAsync(Guid rightId, Guid runId, string ruleKey, int period, CancellationToken ct)
     {
         if (_for != (rightId, runId, ruleKey, period))
             throw new InvalidOperationException("The proof is for another renewal write.");

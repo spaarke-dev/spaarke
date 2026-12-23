@@ -1046,7 +1046,7 @@ public sealed class RaiseRenewalHandlerTests
 
     private static PlanExecutionRequest Request(OutcomePlan plan, IReadOnlyDictionary<string, string>? zones = null, bool finalDelivery = false, bool calendarsRead = true) =>
         new(Run, Action, Right, Family, Release, "settings-1", "corr-405a", plan, FinalDelivery: finalDelivery, OfficeZones: calendarsRead ? zones ?? Zones : null,
-            RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right));
+            RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun());
 
     private static PlanRuleReference Rule() => new() { RuleKey = "EP-PAT-ANNUITY", Version = 3, ContentHash = "sha256:" + new string('0', 64) };
 

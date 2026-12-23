@@ -578,7 +578,7 @@ public sealed class PlanExecutorTests
 
     private static PlanExecutionRequest Request(OutcomePlan plan, Guid run) =>
         new(run, Action, Guid.Parse("40200000-0000-4000-8000-000000000002"), null, "2027.Q1-full-draft", "settings-1", "corr-402", plan,
-            RenewalInputs: RenewalInputsDouble.InputsOf(plan, Guid.Parse("40200000-0000-4000-8000-000000000002")));
+            RenewalInputs: RenewalInputsDouble.InputsOf(plan, Guid.Parse("40200000-0000-4000-8000-000000000002")), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun());
 
     private static Guid RunOf(int i) => Guid.Parse($"40200000-0000-4000-8000-0000000001{i:D2}");
 

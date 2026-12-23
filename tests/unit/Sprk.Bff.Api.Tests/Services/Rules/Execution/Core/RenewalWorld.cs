@@ -74,6 +74,11 @@ internal sealed class RenewalWorld : IEngineEventCreator
         }
 
         _standing = new Integration.DataMutation.Ip.IpRenewalDecisionWriterTests.StandingRecords(Records, RecordWriter);
+        Lease.Renewed = id =>
+        {
+            if (id == RenewalRightGuard.LeaseIdOf(RightId))
+                Log.Add("renew");
+        };
         Entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
         Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns(async (QueryExpression q, CancellationToken _) =>
@@ -122,7 +127,7 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     public ExpiringLease Lease { get; } = new();
 
-    /// <summary>What happened, in order: the reads by kind, "facts", "create", "w3 write".</summary>
+    /// <summary>What happened, in order: the reads by kind, "facts", "renew" (the right's own lease), "create", "w3 write".</summary>
     public List<string> Log { get; } = [];
 
     /// <summary>Runs before a query answers: another run, or a fault.</summary>
@@ -133,6 +138,9 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     /// <summary>Runs after the inputs were read, before they are compared.</summary>
     public Func<Task>? AfterInputs { get; set; }
+
+    /// <summary>The renewal switch, for the handler and for the comparison of the inputs alike.</summary>
+    public bool SwitchedOn { get; set; } = true;
 
     /// <summary>The right's grant date, the one fact these tests change.</summary>
     public LocalDate Grant { get; set; } = OldGrant;
@@ -154,10 +162,11 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     public PlanExecutionRequest RequestOf(MadePlan plan, Guid run, bool finalDelivery = false) =>
         new(run, Guid.Parse(plan.Plan.Source!.ActionId), RightId, Family, plan.Plan.Release!, "settings-1", "corr-405n", plan.Plan,
-            FinalDelivery: finalDelivery, OfficeZones: RenewalGuards.Zones, RenewalInputs: plan.Inputs);
+            FinalDelivery: finalDelivery, OfficeZones: RenewalGuards.Zones, RenewalInputs: plan.Inputs,
+            Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun());
 
     public PlanExecutor Executor(IReadOnlyList<IOutcomeHandler>? handlers = null) => RenewalGuards.Executor(
-        new OutcomeHandlerRegistry(handlers ?? [Raise(), new CreateTaskHandler()]), this,
+        new OutcomeHandlerRegistry(handlers ?? [Raise(SwitchedOn), new CreateTaskHandler()]), this,
         entities: Entities.Object, inputs: new Inputs(this), lease: Lease, tasks: Entities.Object);
 
     public RenewalRightGuard Guard() => RenewalGuards.Guard(Entities.Object, new Inputs(this), Lease);
@@ -260,9 +269,9 @@ internal sealed class RenewalWorld : IEngineEventCreator
 
     /// <summary>The inputs as they are now, from the world: the real rows, and the fact these tests change.</summary>
     private sealed class Inputs(RenewalWorld world) : RenewalInputsReader(
-        world.Entities.Object, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, NullLogger<RenewalInputsReader>.Instance)
+        world.Entities.Object, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(world.SwitchedOn), NullLogger<RenewalInputsReader>.Instance)
     {
-        public override async Task<RenewalInputsRead?> ReadAsync(PlanExecutionRequest request, CancellationToken ct)
+        protected override async Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, Sprk.Bff.Api.Services.Rules.Facts.FactCaller caller, CancellationToken ct)
         {
             world.Log.Add("facts");
             if (world.InputsFault is { } fault)
@@ -278,6 +287,9 @@ internal sealed class RenewalWorld : IEngineEventCreator
     // ── State ──
 
     public Entity Renewal => Renewals.Values.Single();
+
+    /// <summary>The row of one period.</summary>
+    public Entity RenewalOf(int period) => Renewals[Spaarke.Dataverse.Ip.IpRenewalRowId.RowIdOf(RightId, null, period)];
 
     public DateTime? DueOnRow => Renewals.Values.SingleOrDefault()?.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.DueDateColumn);
 
@@ -435,6 +447,9 @@ internal sealed class ExpiringLease : IScheduledJobLease
     /// <summary>The store cannot be reached for this operation and lease id.</summary>
     public Func<string, string, bool>? Fails { get; set; }
 
+    /// <summary>Runs at every renewal, with its lease id.</summary>
+    public Action<string>? Renewed { get; set; }
+
     public void Advance(TimeSpan by) => _now += by;
 
     public bool IsHeld(string id) => _held.TryGetValue(id, out var lease) && lease.Until > _now;
@@ -452,6 +467,7 @@ internal sealed class ExpiringLease : IScheduledJobLease
     public Task<bool> RenewAsync(string jobId, string token, TimeSpan duration, CancellationToken cancellationToken)
     {
         Called("renew", jobId);
+        Renewed?.Invoke(jobId);
         if (!IsHeld(jobId) || _held[jobId].Token != token)
             return Task.FromResult(false);
         _held[jobId] = (token, _now + duration);
