@@ -1,5 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
@@ -14,6 +15,7 @@ using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -257,6 +259,42 @@ public sealed class RenewalTaskCloseGuardPathTests
     public async Task RefileCore_NoReader_Refuses() =>
         (await Refile($$"""{ "statuscode": {{EventStatusCode.Completed}} }""", app: null)).OwnerRefusal!.RefusalCode
             .Should().Be(RenewalTaskCloseGuard.CheckUnavailableCode);
+
+    [Theory(DisplayName = "405b: the child-record update core hands the host's own switch to the check: on, a renewal Task set to Completed is refused; off, it is the caller's own PATCH and its stamps are never read")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChildRecordUpdate_FollowsTheHostsSwitch(bool renewalsOn)
+    {
+        Stored(RenewalStampReads.RenewalDue);
+        _stamps.RenewalsOn = renewalsOn;
+        _user.Setup(u => u.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string path, CancellationToken _) => Ok(path.StartsWith("EntityDefinitions(LogicalName='sprk_event')?", StringComparison.Ordinal)
+                ? """{ "EntitySetName": "sprk_events", "PrimaryIdAttribute": "sprk_eventid" }"""
+                : """{ "value": [] }"""));
+        _user.Setup(u => u.PatchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(Ok("{}"));
+        var http = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection()
+                .AddLogging()
+                .AddSingleton(_user.Object)
+                .AddSingleton(Mock.Of<IRecordOwnershipResolver>())
+                .AddSingleton(new StampWorld().Restamper)
+                .AddSingleton(SecureChildReconcilerFixtures.OverEmptyWorld())
+                .AddSingleton(App())
+                .AddSingleton(_stamps.Renewals)
+                .BuildServiceProvider(),
+        };
+
+        var reply = await new DecisionRouteCores().UpdateChildAsync(
+            http, Event, Row, JsonSerializer.SerializeToElement(new { statuscode = EventStatusCode.Completed }), CancellationToken.None);
+
+        reply.Status.Should().Be(renewalsOn ? 409 : 204);
+        _user.Verify(u => u.PatchAsync(It.Is<string>(p => p.StartsWith($"sprk_events({Row:D})", StringComparison.Ordinal)), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            renewalsOn ? Times.Never() : Times.Once());
+        _stamps.Asked.Should().HaveCount(renewalsOn ? 1 : 0);
+
+        static DataverseUserResponse Ok(string json) => DataverseUserResponse.Ok(200, JsonDocument.Parse(json).RootElement.Clone());
+    }
 
     // ── The switch (uac-r2, 2026-12-22) ──
 

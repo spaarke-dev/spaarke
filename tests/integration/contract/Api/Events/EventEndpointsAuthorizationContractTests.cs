@@ -1174,6 +1174,12 @@ public class EventEndpointsAuthorizationContractTests
             _client = _app.GetTestClient();
         }
 
+        /// <summary>The status codes a named route declares (its OpenAPI answers).</summary>
+        public IEnumerable<int> DeclaredStatuses(string routeName) =>
+            _app!.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+                .Single(e => e.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName == routeName)
+                .Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Http.Metadata.IProducesResponseTypeMetadata>().Select(m => m.StatusCode);
+
         public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, bool authenticated = true, bool withToken = true)
         {
             if (authenticated)

@@ -438,6 +438,14 @@ public sealed class EventRoutesContractBaselineTests
         NotCompleted(host);
     }
 
+    [Fact(DisplayName = "405b: the complete route declares every status it answers a renewal Task with")]
+    public async Task Complete_DeclaresItsRenewalAnswers()
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+
+        host.DeclaredStatuses("CompleteEvent").Should().Contain([409, 503]).And.OnlyHaveUniqueItems();
+    }
+
     [Theory(DisplayName = "405b access first: a renewal Task the caller cannot read, or cannot write, answers exactly as an ordinary event, and its stamps are never read")]
     [InlineData(false)]
     [InlineData(true)]

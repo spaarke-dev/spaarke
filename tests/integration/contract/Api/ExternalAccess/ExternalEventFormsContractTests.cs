@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
@@ -844,6 +845,17 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
 
         (await Code(response, "errorCode")).Should().Be("rules.close.use_closure_route");
         _fixture.Data.EventUpdates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b: the external PATCH declares the statuses it answers a renewal Task with")]
+    public void Patch_DeclaresItsRenewalAnswers()
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        var patch = _fixture.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+            .Single(e => e.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName == "UpdateExternalEvent");
+
+        patch.Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Http.Metadata.IProducesResponseTypeMetadata>().Select(m => m.StatusCode)
+            .Should().Contain([409, 503]);
     }
 
     [Fact(DisplayName = "405b switch off: the external PATCH completes a renewal Task as before, and its stamps are never read")]
