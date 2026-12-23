@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
@@ -34,7 +35,8 @@ internal sealed class ReminderSweepOptions
 
 /// <summary>The tenant's reminder settings (settings schema <c>reminders</c>) and its notice groups.</summary>
 internal sealed record ReminderSettings(
-    ParametersPeriod Horizon, bool DigestLowUrgency, ParametersDelivery DefaultDelivery, IReadOnlySet<string> SuppressedSets, NoticeGroupSettings NoticeGroups);
+    ParametersPeriod Horizon, bool DigestLowUrgency, ParametersDelivery DefaultDelivery, IReadOnlySet<string> SuppressedSets, NoticeGroupSettings NoticeGroups,
+    TaskAssigneeSettings? Assignees = null);
 
 /// <summary>Whether reminders may be sent now: the settings when they may, else the code of the switch that stopped them.</summary>
 internal sealed record ReminderSwitchState(ReminderSettings? Settings, string? ReasonCode);
@@ -95,7 +97,8 @@ internal static class ReminderSwitch
         try
         {
             return new ReminderSwitchState(
-                new ReminderSettings(horizon, digest, delivery, suppressed.ToHashSet(StringComparer.Ordinal)!, DocketingRunSettingsLoader.NoticeGroupsOf(settings)), null);
+                new ReminderSettings(horizon, digest, delivery, suppressed.ToHashSet(StringComparer.Ordinal)!, DocketingRunSettingsLoader.NoticeGroupsOf(settings),
+                    DocketingRunSettingsLoader.AssigneesOf(settings)), null);
         }
         catch (DocketingSettingsUnavailableException)
         {

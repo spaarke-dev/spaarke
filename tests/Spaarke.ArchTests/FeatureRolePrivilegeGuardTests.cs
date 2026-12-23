@@ -1880,6 +1880,27 @@ public class FeatureRolePrivilegeGuardTests
         ["sprk_docketreminder"] = "spaarke-rules-engine-r1: scripts/rules/Deploy-RulesReminderTable.ps1 creates it in task 700, with the owner's go.",
     };
 
+    /// <summary>Writer-only tables in the solution whose owner team's Read is not declared. <paramref name="ownedByTeam"/>: the ones the restricted-content team owns.</summary>
+    internal static List<string> OwnerReadMissing(IEnumerable<string> ownedByTeam, ISet<string> entities, ISet<string> declared) =>
+        [.. ownedByTeam.Where(t => entities.Contains(t) && !declared.Contains(t))];
+
+    [Fact(DisplayName = "412: once the reminder table is in the solution source, its owner team's Read is declared (else no delivery can be logged)")]
+    public void TheReminderTablesOwnerTeam_MayReadItOnceItIsLive()
+    {
+        var table = Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.RulesReminderTable;
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "config", "restricted-content-owner-role.json")));
+        var declared = doc.RootElement.GetProperty("tables").EnumerateArray().Select(t => t.GetProperty("logicalName").GetString()!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        Assert.Contains(table, WriterOnlyTables());
+        Assert.Empty(OwnerReadMissing([table], EntityNames(SolutionsDirectory), declared));
+
+        // Must fire once it is exported without the entry; must not fire with it.
+        var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_DocketReminder" };
+        Assert.Equal([table], OwnerReadMissing([table], live, declared.Where(t => t != table).ToHashSet(StringComparer.OrdinalIgnoreCase)));
+        Assert.Empty(OwnerReadMissing([table], live, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { table }));
+    }
+
     [Fact(DisplayName = "Correction rows, native write hardening: the role files and the ruled changes agree with the writer-only registry, outside the baseline")]
     public void WriterOnlyTablesHaveNoNativeWritesOutsideTheBaseline()
     {

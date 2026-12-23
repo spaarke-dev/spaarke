@@ -69,7 +69,9 @@ public sealed class ReminderSweepJob : IScheduledJob
 
         return new JobRunResult(
             Success: run.Failed == 0,
-            ErrorMessage: run.Failed == 0 ? null : $"reminder.retry: {run.Failed} Task(s) are retried by the next run.",
+            ErrorMessage: run.Failed == 0 ? null
+                : run.Ran ? $"reminder.retry: {run.Failed} Task(s) are retried by the next run."
+                : $"{run.SwitchCode}: the run could not start; the next run tries again.",
             ProcessedItems: run.Queued,
             Duration: _time.GetElapsedTime(started),
             ResultJson: result);

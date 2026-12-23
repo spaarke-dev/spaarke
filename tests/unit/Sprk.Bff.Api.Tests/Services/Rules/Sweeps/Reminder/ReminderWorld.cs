@@ -40,20 +40,24 @@ internal sealed class ReminderWorld
             {
                 RowReads++;
                 OnRowRead?.Invoke();
+                if (TableMissing)
+                    return Task.FromException<EntityCollection>(Fault(0x80041102, "The entity was not found."));
                 var tasks = q.Criteria.Conditions.Single(c => c.AttributeName == ReminderStore.EventColumn).Values.Cast<Guid>().ToHashSet();
+                var state = (int)q.Criteria.Conditions.Single(c => c.AttributeName == "statecode").Values.Single();
                 var app = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "createdby").Values.Single();
                 return Task.FromResult(new EntityCollection(Rows
                     .Where(r => tasks.Contains(r.GetAttributeValue<EntityReference>(ReminderStore.EventColumn).Id)
-                                && r.GetAttributeValue<EntityReference>("createdby").Id == app).Take(q.TopCount!.Value).ToList()));
+                                && r.GetAttributeValue<EntityReference>("createdby").Id == app && r.GetAttributeValue<OptionSetValue>("statecode").Value == state)
+                    .Take(q.TopCount!.Value).Select(r => Project(r, q.ColumnSet)).ToList()));
             });
         Base.Dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == ReminderStore.Table), It.IsAny<CancellationToken>()))
             .Returns<Entity, CancellationToken>((row, _) =>
             {
                 if (Rows.Any(r => KeyOf(r) == KeyOf(row)))
                 {
-                    return Task.FromException<Guid>(new InvalidOperationException("Dataverse create failed",
-                        new System.ServiceModel.FaultException<OrganizationServiceFault>(
-                            new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040237) }, new System.ServiceModel.FaultReason("duplicate"))));
+                    // An alternate key's clash, not a duplicate primary id's (0x80040237); an inactive row still holds its key.
+                    KeyClashes++;
+                    return Task.FromException<Guid>(new InvalidOperationException("Dataverse create failed", Fault(0x80060892, "key clash")));
                 }
 
                 return Task.FromResult(Add(row).Id);
@@ -66,6 +70,8 @@ internal sealed class ReminderWorld
                 return Task.CompletedTask;
             });
         Owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Owner);
+        Base.ContactStore.Setup(s => s.GetContactAsync(It.Is<Guid>(id => id == FailContactRead), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("Simulated contact read fault"));
         SetReminders(("P7D", ParametersDelivery.InApp, "assignedParalegal1"));
     }
 
@@ -76,6 +82,15 @@ internal sealed class ReminderWorld
 
     /// <summary>How often the reminder table was read.</summary>
     public int RowReads { get; private set; }
+
+    /// <summary>The contact whose read faults.</summary>
+    public Guid? FailContactRead { get; set; }
+
+    /// <summary>How often a create was refused by the unique key.</summary>
+    public int KeyClashes { get; private set; }
+
+    /// <summary>The table is not in this environment.</summary>
+    public bool TableMissing { get; set; }
 
     /// <summary>Runs when the reminder table is read (something changes while a delivery is running).</summary>
     public Action? OnRowRead { get; set; }
@@ -126,6 +141,24 @@ internal sealed class ReminderWorld
                 ["sprk_assignedparalegal1"] = new EntityReference("contact", MissWorld.ParalegalContact),
                 ["sprk_assignedattorney1"] = new EntityReference("contact", MissWorld.ContactA),
             });
+
+    /// <summary>Maps DOCKETING_TEAM to a notice group with these members.</summary>
+    public void SetGroup(params (Guid User, bool Disabled)[] members)
+    {
+        var team = Guid.Parse("41200000-0000-4000-8000-0000000000d1");
+        SettingsBody = SettingsBody.TrimEnd()[..^1] + ",\"noticeGroups\":{\"groups\":[{\"role\":\"DOCKETING_TEAM\",\"teamId\":\"" + team + "\"}]}}";
+        Base.Dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "team"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection([new Entity("team", team)
+            {
+                ["name"] = "Docketing notices", ["teamtype"] = new OptionSetValue(1), ["isdefault"] = false, ["systemmanaged"] = false,
+            }]));
+        Base.Dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "systemuser"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new EntityCollection(members.Select(m => new Entity("systemuser", m.User)
+            {
+                ["isdisabled"] = m.Disabled,
+                ["accessmode"] = new OptionSetValue(0),
+            }).ToList()));
+    }
 
     public Entity AddTask(DateOnly due, string member = RecommendedMember, Guid? creator = null) =>
         Base.AddTask(due, member: member, ruleKey: Rule, version: 1, creator: creator);
@@ -234,14 +267,14 @@ internal sealed class ReminderWorld
     /// <summary>One sweep run at <paramref name="now"/>; the jobs it queued are in <see cref="MissWorld.Submitted"/>.</summary>
     public async Task<ReminderSweepRun> SweepAsync(DateTimeOffset now)
     {
-        using var scope = Services(now).CreateScope();
+        using var scope = Services(new FakeTimeProvider(now)).CreateScope();
         return await scope.ServiceProvider.GetRequiredService<ReminderSweepService>().RunAsync("corr-412", CancellationToken.None);
     }
 
     /// <summary>Runs one queued job, as the processor does (a new scope).</summary>
     public async Task<JobOutcome> RunAsync(JobContract job, DateTimeOffset now)
     {
-        using var scope = Services(now).CreateScope();
+        using var scope = Services(new FakeTimeProvider(now)).CreateScope();
         return await new ReminderDeliveryJobHandler(scope.ServiceProvider, new FakeTimeProvider(now), NullLogger<ReminderDeliveryJobHandler>.Instance)
             .ProcessAsync(job, CancellationToken.None);
     }
@@ -283,11 +316,14 @@ internal sealed class ReminderWorld
         }
     }
 
-    private ServiceProvider Services(DateTimeOffset now)
+    /// <summary>The scopes the scheduled job runs in.</summary>
+    public IServiceScopeFactory Scopes(TimeProvider time) => Services(time).GetRequiredService<IServiceScopeFactory>();
+
+    private ServiceProvider Services(TimeProvider time)
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<TimeProvider>(new FakeTimeProvider(now));
+        services.AddSingleton(time);
         services.AddSingleton(Base.Dataverse.Object);
         services.AddSingleton(Owners.Object);
         services.AddSingleton(Base.Cursor);
@@ -316,9 +352,23 @@ internal sealed class ReminderWorld
     {
         row.Id = Guid.NewGuid();
         row["createdby"] = new EntityReference("systemuser", MissWorld.App);
+        row["statecode"] = new OptionSetValue(0);
+        row["statuscode"] = new OptionSetValue(1);
         row["modifiedon"] = new DateTime(2027, 3, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(Rows.Count);
         Rows.Add(row);
         return row;
+    }
+
+    private static System.ServiceModel.FaultException<OrganizationServiceFault> Fault(uint code, string text) =>
+        new(new OrganizationServiceFault { ErrorCode = unchecked((int)code) }, new System.ServiceModel.FaultReason(text));
+
+    /// <summary>Only the requested columns, as Dataverse answers: a column the read leaves out is absent.</summary>
+    private static Entity Project(Entity row, ColumnSet columns)
+    {
+        var copy = new Entity(row.LogicalName, row.Id);
+        foreach (var (column, value) in row.Attributes.Where(a => columns.Columns.Contains(a.Key)))
+            copy[column] = value;
+        return copy;
     }
 
     private static (Guid, string, DateTime, string) KeyOf(Entity row) => (

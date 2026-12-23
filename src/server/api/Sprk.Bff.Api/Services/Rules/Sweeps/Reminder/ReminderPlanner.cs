@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 
@@ -17,7 +18,7 @@ internal static class ReminderQuery
     [
         EngineEventColumns.Source, .. EngineEventColumns.RequiredStamps, .. EngineTaskRow.CreatorColumns, EngineEventColumns.OfficeTimeZone,
         EventStateColumns.StatusCode, EventStateColumns.StateCode, EventStateColumns.DueDate, EngineEventColumns.ConfirmationState,
-        EngineEventColumns.MemberKey, EngineEventColumns.SourceAction, EngineEventColumns.IntentKey,
+        EngineEventColumns.MemberKey, .. MissQuery.SlotColumns, EngineEventColumns.SourceAction, EngineEventColumns.IntentKey,
 
         // The origin check of the recipients (EngineTaskOrigin) reads it.
         Execution.Outcomes.Events.CreateTaskHandler.TypeCodeColumn,
@@ -174,9 +175,12 @@ internal sealed class ReminderPlanner
         var rule = content is null ? null : ReminderResolver.RuleOf(
             content, task.GetAttributeValue<string>(EngineEventColumns.RuleKey), task.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
             task.GetAttributeValue<string>(EngineEventColumns.MemberKey));
-        return new TaskReminderPlan(task, due, rule is null
-            ? ReminderPlan.Empty(RuleUnresolvedCode)
-            : ReminderResolver.Plan(rule, settings, rows, due, today, now, office), office);
+        if (rule is null)
+            return new TaskReminderPlan(task, due, ReminderPlan.Empty(RuleUnresolvedCode), office);
+        var slotRoles = MissNotifier.SlotContacts(task).Count == 0 ? null : ReminderResolver.SlotRolesOf(TaskAssigneeRoles.Effective(
+            task.GetAttributeValue<string>(Execution.Outcomes.Events.CreateTaskHandler.TypeCodeColumn), task.GetAttributeValue<string>(EngineEventColumns.RuleKey),
+            rule.Assignees, settings.Assignees ?? TaskAssigneeSettings.None));
+        return new TaskReminderPlan(task, due, ReminderResolver.Plan(rule, settings, rows, due, today, now, office, slotRoles), office);
     }
 
     private async Task<(ReleaseBundleContent? Content, bool Unavailable)> ContentOfAsync(string? releaseId, CancellationToken ct)

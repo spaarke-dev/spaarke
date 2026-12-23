@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
@@ -8,6 +9,9 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
+
+/// <summary>The reminder table is not in this environment. Its own type, so the run and the job report the code and not only a type name.</summary>
+internal sealed class ReminderTableMissingException(Exception inner) : Exception(ReminderStore.TableMissingCode, inner);
 
 /// <summary>
 /// spaarke-rules-engine-r1 task 412: the one reader and writer of <c>sprk_docketreminder</c> (docs/data-model/sprk_docketreminder.md). Ids,
@@ -38,6 +42,13 @@ internal sealed class ReminderStore
     internal const int ChannelInApp = 100000000;
 
     internal const string OwnerUnresolvedCode = "reminder.log.owner_unresolved";
+    internal const string TableMissingCode = "reminder.table_missing";
+
+    private const int StateInactive = 1;
+    private const int StatusInactive = 2;
+
+    /// <summary>Dataverse QueryBuilderNoEntity (0x80041102): the queried table does not exist.</summary>
+    private const int NoEntityErrorCode = unchecked((int)0x80041102);
 
     /// <summary>
     /// This many rows or more is never a complete answer (a missing Suppress or log row would send): the Tasks are read again in two halves, and
@@ -69,8 +80,17 @@ internal sealed class ReminderStore
         query.Criteria.AddCondition(EventColumn, ConditionOperator.In, tasks.Cast<object>().ToArray());
         query.Criteria.AddCondition(RunRecorder.CreatedByColumn, ConditionOperator.Equal, app);
         query.Criteria.AddCondition(EventStateColumns.StateCode, ConditionOperator.Equal, 0);
-        var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities
-                   ?? throw new InvalidOperationException("The reminder row read returned no collection.");
+        EntityCollection? answer;
+        try
+        {
+            answer = await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsTableMissing(ex))
+        {
+            throw new ReminderTableMissingException(ex);
+        }
+
+        var rows = answer?.Entities ?? throw new InvalidOperationException("The reminder row read returned no collection.");
         if (rows.Count >= MaxRows)
         {
             if (tasks.Count == 1)
@@ -109,9 +129,9 @@ internal sealed class ReminderStore
         {
             await _dataverse.CreateAsync(row, ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (OutboxService.IsDuplicateRow(ex))
+        catch (Exception ex) when (DataverseServiceClientImpl.IsAlternateKeyDuplicate(ex) || OutboxService.IsDuplicateRow(ex))
         {
-            // Another run logged it first: the unique key holds one row per reminder.
+            // Another run logged it first: the unique key holds one row per reminder (this row has no id of its own, so it is the KEY that clashes).
         }
 
         return true;
@@ -125,6 +145,28 @@ internal sealed class ReminderStore
             [DeliveryJobIdColumn] = jobId.ToString("D"),
             [ChannelColumn] = new OptionSetValue(ChannelInApp),
         }, ct);
+
+    /// <summary>
+    /// Ends a snooze whose person may not be told now (no access, no longer a recipient, disabled): the row is made inactive, so the reminder
+    /// itself judges that person again and can fall back. Marked delivered instead, it would silence the reminder for everyone.
+    /// </summary>
+    internal Task EndSnoozeAsync(Guid row, CancellationToken ct) =>
+        _dataverse.UpdateAsync(Table, row, new Dictionary<string, object>
+        {
+            [EventStateColumns.StateCode] = new OptionSetValue(StateInactive),
+            [EventStateColumns.StatusCode] = new OptionSetValue(StatusInactive),
+        }, ct);
+
+    private static bool IsTableMissing(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is FaultException<OrganizationServiceFault> { Detail.ErrorCode: NoEntityErrorCode })
+                return true;
+        }
+
+        return false;
+    }
 
     /// <summary>The ONE owner question of this table: the customer's restricted-content owner team (uac-r2 ruling 2026-12-22).</summary>
     internal static RecordOwnershipContext OwnerQuestionOf() => RecordOwnershipContext.ForRulesReminder();

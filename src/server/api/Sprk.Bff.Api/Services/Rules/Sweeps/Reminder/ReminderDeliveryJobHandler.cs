@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 
@@ -35,6 +36,7 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
     internal const string PlanUnavailableCode = "reminder.plan_unavailable";
     internal const string RecipientFaultCode = "reminder.recipient_fault";
     internal const string FaultCode = "reminder.fault";
+    internal const string ReassignedCode = "reminder.reassigned";
 
     internal const string HoldKeyPrefix = "rules:reminder:hold:";
 
@@ -101,7 +103,7 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
             // The type only: a message can name a column value.
             _logger.LogWarning("[RULES-REMINDER] Task {TaskId}, reminder {Offset}: the delivery faulted ({ExceptionType}); retried.",
                 payload.TaskId, payload.Offset, ex.GetType().Name);
-            return JobOutcome.Failure(job.JobId, JobType, FaultCode, job.Attempt, watch.Elapsed);
+            return JobOutcome.Failure(job.JobId, JobType, ex is ReminderTableMissingException ? ReminderStore.TableMissingCode : FaultCode, job.Attempt, watch.Elapsed);
         }
     }
 
@@ -169,8 +171,10 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
                 if (result.HeldBack)
                     return null;
 
-                // Settled either way: a person who may no longer read the Task is not asked again on every run.
-                await store.MarkSnoozeDeliveredAsync(snooze.RowId, job.JobId, now, ct).ConfigureAwait(false);
+                if (result.Delivered > 0)
+                    await store.MarkSnoozeDeliveredAsync(snooze.RowId, job.JobId, now, ct).ConfigureAwait(false);
+                else
+                    await store.EndSnoozeAsync(snooze.RowId, ct).ConfigureAwait(false);
                 return null;
             }
 
@@ -200,6 +204,10 @@ public sealed class ReminderDeliveryJobHandler : IJobHandler
             if (again is null || again.DueDate != due)
                 return false;
             var latest = again.Plan ?? throw new InvalidOperationException(PlanUnavailableCode);
+
+            // Reassigned while this delivery runs: the recipients are out of date, so the job is retried with the new ones.
+            if (!MissNotifier.SlotContacts(again.Task).SequenceEqual(MissNotifier.SlotContacts(planned.Task)))
+                throw new InvalidOperationException(ReassignedCode);
             return snooze is not null
                 ? latest.Snoozes.Any(s => s.Offset == snooze.Offset && s.Person == user && s.Until == snooze.Until)
                 : latest.Due.FirstOrDefault(d => d.Offset == payload.Offset) is { } still && !still.SnoozedBy.Contains(user);

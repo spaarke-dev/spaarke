@@ -4,7 +4,7 @@
 > **Last Updated**: 2026-12-22
 > **Status**: Specified and scripted. **Not live anywhere.** Task 700 applies it, with the owner's go.
 > **Script**: `scripts/rules/Deploy-RulesReminderTable.ps1` (idempotent, additive; `-PlanOnly`, `-WhatIf`, `-Apply`, `-Verify`). Proof: `tests/scripts/Deploy-RulesReminderTable.Tests.ps1` (in-memory Dataverse, 23 tests).
-> **Reader and writer**: the reminder dispatch sweep and its delivery job handler (task 412). Nothing reads or writes the table yet.
+> **Reader and writer**: `ReminderStore`, used by the reminder sweep and its delivery job (task 412, built, off by default). It runs only after task 700 has applied the table; without it a run fails with `reminder.table_missing`.
 
 ## Purpose
 
@@ -89,7 +89,7 @@ The four key columns are created application-required (what a create body honour
 
 The Task relationship is not parental: only delete cascades. The BFF sets the row's owner itself (see Security), so a Task reassign or share never cascades onto the reminder rows.
 
-`statecode` and `statuscode` keep the platform defaults and carry no reminder meaning.
+`statecode` and `statuscode` keep the platform values. The sweep reads **active** rows only. It makes a Snooze row inactive when that person may not be told at the snoozed time (no access, no longer a recipient), so the reminder itself judges them again and can fall back. An inactive row still holds its key: the snooze route must reactivate that row, not create a second one.
 
 No form, view, ribbon, plugin, business rule, calculated or rollup column, or flow (ADR-002).
 
@@ -112,5 +112,5 @@ No form, view, ribbon, plugin, business rule, calculated or rollup column, or fl
 | To | What |
 |---|---|
 | Task 412 (reminder dispatch sweep) | The entity set `sprk_docketreminders`, the key name and columns, the kind and channel values above, the owner resolution, the census entries and the `RecordTableRules` registration. A reminder's offset is the canonical period string. The due date is the Task's `sprk_duedate` (date only). |
-| Task 700 (live apply) | Run `-PlanOnly`, then `-WhatIf`, then `-Apply` twice (the second run must create nothing), then `-Verify`. Grant the table privileges above. Each live step needs the owner's yes. |
+| Task 700 (live apply) | Run `-PlanOnly`, then `-WhatIf`, then `-Apply` twice (the second run must create nothing), then `-Verify`. `-Verify` does **not** check the table type (standard), the descriptions, the security roles or the privileges: check those by hand. Turning the sweep on is a separate owner decision with its own conditions (`notes/task-412-design-decisions.md`). Grant the table privileges above. Each live step needs the owner's yes. |
 | Task 016 | M8 is settled by the owner's ruling. Measure it only if the owner asks for the numbers. |

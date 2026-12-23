@@ -131,7 +131,7 @@
 
   <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 412. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.
 Completed 2026-12-22; ships off. Decisions, review outcome and known limits: notes/task-412-design-decisions.md. Out of scope and filed: #4472 (no rule names a reminder set, so nothing is sent), #4473 (snooze, suppress and override routes), #4477 (no app displays rules notices, so a delivered reminder is never seen).
-rework: fix-round-2 task 412</notes>
+rework: fix-round-3 task 412</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

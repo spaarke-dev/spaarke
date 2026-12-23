@@ -1,6 +1,7 @@
 using FluentAssertions;
 using NodaTime;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 using Xunit;
@@ -176,6 +177,26 @@ public sealed class ReminderResolverTests
         plan.Due.Select(d => (d.Offset, d.Reminders.Single().RecipientRole)).Should().BeEquivalentTo([("P7D", Attorney), ("P14D", Paralegal)]);
         plan.Counts.Should().Contain(ReminderResolver.SupersededCode, 2);
         On(new DateOnly(2027, 3, 5), Rule(false, R("P14D"), R("P7D")), rows: Log("P7D")).Due.Should().BeEmpty("a sent nearer one settles the older");
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 ruling): the roles that filled a Task's slots are its map's, and the default ones when the map leaves Assigned To out")]
+    public void TheSlotRoles_FollowTheMapAndTheDefault()
+    {
+        ReminderResolver.SlotRolesOf(null).Should().BeEquivalentTo("assignedToInternal", Attorney);
+        ReminderResolver.SlotRolesOf(new TaskAssigneeCodes("assignedAttorney2", null, Paralegal)).Should().BeEquivalentTo("assignedAttorney2", Paralegal);
+        ReminderResolver.SlotRolesOf(new TaskAssigneeCodes(null, Paralegal, null)).Should().BeEquivalentTo(Paralegal, "assignedToInternal", Attorney);
+    }
+
+    [Fact(DisplayName = "412 (uac-r2 ruling): for an assigned Task, slot roles become the current assignees, once; other roles stay; an added reminder without a role goes to the assignees")]
+    public void AnAssignedTask_IsRemindedThroughItsSlots()
+    {
+        var slots = ReminderResolver.SlotRolesOf(new TaskAssigneeCodes(Attorney, Paralegal, null));
+        string[] Told(RuleReminders rule, params ReminderRow[] rows) =>
+            [.. ReminderResolver.Plan(rule, Settings(), rows, Due, Due, Noon(Due), NewYork, slots).Due.SelectMany(d => d.Reminders).Select(r => r.RecipientRole)];
+
+        Told(Rule(false, R("P7D"), R("P7D", role: Paralegal))).Should().Equal(ReminderResolver.AssigneesRole);
+        Told(Rule(false, R("P7D", role: "DOCKETING_TEAM"))).Should().BeEquivalentTo("DOCKETING_TEAM", ReminderResolver.AssigneesRole);
+        Told(Rule(false), Row(ReminderRowKind.Override, "P7D", ReminderResolver.TaskKey)).Should().Equal(ReminderResolver.AssigneesRole);
     }
 
     [Fact(DisplayName = "412: an Override adds a reminder or changes its recipient; for a Mandatory rule the rule's own recipient stays")]

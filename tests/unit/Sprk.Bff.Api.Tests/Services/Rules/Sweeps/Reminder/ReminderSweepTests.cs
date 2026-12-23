@@ -565,12 +565,20 @@ public sealed class ReminderSweepTests
         run.Queued.Should().Be(1);
     }
 
-    [Fact(DisplayName = "412: a release that cannot be read now is a retry, never 'nothing due'; a member missing from it is counted")]
-    public async Task AnUnreadableRelease_IsRetried()
+    [Theory(DisplayName = "412: a release that cannot be read now, or is broken, is a retry, never 'nothing due'; a member missing from it is counted")]
+    [InlineData((int)ReleaseContentState.Pending)]
+    [InlineData((int)ReleaseContentState.Broken)]
+    public async Task AnUnreadableRelease_IsRetried(int state)
     {
         _world.AddTask(Due);
-        _world.Release = new ReleaseContentRead(ReleaseContentState.Pending);
-        (await _world.SweepAsync(Noon(4))).Failed.Should().Be(2, "the look-ahead and the Task are both reported");
+        await _world.SweepAsync(Noon(4));
+        var readable = _world.Release;
+        _world.Release = new ReleaseContentRead((ReleaseContentState)state);
+        var unreadable = await _world.SweepAsync(Noon(4));
+        unreadable.Failed.Should().Be(2, "the look-ahead and the Task are both reported");
+        unreadable.Counts.Should().NotContainKey(ReminderPlanner.RuleUnresolvedCode);
+        (await _world.RunAsync(_world.Base.Submitted.Single(), Noon(4))).Status.Should().Be(JobStatus.Failed);
+        _world.Release = readable;
 
         _world.SetReminders(("P7D", InApp, "assignedParalegal1"));
         _world.AddTask(Due, "no-such-member");
@@ -601,6 +609,7 @@ public sealed class ReminderSweepTests
 
         run.Ran.Should().BeFalse();
         run.SwitchCode.Should().Be(code);
+        run.Failed.Should().Be(enabled ? 1 : 0, "settings that cannot be read are a failed run, a switch that is off is not");
         _world.Base.Queries.Should().BeEmpty();
         _world.RowReads.Should().Be(0, "the table does not exist before task 700");
     }

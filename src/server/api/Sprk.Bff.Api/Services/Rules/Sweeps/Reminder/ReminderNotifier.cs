@@ -22,7 +22,8 @@ internal sealed record ReminderNoticeResult(int Delivered, bool Faulted, IReadOn
 /// notification path, and nothing tells one recipient about another.
 /// </summary>
 /// <remarks>
-/// A role that names a person resolves on the source Action's record (<see cref="NotifyRecipients"/>); a team role resolves to its notice group
+/// An assigned Task's reminder goes to its current assignees (<see cref="ReminderResolver.AssigneesRole"/>), read from the Task as the miss sweep
+/// does. A role that names a person resolves on the source Action's record (<see cref="NotifyRecipients"/>); a team role resolves to its notice group
 /// (<see cref="NoticeGroups"/>). When nobody could be reached, and no read faulted, the reminder goes to Assigned Paralegal 1, as the notices of
 /// tasks 407c and 411d do.
 /// </remarks>
@@ -87,7 +88,11 @@ internal sealed class ReminderNotifier
 
         var people = new HashSet<Guid>();
         foreach (var role in reminders.Select(r => r.RecipientRole).Distinct(StringComparer.Ordinal))
-            faulted |= !await AddRecipientsAsync(people, role, action, groups, task.Id, counts, ct).ConfigureAwait(false);
+        {
+            faulted |= role == ReminderResolver.AssigneesRole
+                ? !await AddAssigneesAsync(people, task, counts, ct).ConfigureAwait(false)
+                : !await AddRecipientsAsync(people, role, action, groups, task.Id, counts, ct).ConfigureAwait(false);
+        }
 
         var ruleKey = task.GetAttributeValue<string>(EngineEventColumns.RuleKey);
         if (only is { } person)
@@ -155,6 +160,28 @@ internal sealed class ReminderNotifier
                 ReminderResolver.Count(counts, ex.Code);
             }
         }
+    }
+
+    /// <summary>The users of the Task's own slots. False when a contact could not be read, so the recipients are not known.</summary>
+    private async Task<bool> AddAssigneesAsync(HashSet<Guid> people, Entity task, Dictionary<string, int> counts, CancellationToken ct)
+    {
+        var read = true;
+        foreach (var contact in MissNotifier.SlotContacts(task))
+        {
+            var (user, outcome, _) = await NotifyRecipients.SingleEnabledUserAsync(_people, contact, ct).ConfigureAwait(false);
+            if (user is { } found)
+            {
+                people.Add(found);
+                continue;
+            }
+
+            var unreadable = outcome == NotifyRecipients.Outcomes.Unreadable;
+            read &= !unreadable;
+            _logger.LogInformation("[RULES-REMINDER] Task {TaskId}: assignee {ContactId} has no user to tell ({Outcome}).", task.Id, contact, outcome);
+            ReminderResolver.Count(counts, unreadable ? RoleUnreadableCode : RoleUnresolvedCode);
+        }
+
+        return read;
     }
 
     /// <summary>False when a read faulted, so the recipients are not known.</summary>

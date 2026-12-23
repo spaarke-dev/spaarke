@@ -6,7 +6,7 @@ using Sprk.Bff.Api.Services.Jobs;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
 
-/// <summary>What one run did, by stable codes.</summary>
+/// <summary>What one run did, by stable codes. <c>SwitchCode</c>: why it did not run (a switch, unreadable settings or a missing table).</summary>
 internal sealed record ReminderSweepRun(bool Ran, string? SwitchCode, int Read, int Queued, IReadOnlyDictionary<string, int> Counts, int Failed, bool MoreRows);
 
 /// <summary>
@@ -51,6 +51,13 @@ internal sealed class ReminderSweepService
         if (!_options.Enabled)
             return new ReminderSweepRun(false, ReminderSwitch.DeploymentOffCode, 0, 0, counts, 0, false);
         var state = ReminderSwitch.Of(await _settings.ReadAsync(ct).ConfigureAwait(false));
+        if (state.ReasonCode == ReminderSwitch.SettingsUnavailableCode)
+        {
+            // Not read is not "switched off": the run is reported as failed, so an outage or a broken body is seen.
+            _logger.LogWarning("[RULES-REMINDER] The reminder sweep did not run ({Code}): correlation {CorrelationId}.", state.ReasonCode, correlationId);
+            return new ReminderSweepRun(false, state.ReasonCode, 0, 0, counts, 1, false);
+        }
+
         if (state.Settings is not { } settings)
         {
             _logger.LogInformation("[RULES-REMINDER] The reminder sweep did not run ({Code}): correlation {CorrelationId}.", state.ReasonCode, correlationId);
@@ -85,7 +92,19 @@ internal sealed class ReminderSweepService
             var tasks = (await _dataverse.RetrieveMultipleAsync(ReminderQuery.Page(from, to, after, _options.EffectivePageSize, app), ct)
                 .ConfigureAwait(false)).Entities;
             read += tasks.Count;
-            foreach (var planned in await _planner.PlanAsync(tasks.ToList(), settings, app, now, ct).ConfigureAwait(false))
+            IReadOnlyList<TaskReminderPlan> plans;
+            try
+            {
+                plans = await _planner.PlanAsync(tasks.ToList(), settings, app, now, ct).ConfigureAwait(false);
+            }
+            catch (ReminderTableMissingException)
+            {
+                _logger.LogError("[RULES-REMINDER] The reminder sweep stopped ({Code}): the table is not in this environment; correlation {CorrelationId}.",
+                    ReminderStore.TableMissingCode, correlationId);
+                return new ReminderSweepRun(false, ReminderStore.TableMissingCode, read, queued, counts, failed + 1, false);
+            }
+
+            foreach (var planned in plans)
             {
                 try
                 {

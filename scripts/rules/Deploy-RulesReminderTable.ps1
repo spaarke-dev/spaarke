@@ -103,7 +103,7 @@ if ($modes.Count -gt 1) { throw '-PlanOnly, -WhatIf, -Apply and -Verify are sepa
 # -- Constants ----------------------------------------------------------------------------------------------------------------
 $Table = 'sprk_docketreminder'
 $TableSchema = 'sprk_DocketReminder'
-$ExpectedEntitySet = 'sprk_docketreminders'   # Dataverse appends 's'; the reminder sweep (task 412) will pin it
+$ExpectedEntitySet = 'sprk_docketreminders'   # Dataverse appends 's'. The reminder sweep names the table by its logical name (ReminderStore.Table); this catches a wrong plural
 $PrimaryColumn = 'sprk_name'
 $PrimaryLength = 200
 $KeySchema = 'sprk_docketreminder_event_offset_due_recipient'
@@ -349,7 +349,7 @@ function Add-SpecColumn($Spec) {
 function Set-TableEntitySetCheck {
     $ent = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')?`$select=EntitySetName" -Retries 4
     if ($ent -and $ent.EntitySetName -cne $ExpectedEntitySet) {
-        throw "$Table entity set is '$($ent.EntitySetName)', but the reminder sweep pins '$ExpectedEntitySet'. Fix the constant before any release."
+        throw "$Table entity set is '$($ent.EntitySetName)', but this script expects '$ExpectedEntitySet'. Stop: the table was created with another plural name."
     }
 }
 
@@ -362,7 +362,7 @@ function Get-SchemaGaps {
     if (-not $ent) { $gaps.Add("table $Table does not exist"); return , $gaps }
     if ($ent.OwnershipType -ne 'UserOwned') { $gaps.Add("$Table is $($ent.OwnershipType), expected UserOwned") }
     if ($ent.PrimaryNameAttribute -ne $PrimaryColumn) { $gaps.Add("$Table primary name is '$($ent.PrimaryNameAttribute)', expected $PrimaryColumn") }
-    if ($ent.EntitySetName -cne $ExpectedEntitySet) { $gaps.Add("$Table entity set is '$($ent.EntitySetName)', but the reminder sweep pins '$ExpectedEntitySet'") }
+    if ($ent.EntitySetName -cne $ExpectedEntitySet) { $gaps.Add("$Table entity set is '$($ent.EntitySetName)', expected '$ExpectedEntitySet'") }
     $nameAttr = Get-DvOrNull "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$PrimaryColumn')/Microsoft.Dynamics.CRM.StringAttributeMetadata?`$select=MaxLength" -Retries 2
     if (-not $nameAttr) { $gaps.Add("$Table.$PrimaryColumn does not exist") } elseif ([int]$nameAttr.MaxLength -ne $PrimaryLength) { $gaps.Add("$Table.$PrimaryColumn has MaxLength $($nameAttr.MaxLength), expected $PrimaryLength") }
     foreach ($s in $Specs) {
@@ -449,7 +449,7 @@ try {
 
     Write-Host "A. Table $Table (standard, user-owned, primary $PrimaryColumn $PrimaryLength)" -ForegroundColor Cyan
     Add-Table -Table $Table -SchemaName $TableSchema -Display 'Docket Reminder' -Plural 'Docket Reminders' `
-        -Description 'A reminder override, snooze or suppression of one docketing Task, or the record that a reminder was delivered. Reminders are computed by the reminder sweep, not stored; a row exists only for these cases. Unique on (Task, offset, due date). Written only by the BFF through the server write path. Ids, codes and dates only, never client data (ADR-015).' `
+        -Description 'A reminder override, snooze or suppression of one docketing Task, or the record that a reminder was delivered. Reminders are computed by the reminder sweep, not stored; a row exists only for these cases. Unique on (Task, offset, due date, recipient key). Written only by the BFF through the server write path. Ids, codes and dates only, never client data (ADR-015).' `
         -PrimaryColumn $PrimaryColumn -PrimarySchema 'sprk_Name' -PrimaryDisplay 'Name' -PrimaryDescription 'Row name built from ids and codes (Task id, offset, due date). Never client data.' -PrimaryLength $PrimaryLength -Ownership UserOwned
     if ($DryRun -and $script:Planned -contains $Table) {
         Write-Host "  WOULD SET $PrimaryColumn max length -> $PrimaryLength and required level -> ApplicationRequired after the create (Dataverse ignores both in the create body)" -ForegroundColor Cyan

@@ -2,6 +2,8 @@ using System.Globalization;
 using NodaTime;
 using Spaarke.Rules.Dates;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Sweeps.Reminder;
@@ -26,7 +28,7 @@ internal sealed record ReminderRow(
     DateTimeOffset? SnoozeUntil, DateTimeOffset? DeliveredOn, DateTimeOffset ModifiedOn);
 
 /// <summary>The rule's own reminders for one Task: the set its member names, and whether that member is Mandatory.</summary>
-internal sealed record RuleReminders(string? SetCode, bool Mandatory, IReadOnlyList<ParametersReminder> Reminders);
+internal sealed record RuleReminders(string? SetCode, bool Mandatory, IReadOnlyList<ParametersReminder> Reminders, RuleTaskAssignees? Assignees = null);
 
 /// <summary>One reminder of a Task after rule, profile and Task override are applied.</summary>
 /// <param name="Mandatory">The reminder is part of a Mandatory rule's minimum: no setting, row or snooze past the due date removes it.</param>
@@ -72,6 +74,9 @@ internal static class ReminderResolver
     /// <summary>The recipient of a reminder a Task override adds with no role, when the rule has no reminder to take one from.</summary>
     internal const string FallbackRole = "assignedParalegal1";
 
+    /// <summary>The recipient "whoever the Task is assigned to now" (its three slots). Never a rule's or a row's role code: only <see cref="ToAssignees"/> sets it.</summary>
+    internal const string AssigneesRole = "$task-assignees";
+
     internal const string SetSuppressedCode = "reminder.set_suppressed";
     internal const string RowSuppressedCode = "reminder.row_suppressed";
     internal const string MandatoryKeptCode = "reminder.mandatory_kept";
@@ -95,26 +100,47 @@ internal static class ReminderResolver
         if (rule is null)
             return null;
 
-        (string? Set, ContentTaskClass Class) named;
+        (string? Set, ContentTaskClass Class, RuleTaskAssignees? Assignees) named;
         if (rule.Watch is { } watch)
-            named = (watch.Reminders, watch.Class);
+            named = (watch.Reminders, watch.Class, watch.Assignees);
         else if (rule.Cycle is { } cycle)
-            named = (cycle.Reminders, cycle.Class);
+            named = (cycle.Reminders, cycle.Class, cycle.Assignees);
         else if (rule.Members?.FirstOrDefault(m => string.Equals(m.Key, memberKey, StringComparison.Ordinal)) is { } member)
-            named = (member.Reminders, member.Class);
+            named = (member.Reminders, member.Class, member.Assignees);
         else
             return null;
 
         var mandatory = named.Class == ContentTaskClass.Mandatory;
         if (string.IsNullOrEmpty(named.Set))
-            return new RuleReminders(null, mandatory, []);
+            return new RuleReminders(null, mandatory, [], named.Assignees);
         var set = content.Parameters.Select(p => p.FindReminderSet(named.Set)).FirstOrDefault(s => s is not null);
-        return set is null ? null : new RuleReminders(named.Set, mandatory, set.Reminders);
+        return set is null ? null : new RuleReminders(named.Set, mandatory, set.Reminders, named.Assignees);
     }
+
+    /// <summary>
+    /// The roles that filled a Task's slots when it was created: the ones its map names, and, when the map leaves Assigned To out, the two the
+    /// default rule takes that slot from (<see cref="AssignedToDefaults.ResponsibleContactColumns"/>).
+    /// </summary>
+    internal static IReadOnlySet<string> SlotRolesOf(TaskAssigneeCodes? map)
+    {
+        var roles = new[] { map?.AssignedTo, map?.AssignedTo1, map?.AssignedTo2 }.OfType<string>().ToHashSet(StringComparer.Ordinal);
+        if (map?.AssignedTo is null)
+            roles.UnionWith(TaskAssigneeRoles.ColumnByRole.Where(r => AssignedToDefaults.ResponsibleContactColumns.Contains(r.Value)).Select(r => r.Key));
+        return roles;
+    }
+
+    /// <summary>
+    /// uac-r2 ruling 2026-12-22: a reminder of an assigned Task goes to the Task's CURRENT assignees, not to the role that once filled a slot (a
+    /// reassigned Task must not remind the person it was taken from). A role that filled no slot is named in addition, and is still told.
+    /// </summary>
+    private static IReadOnlyList<ResolvedReminder> ToAssignees(IReadOnlyList<ResolvedReminder> resolved, IReadOnlySet<string> slotRoles) =>
+        [.. resolved.SelectMany(r => slotRoles.Contains(r.RecipientRole) || r.RecipientRole == AssigneesRole
+            ? [r with { RecipientRole = AssigneesRole }]
+            : new[] { r, r with { RecipientRole = AssigneesRole } }).Distinct()];
 
     /// <summary>The Task's reminders after the settings and the Task's own rows, digest ones included.</summary>
     internal static IReadOnlyList<ResolvedReminder> Resolve(
-        RuleReminders rule, ReminderSettings settings, IReadOnlyList<ReminderRow> rows, IDictionary<string, int> counts)
+        RuleReminders rule, ReminderSettings settings, IReadOnlyList<ReminderRow> rows, IDictionary<string, int> counts, string lastResort = FallbackRole)
     {
         ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(settings);
@@ -151,7 +177,7 @@ internal static class ReminderResolver
             }
 
             var template = same.FirstOrDefault() ?? own.FirstOrDefault();
-            var role = string.IsNullOrWhiteSpace(row.RecipientRole) ? template?.RecipientRole ?? FallbackRole : row.RecipientRole;
+            var role = string.IsNullOrWhiteSpace(row.RecipientRole) ? template?.RecipientRole ?? lastResort : row.RecipientRole;
             if (same.Any(r => string.Equals(r.RecipientRole, role, StringComparison.Ordinal)))
                 continue;
             if (!rule.Mandatory)
@@ -167,9 +193,10 @@ internal static class ReminderResolver
     /// the due date. When several dates have passed unsent (a new Task, a sweep that was off), only the nearest to the due date is sent per
     /// recipient role. A digest reminder is never sent: the Daily Briefing's due-soon list shows the open Task (owner ruling 2026-12-22).
     /// </summary>
+    /// <param name="slotRoles">The roles that filled the Task's slots (<see cref="SlotRolesOf"/>); null when nobody is assigned, so the rule's roles are used.</param>
     internal static ReminderPlan Plan(
         RuleReminders rule, ReminderSettings settings, IReadOnlyList<ReminderRow> rows, DateOnly dueDate, DateOnly localToday,
-        DateTimeOffset now, DateTimeZone office)
+        DateTimeOffset now, DateTimeZone office, IReadOnlySet<string>? slotRoles = null)
     {
         ArgumentNullException.ThrowIfNull(office);
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -178,7 +205,9 @@ internal static class ReminderResolver
         foreach (var _ in rows.Where(r => r.Kind == ReminderRowKind.Unknown))
             Count(counts, RowIgnoredCode);
 
-        var resolved = Resolve(rule, settings, rows, counts);
+        var resolved = slotRoles is null
+            ? Resolve(rule, settings, rows, counts)
+            : ToAssignees(Resolve(rule, settings, rows, counts, AssigneesRole), slotRoles);
         var current = rows.Where(r => r.DueDate == dueDate).ToList();
         var logged = current.Where(r => r.Kind == ReminderRowKind.Log && r.RecipientKey == AllKey && r.DeliveredOn is not null)
             .Select(r => r.Offset).ToHashSet(StringComparer.Ordinal);

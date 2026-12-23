@@ -28,7 +28,7 @@
 5. **Email** reminders go in the app in R1 (external email is draft only, D-DK-08); counted.
 6. **Snooze.** Due when snooze-until has passed and delivered-on is empty or earlier. Delivered in the app to that person only, if still a recipient. A person with a live snooze is skipped by the main delivery. For a Mandatory rule, a snooze past the due date is not honoured, because it would suppress the minimum.
 7. **Suppression.** `suppressedReminderSets` and Suppress rows never apply to a Mandatory member; the sweep checks this itself.
-8. **Recipients.** The reminder's role code through `NotifyRecipients` (assignee roles) or `NoticeGroups` (team roles), delivered through `RulesNoticeDelivery` (access check on the Task per person). Fallback as `MissNotifier`. New envelope outcome kind for a reminder.
+8. **Recipients.** An assigned Task reminds its current assignees (see the ruling below). Otherwise the reminder's role code goes through `NotifyRecipients` (assignee roles) or `NoticeGroups` (team roles), delivered through `RulesNoticeDelivery` (access check on the Task per person). Fallback as `MissNotifier`. New envelope outcome kind for a reminder.
 9. **Rule lookup.** The Task's stamps give release, rule and member; the reminder set comes from the release's parameters. Pattern: `CompletionActionEnqueuer.ClassOfAsync` / `ReleaseRulesReader.ReadReleaseContentAsync`.
 10. **Switches.** `Rules:ReminderSweep:Enabled` defaults OFF, and tenant `killSwitches.engine` and `killSwitches.reminderSweep` must both allow it. Pattern: `MissSweepSwitch`. `IScheduledJob` through `AddScheduledJob`; the delivery is an ADR-004 `IJobHandler` keyed (Task, offset, due date), or with person and snooze-until for a snooze.
 11. **Out of this PR:** the person routes that write Snooze, Suppress and Override rows. They need their own auth tests (uac-r2 condition 3). Until they exist, nobody can snooze; the sweep honours rows that exist.
@@ -66,4 +66,31 @@ No rule in `content/docketing/rules` names a reminder set, and no parameter file
 
 A scoped re-check confirmed the fixes and found two small cases, both fixed: a snooze stopped by a change to the Task was recorded as delivered, and a hold could outlast the last sweep before midnight.
 
-rework: fix-round-2 task 412
+## uac-r2's review of `2a12e73c7d` (2026-12-22): changes, all in one head
+
+**Ruling: a reassigned Task reminds its current assignees.** They are the contacts in the Task's three slots, read as the miss sweep reads them. How "role" and "assignee" combine:
+
+| Task | Told |
+|---|---|
+| Somebody is in a slot | Every current assignee, once, at the reminder nearest the due date. Roles that filled a slot are replaced by them. |
+| ...and the set names a role that filled no slot (a team, or another person's role) | That role as well |
+| Nobody is in a slot | The set's roles, read from the source Action's record |
+
+- "Filled a slot" means the rule's assignee map with the customer's override, plus `assignedToInternal` and `assignedAttorney1` when the map leaves Assigned To out (the default rule takes that slot from them).
+- A set that names only a team therefore also reminds the assignees: this is the literal reading of the ruling.
+- A Task reassigned while its delivery runs is not sent to the old assignee; the job is retried.
+
+| Finding | Outcome |
+|---|---|
+| A snooze whose person lost access silenced the reminder for everyone | The snooze row is made inactive, not marked delivered; the reminder judges that person again and falls back, up to two hours later. |
+| The log row's duplicate was looked for under the wrong fault code | The unique key's own code (0x80060892) is matched; tested with two overlapping jobs. |
+| Unreadable settings looked like a switched-off, successful run | Warning, and the run is reported as failed. The miss sweep has the same defect (#4493). |
+| A missing table was an unnamed fault | `reminder.table_missing`, in the run and in the job. |
+| Texts still named the old three-column key | Corrected, including the description the script writes into Dataverse. |
+| Test gaps | The scheduled job, recipients, log row, broken release and a clock change; the test table now returns only requested columns and active rows. |
+
+**Accepted.** Weekends and holidays do not move a reminder: it is due a number of calendar days or months before the due date. A job is queued about every two hours while the only recipient has snoozed.
+
+**Before switch-on:** #4494 lists the conditions. **Filed:** #4495 (no guard stops another class from updating reminder rows).
+
+rework: fix-round-3 task 412

@@ -96,7 +96,7 @@ internal sealed class MissWorld
         Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
             .Returns<JobContract, CancellationToken>((job, _) =>
             {
-                if (FailSubmit)
+                if (FailSubmit || FailSubmitOf?.ToString("D") == job.SubjectId)
                     return System.Threading.Tasks.Task.FromException(new TimeoutException("Simulated queue fault"));
                 Submitted.Add(job);
                 return System.Threading.Tasks.Task.CompletedTask;
@@ -125,6 +125,9 @@ internal sealed class MissWorld
     public ILogger<EngineEventWriter> WriterLogger { get; set; } = NullLogger<EngineEventWriter>.Instance;
 
     public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, WriterLogger);
+
+    /// <summary>The Task whose job the queue refuses (task 412).</summary>
+    public Guid? FailSubmitOf { get; set; }
 
     /// <summary>The deployment flag (task 411b). On by default here so a test states only the switch it is about.</summary>
     public bool Enabled { get; set; } = true;
