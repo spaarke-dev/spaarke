@@ -12,18 +12,18 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
 | **Owner go, given 2026-12-23** | "1. yes update permissions 2. yes deploy build 96 when ready". Both DONE. |
-| **NEXT ACTION** | Build 97: worktree `C:/wtdep97`, branch deploy/build97 = 677b7e8079 + master b52043428c; one conflict resolved (FeatureRolePrivilegeGuardTests, both entries kept); compile and ArchTests in the background (`S/b97-*.log`). Then ArchTests and the full unit suite in parts (the branch carries contracts-r2 work that is not on master, so master CI does not cover it), push the branch, ask the owner for the go with the exact SHA, BEFORE notices. |
+| **NEXT ACTION** | Build 97: worktree `C:/wtdep97`, branch deploy/build97 = 677b7e8079 + master b52043428c; one conflict resolved (FeatureRolePrivilegeGuardTests, both entries kept); head edd015abb0; ArchTests 3,721/0; full unit suite in six parts in the background (`S/b97-*.log`), four done, 15,885/0. Then ArchTests and the full unit suite in parts (the branch carries contracts-r2 work that is not on master, so master CI does not cover it), push the branch, ask the owner for the go with the exact SHA, BEFORE notices. |
 | **Owner questions OPEN (repeat both in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
 ## Agents running (2 of 2; don't duplicate)
-- Rules 405h slice 1, one pass (050baccce7, copy `r405h-p1`). Result to local_4d54f7e0.
+- Onboarding 4d-3 #4507, pass 1 of 2 (6eec8fe881, copy `r4507-p1`). Result to local_88c89de6; then pass 2.
 - Word-add-in 166 step 2, pass 1 of 2 (e35269b9a9, copy `r166b-p1`). Result to local_d857e298; then pass 2 (behaviour, tests).
 
 ## Review queue, in order
 3. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
 5. IP unknown scope + office zone + lease renewal, head f5f37046ba (from c7362e2698; `rzone-lease.diff` from d40cc98243): one pass, waits for full suites and size on that head.
-6. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
+7. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
@@ -31,6 +31,7 @@
 - Rules 405k (f179d53b73): fix round read, ten points met; one small commit to come (native completion under a decided row; open Tasks of a closed right or scope OFF), then AGREE.
 - Rules 405i + 405t (c487939c0b): 405t AGREE, 405i CHANGES (one finding), list sent; one new head.
 - IP history slice 2 (92e7dceba8): both passes done (pass 1 two findings, pass 2 AGREE), full list sent; one new head, fix diff only, then full suites and size.
+- Rules 405h slice 1 (050baccce7): CHANGES, three small fixes (repair procedure, names in the output, one test); one new head.
 - Rules 405f (54c519af22): CHANGES, one finding (the plan must name the level and service start of a standing instruction); one new head.
 - Rules 405b part 1 (b5a10e2ea5): CHANGES sent, new head coming.
 - Rules 405n: rulings given; two passes on the pushed head.
@@ -45,7 +46,7 @@ deploy/build96 + master from b52043428c. In it: onboarding 4d-1 8cfee13198, 4d-2
 ## Designs agreed, builds coming
 - **Rules:** 405s (two on s1 and s2, one on s3); 405k later slices; 405h (two); 405m, 405o, 405q, 405r; 405u (short shape, two); 405v (shape of the second half first); 405w (one, six conditions); 408b B1 (two); deleted-Task findings task before the switch; 414 to 416 re-plan as a separate job (short shape first; storage of result rows goes to the owner through me).
 - **IP:** field-security script (one); 064c-2 to -4; 064g-2; 064f; history slice 4 (two); one-row read in `IpRenewalHistorySource`; date slices 1 (two) and 2 (one); DEF-46 to 48 short shapes.
-- **Onboarding:** 4d-3, 4d-4 (two each); 4e; 4f; task 049 script (two).
+- **Onboarding:** 4d-4 (two); 4e; 4f; task 049 script (two).
 - **Others:** word-add-in task 165 guard line; intake #4439 shape, #4478; ebilling ISS-083 #4465 (one; delete of a Draft card and overlapping publishes); provisioning #4203 item 2 (one; design agreed).
 - **Mine:** (a) DELETE design, after owner question 1: Core User holds Delete at Deep on the business tables; own role if chosen, Delete off Core User except personal rows and upload clean-up; the grid shows Delete only to holders; plus "delete an Action with its Tasks" (Restrict on `sprk_event_sourceaction`, one BFF delete as the person in one transaction, refused while a later Action hangs on it, no count of unseen rows; grid, Assistant tool, external route). Two passes, live step on the owner go. (b) one design for #4449 and #4471 before rules 415. (c) private note `uac-r2-envvar-role-followup.md`.
 
