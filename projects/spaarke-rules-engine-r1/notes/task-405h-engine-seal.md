@@ -30,13 +30,29 @@ One start, recorded once. A start is valid only when all of these hold:
 4. the row's `modifiedon` equals its `createdon`, and both are there;
 5. the value is a UTC instant in the one form `yyyy-MM-ddTHH:mm:ssZ`;
 6. it is not later than Dataverse's own time at the read;
-7. it differs from the row's `createdon` by at most one minute, either way.
+7. it differs from the row's `createdon` by at most one minute, either way;
+8. the row's `overriddencreatedon` is empty.
 
 `-Verify` and `-RecordSealStart` use one function for this, `Get-SealStartGaps`, which names each point that does not hold.
 
-Requirement for every reader in slices 2 to 4: use the same seven points. Without a valid start (also when it cannot be read), the reader fails closed with its own code and logs an error. Rows older than the start are then not treated as fine.
+Requirement for every reader in slices 2 to 4: use the same eight points. Without a valid start (also when it cannot be read), the reader fails closed with its own code and logs an error. Rows older than the start are then not treated as fine.
 
 The daily check shows the start, and reports when it differs from the one it last saw.
+
+Nobody adds the value to a solution in the maker portal. The solution holds the definition only.
+
+### Repairing a start that is not valid
+
+The scripts never replace or delete a value. A repair is done by hand, in this order:
+
+1. The owner's go in uac-r2's session, with the reason. Record the old row's value, `createdon` and `modifiedon` first, outside git.
+2. Stop the engine jobs. They stay stopped until step 6 is done.
+3. Before anything is deleted, list every engine row created since the earliest known start that has no valid seal. Settle or record each one.
+4. Delete the value row by hand. The script has no switch for it.
+5. Run `-RecordSealStart`, then `-Verify`. Both parts must PASS.
+6. The daily check reports that the start changed. A person confirms it against the record of step 1. Then start the jobs.
+
+Rows from before the repair keep their own seal and are verified by it. The start decides only how a row without a seal is reported; it never makes such a row trusted. A use of the start for anything else in slices 2 to 4 goes to uac-r2 before it is built.
 
 ### What `-Apply` does, in order
 
@@ -58,7 +74,7 @@ In a new environment `Deploy-RulesPolicyStoreSchema.ps1 -Apply` therefore runs b
 | Part | Passes when | Fails when |
 |---|---|---|
 | 1, column checks | every column, the key and the option are as planned, and the field security is exactly as required above | anything differs, or a read fails |
-| 2, start of sealing | the start is valid, as defined above | any of the seven points does not hold (each is named), or a read fails |
+| 2, start of sealing | the start is valid, as defined above | any of the eight points does not hold (each is named), or a read fails |
 
 Part 2 is judged only when the column exists. Each part is reported on its own line. The exit code is 0 only when both pass.
 
@@ -73,7 +89,7 @@ All in `tests/scripts/Deploy-RulesEventSchema.Tests.ps1`, against an in-memory D
 | `-Verify` passes on a correct setup; System Administrator does not fail it | "passes on a correct setup, with the System Administrator profile holding its own permission" |
 | Column missing | "fails when the column is missing, and does not judge the start then" |
 | Wrong shape, not secured, writers' grant missing or incomplete, granted by another profile, a member that is not a BFF application user | "fails in part 1 only, and names it", one case each |
-| Start missing, not valid (each of the seven points), or cannot be read; `-RecordSealStart` then reports no success | "fails while part 1 passes, and changes nothing", one case each |
+| Start missing, not valid (each of the eight points), or cannot be read; `-RecordSealStart` then reports no success | "fails while part 1 passes, and changes nothing", one case each |
 | Exactly one minute passes, one second more does not | "passes a start exactly one minute from its row ...", and the two 61-second cases of the test above |
 | `-RecordSealStart` applies the rule to its own write | "reports no success for its own write when the stored start is not valid ..." |
 | The column shared on a record, or shares not readable | "fails in part 1 only, and names it"; before a write: "checks the field security before the first write" and "asks for shares before the first write only when the column exists ..." |
@@ -98,12 +114,12 @@ All in `tests/scripts/Deploy-RulesEventSchema.Tests.ps1`, against an in-memory D
 | The id of a new row can be chosen by the caller | Learn, "Create a table row using the Web API"; the value table lists `EnvironmentVariableValueId` as writable |
 | `Invoke-RestMethod` returns a JSON text that looks like an instant as a `DateTime`, which hides its form | measured on PowerShell 7.6 against a local listener. The value row is therefore read as text, and the test stand-in answers with text. |
 | A share of a secured column on one record is a row of `principalobjectattributeaccess` (entity set `principalobjectattributeaccessset`); `attributeid` holds the column's `MetadataId` | Learn, "Column-level security by using code" and the table reference |
-| `createdon` and `modifiedon` of a value row are read-only | Learn, `environmentvariablevalue` table reference. That both are equal right after a create is live check L2. |
+| `createdon` and `modifiedon` of a value row are read-only; `overriddencreatedon` is writable, so it must be empty | Learn, `environmentvariablevalue` table reference. That `createdon` and `modifiedon` are equal right after a create is live check L2. |
 
 ### Checks that need the live environment
 
 - L1: the new column reads `IsSecured = true` straight after its create. The script checks this and stops with exit 2 if it does not hold.
-- L2: Dataverse accepts the fixed id for the value row, the new row's `modifiedon` equals its `createdon`, and a second `-RecordSealStart` reports the stored time.
+- L2: Dataverse accepts the fixed id for the value row, the new row's `modifiedon` equals its `createdon`, and a second `-RecordSealStart` reports the stored time. Look at this on DEV first: if the platform writes the two times a second apart, stop and ask uac-r2. That is not a repair.
 - L3: the recorded time and the row's `createdon`, both printed by the script, are at most one minute apart. The script checks this.
 - L4: after the first sealed row exists (deployment step 7), an ordinary user who may see audit history, not an administrator, sees the seal neither on the row nor in its audit history. If the seal shows there, stop and ask uac-r2.
 - L5: the solution export holds the definition with no default and no value, the column with `IsSecured` 1, and the writers' permission.
@@ -121,7 +137,7 @@ Run from the repository root, signed in with `az login` as a System Administrato
 | 3 | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -Verify` | exit 1. `Part 1, column checks: PASS`, and `Part 2, start of sealing: FAIL. the start of sealing is not recorded`. Any other failure stops the rollout. |
 | 4, 5 | Stop the engine jobs; deploy the sealing build (slices 2 to 4) | the old process has stopped |
 | 6a | `pwsh scripts/rules/Deploy-RulesEventSchema.ps1 -RecordSealStart` | exit 0, `RECORDED: sealing started on <UTC time>` |
-| 6b | the same command again | exit 0, `ALREADY RECORDED`, the same time. If 6a or 6b ends with exit 1 and `there is no valid start of sealing`, stop: the named points need an owner decision. The one exception is `is in the future` straight after 6a: wait a few seconds and run it again. |
+| 6b | the same command again | exit 0, `ALREADY RECORDED`, the same time. If 6a or 6b ends with exit 1 and `there is no valid start of sealing`, stop: the named points need an owner decision (see "Repairing a start that is not valid"; first L2 for `was modified after it was created`). The one exception is `is in the future` straight after 6a: wait a few seconds and run it again. |
 | 6c | `-Verify` | exit 0, both parts PASS |
 | 7, 8 | Create and check one engine row (L4); start the jobs | see the task's deployment order |
 
@@ -135,7 +151,7 @@ After step 3, export the solution source and review it as a separate change.
 
 ### Proof
 
-- `tests/scripts/Deploy-RulesEventSchema.Tests.ps1` (Pester 5.7.1): 119 passed, 0 failed.
+- `tests/scripts/Deploy-RulesEventSchema.Tests.ps1` (Pester 5.7.1): 121 passed, 0 failed.
 - First version of slice 1, against the script as it was before this task: 63 of its 97 tests failed.
-- Seeded defects, one at a time, each caught by at least one test: 21 for the first version (secured create, read-back, checks before the first write, the grant, each column check, the start of sealing, `-RecordSealStart`) and 21 for the rule for a valid start and the shares (each point left out, the limits of one minute and of Dataverse's own time from both sides, the create sent more than once, shares ignored by `-Verify` or by `-Apply`, shares not filtered on the column).
+- Seeded defects, one at a time, each caught by at least one test: 21 for the first version (secured create, read-back, checks before the first write, the grant, each column check, the start of sealing, `-RecordSealStart`) and 21 for the rule for a valid start and the shares (each point left out, the limits of one minute and of Dataverse's own time from both sides, the create sent more than once, shares ignored by `-Verify` or by `-Apply`, shares not filtered on the column), and 3 for `overriddencreatedon` (not asked for, its value ignored, its absence from the answer ignored).
 - `ScriptMetadataStrongConsistencyGuardTests` (2 tests) passes; it covers scripts that read `IsSecured`.

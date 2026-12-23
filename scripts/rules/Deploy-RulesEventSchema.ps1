@@ -79,8 +79,8 @@
     this environment. -Apply creates its definition with no default value. -RecordSealStart writes the value, once: the time comes from
     Dataverse's own response, and an environment that has a value keeps it. The value belongs to the environment, not to the build: a
     rollback, a redeploy or a later sealing build does not change it. Nothing else writes it. One start, recorded once: a start is VALID
-    only when there is one definition and one value row, the row has the fixed id this script gives it and was not modified since it was
-    created, the value is a UTC instant in the form yyyy-MM-ddTHH:mm:ssZ, it is not later than Dataverse's own time, and it is at most
+    only when there is one definition and one value row, the row has the fixed id this script gives it, was not modified since it was
+    created and has no overriddencreatedon, the value is a UTC instant in the form yyyy-MM-ddTHH:mm:ssZ, it is not later than Dataverse's own time, and it is at most
     one minute from the time the row was created. -Verify and -RecordSealStart use the same rule (Get-SealStartGaps).
 
     sprk_source gains ONE option: Engine = 5. Value 4 belongs to spaarke-data-onboarding-r1 (Migration): this script never inserts,
@@ -563,7 +563,7 @@ function Get-SealStartDefinitions {
 function Get-SealStartState {
     $startState = @{ Definitions = (Get-SealStartDefinitions); Values = @(); Now = $null }
     if ($startState.Definitions.Count -eq 1) {
-        $answer = Invoke-DvOnce "environmentvariablevalues?`$select=environmentvariablevalueid,value,createdon,modifiedon&`$filter=_environmentvariabledefinitionid_value eq $($startState.Definitions[0].environmentvariabledefinitionid)"
+        $answer = Invoke-DvOnce "environmentvariablevalues?`$select=environmentvariablevalueid,value,createdon,modifiedon,overriddencreatedon&`$filter=_environmentvariabledefinitionid_value eq $($startState.Definitions[0].environmentvariabledefinitionid)"
         $startState.Now = $answer.Now
         $startState.Values = @(foreach ($row in [System.Text.Json.JsonDocument]::Parse($answer.Content).RootElement.GetProperty('value').EnumerateArray()) {
                 $columns = @{}
@@ -605,6 +605,8 @@ function Get-SealStartGaps($StartState) {
     if ($row.environmentvariablevalueid -ne $SealStartValueId) { $gaps.Add("the value row of $SealStartVariable does not have the id -RecordSealStart gives it") }
     if ($null -eq $created) { $gaps.Add("the value row of $SealStartVariable has no readable createdon") }
     if ($null -eq $modified) { $gaps.Add("the value row of $SealStartVariable has no readable modifiedon") }
+    if (-not $row.ContainsKey('overriddencreatedon')) { $gaps.Add("the overriddencreatedon of the value row of $SealStartVariable could not be read") }
+    elseif ($row.overriddencreatedon) { $gaps.Add("the value row of $SealStartVariable has an overriddencreatedon, expected none") }
     if ($null -ne $created -and $null -ne $modified -and $modified -ne $created) { $gaps.Add("the value row of $SealStartVariable was modified after it was created") }
     if ($null -eq $start) { $gaps.Add("the value of $SealStartVariable is not a valid UTC instant (yyyy-MM-ddTHH:mm:ssZ)"); return , $gaps }
     if ($start -gt $StartState.Now) { $gaps.Add("the value of $SealStartVariable is in the future, compared with Dataverse's own time") }
