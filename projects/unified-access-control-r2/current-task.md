@@ -10,9 +10,9 @@
 
 | Field | Value |
 |---|---|
-| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); |
+| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3) since 2026-12-23; send requesters there.** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); |
 | **Owner, 2026-12-23, this session** | Goes used: build 97, #4511, event column; "1. Yes add the permissions 2. Yes those pr merges should be pushed" (rate card role DONE, changed 3, -Verify PASS; #4500 and #4518 MERGED by the autonomy session). Standing: the Delete right in the roles decides; project sessions merge without asking when checks are green and my AGREE stands. **No open owner question.** |
-| **NEXT ACTION** | The queue as heads arrive (#4534: the test diff only). Mine: the Delete helper's check as an ordinary user; #4530 stays open until a real code is logged. Build 98 needs a new owner go for an exact SHA. |
+| **NEXT ACTION** | The queue as heads arrive (#4534: the test diff only). Mine: the Delete helper's check as an ordinary user; #4530 stays open until a real code is logged. Build 98: the coordinator decides; I check that its access changes have my AGREE. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
 ## Agents running (0 of 2)
@@ -25,7 +25,7 @@
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met when 405n part 1 lands. A build with this branch still needs IP's live steps and a master merge I read.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
-- Intake #4534: both passes done, two tests asked (local_2df7a54d), read that diff; merge only after the build 98 commit is fixed (I tell them). RELEASE ORDER: merge, wizard pages, then a BFF build. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
+- Intake #4534: both passes done, two tests asked (local_2df7a54d), read that diff; merge only after the coordinator fixes the build 98 commit. RELEASE ORDER: merge, wizard pages, then a BFF build. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
 - Rules 405n part 1: AGREED 39c1b77da7 if the run is clean, every test project named (local_4d54f7e0); then part 2 (two passes).
 
 ## Merge heads AGREED, to land on the IP branch in this order
@@ -52,8 +52,8 @@ rules script id lines 309a554240; one merge of master on the IP branch as its ow
 ## Live steps that need the owner's go here, when ready
 IP last-changed-by column and audit setting (dry run first); `sprk_stageid` security (after a build with 7be44e7caf); IP AppendTo grant; renewal key removal plus field security; IP batch links and audit steps; 405k table role settings; 405h start of sealing; 405s reason column; reminder table `-Apply`; source Action delete behaviour; onboarding batch columns, creator probe, `sprk_communication` Create, pacing trial; read-only renewal live checks; `Rules:IpRenewals:Enabled` (all SWITCH-ON rows first); any Delete-right change.
 
-## Deploy procedure
-BEFORE notices → t0 file → background from the build worktree, node on PATH: `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev` → "Application started" after t0 in App Insights (appId 6a76b012-46d9-412f-b4ab-4905658a9559) → LIVE notices → background sleep 1700, then `projects/unified-access-control-r2/notes/gate-bff-dev.ps1 -Start <ISO>` → compare with the baseline (p95 124 ms at 97; filing change 19-22 s, 238 calls; email save 16.5 s, 64 calls); check by name that `Rules:IpRenewals:Enabled` is absent (it was before the deploy); compare Dataverse p95 (430 ms peak seen earlier) → GATE notices → record. Never use the `deploy-bff-api.yml` workflow for dev.
+## Deploys
+Handed over to the release coordinator (`docs/procedures/release-coordination.md`). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>`. Baseline at 97: p95 124 ms; filing change 19-22 s, 238 calls; email save 16.5 s, 64 calls; 245 settings.
 
 **Gate baseline noise:** SECURE-CENSUS warnings 24–48 per 30 min; start-up Redis timeout; HttpClient 15 s timeout a few times a day; Organization.svc 500 (~1); incoming-webhook 401 ~2/day; anonymous GET / and robots 401; #2197 403 by-analysis; #3005 triggerphrases fault; sprk_externalrecordaccesses 400 (~20/day); RetrievePrincipalAccess 404. A restart overlaps old and new process ~20 s.
 
