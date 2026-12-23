@@ -103,7 +103,7 @@ public class IpInstructionResolverTests
         foreach (var (source, value, from) in levels)
         {
             if (value is not null && (from is null || period >= from))
-                return new IpInstructionAt(IpFactCodes.RenewalInstruction(value) ?? "ASK", source, from, null);
+                return new IpInstructionAt(IpFactCodes.RenewalInstruction(value) ?? "UNKNOWN", source, from, null);
         }
 
         return new IpInstructionAt("ASK", "DEFAULT", null, null);
@@ -267,11 +267,11 @@ public class IpInstructionResolverTests
     }
 
     [Fact]
-    public void AnUnknownOptionValue_HoldsTheLevel_AsAskThatDecidesNothing()
+    public void AnUnknownOptionValue_HoldsTheLevel_AsUnknown_AndDecidesNothing()
     {
         var facts = Levels(right: Unknown, family: PayAuto);
 
-        IpFactCodes.InstructionFor(facts.InstructionLevels, 3).Should().Be(new IpInstructionAt("ASK", "RIGHT", null, null));
+        IpFactCodes.InstructionFor(facts.InstructionLevels, 3).Should().Be(new IpInstructionAt("UNKNOWN", "RIGHT", null, null));
         IpRenewalDecisionRules.StandingDecisionOf(facts, 3, null).Code.Should().Be(IpRenewalDecisionRules.NoStandingDecisionCode);
     }
 }

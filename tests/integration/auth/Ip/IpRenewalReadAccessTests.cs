@@ -1,11 +1,14 @@
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 using Sprk.Bff.Api.Tests.Shared.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -41,9 +44,10 @@ public class IpRenewalReadAccessTests
             ("sprk_periodnumber", period), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)), ("sprk_paidon", InMemoryEntityWorld.Day("2026-10-05")),
             ("createdby", InMemoryEntityWorld.Ref("systemuser", InMemoryEntityWorld.ApplicationIdentity)));
 
-    private static async Task<JsonElement> ReadOpenAsync(IpFactsScenario scenario, Func<IpFactsScenario, CallerRecordAccessProbeDouble> probe)
+    private static async Task<JsonElement> ReadOpenAsync(
+        IpFactsScenario scenario, Func<IpFactsScenario, CallerRecordAccessProbeDouble> probe, ILogger<IpFactSource>? log = null)
     {
-        var (source, _) = SourceFor(scenario, probe);
+        var (source, _) = SourceFor(scenario, probe, log);
         var result = await source.ReadAsync(IpFactsScenario.Open, Now, UserCaller());
         result.Status.Should().Be(IpFactReadStatus.Found);
         return result.Document!.Value;
@@ -61,6 +65,62 @@ public class IpRenewalReadAccessTests
         granted.GetProperty("parent").GetProperty("lastPaidPeriod").GetInt32().Should().Be(5, "must not over-hide: Read on the parent shows it");
         outsider.GetProperty("parent").ValueKind.Should().Be(JsonValueKind.Null, "the parent the caller cannot read, and its renewals, are absent");
         outsider.GetProperty("renewal").GetProperty("lastPaidPeriod").GetInt32().Should().Be(2, "the subject's own history is the subject's alone");
+    }
+
+    [Fact(DisplayName = "A walled parent whose renewal history cannot be read: its rows are neither read nor judged, nothing about it is logged, and the document is the one with no parent")]
+    public async Task AWalledParentsUnreadableHistory_LeavesNoTrace()
+    {
+        // The parent holds a row that cannot be read as history, and a person's row that is reported in the log. The subject holds a paid row.
+        (IpFactsScenario Scenario, Guid[] ParentRows) Build(bool withParent)
+        {
+            var s = new IpFactsScenario();
+            IpRenewalHistoryCases.StoreUsers(s.World);
+            AddPaidW3Row(s, IpFactsScenario.Open, 2);
+            var ofParent = new[]
+            {
+                IpRenewalHistoryCases.Row(IpFactsScenario.Walled, 4, creator: IpRenewalHistoryCases.OtherApplication),
+                IpRenewalHistoryCases.With(IpRenewalHistoryCases.Row(IpFactsScenario.Walled, 5, creator: IpRenewalHistoryCases.Person),
+                    "createdonbehalfby", InMemoryEntityWorld.Ref("systemuser", IpRenewalHistoryCases.OtherApplication)),
+            };
+            if (withParent)
+            {
+                s.World.Row("sprk_ipright", IpFactsScenario.Open)["sprk_parentrightid"] = InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Walled);
+                foreach (var row in ofParent)
+                    s.World.Add(row.LogicalName, row.Id, row.Attributes.Select(a => (a.Key, (object?)a.Value)).ToArray());
+            }
+
+            return (s, ofParent.Select(r => r.Id).ToArray());
+        }
+
+        // Every id the renewal queries ask for: the rights, and the computed ids of their rows.
+        static HashSet<Guid> Asked(IpFactsScenario s) => s.World.Entities.Invocations.SelectMany(i => i.Arguments).OfType<QueryExpression>()
+            .Where(q => q.EntityName == "sprk_iprenewal").SelectMany(q => q.Criteria.Filters.Append(q.Criteria)).SelectMany(f => f.Conditions)
+            .SelectMany(c => c.Values).OfType<Guid>().ToHashSet();
+        var parentIds = IpRenewalPeriodRules.PeriodsById(IpFactsScenario.Walled, null).Keys.Append(IpFactsScenario.Walled).ToList();
+
+        var (scenario, parentRows) = Build(withParent: true);
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpFactSource>();
+        var outsider = await ReadOpenAsync(scenario, s => s.Outsider(), log);
+        var (alone, _) = Build(withParent: false);
+        var aloneLog = new IpCreatingActionRaiseTests.ListLogger<IpFactSource>();
+        var withoutParent = await ReadOpenAsync(alone, s => s.Outsider(), aloneLog);
+
+        outsider.GetRawText().Should().Be(withoutParent.GetRawText(), "byte for byte the document of a right with no parent");
+        Asked(scenario).Should().Contain(IpFactsScenario.Open).And.NotIntersectWith(parentIds);
+        scenario.World.UsersRead.Should().BeEmpty("no creator of the parent's rows is looked up");
+        log.Entries.Should().Equal(aloneLog.Entries);
+        log.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning);
+        foreach (var id in parentRows.Append(IpFactsScenario.Walled))
+            log.Messages.Should().NotContain(m => m.Contains(id.ToString("D"), StringComparison.OrdinalIgnoreCase));
+
+        // Must fire: for a caller who may read the parent, all of it is there.
+        var (open, _) = Build(withParent: true);
+        var insiderLog = new IpCreatingActionRaiseTests.ListLogger<IpFactSource>();
+        var insider = await ReadOpenAsync(open, s => s.Insider(), insiderLog);
+        insider.GetProperty("unavailableFacts").EnumerateArray().Select(f => f.GetString()).Should().Equal("parent.lastPaidPeriod", "parent.lastPaidOn");
+        Asked(open).Should().Contain(parentIds);
+        open.World.UsersRead.Should().NotBeEmpty();
+        insiderLog.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains(IpFactsScenario.Walled.ToString("D"))).Should().Be(2);
     }
 
     [Fact(DisplayName = "063b: the renewal rows of a right the caller cannot read are never read; the answer is Forbidden, never a document")]

@@ -597,7 +597,7 @@ public sealed class RaiseRenewalHandlerTests
     public async Task AChangedRow_OnAnEarlierDelivery_IsRetried()
     {
         var intent = Intent(4);
-        TheRowMovesInsideEveryW3Call(IpRenewalPeriodRules.RowIdOf(Right, null, 4));
+        TheRowMovesInsideEveryW3Call(IpRenewalRowId.RowIdOf(Right, null, 4));
 
         var first = await Executor().ExecuteAsync(Request(Plan(intent)), CancellationToken.None);
 
@@ -619,7 +619,7 @@ public sealed class RaiseRenewalHandlerTests
     [Fact(DisplayName = "Row state must-fire: a row that changed on the FINAL delivery leaves the period and its Tasks owed, the rest of the plan runs, and the run ends Failed with ip_renewal.changed")]
     public async Task AChangedRow_OnTheFinalDelivery_FailsTheRunWithItsCode()
     {
-        TheRowMovesInsideEveryW3Call(IpRenewalPeriodRules.RowIdOf(Right, null, 4));
+        TheRowMovesInsideEveryW3Call(IpRenewalRowId.RowIdOf(Right, null, 4));
 
         await AssertOwedOnTheFinalDelivery("ip_renewal.changed");
     }
@@ -638,7 +638,7 @@ public sealed class RaiseRenewalHandlerTests
         last.Intents!.Select(o => (o.State, o.Code)).Should().Equal(
             (nameof(IntentState.Failed), "ip_renewal.changed"), (nameof(IntentState.NotReached), "ip_renewal.changed"), (nameof(IntentState.Applied), null));
         var row = _dataverse.Renewals.Should().ContainSingle("the create committed").Subject;
-        row.Key.Should().Be(IpRenewalPeriodRules.RowIdOf(Right, null, 4));
+        row.Key.Should().Be(IpRenewalRowId.RowIdOf(Right, null, 4));
         _dataverse.Rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().NotBe(new DateTime(2025, 6, 1), "the right's date is in the same transaction");
 
         _dataverse.AfterCommit = null;
@@ -1497,6 +1497,10 @@ public sealed class RaiseRenewalHandlerTests
 
         private EntityCollection Query(QueryExpression q)
         {
+            // The right's renewal rows: by the right they name, or by their id.
+            if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0)
+                return new EntityCollection(Renewals.Values.Where(r => Shared.Ip.InMemoryEntityWorld.Matches(r, q.Criteria)).Select(Copy).ToList());
+
             var condition = q.Criteria.Conditions.Single();
             var value = (Guid)condition.Values.Single();
             IEnumerable<Entity> rows = q.EntityName switch
@@ -1505,8 +1509,6 @@ public sealed class RaiseRenewalHandlerTests
                     Rights.TryGetValue(value, out var r) ? [r] : [],
                 IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.IdColumn =>
                     Renewals.TryGetValue(value, out var r) ? [r] : [],
-                IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.RightColumn =>
-                    Renewals.Values.Where(r => r.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightColumn)?.Id == value),
                 "sprk_ipfamily" => [],
                 IpRenewalDecisionWriter.RecordTable => Records.TryGetValue(value, out var d) ? [d] : [],
                 _ => throw new InvalidOperationException($"Unexpected query {q.EntityName}.{condition.AttributeName}"),

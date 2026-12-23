@@ -11,6 +11,7 @@ using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Tests.Domain.Ip;
+using Sprk.Bff.Api.Tests.Shared.Ip;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -48,7 +49,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     /// <summary>Runs inside a transaction before it applies (a concurrent writer, or a fault).</summary>
     private Action<IReadOnlyList<OrganizationRequest>>? _beforeApply;
 
-    /// <summary>Runs before each read answers (another writer, or a fault); null for the read of the application's identity.</summary>
+    /// <summary>Runs before each read answers (another writer, or a fault); null for the reads of the application's identity and of a user.</summary>
     private Action<QueryExpression?>? _beforeRead;
 
     public IpRenewalPeriodWriterTests()
@@ -71,6 +72,12 @@ public sealed partial class IpRenewalPeriodWriterTests
             {
                 _beforeRead?.Invoke(q);
                 return Shared.Ip.QueriedColumns.Of(q, Query(q));
+            });
+        _entities.Setup(e => e.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid id, string[] columns, CancellationToken _) =>
+            {
+                _beforeRead?.Invoke(null);
+                return Shared.Ip.QueriedColumns.Of(columns, IpRenewalSamples.UserRow(id));
             });
         _entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
@@ -185,18 +192,16 @@ public sealed partial class IpRenewalPeriodWriterTests
     }
 
     [Fact]
-    public async Task AUsersNativeEditOfThePeriodNumberOrDueDate_IsRestored_WithAWarning_AndTheEnginesPeriodIsNotRefused()
+    public async Task AUsersNativeEditOfTheDueDate_IsRestored_WithAWarning_AndTheEnginesPeriodIsNotRefused()
     {
         await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         var row = _renewals[IdOf(4)];
-        row["sprk_periodnumber"] = 9;
         row["sprk_duedate"] = new DateTime(2030, 1, 1);
         row["modifiedby"] = new EntityReference("systemuser", Person);
 
         var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
-        _renewals[IdOf(4)].GetAttributeValue<int>("sprk_periodnumber").Should().Be(4);
         _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 6, 1));
         var warning = _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
         warning.Should().Contain(IpRenewalPeriodRules.EngineValueRestoredCode).And.Contain(Right.ToString()).And.Contain(IdOf(4).ToString());
@@ -352,17 +357,15 @@ public sealed partial class IpRenewalPeriodWriterTests
         _transactions.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task ARowTheApplicationWroteOnSomeonesBehalf_AtThePeriodsId_IsRefused_NeverUpdated()
+    [Theory]
+    [InlineData("createdonbehalfby", "systemuser")]
+    [InlineData("sprk_designitemid", "sprk_ipdesignitem")]
+    public async Task ARowAtThePeriodsId_WrittenOnSomeonesBehalf_OrNamingADesignItem_IsRefused_NeverUpdated(string column, string table)
     {
         await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
-        _renewals[IdOf(4)]["createdonbehalfby"] = new EntityReference("systemuser", Person);
-        _transactions.Clear();
+        _renewals[IdOf(4)][column] = new EntityReference(table, Person);
 
-        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
-
-        result.Code.Should().Be(IpRenewalPeriodRules.IdForeignCode);
-        _transactions.Should().BeEmpty();
+        await AssertUnreadable(IpRenewalSamples.Period(4));
     }
 
     [Fact]
@@ -598,6 +601,10 @@ public sealed partial class IpRenewalPeriodWriterTests
         if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Count > 1)
             return _recordSearchFault is { } fault ? throw fault : IpRenewalDecisionWriterTests.Matching(_records.Values.Select(Copy), q);
 
+        // The right's renewal rows: by the right they name, or by their id.
+        if (q.EntityName == IpRenewalPeriodWriter.Table && q.Criteria.Filters.Count > 0)
+            return new EntityCollection(_renewals.Values.Where(r => InMemoryEntityWorld.Matches(r, q.Criteria)).Select(Copy).ToList());
+
         var condition = q.Criteria.Conditions.Single();
         var value = (Guid)condition.Values.Single();
         IEnumerable<Entity> rows = q.EntityName switch
@@ -606,8 +613,6 @@ public sealed partial class IpRenewalPeriodWriterTests
                 _rights.TryGetValue(value, out var r) ? [r] : [],
             IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.IdColumn =>
                 _renewals.TryGetValue(value, out var r) ? [r] : [],
-            IpRenewalPeriodWriter.Table when condition.AttributeName == IpRenewalPeriodWriter.RightColumn =>
-                _renewals.Values.Where(r => r.GetAttributeValue<EntityReference>("sprk_rightid")?.Id == value),
             "sprk_ipfamily" => _families.TryGetValue(value, out var f) ? [f] : [],
             IpRenewalDecisionWriter.RecordTable => _records.TryGetValue(value, out var d) ? [d] : [],
             _ => throw new InvalidOperationException($"Unexpected query {q.EntityName}.{condition.AttributeName}"),

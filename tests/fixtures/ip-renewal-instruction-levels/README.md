@@ -1,6 +1,6 @@
 # Renewal instruction levels: the shared cases
 
-`cases.json` is the one table of how a standing renewal instruction resolves for a period, and what it decides. Two projects' tests read the same file: the IP module (fact contract 1.6.0, `projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md` section 1.12) and the rules engine. **A change to the file needs both projects' tests to pass.** Data only; no test code lives here. Tests load it by path from the repository root.
+`cases.json` is the one table of how a standing renewal instruction resolves for a period, and what it decides. Two projects' tests read the same file: the IP module (fact contract 1.7.0, `projects/spaarke-ip-module-r1/notes/ip-fact-contract-v1.md` section 1.12) and the rules engine. **A change to the file needs both projects' tests to pass.** Data only; no test code lives here. Tests load it by path from the repository root.
 
 The file holds contract codes and ISO dates only: no stored option numbers, no type names, no record ids.
 
@@ -14,7 +14,7 @@ The file holds contract codes and ISO dates only: no stored option numbers, no t
 | `expectedDocument` | `renewalInstruction` exactly as the fact document gives it: `code`, `source`, `fromPeriod`, `serviceStartDate`, `belowFromPeriod` (nested, the same five members, or null) |
 | `periods` | At least one, below |
 
-A stored `code` is `PAY_AUTO`, `ASK`, `DO_NOT_RENEW`, `PAID_OTHER_CHANNEL`, or `UNKNOWN`: a stored value that is none of the four. The document gives an unknown value as `ASK`, from the level that holds it.
+A stored `code` is `PAY_AUTO`, `ASK`, `DO_NOT_RENEW`, `PAID_OTHER_CHANNEL`, or `UNKNOWN`: a stored value that is none of the four. The document gives an unknown value as `UNKNOWN` (1.7.0), from the level that holds it, with that level's `fromPeriod` and `serviceStartDate`. It is never `ASK`: the two are told apart. A level that holds no instruction (`code` null) is passed over; an unknown value is not.
 
 The provider scope is not part of the table: every case is engine-managed.
 
@@ -42,7 +42,7 @@ The reason belongs to the table: the writer records no reason code, so the IP te
 
 ## The rule the cases show
 
-1. For period N, the first of right, parent, family that holds an instruction with no `fromPeriod`, or a `fromPeriod` of at most N, covers it. None: `ASK` from `DEFAULT`.
+1. For period N, the first of right, parent, family that holds an instruction with no `fromPeriod`, or a `fromPeriod` of at most N, covers it. None: `ASK` from `DEFAULT`. A level with an unknown value holds an instruction, and decides nothing for the periods it covers.
 2. The service start date is the covering level's own. It limits `PAY_AUTO` only: due before it, or no due date, is undecided; due on or after it is decided. A covering level with no service start date has no such limit.
 
 A period that a decision covers always has a due date in this table, because the writer records no decision on a row without one.

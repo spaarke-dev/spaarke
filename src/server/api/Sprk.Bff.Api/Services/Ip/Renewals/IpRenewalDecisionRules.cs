@@ -134,7 +134,7 @@ internal sealed record IpRenewalDecisionVerdict(
 
 /// <summary>
 /// spaarke-ip-module-r1 task 064a (contract §3.6, W5): the pure rules of the renewal decision writer. No I/O. The checks, in order: the
-/// trusted row (<see cref="TrustedPeriod"/>), the Decision Record (closure, <see cref="RecordProblem"/>), then <see cref="Decide"/>: the
+/// trusted row (<see cref="IpRenewalHistory.KindOf"/>), the Decision Record (closure, <see cref="RecordProblem"/>), then <see cref="Decide"/>: the
 /// reason, AlreadyWritten, the closed row, the columns.
 /// </summary>
 /// <remarks>
@@ -183,9 +183,9 @@ internal static class IpRenewalDecisionRules
     internal const long ActorUser = 100000000;
     internal const long ActorStanding = 100000001;
 
-    // sprk_outcome values IpFactCodes does not name: Not payable, Cancelled.
-    internal const long OutcomeNotPayable = 100000002;
-    internal const long OutcomeCancelled = 100000004;
+    // sprk_outcome: Not payable, Cancelled (dead periods, neither open nor recorded).
+    internal const long OutcomeNotPayable = IpFactCodes.OutcomeNotPayable;
+    internal const long OutcomeCancelled = IpFactCodes.OutcomeCancelled;
 
     // sprk_pipeline: Unprocessed, Reminder sent, Instructed to pay, Instructed to abandon, Paid awaiting receipt, Receipt received, Closed,
     // Abandoned, Lapsed.
@@ -197,7 +197,8 @@ internal static class IpRenewalDecisionRules
     internal const string WrittenCode = "ip_renewal.decision_written";
     internal const string AlreadyWrittenCode = "ip_renewal.decision_already_written";
 
-    /// <summary>Final, one generic code: no row, a row a person created, a row at no W3 id of its right, or a right that is not active.</summary>
+    /// <summary>Final, one generic code: no row, a row a person created, or a right that is not active. A row that cannot be read as history is
+    /// <see cref="IpRenewalPeriodRules.HistoryUnreadableCode"/>.</summary>
     internal const string NotFoundCode = "ip_renewal.not_found";
 
     /// <summary>Final: an ABANDON with no reason.</summary>
@@ -251,7 +252,8 @@ internal static class IpRenewalDecisionRules
     /// <summary>Final: a payload built for one entry point was sent to another, or a reason longer than the row takes.</summary>
     internal const string PayloadInvalidCode = IpRenewalPeriodRules.PayloadInvalidCode;
 
-    /// <summary>Retryable: the row changed after it was read (its version-conditional update met another version).</summary>
+    /// <summary>Retryable: the row changed after it was read (its version-conditional update met another version, or it names another right than
+    /// the one whose lease this call holds).</summary>
     internal const string ChangedCode = IpRenewalPeriodRules.ChangedCode;
 
     /// <summary>Retryable: another write of the right's renewals holds the lease.</summary>
@@ -277,8 +279,8 @@ internal static class IpRenewalDecisionRules
 
     /// <summary>
     /// The other stored columns of the period and its right that <see cref="PeriodStandingOf"/>'s gates concern (the row's trust, the right's
-    /// state). None produces Settled: each can only keep the answer Open. Period number and periods covered are loaded with the row but not read
-    /// by the classification (the period comes from the row id). Pinned with <see cref="SettledColumns"/> by the same guard. The right, design
+    /// state). None produces Settled: each can only keep the answer Open. Periods covered is loaded with the row but not read by the
+    /// classification. Pinned with <see cref="SettledColumns"/> by the same guard. The right, design
     /// item, period number and periods covered are to be field-secured as well (uac-r2; in the required list).
     /// </summary>
     internal static readonly IReadOnlyList<string> OpenOnlyColumns =
@@ -305,7 +307,7 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
-    /// THE classification of a period (<see cref="IpRenewalPeriodStanding"/>), in this order: no row, an untrusted row (<see cref="TrustedPeriod"/>)
+    /// THE classification of a period (<see cref="IpRenewalPeriodStanding"/>), in this order: no row, a row that does not count (<see cref="IpRenewalHistory.CountedPeriod"/>)
     /// or a right that is not active is Open; then Settled (<see cref="IsSettled"/>), before scope and instruction; then an unreadable closed
     /// reason is Open; then StandingAbandoned when the data's standing decision is DO_NOT_RENEW, the row holds it (Abandon, actor Standing
     /// instruction, outcome Abandoned) and W5's own record is intact; everything else is Open.
@@ -318,7 +320,7 @@ internal static class IpRenewalDecisionRules
     internal static IpRenewalPeriodStanding PeriodStandingOf(
         IpRenewalDecisionRow? row, Guid me, IpRenewalRightStatus? right, string? derivedDecision, bool recordIntact)
     {
-        if (row is null || right is not { Active: true } || TrustedPeriod(row, me) is null)
+        if (row is null || right is not { Active: true } || IpRenewalHistory.CountedPeriod(row, me) is null)
             return IpRenewalPeriodStanding.Open;
         if (IsSettled(row, right))
             return IpRenewalPeriodStanding.Settled;
@@ -366,19 +368,6 @@ internal static class IpRenewalDecisionRules
             Pipeline = Written(PipelineColumn, row.Pipeline),
             DecidedOn = columns.TryGetValue(DecidedOnColumn, out var on) ? on as DateTime? : row.DecidedOn,
         };
-    }
-
-    /// <summary>
-    /// The period of a trusted row (uac-r2 condition 2): created by the application (<see cref="IpRenewalHistory.CreatedByApplication"/>) and
-    /// sitting at a W3 id of its right (<see cref="IpRenewalPeriodRules.PeriodsById"/>), so a person-created row, or a W3 row re-pointed to
-    /// another right, is never decided and never raises a completion. Null when the row is not trusted.
-    /// </summary>
-    internal static int? TrustedPeriod(IpRenewalDecisionRow row, Guid me)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        if (row.RightId is not { } right || !IpRenewalHistory.CreatedByApplication(row, me))
-            return null;
-        return IpRenewalPeriodRules.PeriodsById(right, row.DesignItemId).TryGetValue(row.Id, out var period) ? period : null;
     }
 
     /// <summary>
@@ -440,7 +429,8 @@ internal static class IpRenewalDecisionRules
     /// first (<see cref="IpFactCodes.ResolveRenewalScope"/>: Off refuses, Monitor only decides nothing), then the instruction resolved right,
     /// procedural parent, family, by <see cref="IpFactCodes.InstructionFor"/> (task 064c-1: the one resolver the fact document uses): the first
     /// level whose instruction applies to the period. Before a level's from-period the period is the next level up's (contract 1.6.0, §1.12),
-    /// and ASK when no level above holds an instruction. Only PAY_AUTO and DO_NOT_RENEW decide; ASK and PAID_OTHER_CHANNEL (owner O2) decide nothing.
+    /// and ASK when no level above holds an instruction. Only PAY_AUTO and DO_NOT_RENEW decide; ASK, PAID_OTHER_CHANNEL (owner O2)
+    /// and an option value this code does not know (<see cref="IpFactCodes.InstructionUnknownCode"/>) decide nothing.
     /// PAY_AUTO decides only a period due on or after the covering level's service start date (<see cref="IpFactCodes.IsBeforeServiceStart"/>):
     /// before it, or with no <paramref name="dueDate"/> on the row, a person decides.
     /// </summary>

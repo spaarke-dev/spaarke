@@ -6,7 +6,7 @@ using Microsoft.Xrm.Sdk;
 namespace Sprk.Bff.Api.Tests.Shared.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.6.0, §1.12): the shared cases of <c>tests/fixtures/ip-renewal-instruction-levels/cases.json</c>,
+/// spaarke-ip-module-r1 task 064c-1 (fact contract 1.7.0, §1.12): the shared cases of <c>tests/fixtures/ip-renewal-instruction-levels/cases.json</c>,
 /// which the rules engine's tests read too (its README states the fields). Loads them, says what is wrong with them
 /// (<see cref="Problems"/>) and stores a case's levels on rows. A member this reader does not know (the engine's <c>planner</c>) is ignored.
 /// </summary>
@@ -15,6 +15,22 @@ internal static partial class IpRenewalInstructionLevelCases
     internal const string Undecided = "UNDECIDED";
 
     internal sealed record Level(string? Code, int? FromPeriod, DateOnly? ServiceStartDate);
+
+    /// <summary>A level's value that is none of the four codes: stored as such, and what both readers give for it (1.7.0).</summary>
+    internal const string Unknown = "UNKNOWN";
+
+    /// <summary>The levels of the case's document that hold an unknown value, in its order: what the document's reader names in its one warning.</summary>
+    internal static IReadOnlyList<string> UnknownSources(Case c)
+    {
+        var sources = new List<string>();
+        for (var node = c.ExpectedDocument; node.ValueKind == JsonValueKind.Object; node = node.GetProperty("belowFromPeriod"))
+        {
+            if (node.GetProperty("code").GetString() == Unknown)
+                sources.Add(node.GetProperty("source").GetString()!);
+        }
+
+        return sources;
+    }
 
     internal sealed record Expected(string Code, string Source, DateOnly? ServiceStartDate, string Standing, string? Reason = null);
 
@@ -35,7 +51,7 @@ internal static partial class IpRenewalInstructionLevelCases
         ["ASK"] = 659490001,
         ["DO_NOT_RENEW"] = 659490002,
         ["PAID_OTHER_CHANNEL"] = 659490003,
-        ["UNKNOWN"] = 1,
+        [Unknown] = 1,
     };
 
     private static readonly Lazy<IReadOnlyList<Case>> Loaded = new(() => Parse(File.ReadAllText(FilePath())));
@@ -73,6 +89,8 @@ internal static partial class IpRenewalInstructionLevelCases
                 if (p.Expected.Standing is not ("PAY_AUTO" or "DO_NOT_RENEW" or Undecided))
                     problems.Add($"{c.Id} period {p.Number}: {p.Expected.Standing} is not a standing decision.");
                 var reason = ReasonOf(c, p);
+                if (p.Expected.Reason == "UNKNOWN_CODE" != (p.Expected.Code == Unknown))
+                    problems.Add($"{c.Id} period {p.Number}: the code is {p.Expected.Code} and the reason {p.Expected.Reason ?? "absent"}.");
                 if (p.Expected.Reason != reason)
                     problems.Add($"{c.Id} period {p.Number}: the reason is {p.Expected.Reason ?? "absent"}, the case's data says {reason ?? "none"}.");
             }
@@ -94,7 +112,7 @@ internal static partial class IpRenewalInstructionLevelCases
         {
             "ASK" => "ASK",
             "PAID_OTHER_CHANNEL" => "PAID_OTHER_CHANNEL",
-            "UNKNOWN" => "UNKNOWN_CODE",
+            Unknown => "UNKNOWN_CODE",
             "PAY_AUTO" when level.ServiceStartDate is not null && p.DueDate is null => "NO_DUE_DATE",
             "PAY_AUTO" when p.DueDate < level.ServiceStartDate => "BEFORE_SERVICE_START",
             _ => null,

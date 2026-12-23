@@ -359,14 +359,14 @@
     {
       "id": "right-unknown-code",
       "name": "Right holds a value neither side knows; family pays",
-      "why": "An unknown value holds the level and reads as ASK: a person decides.",
+      "why": "An unknown value holds the level and is given as UNKNOWN: it decides nothing, and the family is not consulted.",
       "right": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
       "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
       "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
-      "expectedDocument": { "code": "ASK", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "expectedDocument": { "code": "UNKNOWN", "source": "RIGHT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
       "periods": [
-        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "ASK", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
-        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "ASK", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "UNKNOWN", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
       ]
     },
     {
@@ -376,10 +376,90 @@
       "right": { "code": "UNKNOWN", "fromPeriod": 5, "serviceStartDate": null },
       "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
       "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
-      "expectedDocument": { "code": "ASK", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "expectedDocument": { "code": "UNKNOWN", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "PAY_AUTO", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
       "periods": [
         { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "PAY_AUTO", "source": "FAMILY", "serviceStartDate": null, "standing": "PAY_AUTO" } },
-        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "ASK", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "UNKNOWN", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+      ]
+    },
+    {
+      "id": "parent-unknown-code",
+      "name": "Parent holds a value neither side knows; family pays",
+      "why": "The parent's unknown value covers the right's periods, and the family is not consulted.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "UNKNOWN", "source": "PARENT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+      ]
+    },
+    {
+      "id": "family-unknown-code",
+      "name": "Family holds a value neither side knows",
+      "why": "An unknown value on the last level is that level's, not the default ASK.",
+      "right": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "UNKNOWN", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null },
+      "periods": [
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "UNKNOWN", "source": "FAMILY", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "FAMILY", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
+      ]
+    },
+    {
+      "id": "right-from-5-over-parent-unknown-code",
+      "name": "Right pays from 5; parent holds an unknown value; family pays",
+      "why": "Periods before the right's from-period are the parent's, whose unknown value decides nothing.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "PAY_AUTO", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "UNKNOWN", "source": "PARENT", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "right-from-5-over-family-unknown-code",
+      "name": "Right pays from 5; family holds an unknown value",
+      "why": "Periods before the right's from-period are the family's, whose unknown value decides nothing.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "UNKNOWN", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "FAMILY", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "nested-unknown-code-with-its-own-dates",
+      "name": "Right pays from 5; parent unknown from 3 with a service start; family does not renew",
+      "why": "An unknown value keeps its level's from-period and service start date, and earlier periods pass to the next level up.",
+      "right": { "code": "PAY_AUTO", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": "UNKNOWN", "fromPeriod": 3, "serviceStartDate": "2026-06-02" },
+      "family": { "code": "DO_NOT_RENEW", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "UNKNOWN", "source": "PARENT", "fromPeriod": 3, "serviceStartDate": "2026-06-02", "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } } },
+      "periods": [
+        { "period": 2, "dueDate": "2024-06-01", "expected": { "code": "DO_NOT_RENEW", "source": "FAMILY", "serviceStartDate": null, "standing": "DO_NOT_RENEW" } },
+        { "period": 3, "dueDate": "2025-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "PARENT", "serviceStartDate": "2026-06-02", "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "PAY_AUTO", "source": "RIGHT", "serviceStartDate": null, "standing": "PAY_AUTO" } }
+      ]
+    },
+    {
+      "id": "unknown-code-on-two-levels",
+      "name": "Right holds an unknown value from 5; so does the family for every period",
+      "why": "Each level's unknown value is given with its own source.",
+      "right": { "code": "UNKNOWN", "fromPeriod": 5, "serviceStartDate": null },
+      "parent": { "code": null, "fromPeriod": null, "serviceStartDate": null },
+      "family": { "code": "UNKNOWN", "fromPeriod": null, "serviceStartDate": null },
+      "expectedDocument": { "code": "UNKNOWN", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null, "belowFromPeriod": { "code": "UNKNOWN", "source": "FAMILY", "fromPeriod": null, "serviceStartDate": null, "belowFromPeriod": null } },
+      "periods": [
+        { "period": 4, "dueDate": "2026-06-01", "expected": { "code": "UNKNOWN", "source": "FAMILY", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } },
+        { "period": 5, "dueDate": "2027-06-01", "expected": { "code": "UNKNOWN", "source": "RIGHT", "serviceStartDate": null, "standing": "UNDECIDED", "reason": "UNKNOWN_CODE" } }
       ]
     },
     {
