@@ -71,13 +71,13 @@ public sealed partial class IpRenewalPeriodWriterTests
             .ReturnsAsync((QueryExpression q, CancellationToken _) =>
             {
                 _beforeRead?.Invoke(q);
-                return Query(q);
+                return Shared.Ip.QueriedColumns.Of(q, Query(q));
             });
         _entities.Setup(e => e.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) =>
+            .ReturnsAsync((string _, Guid id, string[] columns, CancellationToken _) =>
             {
                 _beforeRead?.Invoke(null);
-                return IpRenewalSamples.UserRow(id);
+                return Shared.Ip.QueriedColumns.Of(columns, IpRenewalSamples.UserRow(id));
             });
         _entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
@@ -341,6 +341,31 @@ public sealed partial class IpRenewalPeriodWriterTests
         _transactions.Should().BeEmpty();
         _renewals.Should().NotContainKey(IdOf(5));
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.AfterAbandonCode));
+    }
+
+    [Fact]
+    public async Task APeriodAfterAPeriodDecidedAbandon_IsRefusedAfterAbandon_WhateverItsOutcome()
+    {
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _renewals[IdOf(4)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
+        _renewals[IdOf(4)]["sprk_decision"] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionAbandon);
+        _transactions.Clear();
+
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(5), CancellationToken.None);
+
+        result.Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "W3 reads the prior period's decision, not only its outcome");
+        _transactions.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("createdonbehalfby", "systemuser")]
+    [InlineData("sprk_designitemid", "sprk_ipdesignitem")]
+    public async Task ARowAtThePeriodsId_WrittenOnSomeonesBehalf_OrNamingADesignItem_IsRefused_NeverUpdated(string column, string table)
+    {
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _renewals[IdOf(4)][column] = new EntityReference(table, Person);
+
+        await AssertUnreadable(IpRenewalSamples.Period(4));
     }
 
     [Fact]

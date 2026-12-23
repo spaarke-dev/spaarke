@@ -56,9 +56,9 @@ public sealed partial class IpRenewalDecisionWriterTests
 
         _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
         _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((QueryExpression q, CancellationToken _) => Query(q));
+            .ReturnsAsync((QueryExpression q, CancellationToken _) => Shared.Ip.QueriedColumns.Of(q, Query(q)));
         _entities.Setup(e => e.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) => IpRenewalSamples.UserRow(id));
+            .ReturnsAsync((string _, Guid id, string[] columns, CancellationToken _) => Shared.Ip.QueriedColumns.Of(columns, IpRenewalSamples.UserRow(id)));
         _entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
             {

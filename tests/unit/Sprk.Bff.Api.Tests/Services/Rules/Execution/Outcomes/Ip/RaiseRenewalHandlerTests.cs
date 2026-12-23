@@ -970,7 +970,7 @@ public sealed class RaiseRenewalHandlerTests
                 {
                     Interlocked.Increment(ref _queries);
                     BeforeRead?.Invoke(q);
-                    return Query(q);
+                    return Shared.Ip.QueriedColumns.Of(q, Query(q));
                 });
             Entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
