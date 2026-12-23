@@ -10,9 +10,9 @@
 | **Work branch** | `work/spaarke-ip-module-r1`, pushed, clean. Holds 064a, 064g-1, 064h, the renewal key removal, base-date check, import batch, history slice 1, stage change (7be44e7caf), engine 405a and 405b (838ad402c7). The renewal switch is off by default. rules-engine lands here too: **never rebase or force-push**; update with `git merge --ff-only origin/work/spaarke-ip-module-r1`. |
 | **Public repo rule** | Commits, notes, issues and test names say what is REQUIRED, not what is missing. Shapes, briefs and detail: shared notes folder `C:\Users\ralph\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\side-session-notes\local_b9a9f678-1823-4647-8d9b-2711c112dbc7`. |
 | **In progress** | **Last changed by, slice 1:** an implementer agent builds it in `C:\wt\iptrace`, branch ip-r1/last-changed-by (local, uncommitted until it reports). Brief `ip-last-changed-by-slice1-brief.md`; shape and ten rulings `ip-shape-last-changed-by.md`. When it reports: read the diff, push, send uac-r2 the commit (one pass). |
-| **With uac-r2** | **Closing role:** ip-r1/close-role at dff67a1645 (`C:\wt\iprole`), pushed; 150 guards and 33 script tests pass; one pass. Merge and live grant each on the owner's go; live order in DEF-42. |
+| **Closing role** | ip-r1/close-role at dff67a1645 (`C:\wt\iprole`), pushed, uac-r2 AGREE. Uncommitted there: the order guard uac-r2 asked for before the live step (script refuses the grant until stage and closed reason are secured; ArchTest for releases; DEF-42). 41 script tests pass; ArchTests in task bcatz0ogh. Then commit, push, uac-r2, and tell provisioning-r1 the release rule. The live grant needs the owner's go. |
 | **Exact next action** | 1. Handle the agent's report and uac-r2's answer (rows above). 2. When rules-engine-r1 sends the 405c sha: start the merge sequence below. 3. Free work meanwhile: short shapes for DEF-46 (#4474) and DEF-47 (#4475; includes "Paid by another channel" set by a person). |
-| **Open owner questions** | None now. Later: is the date required when a right moves to granted or registered (proposed: remind only)? Who is told when renewal history can't be read (proposed: the paralegal; an administrator corrects)? Are renewal rows imported at all (OQ-7)? |
+| **Open owner questions** | Asked 2026-12-23: may reviewed, passing IP work be merged into the IP work branch without asking each time (uac-r2 relayed such a rule; it needs the owner's word here)? Later: is the date required when a right moves to granted or registered (proposed: remind only)? Who is told when renewal history can't be read (proposed: the paralegal; an administrator corrects)? Are renewal rows imported at all (OQ-7)? |
 
 ## Merge sequence after 405c (each merge on the owner's go)
 
@@ -37,7 +37,7 @@
 
 ## Live steps (none done; dev only; each on the owner's go in uac-r2's session)
 
-- Dev: uac-r2 is deploying build 97 (no IP code). **No live tests on spaarke-bff-dev until its LIVE notice.** Dev holds no IP rights.
+- Dev runs build 97 (edd015abb0, no IP code) since 2026-12-23T13:13Z; uac-r2's gate result on it was still to come. Dev holds no IP rights.
 - Securing `sprk_stageid` only once dev runs a build with 7be44e7caf; `-Verify` proves Read on stage, lifecycle and closed reason for the application, an IP User and an IP Administrator. Then the closing role. Renewal key: `notes/renewal-key-removal.md`.
 
 ## Merging master (once, here, after the engine's parts and our slices; owner's go)
