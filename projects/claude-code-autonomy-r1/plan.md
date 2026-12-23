@@ -13,9 +13,9 @@ Measure: turns that end with a question, per project, split into "on the §6 lis
 | # | Step | State | Who |
 |---|---|---|---|
 | 1 | Baseline | Done (inventory §1, §9). Two built-in audits still to run | Owner runs the audits |
-| 2 | Prune stop instructions | Group 1 in review; groups 2–4 open | Session; owner merges |
-| 3 | Permissions and stopping | Open | Owner applies user settings |
-| 4 | Merge gate | Open | Session; owner decides 4b |
+| 2 | Prune stop instructions | Group 1 merged (#4498); group 2 in review; groups 3–4 open | Session; owner merges |
+| 3 | Permissions and stopping | Open; steps in `owner-steps.md` §1 | Owner applies user settings |
+| 4 | Merge gate | 4c in review (#4499); 4a is the next priority | Session; owner decides 4a and 4b |
 | 5 | Shared dev environment | Open | Session; owner decides policy |
 | 6 | Projects coordinator pilot | Open; depends on 2–4 | Owner starts it |
 
@@ -36,8 +36,8 @@ One group per pull request, so the effect of each can be measured.
 
 | Group | Content | State |
 |---|---|---|
-| 1 | Root §6 decision-authority block; continue, commit, PR and merge questions in `task-execute`, `project-continue`, `push-to-github`, `worktree-sync`, `merge-to-master` | In review |
-| 2 | "Stop on failure" halts (inventory category I, about 110 lines): each becomes "fix it", or "file it and take the next task" | Open |
+| 1 | Root §6 decision-authority block; continue, commit, PR and merge questions in `task-execute`, `project-continue`, `push-to-github`, `worktree-sync`, `merge-to-master` | Merged (#4498) |
+| 2 | Remaining continue and confirm questions (UI tests, conflicts, quality checks before commit, checkpoint commit, resume point); §6 states what Path A checks before auto-merge. The line inventory (`notes/prune-groups-2-3-lines.md`) showed most "stop on failure" lines are gates that already mean "fix it", so they stay | In review |
 | 3 | `task-create` escalation triggers and `/goal` conditions: triggers written as "ask for approval before X" with a reason; a blocked task no longer ends the wave | Open |
 | 4 | Emphasis and duplicates: capitals, "MANDATORY", prose that restates a hook or CI check; skills only the owner starts (`deploy-new-release`, `provision-environment`) get `disable-model-invocation: true` | Open, after the step 1 audits |
 
@@ -80,9 +80,9 @@ Keep every session in the same permission class. A session in bypass mode holds 
 
 Today a green `Router` check proves the solution compiles and the architecture tests pass. It does not prove the unit tests pass or that any client bundle builds (inventory §4).
 
-- 4a. Make the full unit-test suite part of the required verdict; add a PR build for the SpaarkeAi bundle and PCF controls, since a push to master deploys SpaarkeAi.
+- 4a. **Next priority.** The `Full Unit Tests (Debug)` job is advisory (`ci-router.yml:458-481`, FR-A03 of `ci-cd-unit-test-remediation-r1`) and shows green even when tests fail; the verdict is only in its "Report result" step. Until that changes, Path A reads that verdict before auto-merge. Change: expose the verdict as a workflow output and have `Router` fail on `fail` (not on `cancelled` or `skipped`). On master the suite passed in every one of the last 30 runs where it ran; it takes about 21 minutes, inside the current 25-minute PR time. This reverses FR-A03, so it needs the owner's yes. Then add a PR build for the SpaarkeAi bundle and PCF controls, since a push to master deploys SpaarkeAi.
 - 4b. Owner decision. GitHub's merge queue is not available on a repository owned by a personal account. Options: move the repository to a GitHub organization (free for public repositories) and use the merge queue; or keep auto-merge and accept that two pull requests that each pass alone can break master together. Recommendation: the organization.
-- 4c. Fix `deploy-bff-api.yml`: `environment=dev` still deploys to `spaarke-bff-prod` (inventory §5.1).
+- 4c. In review (#4499): `deploy-bff-api.yml` no longer offers `dev`, which deployed to `spaarke-bff-prod`; `bff-extensions.md` no longer tells sessions to use it. The workflow last ran in June 2026.
 
 ### 5. Shared dev environment
 
@@ -108,7 +108,7 @@ Not built: a coordinator lease, a shared-action guard hook, a question guard, a 
 
 ## Existing projects
 
-- Instructions load from each worktree's own copy. A running project gets the prune when it merges master into its branch.
+- Instructions load from each worktree's own copy. A running project gets the prune when it merges master into its branch. The owner asked for this on 2026-12-23; `uac-r2` coordinates the project sessions and was told. It is waiting for the owner's confirmation in its own session.
 - Project `CLAUDE.md` files and open POML tasks carry their own stop rules and escalation triggers. They are not swept: each project rewrites them at its next task boundary, or keeps them where the owner set them on purpose.
 - Sessions in the main checkout or in randomly named worktree folders cannot be identified as a project by the hooks; move them to `spaarke-wt-<project>` folders when convenient.
 

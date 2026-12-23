@@ -7,6 +7,14 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-23 — Prune group 2; §6 states what is checked before auto-merge
+
+`uac-r2` pointed out that "the required checks decide" was wrong: the unit-test job shows green when tests fail. Root `CLAUDE.md` +246 bytes, no new lines.
+
+- **Root `CLAUDE.md` §6** and **`merge-to-master` Path A step A.4**: auto-merge only when every check is green, the unit-test verdict reads pass, and a review another project owns for the touched paths is done at the head commit.
+- **`task-execute`** (Step 9.7, Step 11 overlap, `references/ui-testing.md`, worked example), **`project-continue`**, **`push-to-github`**, **`context-handoff`**: UI tests, conflict resolution, pre-commit quality checks, the checkpoint commit and an ambiguous resume point no longer ask.
+- Enforced by: prose; making the unit-test verdict part of `Router` is planned (`projects/claude-code-autonomy-r1/plan.md` step 4a).
+
 ###### 2026-12-23 — Decision authority replaces stop-and-ask (prune group 1)
 
 Research for `projects/claude-code-autonomy-r1` found that accumulated stop-and-ask instructions are the main cause of sessions ending a turn with a question (baseline: 15% and 27% of turns in two projects, most about merge, PR or continuing). Root `CLAUDE.md` +1,314 bytes, +4 lines.
