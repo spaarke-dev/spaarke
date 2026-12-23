@@ -712,3 +712,12 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
   4. EVERY Update that moves the filing is conditional on the judged row version, not only a raise.
   5. The writer's raise support has tests that the version sent is the one passed to `For(...)`, and that a conflict writes nothing.
 - **Known limit:** a new access column is caught only by its name pattern; whoever adds one lists it in `RecordColumnSupply`.
+
+## 2026-12-23: uac-r2 pass 2 on slice 4d-3: CHANGES (one commit, then no further pass)
+
+- **Findings, both in the email document rule:** (F1) more columns say a document is an email: source types Email Received and Email Sent, and any relationship type. (F2) a supplied `sprk_relatedcommunication` is a mark, and `sprk_parentdocument` gets its own "leave this document out" text; "omit it" would load the document at its matter's level.
+- **Rulings, here:** a row that says it is internal or private is told "leave this row out of the file"; `sprk_accesspermission` text says the row takes the level of the records it is filed under; an unread access record is undecided; "by its id alone" for the pair's type.
+- **Ruling:** a `.msg` or `.eml` file with no email column is an ordinary document, as a hand upload is (`DocumentRecordService.ts` `buildRecordPayload` sends name, file name, size, description and the parent only).
+- **Binding on 4e (added to pass 1's five):**
+  6. A second load never moves a record back that a person has moved since. If the stored filing is not what the load last wrote, the filing is left and reported. Send uac-r2 a short shape first.
+  7. A reference with an id and key attributes is refused on EVERY lookup that decides owner or access (a document's service request, for example).
