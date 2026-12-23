@@ -860,12 +860,23 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// (<see cref="PlanTooLargeCode"/>, never retried): a later delivery could not find it and would have to evaluate again.
     /// <paramref name="resumesStoredPlan"/>: the plan is the one an earlier delivery began executing (<see cref="ResumeStoredPlanAsync"/>); a
     /// freshly evaluated plan is never written over a run whose execution began (#4382, <see cref="RunRecorder.NoteExecutionStartedAsync"/>).
+    /// A plan only a newer build can execute is refused, never retried (<see cref="Execution.Core.ExecutorCodes.PlanNeedsNewerBuild"/>).
     /// </summary>
     private async Task<JobOutcome?> ExecuteAsync(
         JobContract job, RunRecorder recorder, RulesRunState state, EvaluateActionPayload payload, Guid rightId, OutcomePlan plan, string releaseId, string settingsVersion,
         string correlationId, Stopwatch stopwatch, CancellationToken ct, IReadOnlyDictionary<string, string>? officeZones, bool resumesStoredPlan)
     {
         var runId = state.RunId;
+
+        // A plan only a newer build can execute (PlanExecutor.NeedsNewerBuild): refused before anything is applied, and not retried, as a lost
+        // plan is. The stored plan, its hash and the execution state stay as they are, so that build finishes the run when the message is sent again.
+        if (Execution.Core.PlanExecutor.NeedsNewerBuild(plan))
+        {
+            _logger.LogError(RulesEvaluationEvents.RunFailed,
+                "[RULES-EVAL] run {RunId} (job {JobId}): its plan needs a newer build ({Code}); it is not executed.",
+                runId, job.JobId, Execution.Core.ExecutorCodes.PlanNeedsNewerBuild);
+            return await FailAsync(job, recorder, state, Execution.Core.ExecutorCodes.PlanNeedsNewerBuild, retryable: false, stopwatch, ct).ConfigureAwait(false);
+        }
 
         // Task 418: the gates of the settings version the run recorded, before anything is written (a redelivery executes under the version
         // its first delivery recorded, never the one in force now). Not readable: nothing is executed and the delivery is retried.

@@ -187,10 +187,10 @@ public sealed class RateCardImportEndpointsTests
                 Probe.Hold(p);
             }
 
-            // 116 fix round 2: an admin of the version's Procedure, with Read and Write on the version itself.
+            // 116 fix round 2: an admin of the version's Procedure, with Read on the version itself (ISS-082).
             VersionBelongsTo(VersionId, ProcedureId);
             Access.Grant("sprk_procedures", ProcedureId, AccessRights.Read | AccessRights.Write);
-            Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+            Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
         }
 
         public async ValueTask DisposeAsync()
@@ -462,7 +462,9 @@ public sealed class RateCardImportEndpointsTests
         var unknownVersion = Guid.NewGuid();
         var unknown = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={unknownVersion}&name=Card", content: Upload(new byte[] { 1 })));
 
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.None);
+        host.Files.HideVersion(VersionId, ProcedureId); // Write on its Procedure is held
+        host.VersionBelongsTo(VersionId, ProcedureId);
+        host.Entities.Invocations.Clear();
         var hidden = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={VersionId}&name=Card", content: Upload(new byte[] { 1 })));
 
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -472,22 +474,43 @@ public sealed class RateCardImportEndpointsTests
         host.Files.Probe.Calls.Select(c => (c.Set, c.Id)).Should().Contain(
             new[] { (StoredFileSchema.ProcedureVersionEntitySet, unknownVersion), (StoredFileSchema.ProcedureVersionEntitySet, VersionId) },
             "the version rights are asked for an unknown id too");
+        host.Entities.Invocations.Should().BeEmpty("the no-Read answer is returned before the version is read");
         host.Access.Calls.Should().NotContain(c => c.Set == "sprk_procedures");
         host.Service.VerifyNoOtherCalls();
     }
 
-    [Fact(DisplayName = "116 fix 2 (item 9) must-fire: Read without Write on the version is 403 before any answer about the workbook; the service is never reached")]
-    public async Task Import_ReadWithoutWriteOnTheVersion_Is403_BeforeTheWorkbookIsChecked()
+    [Fact(DisplayName = "ISS-082 must-fire: during a rights fault a known and an unknown version answer the same 403 system_failure, before the version is read; the service is never reached")]
+    public async Task Import_DuringARightsFault_AKnownAndAnUnknownVersion_AnswerAlike()
     {
         await using var host = await Host.StartAsync();
-        host.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read);
+        host.VersionBelongsTo(VersionId, ProcedureId);
+        host.Files.Probe.Fault = new HttpRequestException("simulated Dataverse fault");
+        host.Entities.Invocations.Clear();
+
+        foreach (var version in new[] { VersionId, Guid.NewGuid() })
+        {
+            var response = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={version}&name=Card", content: Upload(new byte[] { 1 })));
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        }
+
+        host.Entities.Invocations.Should().BeEmpty();
+        host.Service.VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName = "116 fix 2 (item 9) must-fire: Read on the version without Write on its Procedure is 403 before any answer about the workbook; the service is never reached")]
+    public async Task Import_ReadWithoutWriteOnTheVersionsProcedure_Is403_BeforeTheWorkbookIsChecked()
+    {
+        await using var host = await Host.StartAsync();
+        host.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
 
         var response = await host.Client.SendAsync(Req("POST", $"{Import}?procedureVersionId={VersionId}&name=Card", content: Upload(new byte[] { 1 })));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         var problem = await Json(response);
         problem["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientRightsReasonCode);
-        problem["detail"]!.GetValue<string>().Should().Be("You need Write on this Procedure Version.");
+        problem["detail"]!.GetValue<string>().Should().Be("You need Write on this version's Procedure.");
         host.Files.Probe.Calls.Should().Contain(c => c.Set == StoredFileSchema.ProcedureVersionEntitySet && c.Id == VersionId && c.Token != null,
             "asked as the caller");
         host.Service.VerifyNoOtherCalls();
@@ -562,7 +585,7 @@ public sealed class RateCardImportEndpointsTests
 
     [Theory(DisplayName = "116 must-fire: a refused workbook write is answered as the version file route answers it, never a generic 500")]
     [InlineData(StoredFileRefusal.CallerNotInternal, 403, "reasonCode", FinanceAuthorizationFilter.SystemFailureReasonCode)]
-    [InlineData(StoredFileRefusal.NoWriteOnParent, 403, "reasonCode", FinanceAuthorizationFilter.InsufficientRightsReasonCode)]
+    [InlineData(StoredFileRefusal.NoWriteOnParent, 403, "reasonCode", FinanceAuthorizationFilter.SystemFailureReasonCode)] // ISS-082: the filter found Write first
     [InlineData(StoredFileRefusal.OwnerUnresolved, 409, "errorCode", RecordOwnerRefusal.NoOwnerSource)]
     [InlineData(StoredFileRefusal.NotConfigured, 503, "errorCode", StoredFileRefusal.NotConfigured)]
     [InlineData(StoredFileRefusal.InvalidRequest, 400, "errorCode", "ratecard.import_invalid")]
@@ -581,10 +604,6 @@ public sealed class RateCardImportEndpointsTests
         ((int)response.StatusCode).Should().Be(status);
         var body = await Json(response);
         body[field]!.GetValue<string>().Should().Be(code);
-        if (refusal == StoredFileRefusal.NoWriteOnParent)
-        {
-            body["detail"]!.GetValue<string>().Should().Be("You need Write on this Procedure Version.");
-        }
     }
 
     [Theory]

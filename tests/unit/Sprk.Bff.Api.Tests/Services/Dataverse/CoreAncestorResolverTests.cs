@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Xunit;
 
@@ -416,6 +417,24 @@ public class CoreAncestorResolverTests
         await resolver.ResolveStampsAsync("sprk_communication", CommId);
 
         log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("carries no core-ancestor stamp"));
+    }
+
+    [Fact]
+    public async Task PrivateMessageTarget_DerivesNothing_AndWarns()
+    {
+        var message = new Entity("sprk_communication", CommId);
+        message["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId);
+        message[PrivateContextColumns.Matter] = new EntityReference("sprk_matter", MatterId);
+        var log = new CapturingLogger();
+        var resolver = new CoreAncestorResolver(
+            EntityServiceReturning(message).Object, Probe([.. CommunicationColumns, .. PrivateContextColumns.All]), log);
+
+        var result = await resolver.ResolveStampsAsync("sprk_communication", CommId);
+
+        result.Status.Should().Be(CoreAncestorStatus.NoAncestor);
+        result.Stamps.Should().BeEmpty();
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("is a private message"))
+            .Which.Message.Should().Contain("sprk_communication").And.Contain("nothing is derived from it");
     }
 
     [Fact]

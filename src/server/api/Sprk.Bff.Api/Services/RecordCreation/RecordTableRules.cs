@@ -407,8 +407,9 @@ internal static partial class RecordTableRules
         // ebilling-r1 DEF-061 (owner-approved schema change, 2026-11-09): the Procedure Version's publish stamp. Only ProcedureService.PublishVersionAsync
         // writes it, and the resolver reads "this version opened a window" from it, so no generic writer that asks InheritedAccessPermission.RefuseAppOnlyWrite
         // (a field-mapping rule, an AI output mapping, the Update Record node, the record-creation mapping) sets, moves or clears it: a user-set stamp
-        // would make a never-published Draft hold work as a gap, and a cleared one would hide a published version's window. Registered for those two
-        // columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
+        // would make a never-published Draft hold work as a gap, and a cleared one would hide a published version's window. ISS-082 (uac-r2 review of
+        // PR #4460) adds the version's Procedure lookup: the column is set by its own writer (ProcedureService.CreateVersionAsync), once, at create.
+        // Registered for those two columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
         // create is refused (GenericCreateOnlyRefused): RecordCreationService answers record_creation.table_unsupported, the same as for an unregistered
         // table, and the chat create tool answers in its own words (DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage). Repair
         // skips the table (RecordCreationService.AppendOnlyTables) because it has no generic owner to repair.
@@ -416,8 +417,12 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_procedureversion",
             Kind = RecordTableKind.Child,
-            MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
-            WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
+            MappingProtectedColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
             GenericCreateOnlyRefused = true,
         },
         // spaarke-ai-platform-consolidation-r1 task 062, uac-r2 review (2026-12-10): the columns the run row's read decision reads

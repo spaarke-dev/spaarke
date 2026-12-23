@@ -305,6 +305,21 @@ internal sealed record UnfiledCommunicationFacts(Guid CommunicationId, Guid? Cre
 /// enrichment rows and participant index, and drops it when the run ends. Both follow the request rule below: the same three
 /// configuration reads, only a found answer kept. The send and the job write no team or business unit either
 /// (<c>DecisionCommitTeamWriteGuardTests</c> covers the whole BFF).</para>
+/// <para><b>spaarkeai-word-add-in-r1 task 166: one per change of a communication's filing.</b>
+/// <c>PATCH /api/communications/{id}/filing</c> builds the request's instance (<see cref="ForRequest"/>) and hands it down the
+/// re-file explicitly: <see cref="RecordReparent.LookupCache"/> (the reparent, and through it the email-document mirror and each
+/// document's re-file), <c>SecureChildReconciler.AfterRefileAsync</c>, the share synchronizers and the filing thread step. The
+/// reason: one such request read the Secure Record business unit and owner team about twenty times each for one answer. It is
+/// sound for the same reason as the routes above: every step it reaches writes the OWNER, shares or columns of a
+/// communication, document, thread or a row filed under them, and none writes a team, a business unit or a user's business unit
+/// (<c>DecisionCommitTeamWriteGuardTests</c>); the steps run one after another, so one caller at a time reads through it. The
+/// other callers of that handler (the document PUT, the invoice submission), every other re-file writer and the jobs hand none
+/// and read as before, and the reconciler's own pass (<c>SecureChildReconciler.Pass</c>) keeps its own instance, never this
+/// one. "Is this team (or this row's owner) the Secure Record owner team" (<c>IsSecureOwnerTeamAsync</c>,
+/// <c>IsSecureTeamOwnedAsync</c>) is still asked each time: those readers take no instance (review F4). Only a request's instance
+/// is accepted there (<see cref="RequireRequestScoped"/>).
+/// Accepted limit (uac-r2): if an administrator replaces the Secure Record owner team while such a request runs, the request
+/// finishes on the answer it read first, and the two-minute share job corrects the shares.</para>
 /// <para><b>What is kept.</b> In a request's instance, only a successful, non-empty answer: a fault, a cancellation, "not found", "ambiguous" and a
 /// refusal are removed (the exact entry, <c>TryRemove</c> of that key and instance) before the reader returns or rethrows, so the
 /// next read goes to the wire and a misconfiguration refuses the same way on every create. A pass keeps every R1 and R4 answer
@@ -338,7 +353,8 @@ public sealed class RecordOwnerLookupCache
     /// <summary>
     /// ISS-010 D1: the request's instance, created on first use; <see langword="null"/> without a request or once it has ended
     /// (each owner question then reads as before). Called by <c>ChildRecordEndpoints.CreateAsync</c> and, since bff-performance-r1
-    /// task 010, the email send route (<c>CommunicationEndpoints</c>), and nowhere else
+    /// task 010, the email send route and, since spaarkeai-word-add-in-r1 task 166, the filing route
+    /// <c>PATCH /api/communications/{id}/filing</c> (both in <c>CommunicationEndpoints</c>), and nowhere else
     /// (<c>RequestOwnerLookupCacheCallerGuardTests</c>). Locks the request, then its <c>Items</c>, in the order
     /// <c>CallerMetadataReadMemo.RequestScope.Of</c> does (#2851).
     /// </summary>
@@ -380,6 +396,18 @@ public sealed class RecordOwnerLookupCache
     /// <summary>True for a request's instance (<see cref="ForRequest"/>, or a job run's, <see cref="ForJobRun"/>): only the R1, R2 and R4 configuration reads are kept, by the
     /// request rule; the acting user's own path (<c>ResolveFromUserAsync</c>) takes R1 and R4 from a request's instance only.</summary>
     internal bool RequestScoped { get; }
+
+    /// <summary>
+    /// Task 166 (uac-r2 review): <paramref name="cache"/> as given, or a throw when it is a pass's (<c>new RecordOwnerLookupCache()</c>),
+    /// which keeps "not found" and "is this communication filed". The change of a communication's filing must never read either
+    /// from an earlier answer, so every place that takes its cache asks this first, before anything is written.
+    /// <see langword="null"/> (each read is asked) passes.
+    /// </summary>
+    internal static RecordOwnerLookupCache? RequireRequestScoped(RecordOwnerLookupCache? cache) =>
+        cache is null or { RequestScoped: true }
+            ? cache
+            : throw new ArgumentException(
+                "Only a request's owner lookup cache (RecordOwnerLookupCache.ForRequest) may be used here, never a pass's.", nameof(cache));
 
     private readonly ConcurrentDictionary<string, Lazy<Task<(Guid? Id, bool Ambiguous)>>> _secureBusinessUnits = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, Lazy<Task<RecordOwnerResolution>>> _defaultOwnerTeams = new();
@@ -1446,6 +1474,27 @@ public sealed record RecordReparent
     /// app-only automation): such a move is refused (fail closed, ADR-003). Moves that leave no secure root never ask.
     /// </summary>
     public Sprk.Bff.Api.Services.Access.SecureRemovalCaller? SecureExitCaller { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 166: the request's business-unit and team configuration cache
+    /// (<see cref="RecordOwnerLookupCache.ForRequest"/>), set by <c>PATCH /api/communications/{id}/filing</c> only. The re-file's
+    /// owner questions and its Secure Record business unit reads take R1 and R4 through it, and the email-document mirror hands
+    /// it to each document it re-files. Never a parent, an owner, a version, a share or a caller-access answer: those are read
+    /// each time. <see langword="null"/> (every other writer and job): every read is asked, as before.
+    /// </summary>
+    /// <remarks>A pass's cache is refused (<see cref="RecordOwnerLookupCache.RequireRequestScoped"/>).</remarks>
+    internal RecordOwnerLookupCache? LookupCache
+    {
+        get;
+        init => field = RecordOwnerLookupCache.RequireRequestScoped(value);
+    }
+
+    /// <summary>
+    /// Task 166: the family walk after the mirror's re-file of a document may ask one level's probes together
+    /// (<see cref="Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer.DescendantsAsync"/>). Set by the same route only;
+    /// <see langword="false"/>: one by one, as before.
+    /// </summary>
+    internal bool ParallelFamilyProbes { get; init; }
 
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 154 (uac-r2 review R2-S5): the writer states that the change moves no parent — it moves the
@@ -4039,6 +4088,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 CallerObjectId = request.CallerObjectId,
                 WhenUnfiled = request.WhenUnfiled,
                 UnfiledFrom = unfiledFrom,
+                LookupCache = request.LookupCache, // task 166: configuration only; the parents are read each time
             },
             committedParentReads: true,
             ct);
@@ -4187,7 +4237,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             }
 
             if (!target.IsSecureOwner
-                && await WouldLeaveSecureBusinessUnitAsync(state, parentsAsResolved, before, ct).ConfigureAwait(false))
+                && await WouldLeaveSecureBusinessUnitAsync(state, parentsAsResolved, before, request.LookupCache, ct).ConfigureAwait(false))
             {
                 _logger.LogWarning(
                     "Re-file of {Entity} {RecordId}: the owner its parents give now is ordinary, but the row is held in the "
@@ -4429,7 +4479,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             return SecureWriteRelease.Held;
         }
 
-        var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger).ConfigureAwait(false);
+        var secureBu = await SecureBusinessUnitAsync(request.LookupCache, ct).ConfigureAwait(false);
         if (secureBu.Ambiguous || secureBu.Id is not { } secureBuId
             || lastRead.OwningBusinessUnit is not { } lastBu || lastBu == secureBuId)
         {
@@ -4470,9 +4520,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// <c>false</c>.
     /// </summary>
     private async Task<bool> WouldLeaveSecureBusinessUnitAsync(
-        RowOwnership state, bool parentsAsResolved, RowBeforeChange before, CancellationToken ct)
+        RowOwnership state, bool parentsAsResolved, RowBeforeChange before, RecordOwnerLookupCache? cache, CancellationToken ct)
     {
-        var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger).ConfigureAwait(false);
+        var secureBu = await SecureBusinessUnitAsync(cache, ct).ConfigureAwait(false);
         if (secureBu.Ambiguous)
             return true;
         if (secureBu.Id is not { } secureBuId)
@@ -4587,7 +4637,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             return (null, false, null);
         }
 
-        var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger).ConfigureAwait(false);
+        var secureBu = await SecureBusinessUnitAsync(request.LookupCache, ct).ConfigureAwait(false);
         if (secureBu.Ambiguous)
         {
             return (RecordOwnerResolution.Refused(
@@ -5454,8 +5504,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         try
         {
-            var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger)
-                .ConfigureAwait(false);
+            var secureBu = await SecureBusinessUnitAsync(request.LookupCache, ct).ConfigureAwait(false);
             if (secureBu.Ambiguous)
                 return UnfiledCommunicationFacts.Keep(id, "the Secure Record business unit cannot be decided");
 
@@ -5561,8 +5610,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         bool leavesSecureOwner;
         try
         {
-            var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger)
-                .ConfigureAwait(false);
+            var secureBu = await SecureBusinessUnitAsync(request.LookupCache, ct).ConfigureAwait(false);
             if (secureBu.Ambiguous)
             {
                 _logger.LogWarning(Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.UnfileRefusedEvent,

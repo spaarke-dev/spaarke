@@ -5,6 +5,7 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
@@ -167,6 +168,72 @@ public class EvaluateActionJobHandlerResumeTests
         failed.Status.Should().Be(RulesRunStatus.Failed);
         failed.ErrorCode.Should().Be(EvaluateActionJobHandler.PlanLostCode);
         failed.Execution.Should().NotBeNull("the execution state stays, so a re-drive fails the same way");
+    }
+
+    // ── A stored plan that a newer build wrote (tests/fixtures/rules-plans): the reader ships one build before the writer ──
+
+    /// <summary>A run whose execution began, with <paramref name="plan"/> as its stored plan: what a rollback leaves for this build to take up.</summary>
+    private static async Task<(EvaluationRig Rig, EvaluateActionPayload Payload, Guid RunId)> RigWithStoredPlanAsync(OutcomePlan plan)
+    {
+        var (rig, payload) = await RigWithIntentsAsync();
+        var runId = EvaluationRig.RunId(payload);
+        rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.partial");
+        (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Failed);
+
+        var state = rig.StoredState(runId);
+        state.Plan = System.Text.Json.JsonDocument.Parse(PlanJson.Canonical(plan)).RootElement.Clone();
+        state.PlanHash = PlanJson.Hash(plan);
+        rig.Rows.ForeignWrite(runId, new Dictionary<string, object> { [RunRecorder.ResultColumn] = state.Serialize() });
+        rig.Executor.Requests.Clear();
+        rig.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed);
+        return (rig, payload, runId);
+    }
+
+    [Theory(DisplayName = "A stored plan with either member of a later build is refused, never retried, and stays as it is for that build")]
+    [InlineData(StoredPlanFixtures.Case.Both)]
+    [InlineData(StoredPlanFixtures.Case.AlternativeOnly)]
+    [InlineData(StoredPlanFixtures.Case.ClosedOutcomeOnly)]
+    public async Task A_stored_plan_that_needs_a_newer_build_is_refused_and_kept(StoredPlanFixtures.Case held)
+    {
+        var (rig, payload, runId) = await RigWithStoredPlanAsync(StoredPlanFixtures.DoNotRenew(held));
+        var before = rig.StoredState(runId);
+
+        // The message arrives, and is sent again later: the same answer both times, and nothing on the run is lost.
+        for (var delivery = 0; delivery < 2; delivery++)
+        {
+            var outcome = await rig.RunAsync(payload);
+
+            outcome.Status.Should().Be(JobStatus.Poisoned, "nothing this build can do changes on a retry");
+            outcome.ErrorMessage.Should().Be(ExecutorCodes.PlanNeedsNewerBuild);
+            rig.Executor.Requests.Should().BeEmpty("the plan never reaches the executor");
+            StatusOf(rig).Should().Be((int)ProcessingJobStatus.Failed);
+            var after = rig.StoredState(runId);
+            after.Status.Should().Be(RulesRunStatus.Failed);
+            after.ErrorCode.Should().Be(ExecutorCodes.PlanNeedsNewerBuild);
+            after.PlanStored.Should().BeTrue();
+            after.Plan!.Value.GetRawText().Should().Be(before.Plan!.Value.GetRawText());
+            after.PlanHash.Should().Be(before.PlanHash);
+            after.Execution.Should().BeEquivalentTo(before.Execution, "the newer build resumes the run by it");
+            after.ReleaseId.Should().Be(before.ReleaseId);
+            after.SettingsVersion.Should().Be(before.SettingsVersion);
+            RunRecorder.ExecutionBegan(after).Should().BeTrue();
+            EvaluateActionJobHandler.StoredPlanOf(after).Should().NotBeNull();
+        }
+    }
+
+    [Theory(DisplayName = "A stored plan whose new content needs no newer build to execute is resumed and executed")]
+    [MemberData(nameof(StoredPlanFixtures.Resumed), MemberType = typeof(StoredPlanFixtures))]
+    public async Task A_stored_plan_with_new_content_that_needs_no_newer_build_is_executed_on_resume(string fixture)
+    {
+        var (rig, payload, runId) = await RigWithStoredPlanAsync(PlanJson.Parse(StoredPlanFixtures.Json(fixture)));
+
+        (await rig.RunAsync(payload, deliveryCount: 2)).Status.Should().Be(JobStatus.Completed);
+
+        PlanJson.Hash(rig.Executor.Requests.Should().ContainSingle().Subject.Plan).Should().Be(StoredPlanFixtures.Hash(fixture));
+        var state = rig.StoredState(runId);
+        state.Execution!.State.Should().Be(nameof(PlanExecutionState.Executed));
+        state.PlanHash.Should().Be(StoredPlanFixtures.Hash(fixture));
+        state.ErrorCode.Should().BeNull();
     }
 
     // (d) must-not-fire: an earlier delivery failed before execution (a facts fault), so the redelivery evaluates on the release applied now.
