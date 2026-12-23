@@ -33,6 +33,7 @@ When BOTH are in: one combined list to local_4d54f7e0, the IP part also to local
 6. **IP renewal history slice 2** (c9e480adf9..ef5f016c61, `rhist2.diff`, branch ip-r1/renewal-history): two passes, after 405c and the row state. W3 order; W5 judging only its own row (nothing from an unreadable row); the one Or query.
 7. **Rules 405b part 2**: two passes, only on the NEW head on top of the corrected part 1 (ignore f6fcbe6037).
 8. **Rules 405t** (import checks, 4ac972c75b..efb5c245d8 plus a coming fix: a repair post of identical content is reported, not refused): one pass after item 3.
+9. **Rules 405h slice 1** (schema script, no C#; 55111128bc..0c8311fcdc plus a coming fix, `r405h1.diff`; LOCAL only in C:/code_files/spaarke-wt-rre-land until pushed): one pass. Script read by me; text may be public.
 Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
@@ -53,7 +54,7 @@ intake #4463 at 5d6fabbd80 (PR text edited first; send the SHA); rules #4476 at 
 - **IP:** field-security script (one); 064c-2 to -4; 064g-2; 064f; history slice 4 (two); a one-row read in `IpRenewalHistorySource` (small diff, after the slice 2 passes); date slices 1 (two) and 2 (one); DEF-46 and DEF-47 short shapes.
 - **Onboarding:** 4d-3, 4d-4 (two each); 4e owner derivation; 4f; task 049 script (two).
 - **Others:** intake #4439 shape, #4478; ebilling #4465 PR (one).
-- **Mine:** one design for #4449 and #4471 (bulk rows and the External-team pass), before rules task 415, after onboarding's DEV trial numbers. If question 2 = keep active: search the rest of the BFF, client, views and jobs for state-code checks first. After question 2: write the exact Delete role change (inventory in decisions.md). DECIDED: only administrators delete records; records are generally not set inactive.
+- **Mine:** check whether one Spaarke administration role needs its environment-variable rights (private note `uac-r2-envvar-role-followup.md`); one design for #4449 and #4471 (bulk rows and the External-team pass), before rules task 415, after onboarding's DEV trial numbers. If question 2 = keep active: search the rest of the BFF, client, views and jobs for state-code checks first. After question 2: write the exact Delete role change (inventory in decisions.md). DECIDED: only administrators delete records; records are generally not set inactive.
 
 ## Build 96 candidate: READY
 677b7e8079 (`C:/wtdep96`, branch deploy/build96 = live 95 + master 16f9b560a2): #4420, #4424, #4427, #4434, #4438, #4429, #4462, #4443, #4437. Builds clean; ArchTests 3,685/0; unit 69,758 pass, 3 load time-outs that pass alone. Owner-team script dry run clean: one unit needs its declared Read list completed (three tables, a team with no members). Rate card rights checked read-only: fine. DEV is free (rules 414 load finished 20:45 UTC). At the gate, check by name that `Rules:IpRenewals:Enabled` is absent or off, and compare Dataverse p95 with normal (a 430 ms peak was seen after the load).
