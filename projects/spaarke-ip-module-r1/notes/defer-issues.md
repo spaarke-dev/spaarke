@@ -529,7 +529,7 @@ IP User and IP Admin hold Create and Write at Deep on sprk_ipright. Only sprk_is
 - `sprk_iprenewal.sprk_officetimezone`, `sprk_iprenewal.sprk_graceperiodend` and `sprk_iprenewal.sprk_duedate` (the zone, the grace end and the due date: the office-local lapse date W5 judges is the grace end read in the zone);
 - `sprk_event.sprk_intentkey` (the engine's claim key on its Tasks).
 
-This is a live step and needs the owner's go; nothing was applied by 064h. Until it is applied, any IP user with Write on these tables can edit the columns natively (W3 restores an open renewal row's engine values at the engine's next send; a recorded or Abandoned row is history and stays as edited). The W3 refusal codes the engine will see are `ip_renewal.scope_off` and `ip_renewal.right_closed` (final; the Closed one is read as the application from `sprk_lifecycle`, on every path). The GitHub comment on #4405 is posted by the coordinator.
+This is a live step and needs the owner's go; nothing was applied by 064h. Until it is applied, any IP user with Write on these tables can edit the columns natively (W3 restores an open renewal row's engine values at the engine's next send, except the office zone of a decided row, which stays as edited; a recorded or Abandoned row is history and stays as edited). Field security on `sprk_officetimezone` is therefore a condition of the renewal switch. The W3 refusal codes the engine will see are `ip_renewal.scope_off` and `ip_renewal.right_closed` (final; the Closed one is read as the application from `sprk_lifecycle`, on every path). The GitHub comment on #4405 is posted by the coordinator.
 
 ## DEF-41: where the right and family timeline opens in the IP UI (https://github.com/spaarke-dev/spaarke/issues/4418)
 

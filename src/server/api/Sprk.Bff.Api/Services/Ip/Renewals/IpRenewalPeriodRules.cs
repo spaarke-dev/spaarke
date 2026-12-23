@@ -54,7 +54,8 @@ internal enum IpRenewalDecisionKind
 }
 
 /// <summary>The decision, its code, and for <see cref="IpRenewalDecisionKind.Update"/> whether someone other than the application had
-/// touched the row since W3 wrote it (the update then restores the engine's values, <see cref="IpRenewalPeriodRules.EngineValueRestoredCode"/>).</summary>
+/// touched the row since W3 wrote it and an engine value differs (the update then restores the engine's values,
+/// <see cref="IpRenewalPeriodRules.EngineValueRestoredCode"/>). Filling in a zone the row had none of, or no confirmed one, restores nothing.</summary>
 /// <remarks><c>ClosedReplanned</c>: an <see cref="IpRenewalDecisionKind.AlreadyWritten"/> for a period whose row is not payable or
 /// cancelled (not recorded, contract 1.3.0 §3.4 step 5): the engine re-planned a dead period, which W3 never reopens (Warning
 /// <see cref="IpRenewalPeriodRules.ClosedPeriodReplannedCode"/>). <c>ZoneOnly</c>: an <see cref="IpRenewalDecisionKind.Update"/> of a row that
@@ -291,7 +292,8 @@ internal static class IpRenewalPeriodRules
             {
                 return matches && string.Equals(OfficeZoneAfter(atId, period), atId.OfficeZoneId, StringComparison.Ordinal)
                     ? new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode)
-                    : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode, Restored: TouchedByOthers(atId, me), ZoneOnly: matches);
+                    : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode,
+                        Restored: TouchedByOthers(atId, me) && (!matches || IpOfficeLocalDate.HasConfirmedZone(atId.OfficeZoneId)), ZoneOnly: matches);
             }
 
             // Not open (recorded, not payable, cancelled): history stays. The same values are a re-send; other values are refused. A not

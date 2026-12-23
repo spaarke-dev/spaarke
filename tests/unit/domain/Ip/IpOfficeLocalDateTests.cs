@@ -45,6 +45,11 @@ public sealed class IpOfficeLocalDateTests
         IpOfficeLocalDate.HasPassed(new DateOnly(2020, 1, 1), Utc("2030-01-01T00:00:00Z"), zone).Should().BeFalse();
     }
 
+    /// <summary>The ids come from the pinned time zone data, whatever the machine knows.</summary>
+    [Fact]
+    public void EveryPinnedZoneId_IsUsable() =>
+        Spaarke.Rules.PinnedTimeZoneData.Zones.Ids.Where(id => !IpOfficeLocalDate.HasZone(id)).Should().BeEmpty();
+
     /// <summary>The not-confirmed zone: a date has passed only once it has ended everywhere, 12:00 UTC on the next day.</summary>
     [Theory]
     [InlineData("2026-12-02T11:59:59Z", false)]

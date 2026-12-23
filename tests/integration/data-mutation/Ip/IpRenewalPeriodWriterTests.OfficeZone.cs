@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Sprk.Bff.Api.Services.Ip;
@@ -116,6 +117,18 @@ public sealed partial class IpRenewalPeriodWriterTests
     [InlineData(NewYork, Unconfirmed, NewYork)]
     public async Task ADecidedOpenRow_TakesAZone_OnlyWhereItHasNoConfirmedOne(string? stored, string? sent, string? after)
     {
+        await ADecidedRowTakesAZone(stored, sent, after, outcome: null);
+    }
+
+    [Theory]
+    [InlineData(null, NewYork, NewYork)]
+    [InlineData(Unconfirmed, NewYork, NewYork)]
+    [InlineData(NewYork, "Pacific/Auckland", NewYork)]
+    public async Task ADecidedRowOnHold_IsOpen_AndTakesAZoneAlike(string? stored, string? sent, string? after) =>
+        await ADecidedRowTakesAZone(stored, sent, after, IpFactCodes.OutcomeOnHold);
+
+    private async Task ADecidedRowTakesAZone(string? stored, string? sent, string? after, long? outcome)
+    {
         await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         var row = _renewals[IdOf(4)];
         row[ZoneColumn] = stored;
@@ -124,6 +137,8 @@ public sealed partial class IpRenewalPeriodWriterTests
         row["sprk_decidedbyid"] = new EntityReference("systemuser", Person);
         row["sprk_decidedon"] = new DateTime(2026, 12, 1, 9, 0, 0, DateTimeKind.Utc);
         row["modifiedby"] = new EntityReference("systemuser", Person);
+        if (outcome is { } o)
+            row["sprk_outcome"] = new OptionSetValue((int)o);
         var before = row.Attributes.Where(a => a.Key is not ZoneColumn).ToDictionary(a => a.Key, a => a.Value);
         _transactions.Clear();
 
@@ -146,6 +161,30 @@ public sealed partial class IpRenewalPeriodWriterTests
         _log.Entries.Should().ContainSingle(e => e.Message.Contains("office zone set")).Which.Message.Should()
             .Contain($"RightId: {IpRenewalSamples.Period(4).RightId}").And.EndWith($"From: {(stored == Unconfirmed ? stored : "none")} | To: {after}");
         _log.Entries.Should().NotContain(e => e.Message.Contains("Not A Zone"), "only a checked id is logged");
+        _log.Entries.Should().NotContain(e => e.Message.Contains("engine values restored"), "a zone was filled in; no engine value was changed back");
+    }
+
+    /// <summary>Someone else touched the row: "engine values restored" is said when a value the engine gave was changed, and only then.</summary>
+    [Theory]
+    [InlineData("nothing", false)]
+    [InlineData("the row's zone", true)]
+    [InlineData("the right's date", true)]
+    public async Task AZoneOnlyUpdate_SaysValuesWereRestored_OnlyWhenOneWasChanged(string changed, bool restored)
+    {
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var row = _renewals[IdOf(4)];
+        row["modifiedby"] = new EntityReference("systemuser", Person);
+        if (changed == "the row's zone")
+            row[ZoneColumn] = "Pacific/Auckland";
+        else
+            row.Attributes.Remove(ZoneColumn);
+        if (changed == "the right's date")
+            _rights[Right]["sprk_nextrenewaldate"] = new DateTime(2020, 1, 1);
+
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+
+        _renewals[IdOf(4)].GetAttributeValue<string>(ZoneColumn).Should().Be(NewYork);
+        _log.Entries.Count(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.EngineValueRestoredCode)).Should().Be(restored ? 1 : 0);
     }
 
     /// <summary>A late send of an older run may bring the not-confirmed zone back to an undecided row: a date then only passes later. The next
@@ -259,10 +298,10 @@ public sealed partial class IpRenewalPeriodWriterTests
     }
 
     [Fact]
-    public async Task TheZoneIsNeverLogged()
+    public async Task ACreate_DoesNotLogItsZone()
     {
         await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, zone: NewYork), CancellationToken.None);
 
-        _log.Entries.Should().NotContain(e => e.Message.Contains(NewYork), "logs carry ids and codes only");
+        _log.Entries.Should().NotContain(e => e.Message.Contains(NewYork), "only a change of a stored zone is logged");
     }
 }

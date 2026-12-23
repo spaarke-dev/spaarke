@@ -165,6 +165,9 @@ internal abstract record IpRenewalWouldCreate
 /// <para><b>Race.</b> A per-right lease (<see cref="IScheduledJobLease"/> as a keyed mutex, the task 143 / AssignedAccessCreateGrantJobHandler
 /// pattern) serializes W3 per right; a held lease is <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.BusyCode"/>).
 /// It is renewed just before each transaction; one no longer held is <see cref="IpRenewalPeriodRules.LeaseLostCode"/>, and nothing is sent.
+/// <b>Known limit:</b> between that renewal and the commit, an update is covered by the row version and a create of the same period by the row id;
+/// two creates of different periods are not. A transaction that hangs for longer than <see cref="LeaseDuration"/> can leave a right with two open
+/// periods. The daily check shows such a right; that is a condition of the renewal switch.
 /// The row id is deterministic (<see cref="IpRenewalRowId.RowIdOf"/>) and created with Create, never upserted. One attempt per call: a
 /// create that collides is <see cref="IpRenewalPeriodRules.ChangedCode"/>, and the next delivery judges the row it met (a row the application did
 /// not write is then refused, <see cref="IpRenewalPeriodRules.IdForeignCode"/>, never adopted).</para>
@@ -425,7 +428,9 @@ internal sealed class IpRenewalPeriodWriter
                         period.RightId, id, period.RunId, IpRenewalPeriodRules.OfficeZoneOf(judged.AtId.OfficeZoneId) ?? "none", zone);
                 }
 
-                if (decision.Restored)
+                // A zone-only update sends the right's next renewal date too, so a user's edit of that date is restored by it as well.
+                if (decision.Restored
+                    || (decision.ZoneOnly && IpRenewalPeriodRules.RightDateToRestore(period, judged.AtId, judged.Right!.NextRenewalDate)))
                 {
                     _logger.LogWarning("[IP-RENEWAL] engine values restored | RightId: {RightId} | RenewalId: {RenewalId} | Code: {Code}",
                         period.RightId, id, IpRenewalPeriodRules.EngineValueRestoredCode);

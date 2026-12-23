@@ -385,7 +385,11 @@ Raised after the change set commits, like §2.1. No-engine behaviour is §2.3.
 | no zone | keeps its zone | keeps its zone | keeps its zone |
 | a zone | takes it | takes it only when it has none, or `Etc/GMT+12` | keeps its zone |
 
-A row that differs in the zone alone is updated with that column alone, under its row version, and logged with both ids. Who reads the column, and what `Etc/GMT+12` means there:
+A row that differs in the zone alone is updated with that column alone, under its row version, and logged with both ids. The right's next renewal date is sent again in the same transaction. A late send can bring `Etc/GMT+12` back to an undecided row; if that row is then abandoned it keeps it, and a lapse is recognised later, never earlier.
+
+**One open period, and its limit.** W3 renews the right's lease just before each transaction. From there to the commit, an update is covered by the row version and a create of the same period by the row id. Two creates of different periods are not: a transaction that hangs for more than two minutes can leave a right with two open periods. The daily check shows such a right (a condition of the renewal switch).
+
+Who reads the column, and what `Etc/GMT+12` means there:
 
 | Reader | Question | `Etc/GMT+12` |
 |---|---|---|

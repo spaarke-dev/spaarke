@@ -92,4 +92,20 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         atTheTransaction.Should().Be(1);
     }
+
+    [Fact]
+    public async Task ACreate_RenewsTheLease_AfterTheOwnerIsResolved()
+    {
+        int? atTheOwner = null, atTheTransaction = null;
+        _resolver.AnswerFor = _ =>
+        {
+            atTheOwner = _lease.Renewals;
+            return null;
+        };
+        _beforeApply = _ => atTheTransaction ??= _lease.Renewals;
+
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+
+        (atTheOwner, atTheTransaction).Should().Be((0, 1));
+    }
 }
