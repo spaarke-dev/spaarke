@@ -180,8 +180,7 @@ public sealed class RateCardImportEndpointsTests
             foreach (var p in new[]
             {
                 RateCardImportEndpoints.CreateRateCardPrivilege, RateCardImportEndpoints.CreateRatePrivilege,
-                RateCardImportEndpoints.CreateTimekeeperPrivilege, RateCardImportEndpoints.WriteRateCardPrivilege,
-                RateCardImportEndpoints.WriteTimekeeperPrivilege,
+                RateCardImportEndpoints.CreateTimekeeperPrivilege, BillingAdminAuthorization.WriteRuleSetPrivilege,
             })
             {
                 Probe.Hold(p);
@@ -299,17 +298,40 @@ public sealed class RateCardImportEndpointsTests
         host.Service.VerifyNoOtherCalls();
     }
 
-    [Theory]
-    [InlineData(RateCardImportEndpoints.WriteRateCardPrivilege)]
-    [InlineData(RateCardImportEndpoints.WriteTimekeeperPrivilege)]
-    public async Task Publish_NeedsWriteOnTheCardAndOnTheTimekeeper(string missing)
+    [Theory(DisplayName = "ISS-084 must-fire: the publish with one table privilege missing is 403 insufficient_privilege and never reaches the service")]
+    [InlineData("prvCreatesprk_ratecard")]
+    [InlineData("prvCreatesprk_Timekeeper")]
+    [InlineData("prvWritesprk_ruleset")]
+    public async Task Publish_NeedsEveryTablePrivilege(string missing)
     {
+        // Everything else a publish needs is held (the card's Procedure included), so only the missing privilege can refuse it.
         await using var host = await Host.StartAsync();
+        host.CardOfProcedure(CardId, VersionId, ProcedureId);
         host.Probe.Release(missing);
 
         var response = await host.Client.SendAsync(Req("POST", $"/api/finance/ratecards/{CardId}/publish"));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientPrivilegeReasonCode);
+        host.Probe.Calls.Should().Contain(c => c.Privilege == missing && c.HasToken, "asked of Dataverse as the caller");
+        host.Service.VerifyNoOtherCalls();
+    }
+
+    [Fact(DisplayName = "ISS-084 must-fire: a caller holding only the three Create markers cannot publish")]
+    public async Task Publish_WithOnlyTheCreateMarkers_Returns403_AndNeverReachesTheService()
+    {
+        await using var host = await Host.StartAsync(admin: false);
+        host.CardOfProcedure(CardId, VersionId, ProcedureId);
+        foreach (var marker in new[] { "prvCreatesprk_ratecard", "prvCreatesprk_ratecardrate", "prvCreatesprk_Timekeeper" })
+        {
+            host.Probe.Hold(marker);
+        }
+
+        var response = await host.Client.SendAsync(Req("POST", $"/api/finance/ratecards/{CardId}/publish"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.InsufficientPrivilegeReasonCode,
+            "the missing billing-admin marker refuses it, before the card's Procedure is asked about");
         host.Service.VerifyNoOtherCalls();
     }
 
@@ -677,6 +699,8 @@ public sealed class RateCardImportEndpointsTests
         host.Access.Calls.Should().Contain(c => c.Path == FinAuth.AccessPath.Record && c.Set == "sprk_procedures" && c.Id == ProcedureId && c.HasToken,
             "the Procedure's rights are asked of Dataverse as the caller");
         host.Service.Verify(s => s.PublishAsync(CardId, VersionId, It.IsAny<CancellationToken>()), Times.Once, "the version the check named is the one handed on");
+        host.Probe.Calls.Select(c => c.Privilege).Distinct().Should().BeEquivalentTo(
+            ["prvCreatesprk_ratecard", "prvCreatesprk_Timekeeper", "prvWritesprk_ruleset"], "ISS-084: Write on the card or the timekeeper is never asked");
     }
 
     [Fact(DisplayName = "Publish must-fire: table privileges but no Write on the card's Procedure gives 403 insufficient_rights and nothing is published")]

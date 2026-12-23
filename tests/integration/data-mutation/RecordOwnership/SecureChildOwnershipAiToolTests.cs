@@ -750,6 +750,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
     {
         private static readonly Dictionary<string, string> EntitySets = new()
         {
+            ["sprk_ratecard"] = "sprk_ratecards", // ebilling-r1 ISS-084
+            ["sprk_ratecardrate"] = "sprk_ratecardrates",
+            ["sprk_timekeeper"] = "sprk_timekeepers",
             ["sprk_todo"] = "sprk_todos",
             ["sprk_matter"] = "sprk_matters",
             ["sprk_project"] = "sprk_projects",

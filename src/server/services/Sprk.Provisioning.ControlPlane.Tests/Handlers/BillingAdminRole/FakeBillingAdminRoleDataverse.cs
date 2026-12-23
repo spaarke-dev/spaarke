@@ -76,6 +76,9 @@ internal sealed class FakeBillingAdminRoleDataverse : IBillingAdminRoleDataverse
         f.AddTable("sprk_procedureversion", "sprk_procedureversion");
         f.AddTable("sprk_procedureassignment", "sprk_procedureassignment");
         f.AddTable("sprk_storedfile", "sprk_storedfile");
+        f.AddTable("sprk_ratecard", "sprk_ratecard");
+        f.AddTable("sprk_ratecardrate", "sprk_ratecardrate");
+        f.AddTable("sprk_timekeeper", "sprk_Timekeeper");
         f.AddLoosePrivilege("prvReadAccount");
         f.AddLoosePrivilege("prvReadPluginAssembly");
         f.AddLoosePrivilege("prvReadSharePointData");

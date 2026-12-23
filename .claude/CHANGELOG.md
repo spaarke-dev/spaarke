@@ -7,6 +7,18 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-23 — Decision authority replaces stop-and-ask (prune group 1)
+
+Research for `projects/claude-code-autonomy-r1` found that accumulated stop-and-ask instructions are the main cause of sessions ending a turn with a question (baseline: 15% and 27% of turns in two projects, most about merge, PR or continuing). Root `CLAUDE.md` +1,314 bytes, +4 lines.
+
+- **Root `CLAUDE.md` §6** is now "Decision authority and escalation": the routine steps that need no approval, a closed list of what needs the owner, and "carry on with tasks that do not depend on the answer". "Security-sensitive code" narrows to loosening a security control; "scope beyond the task" narrows to work the spec does not cover.
+- **`task-execute`**: no "Ready to begin? [Y/N]" between tasks, no "Merge now? [y/n]" after the last task (it runs `merge-to-master` Path A), no prompt to mark the project complete or to switch task; a cheap-to-reverse product choice is decided and recorded; a fix outside the task's files is filed, not asked about.
+- **`project-continue`**: fixes failing CI, checks a blocker from evidence, starts the next task without asking.
+- **`push-to-github`**: no commit, commit-message or create-PR confirmation.
+- **`worktree-sync`**, **`merge-to-master`**: no untracked-files or merge-vs-rebase question; conflicts are resolved in the branch.
+- Unchanged: production, provisioning, destructive and dev-deploy confirmations; design and spec stages; ADR conflict paths (§6.5).
+- Enforced by: prose. A decision rule cannot be mechanised; the hard limits it names stay in `permissions.ask`, hooks and the master ruleset.
+
 ###### 2026-12-11 — Dev machine cleanup; publish-size copies go in one folder and are deleted
 
 C: reached 22 GB free on 2026-12-10 (finished worktrees and publish-size scratch copies).

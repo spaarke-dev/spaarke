@@ -178,9 +178,9 @@ gh pr list --head $(git branch --show-current) --state open --json number,title,
    URL: {pr-url}
 
 IF CI failing:
-  → WARN: "CI is failing. You may want to address CI issues."
   → SHOW: Failed checks summary
-  → ASK: "Continue anyway? [y/n]"
+  → Fix the failing checks first when this branch caused them (they block the merge),
+    then continue. A failure this branch did not cause: file or report it, and continue.
 ```
 
 **If no PR:**
@@ -294,14 +294,14 @@ IF status == "in-progress":
 IF status == "blocked":
   → EXTRACT: Blocker description
   → REPORT: "Task {id} is blocked: {reason}"
-  → ASK: "Blocker resolved? [y/n]"
-  → IF yes: Continue task
-  → IF no: Ask what user wants to do
+  → CHECK whether the blocker is resolved, from evidence (the merged PR, the deployed
+    resource, the owner's answer in notes or the issue)
+  → IF resolved: Continue task
+  → IF not: start the next task that does not depend on it, and report the open blocker
 
 IF status == "not-started" or "none":
   → CHECK TASK-INDEX.md for next pending task
-  → REPORT: "Next task: {id} - {title}"
-  → ASK: "Ready to start task {id}? [y]"
+  → REPORT: "Starting task {id} - {title}" and start it
 
 IF status == "completed" (all tasks done):
   → REPORT: "All tasks complete! Run /repo-cleanup to finalize."
@@ -463,11 +463,8 @@ Output:
    Blocker: Waiting for Azure AD app registration
    Noted on: 2026-01-02
 
-   Has this blocker been resolved? [y/n]
-
-   Or choose another action:
-   - 'skip' to move to next non-blocked task
-   - 'update' to modify the blocker status"
+   Not resolved: no app registration found.
+   Starting task 024, which does not depend on it."
 ```
 
 ---
