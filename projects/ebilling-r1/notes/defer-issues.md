@@ -3644,4 +3644,4 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 
 ## ISS-092 — a rate card import says "nothing was saved" when creating the card timed out after it was saved
 
-- **GitHub:** none yet. `RateCardImportService`, PR #4506: the card's id is unknown, so the clean-up skips it and the answer is `ratecard.import_failed`. The leftover Draft is on no version and billing never uses it; only the text is wrong. Found by ontology-r1, 2026-12-23. Fix it in #4506 if uac-r2 asks for another change there; otherwise file it at the merge.
+- **GitHub:** #4533. `RateCardImportService`, PR #4506: the card's id is unknown, so the clean-up skips it and the answer is `ratecard.import_failed`. The leftover Draft is on no version and billing never uses it; only the text is wrong. Found by ontology-r1, 2026-12-23.
