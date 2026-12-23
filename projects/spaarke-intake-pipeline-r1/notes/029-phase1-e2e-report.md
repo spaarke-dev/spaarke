@@ -64,3 +64,8 @@ Called the analysis chat-context route directly (read-only GET, Test User 1's ow
 ## A5 status emails, RQST-0023 (approved 2026-12-11 05:25Z, pre-fix build)
 - Bell message posted on the request at 05:25:42Z: PASS.
 - One status email (Returned, 05:25:50Z): **PASS, as designed.** The request's audit history shows "send email updates" was off at submit (03:40:41Z) and switched on at 03:53:55Z, after the stage changes to In review (03:43:41Z) and Awaiting approval (03:47:27Z). Only the Returned change happened while it was on. The run's state records no status-email failure. (First read as a defect; corrected on 2026-12-14 from the audit rows.)
+
+## Console check for #4338 (dev build 97, 2026-12-23)
+
+- Owner account, analysis `302e32f9` in Matter Management: PASS. The Workspace opens the document the analysis record names (`Synthetic-SOW-Office-Plant-Care-NOT-AN-NDA.docx`). Before the fix it stayed empty.
+- Still seen, both known: `context-mappings/standalone` 400 and `sessions/by-analysis` 403 (#2197). The Assistant starts a new conversation instead of the earlier one.
