@@ -2,6 +2,10 @@
 
 Newest first. Date, what happened, what to do next time, and where it was enforced (guard, script, procedure line) once it was.
 
+## 2026-12-23 — `projects/INDEX.md` is the conflict file; check every merge, not only the ones asked about
+
+I ordered merges around #4397 by checking the open PRs I knew of. #4545 (planning files, another family's PR) merged without a check and conflicted #4397 in `projects/INDEX.md`, costing it another CI round and another uac-r2 agreement. Next time, while a large PR is waiting to merge: list every open PR that edits `projects/INDEX.md` (`gh api --paginate repos/<owner>/<repo>/pulls/<n>/files`), ask each to wait, and re-run the list when a new PR opens. Check a suspected conflict with `git merge-tree --write-tree --name-only origin/master <head>` (no checkout needed). Candidate guard: every project adds a row to the same table, so a `merge=union` attribute for that file, or one file per project, would remove the conflict class; propose to the owner of `projects/INDEX.md`.
+
 ## 2026-12-23 — First code page deploy: two traps
 
 - **`scripts/Deploy-WizardCodePages.ps1` on master deploys every listed resource (about 18), with no `-Name`** (that switch exists only on the unmerged contracts-r2 branch). It would have overwritten `sprk_wizard_commands`, which is branch-only on dev. For one page use `scripts/Deploy-WebResourceInline.ps1 -WebResourceName <name> -FilePath <dist file>`. The `code-page-deploy` skill still names the batch script for single pages: fix the skill once `-Name` is on master.
