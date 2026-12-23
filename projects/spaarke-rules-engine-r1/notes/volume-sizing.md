@@ -1,6 +1,6 @@
 # Volume sizing: M1–M8 measurements and the D-DK-19 decision (tasks 015, 016, 017)
 
-> Status: **measured, D-DK-19 decision pending** (2026-12-22). Model: `volume-model.md` (task 014). Results here are **DEV, not representative, provisional** (see §1).
+> Status: **measured 2026-12-22; D-DK-19 decided 2026-12-23: a separate Container Apps Job** (§3). Model: `volume-model.md` (task 014). Results here are **DEV, not representative, provisional** (see §1).
 
 ## 1. Owner decisions and deviations (recorded 2026-12-22)
 
@@ -8,9 +8,10 @@
 |---|---|---|
 | Data CLI push (onboarding 002 generator, 015 plants) | Push both branches and open PRs; the owner merges them | Owner in chat, 2026-12-22 |
 | 015 gate "onboarding 002 merged" | 015 is built stacked on the unmerged 002 branch (`work/source-shaped-generator`, spaarke-dev/spaarke-data-cli#1), with the owner's OK; it merges after #1 | Owner in chat, 2026-12-22 |
-| A7 performance environment | **DEV (`spaarkedev1`), provisional.** This overrides the 016/017 POML constraint "never DEV". All figures are labelled "DEV, not representative". D-DK-19 is recorded as **provisional** and re-checked on a customer-sized environment (onboarding D-ON-09) before go-live | Owner in chat, 2026-12-22 |
+| A7 performance environment | **DEV (`spaarkedev1`), provisional.** This overrides the 016/017 POML constraint "never DEV". All figures are labelled "DEV, not representative". The figures are re-checked on a customer-sized environment (onboarding D-ON-09) before go-live | Owner in chat, 2026-12-22 |
 | Loads into DEV | OK to load synthetic rows and delete them after measuring. uac-r2 notified before the first write | Owner in chat, 2026-12-22 |
 | M4 / M7 subject | The docket build (415) and impact preview (414) do not exist yet. M4 and M7 are measured with a **prototype harness**: real paged reads, the pure `Spaarke.Rules` core and real bulk writes, plus a forced kill and resume. The figure is a floor for the shape, not a measurement of product code | Main session (directional steps) |
+| D-DK-19 host | **A separate job, outside the BFF** (§3). The owner's concern: a large run must not slow daily use | Owner in chat, 2026-12-23 |
 | Identity | The harness runs as an interactive operator account through the Dataverse SDK, not as the BFF application user, so per-user limits apply to that user. Noted as a known limit | Main session |
 | `IBulkRecordWriter` (onboarding 014) | Not on master on 2026-12-22 (it is on the onboarding branch). The harness uses the SDK bulk messages directly (CreateMultiple), with the onboarding 003 retry pattern | Main session |
 
@@ -153,23 +154,38 @@ Two runs, "all US patent rules" changed in two ways (every rule shifted by a day
 - **The first of them:** a plain metadata read returned a stale 404 after the create, so the first attempt reported a table as "verified gone" while it was still on DEV. It was removed at 20:10 UTC. Metadata checks now use strongly consistent reads.
 
 
-## 3. D-DK-19 proposal (provisional; owner decision pending)
+## 3. D-DK-19 decision (owner, 2026-12-23)
 
-**Proposal: docket build and impact preview run in the BFF as chunked ADR-004 jobs.** No separate host.
+**Decision: docket build and impact preview run in a separate Container Apps Job, outside the BFF.** The BFF starts a run and shows its results. The first choice is to extend the onboarding project's import job (`Sprk.Onboarding.Job`, approved as D-ON-05) rather than add a deployable.
 
-| Question | Evidence | Reading |
-|---|---|---|
-| Is it fast enough? | Build about 36 min for Mid Base (target 8 h); preview a few minutes for Mid before result rows (target 15 min) | Likely for the build, with a wide margin. **Likely for a typical preview** (about 5 more minutes of result rows at 35% affected). Unproven when every right is affected (about 14 more) |
-| Does it slow interactive users? | No rise in p95, no 429s | **Dataverse: no sign of it**, on weak evidence (2.7). **The BFF itself: not tested.** The prototype ran on a workstation, so CPU and memory use inside the BFF were not exercised; loading the rules allocates 94 to 869 MB |
-| Does it survive a restart? | One chunk redone, no duplicates | Yes |
-| Does it fit the BFF's queue? | `ServiceBusJobProcessor` renews a message lock for at most 10 minutes | Yes with a chunk cap. At 102 rows/s a 5,000-right chunk takes about 2 minutes on average, but 4 if every right is Active and 8 under Stress, before other rows. **Cap chunks at about 2,000 rights** |
+**This replaces the first proposal** (2026-12-22), which kept both in the BFF as chunked ADR-004 jobs. On the prototype figures it would probably meet the time targets, but it had not looked at the customer server size. The owner asked whether users would notice a large run. They probably would:
 
-**ADR-052 signals.** For the BFF: the work needs its write path, ownership and Decision Record code (B2), runs rarely and shares its identity and release cadence (B3). For a separate host: it is bursty and heavy (F2) and could affect interactive traffic (F4). F4 is the open risk, and condition 4 tests it.
+| Finding | Source |
+|---|---|
+| A new customer's BFF defaults to one **S1** instance (1 core, 1.75 GB). `customer.bicep` sets no autoscale. The prototype ran on a 16-core workstation, so its CPU figures do not carry over | `infrastructure/bicep/customer.bicep` (`appServiceSku`); size from the App Service S1 tier |
+| Loading the rules allocates 94 to 869 MB of transient memory | §2.1 |
+| The main job queue runs 5 jobs at a time by default, so chunks would compete with other background work | `ServiceBusOptions.MaxConcurrentCalls` |
+| Dataverse limits apply per user, so a job on the BFF's identity shares the BFF's allowance | design §8.4 |
+
+BFF CPU and memory under this load were **not measured**. The decision rests on the server size and the figures above, not on an observed slowdown. Design §15.1 Step 5 expected a measured breach before choosing a separate host; the owner chose it without one.
+
+**ADR-052 signals.** For a separate host: bursty, heavy work (F2) and isolation from interactive traffic (F4). Against it: the work needs BFF domain code (B2), and a host is one more thing to deploy per customer stamp. Sharing the onboarding job reduces the second cost. Durable Task is not needed: a run is one checkpointed job, as onboarding decided for the import. The job must not reference `Sprk.Bff.Api`; it uses `Spaarke.Rules` and the bulk write entry in `Spaarke.Dataverse`.
+
+**What a separate job does not fix**
+- It still writes to the customer's live Dataverse. Writes need a rate limit, and large ones belong outside working hours.
+- **The access-job backlog (#4471) must be solved before task 415.** The External-team pass takes 500 changed events every 2 minutes, so a Mid Base build would keep it busy for about **15 hours** (221,250 / 500 x 2 min) while real access changes wait.
 
 **Conditions**
-1. **No orchestrator and no merge step (ADR-052).** Each chunk is an independent job that writes its own results and marks its own row done. The preview report is a query over those rows, and "complete" means every chunk row is done. The prototype merged per-chunk files at the end; the product must not, and the query version is unmeasured. If the owner reads this as fan-out/fan-in, ADR-052 sends it to Durable Task in its own host, which needs owner approval.
-2. **#4435 is fixed first,** so evaluation uses the rule index.
-3. **The access-job backlog (#4471) is solved before task 415.** The External-team pass takes 500 changed events every 2 minutes. A Mid Base build would keep it busy for about **15 hours** (221,250 / 500 x 2 min), and real access changes would wait behind it. Every host has this problem.
-4. **Re-measured on a customer-sized environment** (onboarding D-ON-09) before go-live: a full Mid build and preview, running as the BFF application user, with M5 alongside, BFF CPU and memory recorded, and the preview writing its result rows. If p95 rises more than 10%, 429s reach users, or Mid misses its targets, the host question reopens.
+1. **#4435 is fixed first,** so evaluation uses the rule index.
+2. The build **calculates and reviews in staging**, outside Dataverse, and writes only the approved Tasks.
+3. A stopped run resumes and creates no duplicates, as the prototype did (§2.6).
+4. **Re-measured on a customer-sized environment** (onboarding D-ON-09) before go-live: a full Mid build and preview from the job, with M5 alongside and the preview writing its result rows. Targets: Mid build ≤ 8 h, Mid preview ≤ 15 min, interactive p95 up by no more than 10%, no 429s for users.
 
-**Alternatives:** a Container Apps Job or a Durable Task worker would isolate the load, at the cost of a deployable per customer stamp. Nothing measured here justifies that cost yet.
+**Staging in a second Dataverse environment** (owner's question). Microsoft's environment copy replaces the whole target and cannot target a production environment, although a sandbox can be promoted to production afterwards ([copy an environment](https://learn.microsoft.com/en-us/power-platform/admin/copy-environment)). So it can serve a customer who is not live yet, or a rehearsal. It cannot add records to a live customer; moving them one by one means the same writes to live.
+
+**Still open**
+- Whether the onboarding job can be extended (onboarding project).
+- The job's identity for this work, with security sign-off (D-DK-22, ADR-028). Onboarding's migration role is meant to be removable after cutover, but impact previews continue after it.
+- Which BFF code, such as record ownership, must move to shared libraries.
+- Where impact preview stores its per-right result rows (owner and uac-r2). Task 414 stays blocked on this.
+- Tasks 414, 415 and 416 are written for the BFF and must be re-planned before they start.
