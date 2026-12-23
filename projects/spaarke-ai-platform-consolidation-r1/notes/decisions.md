@@ -21,7 +21,7 @@
 **2026-12-23, owner** (this session):
 - The shared runner (063): "yes let's get this completed ... otherwise proceed to get this done". A go for the work. It does not waive intake's or uac-r2's agreed conditions, or deploy approvals.
 - Long drafting: "yes let's update this so it is consistent". The server produces the first complete draft; Word and Cowork refine it. Replaces the 2026-11-25 rule (OD-4 of specialist-legal-agents-r1).
-- One agent: "if we are using copilot as primarily the orchestrator then we shouldn't need more than one agent because the multi agent aspects of the process are going to be in our server/environment, correct?" Recorded as direction for one Spaarke agent in one plugin; replaces "one agent per practice area" (D-A12). Final when the owner approves the platform model text.
+- One agent: "if we are using copilot as primarily the orchestrator then we shouldn't need more than one agent because the multi agent aspects of the process are going to be in our server/environment, correct?" Recorded as direction for one Spaarke agent in one plugin; replaces "one agent per practice area" (D-A12). Final: the owner approved the platform model text on 2026-12-23 ("Approve, open PR"). The approval covers the architecture text only, not building the Durable Task host, its ownership, or any deploy.
 - Patents is "our second specialty" and follows the same pattern. Prior art: recommendation in `notes/patent-prior-art-integration.md`.
 - Binding text: `docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md` §0 and §6.1.
 

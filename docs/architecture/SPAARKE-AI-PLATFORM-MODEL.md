@@ -1,6 +1,6 @@
 # Spaarke AI Platform Model — one platform, several orchestrators
 
-> **Status**: The binding reference for how Spaarke AI capabilities are structured. Owner-directed principles, 2026-12-04; §0 and §6 revised on the owner's direction of 2026-12-23. Every AI project, current or future, follows this page; a project that needs to differ says so in its `design.md` ("ADR Tensions") and asks the owner. Companion to the canonical design, [`SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md`](SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md). That document defines the components; this one says how surfaces, orchestrators and projects must use them.
+> **Status**: The binding reference for how Spaarke AI capabilities are structured. Owner-directed principles, 2026-12-04; §0 and §6 revised on the owner's direction and approved by the owner on 2026-12-23. Every AI project, current or future, follows this page; a project that needs to differ says so in its `design.md` ("ADR Tensions") and asks the owner. Companion to the canonical design, [`SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md`](SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md). That document defines the components; this one says how surfaces, orchestrators and projects must use them.
 > **Source**: the owner's points in the specialist-legal-agents-r1 session, 2026-12-04, recorded in `projects/specialist-legal-agents-r1/notes/decisions.md`, and the four-part code review of origin/master `b222fcc4e3` in `projects/specialist-legal-agents-r1/notes/ai-component-assessment-2026-12-04/` (on branch `work/specialist-legal-agents-r1`).
 > **Code wins.** Where this page and the code disagree, the code is right and this page is fixed (root `CLAUDE.md` §2). Terms are the ontology's (`projects/spaarke-ontology-platform-r1/notes/ontology-component-model.md` §3); this page adds none.
 
@@ -187,6 +187,7 @@ A specialist agent is **the same capability layer with a layered profile**, not 
 
 - A personal override may not weaken a firm floor (the G1 "ratchet"). The server enforces it (§2).
 - Role and personal agents are **data chosen by identity**, never separate Copilot agents.
+- *Stated* knowledge (positions the person writes down) comes first. *Learned* knowledge (inferred from their edits) comes later, behind the person's approval, on the memory layer.
 
 ### 6.1 One Spaarke agent, one plugin (owner direction, 2026-12-23)
 
@@ -200,9 +201,8 @@ Copilot is the conversation layer and the specialists run on the server, so user
 - **Not yet proven: routing.** The only measurement (G5, 2026-12-05) covered three functions (NDA, agreement, legal hold) on an earlier test agent. It called the right tool in 26 of 36 prompts (72%, against a 95% target); every miss was a skipped call, never a wrong tool. Two measurements are required:
   1. before contracts-r2's agent becomes the general "Spaarke" agent: the contracts functions again, with the briefing, task, email and decision functions present;
   2. before patents is released: contracts and patents functions together.
-- *Stated* knowledge (positions the person writes down) comes first. *Learned* knowledge (inferred from their edits) comes later, behind the person's approval, on the memory layer.
 
-## 7. Decisions in force (2026-12-04)
+## 7. Decisions in force
 
 | # | Decision |
 |---|---|
@@ -213,7 +213,6 @@ Copilot is the conversation layer and the specialists run on the server, so user
 | D5 | Email-triggered work may retrieve precedent and documents without a signed-in user; the design needs an ADR-028 review before code |
 | D6 | One owner builds the similar-documents seam, party data on the files index and a filled records index (now the consolidation project) |
 | D7 | The Legal AI Accelerator is a sanctioned standalone edition that single-sources the standard, engines, positions schema, review rules and package rules with the connected edition (§5.1) |
-
 | D8 (2026-12-23) | One Spaarke agent in one plugin; specialties are functions of it, filtered by the profile (§6.1) |
 | D9 (2026-12-23) | Long drafting: the server produces the first complete draft as a workflow; Word and Cowork refine it (§0.4) |
 | D10 (2026-12-23) | Patents is the second specialty and follows §0.4 |
