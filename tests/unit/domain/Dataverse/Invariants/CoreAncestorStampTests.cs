@@ -1204,7 +1204,8 @@ public class CoreAncestorStampTests
 
         // The registry's derived-key judgment (rows 1 and 2) accepts each, and no derivation declares any.
         decision.Code.Should().BeNull();
-        decision.DerivedValues.Keys.Should().BeEquivalentTo(RecordColumnSets.R1CoreAncestorColumns[table]);
+        decision.DerivedValues.Keys.Except(new InheritedAccessPermissionDerivation(table).DerivesServerOwnedColumns).Should()
+            .BeEquivalentTo(RecordColumnSets.R1CoreAncestorColumns[table]);
         new CoreAncestorStampDerivation(table).As<IRowDerivation>().DerivesServerOwnedColumns.Should().BeEmpty();
     }
 
@@ -1215,7 +1216,7 @@ public class CoreAncestorStampTests
         var later = new Captures();
         var world = new World();
         var registry = new RecordInvariantRegistry(
-            RecordInvariants.Entries.Append(new InvariantEntry(table, 280, later)), world.Loaders);
+            RecordInvariants.Entries.Append(new InvariantEntry(table, 290, later)), world.Loaders);
 
         var decision = (await registry.EvaluateAsync(
             table, [Writers(Create(table, (IdColumn, Text(MatterA)), (TypeColumn, Type("sprk_matter"))))], Context)).Single();
@@ -1363,7 +1364,7 @@ public class CoreAncestorStampTests
         public IReadOnlyList<IntermediateRowKey> AskedRows => _askedRows;
 
         public IReferenceFactLoader[] Loaders =>
-            [RecordNumberFixture.NoNumberTaken, new TypeLoader(this), new RowLoader(this)];
+            [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, new TypeLoader(this), new RowLoader(this)];
 
         public RecordInvariantRegistry Row4() => new(
             RecordInvariants.Entries.Where(e => e.Invariant is CoreAncestorStampCheck or CoreAncestorStampDerivation), Loaders);

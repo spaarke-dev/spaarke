@@ -99,6 +99,9 @@ internal sealed class CoreAncestorStampJudgment
         ];
     }
 
+    /// <summary>Every column this judgment reads: supplying one on an Update can move what the row is filed under.</summary>
+    internal IReadOnlyList<string> FilingColumns => [.. _lookups, .. _unsupported, TypeColumn, IdColumn];
+
     /// <summary>The facts <see cref="Judge"/> reads for <paramref name="row"/>.</summary>
     internal IReadOnlyList<ReferenceFactRequest> FactsNeeded(InvariantRow row)
     {
@@ -193,7 +196,7 @@ internal sealed class CoreAncestorStampJudgment
     private Merged? Read(InvariantRow row, out CheckResult decided)
     {
         decided = CheckResult.Accept;
-        string[] filing = [.. _lookups, .. _unsupported, TypeColumn, IdColumn];
+        var filing = FilingColumns;
         if (row.Operation.Kind == InvariantOperationKind.Update && !filing.Any(column => Supplies(row, column)))
         {
             return null;
@@ -218,7 +221,8 @@ internal sealed class CoreAncestorStampJudgment
             values[column] = stored.Value;
         }
 
-        var merged = new Entity(_table);
+        // Scratch, never written: no table name, so the create census does not read it as a create.
+        var merged = new Entity();
         foreach (var column in _lookups)
         {
             if (values[column] is not { } value)

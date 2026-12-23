@@ -34,11 +34,14 @@ public class R1TableColumnPoliciesTests
     /// <summary>Slice 4d-2: the R1 tables with contract row 4 (the core ancestor stamp): a derivation and a check each.</summary>
     private static readonly string[] CoreAncestorTables = ["sprk_communication", "sprk_event"];
 
-    /// <summary>Rows 1 and 2 on every R1 table, row 9 on four, row 10 on three, rows NEW-7 and NEW-8 on three, row 4's two entries
-    /// on two, and the private message rule on the communication.</summary>
+    /// <summary>Slice 4d-3: the R1 tables with contract row 7 (the inherited Access Permission): a derivation and a check each.</summary>
+    private static readonly string[] InheritingTables = ["sprk_communication", "sprk_document", "sprk_event"];
+
+    /// <summary>Rows 1 and 2 and the column supply on every R1 table, row 9 on four, row 10 on three, rows NEW-7 and NEW-8 on
+    /// three, row 4's two entries on two, the private message rule on the communication, and row 7's two entries on three.</summary>
     private static readonly int EntryCount =
-        (2 * R1Tables.Length) + RowNineTables.Length + RowTenTables.Length + (2 * RegardingPairTables.Length)
-        + (2 * CoreAncestorTables.Length) + 1;
+        (3 * R1Tables.Length) + RowNineTables.Length + RowTenTables.Length + (2 * RegardingPairTables.Length)
+        + (2 * CoreAncestorTables.Length) + 1 + (2 * InheritingTables.Length);
 
     [Fact]
     public void ThePolicies_AreTheSixR1Tables_FrozenAndInAnyCase()
@@ -133,6 +136,7 @@ public class R1TableColumnPoliciesTests
         {
             expected.Add((table, ServerOwnedColumnsCheck.Order, ServerOwnedColumnsCheck.InvariantName));
             expected.Add((table, AccessColumnsCheck.Order, AccessColumnsCheck.InvariantName));
+            expected.Add((table, ColumnSupplyCheck.Order, ColumnSupplyCheck.InvariantName));
             if (RowNineTables.Contains(table))
                 expected.Add((table, SearchIndexColumnsCheck.Order, SearchIndexColumnsCheck.InvariantName));
             if (RowTenTables.Contains(table))
@@ -151,11 +155,19 @@ public class R1TableColumnPoliciesTests
 
             if (table == "sprk_communication")
                 expected.Add((table, PrivateMessageNeverFiledCheck.Order, PrivateMessageNeverFiledCheck.InvariantName));
+
+            if (InheritingTables.Contains(table))
+            {
+                expected.Add((table, InheritedAccessPermissionDerivation.Order, InheritedAccessPermissionCheck.InvariantName));
+                expected.Add((table, InheritedAccessPermissionCheck.Order, InheritedAccessPermissionCheck.InvariantName));
+            }
         }
 
         entries.Select(e => (e.TableLogicalName, e.Order, e.Invariant.Name)).Should().Equal(expected);
-        entries.Where(e => e.Kind == InvariantKind.Derivation).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<CoreAncestorStampDerivation>())
-            .And.HaveCount(CoreAncestorTables.Length);
+        entries.Where(e => e.Kind == InvariantKind.Derivation).Select(e => (e.TableLogicalName, e.Invariant.GetType())).Should().BeEquivalentTo(
+            CoreAncestorTables.Select(t => (t, typeof(CoreAncestorStampDerivation)))
+                .Concat(InheritingTables.Select(t => (t, typeof(InheritedAccessPermissionDerivation)))));
+        InheritingTables.Should().BeEquivalentTo(RecordFilingLookups.ByTable.Keys);
         CoreAncestorTables.Should().BeEquivalentTo(RecordColumnSets.R1CoreAncestorColumns.Keys);
         entries.Where(e => e.Order == ServerOwnedColumnsCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<ServerOwnedColumnsCheck>());
         entries.Where(e => e.Order == AccessColumnsCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<AccessColumnsCheck>());

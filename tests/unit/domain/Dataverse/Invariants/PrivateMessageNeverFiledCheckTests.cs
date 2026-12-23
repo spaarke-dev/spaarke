@@ -66,14 +66,14 @@ public class PrivateMessageNeverFiledCheckTests
     }
 
     [Fact]
-    public void ItIsRegisteredForTheCommunicationOnly_LastOfItsChecks()
+    public void ItIsRegisteredForTheCommunicationOnly_AfterTheStampBeforeTheLevel()
     {
         var entry = RecordInvariants.Entries.Should()
             .ContainSingle(e => e.Invariant is PrivateMessageNeverFiledCheck).Subject;
 
         entry.TableLogicalName.Should().Be(Communication);
         entry.Order.Should().Be(270);
-        RecordInvariants.Entries.Where(e => e.TableLogicalName == Communication).Max(e => e.Order).Should().Be(270);
+        entry.Order.Should().BeGreaterThan(CoreAncestorStampCheck.Order).And.BeLessThan(InheritedAccessPermissionCheck.Order);
     }
 
     // ── Each filing alone ─────────────────────────────────────────────────────────────────────────────────────────────

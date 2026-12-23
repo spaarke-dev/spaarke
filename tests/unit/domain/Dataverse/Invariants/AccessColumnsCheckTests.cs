@@ -279,7 +279,7 @@ public class AccessColumnsCheckTests
     [InlineData("sprk_event")]
     [InlineData("sprk_communication")]
     [InlineData("sprk_document")]
-    public async Task EverySetMember_OnCreateAndUpdate_GetsRowOnesAnswerElseRowTwosElseIsAccepted(string table)
+    public async Task EverySetMember_OnCreateAndUpdate_GetsRowOnesAnswerElseRowTwosElseTheSupplyTables(string table)
     {
         var policy = RecordColumnSets.R1TableColumnPolicies[table];
         foreach (var column in Candidates(table))
@@ -290,7 +290,9 @@ public class AccessColumnsCheckTests
                     RecordColumnSets.R1SecureRootTables.Contains(table), RecordColumnSets.R1TableAccessColumns[table],
                     policy.WriterOnlyColumns) is { } rowTwo
                     ? (rowTwo.Code, rowTwo.Column)
-                    : ((string?)null, (string?)null);
+                    : RecordColumnSupply.For(table, column) is { FromSource: false }
+                        ? (ColumnSupplyCheck.NotFromSourceCode, column)
+                        : ((string?)null, (string?)null);
 
             var decisions = await Registry.EvaluateAsync(
                 table, [WithOwnerBind(Create(table, "sprk_name", column)), Update(table, "sprk_name", column)], Context);

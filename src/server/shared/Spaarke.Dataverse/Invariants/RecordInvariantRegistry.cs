@@ -392,7 +392,8 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
     /// <see cref="RecordColumnSets.NeverDerivedColumns"/> (<see cref="DerivedHardColumnCode"/>) or in
     /// <see cref="RecordColumnSets.SearchIndexColumns"/> (<see cref="SearchIndexColumnsCheck.ServerOnlyCode"/>); then one the
     /// table's row-1 rule, or its row-2 rule (<see cref="AccessColumnsCheck.FirstRefusal"/>), refuses that some derivation proposed
-    /// without declaring it (the rule's code and column). Row 2's undecided and malformed arms refuse whatever is declared.
+    /// without declaring it (the rule's code and column). Row 2's undecided and malformed arms refuse whatever is declared. Last, a
+    /// column of <see cref="RecordColumnSupply"/> from a derivation not named for it (<see cref="ColumnSupplyCheck.NotFromDerivationCode"/>).
     /// Null when every derived key may stand. A declaration that cannot be read, or that names a column that is not canonical,
     /// throws, which faults the row (fail closed).
     /// </summary>
@@ -467,6 +468,19 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
                     appOnly.Code,
                     appOnly.Column,
                     $"'{undeclared[0].Name}' proposed '{appOnly.Column}', a column only Spaarke's own writers set on a {table}, and does not declare it.");
+            }
+        }
+
+        // Last, whatever is declared: a column that decides who sees a record is set only by the derivation named for it.
+        foreach (var column in proposers.Keys.Order(StringComparer.Ordinal))
+        {
+            if (RecordColumnSupply.For(table.Trim(), column) is { } suppliers
+                && proposers[column].FirstOrDefault(d => !suppliers.Derivations.Contains(d.Name)) is { } unnamed)
+            {
+                return InvariantRowDecision.Reject(
+                    ColumnSupplyCheck.NotFromDerivationCode,
+                    column,
+                    $"'{unnamed.Name}' proposed '{column}' of a {table}, which that derivation may not set, whatever it declares.");
             }
         }
 

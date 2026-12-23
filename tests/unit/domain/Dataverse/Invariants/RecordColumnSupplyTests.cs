@@ -1,0 +1,159 @@
+using System.Text.RegularExpressions;
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Invariants;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
+
+/// <summary>
+/// Who may supply each column that decides who sees a record (<see cref="RecordColumnSupply"/>, data-onboarding task 015 slice 4d-3):
+/// the table covers the schema, agrees with contract rows 1 and 2, and both halves of its enforcement fire.
+/// </summary>
+/// <remarks>Pure functions, and the solution files read as text: <c>tests/unit/domain/**</c> (ADR-038 §2 path 6).</remarks>
+public class RecordColumnSupplyTests
+{
+    private const string Level = RecordColumnSets.AccessPermissionColumn;
+
+    private static readonly InvariantWriteContext Context = RecordNumberFixture.Context;
+
+    private static readonly IReadOnlyDictionary<string, string> Folders = new Dictionary<string, string>
+    {
+        ["contact"] = "Contact", ["sprk_matter"] = "sprk_Matter", ["sprk_project"] = "sprk_Project", ["sprk_event"] = "sprk_Event",
+        ["sprk_communication"] = "sprk_Communication", ["sprk_document"] = "sprk_Document",
+    };
+
+    public static TheoryData<string> Tables()
+    {
+        var data = new TheoryData<string>();
+        foreach (var table in RecordColumnSets.R1TableColumnPolicies.Keys.Order(StringComparer.Ordinal))
+            data.Add(table);
+        return data;
+    }
+
+    [Fact]
+    public void EveryR1Table_HasAnEntryAndACheck()
+    {
+        RecordColumnSupply.ByTable.Keys.Should().BeEquivalentTo(RecordColumnSets.R1TableColumnPolicies.Keys);
+        RecordInvariants.Entries.Where(e => e.Invariant is ColumnSupplyCheck).Select(e => (e.TableLogicalName, e.Order)).Should()
+            .BeEquivalentTo(RecordColumnSets.R1TableColumnPolicies.Keys.Select(t => (t, 215)));
+        ColumnSupplyCheck.NotFromSourceCode.Should().Be("invariant.column_supply.not_from_source");
+        ColumnSupplyCheck.NotFromDerivationCode.Should().Be("invariant.column_supply.not_from_derivation");
+        FluentActions.Invoking(() => new ColumnSupplyCheck("sprk_todo")).Should().Throw<ArgumentException>();
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public void EveryGovernedColumnOfTheSchema_IsListed(string table)
+    {
+        var governed = SchemaColumns(table).Where(column =>
+            column is Level or RecordColumnSets.DocumentAccessRecordColumn or RecordColumnSupply.ContainerColumn
+            || column.StartsWith("sprk_assigned", StringComparison.Ordinal)
+            || (RecordColumnSets.R1RegardingPairTables.Contains(table)
+                && column is RecordColumnSets.RegardingPairIdColumn or RecordColumnSets.RegardingPairTypeColumn)
+            || (RecordFilingLookups.ByTable.TryGetValue(table, out var filing) && filing.Any(l => l.Column == column))
+            || (RecordColumnSets.R1CoreAncestorColumns.TryGetValue(table, out var core) && core.Contains(column))).ToList();
+
+        governed.Should().NotBeEmpty("the scan reads the solution file");
+        governed.Where(column => RecordColumnSupply.For(table, column) is null).Should().BeEmpty("each says who may supply it");
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public void AColumnRowsOneOrTwoRefuse_IsNeverTheSources(string table)
+    {
+        var policy = RecordColumnSets.R1TableColumnPolicies[table];
+        var rowTwo = new AccessColumnsCheck(table, policy);
+        foreach (var (column, suppliers) in RecordColumnSupply.ByTable[table].Where(c => c.Value.FromSource))
+        {
+            ServerOwnedColumnRule.FirstServerOwnedColumn(table, policy, [column], numberAllowed: true).Should().BeNull(column);
+            rowTwo.FirstRefusal([column]).Should().BeNull(column);
+        }
+    }
+
+    [Fact]
+    public void OnlyRegisteredDerivations_AreNamed_AndTheAccessPermissionIsNobodysOnAMatterOrAProject()
+    {
+        foreach (var (table, columns) in RecordColumnSupply.ByTable)
+        {
+            var registered = RecordInvariants.Entries
+                .Where(e => e.Kind == InvariantKind.Derivation && e.TableLogicalName == table).Select(e => e.Invariant.Name);
+            columns.Values.SelectMany(c => c.Derivations).Distinct().Should().BeSubsetOf(registered, table);
+        }
+
+        foreach (var table in new[] { "sprk_matter", "sprk_project" })
+        {
+            RecordColumnSupply.For(table, Level).Should().BeEquivalentTo(new { FromSource = false, Derivations = Array.Empty<string>() });
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public void TheCheck_RefusesEveryColumnTheSourceMayNotSupply_InAnyForm_AndNoOther(string table)
+    {
+        var check = new ColumnSupplyCheck(table);
+        foreach (var (column, suppliers) in RecordColumnSupply.ByTable[table])
+        {
+            foreach (var key in new[] { column, column.ToUpperInvariant(), $" {column} ", $"{column}@odata.bind", $"_{column}_value" })
+            {
+                var result = check.Check(
+                    new InvariantRow(new Entity(table) { [key] = "v" }, InvariantOperation.Create), Context, ReferenceSnapshot.Empty);
+                result.IsAccepted.Should().Be(suppliers.FromSource, key);
+                if (!suppliers.FromSource)
+                    (result.Code, result.Column).Should().Be((ColumnSupplyCheck.NotFromSourceCode, column));
+            }
+        }
+
+        check.Check(new InvariantRow(new Entity(table) { ["sprk_name"] = "n" }, InvariantOperation.Create), Context, ReferenceSnapshot.Empty)
+            .IsAccepted.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("sprk_event", Level, "InheritedAccessPermission", true)]
+    [InlineData("sprk_event", Level, "SomethingElse", false)]
+    [InlineData("sprk_event", "sprk_containerid", "InheritedAccessPermission", false)]
+    [InlineData("sprk_event", "sprk_assignedattorney1", "FieldMapping", false)]
+    [InlineData("sprk_event", "sprk_regardingmatter", "CoreAncestorStamp", true)]
+    [InlineData("sprk_event", "sprk_regardingmatter", "SomethingElse", false)]
+    [InlineData("sprk_event", "sprk_regardinginvoice", "CoreAncestorStamp", false)]
+    [InlineData("sprk_event", RecordColumnSets.RegardingPairIdColumn, "CoreAncestorStamp", false)]
+    [InlineData("sprk_document", "sprk_matter", "CoreAncestorStamp", false)]
+    [InlineData("sprk_document", Level, "InheritedAccessPermission", true)]
+    [InlineData("sprk_document", Level, "SomethingElse", false)]
+    [InlineData("sprk_matter", Level, "InheritedAccessPermission", false)]
+    [InlineData("sprk_communication", "sprk_communicationthread", "CoreAncestorStamp", false)]
+    [InlineData("sprk_event", "sprk_description", "SomethingElse", true)]
+    public async Task ADerivedColumn_IsAcceptedOnlyFromTheDerivationNamedForIt_WhateverItDeclares(
+        string table, string column, string name, bool accepted)
+    {
+        var registry = new RecordInvariantRegistry([new InvariantEntry(table, 1, new Declares(name, column))], []);
+
+        var decision = (await registry.EvaluateAsync(
+            table, [new InvariantRow(new Entity(table) { ["sprk_name"] = "n" }, InvariantOperation.Create)], Context)).Single();
+
+        decision.IsAccepted.Should().Be(accepted);
+        if (!accepted)
+            (decision.Code, decision.Column).Should().Be((ColumnSupplyCheck.NotFromDerivationCode, column));
+    }
+
+    private static IEnumerable<string> SchemaColumns(string table)
+    {
+        var root = AppContext.BaseDirectory;
+        while (root is not null && !Directory.Exists(Path.Combine(root, "src", "dataverse")))
+            root = Path.GetDirectoryName(root);
+        var file = Path.Combine(root!, "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", Folders[table], "Entity.xml");
+        return Regex.Matches(File.ReadAllText(file), "<attribute PhysicalName=\"([^\"]+)\"")
+            .Select(m => m.Groups[1].Value.ToLowerInvariant()).Distinct();
+    }
+
+    private sealed class Declares(string name, string column) : IRowDerivation
+    {
+        public string Name => name;
+
+        public IReadOnlySet<string> DerivesServerOwnedColumns { get; } = new HashSet<string> { column };
+
+        public DerivationResult Derive(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs) =>
+            DerivationResult.Propose(new Dictionary<string, object?> { [column] = "v" });
+    }
+}
