@@ -1443,7 +1443,7 @@ public static class CommunicationEndpoints
                     "Failed to parse Graph notification payload, TraceId={TraceId}", traceId);
                 return Results.Problem(
                     title: "Invalid Payload",
-                    detail: $"Failed to parse notification payload: {ex.Message}",
+                    detail: "The notification payload is not valid JSON.", // the parser's text stays in the log (ADR-019)
                     statusCode: StatusCodes.Status400BadRequest);
             }
 

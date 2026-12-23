@@ -1003,9 +1003,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <see cref="Channels.ICommunicationChannelSender"/>, which transmits nothing: the message is delivered by persisting exactly ONE
     /// <c>sprk_communication</c> (type=Message, Direction=Outgoing). A failed create fails the send (503 <see cref="MessageNotSavedCode"/>);
     /// nothing was stored. Thread resolution (task 040) and enrichment are best-effort / non-fatal (NFR-02): a failure there never fails
-    /// a persisted message, with one exception (#4114, owner 2026-12-12): an outbound Direct send that was not routed to its pair and
-    /// joined no thread could be read by nobody, so it fails with the same 503 <see cref="MessageNotSavedCode"/> after what it stored
-    /// is undone. No token or admin capability is returned to the caller (NFR-04/NFR-05).
+    /// a persisted message, with one exception: a message its own sender could not read. An outbound send filed under no record that
+    /// joined no thread (#4114, owner 2026-12-12), whose thread could not be stamped (#4212), or that its sender turns out not to be
+    /// able to read (#4211) fails with the same 503 <see cref="MessageNotSavedCode"/> after what it stored is undone. No token or admin capability is returned to the caller (NFR-04/NFR-05).
     /// </summary>
     private async Task<SendCommunicationResponse> SendMessageAsync(
         SendCommunicationRequest request,
@@ -1100,9 +1100,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 },
                 ct);
 
-            // Once the record is being written, a client disconnect must not lose it or its attachments: every step from here to
-            // the thread step ignores the request's cancellation (as the email send's afterSendCt does). The thread step included
-            // (#4114 review): a send that joins no thread is undone, so a disconnect there would delete a message the user sent.
+            // Once the record is being written, a client disconnect must not lose it, its attachments or any later step: everything
+            // from here on ignores the request's cancellation (as the email send's afterSendCt does). The thread step included
+            // (#4114 review): a send that joins no thread is undone, so a disconnect there would delete a message the user sent. The
+            // steps after it too (task 090): each is best-effort and no job repeats it, so a disconnect would leave a stored message
+            // its recipient cannot read or is never told about.
             var afterSendCt = CancellationToken.None;
 
             // Persist (ADR-045 rule 3, ADR-046 A1 rule 1): exactly ONE sprk_communication. The record IS the delivery, so a failed
@@ -1199,14 +1201,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // directly (no redundant lookup); recipients resolve via the shared email→contact resolver.
             await WriteParticipantIndexAsync(
                 communicationId, senderEmail, senderParticipant,
-                request.To, request.Cc, request.Bcc, ct);
+                request.To, request.Cc, request.Bcc, afterSendCt);
 
             // fm task 054 (F1): the owner part of a Direct join, after the participant index, so its rows move with the message to
             // the Direct team and its second grant covers them. The join's grant ran at the join. #4211 (owner, 2026-12-15): it runs
             // BEFORE enrichment, so the pair recheck below comes before anything a failed send cannot take back (the gate's
             // Decision Record and signal jobs, and the notifications an authorized rule sends). Enrichment's rows written after a
             // move are owned by the Direct team (the record ownership resolver's Direct rule) and granted after enrichment.
-            await OwnDirectAfterContentAsync(directJoin, correlationId, ct);
+            await OwnDirectAfterContentAsync(directJoin, correlationId, afterSendCt);
             if (recheckAfterOwnerStep)
             {
                 await FailUnlessPairSenderCanReadAsync(
@@ -1222,7 +1224,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     CommunicationDirection.Outgoing,
                     BuildOutboundEnvelope(storedRequest, senderEmail),
                     archivedDocumentId: null,
-                    ct);
+                    afterSendCt);
             }
             catch (Exception enrichEx)
             {
@@ -1232,14 +1234,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     correlationId, communicationId);
             }
 
-            await GrantDirectContentAfterEnrichmentAsync(directJoin, correlationId, ct);
+            await GrantDirectContentAfterEnrichmentAsync(directJoin, correlationId, afterSendCt);
 
             // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
             // AFTER thread resolution + participant index so the fan-out junction + thread lookup are populated
             // (the same spine-owned producer + emit point the inbound + email send paths use — channel-identical).
             // r4 task 022 (owner, 2026-12-11): a message only its sender can read notifies nobody.
             if (_arrivedProducer is not null && !sent.SenderOnly)
-                await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, ct);
+                await _arrivedProducer.EmitCommunicationArrivedAsync(communicationId, afterSendCt);
 
             // The response carries only the tracking record id + status (NFR-04/NFR-05).
             return new SendCommunicationResponse
@@ -2077,8 +2079,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// fm task 054 (F1): the owner part of the step for a Message send's Direct join (<see cref="Access.DirectMessageOwnerStep.OwnDirectAfterContentAsync"/>),
-    /// once the send has written its enrichment rows and its participant index, so they move with the message and its second
-    /// grant covers them. Best-effort, non-fatal (NFR-02): the message is already sent and persisted.
+    /// once the send has written its attachment rows and its participant index, so they move with the message and its second grant
+    /// covers them. It runs BEFORE enrichment (#4211), whose rows <see cref="GrantDirectContentAfterEnrichmentAsync"/> grants.
+    /// Best-effort, non-fatal (NFR-02): the message is already sent and persisted.
     /// </summary>
     private async Task OwnDirectAfterContentAsync(Access.DirectOwnerJoin? join, string correlationId, CancellationToken ct)
     {
@@ -6203,7 +6206,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         "The message was not sent: one or more of the attached documents is protected and cannot be shared in this conversation.";
 
     /// <summary>
-    /// The transport's fallback line for a message with attachments (FR-08 / NFR-03): <c>Attached: {file names}</c>, names only,
+    /// The generated line for a message with attachments (FR-08 / NFR-03): <c>Attached: {file names}</c>, names only,
     /// at most <see cref="MaxNamesInFallbackLine"/> names and then <c>and N more</c>, so the line stays short for a large send.
     /// task 005 review pass 2 (F1): a source whose copy is marked own-Restricted (FR-09 (c), <see cref="CheckedAttachmentSource.OwnAccessPermission"/>)
     /// is never named, only counted (<c>N protected file(s)</c>). The empty-body form of this line is STORED as the message body,
@@ -6786,6 +6789,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             ".ppt" => "application/vnd.ms-powerpoint",
             ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             ".txt" => "text/plain",
+            // r4 task 090: the other extensions a browser reports an allowed type for; the attach button accepts by that type.
+            ".text" or ".log" => "text/plain",
+            ".markdown" => "text/markdown",
+            ".jfif" => "image/jpeg",
             ".md" => "text/markdown", // r4 task 004 (task 002's K4): a Markdown document meets the Communication allow-list
             ".csv" => "text/csv",
             ".html" or ".htm" => "text/html",

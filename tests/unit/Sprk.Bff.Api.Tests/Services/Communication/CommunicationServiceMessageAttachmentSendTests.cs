@@ -152,14 +152,22 @@ public class CommunicationServiceMessageAttachmentSendTests
             });
         _directAccess
             .Setup(d => d.GrantMessageAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
-            .Callback(() => _events.Add("grant"))
-            .Returns(Task.CompletedTask);
+            .Returns((Guid _, ThreadAssignment _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                _events.Add("grant");
+                return Task.CompletedTask;
+            });
 
         _enrichment
             .Setup(e => e.EnrichAsync(
                 It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
-            .Callback(() => _events.Add("enrich"))
-            .Returns(Task.CompletedTask);
+            .Returns((Guid _, CommunicationDirection _, NormalizedMessage _, Guid? _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                _events.Add("enrich");
+                return Task.CompletedTask;
+            });
 
         // The materializer's upload: records the path and the bytes; answers a new drive item, or none for one named file.
         _uploads
@@ -433,10 +441,11 @@ public class CommunicationServiceMessageAttachmentSendTests
 
     /// <summary>
     /// Review fix 2: once the transport has accepted the message, a client disconnect (the request's token cancelled) must not lose
-    /// the record or the attachments. The rig's Dataverse and SPE doubles honour a cancelled token, as the real calls do.
+    /// the record or the attachments, nor (task 090) any step after them: the Direct owner step, the enrichment, the grants or the
+    /// recipient's notification. The rig's doubles honour a cancelled token, as the real calls do.
     /// </summary>
     [Fact]
-    public async Task SendMessage_WhenTheRequestIsCancelledAfterTheSend_StillCreatesTheRecordAndStoresTheAttachments()
+    public async Task SendMessage_WhenTheRequestIsCancelledAfterTheSend_StillStoresTheMessageAndRunsEveryLaterStep()
     {
         var contract = await SeedAsync("Contract.pdf");
         using var disconnect = new CancellationTokenSource();
@@ -452,6 +461,26 @@ public class CommunicationServiceMessageAttachmentSendTests
         _created.Should().ContainSingle(e => e.LogicalName == "sprk_document");
         _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationattachment");
         _uploaded.Should().ContainSingle();
+        _events.SkipWhile(e => e != "file:thread").Should().Equal(
+            "file:thread", "grant", "ownDirect", "enrich", "grant", "arrived");
+    }
+
+    /// <summary>
+    /// Task 090: the attach button accepts a file by the type the browser reports, and a browser reports an allowed type for these
+    /// extensions too. The pre-flight judges by extension, so it must know them, or the file uploads and every send is a 415.
+    /// </summary>
+    [Theory]
+    [InlineData("Photo.jfif")]
+    [InlineData("Notes.markdown")]
+    [InlineData("server.log")]
+    public async Task SendMessage_WithAnotherExtensionOfAnAllowedType_AttachesIt(string fileName)
+    {
+        var file = await SeedAsync(fileName);
+
+        var response = await Service().SendAsync(WithAttachments(file), Caller(), CancellationToken.None);
+
+        response.AttachmentCount.Should().Be(1);
+        response.AttachmentsNotAttached.Should().BeNull();
     }
 
     /// <summary>Review fix 3: the new 413 / 415 refusals name the sprk_document id under <c>failedDocumentId</c>, as the lookup refusals do.</summary>
@@ -723,8 +752,9 @@ public class CommunicationServiceMessageAttachmentSendTests
     {
         var reads = new Mock<IGenericEntityService>();
         reads.Setup(r => r.RetrieveAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns((string _, Guid id, string[] _, CancellationToken _) =>
+            .Returns((string _, Guid id, string[] _, CancellationToken token) =>
             {
+                token.ThrowIfCancellationRequested();
                 _events.Add("arrived");
                 return Task.FromResult(new Entity("sprk_communication", id));
             });
