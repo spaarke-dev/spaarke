@@ -331,6 +331,88 @@ public static class RecordColumnSets
     /// </summary>
     public static readonly FrozenSet<string> R1RecordNumberTablesWithoutKey = Of("sprk_event");
 
+    // ── data-onboarding task 015 slice 4d-1: contract rows NEW-7 (type-only pair) and NEW-8 (regarding record URL) ──
+
+    /// <summary>
+    /// The regarding record URL, the ADR-024 pair's link column. Equal to the BFF's <c>RegardingPairWrite.RecordUrlColumn</c>; a BFF
+    /// test pins the two equal.
+    /// </summary>
+    public const string RegardingRecordUrlColumn = "sprk_regardingrecordurl";
+
+    /// <summary>
+    /// The R1 tables that hold the whole ADR-024 regarding pair (the BFF's <c>OwnedChildWrite.RegardingPairTables</c>, restricted to
+    /// <see cref="R1TableColumnPolicies"/>): event, communication and project. Not the matter, whose regarding type stands alone.
+    /// Contract row NEW-7 (<see cref="TypeOnlyRegardingPairCheck"/>) is registered for exactly these.
+    /// <c>TypeOnlyRegardingPairCheckTests</c> pins it.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RegardingPairTables = Of("sprk_event", "sprk_communication", "sprk_project");
+
+    /// <summary>
+    /// The R1 tables whose regarding record URL must name the pair's record (those the BFF's
+    /// <c>OwnedChildWrite.RegardingRecordUrlRuleApplies</c> answers for, restricted to <see cref="R1TableColumnPolicies"/>): event,
+    /// communication and project. Contract row NEW-8 (<see cref="RegardingRecordUrlCheck"/>) is registered for exactly these. The
+    /// same members as <see cref="R1RegardingPairTables"/> today, but the BFF's two sets differ (the invoice family, the thread),
+    /// so each has its own pin; <c>RegardingRecordUrlCheckTests</c> holds this one.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RegardingRecordUrlTables = Of("sprk_event", "sprk_communication", "sprk_project");
+
+    // ── data-onboarding task 015 slice 4d-2: contract row 4 (I-1, the core ancestor stamp) and the private message ────
+
+    /// <summary>
+    /// The core ancestor columns (<c>CoreAncestorTaxonomy.CoreAncestorLookups</c>) that <c>sprk_event</c> holds: all four. Source:
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/Entity.xml</c>, and
+    /// <c>docs/data-model/sprk_event-related-tables.md</c>. <c>RecordColumnSetsTests</c> pins it against the solution file.
+    /// </summary>
+    public static readonly FrozenSet<string> EventCoreAncestorColumns = Of(
+        "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment", "sprk_regardingservicerequest");
+
+    /// <summary>
+    /// The core ancestor columns that <c>sprk_communication</c> holds: all four. Source:
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Communication/Entity.xml</c>, and
+    /// <c>docs/data-model/sprk_communication.md</c>. <c>RecordColumnSetsTests</c> pins it against the solution file.
+    /// </summary>
+    public static readonly FrozenSet<string> CommunicationCoreAncestorColumns = Of(
+        "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment", "sprk_regardingservicerequest");
+
+    /// <summary>
+    /// The R1 tables the core ancestor stamp is judged on (contract row 4: <see cref="CoreAncestorStampCheck"/> and
+    /// <see cref="CoreAncestorStampDerivation"/>), each with the core columns it holds, keyed by table in any case. A core column a
+    /// table lacks makes a stamp unstampable, which is refused.
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> R1CoreAncestorColumns =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_event"] = EventCoreAncestorColumns,
+            ["sprk_communication"] = CommunicationCoreAncestorColumns,
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The regarding lookups of each stamped table that the core ancestor rule does not support, keyed by table in any case:
+    /// the IP right and IP family lookups. A row that holds one is refused (<c>invariant.I-1.regarding_table_unsupported</c>),
+    /// never read as filed under nothing. <c>RecordColumnSetsTests</c> pins that every regarding lookup of each table's
+    /// <c>Entity.xml</c> is a stamp source, a core column, a party column, the pair's type or a member of this set.
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> R1UnsupportedRegardingLookups =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_event"] = Of("sprk_regardingipright", "sprk_regardingipfamily"),
+            ["sprk_communication"] = Of("sprk_regardingipright", "sprk_regardingipfamily"),
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The columns that file a <c>sprk_communication</c> under a record, which a private message never holds
+    /// (<see cref="PrivateMessageNeverFiledCheck"/>): every typed regarding lookup, parties included, the regarding pair, and the
+    /// pair's display columns. Not the thread lookup. Equal to the BFF's <c>DirectMessageOwnerStep.PrivateFilingColumns</c> and
+    /// <c>PrivateDisplayColumns</c> together, which the BFF derives from its own registries; a test pins the two equal.
+    /// </summary>
+    public static readonly FrozenSet<string> CommunicationFilingColumns = Of(
+        "sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment", "sprk_regardingservicerequest",
+        "sprk_regardinganalysis", "sprk_regardingbudget", "sprk_regardingevent", "sprk_regardinginvoice",
+        "sprk_regardingreportcard",
+        "sprk_regardingperson", "sprk_regardingorganization", "sprk_regardingaccount",
+        RegardingPairIdColumn, RegardingPairTypeColumn,
+        "sprk_regardingrecordname", "sprk_regardingrecordnumber", RegardingRecordUrlColumn);
+
     // ── uac-r2 pass 2 condition (a): the columns no derivation may propose ─────────────────────────────────────
 
     /// <summary>

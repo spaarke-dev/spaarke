@@ -16,7 +16,8 @@ namespace Spaarke.ArchTests;
 /// lists (the BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name there; no onboarding job
 /// assembly exists in this tree yet). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/>: a derivation is
 /// registered per table, and the registration is what scopes its declaration (the registry reads only the declarations of the
-/// table it evaluates). Both lists are empty today: no production derivation exists yet.</para>
+/// table it evaluates). One production derivation exists (data-onboarding task 015 slice 4d-2, the core ancestor stamp); it
+/// declares no column, so the triples are empty.</para>
 /// <para><b>Snapshot.</b> Each list must equal its literal expected list exactly, so a new derivation, a new registration or a
 /// new declared column fails until uac-r2 reviews it and the literal is updated. Enforced by: this ArchTest (CLAUDE.md §16
 /// ladder), with must-fire controls over a compiled fixture.</para>
@@ -25,8 +26,8 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
 {
     private const string ReviewMessage = "a change to this snapshot needs uac-r2 review";
 
-    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name. Empty: none exists yet.</summary>
-    private static readonly string[] ExpectedDerivationTypes = [];
+    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name.</summary>
+    private static readonly string[] ExpectedDerivationTypes = ["Spaarke.Dataverse.Invariants.CoreAncestorStampDerivation"];
 
     /// <summary>The (derivation type, table, declared server-owned column) triples of the production registrations. Empty today.</summary>
     private static readonly string[] ExpectedDeclarations = [];

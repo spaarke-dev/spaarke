@@ -15,7 +15,7 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// What the caller asked to import (ebilling-r1 085, model 7.2): the card is created under <see cref="ProcedureVersionId"/> (a Draft version of a
 /// Rate card Procedure) and takes its firm from that Procedure. <see cref="FirmId"/> is optional; when given it must be that firm. Server-derived
 /// fields (<see cref="CallerObjectId"/>, <see cref="Caller"/> and <see cref="CallerBearerToken"/>) never come from the request body; the last two
-/// are what the file store asks step 0 and the caller's own Write on the version with (task 116).
+/// are what the file store asks step 0 and the caller's own right to change the version with (task 116, ISS-082).
 /// </summary>
 public sealed record RateCardImportRequest(
     Guid? FirmId, string Name, Guid ProcedureVersionId, Guid? CallerObjectId, ClaimsPrincipal Caller, string? CallerBearerToken);
@@ -86,7 +86,7 @@ public sealed class RateCardOutcome<T> where T : class
 /// <para><b>Server-side owner (ADR-002).</b> Manual edits on the model-driven forms bypass the BFF, so publish re-checks the effective-date
 /// overlap rule against the rows as they are now; publish is the one place that sets <c>Published</c>. Nothing is in force before it.</para>
 /// <para><b>Source workbook (task 116, model 7.2 and 12).</b> Stored as the Procedure Version's source file through
-/// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's own Write on the version, the owner, then the earlier source file
+/// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's own right to change the version, the owner, then the earlier source file
 /// Removed), AFTER the card, its rates and the timekeepers. A refused or failed file write removes the rows this import created. The card
 /// has no source-document lookup; its workbook is the version's file.</para>
 /// <para><b>Keyed to a Procedure Version (085, EB-D-148, D-120).</b> A card belongs to a Procedure Version, not to a core record: the import

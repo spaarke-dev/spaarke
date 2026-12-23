@@ -93,7 +93,7 @@ public class RecordFamilyEdgesGuardTests
 
         // CoreAncestorResolver's stamp sources are the intermediates a stamp is COPIED from, not every filing lookup.
         [Extra("CoreAncestorResolver.StampSourceColumns", "sprk_analysis.sprk_documentid -> sprk_document")] =
-            "the analysis's ownership primary, not a stamp source (CoreAncestorResolver.cs:212-214)",
+            "the analysis's ownership primary, not a stamp source (CoreAncestorTaxonomy.cs:198-200)",
 
         // CoreAncestorResolver's children are its stamp / root topology, not every filing lookup to a core.
         [Extra("CoreAncestorResolver children", "sprk_decisionrecord.sprk_matter -> sprk_matter")] =

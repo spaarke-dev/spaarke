@@ -114,7 +114,7 @@ describe('useSaveFlow — attachments the stored email does not hold (task 138)'
     await waitFor(() => expect(hook.onDuplicate).toHaveBeenCalledTimes(1));
     expect(hook.onDuplicate).toHaveBeenCalledWith(
       EML_ID,
-      'This item was previously saved. This attachment could not be added because it was not saved with the email: Exhibit B.pdf. To include it, choose "Save again as a new document", which saves a second copy of the email.'
+      "This item was previously saved. This attachment could not be stored with this email and can't be added from here: Exhibit B.pdf."
     );
     expect(hook.result.current.duplicateInfo?.message).toContain('Exhibit B.pdf');
   });

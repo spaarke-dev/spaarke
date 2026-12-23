@@ -18,7 +18,8 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>What it judges.</b> The columns row 1 judges (<see cref="InvariantRow.JudgedColumns"/>, or
 /// <see cref="ServerOwnedColumnsCheck.JudgedColumnsOf"/> outside the registry): the payload's keys in payload order, then any
 /// declared column the row does not carry, in ordinal order. An Update is judged on its payload: the stored row's index is the
-/// indexing pipeline's and is not this write's.</para>
+/// indexing pipeline's and is not this write's. A key a derivation proposed is not the source's, so the registry refuses it itself,
+/// with this check's code, whatever the derivation declares (<see cref="RecordInvariantRegistry"/>, slice 4d-1).</para>
 /// <para><b>The mapping rule is not known here.</b> The decision names the column only. The onboarding job attaches the mapping
 /// rule that produced the value from the row's lineage when it reports the refusal.</para>
 /// <para><b>Order.</b> <see cref="Order"/> 220, after rows 1 (200) and 2 (210): a column an earlier row refuses keeps its code.</para>
