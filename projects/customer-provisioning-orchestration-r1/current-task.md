@@ -2,9 +2,9 @@
 
 > **Format**: CURRENT state only, REWRITTEN at each checkpoint (≤ 10 KB) — never prepend. Standing rules → project `CLAUDE.md` §2/§3/§4/§6. Previous state: git history of this file (last full version at `b6933e3133`), `notes/handoff-history/`.
 
-> **Last Updated**: 2026-12-23 (pushed to `62f90c179f`; #4203 item 2 design sent to uac-r2; owed messages sent).
+> **Last Updated**: 2026-12-23 (#4203 item 2 design agreed by uac-r2; build started; last push `62f90c179f`).
 >
-> **NEXT ACTION:** no ACME step is in progress. Wait for uac-r2's rulings on the #4203 item 2 design, then build it (new step H9b). An ACME BFF move or a SpaarkeMaster release starts only when the owner asks.
+> **NEXT ACTION:** build H9b in `C:\code_files\wt-4203` (branch `work/provisioning-4203-document-pointer-settings`, from master `b52043428c`; no code written yet), with tests and docs in one neutral-worded PR; then one uac-r2 review pass on the PR head. No ACME step is in progress; each needs the owner's go.
 
 ## 🎯 Quick Recovery
 
@@ -13,7 +13,7 @@
 | **Task** | Keep the ACME demo current with dev (owner 2026-12-05); close dev→stamp parity gaps; #4203 item 2 design. |
 | **Session** | Desktop session, worktree here, branch `work/customer-provisioning-orchestration-r1`, pushed to `7b507a1303` on 2026-12-18. Branch is far behind master. |
 | **Machine notes (new account)** | az signed in as ralph.schroeder@spaarke.com. Installed 2026-12-12: pac 2.17.1 (dotnet global tool, `%USERPROFILE%\.dotnet\tools` — add to PATH), powershell-yaml 0.4.12. Dataverse MCP not working: use Web API with az tokens. Old account's temp/scratch dirs are not readable. |
-| **Master scripts** | This branch lacks the master versions of the role/lock scripts and the expectations files. Run them from the release worktree `C:\code_files\wt-sm1401` (detached at `5bb8c0d819`). Evidence files stay outside git. |
+| **Master scripts** | This branch lacks the master versions of the role/lock scripts and the expectations files. The release worktree `C:\code_files\wt-sm1401` was found missing on 2026-12-23 (not removed by this session; git still lists it as prunable; its 4 untracked evidence files are gone with it). Run master scripts from a fresh worktree or `git show origin/master:<path>`. |
 
 ## ACME (stamp) state
 
@@ -29,8 +29,8 @@
 
 ## Coordination (live)
 
-- **uac-r2** (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`): owns dev BFF deploys and access reviews. Has the #4203 item 2 design and the note about the ids already in git history (2026-12-23); awaiting its answers.
-- **#4203 item 2 (ours):** design written 2026-12-23, kept outside git: `provisioning-4203-item2-design-2026-12-23.md` in the shared side-session notes folder. Nothing is built. Three questions are with uac-r2: a new step after H9 instead of H4b; when L2 may turn the second setting on by itself; finish or stop at a gate on an existing stamp.
+- **uac-r2** (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`): owns dev BFF deploys and access reviews. Agreed the #4203 item 2 design on 2026-12-23, with rulings (in the design file). Nothing more is needed on the ids already in git history.
+- **#4203 item 2 (ours):** new step H9b after H9; H13 waits for it. Design and rulings are outside git: `provisioning-4203-item2-design-2026-12-23.md` in the shared side-session notes folder. ACME, read-only 2026-12-23: both settings absent on both slots; `Invoke-DocumentItemIdBoundBackfill.ps1 -Verify` 18 documents, 0 empty, 0 different. The first was set on 2026-12-13; the last customer deployment ran 2026-12-17T16:56Z.
 - **ip-module-r1** (`local_81160a7a-39e8-4363-82bb-3c1491cfb17d`): the owner's hold on the IP branch (no merge until a published SpaarkeMaster carries the IP tables and every stamp has it) is met on the table side: ACME, the only registered stamp, has 1.4.0.1 and all 9 `sprk_ip*` tables of their `config/secure-record-owner-role.json` at `58ff32b4f3` (checked 2026-12-23; they were told). Recheck if they add a table. The merge itself needs the owner's go and their other conditions. Their DEV-only 038b owner-team run: dry run → plan to us + uac-r2 → owner go; never on stamps.
 - **rules-engine-r1**: #4168 is live on ACME with 1.4.0.1; the duedate result was sent 2026-12-23. #4176 on DEV by hand only with the owner's go.
 
@@ -57,4 +57,4 @@
 - Record publish runs 48928533482 (1.3.9.0) and 48211640393 (1.3.8.0) in the release log. ISS-084 #4174, ISS-085 #4175, ISS-086 #4180; ISS-079 #3940, ISS-080 #3965, ISS-081 #3972.
 - Quality alert open: #4046 nightly-health/host-budget (the scheduled triage task owns it).
 - Public-text check: grep the whole unpushed diff for ids before every push; the repo is public.
-- Temp worktrees to remove (`C:\code_files\wt-sm1401` later; only with `scripts/worktree/Remove-WorktreeSafe.ps1`): `C:\tmp\wt-rel139`, `C:\tmp\wt-sm136`, `C:\tmp\wt-acme-run`, `wt-l2-fd94`; agent worktrees `agent-a4e21a54…`, `agent-abcb08db…`, `agent-a91bfbdb…`. Worktrees at `C:\` root are not git-trusted for this Windows user yet.
+- Temp worktrees to remove (only with `scripts/worktree/Remove-WorktreeSafe.ps1`): `C:\tmp\wt-rel139`, `C:\tmp\wt-sm136`, `C:\tmp\wt-acme-run`, `wt-l2-fd94`; agent worktrees `agent-a4e21a54…`, `agent-abcb08db…`, `agent-a91bfbdb…`. Worktrees at `C:\` root are not git-trusted for this Windows user yet.
