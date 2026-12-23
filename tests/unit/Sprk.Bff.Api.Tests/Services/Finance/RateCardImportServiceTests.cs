@@ -80,7 +80,7 @@ public sealed class RateCardImportServiceTests
         public Harness(bool storeConfigured = true)
         {
             Files = new StoredFileRig(configured: storeConfigured);
-            Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+            Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
             Seed(new Entity("sprk_organization", FirmId));
             Seed(ProcedureRow(ProcedureId, ProcedureType.RateCard, FirmId), VersionRow(VersionId, ProcedureId, ProcedureEntity.VersionStatusDraft));
             Seed(Currency("USD", UsdId), Currency("EUR", Guid.NewGuid()));
@@ -117,6 +117,19 @@ public sealed class RateCardImportServiceTests
             Entities.Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Callback((string entity, Guid id, Dictionary<string, object> fields, CancellationToken _) => Updated.Add((entity, id, fields)))
                 .Returns(Task.CompletedTask);
+            Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                    It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+                .Returns((string entity, Guid id, string rowVersion, Dictionary<string, object> fields, CancellationToken _) =>
+                {
+                    BeforeConditionalUpdate?.Invoke();
+                    if (Rows[entity].Single(r => r.Id == id).RowVersion != rowVersion)
+                    {
+                        throw new System.Data.DBConcurrencyException("simulated row version mismatch: nothing applied");
+                    }
+
+                    Updated.Add((entity, id, fields));
+                    return Task.CompletedTask;
+                });
             Entities.Setup(e => e.BulkUpdateAsync(It.IsAny<string>(), It.IsAny<List<(Guid id, Dictionary<string, object> fields)>>(), It.IsAny<CancellationToken>()))
                 .Callback((string entity, List<(Guid id, Dictionary<string, object> fields)> updates, CancellationToken _) => BulkUpdated.Add((entity, updates)))
                 .Returns(Task.CompletedTask);
@@ -125,10 +138,14 @@ public sealed class RateCardImportServiceTests
         public RateCardImportService Service() => new(
             Entities.Object, Files.Service, Ownership.Object, Mock.Of<ILogger<RateCardImportService>>());
 
+        /// <summary>Runs just before a conditional write: what another person does to the row in between.</summary>
+        public Action? BeforeConditionalUpdate;
+
         public void Seed(params Entity[] rows)
         {
             foreach (var row in rows)
             {
+                row.RowVersion ??= "1"; // every stored row has one
                 if (!Rows.TryGetValue(row.LogicalName, out var list))
                 {
                     Rows[row.LogicalName] = list = new List<Entity>();
@@ -402,7 +419,7 @@ public sealed class RateCardImportServiceTests
         file.GetAttributeValue<string>(StoredFileSchema.Name).Should().EndWith(".xlsx").And.NotContain("/");
         rowsWhenTheFileWasStaged.Should().Be(h.Created.Count, "the file is written after every card, rate and timekeeper row");
         h.Files.Probe.Calls.Should().Contain(c => c.Set == StoredFileSchema.ProcedureVersionEntitySet && c.Id == VersionId && c.Token == "caller-token",
-            "the caller's own Write on the version is asked, with the caller's token");
+            "the caller's own right to change the version is asked, with the caller's token");
     }
 
     [Fact(DisplayName = "116: a second import replaces the version's source file: the new one Servable, the earlier one Removed")]
@@ -429,7 +446,7 @@ public sealed class RateCardImportServiceTests
         h.Files.SeedFile(earlier, VersionParent, new byte[] { 1 }, purpose: StoredFilePurpose.ProcedureSource);
         if (scenario == "noWrite")
         {
-            h.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read);
+            h.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
         }
         else
         {
@@ -1116,6 +1133,79 @@ public sealed class RateCardImportServiceTests
         h.BulkUpdated.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "ISS-084 must-fire: a card of a Retired version, or of one with no known status or no row, is refused 409 ratecard.version_retired and nothing is written")]
+    [InlineData(ProcedureEntity.VersionStatusRetired)]
+    [InlineData(null)]
+    [InlineData(-1)] // no row
+    public async Task Publish_OnAVersionThatIsNotLive_IsRefusedWith409_AndWritesNothing(int? status)
+    {
+        var (h, cardId) = CardOnAVersion(status);
+
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+
+        outcome.Kind.Should().Be(RateCardOutcomeKind.Refused);
+        outcome.StatusCode.Should().Be(409);
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeVersionRetired);
+        h.Updated.Should().BeEmpty();
+        h.BulkUpdated.Should().BeEmpty("no timekeeper is approved for a card that is refused");
+    }
+
+    [Theory(DisplayName = "ISS-084 must-not-fire: a card is published on a Draft, Active or Superseded version (the last two stay in force for their own window)")]
+    [InlineData(ProcedureEntity.VersionStatusDraft)]
+    [InlineData(ProcedureEntity.VersionStatusActive)]
+    [InlineData(ProcedureEntity.VersionStatusSuperseded)]
+    public async Task Publish_OnADraftActiveOrSupersededVersion_IsPublished(int status)
+    {
+        var (h, cardId) = CardOnAVersion(status);
+
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+
+        outcome.Kind.Should().Be(RateCardOutcomeKind.Done);
+        h.Updated.Should().ContainSingle().Which.Id.Should().Be(cardId);
+    }
+
+    [Fact(DisplayName = "ISS-084 must-fire: a card changed after it was read is refused 409 ratecard.changed and is not published")]
+    public async Task Publish_WhenTheCardChangesBeforeTheLastWrite_IsRefusedWith409_AndIsNotPublished()
+    {
+        var (h, cardId) = CardOnAVersion(ProcedureEntity.VersionStatusDraft);
+        h.BeforeConditionalUpdate = () => h.Rows["sprk_ratecard"].Single().RowVersion = "2";
+
+        var outcome = await h.Service().PublishAsync(cardId, VersionId, default);
+
+        outcome.Kind.Should().Be(RateCardOutcomeKind.Refused);
+        outcome.StatusCode.Should().Be(409);
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeChanged);
+        h.Updated.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "ISS-084: a card read without a row version is a fault before any write, never an unconditional publish")]
+    public async Task Publish_WhenTheCardHasNoRowVersion_Throws_AndWritesNothing()
+    {
+        var (h, cardId) = CardOnAVersion(ProcedureEntity.VersionStatusDraft);
+        h.Rows["sprk_ratecard"].Single().RowVersion = null;
+
+        var act = () => h.Service().PublishAsync(cardId, VersionId, default);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        h.Updated.Should().BeEmpty();
+        h.BulkUpdated.Should().BeEmpty();
+    }
+
+    /// <summary>A Draft card with one Pending timekeeper on <see cref="VersionId"/>, whose status is <paramref name="status"/> (null: none; -1: no row).</summary>
+    private static (Harness H, Guid CardId) CardOnAVersion(int? status)
+    {
+        var h = new Harness();
+        var version = h.Rows["sprk_procedureversion"].Single();
+        if (status is null) version.Attributes.Remove("sprk_status");
+        else if (status == -1) h.Rows["sprk_procedureversion"].Clear();
+        else version["sprk_status"] = new OptionSetValue(status.Value);
+
+        var cardId = Guid.NewGuid();
+        var jane = Guid.NewGuid();
+        h.Seed(Card(cardId), Tkp(jane, RateCardImportService.TimekeeperPending), StoredRate(cardId, "Jane", jane, null, new DateTime(2026, 1, 1), null));
+        return (h, cardId);
+    }
+
     [Fact(DisplayName = "Publish must-fire: a card that now names no version is refused 409 ratecard.version_changed and nothing is written")]
     public async Task Publish_WhenTheCardNowNamesNoVersion_IsRefusedWith409_AndWritesNothing()
     {
@@ -1142,6 +1232,7 @@ public sealed class RateCardImportServiceTests
         var checkedVersion = Guid.NewGuid();
         var card = Card(cardId);
         card["sprk_procedureversion"] = new EntityReference("sprk_procedureversion", checkedVersion);
+        h.Seed(Harness.VersionRow(checkedVersion, ProcedureId, ProcedureEntity.VersionStatusDraft));
         h.Seed(card, Tkp(jane, RateCardImportService.TimekeeperPending),
             StoredRate(cardId, "Jane", jane, null, new DateTime(2026, 1, 1), null));
 

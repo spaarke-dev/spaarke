@@ -11,14 +11,14 @@ namespace Spaarke.Dataverse.Invariants;
 /// </summary>
 /// <remarks>
 /// <para><b>Admission.</b> A table is <see cref="RecordTableAdmission.Admitted"/> when at least one invariant is registered
-/// for it and <see cref="RecordTableAdmission.Unregistered"/> otherwise. The bulk path admits only registered tables (contract
+/// for it and it is not closed (below), and <see cref="RecordTableAdmission.Unregistered"/> otherwise. The bulk path admits only registered tables (contract
 /// §2.4). The other refusals (<see cref="RecordTableAdmission.NotARecordTable"/>,
 /// <see cref="RecordTableAdmission.GenericCreateRefused"/>) are the BFF registry's answers for its single path, and this
 /// registry never registers such a table.</para>
-/// <para><b>Admission is per table, not per row set (known limit).</b> A table is admitted once ANY invariant is registered
-/// for it, which is safe while every admitted table carries contract row 1 and nothing else (<see cref="RecordInvariants"/>).
-/// Slice 4e, which completes the §4 rows, must add a test that withholds <see cref="RecordTableAdmission.Admitted"/> until
-/// every §4 row the contract requires for the table is registered.</para>
+/// <para><b>Closed until the rules are complete.</b> Having an entry is not proof that every §4 row a table needs is registered,
+/// so a table in <see cref="RecordInvariants.ClosedToLoads"/> answers <see cref="RecordTableAdmission.RulesIncomplete"/>, whatever
+/// entries this registry was built from. Slice 4e takes a table out of that set in the change that registers its last required
+/// row, the owner, with a test that names the rows.</para>
 /// <para><b>Order.</b> Derivations run first, by <see cref="InvariantEntry.Order"/>; then checks, by order (contract §2.3:
 /// the <c>RecordCreationService</c> order). A check sees the row with the derived values applied. A derivation may not change a
 /// column an earlier derivation set to a different value (<see cref="DerivationConflictCode"/>).</para>
@@ -42,12 +42,20 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>Derived keys (uac-r2 pass 2, item 2 and conditions a and c).</b> After the derivations and before any check, every
 /// key a derivation proposed is judged. A key that is not canonical is refused first (<see cref="NonCanonicalColumnCode"/>,
 /// uac-r2 pass 3). A key in <see cref="RecordColumnSets.NeverDerivedColumns"/> is refused
-/// (<see cref="DerivedHardColumnCode"/>) whoever declares it. Any other key the table's row-1 rule calls server-owned
+/// (<see cref="DerivedHardColumnCode"/>) whoever declares it, and so is one in <see cref="RecordColumnSets.SearchIndexColumns"/>
+/// (row 9's code, <see cref="SearchIndexColumnsCheck.ServerOnlyCode"/>; slice 4d-1). Any other key the table's row-1 rule calls server-owned
 /// (<see cref="ServerOwnedColumnRule.FirstServerOwnedColumn"/> over <see cref="RecordColumnSets.R1TableColumnPolicies"/>, or
 /// <see cref="TableColumnPolicy.None"/> for a table with no R1 policy; the autonumber column included) is refused with the rule's
 /// code and column, unless EVERY derivation registered for this table that proposed it declares it
 /// (<see cref="IRowDerivation.DerivesServerOwnedColumns"/>). Only this table's derivations run, so a declaration registered for
 /// another table never covers a key here.</para>
+/// <para><b>Derived keys and row 2 (slice 4d-1).</b> The checks judge the source's columns only, so a derived key is also asked of
+/// row 2's rule here, with row 2's own inputs (<see cref="AccessColumnsCheck"/>): a key any arm of <see cref="AppOnlyColumnRule"/>
+/// refuses is refused with that arm's code and column, under the same exemption (every proposer declares it). The
+/// <see cref="AppOnlyColumnArm.Undecided"/> and <see cref="AppOnlyColumnArm.Malformed"/> arms are never exempt. A table with no R1
+/// policy has no access-column entry, so row 2's rule cannot decide there and every derived key is refused as undecided (fail
+/// closed); the row-1 arm answers first, as before. A proposer whose declaration is null or holds a name that is not canonical
+/// faults the row (<see cref="FaultCode"/>).</para>
 /// <para><b>Immutable results.</b> The decision list and each decision's derived values cannot be cast back and changed.</para>
 /// </remarks>
 public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
@@ -136,7 +144,14 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
     public RecordTableAdmission GetTableAdmission(string tableLogicalName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableLogicalName);
-        return _byTable.ContainsKey(tableLogicalName) ? RecordTableAdmission.Admitted : RecordTableAdmission.Unregistered;
+        if (!_byTable.ContainsKey(tableLogicalName))
+        {
+            return RecordTableAdmission.Unregistered;
+        }
+
+        return RecordInvariants.ClosedToLoads.Contains(tableLogicalName)
+            ? RecordTableAdmission.RulesIncomplete
+            : RecordTableAdmission.Admitted;
     }
 
     /// <inheritdoc />
@@ -373,10 +388,13 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
 
     /// <summary>
     /// The refusal of the first derived key, in ordinal order, that no derivation may propose: first any key that is not
-    /// canonical (<see cref="NonCanonicalColumnCode"/>); then one in
-    /// <see cref="RecordColumnSets.NeverDerivedColumns"/> (<see cref="DerivedHardColumnCode"/>, whatever is declared), or one the
-    /// table's row-1 rule calls server-owned that some derivation proposed without declaring it (the rule's code and column).
-    /// Null when every derived key may stand. A declaration that cannot be read faults the row (fail closed).
+    /// canonical (<see cref="NonCanonicalColumnCode"/>); then, whatever is declared, one in
+    /// <see cref="RecordColumnSets.NeverDerivedColumns"/> (<see cref="DerivedHardColumnCode"/>) or in
+    /// <see cref="RecordColumnSets.SearchIndexColumns"/> (<see cref="SearchIndexColumnsCheck.ServerOnlyCode"/>); then one the
+    /// table's row-1 rule, or its row-2 rule (<see cref="AccessColumnsCheck.FirstRefusal"/>), refuses that some derivation proposed
+    /// without declaring it (the rule's code and column). Row 2's undecided and malformed arms refuse whatever is declared.
+    /// Null when every derived key may stand. A declaration that cannot be read, or that names a column that is not canonical,
+    /// throws, which faults the row (fail closed).
     /// </summary>
     private static InvariantRowDecision? DerivedKeyRefusal(string table, IReadOnlyDictionary<string, List<IRowDerivation>> proposers)
     {
@@ -395,6 +413,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
         }
 
         var policy = RecordColumnSets.R1TableColumnPolicies.TryGetValue(table.Trim(), out var r1) ? r1 : TableColumnPolicy.None;
+        var rowTwo = new AccessColumnsCheck(table.Trim(), policy);
         foreach (var column in proposers.Keys.Order(StringComparer.Ordinal))
         {
             var normalized = Canonical(column);
@@ -406,30 +425,69 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
                     $"A derivation proposed '{normalized}', which no derivation may set on the bulk path, whatever it declares.");
             }
 
-            // The key as proposed and its normalised form, so a bind or read form of a server-owned column is judged as the column.
-            if (ServerOwnedColumnRule.FirstServerOwnedColumn(table, policy, [column, normalized], numberAllowed: false) is not { } hit)
+            if (RecordColumnSets.SearchIndexColumns.Contains(normalized))
             {
-                continue;
+                return InvariantRowDecision.Reject(
+                    SearchIndexColumnsCheck.ServerOnlyCode,
+                    normalized,
+                    $"A derivation proposed '{normalized}', which only Spaarke's indexing sets, whatever it declares.");
             }
 
-            var undeclared = proposers[column].FirstOrDefault(d => !Declares(d, normalized));
-            if (undeclared is not null)
+            // Every proposer is asked, not only until the first that does not declare the column, so a bad declaration always faults.
+            var undeclared = proposers[column].Where(d => !Declares(d, normalized)).ToList();
+
+            // The key as proposed and its normalised form, so a bind or read form of a server-owned column is judged as the column.
+            if (undeclared.Count > 0
+                && ServerOwnedColumnRule.FirstServerOwnedColumn(table, policy, [column, normalized], numberAllowed: false) is { } hit)
             {
                 return InvariantRowDecision.Reject(
                     hit.Code,
                     hit.Column,
-                    $"'{undeclared.Name}' proposed '{hit.Column}', a column Spaarke sets on a {table} ({hit.Reason}), and does not declare it.");
+                    $"'{undeclared[0].Name}' proposed '{hit.Column}', a column Spaarke sets on a {table} ({hit.Reason}), and does not declare it.");
+            }
+
+            // Row 2's rule, with row 2's inputs. An undecided or malformed answer is about the rule or the key, not about who writes
+            // the column, so no declaration exempts it.
+            if (rowTwo.FirstRefusal([column]) is not { } appOnly)
+            {
+                continue;
+            }
+
+            if (appOnly.Arm is AppOnlyColumnArm.Undecided or AppOnlyColumnArm.Malformed)
+            {
+                return InvariantRowDecision.Reject(
+                    appOnly.Code,
+                    appOnly.Column,
+                    $"Spaarke could not judge the column '{appOnly.Column}' a derivation proposed on a {table}, so the row is not written.");
+            }
+
+            if (undeclared.Count > 0)
+            {
+                return InvariantRowDecision.Reject(
+                    appOnly.Code,
+                    appOnly.Column,
+                    $"'{undeclared[0].Name}' proposed '{appOnly.Column}', a column only Spaarke's own writers set on a {table}, and does not declare it.");
             }
         }
 
         return null;
     }
 
-    /// <summary>Whether <paramref name="derivation"/> declares <paramref name="normalizedColumn"/> (on the normalised, trimmed key).</summary>
-    private static bool Declares(IRowDerivation derivation, string normalizedColumn) =>
-        (derivation.DerivesServerOwnedColumns ?? throw new InvalidOperationException(
-            $"'{derivation.Name}' declares no set of server-owned columns (null)."))
-        .Any(declared => string.Equals(Canonical(declared), normalizedColumn, StringComparison.Ordinal));
+    /// <summary>Whether <paramref name="derivation"/> declares <paramref name="column"/>, a canonical logical name (ordinal).</summary>
+    /// <exception cref="InvalidOperationException">Its declaration is null, or any member is not a canonical logical name (another
+    /// case, padding, a bind or read form, a blank): a coding error, so the row faults instead of the name being mended.</exception>
+    private static bool Declares(IRowDerivation derivation, string column)
+    {
+        var declared = derivation.DerivesServerOwnedColumns ?? throw new InvalidOperationException(
+            $"'{derivation.Name}' declares no set of server-owned columns (null).");
+        if (declared.Any(name => !ServerOwnedColumnRule.TryNormalizeWellFormedColumn(name, out var canonical)
+                                 || !string.Equals(name, canonical, StringComparison.Ordinal)))
+        {
+            throw new InvalidOperationException($"'{derivation.Name}' declares a column that is not a canonical logical name.");
+        }
+
+        return declared.Any(name => string.Equals(name, column, StringComparison.Ordinal));
+    }
 
     private static Entity Copy(Entity source)
     {

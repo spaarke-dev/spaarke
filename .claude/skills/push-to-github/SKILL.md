@@ -319,7 +319,7 @@ Files:
   A  src/client/pcf/NewComponent/index.ts
   D  src/old/deprecated.js
 
-Proceed with commit? (y/n)
+Committing these files.
 ```
 
 ### Step 3: Stage Changes
@@ -380,7 +380,7 @@ ANALYZE changed files to determine:
 PROPOSE commit message:
   "{type}({scope}): {description}"
 
-ASK user to confirm or modify
+USE it without asking (a message the user supplied wins)
 ```
 
 **Example messages:**
@@ -423,13 +423,7 @@ IF PR exists:
   → DONE
 
 IF no PR exists:
-  → "No PR found for branch '{branch}'. Create one? (y/n)"
-  → IF user says no:
-      → "Pushed to remote. Create PR manually when ready:"
-      → "  https://github.com/spaarke-dev/spaarke/compare/{branch}?expand=1"
-      → DONE
-  → IF user says yes:
-      → Continue to PR creation below
+  → Create one (PR creation below) without asking, unless the user said to push only.
 ```
 
 #### Create New PR: Using GitHub CLI (Preferred)

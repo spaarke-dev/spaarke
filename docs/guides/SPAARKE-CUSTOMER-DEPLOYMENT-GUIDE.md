@@ -1499,6 +1499,10 @@ a role import can reset it. The script first runs a placement pre-check and writ
 read (exit 2); outside dev a plain run also needs `-FlaggedUserPlacementConfirmed`, given only after confirming
 flagged-external user placement with unified-access-control-r2 (the script's help). On a managed SpaarkeMaster it leaves
 the role's creation and solution membership to the release. `-Verify` is read-only and reports the Read missing as drift.
+The same run gives Spaarke Billing Administrator its rate card markers (#4466): Create at Basic on `sprk_ratecard`,
+`sprk_ratecardrate` and `sprk_timekeeper`, and nothing else on those tables. If the role holds any other privilege on them
+(Write above all: a holder could publish or change a card past the BFF's checks), a plain run stops with exit 2 and
+`-Verify` reports drift.
 
 **Message-access columns: field security on every environment** (field-mapping-server-write-path-r1 task
 054b). Five columns decide who may read a message, and only the BFF writes them: `sprk_communicationthread.sprk_threadtype`

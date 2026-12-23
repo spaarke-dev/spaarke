@@ -56,6 +56,11 @@ public sealed class BillingAdminRoleEmbeddedFilesTests
         g.AdminTables.Select(t => t.SchemaName).Should().Equal("sprk_ruleset", "sprk_Policy", "sprk_PolicyVersion");
         g.AdminVerbs.Should().Contain(("Read", "Deep"));
         g.AdminVerbs.Select(v => v.Verb).Should().NotContain(["Delete", "Assign", "Share"]);
+        g.RateCardGrants.Should().BeEquivalentTo([
+            new BillingAdminRateCardGrant("sprk_ratecard", "sprk_ratecard", "Create", "Basic"),
+            new BillingAdminRateCardGrant("sprk_ratecardrate", "sprk_ratecardrate", "Create", "Basic"),
+            new BillingAdminRateCardGrant("sprk_timekeeper", "sprk_Timekeeper", "Create", "Basic"),
+        ]);
         g.CoreUserRoleName.Should().Be("Spaarke Core User");
         g.CoreUserGrants.Should().BeEquivalentTo([
             new BillingAdminTableGrant("sprk_procedure", "Read", "Global"),
@@ -72,6 +77,7 @@ public sealed class BillingAdminRoleEmbeddedFilesTests
     public static TheoryData<string> GrantsBreaks() => new()
     {
         "role.id", "adminVerbs-depth", "adminVerbs-verb", "coreUser", "ruleSetReadStrip.sourceDepth", "storedFile-missing",
+        "rateCardGrants", "rateCardGrants-schemaName", "rateCardGrants-verb", "rateCardGrants-depth",
     };
 
     [Theory]
@@ -84,6 +90,10 @@ public sealed class BillingAdminRoleEmbeddedFilesTests
             case "role.id": root["role"]!["id"] = "not-a-guid"; break;
             case "adminVerbs-depth": root["adminVerbs"]![0]!["depth"] = "Everywhere"; break;
             case "adminVerbs-verb": root["adminVerbs"]![0]!["verb"] = "Destroy"; break;
+            case "rateCardGrants": root.Remove("rateCardGrants"); break;
+            case "rateCardGrants-schemaName": root["rateCardGrants"]![2]!.AsObject().Remove("schemaName"); break;
+            case "rateCardGrants-verb": root["rateCardGrants"]![0]!["verb"] = "Publish"; break;
+            case "rateCardGrants-depth": root["rateCardGrants"]![0]!["depth"] = "Everywhere"; break;
             case "coreUser": root.Remove("coreUser"); break;
             case "ruleSetReadStrip.sourceDepth": root["ruleSetReadStrip"]!["sourceDepth"] = "Deepest"; break;
             case "storedFile-missing":

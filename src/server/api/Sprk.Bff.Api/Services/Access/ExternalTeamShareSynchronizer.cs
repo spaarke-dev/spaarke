@@ -388,9 +388,18 @@ public sealed class ExternalTeamShareSynchronizer
     /// assignment's typed filing, a project's pair and a Signal's or Decision Record's core pair) into line. The L1 hook of the
     /// Restricted remover and of Make Secure / Unsecure. Never throws for a Dataverse fault.
     /// </summary>
+    /// <param name="rootTable">The row's table.</param>
+    /// <param name="rootId">The row.</param>
+    /// <param name="trigger">What asked, for the log.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <param name="maxRows">The most rows walked.</param>
+    /// <param name="parallelProbes">Task 166: <see cref="DescendantsAsync"/>'s opt-in, for the communication filing route only.</param>
+    /// <param name="ownerLookups">Task 166: that route's configuration cache, for the Secure Record owner team (R1, R2) only;
+    /// <see langword="null"/>: read every time, as before.</param>
     public Task<ExternalTeamShareResult> SyncFamilyAsync(
-        string rootTable, Guid rootId, string trigger, CancellationToken ct, int maxRows = MaxWalkRows) =>
-        SyncFamiliesAsync([(rootTable, rootId)], trigger, ct, maxRows);
+        string rootTable, Guid rootId, string trigger, CancellationToken ct, int maxRows = MaxWalkRows,
+        bool parallelProbes = false, RecordOwnerLookupCache? ownerLookups = null) =>
+        SyncFamiliesAsync([(rootTable, rootId)], trigger, ct, maxRows, parallelProbes, ownerLookups);
 
     /// <summary>The most family rows an inline (L1) hook walks and brings into line before returning to its caller; a larger
     /// family is the two-minute pass's, which lists the changed row (F3: a save is not held for a large family).</summary>
@@ -408,9 +417,11 @@ public sealed class ExternalTeamShareSynchronizer
     /// (<see cref="ExternalTeamShareResult.WalkAgain"/>). Never throws for a Dataverse fault.
     /// </summary>
     public async Task<ExternalTeamShareResult> SyncFamiliesAsync(
-        IReadOnlyCollection<(string Table, Guid Id)> changed, string trigger, CancellationToken ct, int maxRows = MaxWalkRows)
+        IReadOnlyCollection<(string Table, Guid Id)> changed, string trigger, CancellationToken ct, int maxRows = MaxWalkRows,
+        bool parallelProbes = false, RecordOwnerLookupCache? ownerLookups = null)
     {
         ArgumentNullException.ThrowIfNull(changed);
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         var start = Normalize(changed);
         if (start.Count == 0)
             return ExternalTeamShareResult.Nothing;
@@ -420,13 +431,13 @@ public sealed class ExternalTeamShareSynchronizer
         bool truncated;
         try
         {
-            (family, truncated) = await DescendantsAsync(start, ct, walkCap).ConfigureAwait(false);
+            (family, truncated) = await DescendantsAsync(start, ct, walkCap, parallelProbes).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "{Tag} the rows filed under {Count} changed row(s) could not be read ({Trigger}); only the changed " +
                 "rows themselves are brought into line, and they are walked again next run.", LogTag, start.Count, trigger);
-            var own = await SyncRowsAsync(start, trigger, ct).ConfigureAwait(false);
+            var own = await SyncRowsAsync(start, trigger, ct, ownerLookups).ConfigureAwait(false);
             return Incomplete(own, start, "the rows filed under a changed row could not be read", fault: true);
         }
 
@@ -434,7 +445,7 @@ public sealed class ExternalTeamShareSynchronizer
         // the same rows every run.
         var parts = new List<ExternalTeamShareResult>();
         foreach (var pass in start.Concat(family).Chunk(MaxFamilyRows))
-            parts.Add(await SyncRowsAsync(pass, trigger, ct).ConfigureAwait(false));
+            parts.Add(await SyncRowsAsync(pass, trigger, ct, ownerLookups).ConfigureAwait(false));
         var result = ExternalTeamShareResult.Combine(parts);
         if (!truncated)
             return result;
@@ -460,14 +471,16 @@ public sealed class ExternalTeamShareSynchronizer
     /// registry are ignored. Never throws for a Dataverse fault; cancellation propagates.
     /// </summary>
     public async Task<ExternalTeamShareResult> SyncRowsAsync(
-        IReadOnlyCollection<(string Table, Guid Id)> rows, string trigger, CancellationToken ct)
+        IReadOnlyCollection<(string Table, Guid Id)> rows, string trigger, CancellationToken ct,
+        RecordOwnerLookupCache? ownerLookups = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
+        RecordOwnerLookupCache.RequireRequestScoped(ownerLookups);
         var asked = Normalize(rows);
         if (asked.Count == 0)
             return ExternalTeamShareResult.Nothing;
 
-        var pass = new Pass(this, trigger, ct);
+        var pass = new Pass(this, trigger, ct, ownerLookups);
         try
         {
             if (await pass.PrepareAsync().ConfigureAwait(false) is { } refusal)
@@ -589,10 +602,21 @@ public sealed class ExternalTeamShareSynchronizer
     /// Every row filed under <paramref name="start"/>, level by level (at most <see cref="SecureChildShareSynchronizer.MaxLineageDepth"/>),
     /// through each child table's lineage lookups, a work assignment's typed filing lookups, a project's pair and a Signal's or
     /// Decision Record's core pair; one query per table per level (an <c>Or</c> of <c>In</c> conditions, chunked). Stops at
-    /// <see cref="MaxFamilyRows"/> (truncated). A read fault propagates.
+    /// <paramref name="maxRows"/> rows (truncated). A read fault propagates.
     /// </summary>
+    /// <remarks>
+    /// Task 166 (uac-r2's conditions): <paramref name="parallelProbes"/> asks one level's queries at most
+    /// <see cref="MaxParallelProbes"/> at a time, for the communication filing route only; the two-minute job and every other
+    /// caller walk one query at a time. Only the wait changes. A level is finished before the next starts (its queries depend on
+    /// the previous level alone); the reads return rows and touch no state, and one thread merges them in the order the queries
+    /// are asked one by one (<see cref="LineageTables"/>, then chunk), so the rows, their order, the cap and the truncated flag
+    /// are the serial walk's. A fault is met in that same order, after every started read has settled: it faults the whole walk,
+    /// unless the cap was reached by a query before it, where the serial walk stops too; that fault is logged, not raised
+    /// (<see cref="LogUnraisedFaults"/>).
+    /// </remarks>
     internal async Task<(IReadOnlyList<(string Table, Guid Id)> Rows, bool Truncated)> DescendantsAsync(
-        IReadOnlyCollection<(string Table, Guid Id)> start, CancellationToken ct, int maxRows = MaxFamilyRows)
+        IReadOnlyCollection<(string Table, Guid Id)> start, CancellationToken ct, int maxRows = MaxFamilyRows,
+        bool parallelProbes = false)
     {
         var seen = new HashSet<(string Table, Guid Id)>(start);
         var found = new List<(string Table, Guid Id)>();
@@ -600,23 +624,24 @@ public sealed class ExternalTeamShareSynchronizer
         for (var depth = 0; depth < SecureChildShareSynchronizer.MaxLineageDepth && frontier.Count > 0; depth++)
         {
             var next = new List<(string Table, Guid Id)>();
-            foreach (var table in LineageTables)
+            foreach (var probes in LevelProbes(frontier).Chunk(parallelProbes ? MaxParallelProbes : 1))
             {
-                foreach (var conditions in DownwardConditions(table, frontier).Chunk(Chunk))
+                var reads = Array.ConvertAll(probes, probe => ReadAllAsync(probe, ct));
+                await CallerWriteAuthorization.WhenAllSettledAsync(reads).ConfigureAwait(false);
+                for (var i = 0; i < probes.Length; i++)
                 {
-                    var query = new QueryExpression(table) { ColumnSet = new ColumnSet(false), NoLock = true };
-                    var any = new FilterExpression(LogicalOperator.Or);
-                    foreach (var group in conditions.GroupBy(c => c.Column, StringComparer.OrdinalIgnoreCase))
-                        any.AddCondition(group.Key, ConditionOperator.In, group.Select(g => g.Value).ToArray());
-                    query.Criteria.AddFilter(any);
-                    foreach (var row in await ReadAllAsync(query, ct).ConfigureAwait(false))
+                    var table = probes[i].EntityName;
+                    foreach (var row in await reads[i].ConfigureAwait(false)) // a fault rethrows here, in the queries' order
                     {
                         if (row.Id == Guid.Empty || !seen.Add((table, row.Id)))
                             continue;
                         next.Add((table, row.Id));
                         found.Add((table, row.Id));
                         if (found.Count >= maxRows)
+                        {
+                            LogUnraisedFaults(probes, reads, after: i, ct);
                             return (found, true);
+                        }
                     }
                 }
             }
@@ -625,6 +650,43 @@ public sealed class ExternalTeamShareSynchronizer
         }
 
         return (found, false);
+    }
+
+    /// <summary>
+    /// Task 166 (uac-r2): the walk stopped at its cap on query <paramref name="after"/>, so a fault of a query asked together with
+    /// it but merged later is not raised: the serial walk would not have asked that query. It is logged, by table and fault type only.
+    /// </summary>
+    private void LogUnraisedFaults(QueryExpression[] probes, Task[] reads, int after, CancellationToken ct)
+    {
+        for (var i = after + 1; i < reads.Length && !ct.IsCancellationRequested; i++)
+        {
+            if (reads[i].IsCompletedSuccessfully)
+                continue;
+            _logger.LogWarning("{Tag} the family walk stopped at its row cap; a query of {Table} asked at the same time faulted " +
+                "({ErrorType}) and was not needed.", LogTag, probes[i].EntityName,
+                reads[i].Exception?.InnerException?.GetType().Name ?? nameof(TaskCanceledException));
+        }
+    }
+
+    /// <summary>The most queries of one level <see cref="DescendantsAsync"/> asks at a time when its caller opts in (task 166).</summary>
+    internal const int MaxParallelProbes = 4;
+
+    /// <summary>One level's queries, in the order the walk merges them: per table (<see cref="LineageTables"/>), then per chunk of
+    /// its conditions. Built as they are asked.</summary>
+    private static IEnumerable<QueryExpression> LevelProbes(IReadOnlyCollection<(string Table, Guid Id)> frontier)
+    {
+        foreach (var table in LineageTables)
+        {
+            foreach (var conditions in DownwardConditions(table, frontier).Chunk(Chunk))
+            {
+                var query = new QueryExpression(table) { ColumnSet = new ColumnSet(false), NoLock = true };
+                var any = new FilterExpression(LogicalOperator.Or);
+                foreach (var group in conditions.GroupBy(c => c.Column, StringComparer.OrdinalIgnoreCase))
+                    any.AddCondition(group.Key, ConditionOperator.In, group.Select(g => g.Value).ToArray());
+                query.Criteria.AddFilter(any);
+                yield return query;
+            }
+        }
     }
 
     /// <summary>The (column, value) conditions that find rows of <paramref name="table"/> filed under one of
@@ -708,7 +770,8 @@ public sealed class ExternalTeamShareSynchronizer
         public bool HasShareWrite => TeamGrant || TeamChange || TeamRevoke || FlaggedRevokes.Count > 0;
     }
 
-    private sealed class Pass(ExternalTeamShareSynchronizer owner, string trigger, CancellationToken ct)
+    private sealed class Pass(
+        ExternalTeamShareSynchronizer owner, string trigger, CancellationToken ct, RecordOwnerLookupCache? ownerLookups)
     {
         private readonly HashSet<(string Table, Guid Id)> _carried = new();
         private readonly HashSet<(string Table, Guid Id)> _faults = new();
@@ -737,7 +800,7 @@ public sealed class ExternalTeamShareSynchronizer
         /// <summary>The Secure team, the External team and the Direct team. A refusal (ambiguity) is returned; a fault throws.</summary>
         public async Task<string?> PrepareAsync()
         {
-            var secure = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(owner._dataverse, owner._configuration, ct)
+            var secure = await SecureChildShareSynchronizer.ResolveSecureOwnerTeamAsync(owner._dataverse, owner._configuration, ct, ownerLookups)
                 .ConfigureAwait(false);
             if (secure.Refusal is { } secureRefusal)
                 return $"the Secure Record owner team cannot be told ({secureRefusal})";

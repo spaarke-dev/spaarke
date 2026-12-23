@@ -19,7 +19,7 @@
     is the companion one-time backfill for EXISTING rows: for a child record whose DIRECT regarding
     target is ITSELF a child-class record (a "child-of-child" chain, e.g. todo -> communication -> matter)
     and whose derivable ancestor-stamp column is still null, it reads the target's OWN core-ancestor
-    columns (exactly one hop — never recursive, mirroring CoreAncestorResolver.cs /
+    columns (exactly one hop — never recursive, mirroring CoreAncestorTaxonomy.cs /
     PolymorphicResolverService.ts exactly) and writes the same stamp onto the child.
 
     WHY THIS SCRIPT DISCOVERS SCHEMA LIVE, NEVER HARD-CODES IT:
@@ -157,7 +157,7 @@ $ErrorActionPreference = 'Stop'
 $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $IsDryRun = (-not $Apply.IsPresent) -or $WhatIf.IsPresent
 
-# ── Taxonomy (MUST mirror CoreAncestorResolver.cs / PolymorphicResolverService.ts — pinned by tests on
+# ── Taxonomy (MUST mirror Spaarke.Dataverse/CoreAncestorTaxonomy.cs / PolymorphicResolverService.ts — pinned by tests on
 #    both sides; if either drifts from this, this script's answer stops matching the live evaluator) ─────
 $CoreEntities = @('sprk_project', 'sprk_matter', 'sprk_workassignment', 'sprk_servicerequest')
 # sprk_memo joined the CHILD set in unified-access-control-r2 task 147 (pinned by CoreAncestorResolverTests.

@@ -447,10 +447,10 @@ public class FeatureRolePrivilegeGuardTests
             Bff + "Services/Signals/SignalCoreRecordAccess.cs:191-193; " + Bff + "Services/Signals/DecisionCommitService.cs:456-466",
             "prvReadsprk_Signal"),
         .. For("Decision commit (Console)", [Core, Console], "Deep",
-            Bff + "Services/Signals/SignalCoreRecordAccess.cs:239-247; " + Bff + "Services/Dataverse/CoreAncestorResolver.cs:67-73",
+            Bff + "Services/Signals/SignalCoreRecordAccess.cs:239-247; " + "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs:32-38",
             "prvReadsprk_Matter", "prvReadsprk_Project", "prvReadsprk_WorkAssignment", "prvReadsprk_ServiceRequest"),
         .. For("Decision commit (Console)", [Core, Console], "Deep",
-            Bff + "Services/Signals/DecisionCallerRights.cs:61; " + Bff + "Services/Dataverse/CoreAncestorResolver.cs:67-73",
+            Bff + "Services/Signals/DecisionCallerRights.cs:61; " + "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs:32-38",
             "prvAppendTosprk_Matter", "prvAppendTosprk_Project", "prvAppendTosprk_WorkAssignment", "prvAppendTosprk_ServiceRequest"),
         // Write on each Signal's subject, in every lane (fix round 2 F3-1): the subject is one of SignalWriter.VerifiedSubjects. The
         // Do-lane actions ask the same Write on an event, To Do or work assignment subject. No row for an invoice line
@@ -551,6 +551,10 @@ public class FeatureRolePrivilegeGuardTests
             Bff + "Api/Finance/BillingAdminAuthorization.cs:121,334", "prvWritesprk_procedure"),
         .. For("Billing: Procedure Version read (record lists)", [BillingAdmin], "Global",
             Bff + "Services/Finance/Procedures/RecordProcedureReadService.cs:568,783,1114", "prvReadsprk_procedureversion"),
+        // Billing (ebilling-r1 ISS-084, #4466, uac-r2 ruling 2026-12-22): the rate card routes ask Create on the three tables, as markers at
+        // any depth. The rows are written as the application; nobody holds Write (RateCardRolePrivilegeGuardTests).
+        .. For("Billing: rate card template, import and publish", [BillingAdmin], "Basic",
+            Bff + "Api/Finance/RateCardImportEndpoints.cs:54-56,94-97,130-134", "prvCreatesprk_ratecard", "prvCreatesprk_ratecardrate", "prvCreatesprk_Timekeeper"),
     ];
 
     internal enum RoleKind { Base, AddOn, AppUsers }
@@ -2518,13 +2522,15 @@ public class FeatureRolePrivilegeGuardTests
     /// 1.4.0.0 with NOTIFICATIONOUTBOX-4168 and left the list. Pending now: CR2-AGENTPROFILE (specialist-legal-agents-contracts-r2 task 040,
     /// owner 2026-12-07 "User/Basic"): Core User and Basic User Read on sprk_agentprofile and sprk_agentprofileversion at Basic, raised
     /// against 1.4.0.1 (first raised against 1.3.8.0; 1.3.8.0 through 1.4.0.1 were all cut from master before this branch merged); the
-    /// first release that ships the two tables carries it in both roles' present lists. Core User's Read on the Procedure tables is NOT in
-    /// the role source and not in the expectations (uac-r2 e0d6279d0a, option A): Deploy-EbillingBillingAdminRole.ps1 applies it per
+    /// first release that ships the two tables carries it in both roles' present lists. ISS-084 (#4466: the Billing Administrator's Create on
+    /// the three rate card tables at Basic), raised against 1.4.0.1, waits for the next release. Core User's Read on the Procedure tables is
+    /// NOT in the role source and not in the expectations (uac-r2 e0d6279d0a, option A): Deploy-EbillingBillingAdminRole.ps1 applies it per
     /// environment after every release import.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
             ["CR2-AGENTPROFILE"] = new Version(1, 4, 0, 1),
+            ["ISS-084"] = new Version(1, 4, 0, 1),
         };
 
     /// <summary>One expectations file: its version and its roles.</summary>
