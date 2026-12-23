@@ -80,7 +80,7 @@ public static class RecordColumnSets
     public static readonly FrozenSet<string> EventWriterOnlyColumns = Of(
         "sprk_rulekey", "sprk_ruleversion", "sprk_releaseid", "sprk_contenthash", "sprk_engineversion", "sprk_calendarversion",
         "sprk_sourceaction", "sprk_runid", "sprk_fieldprovenance", "sprk_officetimezone",
-        "sprk_engineright",
+        "sprk_engineright", "sprk_engineseal",
         "sprk_blockid", "sprk_memberkey", "sprk_closuregroup", "sprk_familystatus",
         "sprk_intentkey", "sprk_candidateid", "sprk_sourcedocument", "sprk_confirmationstate",
         "sprk_completionoutcome", "sprk_intakechannel", "sprk_confidenceband", "sprk_candidatepayload");

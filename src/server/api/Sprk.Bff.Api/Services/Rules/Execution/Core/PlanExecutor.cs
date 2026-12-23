@@ -18,6 +18,12 @@ internal static class RulesExecutionEvents
     /// is settled; Information otherwise.
     /// </summary>
     public static readonly EventId RenewalPeriodAlternative = new(50531, nameof(RenewalPeriodAlternative));
+
+    /// <summary>
+    /// Task 405h: an engine row whose seal is missing or different, or which is not the engine's own, was refused where its stamps are relied on
+    /// (<see cref="ExecutorCodes.SealRefused"/>; the row's id and the reason only, never a stamp or a seal).
+    /// </summary>
+    public static readonly EventId EngineSealRefused = new(50532, nameof(EngineSealRefused));
 }
 
 /// <summary>The stable codes of the executor (ADR-015). Each fits <c>sprk_processingjob.sprk_errorcode</c> (50 characters).</summary>
@@ -73,11 +79,17 @@ internal static class ExecutorCodes
     /// <summary>Task 405c: IP confirmed the abandonment, but an open Task of the period already exists: the open side is finished, never the record.</summary>
     internal const string PeriodOpenSideKept = "rules.exec.period_open_side_kept";
 
+    /// <summary>
+    /// Task 405h: the row is not verified (<see cref="EngineRowSeal.Verify"/>), so nothing is done with it. The log carries the reason.
+    /// </summary>
+    internal const string SealRefused = "rules.exec.seal_refused";
+
     /// <summary>Every executor code, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All =
     [
         HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused, ClaimHolderUnverified, ClosedRecordHeld,
         AlternativeMissing, PeriodNotConfirmed, PeriodHeldBySwitch, PeriodSettled, PeriodAbandoned, PeriodOpenSideKept,
+        SealRefused,
     ];
 }
 
