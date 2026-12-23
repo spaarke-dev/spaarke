@@ -137,7 +137,7 @@ internal static class IpRenewalPeriodRules
     internal const string LeaseLostCode = IpRenewalDecisionRules.LeaseLostCode;
 
     /// <summary>Retryable (task 064a, uac-r2 U6): the row is not, or is no longer, in the state read before it (W3: it appeared, went or moved after
-    /// the caller's <see cref="IpRenewalRowState"/>, or a create met a row at its id; W3 and W5: a version-conditional update met another version);
+    /// the caller's <see cref="IpRenewalExpectedRow"/>, or a create met a row at its id; W3 and W5: a version-conditional update met another version);
     /// the retry reads and judges the row again. An update wrote nothing. W3 can't tell whether its own create landed: a create whose answer was
     /// lost may be stored, with the right's next renewal date.</summary>
     internal const string ChangedCode = "ip_renewal.changed";

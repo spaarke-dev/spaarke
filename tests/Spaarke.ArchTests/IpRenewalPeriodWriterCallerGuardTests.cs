@@ -16,7 +16,7 @@ namespace Spaarke.ArchTests;
 /// <item><b>The payload.</b> <c>IpRenewalPeriod</c> has one private constructor and one factory, <c>FromIntent</c>, which builds it only from the
 /// engine's <c>RaiseRenewalIntent</c> and its run (ruling 2b). <see cref="AllowedFactoryCallers"/> is exactly <see cref="RaiseRenewalApply"/>.</item>
 /// <item><b>The row state.</b> <c>IpRenewalPeriodWriter.ReadRowStateAsync</c> is called by the same one method, just before its write
-/// (<see cref="AllowedRowStateCallers"/>). <c>IpRenewalRowState</c> has one private constructor, used only by its own read, and only
+/// (<see cref="AllowedRowStateCallers"/>). <c>IpRenewalExpectedRow</c> has one private constructor, used only by its own read, and only
 /// <c>ReadRowStateAsync</c> calls that read, so a state always comes from the stored row.</item>
 /// <item><b>The would-create read.</b> <c>IpRenewalPeriodWriter.WouldCreateAsync</c> writes nothing; <see cref="AllowedWouldCreateCallers"/> is
 /// empty, and a caller is added only under uac-r2 review.</item>
@@ -45,7 +45,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
     internal const string Writer = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter";
     internal const string Period = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriod";
 
-    internal const string RowState = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalRowState";
+    internal const string RowState = "Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalExpectedRow";
 
     internal static readonly MemberSig WriteAsync = Sig(Writer, "WriteAsync", Period, RowState, Ct);
 
@@ -275,9 +275,9 @@ public class IpRenewalPeriodWriterCallerGuardTests
         Assert.True(problems.Count == 0, "A row state comes only from a read of the stored row, through W3:\n  " + string.Join("\n  ", problems));
         Assert.Equal(["RetrieveMultipleAsync"], references.Where(r => r.Outer == RowState && r.TargetType == EntityService).Select(r => r.TargetName));
 
-        var state = typeof(IpRenewalRowState);
+        var state = typeof(IpRenewalExpectedRow);
         var constructor = Assert.Single(state.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
-        Assert.True(constructor.IsPrivate, "IpRenewalRowState's one constructor must be private");
+        Assert.True(constructor.IsPrivate, "IpRenewalExpectedRow's one constructor must be private");
         Assert.True(state.IsSealed);
         Assert.Null(state.GetMethod("<Clone>$", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic));
         // The row id is all a caller sees; the version is only compared.
@@ -556,29 +556,29 @@ public class IpRenewalPeriodWriterCallerGuardTests
 /// violations (the rules scan <c>Sprk.Bff.Api</c>).</summary>
 internal static class IpRenewalGuardControlFixtures
 {
-    internal static Task<IpRenewalWriteResult> ForeignWrite(IpRenewalPeriodWriter writer, IpRenewalPeriod period, IpRenewalRowState state) =>
+    internal static Task<IpRenewalWriteResult> ForeignWrite(IpRenewalPeriodWriter writer, IpRenewalPeriod period, IpRenewalExpectedRow state) =>
         writer.WriteAsync(period, state, CancellationToken.None);
 
-    internal static async Task<bool> ForeignAwaitedWrite(IpRenewalPeriodWriter writer, IpRenewalPeriod period, IpRenewalRowState state, CancellationToken ct)
+    internal static async Task<bool> ForeignAwaitedWrite(IpRenewalPeriodWriter writer, IpRenewalPeriod period, IpRenewalExpectedRow state, CancellationToken ct)
     {
         var result = await writer.WriteAsync(period, state, ct).ConfigureAwait(false);
         return result.Outcome == IpRenewalWriteOutcome.Written;
     }
 
-    internal static Func<IpRenewalPeriod, IpRenewalRowState, CancellationToken, Task<IpRenewalWriteResult>> ForeignWriteMethodGroup(IpRenewalPeriodWriter writer) =>
+    internal static Func<IpRenewalPeriod, IpRenewalExpectedRow, CancellationToken, Task<IpRenewalWriteResult>> ForeignWriteMethodGroup(IpRenewalPeriodWriter writer) =>
         writer.WriteAsync;
 
-    internal static Func<Task<IpRenewalWriteResult>> ForeignWriteLambda(IpRenewalPeriodWriter writer, IpRenewalPeriod period, IpRenewalRowState state) =>
+    internal static Func<Task<IpRenewalWriteResult>> ForeignWriteLambda(IpRenewalPeriodWriter writer, IpRenewalPeriod period, IpRenewalExpectedRow state) =>
         () => writer.WriteAsync(period, state, CancellationToken.None);
 
-    internal static Task<IpRenewalRowState> ForeignRowState(IpRenewalPeriodWriter writer) =>
+    internal static Task<IpRenewalExpectedRow> ForeignRowState(IpRenewalPeriodWriter writer) =>
         writer.ReadRowStateAsync(Guid.Empty, null, 1, CancellationToken.None);
 
-    internal static Func<Task<IpRenewalRowState>> ForeignRowStateLambda(IpRenewalPeriodWriter writer) =>
+    internal static Func<Task<IpRenewalExpectedRow>> ForeignRowStateLambda(IpRenewalPeriodWriter writer) =>
         () => writer.ReadRowStateAsync(Guid.Empty, null, 1, CancellationToken.None);
 
-    internal static Task<IpRenewalRowState> ForeignFactoryRead(Spaarke.Dataverse.IGenericEntityService entities) =>
-        IpRenewalRowState.ReadAsync(entities, Guid.Empty, null, 1, CancellationToken.None);
+    internal static Task<IpRenewalExpectedRow> ForeignFactoryRead(Spaarke.Dataverse.IGenericEntityService entities) =>
+        IpRenewalExpectedRow.ReadAsync(entities, Guid.Empty, null, 1, CancellationToken.None);
 
     internal static Task<IpRenewalWouldCreate> ForeignWouldCreate(IpRenewalPeriodWriter writer, IpRenewalPeriod period) =>
         writer.WouldCreateAsync(period, CancellationToken.None);
@@ -652,13 +652,13 @@ internal sealed class IpRenewalPeriodLookalike
 /// <see cref="DirectWrite"/> and <see cref="BypassLambda"/> must. Never called.</summary>
 internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityService entities)
 {
-    internal async Task<int> WriteAsync(IpRenewalPeriodLookalike period, IpRenewalRowState expected, CancellationToken ct)
+    internal async Task<int> WriteAsync(IpRenewalPeriodLookalike period, IpRenewalExpectedRow expected, CancellationToken ct)
     {
         var written = await WritePeriodAsync(period, expected, ct).ConfigureAwait(false);
         return await HandOffStandingAsync(period, null!, ct).ConfigureAwait(false) + written;
     }
 
-    private async Task<int> WritePeriodAsync(IpRenewalPeriodLookalike period, IpRenewalRowState expected, CancellationToken ct) =>
+    private async Task<int> WritePeriodAsync(IpRenewalPeriodLookalike period, IpRenewalExpectedRow expected, CancellationToken ct) =>
         await WriteUnderLeaseAsync(period, Guid.Empty, expected, "t", ct).ConfigureAwait(false);
 
     private static Task<int> HandOffStandingAsync(IpRenewalPeriodLookalike period, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalWriteResult result, CancellationToken ct) =>
@@ -673,7 +673,7 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
 
     internal Task<IReadOnlyList<int>> Recalculate(IpRenewalPeriodLookalike period, CancellationToken ct) => RecalculateAsync(period, ct);
 
-    private async Task<int> WriteUnderLeaseAsync(IpRenewalPeriodLookalike period, Guid id, IpRenewalRowState expected, string leaseToken, CancellationToken ct)
+    private async Task<int> WriteUnderLeaseAsync(IpRenewalPeriodLookalike period, Guid id, IpRenewalExpectedRow expected, string leaseToken, CancellationToken ct)
     {
         _ = expected.RowId;
         _ = await entities.RetrieveMultipleAsync(new Microsoft.Xrm.Sdk.Query.QueryExpression("x"), ct).ConfigureAwait(false);

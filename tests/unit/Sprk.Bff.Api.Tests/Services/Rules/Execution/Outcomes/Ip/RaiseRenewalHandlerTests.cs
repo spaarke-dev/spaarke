@@ -1070,7 +1070,7 @@ public sealed class RaiseRenewalHandlerTests
     [InlineData("on hold", "rules.renewal.not_paid_elsewhere")]
     [InlineData("paid", "rules.renewal.not_paid_elsewhere")]
     [InlineData("abandoned", "rules.renewal.not_paid_elsewhere")]
-    [InlineData("a value this code does not know", "rules.renewal.not_paid_elsewhere")]
+    [InlineData("a value this code does not know", "rules.renewal.row_untrusted")]
     [InlineData("missing", "rules.renewal.row_missing")]
     [InlineData("a person's", "rules.renewal.row_untrusted")]
     [InlineData("another right's", "rules.renewal.row_untrusted")]

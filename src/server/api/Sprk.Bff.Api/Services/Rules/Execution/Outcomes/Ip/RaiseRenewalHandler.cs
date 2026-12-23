@@ -80,7 +80,7 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         /// <summary>Logged only. Paid by another channel: IP has no row of the period. Nothing recorded; W3's answer stands.</summary>
         public const string RowMissing = "rules.renewal.row_missing";
 
-        /// <summary>Logged only. Paid by another channel: IP's row of the period is not one this application created for this right and period. Nothing recorded;
+        /// <summary>Logged only. Paid by another channel: IP's row of the period is not one this application created for this right and period, or its outcome is a value this version does not know. Nothing recorded;
         /// W3's answer stands.</summary>
         public const string RowUntrusted = "rules.renewal.row_untrusted";
 
@@ -150,7 +150,7 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         var period = IpRenewalPeriod.FromIntent(intent, request.RightId, request.ReleaseId, request.RunId,
             officeZoneId: OfficeZoneOf(request, intent).ZoneId);
 
-        IpRenewalRowState? expected = null;
+        IpRenewalExpectedRow? expected = null;
         try
         {
             expected = await _writer.ReadRowStateAsync(period.RightId, period.DesignItemId, period.PeriodNumber, ct).ConfigureAwait(false);

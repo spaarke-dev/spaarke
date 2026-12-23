@@ -4,9 +4,9 @@
 
 ## 1. What the write requires
 
-`IpRenewalPeriodWriter.WriteAsync(period, expected, ct)`. `expected` is an `IpRenewalRowState`: the period's computed row id, with the row's version or "no row".
+`IpRenewalPeriodWriter.WriteAsync(period, expected, ct)`. `expected` is an `IpRenewalExpectedRow`: the period's computed row id, with the row's version or "no row".
 
-- Only `IpRenewalRowState.ReadAsync` makes one, and only `ReadRowStateAsync(rightId, designItemId, periodNumber, ct)` calls it. One application read of the version column. No lease and no log.
+- Only `IpRenewalExpectedRow.ReadAsync` makes one, and only `ReadRowStateAsync(rightId, designItemId, periodNumber, ct)` calls it. One application read of the version column. No lease and no log.
 - A read that fails throws. So does a row that comes back without a version, because it can't be compared.
 - The caller reads the state again for each delivery and never keeps it.
 
@@ -51,13 +51,13 @@ The executor treats a handler fault the same on every delivery: it stops the pla
 
 ## 5. Guards
 
-`IpRenewalPeriodWriterCallerGuardTests`: `ReadRowStateAsync` has one caller, `RaiseRenewalHandler.ApplyAsync`; `WouldCreateAsync` has none; `IpRenewalRowState` has one private constructor, used only in its own read, which only `ReadRowStateAsync` calls. The internal write path is pinned with the new signatures, so the would-create read cannot reach a write. Each pin has must-fire and must-not-fire controls.
+`IpRenewalPeriodWriterCallerGuardTests`: `ReadRowStateAsync` has one caller, `RaiseRenewalHandler.ApplyAsync`; `WouldCreateAsync` has none; `IpRenewalExpectedRow` has one private constructor, used only in its own read, which only `ReadRowStateAsync` calls. The internal write path is pinned with the new signatures, so the would-create read cannot reach a write. Each pin has must-fire and must-not-fire controls.
 
 ## 6. Component questions (CLAUDE.md section 11)
 
 | New surface | Existing | Extension | Cost of doing nothing |
 |---|---|---|---|
-| `IpRenewalRowState`, `ReadRowStateAsync` | `IpRenewalRow.RowVersion`, read inside W3 | The caller needs the state before the call, and a bare version string could come from anywhere or belong to another row | A caller's decision, made from one state of the row, is written over another |
+| `IpRenewalExpectedRow`, `ReadRowStateAsync` | `IpRenewalRow.RowVersion`, read inside W3 | The caller needs the state before the call, and a bare version string could come from anywhere or belong to another row | A caller's decision, made from one state of the row, is written over another |
 | `WouldCreateAsync`, `IpRenewalWouldCreate` | W3's checks | It is those checks, moved to one method the write uses too; the write's result type says what was written, so it can't say "would" | Rules task 405s must copy W3's checks to know whether a period can be planned again |
 
 No new DI registration, package, column or endpoint.

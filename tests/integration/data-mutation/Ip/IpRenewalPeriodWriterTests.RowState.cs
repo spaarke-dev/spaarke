@@ -12,13 +12,13 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1: W3 writes only while the period's row is in the state its caller read (<see cref="IpRenewalRowState"/>); any other state
+/// spaarke-ip-module-r1: W3 writes only while the period's row is in the state its caller read (<see cref="IpRenewalExpectedRow"/>); any other state
 /// is Unavailable <c>ip_renewal.changed</c>, whatever W3 would have answered. Over the scripted application Dataverse of
 /// <see cref="IpRenewalPeriodWriterTests"/>. KEEP path: tests/integration/data-mutation (ADR-038).
 /// </summary>
 public sealed partial class IpRenewalPeriodWriterTests
 {
-    private Task<IpRenewalRowState> StateOf(IpRenewalPeriod period) =>
+    private Task<IpRenewalExpectedRow> StateOf(IpRenewalPeriod period) =>
         Writer().ReadRowStateAsync(period.RightId, period.DesignItemId, period.PeriodNumber, CancellationToken.None);
 
     /// <summary>The row now stored at period 4's id, by what W3 answers about it from a state read now.</summary>
@@ -58,7 +58,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
     /// <summary>A write with <paramref name="stale"/> is Unavailable changed and sends nothing; the same period with a state read now gives the
     /// answer it would otherwise have had, which proves the difference alone made it changed.</summary>
-    private async Task AssertChangedThen(IpRenewalPeriod period, IpRenewalRowState stale, string otherwiseCode)
+    private async Task AssertChangedThen(IpRenewalPeriod period, IpRenewalExpectedRow stale, string otherwiseCode)
     {
         var right = _rights[Right].GetAttributeValue<DateTime>(IpRenewalPeriodWriter.NextRenewalDateColumn);
 

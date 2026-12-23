@@ -153,7 +153,7 @@ internal static class ClosureCodes
     /// </summary>
     internal const string RenewalMissing = "rules.closure.renewal_missing";
 
-    /// <summary>As <see cref="RenewalMissing"/>, for a row that is there but is not this application's own row of that right and period.</summary>
+    /// <summary>As <see cref="RenewalMissing"/>, for a row that is there but is not this application's own row of that right and period, or its outcome is a value this version does not know.</summary>
     internal const string RenewalUntrusted = "rules.closure.renewal_untrusted";
 
     /// <summary>Task 405b (uac-r2 item 3): IP already shows the period paid, so its Task is closed as Completed and no other way. Nothing is written.</summary>

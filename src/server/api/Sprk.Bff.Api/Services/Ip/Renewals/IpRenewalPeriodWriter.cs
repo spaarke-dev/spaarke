@@ -66,12 +66,12 @@ internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid 
 /// A class, not a record (no copy constructor), with one private constructor: <see cref="ReadAsync"/> is the only way to have one
 /// (<c>IpRenewalPeriodWriterCallerGuardTests</c>). The version is never exposed, only compared (<see cref="IsStill"/>).
 /// </remarks>
-internal sealed class IpRenewalRowState
+internal sealed class IpRenewalExpectedRow
 {
     /// <summary>The row's version; null: there was no row.</summary>
     private readonly string? _version;
 
-    private IpRenewalRowState(Guid rowId, string? version)
+    private IpRenewalExpectedRow(Guid rowId, string? version)
     {
         RowId = rowId;
         _version = version;
@@ -82,7 +82,7 @@ internal sealed class IpRenewalRowState
 
     /// <summary>One read, as the application, of the row at the period's id. Throws when the read fails, and for a row that comes back without a
     /// version, which could not be compared.</summary>
-    internal static async Task<IpRenewalRowState> ReadAsync(
+    internal static async Task<IpRenewalExpectedRow> ReadAsync(
         IGenericEntityService entities, Guid rightId, Guid? designItemId, int periodNumber, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(entities);
@@ -92,9 +92,9 @@ internal sealed class IpRenewalRowState
 
         var row = (await entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
         if (row is null)
-            return new IpRenewalRowState(id, null);
+            return new IpRenewalExpectedRow(id, null);
         return row.RowVersion is { Length: > 0 } version
-            ? new IpRenewalRowState(id, version)
+            ? new IpRenewalExpectedRow(id, version)
             : throw new InvalidOperationException("The renewal period's row was read without a version.");
     }
 
@@ -153,7 +153,7 @@ internal abstract record IpRenewalWouldCreate
 /// <para><b>Closed right (task 064h).</b> A right whose lifecycle is Closed (<c>sprk_lifecycle</c>, <see cref="IpStatusRules.ClosedLifecycle"/>) takes no
 /// period: refused, final, <see cref="IpRenewalPeriodRules.RightClosedCode"/>, on every path (a new period, an update, a re-send). The
 /// judgement is on the lifecycle only; an inactive right is still <see cref="IpRenewalPeriodRules.RightUnavailableCode"/>.</para>
-/// <para><b>Expected state.</b> <see cref="WriteAsync"/> takes the <see cref="IpRenewalRowState"/> its caller read just before
+/// <para><b>Expected state.</b> <see cref="WriteAsync"/> takes the <see cref="IpRenewalExpectedRow"/> its caller read just before
 /// (<see cref="ReadRowStateAsync"/>), and compares it with the row it reads itself under the lease, before the row is judged. A row that appeared,
 /// went or moved in between is <see cref="IpRenewalWriteOutcome.Unavailable"/> (<see cref="IpRenewalPeriodRules.ChangedCode"/>), whatever the
 /// judgement would have been. The caller's next delivery reads a fresh state.</para>
@@ -261,8 +261,8 @@ internal sealed class IpRenewalPeriodWriter
     /// The state of the period's row now, for the <see cref="WriteAsync"/> that follows it. One read, as the application; no lease. Throws when the
     /// read fails: the caller then has no state to write with.
     /// </summary>
-    internal Task<IpRenewalRowState> ReadRowStateAsync(Guid rightId, Guid? designItemId, int periodNumber, CancellationToken ct) =>
-        IpRenewalRowState.ReadAsync(_entities, rightId, designItemId, periodNumber, ct);
+    internal Task<IpRenewalExpectedRow> ReadRowStateAsync(Guid rightId, Guid? designItemId, int periodNumber, CancellationToken ct) =>
+        IpRenewalExpectedRow.ReadAsync(_entities, rightId, designItemId, periodNumber, ct);
 
     /// <summary>
     /// Whether <see cref="WriteAsync"/> would create the row of <paramref name="period"/> now, by the write's own checks
@@ -296,7 +296,7 @@ internal sealed class IpRenewalPeriodWriter
     /// Cancellation is rethrown.
     /// </summary>
     /// <param name="expected">The state <see cref="ReadRowStateAsync"/> gave for this period's row, read for this delivery.</param>
-    internal async Task<IpRenewalWriteResult> WriteAsync(IpRenewalPeriod period, IpRenewalRowState expected, CancellationToken ct)
+    internal async Task<IpRenewalWriteResult> WriteAsync(IpRenewalPeriod period, IpRenewalExpectedRow expected, CancellationToken ct)
     {
         var result = await WritePeriodAsync(period, expected, ct).ConfigureAwait(false);
         return result.Outcome is IpRenewalWriteOutcome.Written or IpRenewalWriteOutcome.Updated or IpRenewalWriteOutcome.AlreadyWritten
@@ -320,7 +320,7 @@ internal sealed class IpRenewalPeriodWriter
             : result with { PeriodStanding = standing.PeriodStanding };
     }
 
-    private async Task<IpRenewalWriteResult> WritePeriodAsync(IpRenewalPeriod period, IpRenewalRowState expected, CancellationToken ct)
+    private async Task<IpRenewalWriteResult> WritePeriodAsync(IpRenewalPeriod period, IpRenewalExpectedRow expected, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(period);
         ArgumentNullException.ThrowIfNull(expected);
@@ -368,7 +368,7 @@ internal sealed class IpRenewalPeriodWriter
         }
     }
 
-    private async Task<IpRenewalWriteResult> WriteUnderLeaseAsync(IpRenewalPeriod period, Guid id, IpRenewalRowState expected, string leaseToken, CancellationToken ct)
+    private async Task<IpRenewalWriteResult> WriteUnderLeaseAsync(IpRenewalPeriod period, Guid id, IpRenewalExpectedRow expected, string leaseToken, CancellationToken ct)
     {
         // Every check, in the order it is judged. Nothing below reads the row again to decide: a row that moved is the next delivery's to judge.
         var judged = await JudgeAsync(period, id, expected, ct).ConfigureAwait(false);
@@ -477,7 +477,7 @@ internal sealed class IpRenewalPeriodWriter
     /// <remarks>The state comes before the history: a row that moved after the caller read it is retryable, and the retry judges the row as it
     /// stands. The other order would make a final refusal of a row the caller has not seen.</remarks>
     /// <param name="expected">The state the caller read; null only from <see cref="WouldCreateAsync"/>, which compares with none.</param>
-    private async Task<Judgement> JudgeAsync(IpRenewalPeriod period, Guid id, IpRenewalRowState? expected, CancellationToken ct)
+    private async Task<Judgement> JudgeAsync(IpRenewalPeriod period, Guid id, IpRenewalExpectedRow? expected, CancellationToken ct)
     {
         if (IpRenewalPeriodRules.ShapeProblem(period) is { } shape)
             return Judgement.Refuse(shape);
