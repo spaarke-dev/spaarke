@@ -13,7 +13,7 @@
     <parallel-group>gated</parallel-group>
     <parallel-safe>false</parallel-safe>
     <parallel-reason>Edits the closure service and the shared closing control. Not beside other closure work; can run beside 405q if the check's two hooks stay in separate files.</parallel-reason>
-    <deps>405o, 408b, 405h</deps>
+    <deps>405o, 408b-1, 405h</deps>
     <tags>bff-api, security, frontend, fluent-ui</tags>
   </metadata>
 
@@ -36,7 +36,7 @@
       <file role="modify">tests/integration/auth/Rules/ClosureAuthTests.cs</file>
       <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DocketClosing/ConfirmClose.tsx (form shape, states, wording); src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionRules.cs (DecideOutcome :611); 405b's RenewalTaskMember.DueOrGracePeriodOf; 405m's RenewalFindingTasks</file>
     </relevant-files>
-    <dependencies>405o, 405m, 405h (Task seal), 408b (the right a Task is about), 405b. The host screen is separate work and a condition of acceptance.</dependencies>
+    <dependencies>405o, 405m, 405h (Task seal), 408b-1 (the right a Task is about), 405b. The host screen is separate work and a condition of acceptance.</dependencies>
   </context>
 
   <constraints>

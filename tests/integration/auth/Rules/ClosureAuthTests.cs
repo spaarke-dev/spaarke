@@ -39,8 +39,7 @@ namespace Sprk.Bff.Api.Tests.Auth.Rules;
 /// <c>POST /api/rules/tasks/close-bulk</c> over the real <see cref="RulesEndpoints.MapRulesEndpoints"/>, the real filters (internal callers, then the
 /// caller's Write on the Task) and the real <see cref="ClosureService"/> → <see cref="EngineEventWriter"/> and <see cref="CompletionActionEnqueuer"/>
 /// over an in-memory <c>sprk_event</c> table (<see cref="ClosureTestRig"/>), so "nothing was written" is a count. The caller's rights are a per-record
-/// table behind the probe seam; the caller's identity is a resolver double. The right source is the test seam (Matches) unless a test asks for the
-/// production one.
+/// table behind the probe seam; the caller's identity is a resolver double. The right source is production's own (task 408b B1).
 /// </summary>
 public sealed class ClosureAuthTests : IAsyncLifetime
 {
@@ -61,8 +60,8 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     /// <summary>Who the caller is: internal, flagged external, a contact (no systemuser), or a lookup that faults.</summary>
     private string Caller { get; set; } = "internal";
 
-    /// <summary>Whether the service is built as production builds it (no right source).</summary>
-    private bool Production { get; set; }
+    /// <summary>Whether the service is built without a right source (every other test runs production's own, task 408b B1).</summary>
+    private bool Unwired { get; set; }
 
     public async Task InitializeAsync()
     {
@@ -107,7 +106,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         builder.Services.AddScoped<ReleaseRulesReader>(_ => throw new NotSupportedException("not under test"));
         builder.Services.AddScoped<ProvenanceService>(_ => throw new NotSupportedException("not under test"));
         builder.Services.AddScoped<ReportByVersionService>(_ => throw new NotSupportedException("not under test"));
-        builder.Services.AddScoped(_ => Production ? _rig.ProductionService() : _rig.Service());
+        builder.Services.AddScoped(_ => Unwired ? _rig.UnwiredService() : _rig.Service());
 
         builder.WebHost.UseTestServer();
         _app = builder.Build();
@@ -513,10 +512,10 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         }
     }
 
-    [Fact(DisplayName = "409c auth: with the production right source, a caller who cannot change the source Action is 403, not the 503 of the right seam")]
-    public async Task ProductionRightSource_SourceActionWithoutWrite_Is403()
+    [Fact(DisplayName = "409c auth: with no right source, a caller who cannot change the source Action is 403, not the 503 of the right seam")]
+    public async Task NoRightSource_SourceActionWithoutWrite_Is403()
     {
-        Production = true;
+        Unwired = true;
         await DisposeAsync();
         await InitializeAsync();
         Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
@@ -529,12 +528,45 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Writes.Should().BeEmpty();
     }
 
-    // ── Decision B2: the production right source ──
+    // ── Task 408b B1: the right ──
 
-    [Fact(DisplayName = "409a B2 auth: with the production right source, the filters still answer first (404/403), then every close is 503 and nothing is written")]
-    public async Task ProductionRightSource_IsReachedOnlyAfterTheFilters()
+    [Fact(DisplayName = "408b B1 auth: a Task and an Action on different rights are 422 right_link_mismatch, single and per bulk item, only for a caller the filters pass; the other items close; the body names no right")]
+    public async Task RightLinkMismatch_IsToldOnlyAfterTheCallerChecks()
     {
-        Production = true;
+        var other = Guid.Parse("40900000-0000-4000-8000-0000000000f8");
+        _rig.Rows[E1][EngineEventColumns.EngineRight] = new Microsoft.Xrm.Sdk.EntityReference(EngineEventColumns.EngineRightTable, other);
+        Probe.Grant(E2, AccessRights.Read | AccessRights.Write);
+
+        (await CloseAsync(E1)).StatusCode.Should().Be(HttpStatusCode.NotFound, "no Read on the Task");
+        Probe.Grant(E1, AccessRights.Read);
+        (await CloseAsync(E1)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "no Write on the Task");
+        Probe.Grant(E1, AccessRights.Read | AccessRights.Write);
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read);
+        (await ErrorCode(await CloseAsync(E1))).Should().Be(ClosureCodes.SourceActionNotWritable, "409c's check is asked before the right");
+        Probe.Grant(ClosureTestRig.SourceAction, AccessRights.Read | AccessRights.Write);
+
+        var single = await CloseAsync(E1);
+        Repoint(E3, _rig.AddOtherAction()); // an Action the caller has no rights on
+        Probe.Grant(E3, AccessRights.Read | AccessRights.Write);
+        var bulk = await BulkAsync(E1, E2, E3);
+
+        single.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCode(single)).Should().Be(ClosureCodes.RightLinkMismatch);
+        (await single.Content.ReadAsStringAsync()).Should().NotContainAny(other.ToString("D"), ClosureTestRig.Right.ToString("D"), ClosureTestRig.SourceAction.ToString("D"));
+        var items = JsonNode.Parse(await bulk.Content.ReadAsStringAsync())!["items"]!.AsArray();
+        (items[0]!["status"]!.GetValue<int>(), items[0]!["errorCode"]!.GetValue<string>()).Should().Be((422, ClosureCodes.RightLinkMismatch));
+        items[2]!["errorCode"]!.GetValue<string>().Should().Be(ClosureCodes.SourceActionNotWritable);
+        _rig.Status(E1).Should().Be(EventStatusCode.Open);
+        _rig.Status(E2).Should().Be(EventStatusCode.Completed);
+        _rig.Writes.Should().ContainSingle();
+    }
+
+    // ── Decision B2: no right source ──
+
+    [Fact(DisplayName = "409a B2 auth: with no right source, the filters still answer first (404/403), then every close is 503 and nothing is written")]
+    public async Task NoRightSource_IsReachedOnlyAfterTheFilters()
+    {
+        Unwired = true;
         await DisposeAsync();
         await InitializeAsync();
 
@@ -550,10 +582,10 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Submitted.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "409a B2 auth (uac-r2 extra): a bulk close under the production right source is 503 per authorized item; nothing is written and no sibling is read")]
-    public async Task Bulk_ProductionRightSource_Is503PerItem()
+    [Fact(DisplayName = "409a B2 auth (uac-r2 extra): a bulk close with no right source is 503 per authorized item; nothing is written and no sibling is read")]
+    public async Task Bulk_NoRightSource_Is503PerItem()
     {
-        Production = true;
+        Unwired = true;
         await DisposeAsync();
         await InitializeAsync();
         Probe.Grant(ClosureTestRig.TaskA, AccessRights.Read | AccessRights.Write);
@@ -799,10 +831,10 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         ConfirmNothingTouched();
     }
 
-    [Fact(DisplayName = "409b B2 auth: with the production right source the filters still answer first, then every confirmation is 503 and nothing is written")]
-    public async Task Confirm_ProductionRightSource_IsReachedOnlyAfterTheFilters()
+    [Fact(DisplayName = "409b B2 auth: with no right source the filters still answer first, then every confirmation is 503 and nothing is written")]
+    public async Task Confirm_NoRightSource_IsReachedOnlyAfterTheFilters()
     {
-        Production = true;
+        Unwired = true;
         Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read);
 
         (await ConfirmAsync(ClosureTestRig.HeldItem)).StatusCode.Should().Be(HttpStatusCode.Forbidden);

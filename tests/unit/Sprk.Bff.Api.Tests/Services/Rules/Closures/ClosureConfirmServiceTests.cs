@@ -33,7 +33,7 @@ public sealed class ClosureConfirmServiceTests
     {
         (fault ? _rig.FaultingWriteChecks : _rig.NotWritable).Add(ClosureTestRig.SourceAction);
         var asked = 0;
-        var service = _rig.Service((_, _, _) => { asked++; return Task.FromResult(ActionRightCheck.Matches); });
+        var service = _rig.Service((_, _, _, _, _) => { asked++; return Task.FromResult(ClosureRightCheck.Matches); });
 
         var result = await ConfirmAsync(service: service);
 
@@ -224,10 +224,10 @@ public sealed class ClosureConfirmServiceTests
         }
 
         var asked = 0;
-        var result = await ConfirmAsync(service: _rig.Service((_, _, _) =>
+        var result = await ConfirmAsync(service: _rig.Service((_, _, _, _, _) =>
         {
             asked++;
-            return Task.FromResult(ActionRightCheck.Matches);
+            return Task.FromResult(ClosureRightCheck.Matches);
         }));
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
@@ -312,10 +312,10 @@ public sealed class ClosureConfirmServiceTests
 
     // ── The right (decision B2) ──
 
-    [Fact(DisplayName = "409b: with the production right source every confirmation is 503 unavailable before the plan is read or anything is written")]
-    public async Task ProductionRightSource_Is503_BeforeAnyRead()
+    [Fact(DisplayName = "409b: with no right source every confirmation is 503 unavailable before the plan is read or anything is written")]
+    public async Task NoRightSource_Is503_BeforeAnyRead()
     {
-        var result = await ConfirmAsync(service: _rig.ProductionService());
+        var result = await ConfirmAsync(service: _rig.UnwiredService());
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
         result.Refusal.ErrorCode.Should().Be(ClosureCodes.Unavailable);
@@ -326,7 +326,7 @@ public sealed class ClosureConfirmServiceTests
     [Fact(DisplayName = "409b: a right that is not the Action's is the uniform 404; nothing is read or written")]
     public async Task ARightThatIsNotTheActions_IsTheUniform404()
     {
-        var result = await ConfirmAsync(service: _rig.Service((_, _, _) => Task.FromResult(ActionRightCheck.Mismatch)));
+        var result = await ConfirmAsync(service: _rig.Service((_, _, _, _, _) => Task.FromResult(ClosureRightCheck.RequestMismatch)));
 
         result.Refusal!.UniformNotFound.Should().BeTrue();
         _rig.RunReads.Should().Be(0);

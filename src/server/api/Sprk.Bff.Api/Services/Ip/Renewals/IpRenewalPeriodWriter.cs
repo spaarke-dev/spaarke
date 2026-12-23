@@ -65,7 +65,7 @@ internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid 
 /// <remarks>
 /// <para><b>Seam.</b> Concrete and scoped, no interface, sealed. Its callers are pinned by <c>IpRenewalPeriodWriterCallerGuardTests</c>: the list
 /// lands empty, and rules task 405's executor method adds itself under uac-r2 review. <c>InteractiveRulesService.CommitAsync</c> is never listed
-/// (uac-r2 condition e: the in-request path stays unreachable while RightSource is unset).</para>
+/// (uac-r2 condition e: the in-request path stays unreachable while <c>InteractiveRulesService.RightSource</c> is unset).</para>
 /// <para><b>App-only, no user identity.</b> <see cref="WriteAsync"/> takes no principal; it writes as the BFF's identity, so
 /// <c>createdonbehalfby</c> stays null, no requester is named and <c>sprk_createdbyperson</c> stays null (census: a person-less writer,
 /// "scheduled renewal periods: nobody asked"). It reloads the right by id as the application and refuses an unknown, inactive or non-IP right

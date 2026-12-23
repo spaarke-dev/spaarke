@@ -427,7 +427,11 @@ public sealed class RenewalClosureTests
     {
         _r.Rig.Rows[DueTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
 
-        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        // Task 408b B1: the close's right check refuses it first; the renewal step still refuses it on its own.
+        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.RightLinkMismatch);
+        (await _r.Rig.Service((_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Matches))
+            .CloseAsync(DueTask, ClosureTestRig.Request(completedDate: ClosureTestRig.Today), _r.Rig.Caller(), bulk: false, "corr-405b", CancellationToken.None))
+            .Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
 
         NothingWritten();
         _r.StateReads.Should().BeEmpty();
@@ -601,6 +605,26 @@ public sealed class RenewalClosureTests
         _r.Rig.Claims.Rows.Keys.Should().Equal(ActionKey);
     }
 
+    [Fact(DisplayName = "408b B1 must-fire: a renewal Task whose right is rewritten between the check and the write is 409 row_changed; the Task, its closure record and IP are left as they were")]
+    public async Task RightChangedBeforeTheWrite_Is409()
+    {
+        var production = ClosureRight.Over(_r.Rig.Dataverse.Object);
+        var service = _r.Rig.Service(async (row, action, right, app, ct) =>
+        {
+            var answer = await production(row, action, right, app, ct);
+            _r.Rig.Rows[DueTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
+            return answer;
+        });
+
+        var result = await service.CloseAsync(DueTask, ClosureTestRig.Request(completedDate: ClosureTestRig.Today), _r.Rig.Caller(), bulk: false, "corr-408b", CancellationToken.None);
+
+        (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((409, ClosureCodes.RowChanged));
+        NothingWritten();
+        _r.Rig.Transactions.Should().Be(0, "the closure record is completed only in the Task's own transaction");
+        _r.IpWrites.Should().Be(0);
+        _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Open);
+    }
+
     [Fact(DisplayName = "405b must-fire: a repeat on a Task whose engine right is not the right the close is about is 422; IP is not read or told and no Action is recorded")]
     public async Task Repeat_AnotherEngineRight_IsRefused()
     {
@@ -608,7 +632,11 @@ public sealed class RenewalClosureTests
         _r.StateReads.Clear();
         _r.Rig.Rows[DueTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
 
-        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        // Task 408b B1: the close's right check refuses it first; the renewal step still refuses it on its own.
+        (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.RightLinkMismatch);
+        (await _r.Rig.Service((_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Matches))
+            .CloseAsync(DueTask, ClosureTestRig.Request(completedDate: null), _r.Rig.Caller(), bulk: false, "corr-405b", CancellationToken.None))
+            .Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
 
         _r.StateReads.Should().BeEmpty();
         (_r.IpWrites, _r.Rig.Claims.Rows.Count).Should().Be((0, 0));
@@ -777,6 +805,8 @@ public sealed class RenewalClosureTests
             CompletedDate = ClosureTestRig.Today,
             ClosedOn = ClosureTestRig.Today,
             ClosedBy = ClosureTestRig.Person,
+            ExpectedSourceActionId = ClosureTestRig.SourceAction,
+            ExpectedRightId = ClosureTestRig.Right,
         };
         var route = new EngineRunRoute(EngineRunKind.Closure, Guid.NewGuid());
 
@@ -834,7 +864,7 @@ public sealed class RenewalClosureTests
     public void TheLimit_IsSixtySeconds()
     {
         ClosureService.DefaultAfterWriteLimit.Should().Be(TimeSpan.FromSeconds(60));
-        _r.Rig.ProductionService().AfterWriteLimit.Should().Be(TimeSpan.FromSeconds(60));
+        _r.Rig.UnwiredService().AfterWriteLimit.Should().Be(TimeSpan.FromSeconds(60));
     }
 
     [Fact(DisplayName = "405b item 7 must-not-fire: a request cancelled before the write closes nothing")]

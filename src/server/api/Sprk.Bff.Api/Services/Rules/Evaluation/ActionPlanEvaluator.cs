@@ -126,8 +126,8 @@ internal sealed record ActionReleaseLoad(CompiledRuleIndex? Index, string? Code)
 /// <summary>
 /// The one shared "read the Action, derive its right from its intact evaluate run, evaluate it against the release" (spaarke-rules-engine-r1
 /// task 413a-4; uac-r2 2026-12-12 ruling (b), permanent for recalculation). Recalculation (<c>RecalculationJobHandler</c>) evaluates through
-/// it; the interactive commit (task 408) and the closure right check (409a/409b) may adopt it through <see cref="CheckRightAsync"/>, which has
-/// the shape of their <see cref="ActionRightSource"/> seam. Neither is wired to it here: 408's production source stays
+/// it; the interactive commit (task 408) may adopt it through <see cref="CheckRightAsync"/>, which has
+/// the shape of its <see cref="ActionRightSource"/> seam. It is not wired to it here (a close and a confirm have their own source, task 408b B1): 408's production source stays
 /// <see cref="InteractiveRulesService.NoActionRightSource"/> (the ruling does not cover the commit). Writes nothing.
 /// </summary>
 /// <remarks>
@@ -218,7 +218,7 @@ internal sealed class ActionPlanEvaluator
     /// <summary>
     /// The <see cref="ActionRightSource"/> answer from the trusted right: <see cref="ActionRightCheck.Matches"/> when it is
     /// <paramref name="requestedRightId"/>, <see cref="ActionRightCheck.Mismatch"/> when it is another right, and
-    /// <see cref="ActionRightCheck.Unavailable"/> when there is no trusted right. Offered to 408 and 409a/409b; not wired to either here.
+    /// <see cref="ActionRightCheck.Unavailable"/> when there is no trusted right. Offered to the interactive commit (408); not wired to it here.
     /// It reads app-only: an adopter checks the caller's read on the Action first (K4).
     /// </summary>
     public async Task<ActionRightCheck> CheckRightAsync(Guid actionId, Guid requestedRightId, CancellationToken ct)
