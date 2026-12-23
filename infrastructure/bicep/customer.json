@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "2740800279043148631"
+      "templateHash": "10082418285623096261"
     }
   },
   "parameters": {
@@ -5710,7 +5710,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "14252286496400067560"
+              "templateHash": "14998166013438317590"
             }
           },
           "parameters": {
@@ -5771,7 +5771,6 @@
             }
           },
           "variables": {
-            "storageBlobDataContributorRoleId": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
             "folders": [
               {
                 "name": "previews",
@@ -5785,12 +5784,30 @@
           },
           "resources": [
             {
+              "type": "Microsoft.Storage/storageAccounts/blobServices",
+              "apiVersion": "2023-01-01",
+              "name": "[format('{0}/{1}', parameters('storageAccountName'), 'default')]",
+              "properties": {
+                "deleteRetentionPolicy": {
+                  "enabled": true,
+                  "days": "[parameters('softDeleteDays')]"
+                },
+                "containerDeleteRetentionPolicy": {
+                  "enabled": true,
+                  "days": "[parameters('softDeleteDays')]"
+                }
+              }
+            },
+            {
               "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
               "apiVersion": "2023-01-01",
               "name": "[format('{0}/{1}/{2}', parameters('storageAccountName'), 'default', parameters('containerName'))]",
               "properties": {
                 "publicAccess": "None"
-              }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageAccountName'), 'default')]"
+              ]
             },
             {
               "type": "Microsoft.Storage/storageAccounts/managementPolicies",
@@ -5847,25 +5864,64 @@
                   }
                 ],
                 "workspaceId": "[parameters('logAnalyticsWorkspaceId')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices', parameters('storageAccountName'), 'default')]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleDefinitions",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(resourceGroup().id, 'spaarke-rules-runs-blob-role')]",
+              "properties": {
+                "roleName": "[format('Spaarke Rules Runs Blob Data ({0})', uniqueString(resourceGroup().id))]",
+                "description": "Read, create and write blobs. Cannot delete. Assigned on the rules job runs container only (spaarke-rules-engine-r1 414b).",
+                "type": "customRole",
+                "permissions": [
+                  {
+                    "actions": [],
+                    "notActions": [],
+                    "dataActions": [
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write",
+                      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action"
+                    ],
+                    "notDataActions": []
+                  }
+                ],
+                "assignableScopes": [
+                  "[resourceGroup().id]"
+                ]
               }
             },
             {
-              "copy": {
-                "name": "containerRole",
-                "count": "[length(createArray(parameters('jobPrincipalId'), parameters('bffPrincipalId')))]"
-              },
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
               "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]",
-              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName')), createArray(parameters('jobPrincipalId'), parameters('bffPrincipalId'))[copyIndex()], variables('storageBlobDataContributorRoleId'))]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName')), parameters('jobPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role')))]",
               "properties": {
-                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataContributorRoleId'))]",
-                "principalId": "[createArray(parameters('jobPrincipalId'), parameters('bffPrincipalId'))[copyIndex()]]",
-                "principalType": "ServicePrincipal",
-                "description": "Rules job runs, this container only (spaarke-rules-engine-r1 414b)"
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role'))]",
+                "principalId": "[parameters('jobPrincipalId')]",
+                "principalType": "ServicePrincipal"
               },
               "dependsOn": [
-                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]"
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+                "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName')), parameters('bffPrincipalId'), resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role')))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role'))]",
+                "principalId": "[parameters('bffPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', parameters('storageAccountName'), 'default', parameters('containerName'))]",
+                "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'spaarke-rules-runs-blob-role'))]"
               ]
             }
           ],
@@ -5948,7 +6004,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "11610472395702045376"
+              "templateHash": "14766766055541374025"
             }
           },
           "parameters": {
@@ -6014,14 +6070,14 @@
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Login server of the platform registry that holds the image."
+                "description": "Login server of the platform registry that holds the image. Required with an image: the deployment fails without it."
               }
             },
             "image": {
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Image pinned by digest. This or registryLoginServer empty = everything except the job: creating a job pulls its image, so the identity needs AcrPull first, and it exists only after this deployment."
+                "description": "Image pinned by digest. Empty = everything except the job: creating a job pulls its image, so the identity needs AcrPull first, and it exists only after this deployment."
               }
             },
             "runsContainerUrl": {
@@ -6053,7 +6109,7 @@
             }
           },
           "variables": {
-            "deployJob": "[and(not(empty(parameters('image'))), not(empty(parameters('registryLoginServer'))))]",
+            "deployJob": "[not(empty(parameters('image')))]",
             "serviceBusDataSenderRoleId": "69a216fc-b8fb-44d8-bc22-1f3c2cd27a39",
             "serviceBusDataReceiverRoleId": "4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0"
           },
@@ -6228,7 +6284,7 @@
                   },
                   "registries": [
                     {
-                      "server": "[parameters('registryLoginServer')]",
+                      "server": "[if(empty(parameters('registryLoginServer')), fail('rules-job: an image needs registryLoginServer.'), parameters('registryLoginServer'))]",
                       "identity": "[parameters('identityResourceId')]"
                     }
                   ]

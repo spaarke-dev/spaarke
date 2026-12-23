@@ -4,6 +4,7 @@
 // projects/spaarke-rules-engine-r1/notes/rules-job-replan.md section 3), on a storage account of its own that
 // customer.bicep creates with storage-account.bicep. Results can name restricted rights, so:
 //   - only the job's and the BFF's identities get a role, on the container and never on the account;
+//   - that role cannot delete: the lifecycle rules below are the only thing that deletes a run;
 //   - no key, connection string or SAS (shared keys are off on the account);
 //   - every read, write and delete is logged.
 //
@@ -38,9 +39,6 @@ param bffPrincipalId string
 @description('Resource id of the stamp Log Analytics workspace, for the access log.')
 param logAnalyticsWorkspaceId string
 
-// https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/storage#storage-blob-data-contributor
-var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
-
 // The folders of RulesRunContract.FolderOf (src/server/shared/Spaarke.Rules/Runs).
 var folders = [
   { name: 'previews', days: previewRetentionDays - softDeleteDays }
@@ -51,9 +49,21 @@ resource storageAccount 'Microsoft.Storage/storageAccounts@2023-01-01' existing 
   name: storageAccountName
 }
 
-resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-01-01' existing = {
+// Declared, not only referenced, to add soft delete for the container itself. A PUT replaces the settings, so the blob soft
+// delete that storage-account.bicep set is repeated with the same number of days.
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-01-01' = {
   parent: storageAccount
   name: 'default'
+  properties: {
+    deleteRetentionPolicy: {
+      enabled: true
+      days: softDeleteDays
+    }
+    containerDeleteRetentionPolicy: {
+      enabled: true
+      days: softDeleteDays
+    }
+  }
 }
 
 resource container 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' = {
@@ -103,16 +113,51 @@ resource accessLog 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = 
   }
 }
 
-resource containerRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for principalId in [jobPrincipalId, bffPrincipalId]: {
-  scope: container
-  name: guid(container.id, principalId, storageBlobDataContributorRoleId)
+// Storage Blob Data Contributor without its delete, move and container rights. Taking and renewing a lease is a blob write.
+resource runsRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = {
+  name: guid(resourceGroup().id, 'spaarke-rules-runs-blob-role')
   properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
-    principalId: principalId
-    principalType: 'ServicePrincipal'
-    description: 'Rules job runs, this container only (spaarke-rules-engine-r1 414b)'
+    roleName: 'Spaarke Rules Runs Blob Data (${uniqueString(resourceGroup().id)})'
+    description: 'Read, create and write blobs. Cannot delete. Assigned on the rules job runs container only (spaarke-rules-engine-r1 414b).'
+    type: 'customRole'
+    permissions: [
+      {
+        actions: []
+        notActions: []
+        dataActions: [
+          'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read'
+          'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write'
+          'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action'
+        ]
+        notDataActions: []
+      }
+    ]
+    assignableScopes: [
+      resourceGroup().id
+    ]
   }
-}]
+}
+
+resource jobUsesRuns 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: container
+  name: guid(container.id, jobPrincipalId, runsRole.id)
+  properties: {
+    // An assignment names the definition by its subscription-level id.
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', runsRole.name)
+    principalId: jobPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+resource bffUsesRuns 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: container
+  name: guid(container.id, bffPrincipalId, runsRole.id)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', runsRole.name)
+    principalId: bffPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+}
 
 output containerName string = container.name
 output containerUrl string = '${storageAccount.properties.primaryEndpoints.blob}${container.name}'

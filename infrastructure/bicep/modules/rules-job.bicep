@@ -10,7 +10,9 @@
 // rules-run-storage.bicep, and AcrPull on the platform registry (granted there by provisioning). Differences from intake:
 //   - No send right on the request queue. A failed run lets its message lock lapse and the broker delivers it again.
 //   - No Application Insights secret. The job logs JSON lines, which the environment sends to Log Analytics.
-// It has no Dataverse access yet; piece 414c brings a read-only role.
+// The BFF's identity can also send to and receive from both queues through its namespace-wide roles
+// (modules/bff-runtime-rbac.bicep); its two grants here keep this module complete if those are ever narrowed.
+// The job has no Dataverse access yet; piece 414c brings a read-only role.
 
 @description('Container Apps environment name.')
 param environmentName string
@@ -44,10 +46,10 @@ param identityClientId string
 @minLength(36)
 param bffPrincipalId string
 
-@description('Login server of the platform registry that holds the image.')
+@description('Login server of the platform registry that holds the image. Required with an image: the deployment fails without it.')
 param registryLoginServer string = ''
 
-@description('Image pinned by digest. This or registryLoginServer empty = everything except the job: creating a job pulls its image, so the identity needs AcrPull first, and it exists only after this deployment.')
+@description('Image pinned by digest. Empty = everything except the job: creating a job pulls its image, so the identity needs AcrPull first, and it exists only after this deployment.')
 param image string = ''
 
 @description('Address of the runs container (rules-run-storage.bicep).')
@@ -64,7 +66,7 @@ param memory string = '2Gi'
 
 param tags object = {}
 
-var deployJob = !empty(image) && !empty(registryLoginServer)
+var deployJob = !empty(image)
 // https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/integration
 var serviceBusDataSenderRoleId = '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
 var serviceBusDataReceiverRoleId = '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
@@ -217,7 +219,7 @@ resource rulesJob 'Microsoft.App/jobs@2025-01-01' = if (deployJob) {
       }
       registries: [
         {
-          server: registryLoginServer
+          server: empty(registryLoginServer) ? fail('rules-job: an image needs registryLoginServer.') : registryLoginServer
           identity: identityResourceId
         }
       ]

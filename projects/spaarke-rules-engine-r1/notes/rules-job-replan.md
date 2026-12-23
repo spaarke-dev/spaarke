@@ -96,7 +96,7 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 | 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code | 414e. Before go-live. Two passes |
 | 415 | Docket build, evaluation half, as a second run type | 414c; onboarding 040, 056 and 063 on master. Two passes |
 | 416 | Reconciliation, approval and the capped apply in the BFF | 415, 417; 405n on master; onboarding 014, 015 and 016 on master; ADR-002 WP-7 amendment; #4471. Two passes |
-| New deploy task | Deploy the job to DEV, with alerts on both dead-letter queues (ADR-004 A2 asks for a monitored one; 414b has none). Task 707 covers only the BFF | 414e; owner's go through uac-r2 |
+| New deploy task | Deploy the job to DEV, after the conditions in §8. Task 707 covers only the BFF | 414e; owner's go through uac-r2 |
 
 **Live IP facts are a blocker for real data.** Master has only `UnavailableIpFactSource`. IP task 061 (the fact read model) is done on the IP project's branch but not on master. 414a and 414b can go ahead without it.
 
@@ -128,4 +128,20 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 | The image is built, tested and scanned in CI but not pushed | Push on every merge | Nothing is deployed yet. The deploy task adds the push |
 | One execution at a time | Several | A run works in parallel inside its process; two runs would compete for Dataverse |
 
-**For the deploy task:** the push step, AcrPull for the identity (output `rulesJobIdentityObjectId`), dead-letter alerts for both queues, a real check of the lease and queue calls (the unit tests use fakes), and the time limit of a run (3600 s now, a placeholder until 414c measures).
+| The job and the BFF get a custom blob role: read, write, add. No delete | Storage Blob Data Contributor | Only the lifecycle rules delete runs (uac-r2, PR 4555) |
+| An image without a registry address fails the deployment | Deploy without a job | A "successful" deployment with no job would go unnoticed |
+
+## 8. Conditions before the first deployment (uac-r2, PR 4555, 2026-12-23)
+
+The deploy task may not start until 1 to 6 are done. It also needs the owner's yes, the image push step, AcrPull for the identity (output `rulesJobIdentityObjectId`) and a time limit for a run (3600 s now, a placeholder until 414c measures).
+
+1. An alert on both dead-letter queues, and a time limit in the BFF: the job never sends "failed" (414e).
+2. A BFF consumer that ignores a repeated completion (414e).
+3. Tests for `AzurePorts`, `Program` and `JsonLog`. Untested today: a storage error read as "manifest missing" (an outage would dead-letter a valid run), a lease error read as "busy", the identity not pinned, exit 0 on failure, exception text or a body in the log, a missing bus or queue setting.
+4. A test that ties the queue's lock time and delivery count to the code's values.
+5. Release order: the job refuses unknown envelope fields, so **a job that knows a new field is released before the BFF that sends it**.
+6. The module says that the BFF's identity can also send to and receive from these queues. Done in `rules-job.bicep`.
+7. 414d evaluates the manifest bytes that were checked and does not read the manifest again.
+8. Checked live at the first deployment: lease (is the custom role enough?), receive, settle, lock lapse, and that Data Receiver alone is enough for the scaler.
+
+**Accepted limits:** switching the job off removes nothing. A failed settle on the fifth delivery, after the completion was sent, gives a false failure. The correlation id is logged as received. The stamp template has 59 of 64 outputs.
