@@ -8,7 +8,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Build:** detached worktree `C:\wtrr-1d7c008f` (Auth, UI.Components and the page installed, then `npm run build`). New strings present in the build, absent from the old page. The page's new Dataverse query was run read-only on dev first: its columns exist.
 - **Deploy:** `Deploy-WebResourceInline.ps1`. The live copy was unchanged since the restore point. Read-back: modified 23:03:48Z, 1,338,833 bytes, sha256 `7c2600d1…7243c99` = the build.
 - **Also carried:** `43af3accdd` (shared Rule Review / Procedures code, 2026-12-21), not live before.
-- **Check after deploy:** ebilling's, in its own session.
+- **Check after deploy (reported by ebilling, 2026-12-23):** passed in the browser: "Applies to" shows correctly, a save on a draft version holds after reload, and editing a published version is refused. No rollback.
 - **Rollback target:** `C:\code_files\spaarke-restore-points\dev\webresources\sprk_rulereviewpage-20261216T040530Z.html` (sha256 `f794204a…3fc83f64`).
 
 ## 2026-12-23 — Procedure forms read-only and version ribbon at master `0f9153cd89` (#4562)

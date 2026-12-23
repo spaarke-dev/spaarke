@@ -61,7 +61,7 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 
 ## Small items
 
-- **#4570 (ebilling, not merged):** fixes the version form's hidden button. ebilling sends the merge commit and the ribbon steps; then a second ribbon deploy. Its browser check of #4567 is also still to come.
+- **#4570 (ebilling, not merged):** fixes the version form's hidden button. ebilling sends the merge commit and the ribbon steps for both tables; then a second ribbon deploy.
 - Tell word-add-in-r1 and provisioning-r1 that deploy requests and CI questions come here.
 - Fix `code-page-deploy`'s single-page guidance once `Deploy-WizardCodePages.ps1 -Name` is on master (arrives with #4397).
 
