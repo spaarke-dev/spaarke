@@ -15,6 +15,23 @@ Slice 1 has its own file, `task-405h-engine-seal.md`. This file holds what slice
 9. The seal is one of the columns only the engine writes, so every generic write path and the onboarding import refuse it.
 10. `EngineEventRegardingLock` locks a row that has a seal, whatever its origin column says, and refuses the base date of an engine row with its own code, `record_update.regarding_locked.base_date` (409). A person's row and a System row keep an editable base date.
 
+11. The evaluation of a renewal period's completion Action has a third answer beside verified and refused: verified, source deleted (uac-r2, 2026-12-23). See the next section.
+
+## Verified, source deleted
+
+`SourceDeletedAction.AskAsync` gives it. In this section K is the completion Action of a renewal period and A its source Action.
+
+1. **The answer needs all of this, in this order.** K was created by this application for nobody. Its source link is empty. Its provenance gives one id. The seal of K's values with that id as the source Action is the stored seal. K's key is the renewal period's, for its own right and type. Dataverse answers "not found" for that id, asked as the application.
+2. **The id.** The creator writes it in K's one create, from the value that goes into the link and the seal, as `sourceAction` on the `sprk_sourceaction` entry of `sprk_fieldprovenance`. Only `CompletionActionEnqueuer` asks for it, and only for a period's completion Action: a Task close, IP's completion intake, a period paid by another channel. No later write adds or repairs it. An Action that has none keeps none.
+3. **Read strictly.** One document of version 1, one entry, one id in the form the engine writes. A name that occurs twice in any case, a text that cannot be read, and an empty id give no id.
+4. **Every other write of the provenance keeps the entry**: a rule's update, recalculation, rollback, an accepted held change, a hold, a confirm, a close, a group close, a miss, a close by Action. `FieldProvenance.With` replaces a text it cannot read, and does not carry over an id the strict read does not give.
+5. **Who gets the answer.** The run of K, and the comparison of that run's renewal inputs before a write (`EvaluateActionJobHandler.ActionRightInRunAsync`). `EngineRowSeal.Verify` refuses K, and so does every other reader. The answer is no `VerifiedEngineRow`.
+6. **What K gets.** The next period is planned. K's right, key and date are checked as always. K is not changed, linked or sealed. A's own Tasks keep their refusal.
+7. **Not readable** (refused access, a time-out, an answer without that row) is retried with `rules.action.source_unreadable`, and never taken for deleted.
+8. **One review item.** When K stays refused, or the last delivery could not read A, K's run is written Failed with one review item, `CompletionActionUnproven`: the reason, K's id, and `rightUnproven`, because the right comes from a stamp that is not verified. The run id is computed from K, the right and the pass, so a repeat finds the item and writes nothing. A delivery that has K verified takes the run up and removes the item. It is 405n's review item mechanism (a run diagnostic of severity Review).
+9. **Reasons**: `source_id_missing`, `source_id_no_match`, `source_exists`, `source_unreadable`.
+10. **Log**: event id `SourceActionDeleted` (50535), Information, ids only.
+
 ## Which writes reseal
 
 | Value | Changed by |
@@ -27,14 +44,15 @@ Slice 1 has its own file, `task-405h-engine-seal.md`. This file holds what slice
 
 ## Reader inventory (redone on this base)
 
-The guard `EngineRowSealGuardTests` holds the complete list for the compiled BFF, with a reason for each method that does not ask. Counts: 43 methods ask the check; 73 methods name a sealed column or an older trust question and do not ask it.
+The guard `EngineRowSealGuardTests` holds the complete list for the compiled BFF, with a reason for each method that does not ask. Counts: 44 methods ask the check; 77 methods name a sealed column or an older trust question and do not ask it.
 
-Verdict "verify" (43), by file under `Services/Rules/`:
+Verdict "verify" (44), by file under `Services/Rules/`:
 
 | File | Methods |
 |---|---|
 | `Execution/EngineEventColumns.cs` | `ReadOfficeTimeZone`, `ReadEngineRight` |
 | `Execution/EngineEventCreator.cs` | `FindClaimAsync`, `HolderOf` |
+| `Execution/SourceDeletedAction.cs` | `AskAsync` |
 | `Execution/Core/RenewalPeriodTaskGuard.cs` | `FindAsync` (405n) |
 | `Execution/EngineEventWriter.cs` | `UpdateAsync`, `CloseAsync`, `MarkMissedAsync`, `CloseByActionAsync`, `ConfirmAsync`, `Verify` |
 | `Execution/Outcomes/Events/EngineTaskOrigin.cs` | `RefusalAsync` |
@@ -49,7 +67,11 @@ Verdict "verify" (43), by file under `Services/Rules/`:
 | `Interactive/InteractiveRulesService.cs` | `EvaluateAsync` |
 | `Sweeps/Miss/` | `MissDecision.Decide`, `MissNotifier.FallbackRecipientsAsync` |
 
-Verdicts of the 73 that do not ask, by the reason the guard gives: declares names (9), another table (11), refuses only (11), display only (10), writes a new row or the writer's own values (7), narrows only (5), a query's filter whose rows are verified afterwards (5), the check and its two older questions (6), schema (1), and 8 that name a column or run after a check of the same row.
+Verdicts of the 77 that do not ask, by the reason the guard gives: declares names (9), another table (11), refuses only (12), display only (10), writes a new row or the writer's own values (7), narrows only (5), a query's filter whose rows are verified afterwards (5), the check and its two older questions (7), schema (1), and 10 that name a column or run after a check of the same row.
+
+The guard also pins who may use the answer "verified, source deleted" and its id: who makes it, who asks for it, who takes the run's right, which create keeps the id, who writes and who reads the member.
+
+Readers of the provenance and the new member: `FieldTrustOrder`, `ClosureService.StoredCloseDate` and `CompletionRegarding` read other members, each on its own entry. `EngineManualValueGuard`, `UndoService` and `CandidatePayload` read no provenance entry.
 
 New since the brief's list, on this base:
 
@@ -60,7 +82,7 @@ New since the brief's list, on this base:
 New with 405n part 1 (merged at `8823571389`):
 
 - `RenewalPeriodTaskGuard.FindAsync`: verify. Only a verified row of the right, Task type and member is the period's Task. A row this application created that is not verified, and that names the member or whose key does, answers `PeriodTaskUnproven`: nothing is created, its id is in the outcome, a person looks. A row a person made stays a look-alike. The look-up reads every engine row of the right.
-- `RenewalInputsReader`: reads the Action again through `EvaluateActionJobHandler.ActionRightOfAsync`, which asks the check.
+- `RenewalInputsReader`: reads the Action again through `EvaluateActionJobHandler.ActionRightInRunAsync`, as the run does.
 - `RenewalRightGuard.VersionOfAsync`: reads a row's version number only. The writer verifies the row in its own read of that version.
 - `RenewalComparison`: reads no row. Its input already has a place for the seal's answer (`RenewalTaskSeal`); 405l fills it from `EngineRowSeal.Verify` and `MissingSealKind`.
 - `IpRenewalRowReader`: IP's own table.
@@ -76,7 +98,8 @@ No file under `Services/Ip/` changed.
 - **Recalculation.** A Task that is not verified is counted as not selected. It is not moved, superseded or claimed, and its intent is not listed as created.
 - **A miss.** A claim holder that is not verified is recorded beside and never reused.
 - **A period's Task** (405n). A Task whose source link is empty is not verified, so it answers `PeriodTaskUnproven` also when its key names the run's own Action. Before the seal such a Task answered `PeriodTaskExists`. Nothing is created in either case. The look-up finds a row by its engine right.
-- **The source Action was deleted.** Its link on the rows made from it is emptied, so those rows no longer match their seal and are refused. Nothing reseals them. See "Open for uac-r2".
+- **The source Action was deleted.** Its link on the rows made from it is emptied, so those rows no longer match their seal and are refused. Nothing reseals them. The one exception is the evaluation of a renewal period's completion Action ("Verified, source deleted").
+- **The Tasks of the next period.** Their source Action is K. A reader that needs K verified refuses while A is deleted: the right check of a close and a confirm, IP's completion intake, undo. See "Open for uac-r2".
 
 ## Component justification (CLAUDE.md section 11)
 
@@ -84,6 +107,8 @@ No file under `Services/Ip/` changed.
 |---|---|---|---|
 | `EventSeal`, `EngineRowSeal`, `VerifiedEngineRow` | `IsEngineStamped`, `IsAppCreated`, `EngineTaskOrigin` | They compare a row's columns with one another | Row 7 of `renewal-period-standing.md` is not met |
 | `EngineSealStart` | `Get-SealStartGaps` in slice 1's script | The script cannot be called from the BFF | A row without a seal cannot be named |
+| `SourceDeletedAction` | `EngineRowSeal`, `VerifiedEngineRow` | A verified row's source Action exists, and every reader relies on that | A paid period whose source Action is deleted plans no next period |
+| `FieldProvenanceEntry.SourceAction` | the members of the entry for a closer, a confirmer and a held change | It extends that entry; no column is added | K gives no id to check with |
 | Optional app-only reader of `TopicRegistryWorkProductPersister` | the lock's reader on the other paths | This writer read no row | Its base date refusal could not look at the row |
 
 No endpoint, package or service registration was added.
@@ -111,6 +136,26 @@ Each seed changes the production code as described, runs the affected suites, an
 | The period Task look-up takes it for the period's Task | the same 16, and `AProvenTask_WinsOverAnUnprovenOne` |
 | The period Task look-up passes over it | the same 16 |
 | The writer keeps the old seal in a write that names its version | `AnExpectedVersion_IsWrittenWithTheNewSeal_OrNotAtAll`, `ADateWrite_IsForTheVersionTheGuardRead` |
+
+Seeds of "verified, source deleted". Each runs the 220 to 222 tests of its suites.
+
+| Seed | Failing tests |
+|---|---|
+| The create does not write the id | 4: the whole way through the real create, `ThePeriodsAction_IsCreatedWithItsSourceActionsId`, `OnlyAPeriodsAction_KeepsItsSourceActionsId` (2) |
+| Every completion Action gets the id | 1: `OnlyAPeriodsAction_KeepsItsSourceActionsId` |
+| Existence is not asked | 7: the source Action exists; not readable (4); another reason later; one read of A |
+| The seal is not compared | 3: the base date changed as well, the rule version changed as well, the entry names another Action |
+| The id is read as the other members are | 36: the strict cases (12), the writes that may not repair it (12, and one per writer: 10), the empty id and the entry that is there twice in the evaluation (2) |
+| A write carries over an id the strict read does not give | 17: `AWrite_NeverRepairsTheEntry` (7), `AWrite_NeverAddsTheSourceActionsId` (10 writers) |
+| A write drops the entry | 14: `AWrite_KeepsTheSourceActionsId` (10 writers), the readers' premise (4) |
+| Every fault of the read counts as not found | 4: `ASourceThatCannotBeRead_IsRetried_ThenShown` |
+| A second reader gets the answer | 10: `EveryOtherReader_RefusesIt`, and the evaluation's own cases |
+| The renewal inputs are read without the answer | 2: the whole way, `ACompletionAction_WritesTheNextPeriod` |
+| The question is never asked | 25: every case above that names A |
+| No review item is written | 20: `ARefusedAction_LeavesOneReviewItem` (12), not readable (4), and 4 more |
+| A repeat writes the item again | 12: `ARefusedAction_LeavesOneReviewItem` |
+| The item does not say that the right is not proven | 20: the same as without an item |
+| A verified delivery leaves the item | 1: `ABegunRun_RefusedInBetween_IsFinishedOnItsPlan_WithoutTheItem` |
 
 The guard's proofs are its own controls: probe classes that must fire (a reader of the right alone, `IsEngineStamped` alone, a shared column list, a write of the seal elsewhere, a read as the signed-in person), the real assembly that must not, and a stale entry that must.
 
@@ -142,6 +187,18 @@ On the merge with IP's branch and the changes to 405n's readers (`1b24786d0b`):
 
 The two failures are the two of the sparse checkout named above.
 
+With "verified, source deleted":
+
+| Run | Result, as printed |
+|---|---|
+| BFF build | 0 Warning(s), 0 Error(s) |
+| `Spaarke.Rules.Tests` | Failed: 0, Passed: 3035, Skipped: 0, Total: 3035 |
+| `Sprk.Bff.Api.Tests`, `~Services.Rules` | Failed: 0, Passed: 3887, Skipped: 0, Total: 3887 |
+| `Sprk.Bff.Api.Tests`, `~.Ip.` | Failed: 0, Passed: 4001, Skipped: 0, Total: 4001 |
+| `Sprk.Bff.Api.Tests`, data mutation, closure, record creation, Dataverse invariants | Failed: 2, Passed: 18513, Skipped: 3, Total: 18518 |
+
+The two failures: `PortalRecordTokensAgreementTests.TheServerTokens_AreTheSpaRecordLinkTokens` (client sources that are not in the sparse checkout) and `ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut_FailsLoudlyAndLogsTheContainerId` (`System.TimeoutException : The operation has timed out.`, the test's own wait of 30 seconds). Its class alone: Failed: 0, Passed: 55, Total: 55. `Spaarke.ArchTests` runs whole on the last commit; its result is in the hand-off report.
+
 ## Generic writes that refuse the seal
 
 Every one of these is refused, or skips the column, whoever the write acts for. `EngineInvariantTests.EveryStamp_IsRefused_ForEveryIdentity` and the golden file ask the shared refusal for the application, a caller and a playbook.
@@ -160,8 +217,11 @@ Every one of these is refused, or skips the column, whoever the write acts for. 
 - 405n's test rows are given their seal, and their base date is stored as Dataverse gives it back.
 - 405n `ATaskWithNoSource_ProvenByItsKey_IsThePeriodsTask` (2) is now part of `ATaskThatIsNotVerified_IsShownToAPerson_AndGivesNoSecond`: `PeriodTaskUnproven` in place of `PeriodTaskExists`.
 - 405n `ALookalike_DoesNotSuppressTheTask`: a Task whose member was changed answers `PeriodTaskUnproven`. A verified Task under another right's Action is still a look-alike.
-- 405n with 405b `ACompletionAction_WritesTheNextPeriod_WithoutItsSourceAction`: the kind "the source Action was deleted" is now `ACompletionAction_WhoseSourceActionWasDeleted_IsRefused`. See "Open for uac-r2".
-
+- 405n with 405b `ACompletionAction_WritesTheNextPeriod`: the kind "the source Action was deleted" plans the next period, as ruled; its row keeps the id. Beside it, `ACompletionAction_WhoseDeletedSourceActionIsNotNamed_IsRefused`: no id, no next period, one review item.
+- 405h `AnEngineActionWhoseSourceActionIsGone_IsRefused` is now `AnEngineActionOfNoPeriod_WhoseSourceActionIsGone_IsRefused`: an engine Action that is no renewal period's.
+- `CreatorPersonProvenanceOnlyGuardTests`: three files no longer name the creator person's column and left the list. The one column set an engine row is read with is `EngineTaskRow.CreatorColumns`; `EngineRowSealGuardTests` pins that only the check's own list takes it.
+- `OverriddenCreatedOnWriteGuardTests`: its list also holds the two files of the seal that read the column (`EngineRowSeal`, `EngineSealStart`), and a new test holds every mention there to a read.
+- `EngineRightStampGuardTests`: `SourceDeletedAction` is a reviewed file and type (it compares the right, and writes nothing).
 - Test rows of an engine Task or Action are given their seal (`EngineSeals.Sealed`), as the engine's create does.
 - `EngineInvariantTests.TheConfirmedProposal_OtherColumns_AreWritten` named the base date among an engine Task's free columns. It now names the event's name; the base date has its own refusal tests.
 - `EngineTaskCommunicationApplyTests.AdHocCreate_WhosePatchLandsOnAnEngineTask_Succeeds` wrote a base date to an engine Task. It now writes the other columns; the base date has its own test (a person's Task takes it, an engine Task refuses it).
@@ -171,7 +231,7 @@ Every one of these is refused, or skips the column, whoever the write acts for. 
 
 ## Open for uac-r2
 
-1. A completion Action keyed on a renewal period plans the next period also after its source Action was deleted (ruling of 2026-12-23). Deleting the source empties a sealed link, so the completion Action, or a Task made from the deleted Action, is refused by the exact match the brief asks for. Decide whether that stands or a checked step is needed. The run named by a completion Action's own run stamp is an id computed from its key and its recorder (`CompletionActionKey.RunIdFor`), for a close by a person, for IP's completion intake and for a period paid by another channel. It names no stored run, so it is no source for the deleted Action's id.
+1. A Task of the next period has K as its source Action. While A is deleted, closing or confirming that Task, IP's completion intake for its period, and undo are refused, because each needs K verified and point 4 of the ruling keeps them so. Decide whether that stands.
 2. Slice 5 counts the refusals. The codes and the event id are here.
 
 ## Hand-off
