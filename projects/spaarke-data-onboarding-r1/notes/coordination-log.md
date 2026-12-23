@@ -767,3 +767,8 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **Owner, typed here:** "Start 4e". Design in `015-slice-4e-design.md`; no code before uac-r2 answers.
 - **For tasks 033 and 037:** a parent must be written in an earlier writer CALL, not only an earlier chunk, because the writer judges every chunk of a call before it sends the first. Self-filed tables load one level per call, the second pass included.
 - **Task 035** gives the owner route to 4e-2; it keeps the user map, the fallback team and the job's client.
+
+## 2026-12-23: release coordinator: hold merges that edit projects/INDEX.md
+
+- Until the coordinator says #4397 (contracts-r2) is on master, merge no PR that edits `projects/INDEX.md`. Opening one is fine; other merges are not affected.
+- Deploy requests and CI questions now go to the release coordinator session (local_3e41986c-c4c9-45e5-8384-395a824ad1c3; `docs/procedures/release-coordination.md`), not to uac-r2. #4507 is on its BFF waiting list.
