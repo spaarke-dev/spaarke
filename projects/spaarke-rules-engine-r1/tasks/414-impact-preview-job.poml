@@ -3,7 +3,7 @@
   <metadata>
     <title>Impact preview job</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
-    <gate>414a and 414b can start (uac-r2 agrees with the shape, 2026-12-23; one pass each, nothing deployed). BLOCKED from 414c on: the owner approves the job, its identity, the store and the write cap (notes/rules-job-replan.md section 5)</gate>
+    <gate>414a and 414b can start (uac-r2 agrees with the shape, 2026-12-23; one pass each, nothing deployed). Owner approved the job, its identity, the store and the write cap (2026-12-23) and added 414f, a preview per restricted family, before go-live. BLOCKED from 414c on: a live IP fact source on master</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and job; a long-running chunked, resumable job that must never write Tasks.</rigor-reason>
