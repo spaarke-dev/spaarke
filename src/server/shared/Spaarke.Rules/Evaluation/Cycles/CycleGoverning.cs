@@ -24,7 +24,9 @@ internal static class CycleGoverning
                 return null;
             }
 
-            var plan = CyclePlanner.Plan(ctx, cycle, new FactReader(ctx));
+            // The service-start flag does not move the date: a version that sets it is dated like any other, and the planner refuses it when it
+            // is the version in force (RV069).
+            var plan = CyclePlanner.Plan(ctx, cycle with { PaidOtherChannelBeforeServiceStart = false }, new FactReader(ctx));
             if (plan.Kind is CyclePlanKind.Missing or CyclePlanKind.Defect || (plan.Kind == CyclePlanKind.OutsideCoverage && plan.CycleDateValue is null))
             {
                 return null;

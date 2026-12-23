@@ -911,6 +911,17 @@ public sealed class CycleScheduleTests
         Assert.StartsWith("RV069: ", said.Message, StringComparison.Ordinal);
     }
 
+    [Theory(DisplayName = "405i (P14b): the renewal scope is read before the refusal: a right whose scope is off, or not one the engine knows, answers ScopeOff for a rule with the flag too")]
+    [InlineData("OFF")]
+    [InlineData("PROVIDER_X")]
+    public void P14b_ScopeIsReadBeforeTheRefusal(string scope)
+    {
+        var plan = Run(Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true), Scoped(scope));
+
+        Assert.Empty(plan.Intents);
+        Assert.Equal(PlanDiagnosticKind.ScopeOff, Assert.Single(plan.Diagnostics).Kind);
+    }
+
     /// <summary>A right with periods 1 to 3 paid (period 4 is next), the standing instruction and the service start date.</summary>
     private static FactSnapshot ServiceStartFacts(string serviceStart, string instruction)
     {
@@ -1319,6 +1330,53 @@ public sealed class CycleScheduleTests
         // Period 1 of a 2016 grant (2019-08-16) is v1's.
         var early = Evaluator.Evaluate(Ctx([v1, v2], Patent(Date("2016-02-16")), Granted, Date("2016-02-16"), asOf: Date("2019-01-01")));
         Assert.Equal(1, Raise(early).Rule.Version);
+    }
+
+    /// <summary>
+    /// Two versions of the maintenance rule: v1 (Task type PAT.MAINT.FEE.OLD) in force to 2027-03-31, v2 from 2027-04-01. For a grant on
+    /// 2020-02-18 with period 1 paid, period 2 falls due 2027-08-18: v2 governs it, and the Action's own date is in v1's window.
+    /// </summary>
+    private static (JsonObject V1, JsonObject V2) TwoVersions(Action<JsonObject>? v1Cycle = null, Action<JsonObject>? v2Cycle = null)
+    {
+        var v1 = Maintenance(c =>
+        {
+            c["dueTaskType"] = "PAT.MAINT.FEE.OLD";
+            v1Cycle?.Invoke(c);
+        });
+        v1["effective"] = new JsonObject { ["from"] = "2013-03-19", ["to"] = "2027-03-31" };
+        var v2 = Maintenance(v2Cycle);
+        v2["version"] = 2;
+        v2["effective"] = new JsonObject { ["from"] = "2027-04-01" };
+        return (v1, v2);
+    }
+
+    /// <summary>The plan of the grant on 2020-02-18 with period 1 paid (<see cref="TwoVersions"/>).</summary>
+    private static OutcomePlan PlanPeriod2(JsonObject v1, JsonObject v2, params (string Name, FactValue Value)[] facts) =>
+        Evaluator.Evaluate(Ctx([v1, v2], With(Patent(Date("2020-02-18"), 1, 1), facts), Granted, Date("2020-02-18")));
+
+    [Fact(DisplayName = "405i (cycleDate) must-fire: when the version in force on the cycle's due date sets the service-start flag, the answer is RV069 and no plan, never the older version's plan")]
+    public void CycleDate_FlaggedVersionInForce_IsRefused()
+    {
+        var (v1, v2) = TwoVersions(v2Cycle: c => c["paidOtherChannelBeforeServiceStart"] = true);
+
+        var plan = PlanPeriod2(v1, v2);
+
+        Assert.Empty(plan.Intents);
+        var said = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, said.Kind);
+        Assert.StartsWith("RV069: ", said.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "405i (cycleDate) must-not-fire: the flag on an older version leaves the version in force alone: it plans the same bytes as without the flag")]
+    public void CycleDate_FlaggedOlderVersion_LeavesTheVersionInForce()
+    {
+        var (v1, v2) = TwoVersions();
+        var (flagged, _) = TwoVersions(v1Cycle: c => c["paidOtherChannelBeforeServiceStart"] = true);
+
+        var plan = PlanPeriod2(flagged, v2);
+
+        Assert.Equal(2, Raise(plan).Rule.Version);
+        Assert.Equal(PlanJson.Canonical(PlanPeriod2(v1, v2)), PlanJson.Canonical(plan));
     }
 
     [Fact(DisplayName = "R3b-3: when no version is in force on its own cycle date the rule is undecided and says so, never dropped silently")]
