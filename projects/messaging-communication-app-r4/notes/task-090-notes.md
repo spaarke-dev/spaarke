@@ -49,3 +49,14 @@ One adversarial review of the access change: no way found to see a file one shou
 Size method: `dotnet publish -c Release`, framework-dependent linux-x64, `Compress-Archive -CompressionLevel Optimal`, PDBs included, fresh worktrees; the base is the master commit merged here. BFF hygiene: root CLAUDE.md §10.
 
 An earlier full run failed 1,087 Compose tests: this worktree held Git LFS pointers instead of the sample documents. `git lfs pull` and a rebuild fixed it.
+
+## Checks on ef253f2943 (fd232c9c19 with master 07ca92cafb merged), 2026-12-23
+
+| Check | Result |
+|---|---|
+| ArchTests | 3,642 passed, 0 failed |
+| Full BFF suite, run 1 (beside ArchTests) | 68,978 passed, 47 skipped, 5 failed: `SendMessage_ModelThrowsAfterTwoTokens…` (#1633), `ChatAgentRouteProofTests`, `TestHostReleaseTests`, `AgreementReviewKnowledgeScopeSeamTests`, `ComposeDocSessionDispatchSeamTests` (one each). No messages recorded; all five classes pass alone, 3 of 3 |
+| Full BFF suite, run 2 (alone) | 68,981 passed, 47 skipped, 2 failed: `Fr12_NewRecordFraming…` (#1404, regex time limit) and `LookupAndNoAccess_ShareOneBudget` (#4548); both classes pass alone, 3 of 3 |
+| Vulnerable packages | none |
+
+No test failed in both runs, and this branch changes none of the failing code. Neither run is clean on its own; CI decides. Publish size was not measured again after dfc4176f5b.
