@@ -2986,3 +2986,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 rules 405h slice 1 complete at 4efadb75a9 (ArchTests 3,930/0, 45,052,150 bytes). 405k `two_open_periods` is said for closed rights too; d5108920de, diff to read when its ArchTests are through.
 - 2026-12-23 IP scope, zone and lease: AGREE at bce6068888 (follow-up commit read). Full suites on the final head.
 - 2026-12-23 rules #4513 (405h slice 1 and the script id lines, onto master): AGREE at 353b617e96, all six patches identical to the agreed ones. uac-r2 runs the dry run as part of the live step; run sheet comes after the merge.
+- 2026-12-23 word-add-in 166 step 2 at a390ca3ebc: suites, ArchTests and size accepted (two load time-outs, pass alone). A test that the job itself lists a changed document comes with the next head (the accepted limit rests on it). Pass 2 still running.
