@@ -5,7 +5,7 @@
  * Task: spaarke-ontology-platform-r1, task 058.
  */
 
-import { canRecordWithoutSending } from './decisionRecording';
+import { canRecordWithoutSending, detailsNotShown } from './decisionRecording';
 import { splitEmailParameters } from './emailActionParameters';
 import type {
   DecisionAction,
@@ -13,6 +13,7 @@ import type {
   DecisionCommitRef,
   DecisionParameter,
   DecisionPlan,
+  DecisionResolution,
   DismissalReason,
   SuppressionStatus,
 } from './decisionWizardTypes';
@@ -292,6 +293,24 @@ export function createdNextStepLabels(
   nextSteps: ReadonlyArray<{ code: string; label: string }>
 ): string[] {
   return (followOns ?? []).map(f => nextSteps.find(n => n.code === f.code)?.label ?? f.code);
+}
+
+/**
+ * What a closed item says about its Next steps when the record came without them (#4478), or null when there is nothing to say: the
+ * details were given, or the record's class or outcome means none was created (any Next step makes the record an authorized
+ * judgement). A judgement with no action taken created Next steps; which ones is not in the record as given.
+ */
+export function nextStepsNotShown(
+  resolution: DecisionResolution | null | undefined,
+  plan: DecisionPlan | null | undefined
+): string | null {
+  if (!resolution || !detailsNotShown(resolution.steps) || (resolution.followOns?.length ?? 0) > 0) return null;
+  const { recordClass, outcome } = resolution;
+  if (recordClass === 'Routine' || recordClass === 'Dismissal') return null;
+  if (outcome === 'Denied' || outcome === 'Dismissed') return null;
+  if (recordClass === 'Judgement' && outcome === 'Authorized' && !resolution.steps?.some(s => s.taken))
+    return 'This decision created Next steps. They are not shown here.';
+  return (plan?.nextSteps.length ?? 0) > 0 ? 'Any Next steps this decision created are not shown here.' : null;
 }
 
 /**

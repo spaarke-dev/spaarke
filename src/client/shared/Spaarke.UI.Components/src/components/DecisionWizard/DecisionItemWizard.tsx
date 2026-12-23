@@ -47,7 +47,7 @@ import {
 import type { Decision, ItemDraft, StepScope } from './decisionDraft';
 import { DecisionItemContext } from './decisionItemContext';
 import { canRecordWithoutSending, leftOpenDetail, needsSendChoice } from './decisionRecording';
-import { createdNextStepLabels, recordWarnings } from './decisionDisplay';
+import { createdNextStepLabels, nextStepsNotShown, recordWarnings } from './decisionDisplay';
 import type {
   DecisionItemContextValue,
   DecisionLookup,
@@ -389,7 +389,8 @@ export const DecisionItemWizard: React.FC<DecisionItemWizardProps> = ({
   // ---- The step list -------------------------------------------------------------------------------
   const nextSteps = plan?.nextSteps ?? [];
   const followOnCount = resolution?.followOns?.length ?? 0;
-  const showNext = readOnly ? followOnCount > 0 : nextSteps.length > 0;
+  // A record given without its Next steps (#4478) keeps the step, which says they are not shown.
+  const showNext = readOnly ? followOnCount > 0 || nextStepsNotShown(resolution, plan) != null : nextSteps.length > 0;
 
   const canonicalOrder = React.useMemo(
     () =>

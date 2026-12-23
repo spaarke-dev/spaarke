@@ -121,13 +121,26 @@ export function leftOpenCopy(
 }
 
 /**
- * The sentence a recorded-but-left-open item shows (the Confirm step's recorded view and the finish screen): the taken action's
- * own words, else the inquiry's.
+ * Whether the server gave this reader the record without its details (#4478: values, step statuses, Next steps, reason and decider).
+ * The record stores a status for every offered step, taken or skipped, so a read record with none on any step was given without them.
+ * A decision recorded in this session has no `status` on its steps (undefined, never null) and is not one.
  */
-export function leftOpenDetail(steps: ReadonlyArray<{ code: string; taken: boolean }> | null | undefined): string {
+export function detailsNotShown(steps: ReadonlyArray<{ status?: string | null }> | null | undefined): boolean {
+  return steps != null && steps.length > 0 && steps.every(s => s.status === null);
+}
+
+/**
+ * The sentence a recorded-but-left-open item shows (the Confirm step's recorded view and the finish screen): the taken action's
+ * own words, else the inquiry's. Without the record's details it is not known what was sent, so nothing is said about it.
+ */
+export function leftOpenDetail(
+  steps: ReadonlyArray<{ code: string; taken: boolean; status?: string | null }> | null | undefined
+): string {
   return (
     leftOpenCopy(steps)?.detail ??
-    'The inquiry was sent and the decision recorded. This item stays open until the work is done.'
+    (detailsNotShown(steps)
+      ? 'The decision was recorded. This item is still open.'
+      : 'The inquiry was sent and the decision recorded. This item stays open until the work is done.')
   );
 }
 
