@@ -226,6 +226,40 @@ public class EngineEventWriterCallerGuardTests
             MissCallers(IlCallScan.WithNested(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlMissInsideTheEngine))));
     }
 
+    /// <summary>
+    /// Task 405b part 2 (ruling R4): the ONLY class that may call <see cref="EngineEventWriter.CloseByActionAsync"/>, the close of a renewal period's
+    /// Tasks by the system, anywhere in the BFF, the engine's own namespace included. It reads the renewals switch and IP's row first.
+    /// </summary>
+    private static readonly Type[] ActionCloseCallers = [typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalCompletionIntake)];
+
+    private static Type[] ActionClosers(IEnumerable<Type> types) =>
+        Callers(types).Where(c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.CloseByActionAsync))
+            .Select(c => c.Type).Distinct().ToArray();
+
+    [Fact(DisplayName = "405b part 2 guard: only the renewal completion intake calls the engine writer's close by Action (CloseByActionAsync), anywhere in the BFF")]
+    public void OnlyTheRenewalIntake_ClosesByAction()
+    {
+        var callers = ActionClosers(BffTypes.Value);
+
+        Assert.True(callers.All(ActionCloseCallers.Contains),
+            "Only the renewal completion intake may close a period's Tasks by Action (task 405b R4): the route closes engine Tasks app-only as the system. Found:\n"
+            + string.Join("\n", callers.Where(c => !ActionCloseCallers.Contains(c)).Select(c => c.FullName)));
+        Assert.True(ActionCloseCallers.All(callers.Contains), "every reviewed caller is found calling the route (the allowance is not stale)");
+    }
+
+    [Fact(DisplayName = "405b part 2 guard controls: a close by Action from any other class fires, inside the engine's namespace too; naming it does not; no other allowance covers it")]
+    public void ActionCloseGuard_MustFireAndMustNotFire()
+    {
+        Assert.Contains(typeof(EngineWriterControlActionClose), ActionClosers(IlCallScan.WithNested(typeof(EngineWriterControlActionClose))));
+        Assert.True(Outside(IlCallScan.WithNested(typeof(EngineWriterControlActionClose))).Length > 0, "an outsider calling CloseByActionAsync must fire");
+        Assert.Empty(ActionClosers([typeof(EngineWriterControlNameOnly)]));
+        foreach (var other in new[] { typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(Sprk.Bff.Api.Services.Rules.Sweeps.Miss.MissSweepService) })
+            Assert.False(IsAllowedOutsideCall(other, typeof(EngineEventWriter), nameof(EngineEventWriter.CloseByActionAsync)));
+        // Inside the engine's namespace the general guard is silent, so this guard is what refuses it there.
+        Assert.Contains(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlActionCloseInsideTheEngine),
+            ActionClosers(IlCallScan.WithNested(typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlActionCloseInsideTheEngine))));
+    }
+
     private static string[] Outside(IEnumerable<Type> types) =>
         Callers(types)
             .Where(c => !AllowedOutsideTheEngine.Contains(c.Type))
@@ -294,10 +328,17 @@ internal static class EngineWriterControlMissCall
         writer.MarkMissedAsync(route, miss, CancellationToken.None);
 }
 
+/// <summary>MUST FIRE (task 405b part 2): a caller of the close by Action that is not the renewal completion intake.</summary>
+internal static class EngineWriterControlActionClose
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventActionClose close) =>
+        writer.CloseByActionAsync(route, close, CancellationToken.None);
+}
+
 /// <summary>MUST NOT FIRE: only names the routes.</summary>
 internal static class EngineWriterControlNameOnly
 {
-    internal static string Name() => nameof(EngineEventCreator.CreateAsync) + nameof(RecordCreationRequest.EngineRoute);
+    internal static string Name() => nameof(EngineEventCreator.CreateAsync) + nameof(EngineEventWriter.CloseByActionAsync) + nameof(RecordCreationRequest.EngineRoute);
 }
 
 /// <summary>MUST FIRE (setter): sets the engine route outside the creator.</summary>

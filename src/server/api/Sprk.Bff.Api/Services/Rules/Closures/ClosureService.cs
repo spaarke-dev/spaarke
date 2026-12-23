@@ -7,6 +7,7 @@ using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -37,6 +38,9 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// the Task's creator and its intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
 /// plan of the Task's run names it (a run that is not trusted: 422 <see cref="ClosureCodes.BlockPlanUntrusted"/>; no plan: the Task alone,
 /// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>).</para>
+/// <para><b>A deleted source Action (task 405b).</b> The check in (2) needs that Action, so a Task whose Action was deleted is refused before anything is
+/// written, with its own answer: 422 <see cref="ClosureCodes.SourceActionDeleted"/>. It is given to a caller who may write the Task (the route
+/// filters), from the Task's own row, or, for an Action deleted after the caller's check in (2) passed, from the origin check.</para>
 /// <para><b>Identity.</b> The caller's rights are asked as the caller (the route filter, and <see cref="ClosureCaller.CanWrite"/> for the source
 /// Action (task 409c) and per sibling).
 /// The rows are written app-only through the engine route, as the person (<see cref="EngineEventUpdate.ClosedBy"/>, in the outcome's
@@ -95,9 +99,9 @@ internal sealed partial class ClosureService
 
     /// <summary>
     /// Quick-closes <paramref name="taskId"/> as <paramref name="caller"/> (see the class remarks for the order). A fault anywhere in the close
-    /// (a read, the release, the right seam, the write) answers 503 <see cref="ClosureCodes.Unavailable"/> rather than the global 500 (uac-r2 409a
-    /// F2); a request cancelled before the write stays cancelled. After it, the close is finished whatever the request does
-    /// (<see cref="AfterWriteLimit"/>), and a fault there keeps the close (decision 2).
+    /// (a read, the release, the right seam) answers 503 <see cref="ClosureCodes.Unavailable"/> rather than the global 500 (uac-r2 409a
+    /// F2), and a fault of the write 503 <see cref="ClosureCodes.CloseUnconfirmed"/>; a request cancelled before the write stays cancelled. After it, the
+    /// close is finished whatever the request does (<see cref="AfterWriteLimit"/>), and a fault there keeps the close (decision 2).
     /// </summary>
     internal async Task<ClosureResult> CloseAsync(
         Guid taskId, TaskCloseRequest? request, ClosureCaller caller, bool bulk, string correlationId, CancellationToken ct)
@@ -149,7 +153,12 @@ internal sealed partial class ClosureService
         // uac-r2 409a pass 2 K2: the engine's writer-only source Action, never the person-editable regarding lookup.
         var sourceAction = task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id;
         if (sourceAction is not { } action || action == Guid.Empty)
-            return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The Task names no source Action.");
+        {
+            // Task 405b: the row alone answers here, so nothing is told about any other row.
+            return EngineTaskOrigin.LostItsAction(task, await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false))
+                ? SourceActionDeleted(taskId)
+                : ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The Task names no source Action.");
+        }
 
         // Task 409c (uac-r2 route pass K1, the first RightSourceWiringGuardTests precondition): the caller must hold Read and Write on the
         // source Action, asked AS THE CALLER with the route filter's own decision, before anything can record the completion Action (step 8, and
@@ -168,6 +177,10 @@ internal sealed partial class ClosureService
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         if (await EngineTaskOrigin.RefusalAsync(_dataverse, task, action, app, ct).ConfigureAwait(false) is { } stampRefusal)
         {
+            // Task 405b: the Task is the engine's own and the caller's check has just found the Action, so it was deleted since. A read that faults throws.
+            if (stampRefusal == EngineTaskOrigin.Reasons.ActionMissing)
+                return SourceActionDeleted(taskId);
+
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its link to its source Action is not the engine's ({Reason}); nothing written.", taskId, stampRefusal);
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
                 "The Task's rules marking does not match the Action it names, so it cannot be closed here.");
@@ -429,8 +442,21 @@ internal sealed partial class ClosureService
         var route = new EngineRunRoute(EngineRunKind.Closure, ClosureRunId.For(taskId, choice));
         var closes = new List<EngineEventUpdate> { Close(task, action, choice, completedOn, caller.SystemUserId) };
         closes.AddRange(siblings.Select(s => Close(s, action, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
-        var written = await _writer.CloseAsync(
-            route, closes, openRecord is null ? null : _runs.ClosureCompletion(openRecord, renewal.Close!.Closure), closing.Token).ConfigureAwait(false);
+        EngineEventWriteResult written;
+        try
+        {
+            written = await _writer.CloseAsync(
+                route, closes, openRecord is null ? null : _runs.ClosureCompletion(openRecord, renewal.Close!.Closure), closing.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // uac-r2 (2026-12-23): the write may have gone through, so this answer never says that the Task was not closed.
+            _logger.LogError("[RULES-CLOSE] Task {TaskId}: the close's write ended without an answer ({ExceptionType}, {Code}); the same close again finds out.",
+                taskId, ex.GetType().Name, ClosureCodes.CloseUnconfirmed);
+            return ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.CloseUnconfirmed,
+                "We couldn't confirm that the task was closed. Try again; it won't be closed twice.");
+        }
+
         switch (written.Outcome)
         {
             case EngineEventWriteOutcome.Written:
@@ -473,6 +499,14 @@ internal sealed partial class ClosureService
                 new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode), repeated: false, correlationId, period: actionPeriod,
                 renewalAlreadyPaid: finished.Close?.AlreadyPaid == true, renewalRecordNeedsCorrection: renewal.RowProblem is not null, closing.Token)
             .ConfigureAwait(false);
+    }
+
+    /// <summary>Task 405b: the refusal of a Task whose source Action was deleted, whatever rule made the Task. Nothing is written.</summary>
+    private ClosureResult SourceActionDeleted(Guid taskId)
+    {
+        _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its source Action was deleted ({Code}); nothing written.", taskId, ClosureCodes.SourceActionDeleted);
+        return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.SourceActionDeleted,
+            "This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.");
     }
 
     /// <summary>
@@ -533,9 +567,9 @@ internal sealed partial class ClosureService
         if (recorded.State is CompletionRecordState.Refused or CompletionRecordState.Unavailable)
         {
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: closed, but its completion Action was not enqueued ({ReasonCode}).", taskId, recorded.Code);
-            // Only the record's own refusals (rules.completion.*) are final. A refused create (a record number collision, an owner an administrator can
-            // set) can succeed on a retry, so it keeps the retry answer.
-            return recorded is { State: CompletionRecordState.Refused, Code: { } code } && CompletionCodes.All.Contains(code)
+            // The enqueuer says which refusals are final (ClaimAndEnqueueAsync), and this takes its answer. One differs here: a claim holder that is not
+            // verified is a row an administrator can correct while the Task stays closed, so it keeps the retry answer.
+            return recorded is { State: CompletionRecordState.Refused, Code: not (null or ExecutorCodes.ClaimHolderUnverified) }
                 ? ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.CompletionRefused,
                     "The Task was closed, but its next steps cannot be started from it.", recorded.Code)
                 : NotEnqueued(recorded.Code);
@@ -599,7 +633,8 @@ internal sealed partial class ClosureService
         }
 
         return asked is { } date && date != stored
-            ? ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch, "The Task is already closed with this outcome on another date.")
+            ? ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch,
+                "This Task is already closed, with another completion date. This attempt changed nothing.")
             : null;
     }
 
@@ -625,6 +660,7 @@ internal sealed partial class ClosureService
         EngineEventColumns.BlockId, EngineEventColumns.ClosureGroup, EngineEventColumns.RunId,
         EngineEventColumns.CompletionOutcome, CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode,
         CreatedOnColumn, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance,
+        EngineEventCreator.RegardingEventColumn, // task 405b: read by EngineTaskOrigin.LostItsAction only, never as the source Action
         .. EngineEventColumns.OwnerCheckColumns.Except(EngineTaskOrigin.TaskColumns, StringComparer.Ordinal), // task 405b: each column once
     ];
 

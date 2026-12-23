@@ -56,6 +56,27 @@ public sealed class IpRenewalsSwitchTests
         Status(services, IntentKind.RaiseRenewal).Should().Be(OutcomeHandlerStatus.Available);
     }
 
+    [Fact(DisplayName = "405b part 2: the real registration builds the completion intake (scoped, one concrete class) and by default it answers Unavailable, switched off; with the setting on it goes past the switch (control)")]
+    public async Task TheCompletionIntake_IsRegistered_AndOffByDefault()
+    {
+        var invalid = new IpRenewalCompletion(
+            "1.6.0", Guid.Empty, Guid.Empty, null, 1, IpRenewalOutcomeKind.Completed, "PAID", default, "SYSTEM", null, default);
+        foreach (var (configuration, code) in new[]
+                 {
+                     (new Dictionary<string, string?>(), IpRenewalCompletionCodes.SwitchedOff), (Configured("true"), IpRenewalCompletionCodes.InvalidRequest),
+                 })
+        {
+            using var services = Services(configuration);
+            using var scope = services.CreateScope();
+            var intake = scope.ServiceProvider.GetRequiredService<IpRenewalCompletionIntake>();
+
+            (await intake.RaiseAsync(invalid, "corr", CancellationToken.None)).Code.Should().Be(code);
+            scope.ServiceProvider.GetRequiredService<IpRenewalCompletionIntake>().Should().BeSameAs(intake);
+            using var other = services.CreateScope();
+            other.ServiceProvider.GetRequiredService<IpRenewalCompletionIntake>().Should().NotBeSameAs(intake);
+        }
+    }
+
     private static Dictionary<string, string?> Configured(string value) => new() { ["Rules:IpRenewals:Enabled"] = value };
 
     private static ServiceProvider Services(Dictionary<string, string?> configuration)

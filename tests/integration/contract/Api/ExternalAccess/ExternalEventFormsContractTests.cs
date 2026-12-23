@@ -847,6 +847,25 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         _fixture.Data.EventUpdates.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "405b (uac-r2, 2026-12-23): the external 409 says where a renewal Task is completed, or, when its Action was deleted, that it can't be closed any more and who can delete it")]
+    [InlineData(false, "This renewal task cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.")]
+    [InlineData(true, "This renewal task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.")]
+    public async Task Patch_ARenewalTask_SaysWhatWorks(bool actionGone, string expected)
+    {
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.RenewalStamps.MemberKeys[Event] = "period:3/due";
+        if (actionGone)
+            _fixture.RenewalStamps.ActionGone.Add(Event);
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await Patch(client, Event, new { sprk_status = EventStatusCode.Completed });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Code(response, "detail")).Should().Be(expected);
+        _fixture.Data.EventUpdates.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "405b: the external PATCH declares the statuses it answers a renewal Task with")]
     public void Patch_DeclaresItsRenewalAnswers()
     {

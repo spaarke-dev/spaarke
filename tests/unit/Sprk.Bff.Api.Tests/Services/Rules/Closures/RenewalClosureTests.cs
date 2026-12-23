@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
@@ -376,12 +377,14 @@ public sealed class RenewalClosureTests
         BaseDateOfTheAction().Should().Be("2027-01-18");
     }
 
-    [Fact(DisplayName = "405b: the same, when the other close was as another outcome: 409 row_changed; IP is not told and no Action is recorded")]
-    public async Task TheRecordCompletedAsAnotherOutcome_IsRowChanged()
+    [Fact(DisplayName = "405b: the same, when the other close was as another outcome: 409 finish_changed, because the Task may be closed; IP is not told and no Action is recorded")]
+    public async Task TheRecordCompletedAsAnotherOutcome_IsFinishChanged()
     {
         var refusal = (await RepeatWhileAnotherCloses("Waived")).Refusal!;
 
-        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.RowChanged));
+        (refusal.Status, refusal.ErrorCode).Should().Be((409, ClosureCodes.FinishChanged));
+        refusal.Detail.Should().Be("The Task may be closed, but its next steps are not confirmed. Close it again with the same outcome.");
+        _r.Rig.Status(DueTask).Should().NotBe(EventStatusCode.Open);
         (_r.WriterAsked, _r.IpWrites, _r.Rig.Claims.Rows.Count).Should().Be((0, 0, 0));
     }
 
@@ -404,6 +407,21 @@ public sealed class RenewalClosureTests
         _r.Rig.ConfirmRuns.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "405b: a close asked without the application's own id is refused by the check of the Task's origin, before IP's row: 422 with nothing read at IP and nothing written")]
+    [InlineData("Completed")]
+    [InlineData("NotApplicable")]
+    public async Task NoApplicationIdentity_Refuses(string outcome)
+    {
+        _r.Rig.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Guid.Empty);
+
+        var refusal = (await _r.CloseAsync(DueTask, outcome)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((422, ClosureCodes.StampMismatch));
+        _r.StateReads.Should().BeEmpty();
+        NothingWritten();
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "405b: a Task whose engine right is not the right the close is about is 422 with nothing written and nothing read at IP")]
     public async Task AnotherEngineRight_IsRefused()
     {
@@ -413,6 +431,23 @@ public sealed class RenewalClosureTests
 
         NothingWritten();
         _r.StateReads.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b must-fire: a renewal Task whose Action was deleted is 422 source_action_deleted, whatever the outcome and the switch; IP is not read and nothing is written, not even the record")]
+    [InlineData("Completed", true)]
+    [InlineData("Abandoned", true)]
+    [InlineData("Completed", false)]
+    public async Task DeletedSourceAction_IsRefused(string outcome, bool switchOn)
+    {
+        _r.Enabled = switchOn;
+        _r.Rig.Rows[DueTask].Attributes.Remove(EngineEventColumns.SourceAction);
+
+        var refusal = (await _r.CloseAsync(DueTask, outcome)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((422, ClosureCodes.SourceActionDeleted));
+        _r.StateReads.Should().BeEmpty();
+        NothingWritten();
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
     }
 
     // ── IP's outcome entry cannot take it ──
@@ -1097,7 +1132,9 @@ public sealed class RenewalClosureTests
         }
 
         // The test's own limit, as in AStepThatHangs_EndsAtTheLimit.
-        (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15)).WaitAsync(TimeSpan.FromSeconds(30))).Refusal!.Status.Should().Be(503);
+        var stopped = (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15)).WaitAsync(TimeSpan.FromSeconds(30))).Refusal!;
+        stopped.Status.Should().Be(503);
+        (stopped.ErrorCode == ClosureCodes.CloseUnconfirmed).Should().Be(point == "the write's own answer", "every later step knows that the Task was closed");
 
         _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed, "the close is kept");
         _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.Completed);

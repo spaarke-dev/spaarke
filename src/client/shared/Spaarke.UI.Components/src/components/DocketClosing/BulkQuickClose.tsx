@@ -6,14 +6,17 @@
  *
  * The outcome picker lists only the outcomes EVERY selected Task's type allows (the intersection of the lists the host passes per Task,
  * each from the server; the catalog always allows Completed). The server still checks each Task alone, so a Task it refuses comes back
- * as that Task's own failure. The answer is a list: one row per Task in the order sent, a Badge that says Closed, Closed, not finished or
- * Not closed (words, never colour alone) and, for a Task not closed or not finished, the plain reason for its stable code. The summary
+ * as that Task's own failure. The answer is a list: one row per Task in the order sent, a Badge that says Closed, Closed, not finished,
+ * Already closed, Not confirmed or Not closed (words, never colour alone) and, for a Task not closed or not finished, the plain reason for its stable code. The summary
  * counts come from the rows. A call that fails as a whole (no sign-in, the cap, the server down) shows its reason once and no rows, and
  * nothing is shown as closed.
  *
  * Closed, not finished: the Task is closed and a step after it is not done (the renewal is not recorded as paid yet, the next Action did not
  * start). Retry sends those Tasks again, with the outcome and the date they were sent with, and only when that can finish them. A renewal
  * Task closed as Completed needs the date it was paid: the Tasks that answer so get one date field, and are sent again with that date.
+ *
+ * Already closed: the Task was closed before with another completion date or outcome; nothing changed and there is nothing to retry. Not
+ * confirmed: the Task may be closed, so the row does not say that it is or is not; Retry sends it again, and it is never closed twice.
  *
  * It has no envelope; the host's frame is the modal if there is one (ADR-050). The fetch is injected (ADR-012, ADR-028). Fluent v9
  * tokens only (ADR-021). No React 18-only API; not exported from the PCF-safe barrel.
@@ -96,6 +99,25 @@ export interface BulkQuickCloseProps {
   className?: string;
 }
 
+/** The Badge of a row that did not succeed. */
+const FAILED_BADGES = {
+  unfinished: { color: 'warning', text: 'Closed, not finished' },
+  alreadyClosed: { color: 'informative', text: 'Already closed' },
+  unconfirmed: { color: 'warning', text: 'Not confirmed' },
+  notClosed: { color: 'danger', text: 'Not closed' },
+} as const;
+
+/** The words of a row that did not succeed. */
+const FailedBadge: React.FC<{ row: DocketBulkItemResult }> = ({ row }) => {
+  const { state } = bulkItemState(row);
+  const { color, text } = FAILED_BADGES[state === 'closed' ? 'notClosed' : state];
+  return (
+    <Badge appearance="tint" color={color}>
+      {text}
+    </Badge>
+  );
+};
+
 export const NO_SELECTION_MESSAGE = 'Select one or more Tasks to close.';
 export const NO_COMMON_OUTCOME_MESSAGE = 'The selected Tasks have no outcome in common. Select Tasks of one kind and try again.';
 
@@ -177,10 +199,13 @@ export const BulkQuickClose: React.FC<BulkQuickCloseProps> = ({ service, tasks, 
   };
 
   const rows = state.kind === 'done' ? state.rows : [];
-  const closedCount = rows.filter(row => bulkItemState(row).state === 'closed').length;
-  const unfinishedCount = rows.filter(row => bulkItemState(row).state === 'unfinished').length;
-  const notClosedCount = rows.length - closedCount - unfinishedCount;
+  const countOf = (wanted: ReturnType<typeof bulkItemState>['state']): number =>
+    rows.filter(row => bulkItemState(row).state === wanted).length;
+  const unfinishedCount = countOf('unfinished');
+  const alreadyClosedCount = countOf('alreadyClosed');
+  const unconfirmedCount = countOf('unconfirmed');
   const toRetry = rows.filter(row => bulkItemState(row).retry);
+  const retryNoun = toRetry.every(row => bulkItemState(row).state === 'unfinished') ? 'unfinished task' : 'task';
   const toDate = rows.filter(row => needsCompletionDate(row.errorCode));
 
   let hint: string | null = null;
@@ -221,9 +246,11 @@ export const BulkQuickClose: React.FC<BulkQuickCloseProps> = ({ service, tasks, 
           <>
             <Text weight="semibold" block>
               {[
-                `${closedCount} closed as ${outcomeLabel(state.outcome)}`,
+                `${countOf('closed')} closed as ${outcomeLabel(state.outcome)}`,
                 ...(unfinishedCount > 0 ? [`${unfinishedCount} closed, not finished`] : []),
-                `${notClosedCount} not closed`,
+                ...(alreadyClosedCount > 0 ? [`${alreadyClosedCount} already closed`] : []),
+                ...(unconfirmedCount > 0 ? [`${unconfirmedCount} not confirmed`] : []),
+                `${countOf('notClosed')} not closed`,
               ].join(', ')}
             </Text>
             <ul className={styles.list} aria-label="Results for each task">
@@ -239,15 +266,7 @@ export const BulkQuickClose: React.FC<BulkQuickCloseProps> = ({ service, tasks, 
                     </>
                   ) : (
                     <>
-                      {bulkItemState(row).state === 'unfinished' ? (
-                        <Badge appearance="tint" color="warning">
-                          Closed, not finished
-                        </Badge>
-                      ) : (
-                        <Badge appearance="tint" color="danger">
-                          Not closed
-                        </Badge>
-                      )}
+                      <FailedBadge row={row} />
                       <Text className={styles.reason}>{messageForBulkItem(row)}</Text>
                     </>
                   )}
@@ -276,7 +295,7 @@ export const BulkQuickClose: React.FC<BulkQuickCloseProps> = ({ service, tasks, 
       {state.kind === 'done' && toRetry.length > 0 ? (
         <div className={styles.bar}>
           <Button disabled={state.resending} onClick={() => resend(state.outcome, toRetry)}>
-            {toRetry.length === 1 ? 'Retry 1 unfinished task' : `Retry ${toRetry.length} unfinished tasks`}
+            {toRetry.length === 1 ? `Retry 1 ${retryNoun}` : `Retry ${toRetry.length} ${retryNoun}s`}
           </Button>
         </div>
       ) : null}

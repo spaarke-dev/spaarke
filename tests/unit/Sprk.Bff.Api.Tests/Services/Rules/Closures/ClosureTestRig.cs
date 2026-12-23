@@ -338,7 +338,7 @@ internal sealed class ClosureTestRig
 
     public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, WriterLogger);
 
-    /// <summary>More services the closure service resolves (task 405b: the renewals switch, IP's facts and W5). None by default.</summary>
+    /// <summary>More services the closure service resolves (task 405b: the renewals switch, IP's row and W5). None by default.</summary>
     public Action<IServiceCollection>? Register { get; set; }
 
     /// <summary>When set, the release's catalog (task 405b: a Task type that declares Abandoned).</summary>
@@ -629,6 +629,14 @@ internal sealed class ClosureTestRig
             var value = condition.Values.Single();
             if (condition.AttributeName == $"{EngineEventColumns.Table}id" && FaultingReads.Contains((Guid)value))
                 throw new TimeoutException("the read timed out");
+            if (condition.Operator == ConditionOperator.Like)
+            {
+                // A prefix LIKE only ("text%"), as the renewal completion intake asks (task 405b part 2).
+                var prefix = ((string)value)[..^1];
+                found = found.Where(r => r.GetAttributeValue<string>(condition.AttributeName)?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) == true);
+                continue;
+            }
+
             found = found.Where(r => condition.AttributeName == $"{EngineEventColumns.Table}id"
                 ? r.Id == (Guid)value
                 : r.GetAttributeValue<object>(condition.AttributeName) is EntityReference reference
@@ -789,6 +797,9 @@ internal sealed class ClosureTestRig
         /// <summary>While set, the create is refused with this code before any claim (task 409c).</summary>
         public string? RefuseCreatesWith { get; set; }
 
+        /// <summary>While set, a held claim's holder is not verified (a person created it).</summary>
+        public bool HoldersUnverified { get; set; }
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
             EngineEventCreator.BodyOf(route, create);
@@ -803,7 +814,7 @@ internal sealed class ClosureTestRig
         }
 
         public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = true, Resumable = true } : null);
+            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = !HoldersUnverified, Resumable = !HoldersUnverified } : null);
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) => Task.FromResult(false);
     }

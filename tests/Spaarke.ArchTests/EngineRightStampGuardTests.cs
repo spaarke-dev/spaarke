@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Xunit;
@@ -92,6 +93,8 @@ public class EngineRightStampGuardTests
     /// <c>NoActionRightSource</c>, which answers Unavailable, so it runs nothing); recalculation's matched Task's own right
     /// (<c>TaskEngineRightAsync</c>, ruling C), passed through <see cref="FieldWriteRequest.EngineRightId"/> to
     /// <see cref="UpdateFieldHandler"/>, the one builder of a held change's request. No code re-points a request's right with a <c>with</c>.
+    /// Task 405b part 2: a renewal period's completion takes its right from the intake (the right its verified claim row carries) or from the
+    /// RaiseRenewal handler (the run's own right).
     /// </summary>
     private static readonly (Type Target, string Member, Type[] Allowed)[] RightOrigins =
     [
@@ -101,6 +104,8 @@ public class EngineRightStampGuardTests
         (typeof(FieldWriteRequest), "set_" + nameof(FieldWriteRequest.EngineRightId), [typeof(RecalculationService)]),
         (typeof(HeldFieldChangeRequest), ".ctor", [typeof(UpdateFieldHandler)]),
         (typeof(HeldFieldChangeRequest), "set_" + nameof(HeldFieldChangeRequest.EngineRightId), []),
+        (typeof(RenewalPeriodCompletion), ".ctor", [typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler)]),
+        (typeof(RenewalPeriodCompletion), "set_" + nameof(RenewalPeriodCompletion.RightId), []),
     ];
 
     [Fact(DisplayName = "411c condition 4: a create site's right is handed to it only from a verified source (the job, the interactive right source, recalculation's Task read)")]
@@ -152,6 +157,7 @@ public class EngineRightStampGuardTests
         "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
         "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
         "Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs",
+        "Services/Rules/Execution/Outcomes/Ip/IpRenewalCompletionIntake.cs", // task 405b part 2: reads by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Recalculation/RecalculationService.cs",
         "Services/Rules/Recalculation/RollbackService.cs",
     ];
@@ -459,7 +465,8 @@ internal static class EngineRightControlRepoint
 /// <summary>MUST FIRE (each origin pin): hands a right to a create site from a class that is no verified source.</summary>
 internal static class EngineRightControlOrigins
 {
-    internal static object[] Build(PlanExecutionRequest request, FieldWriteRequest write, HeldFieldChangeRequest held, EngineEventStamp stamp, Guid right) =>
+    internal static object[] Build(PlanExecutionRequest request, FieldWriteRequest write, HeldFieldChangeRequest held, EngineEventStamp stamp, Guid right,
+        RenewalPeriodCompletion period) =>
     [
         new PlanExecutionRequest(Guid.NewGuid(), Guid.NewGuid(), right, null, "evaluate", default!, default!, default!),
         request with { RightId = right },
@@ -467,6 +474,8 @@ internal static class EngineRightControlOrigins
         write with { EngineRightId = right },
         new HeldFieldChangeRequest(Guid.NewGuid(), right, stamp, Guid.NewGuid(), "c", null, "v", null),
         held with { EngineRightId = right },
+        new RenewalPeriodCompletion(Guid.NewGuid(), right, 1, "t", default, stamp, "r"),
+        period with { RightId = right },
     ];
 }
 

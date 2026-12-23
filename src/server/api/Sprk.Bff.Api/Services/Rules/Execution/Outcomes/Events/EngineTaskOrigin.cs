@@ -110,6 +110,34 @@ internal static class EngineTaskOrigin
     }
 
     /// <summary>
+    /// Task 405b: true when <paramref name="task"/> names no source Action and its own row bears out that the Action was deleted. The engine names one on
+    /// every Task it creates, and the lookup's delete behaviour (RemoveLink) empties it when that Action is deleted. So the row must be the engine's own
+    /// in everything else: its stamps, a rule version, a member key and an intent key, created by this application for nobody.
+    /// </summary>
+    /// <remarks>
+    /// <para>The intent key is a hash over the Action's id, so without that id it cannot be checked. It still disproves a deletion: a Task filed
+    /// (<c>sprk_regardingevent</c>, which the caller must have read) under the very Action its intent key binds has an Action that exists, and only the
+    /// source link is empty. That lookup is a person's column, so it is used for this and never as the source Action.</para>
+    /// <para>It only chooses the words of a refusal and grants nothing, so the stamps' own known limit (see the class remarks) is acceptable here.</para>
+    /// </remarks>
+    internal static bool LostItsAction(Entity task, Guid app)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        if ((task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id ?? Guid.Empty) != Guid.Empty
+            || !EngineEventColumns.IsEngineStamped(task) || !IsCreatedBy(task, app)
+            || !int.TryParse(task.GetAttributeValue<string>(EngineEventColumns.RuleVersion), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var version)
+            || version is < 1 or > MaxRuleVersion
+            || string.IsNullOrWhiteSpace(task.GetAttributeValue<string>(EngineEventColumns.MemberKey))
+            || string.IsNullOrWhiteSpace(task.GetAttributeValue<string>(EngineEventColumns.IntentKey)))
+        {
+            return false;
+        }
+
+        return task.GetAttributeValue<EntityReference>(EngineEventCreator.RegardingEventColumn) is not { } filedUnder || !IsCreateTaskRowOf(task, filedUnder.Id);
+    }
+
+    /// <summary>
     /// Null when <paramref name="task"/>'s link to <paramref name="action"/> is the engine's (see the class remarks); otherwise why not
     /// (<see cref="Reasons"/>). <paramref name="app"/> is this application's own identity (<see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>).
     /// Reads the Action row app-only, for its existence only (a person-recorded Action is a valid source); a fault is thrown (the caller fails

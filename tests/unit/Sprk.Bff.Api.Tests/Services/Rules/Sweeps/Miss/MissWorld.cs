@@ -116,6 +116,9 @@ internal sealed class MissWorld
     /// <summary>The event queries the store answered (the sweep's pages and the writer's by-id reads).</summary>
     public List<QueryExpression> Queries { get; } = [];
 
+    /// <summary>Runs before each event query is answered (a change since the read before it).</summary>
+    public Action<QueryExpression>? OnQuery { get; set; }
+
     /// <summary>What <c>GetCurrentIdentityIdAsync</c> answers.</summary>
     public Guid AppIdentity { get; set; } = App;
 
@@ -354,6 +357,9 @@ internal sealed class MissWorld
         /// <summary>When set, the create answers this outcome and writes nothing.</summary>
         public EngineEventCreateOutcome? Answer { get; set; }
 
+        /// <summary>The code of <see cref="Answer"/>.</summary>
+        public string AnswerCode { get; set; } = "creator.answer";
+
         /// <summary>Runs after a holder was found (a row deleted before it is read again).</summary>
         public Action? AfterFind { get; set; }
 
@@ -361,7 +367,7 @@ internal sealed class MissWorld
         {
             EngineEventCreator.BodyOf(route, create);
             if (Answer is { } answer)
-                return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(answer, null, "creator.answer"));
+                return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(answer, null, AnswerCode));
 
             var held = world.Rows.Values.FirstOrDefault(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey) == create.IntentKey);
             if (held is not null)
@@ -472,6 +478,7 @@ internal sealed class MissWorld
         if (query.EntityName != EngineEventColumns.Table)
             return new EntityCollection();
 
+        OnQuery?.Invoke(query);
         Queries.Add(query);
         IEnumerable<Entity> found = Rows.Values;
         found = found.Where(r => Matches(r, query.Criteria));
@@ -494,7 +501,23 @@ internal sealed class MissWorld
 
         // Dataverse returns only the requested columns (uac-r2 F3): a column the query drops is absent, never silently present.
         var rows = found.Select(r => Project(Clone(r), query.ColumnSet)).ToList();
-        return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
+        return query.PageInfo is { Count: > 0 } page ? PageOf(rows, page)
+            : new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
+    }
+
+    /// <summary>One page of a paged query, as Dataverse answers it: the rows, whether more follow, and the cookie the next page is asked with.</summary>
+    private static EntityCollection PageOf(List<Entity> rows, PagingInfo page)
+    {
+        if (page.PageNumber > 1 && page.PagingCookie != CookieOf(page.PageNumber - 1))
+            throw new InvalidOperationException("a further page is asked with the cookie of the page before it");
+        var skipped = (page.PageNumber - 1) * page.Count;
+        return new EntityCollection(rows.Skip(skipped).Take(page.Count).ToList())
+        {
+            MoreRecords = rows.Count > skipped + page.Count,
+            PagingCookie = CookieOf(page.PageNumber),
+        };
+
+        static string CookieOf(int number) => $"<cookie page=\"{number}\" />";
     }
 
     private static bool Matches(Entity row, FilterExpression filter)

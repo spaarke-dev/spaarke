@@ -17,6 +17,7 @@ namespace Spaarke.ArchTests;
 /// <list type="bullet">
 /// <item><c>IpRenewalPeriodWriter</c> (W3): declares it; reads and writes it.</item>
 /// <item><c>IpRenewalDecisionWriter</c> (W5): reads it into the row it judges; <b>never writes it</b>.</item>
+/// <item><c>IpRenewalRowReader</c> (rules-engine task 405b): reads it of one period's own row, for the date of a lapse; <b>never writes it</b>.</item>
 /// <item><c>IpRenewalRules</c>: the classification of the column as not user-editable.</item>
 /// <item><c>RecordTableRules.Ip.cs</c>: the writer-only and mapping-protected sets.</item>
 /// </list>
@@ -35,7 +36,7 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
         /// <summary>W3: writes and reads the column.</summary>
         Writer,
 
-        /// <summary>W5: reads it; a write form fails.</summary>
+        /// <summary>W5 and the engine's row reader: read it; a write form fails.</summary>
         ReaderOnly,
 
         /// <summary>Names it in a declaration (the classification, the registry): a dictionary key or list entry, not a Dataverse write.</summary>
@@ -47,6 +48,7 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
     {
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = Use.Writer,
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalDecisionWriter.cs"] = Use.ReaderOnly,
+        ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs"] = Use.ReaderOnly,
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs"] = Use.Declares,
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs"] = Use.Declares,
     };
@@ -99,7 +101,7 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
         Assert.True(code.Count > 500, $"Only {code.Count} server files scanned; the scan is looking at the wrong folder.");
 
         var problems = Violations(code);
-        Assert.True(problems.Count == 0, "Only W3 writes the renewal's office zone, and only W5 reads it for the lapse date:\n  " + string.Join("\n  ", problems));
+        Assert.True(problems.Count == 0, "Only W3 writes the renewal's office zone, and only W5 and the engine's row reader read it:\n  " + string.Join("\n  ", problems));
 
         foreach (var file in Allowed.Keys)
         {
@@ -172,6 +174,19 @@ public sealed class IpRenewalOfficeZoneColumnGuardTests
             ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventColumns.cs"] = "internal const string OfficeTimeZone = \"sprk_officetimezone\"; e[\"sprk_officetimezone\"] = z;",
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/Doc.cs"] = SourceScan.CodeText(["// row[\"sprk_officetimezone\"] = z; is W3's"]),
         }));
+    }
+
+    [Theory(DisplayName = "IP renewal 064h guard controls (rules-engine task 405b): the engine's row reader writing the zone fires; reading it does not")]
+    [InlineData("row[IpRenewalPeriodWriter.OfficeZoneColumn] = z;", true)]
+    [InlineData("row.SetAttributeValue(IpRenewalPeriodWriter.OfficeZoneColumn, z);", true)]
+    [InlineData("var q = new ColumnSet(IpRenewalPeriodWriter.OfficeZoneColumn); var z = row.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn);", false)]
+    public void TheEnginesRowReader_OnlyReadsTheColumn(string code, bool fires)
+    {
+        const string Reader = "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs";
+
+        var problems = Violations(new Dictionary<string, string>(StringComparer.Ordinal) { [Reader] = code });
+
+        Assert.Equal(fires ? [$"{Reader} writes the renewal's office zone column (sprk_officetimezone); only W3 writes it"] : [], problems);
     }
 
     [Fact(DisplayName = "IP renewal 064h: the office zone column is writer-only and mapping-protected on sprk_iprenewal, and W3's engine columns hold it")]

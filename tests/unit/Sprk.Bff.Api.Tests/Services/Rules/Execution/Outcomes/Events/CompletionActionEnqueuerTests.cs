@@ -137,6 +137,29 @@ public sealed class CompletionActionEnqueuerTests
         _submitted.Should().ContainSingle();
     }
 
+    [Theory(DisplayName = "405b must-fire (uac-r2, 2026-12-23): a completion Action whose create was refused (a record number collision, an owner that is not resolved) is Unavailable with the create's code, from a Task close and from a period alike; the caller's retry records it once")]
+    [InlineData("record_number_unavailable", true)]
+    [InlineData("record_number_unavailable", false)]
+    [InlineData("owner_unresolved", true)]
+    [InlineData("owner_unresolved", false)]
+    public async Task ARefusedCreate_IsUnavailable_AndTheRetryRecords(string code, bool taskClose)
+    {
+        Task<CompletionRecordResult> RecordAsync() => taskClose
+            ? Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None)
+            : Enqueuer().RecordPeriodAsync(new RenewalPeriodCompletion(Guid.NewGuid(), Right, 2, EventOutcomeTestData.RenewalFiled, new LocalDate(2027, 1, 15),
+                new EngineEventStamp(EventOutcomeTestData.RuleKey, "3", "2027.Q1-full-draft", EventOutcomeTestData.ContentHash), "recorder"), "corr-405b", CancellationToken.None);
+        _claims.RefuseCreatesWith = code;
+
+        var refused = await RecordAsync();
+        (refused.State, refused.Code, refused.ActionEventId).Should().Be((CompletionRecordState.Unavailable, code, (Guid?)null));
+        _submitted.Should().BeEmpty();
+
+        _claims.RefuseCreatesWith = null;
+        (await RecordAsync()).State.Should().Be(CompletionRecordState.Enqueued);
+        _claims.Rows.Should().ContainSingle();
+        _submitted.Should().ContainSingle();
+    }
+
     [Fact(DisplayName = "405a must-fire (uac-r2): a completion claim held by a row a person created is refused claim_holder_unverified; its id is never reused and nothing is enqueued")]
     public async Task AnUnverifiedCompletionHolder_IsRefused_AndItsIdIsNeverReused()
     {
@@ -459,6 +482,9 @@ public sealed class CompletionActionEnqueuerTests
 
         public int Creates => _creates;
 
+        /// <summary>While set, the create is refused with this code before any claim.</summary>
+        public string? RefuseCreatesWith { get; set; }
+
         /// <summary>Runs before the holder is read (a row deleted since the create's answer).</summary>
         public Action? BeforeFind { get; set; }
 
@@ -471,6 +497,8 @@ public sealed class CompletionActionEnqueuerTests
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
             EngineEventCreator.BodyOf(route, create); // the real body: a column the creator owns, or a bad stamp, throws here
+            if (RefuseCreatesWith is { } code)
+                return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Refused, null, code));
             var id = Guid.NewGuid();
             if (!Rows.TryAdd(create.IntentKey, (id, route.RunId, create)))
                 return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, Rows[create.IntentKey].Id));

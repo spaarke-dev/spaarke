@@ -35,6 +35,12 @@ internal static class ClosureCodes
     /// <summary>Decision B2 (409a, 2026-12-11): the server cannot confirm the right the close names is the Task's own (no right source yet).</summary>
     internal const string Unavailable = "rules.closure.unavailable";
 
+    /// <summary>
+    /// Task 405b: the close's write ended without an answer (a timeout), so whether the Task was closed is not known here. The same close again finds out:
+    /// it closes a Task that is still open, and finishes one that was closed. It never closes it twice.
+    /// </summary>
+    internal const string CloseUnconfirmed = "rules.closure.close_unconfirmed";
+
     /// <summary>Decision 2: the close was written but its completion Action was not enqueued. Closing the same Task with the same outcome again retries it.</summary>
     internal const string CompletionNotEnqueued = "rules.closure.completion_not_enqueued";
 
@@ -62,16 +68,28 @@ internal static class ClosureCodes
     internal const string ReleaseUnavailable = "rules.closure.release_unavailable";
     internal const string MemberUnknown = "rules.closure.member_unknown";
     internal const string BlockMismatch = "rules.closure.block_mismatch";
+
+    /// <summary>The Task, a task of its group or its closure record changed while this close ran. This close wrote nothing (<see cref="FinishChanged"/> is the answer after a write).</summary>
     internal const string RowChanged = "rules.closure.row_changed";
+
     internal const string WriteRefused = "rules.closure.write_refused";
     internal const string NotConfigured = "rules.closure.not_configured";
     internal const string NotFound = "rules.closure.not_found";
 
     /// <summary>
     /// uac-r2 409a K3: the Task's link to its source Action is not the engine's (<c>EngineTaskOrigin</c>): the Task was not created by this
-    /// application, its intent key is not a CreateTask intent of that Action, or the Action does not exist. Nothing is written.
+    /// application, or its intent key is not a CreateTask intent of that Action. Nothing is written. A confirm answers it for an Action that does not
+    /// exist too; a close answers <see cref="SourceActionDeleted"/> then.
     /// </summary>
     internal const string StampMismatch = "rules.closure.stamp_mismatch";
+
+    /// <summary>
+    /// Task 405b: an engine Task no longer names the Action it came from, so the Task is not closed here: the close asks the caller's rights on that Action.
+    /// Dataverse empties the Task's source Action when the Action is deleted, so the Task's own row says it (<c>EngineTaskOrigin.LostItsAction</c>); an
+    /// Action deleted between the caller's check and the origin check is the other case. An Action id the caller's check does not find stays
+    /// <see cref="SourceActionNotWritable"/>. Nothing is written.
+    /// </summary>
+    internal const string SourceActionDeleted = "rules.closure.source_action_deleted";
 
     /// <summary>uac-r2 409a K3: the run row holding the block's plan is not this application's work, not this Action's and right's run, or its plan does not match its hash. Nothing is written.</summary>
     internal const string BlockPlanUntrusted = "rules.closure.block_plan_untrusted";
@@ -117,6 +135,12 @@ internal static class ClosureCodes
     /// again retries it.
     /// </summary>
     internal const string RenewalNotRecorded = "rules.closure.renewal_not_recorded";
+
+    /// <summary>
+    /// Task 405b: a repeat found the Task's closure record changed while it finished the close. The Task may be closed; its next steps are not confirmed.
+    /// The same close again answers for what is stored then.
+    /// </summary>
+    internal const string FinishChanged = "rules.closure.finish_changed";
 
     /// <summary>Task 405b: the close was written and IP refused to record the period as paid (<c>reasonCode</c>: IP's code). No completion Action.</summary>
     internal const string RenewalRefused = "rules.closure.renewal_refused";

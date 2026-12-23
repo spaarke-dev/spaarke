@@ -9,7 +9,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// <remarks>
 /// <para><b>Read by</b> each path to IP's renewal records itself, so that one reached without its caller's check still refuses (uac-r2, 2026-12-22):
 /// <see cref="RaiseRenewalHandler"/> (W3), <c>ClosureService.RecordRenewalPaidAsync</c> (the W5 outcome entry) and
-/// <see cref="EngineRenewalTaskConfirmation"/>. The completion intake and a period paid by another channel must do the same when they are built.</para>
+/// <see cref="EngineRenewalTaskConfirmation"/>. <see cref="IpRenewalCompletionIntake"/> reads it too, and <see cref="RaiseRenewalHandler"/>'s check also covers
+/// the completion Action it records for a period paid by another channel.</para>
 /// <para><b>Not behind it:</b> the Closed-right skip and the claim-holder checks of task 405a.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>MissSweepOptions</c> (another feature's flag) and the tenant
 /// <c>killSwitches</c> (settings data, not a deployment gate). (2) Extension: neither can stop W3 for one environment without stopping

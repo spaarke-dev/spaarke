@@ -734,6 +734,36 @@ internal sealed record RecordedTaskOutcome(
     public required Guid? ExpectedSourceAction { get; init; }
 }
 
+/// <summary>
+/// Task 405b part 2: a renewal period's recorded outcome, given to <see cref="CompletionActionEnqueuer.RecordPeriodAsync"/>. Ids, a code and a date only
+/// (ADR-015).
+/// </summary>
+/// <param name="SourceActionId">The Action the completion Action is filed under: the one whose run raised the period.</param>
+/// <param name="RightId">The period's right, verified by the caller.</param>
+/// <param name="Period">The period, which the key carries.</param>
+/// <param name="ActionTypeCode">The completion Action type code (<see cref="CompletionActionEnqueuer.ResolvePeriodActionAsync"/>).</param>
+/// <param name="BaseDate">The completion Action's base date.</param>
+/// <param name="Stamp">The provenance of the rule that raised the period.</param>
+/// <param name="Recorder">Who records it, the same text on every delivery, so a repeat resumes its own claim.</param>
+internal sealed record RenewalPeriodCompletion(
+    Guid SourceActionId, Guid RightId, int Period, string ActionTypeCode, LocalDate BaseDate, EngineEventStamp Stamp, string Recorder);
+
+/// <summary>The completion Action type of a renewal period's outcome, or why there is none (<see cref="RenewalPeriodCodes"/>).</summary>
+internal sealed record RenewalPeriodAction(string? TypeCode, string? Code, bool Retry);
+
+/// <summary>The stable codes of <see cref="CompletionActionEnqueuer.ResolvePeriodActionAsync"/> (ADR-015). Each fits <c>sprk_errorcode</c> (50 characters).</summary>
+internal static class RenewalPeriodCodes
+{
+    /// <summary>The rule's release cannot be read now: retry.</summary>
+    internal const string ReleaseUnavailable = "rules.renewal_period.release_unavailable";
+
+    /// <summary>The release does not name the rule, its due Task type, or a completion Action for the outcome. Nothing recorded.</summary>
+    internal const string ActionUnresolved = "rules.renewal_period.action_unresolved";
+
+    /// <summary>Every code, for the length test.</summary>
+    internal static readonly IReadOnlyList<string> All = [ReleaseUnavailable, ActionUnresolved];
+}
+
 /// <summary>How a completion record ended.</summary>
 internal enum CompletionRecordState
 {
@@ -746,10 +776,16 @@ internal enum CompletionRecordState
     /// <summary>The outcome records no completion Action.</summary>
     NothingToRecord,
 
-    /// <summary>Refused for good (<see cref="CompletionRecordResult.Code"/>).</summary>
+    /// <summary>
+    /// Refused for good (<see cref="CompletionRecordResult.Code"/>): a record's own refusal (<see cref="CompletionCodes"/>,
+    /// <see cref="TaskMissedCodes"/>) or a claim holder that is not verified.
+    /// </summary>
     Refused,
 
-    /// <summary>A check of the one server create faulted, or the claim was held and its holder is gone: nothing written; the caller retries.</summary>
+    /// <summary>
+    /// The one server create refused the completion Action (a record number collision, an owner an administrator can set), a check of it faulted, or the
+    /// claim was held and its holder is gone: nothing recorded; the caller retries.
+    /// </summary>
     Unavailable,
 }
 
@@ -773,8 +809,10 @@ internal sealed record CompletionRecordResult(CompletionRecordState State, strin
 /// <para><b>Rows and identity.</b> The Action is filed under the completed Task's source Action (uac-r2 condition C4: the one parent an engine
 /// row is filed under) and carries the completed Task's rule stamps (the rule whose Task recorded it). App-only, background (PersonLessWriters:
 /// no person is recorded; the person who closed the Task is the closing route's to record, task 409).</para>
-/// <para><b>Not here.</b> The Task close itself (status triple through <c>EventStateColumns</c>; waits on owner question Q-404-1); the IP raise path and the renewal-state-first
-/// ordering (wave 3b K1: record the W5 renewal state for period N BEFORE enqueueing, task 405); the facts a confirm close collects and the
+/// <para><b>Renewal periods (task 405b).</b> <see cref="RecordPeriodAsync"/> records a period's completion Action when no Task close did, under the same
+/// key and through the same claim and enqueue. IP's own state of the period is recorded first (the W5 outcome before a close's record; IP's row before
+/// the intake's).</para>
+/// <para><b>Not here.</b> The Task close itself (status triple through <c>EventStateColumns</c>; waits on owner question Q-404-1); the facts a confirm close collects and the
 /// Action's regarding member, which the evaluation job does not read yet (hand-off to 409 and 401).</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>CompletionActions.Decide</c> (pure decision),
 /// <see cref="IEngineEventCreator"/> (the engine create and claim), <see cref="EvaluateActionJobHandler.CreateJob"/> and
@@ -892,17 +930,90 @@ internal sealed class CompletionActionEnqueuer
         }
 
         var key = outcome.Period is { } period ? CompletionActionKey.For(rightId, action.TypeCode, period) : action.ActionId;
-        var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, outcome.TaskEventId.ToString("D")));
         var stamp = new EngineEventStamp(
             Text(task, EngineEventColumns.RuleKey)!, Text(task, EngineEventColumns.RuleVersion)!, Text(task, EngineEventColumns.ReleaseId)!,
             Text(task, EngineEventColumns.ContentHash)!);
+        return await ClaimAndEnqueueAsync(
+                key, outcome.TaskEventId.ToString("D"), parent, rightId, action.TypeCode, action.BaseDate, stamp, "Task " + outcome.TaskEventId.ToString("D"),
+                correlationId, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Task 405b part 2: records the completion Action of a renewal period whose outcome was recorded outside a Task close (IP's completion raise, or a
+    /// period written to IP as paid through another channel), and enqueues its evaluation. The key is the one a Task close of the same period computes
+    /// (<see cref="CompletionActionKey.For"/>), so a period has one completion Action whichever comes first.
+    /// </summary>
+    /// <remarks>
+    /// The caller has verified the right, the period and the source Action: the completion intake from the period's own claim row, the RaiseRenewal
+    /// handler from its run. Those two are its only callers, and each reads the renewals switch itself (ArchTest <c>EvaluateActionProducerGuardTests</c>).
+    /// </remarks>
+    internal async Task<CompletionRecordResult> RecordPeriodAsync(RenewalPeriodCompletion completion, string correlationId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(completion);
+        ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
+        if (completion.SourceActionId == Guid.Empty)
+            throw new ArgumentException("The source Action is required.", nameof(completion));
+
+        var key = CompletionActionKey.For(completion.RightId, completion.ActionTypeCode, completion.Period);
+        return await ClaimAndEnqueueAsync(
+                key, completion.Recorder, completion.SourceActionId, completion.RightId, completion.ActionTypeCode, completion.BaseDate, completion.Stamp,
+                "Right " + completion.RightId.ToString("D"), correlationId, ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Task 405b part 2: the completion Action type a renewal period records for <paramref name="outcome"/>, from the release alone: the rule (key and
+    /// version) in <paramref name="releaseId"/>, its cycle's due Task type, and the Action that type declares for the outcome. A release that cannot be
+    /// read now is <see cref="RenewalPeriodCodes.ReleaseUnavailable"/> with <see cref="RenewalPeriodAction.Retry"/>; anything the release does not name is
+    /// <see cref="RenewalPeriodCodes.ActionUnresolved"/>. Only the caller's own cancellation is thrown.
+    /// </summary>
+    internal async Task<RenewalPeriodAction> ResolvePeriodActionAsync(
+        string releaseId, string ruleKey, int ruleVersion, ContentCompletionOutcome outcome, CancellationToken ct)
+    {
+        ReleaseContentRead read;
+        try
+        {
+            read = await (ReleaseSource ?? _releases.ReadReleaseContentAsync)(releaseId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Release {ReleaseId}: could not be read ({Code}, {ExceptionType}); the caller retries.",
+                releaseId, RenewalPeriodCodes.ReleaseUnavailable, ex.GetType().Name);
+            return new RenewalPeriodAction(null, RenewalPeriodCodes.ReleaseUnavailable, Retry: true);
+        }
+
+        if (read.State == ReleaseContentState.Pending)
+            return new RenewalPeriodAction(null, RenewalPeriodCodes.ReleaseUnavailable, Retry: true);
+
+        var taskType = read is { State: ReleaseContentState.Found, Content: { } content }
+            ? content.Catalog.FindTaskType(content.Rules
+                .FirstOrDefault(r => string.Equals(r.Document.RuleKey, ruleKey, StringComparison.Ordinal) && r.Document.Version == ruleVersion)
+                ?.Document.Cycle?.DueTaskType)
+            : null;
+        return taskType?.FindOutcome(outcome)?.CompletionActionCode is { } code && !string.IsNullOrWhiteSpace(code)
+            ? new RenewalPeriodAction(code, null, Retry: false)
+            : new RenewalPeriodAction(null, RenewalPeriodCodes.ActionUnresolved, Retry: false);
+    }
+
+    /// <summary>
+    /// The one claim-and-enqueue of a completion Action (task 403; shared by task 405b's period record): creates the Action under
+    /// <paramref name="key"/>, resumes only <paramref name="recorder"/>'s own verified and unchanged claim, and submits its evaluation. The one place that
+    /// says which refusals are final: only a claim holder that is not verified. A create the server refused is
+    /// <see cref="CompletionRecordState.Unavailable"/> with the create's code, because it can succeed on a retry (uac-r2, 2026-12-23).
+    /// </summary>
+    private async Task<CompletionRecordResult> ClaimAndEnqueueAsync(
+        string key, string recorder, Guid parent, Guid rightId, string typeCode, LocalDate baseDate, EngineEventStamp stamp, string subject,
+        string correlationId, CancellationToken ct)
+    {
+        var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, recorder));
         var create = new EngineEventCreate(parent, rightId, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
             Columns = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                [CreateTaskHandler.NameColumn] = action.TypeCode.Length > CreateTaskHandler.NameMaxLength ? action.TypeCode[..CreateTaskHandler.NameMaxLength] : action.TypeCode,
-                [CreateTaskHandler.TypeCodeColumn] = action.TypeCode,
-                [EngineEventColumns.BaseDate] = CreateTaskHandler.DateText(action.BaseDate),
+                [CreateTaskHandler.NameColumn] = typeCode.Length > CreateTaskHandler.NameMaxLength ? typeCode[..CreateTaskHandler.NameMaxLength] : typeCode,
+                [CreateTaskHandler.TypeCodeColumn] = typeCode,
+                [EngineEventColumns.BaseDate] = CreateTaskHandler.DateText(baseDate),
             },
         };
 
@@ -917,8 +1028,8 @@ internal sealed class CompletionActionEnqueuer
                 // uac-r2 (2026-12-23): only a holder that is there says the Action is recorded. One that is gone when it is read is a claim fault.
                 if (await _creator.FindClaimAsync(key, ct).ConfigureAwait(false) is not { } holder)
                 {
-                    _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: its completion claim was held and its holder is gone ({Code}); nothing recorded; the caller retries.",
-                        outcome.TaskEventId, ExecutorCodes.ClaimFault);
+                    _logger.LogWarning("[RULES-COMPLETION] {Subject}: its completion claim was held and its holder is gone ({Code}); nothing recorded; the caller retries.",
+                        subject, ExecutorCodes.ClaimFault);
                     return new CompletionRecordResult(CompletionRecordState.Unavailable, ExecutorCodes.ClaimFault);
                 }
 
@@ -926,8 +1037,8 @@ internal sealed class CompletionActionEnqueuer
                 {
                     // Task 405a (uac-r2): claim holders are verified like run rows. One that is not is refused; its id is never reused.
                     _logger.LogWarning(RulesExecutionEvents.ClaimHolderUnverified,
-                        "[RULES-COMPLETION] Task {TaskId}: its completion claim is held by row {HolderId}, which is not verified ({Code}); nothing recorded.",
-                        outcome.TaskEventId, holder.EventId, ExecutorCodes.ClaimHolderUnverified);
+                        "[RULES-COMPLETION] {Subject}: its completion claim is held by row {HolderId}, which is not verified ({Code}); nothing recorded.",
+                        subject, holder.EventId, ExecutorCodes.ClaimHolderUnverified);
                     return new CompletionRecordResult(CompletionRecordState.Refused, ExecutorCodes.ClaimHolderUnverified);
                 }
 
@@ -936,23 +1047,22 @@ internal sealed class CompletionActionEnqueuer
                            && holder.Resumable;
                 if (!ours || holder.EventId == Guid.Empty)
                 {
-                    _logger.LogInformation("[RULES-COMPLETION] Task {TaskId}: its completion Action is already recorded ({ActionId}); nothing new.",
-                        outcome.TaskEventId, holder.EventId);
+                    _logger.LogInformation("[RULES-COMPLETION] {Subject}: its completion Action is already recorded ({ActionId}); nothing new.",
+                        subject, holder.EventId);
                     return new CompletionRecordResult(CompletionRecordState.AlreadyRecorded, null, holder.EventId);
                 }
 
                 actionEventId = holder.EventId;
                 break;
-            case EngineEventCreateOutcome.Refused:
-                return new CompletionRecordResult(CompletionRecordState.Refused, created.Code);
             default:
+                // A refused create too: a record number collision or an owner an administrator can set does not make the completion final.
                 return new CompletionRecordResult(CompletionRecordState.Unavailable, created.Code);
         }
 
         await _jobs.SubmitJobAsync(EvaluateActionJobHandler.CreateJob(new EvaluateActionPayload(actionEventId, rightId), correlationId), ct)
             .ConfigureAwait(false);
-        _logger.LogInformation("[RULES-COMPLETION] Task {TaskId}: completion Action {ActionId} recorded; its evaluation is enqueued for right {RightId}.",
-            outcome.TaskEventId, actionEventId, rightId);
+        _logger.LogInformation("[RULES-COMPLETION] {Subject}: completion Action {ActionId} recorded; its evaluation is enqueued for right {RightId}.",
+            subject, actionEventId, rightId);
         return new CompletionRecordResult(CompletionRecordState.Enqueued, null, actionEventId);
     }
 
@@ -1275,9 +1385,10 @@ internal sealed class CompletionActionEnqueuer
     /// (condition 5) and the open-block reader: an Action that claims to be the engine's (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>) is
     /// trusted only through K3 (<see cref="EngineEventColumns.ReadEngineRight"/>), and one that fails K3 confirms nothing; a person's Action only
     /// through <see cref="ActionPlanEvaluator.TrustedRightAsync"/> (its intact evaluate run, which its current link must agree with), never its
-    /// link alone, so a re-filed link confirms nothing. Reads app-only; a fault is thrown (the caller retries).
+    /// link alone, so a re-filed link confirms nothing. Reads app-only; a fault is thrown (the caller retries). Task 405b part 2: IP's completion intake
+    /// asks it for the Action of a period's claim.
     /// </summary>
-    private async Task<Guid?> ConfirmedRightOfAsync(Guid actionId, Guid app, CancellationToken ct)
+    internal async Task<Guid?> ConfirmedRightOfAsync(Guid actionId, Guid app, CancellationToken ct)
     {
         var action = await ReadRowAsync(actionId, SourceActionColumns, ct).ConfigureAwait(false);
         if (action is null)

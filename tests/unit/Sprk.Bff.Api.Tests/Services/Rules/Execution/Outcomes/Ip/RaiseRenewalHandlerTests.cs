@@ -13,11 +13,14 @@ using Spaarke.Rules.Plans;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
+using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -621,14 +624,475 @@ public sealed class RaiseRenewalHandlerTests
     }
 
     // =====================================================================================
+    // Task 405b part 2 (ruling R3.3): a period paid by another channel records its own completion Action
+    // =====================================================================================
+
+    [Fact(DisplayName = "405b part 2 must-fire: a period W3 records as paid by another channel records its Completed Action once, with no IP raise: the period's key, the run's Action, the due date, one evaluation")]
+    public async Task PaidByAnotherChannel_RecordsThePeriodsCompletedAction()
+    {
+        var result = await Executor().ExecuteAsync(Request(Plan(Intent(2, paidOtherChannel: true))), CancellationToken.None);
+
+        result.Intents!.Single().State.Should().Be(nameof(IntentState.Applied));
+        var (key, create) = Completions().Should().ContainSingle().Subject;
+        key.Should().Be(CompletionActionKey.For(Right, RenewalReleaseTestData.PaidAction, 2), "the key a Task close or an IP raise of the period computes");
+        create.SourceActionId.Should().Be(Action, "filed under the run's own Action");
+        create.EngineRightId.Should().Be(Right);
+        create.Columns[CreateTaskHandler.TypeCodeColumn].Should().Be(RenewalReleaseTestData.PaidAction);
+        create.Columns[EngineEventColumns.BaseDate].Should().Be("2026-06-01", "the period's own due date");
+        create.Stamp.Should().Be(new EngineEventStamp("EP-PAT-ANNUITY", "3", Release, Rule().ContentHash));
+        var payload = RenewalReleaseTestData.PayloadOf(_submitted.Should().ContainSingle().Subject);
+        payload.ActionEventId.Should().Be(_claims.Rows[key].Id);
+        payload.RightId.Should().Be(Right);
+    }
+
+    [Theory(DisplayName = "405b part 2: a period paid by another channel gets one Action with one date, its due date, from the handler's own record and from IP's raise, whichever comes first")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PaidByAnotherChannel_TheHandlerAndARaise_GiveTheSameDate(bool handlerFirst)
+    {
+        var intent = Intent(2, paidOtherChannel: true) with { DueDate = new LocalDate(2026, 6, 3) };
+        var world = IntakeWorld(intent);
+        world.ReleaseRead = _ => handlerFirst ? RenewalReleaseTestData.Holding("EP-PAT-ANNUITY", 3) : new ReleaseContentRead(ReleaseContentState.Pending);
+        var handler = new RaiseRenewalHandler(_dataverse.Entities.Object, _dataverse.Writer(), world.Actions(), SwitchedOn, NullLogger<RaiseRenewalHandler>.Instance);
+        async Task<IpRenewalCompletionState> RaiseAsync() => (await RaiseCompletedAsync(world, world.Actions())).State;
+        Task<OutcomeApplyResult> ApplyAsync() => handler.ApplyAsync(Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        if (handlerFirst)
+        {
+            (await ApplyAsync()).Should().Be(OutcomeApplyResult.Done);
+            (await RaiseAsync()).Should().Be(IpRenewalCompletionState.AlreadyRecorded);
+        }
+        else
+        {
+            // The handler wrote the row and could not record yet; IP's raise comes before its retry.
+            await FluentActions.Awaiting(ApplyAsync).Should().ThrowAsync<RaiseRenewalUnavailableException>();
+            world.ReleaseRead = _ => RenewalReleaseTestData.Holding("EP-PAT-ANNUITY", 3);
+            (await RaiseAsync()).Should().Be(IpRenewalCompletionState.Enqueued);
+            (await ApplyAsync()).Should().Be(OutcomeApplyResult.Done);
+        }
+
+        world.Rows[world.Creator.Created.Should().ContainSingle().Subject].GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2026-06-03");
+        world.Submitted.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "405b part 2 must-not-fire: a period that is not paid by another channel, one W3 refuses, and any period with the switch off record no completion Action")]
+    [InlineData(null, null, true)]
+    [InlineData(false, null, true)]
+    [InlineData(true, "D-1", true)] // W3 refuses a design item
+    [InlineData(true, null, false)] // the switch
+    public async Task NotPaidByAnotherChannel_RecordsNothing(bool? paidOtherChannel, string? designItem, bool enabled)
+    {
+        var intent = Intent(2, designItem: designItem, paidOtherChannel: paidOtherChannel);
+
+        await Executor(Handler(enabled)).ExecuteAsync(Request(Plan(intent)), CancellationToken.None);
+        await Handler(enabled).ApplyAsync(Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        Completions().Should().BeEmpty();
+        _submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b part 2: a queue that is down after W3 wrote the period fails the run; the retry finds the period written, resumes the same Action and enqueues its evaluation")]
+    public async Task PaidByAnotherChannel_QueueDown_IsFinishedByTheRetry()
+    {
+        var context = Context(Intent(2, paidOtherChannel: true));
+        _failSubmit = true;
+        await Assert.ThrowsAsync<TimeoutException>(() => Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None));
+        var written = _dataverse.Transactions.Count;
+        var recorded = Completions().Should().ContainSingle().Subject;
+
+        _failSubmit = false;
+        var retry = await Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None);
+
+        retry.Should().Be(OutcomeApplyResult.Done);
+        _dataverse.Transactions.Should().HaveCount(written, "W3 answered AlreadyWritten");
+        Completions().Should().ContainSingle().Which.Key.Should().Be(recorded.Key);
+        RenewalReleaseTestData.PayloadOf(_submitted.Should().ContainSingle().Subject).ActionEventId.Should().Be(_claims.Rows[recorded.Key].Id);
+    }
+
+    [Theory(DisplayName = "405b part 2: a release that cannot be read now fails the run for a retry, and is still owed on the final delivery; a release that names no completion Action is refused at once")]
+    [InlineData(true, false, RenewalPeriodCodes.ReleaseUnavailable)]
+    [InlineData(true, true, RenewalPeriodCodes.ReleaseUnavailable)]
+    [InlineData(false, false, RenewalPeriodCodes.ActionUnresolved)]
+    public async Task PaidByAnotherChannel_NoReleaseAnswer(bool pending, bool final, string code)
+    {
+        _release = () => pending ? new ReleaseContentRead(ReleaseContentState.Pending) : RenewalReleaseTestData.Holding("ANOTHER-RULE", 3);
+        var intent = Intent(2, paidOtherChannel: true);
+        var context = new OutcomeContext(Request(Plan(intent), finalDelivery: final), intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
+
+        if (pending && !final)
+        {
+            (await Assert.ThrowsAsync<RaiseRenewalUnavailableException>(() => Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)))
+                .Code.Should().Be(code);
+        }
+        else
+        {
+            (await Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None))
+                .Should().Be(pending ? OutcomeApplyResult.StillOwed(code) : OutcomeApplyResult.Refused(code));
+        }
+
+        Completions().Should().BeEmpty();
+        _submitted.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): a completion claim that is held and whose holder is gone when it is read fails the run for a retry, which records the Action once; on the final delivery it is still owed under claim_fault, never done")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PaidByAnotherChannel_AClaimHolderThatIsGone(bool final)
+    {
+        var intent = Intent(2, paidOtherChannel: true);
+        var context = new OutcomeContext(Request(Plan(intent), finalDelivery: final), intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
+        Task<OutcomeApplyResult> ApplyAsync() => Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None);
+        _claims.HeldByAGoneRow = true;
+
+        if (final)
+            (await ApplyAsync()).Should().Be(OutcomeApplyResult.StillOwed(ExecutorCodes.ClaimFault));
+        else
+            (await Assert.ThrowsAsync<RaiseRenewalUnavailableException>(ApplyAsync)).Code.Should().Be(ExecutorCodes.ClaimFault);
+        _submitted.Should().BeEmpty();
+
+        _claims.HeldByAGoneRow = false;
+        (await ApplyAsync()).Should().Be(OutcomeApplyResult.Done);
+        Completions().Should().ContainSingle();
+        _submitted.Should().ContainSingle();
+    }
+
+    // ── uac-r2 (2026-12-23): what IP's own row of the period says decides (ruling R3.3 as amended) ──
+
+    [Theory(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): a period written open and planned again as paid by another channel keeps W3's answer and stays open at IP, so nothing is recorded for it; its own payment later records its one completion, and the evaluation that plans the next period")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APeriodWrittenOpen_PlannedAgainAsPaidElsewhere_IsCompletedByItsPayment(bool updated)
+    {
+        var open = Intent(2);
+        await Executor().ExecuteAsync(Request(Plan(open)), CancellationToken.None);
+
+        var replanned = await PlanAgainAsPaidElsewhereAsync(open, updated, Right, Actions());
+
+        Completions().Should().BeEmpty();
+        _submitted.Should().BeEmpty();
+        _claims.Rows.Keys.Should().BeEquivalentTo([open.IntentId, replanned.IntentId]);
+
+        // The period is paid: IP records it and raises its completion.
+        var row = _dataverse.Renewals.Single().Value;
+        row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
+        row["sprk_paidon"] = new DateTime(2026, 5, 20);
+        var world = IntakeWorld(open);
+        var raised = await RaiseCompletedAsync(world, Actions(world));
+
+        raised.State.Should().Be(IpRenewalCompletionState.Enqueued);
+        var (key, create) = Completions().Should().ContainSingle().Subject;
+        key.Should().Be(CompletionActionKey.For(Right, RenewalReleaseTestData.PaidAction, 2));
+        create.Columns[EngineEventColumns.BaseDate].Should().Be("2026-05-20", "the date it was paid on");
+        var payload = RenewalReleaseTestData.PayloadOf(_submitted.Should().ContainSingle().Subject);
+        (payload.ActionEventId, payload.RightId).Should().Be((_claims.Rows[key].Id, Right), "the evaluation of the completion plans the next period");
+    }
+
+    [Theory(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): a period written open and planned again as paid by another channel is still completed by a person's close of its Task: the date is the person's, and exactly one evaluation is submitted")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APeriodWrittenOpen_PlannedAgainAsPaidElsewhere_IsCompletedByAPersonsClose(bool updated)
+    {
+        // One set of rows, one completion store and one queue for the plan and the close: the rig's right, its period and its enqueuer's stores.
+        var close = new Closures.RenewalClosureTestRig();
+        var right = Closures.ClosureTestRig.Right;
+        _dataverse.Rights[right] = new Entity(IpRenewalPeriodWriter.RightTable, right)
+        {
+            [IpRenewalPeriodWriter.RightStateColumn] = new OptionSetValue(0),
+            [IpRenewalPeriodWriter.RightFamilyColumn] = new EntityReference("sprk_ipfamily", Family),
+        };
+        var actions = new CompletionActionEnqueuer(close.Rig.Dataverse.Object, close.Rig.Claims, close.Rig.Jobs.Object,
+            new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(close.Rig.Dataverse.Object),
+            NullLogger<CompletionActionEnqueuer>.Instance)
+        { ReleaseSource = (_, _) => Task.FromResult(_release()) };
+        var open = Intent(Closures.RenewalClosureTestRig.Period);
+        await Executor().ExecuteAsync(Request(Plan(open)) with { RightId = right }, CancellationToken.None);
+
+        await PlanAgainAsPaidElsewhereAsync(open, updated, right, actions);
+
+        close.Rig.Claims.Rows.Should().BeEmpty();
+        close.Rig.Submitted.Should().BeEmpty();
+        var row = _dataverse.Renewals.Should().ContainSingle().Subject.Value;
+        row["createdby"] = new EntityReference("systemuser", Closures.ClosureTestRig.Engine); // the rig's name for this application
+        close.RenewalRow = row;
+
+        var closed = await close.CloseAsync(Closures.RenewalClosureTestRig.DueTask, on: new DateOnly(2027, 1, 15));
+
+        closed.Value!.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+        closed.Value.RenewalAlreadyPaid.Should().BeFalse("the period was open until this close");
+        (close.PaidAtIp, close.PaidOnAtIp).Should().Be((true, new DateTime(2027, 1, 15)));
+        close.Rig.Claims.Rows.Should().ContainSingle();
+        close.Rig.Submitted.Should().ContainSingle("the next period is planned once");
+    }
+
+    /// <summary>
+    /// The service start date is set after the period's due date: another evaluation plans <paramref name="open"/> as paid by another channel. With
+    /// <paramref name="updated"/> its due date moved too, so W3 updates the row; otherwise W3 finds it already written. Either way W3's answer stands.
+    /// </summary>
+    private async Task<RaiseRenewalIntent> PlanAgainAsPaidElsewhereAsync(RaiseRenewalIntent open, bool updated, Guid right, CompletionActionEnqueuer actions)
+    {
+        var intent = open with { PaidOtherChannel = true, IntentId = "sha256:" + new string('b', 64) };
+        if (updated)
+            intent = intent with { DueDate = new LocalDate(2026, 6, 3) };
+        var transactions = _dataverse.Transactions.Count;
+        var log = new StateLog<RaiseRenewalHandler>();
+        var handler = new RaiseRenewalHandler(_dataverse.Entities.Object, _dataverse.Writer(), actions, SwitchedOn, log);
+
+        var result = await Executor(handler).ExecuteAsync(Request(Plan(intent)) with { RunId = Guid.NewGuid(), RightId = right }, CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Single().Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Applied) && o.Code == null);
+        log.ValuesOf("Outcome").Should().Equal(updated ? IpRenewalWriteOutcome.Updated : IpRenewalWriteOutcome.AlreadyWritten);
+        log.ValuesOf("Code").Should().Contain("rules.renewal.not_paid_elsewhere");
+        _dataverse.Transactions.Should().HaveCount(transactions + (updated ? 1 : 0));
+        var row = _dataverse.Renewals.Should().ContainSingle().Subject.Value;
+        row.GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 6, updated ? 3 : 1));
+        row.Contains("sprk_outcome").Should().BeFalse("the period stays open");
+        return intent;
+    }
+
+    [Theory(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): the plan says paid by another channel and IP's row does not, is not there or is not this application's own: W3's answer stands on every delivery, the reason is logged under its own code, nothing is recorded and the row is left as it is")]
+    [InlineData("open", "rules.renewal.not_paid_elsewhere")]
+    [InlineData("on hold", "rules.renewal.not_paid_elsewhere")]
+    [InlineData("paid", "rules.renewal.not_paid_elsewhere")]
+    [InlineData("abandoned", "rules.renewal.not_paid_elsewhere")]
+    [InlineData("a value this code does not know", "rules.renewal.not_paid_elsewhere")]
+    [InlineData("missing", "rules.renewal.row_missing")]
+    [InlineData("a person's", "rules.renewal.row_untrusted")]
+    [InlineData("another right's", "rules.renewal.row_untrusted")]
+    public async Task PaidByAnotherChannel_OnlyWhenIpsRowSaysSo(string stored, string code)
+    {
+        var rows = Reading(row =>
+        {
+            switch (stored)
+            {
+                case "open": row.Attributes.Remove("sprk_outcome"); break;
+                case "on hold": row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeOnHold); break;
+                case "paid": row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid); break;
+                case "abandoned": row["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned); break;
+                case "missing": return null;
+                case "a person's": row["createdby"] = new EntityReference("systemuser", Guid.NewGuid()); break;
+                case "another right's": row["sprk_rightid"] = new EntityReference("sprk_ipright", Guid.NewGuid()); break;
+                default: row["sprk_outcome"] = new OptionSetValue(100000009); break;
+            }
+
+            return row;
+        });
+        var intent = Intent(2, paidOtherChannel: true);
+
+        foreach (var final in new[] { false, true })
+        {
+            var log = new StateLog<RaiseRenewalHandler>();
+            var result = await Executor(new RaiseRenewalHandler(rows, _dataverse.Writer(), Actions(), SwitchedOn, log))
+                .ExecuteAsync(Request(Plan(intent), finalDelivery: final), CancellationToken.None);
+
+            result.State.Should().Be(PlanExecutionState.Executed);
+            result.Intents!.Single().Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Applied) && o.Code == null);
+            log.ValuesOf("Code").Should().Contain(code);
+        }
+
+        RaiseRenewalHandler.Codes.All.Should().Contain(code);
+        Completions().Should().BeEmpty();
+        _submitted.Should().BeEmpty();
+        _dataverse.Transactions.Should().ContainSingle("W3's own create; the second delivery finds it written and the handler writes nothing at IP");
+    }
+
+    [Theory(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): IP's row that cannot be read after W3 wrote it fails the run for a retry, which records the completion once; on the final delivery it is still owed")]
+    [InlineData("the read faults", false)]
+    [InlineData("the read faults", true)]
+    [InlineData("the application's own id faults", false)]
+    [InlineData("the application's own id is empty", false)]
+    public async Task PaidByAnotherChannel_AnUnreadableRow_IsRetried(string fault, bool final)
+    {
+        var rows = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        rows.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).Returns(fault switch
+        {
+            "the application's own id faults" => Task.FromException<Guid>(new TimeoutException("secret-405")),
+            "the application's own id is empty" => Task.FromResult(Guid.Empty),
+            _ => Task.FromResult(Me),
+        });
+        rows.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("secret-405"));
+        var intent = Intent(2, paidOtherChannel: true);
+        var context = new OutcomeContext(Request(Plan(intent), finalDelivery: final), intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
+        Task<OutcomeApplyResult> ApplyAsync(IGenericEntityService? from) => Handler(rows: from).ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None);
+
+        if (final)
+            (await ApplyAsync(rows.Object)).Should().Be(OutcomeApplyResult.StillOwed("rules.renewal.row_unavailable"));
+        else
+            (await Assert.ThrowsAsync<RaiseRenewalUnavailableException>(() => ApplyAsync(rows.Object))).Code.Should().Be("rules.renewal.row_unavailable");
+        Completions().Should().BeEmpty();
+        _submitted.Should().BeEmpty();
+
+        (await ApplyAsync(from: null)).Should().Be(OutcomeApplyResult.Done, "W3 answers AlreadyWritten and the row says paid by another channel");
+        Completions().Should().ContainSingle();
+        _submitted.Should().ContainSingle();
+        _dataverse.Transactions.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): a completion Action whose create was refused (a record number collision, an owner that is not resolved) is retried, and the retry records it once")]
+    [InlineData("record_number_unavailable")]
+    [InlineData("owner_unresolved")]
+    public async Task PaidByAnotherChannel_ARefusedCreate_IsRetried(string code)
+    {
+        var context = Context(Intent(2, paidOtherChannel: true));
+        _claims.RefuseCompletionsWith = code;
+        (await Assert.ThrowsAsync<RaiseRenewalUnavailableException>(() => Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None))).Code.Should().Be(code);
+        _submitted.Should().BeEmpty();
+
+        _claims.RefuseCompletionsWith = null;
+        (await Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        Completions().Should().ContainSingle();
+        _submitted.Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): what cannot be recorded on the final delivery fails the run with its code after the rest of the plan ran; the claim this delivery took is released, and the run's re-drive records the completion once")]
+    [InlineData("record_number_unavailable", false)]
+    [InlineData("record_number_unavailable", true)] // the claim is an earlier delivery's of this run: it stays, and the re-drive resumes it
+    [InlineData(RenewalPeriodCodes.ReleaseUnavailable, false)]
+    [InlineData("rules.renewal.row_unavailable", false)]
+    [InlineData(ExecutorCodes.HandlerFault, false)] // the queue: the Action is recorded, its evaluation is not asked for yet
+    public async Task PaidByAnotherChannel_StillOwedOnTheFinalDelivery_IsFinishedByTheReDrive(string code, bool resumed)
+    {
+        var owed = Intent(2, paidOtherChannel: true);
+        var otherRule = TaskOf(owed, "due", OtherRule);
+        var request = Request(Plan(owed, otherRule), finalDelivery: true);
+        if (resumed)
+            _claims.Rows[owed.IntentId] = (Guid.NewGuid(), Run, null!);
+        IGenericEntityService? rows = null;
+        switch (code)
+        {
+            case RenewalPeriodCodes.ReleaseUnavailable: _release = () => new ReleaseContentRead(ReleaseContentState.Pending); break;
+            case "rules.renewal.row_unavailable": rows = Reading(_ => throw new TimeoutException("the row read timed out")); break;
+            case ExecutorCodes.HandlerFault: _failSubmit = true; break;
+            default: _claims.RefuseCompletionsWith = code; break;
+        }
+
+        var last = await Executor(Handler(rows: rows)).ExecuteAsync(request, CancellationToken.None);
+
+        (last.State, last.Code).Should().Be((PlanExecutionState.Failed, code), "a failed run is one a re-drive runs again");
+        last.Intents![0].Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Failed) && o.Code == code);
+        last.Intents[1].State.Should().Be(nameof(IntentState.Applied), "the rest of the plan ran");
+        _claims.Rows.ContainsKey(owed.IntentId).Should().Be(resumed);
+        Completions().Should().HaveCount(code == ExecutorCodes.HandlerFault ? 1 : 0);
+        _submitted.Should().BeEmpty();
+
+        _failSubmit = false;
+        _release = () => RenewalReleaseTestData.Holding("EP-PAT-ANNUITY", 3);
+        _claims.RefuseCompletionsWith = null;
+        var again = await Executor().ExecuteAsync(request, CancellationToken.None);
+
+        again.State.Should().Be(PlanExecutionState.Executed);
+        again.Intents!.Should().OnlyContain(o => o.State == nameof(IntentState.Applied));
+        Completions().Should().ContainSingle();
+        _submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405b part 2 must-not-fire: a completion claim held by a row that is not verified is a final refusal on the final delivery too: the run is executed, nothing is owed")]
+    public async Task PaidByAnotherChannel_AnUnverifiedHolder_IsRefusedForGood()
+    {
+        _claims.Unverified.Add(CompletionActionKey.For(Right, RenewalReleaseTestData.PaidAction, 2));
+        _claims.Rows[CompletionActionKey.For(Right, RenewalReleaseTestData.PaidAction, 2)] = (Guid.NewGuid(), Run, null!);
+
+        var result = await Executor().ExecuteAsync(Request(Plan(Intent(2, paidOtherChannel: true)), finalDelivery: true), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Single().Should().Match<IntentOutcome>(o => o.State == nameof(IntentState.Refused) && o.Code == ExecutorCodes.ClaimHolderUnverified);
+        _submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b part 2 (FR-17): a chain of periods paid by another channel ends: one evaluation per period, none for a period already recorded, and none above IP's last period (200)")]
+    public async Task PaidByAnotherChannel_TheChainIsBounded()
+    {
+        for (var period = 1; period <= IpRenewalRowId.MaxPeriod + 5; period++)
+            await Handler().ApplyAsync(Context(Intent(period, paidOtherChannel: true)), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        Completions().Should().HaveCount(200);
+        _submitted.Should().HaveCount(200, "one evaluation per period, and period 201 is never written");
+        _submitted.Select(j => j.IdempotencyKey).Should().OnlyHaveUniqueItems();
+
+        // Another run that raises a period again (a completion Action's own evaluation, or a recalculation) records and enqueues nothing new.
+        var again = Intent(7, paidOtherChannel: true) with { IntentId = "sha256:" + new string('b', 64) };
+        await Handler().ApplyAsync(Context(again), OutcomeApplyMode.Apply, CancellationToken.None);
+        Completions().Should().HaveCount(200);
+        _submitted.Should().HaveCount(200);
+    }
+
+    // =====================================================================================
     // Helpers
     // =====================================================================================
 
     private readonly ClaimStore _claims = new();
 
     /// <summary>The handler, with the engine's renewal writes switched on unless the test says otherwise (task 405b; production defaults to OFF).</summary>
-    private RaiseRenewalHandler Handler(bool enabled = true) =>
-        new(_dataverse.Writer(), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = enabled }), NullLogger<RaiseRenewalHandler>.Instance);
+    /// <param name="rows">Where the handler itself reads IP's row (null: what W3 wrote).</param>
+    private RaiseRenewalHandler Handler(bool enabled = true, IGenericEntityService? rows = null) =>
+        new(rows ?? _dataverse.Entities.Object, _dataverse.Writer(), Actions(), Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = enabled }),
+            NullLogger<RaiseRenewalHandler>.Instance);
+
+    private static readonly Microsoft.Extensions.Options.IOptions<IpRenewalsOptions> SwitchedOn =
+        Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = true });
+
+    /// <summary>The stored renewal row as <paramref name="change"/> gives it back (null: no row), read as the application; the stored row is not changed.</summary>
+    private IGenericEntityService Reading(Func<Entity, Entity?> change)
+    {
+        var rows = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        rows.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
+        rows.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns(async (QueryExpression query, CancellationToken ct) =>
+            {
+                var stored = (await _dataverse.Entities.Object.RetrieveMultipleAsync(query, ct)).Entities.Single();
+                return new EntityCollection(change(stored) is { } row ? [row] : []);
+            });
+        return rows.Object;
+    }
+
+    /// <summary>The engine's rows as IP's completion intake reads them: the claim of <paramref name="intent"/>, its Action, whose right is confirmed, and what W3 wrote.</summary>
+    private Sweeps.Miss.MissWorld IntakeWorld(RaiseRenewalIntent intent)
+    {
+        var world = new Sweeps.Miss.MissWorld { TrustedRight = (_, _) => Task.FromResult(new ActionTrustedRight(Right, Family, null, "ASSET.GRANT.RECORDED", null)) };
+        world.Dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken ct) => _dataverse.Entities.Object.RetrieveMultipleAsync(query, ct));
+        world.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
+        world.Rows[Action] = new Entity(EngineEventColumns.Table, Action);
+        var claim = EventOutcomeTestData.EngineRow(Guid.NewGuid(),
+            (EngineEventColumns.RuleKey, Rule().RuleKey), (EngineEventColumns.RuleVersion, "3"), (EngineEventColumns.ReleaseId, Release),
+            (EngineEventColumns.MemberKey, intent.MemberKey), (EngineEventColumns.IntentKey, intent.IntentId),
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, Action)),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)),
+            ("createdby", new EntityReference("systemuser", Me)), ("createdon", new DateTime(2026, 5, 1)), ("versionnumber", 1L));
+        world.Rows[claim.Id] = claim;
+        return world;
+    }
+
+    /// <summary>IP's completion raise of period 2, over <paramref name="world"/>.</summary>
+    private static Task<IpRenewalCompletionResult> RaiseCompletedAsync(Sweeps.Miss.MissWorld world, CompletionActionEnqueuer actions) =>
+        new IpRenewalCompletionIntake(world.Dataverse.Object, world.Writer(), actions, SwitchedOn, NullLogger<IpRenewalCompletionIntake>.Instance).RaiseAsync(
+            new IpRenewalCompletion("1.6.0", IpRenewalRowId.RowIdOf(Right, null, 2), Right, null, 2, IpRenewalOutcomeKind.Completed, "PAID_OTHER_CHANNEL",
+                new LocalDate(2026, 9, 9), "ENGINE", null, Instant.FromUtc(2026, 9, 9, 0, 0)), "corr", CancellationToken.None);
+
+    private readonly List<JobContract> _submitted = [];
+
+    private bool _failSubmit;
+
+    /// <summary>What the release read answers (task 405b part 2: the completion Action of a period paid by another channel comes from it).</summary>
+    private Func<ReleaseContentRead> _release = () => RenewalReleaseTestData.Holding("EP-PAT-ANNUITY", 3);
+
+    private CompletionActionEnqueuer Actions(Sweeps.Miss.MissWorld? world = null)
+    {
+        var rows = world?.Dataverse.Object ?? new Mock<IGenericEntityService>(MockBehavior.Strict).Object;
+        return new CompletionActionEnqueuer(rows, _claims, RenewalReleaseTestData.Jobs(_submitted, () => _failSubmit),
+            new ReleaseRulesReader(null!, null!, NullLogger<ReleaseRulesReader>.Instance), Evaluation.TrustedRightTestSupport.Over(rows),
+            NullLogger<CompletionActionEnqueuer>.Instance)
+        {
+            TrustedRightSource = world?.TrustedRight,
+            ReleaseSource = (id, _) => id == Release ? Task.FromResult(_release()) : throw new InvalidOperationException("the run's own release only"),
+        };
+    }
+
+    /// <summary>The completion Actions recorded (the claims that carry a type code; a RaiseRenewal claim carries none).</summary>
+    private List<(string Key, EngineEventCreate Create)> Completions() => _claims.Rows
+        .Where(r => r.Value.Create?.Columns.ContainsKey(CreateTaskHandler.TypeCodeColumn) == true && r.Key.StartsWith("sha256:", StringComparison.Ordinal) && !r.Value.Create.IsTask)
+        .Select(r => (r.Key, r.Value.Create)).ToList();
 
     private readonly StateLog<PlanExecutor> _executorLog = new();
 
@@ -904,9 +1368,19 @@ public sealed class RaiseRenewalHandlerTests
         /// <summary>Intent keys whose verified holder a person has changed since (not resumable).</summary>
         public HashSet<string> Changed { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>While set, a create answers that the claim is held and stores nothing, so no holder is found (a row deleted since).</summary>
+        public bool HeldByAGoneRow { get; set; }
+
+        /// <summary>While set, the create of a completion Action is refused with this code and stores nothing; every other create goes on.</summary>
+        public string? RefuseCompletionsWith { get; set; }
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
             _ = EngineEventCreator.BodyOf(route, create);
+            if (HeldByAGoneRow)
+                return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, Guid.NewGuid()));
+            if (RefuseCompletionsWith is { } code && create is { IsTask: false } && create.Columns.ContainsKey(CreateTaskHandler.TypeCodeColumn))
+                return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Refused, null, code));
             var id = Guid.NewGuid();
             return Task.FromResult(Rows.TryAdd(create.IntentKey, (id, route.RunId, create))
                 ? new EngineEventCreateResult(EngineEventCreateOutcome.Created, id)

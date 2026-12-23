@@ -23,6 +23,9 @@ public sealed class RenewalStampReads
     /// <summary>The engine Tasks, by event id: the member key each carries.</summary>
     public Dictionary<Guid, string> MemberKeys { get; } = [];
 
+    /// <summary>The engine Tasks whose source Action was deleted: the lookup is empty.</summary>
+    public HashSet<Guid> ActionGone { get; } = [];
+
     public HashSet<Guid> Missing { get; } = [];
 
     public Exception? Fault { get; set; }
@@ -44,6 +47,7 @@ public sealed class RenewalStampReads
     public void Reset()
     {
         MemberKeys.Clear();
+        ActionGone.Clear();
         Missing.Clear();
         RenewalsOn = true;
         Fault = null;
@@ -78,6 +82,8 @@ public sealed class RenewalStampReads
             foreach (var stamp in EngineEventColumns.RequiredStamps)
                 row[stamp] = "stamped";
             row[EngineEventColumns.MemberKey] = member;
+            if (!ActionGone.Contains(id))
+                row[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.NewGuid());
         }
 
         return new EntityCollection([row.To(query.ColumnSet)]);

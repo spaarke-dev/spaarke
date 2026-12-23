@@ -1,7 +1,6 @@
 using System.Globalization;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
-using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Ip;
@@ -301,43 +300,24 @@ internal sealed partial class ClosureService
     }
 
     /// <summary>
-    /// uac-r2 items 3 and 6 (2026-12-22): what IP's row of exactly this right and period says, read app-only at the id the engine's own write gave it. A row
-    /// counts only when this application created it for nobody, at that id, about this right (<see cref="IpRenewalDecisionRules.TrustedPeriod"/>, W5's own
-    /// check); any other is <see cref="RenewalState.Untrusted"/>, which W5 refuses too. Another period's payment says nothing here. The ONE read of a W5 column
-    /// outside IP's own files (<c>IpRenewalW5ColumnGuardTests</c>): <c>sprk_outcome</c>, never written, and only the state leaves here.
+    /// uac-r2 items 3 and 6 (2026-12-22): what IP's row of exactly this right and period says (<see cref="IpRenewalRowReader"/>). A row that is not this
+    /// application's own is <see cref="RenewalState.Untrusted"/>, which W5 refuses too. Another period's payment says nothing here, and only the state
+    /// leaves here, never the row's date.
     /// </summary>
     private async Task<RenewalState> RenewalStateAsync(Guid rightId, int period, Guid app, CancellationToken ct)
     {
-        try
+        var row = await IpRenewalRowReader.ReadAsync(_dataverse, rightId, period, app, ct).ConfigureAwait(false);
+        switch (row.State)
         {
-            var query = new QueryExpression(IpRenewalPeriodWriter.Table)
-            {
-                ColumnSet = new ColumnSet(IpRenewalPeriodWriter.CreatedByColumn, IpRenewalPeriodWriter.CreatedOnBehalfByColumn,
-                    IpRenewalPeriodWriter.RightColumn, IpRenewalPeriodWriter.DesignItemColumn, IpRenewalDecisionRules.OutcomeColumn),
-                TopCount = 1,
-            };
-            query.Criteria.AddCondition(IpRenewalPeriodWriter.IdColumn, ConditionOperator.Equal, IpRenewalRowId.RowIdOf(rightId, designItemId: null, period));
-            var answer = await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
-                         ?? throw new InvalidOperationException("The renewal row read answered no result.");
-            if (answer.Entities.FirstOrDefault() is not { } row)
+            case IpRenewalRowState.Found:
+                return StateOf(row.Outcome);
+            case IpRenewalRowState.Missing:
                 return RenewalState.Missing;
-
-            var stored = new IpRenewalDecisionRow
-            {
-                Id = row.Id,
-                CreatedBy = row.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedByColumn)?.Id,
-                CreatedOnBehalfBy = row.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.CreatedOnBehalfByColumn)?.Id,
-                RightId = row.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.RightColumn)?.Id,
-                DesignItemId = row.GetAttributeValue<EntityReference>(IpRenewalPeriodWriter.DesignItemColumn)?.Id,
-                Outcome = row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.OutcomeColumn)?.Value,
-            };
-            return stored.RightId != rightId || IpRenewalDecisionRules.TrustedPeriod(stored, app) != period ? RenewalState.Untrusted
-                : StateOf(stored.Outcome);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning("[RULES-CLOSE] Right {RightId}: the renewal row read faulted ({ExceptionType}).", rightId, ex.GetType().Name);
-            return RenewalState.Unreadable;
+            case IpRenewalRowState.Untrusted:
+                return RenewalState.Untrusted;
+            default:
+                _logger.LogWarning("[RULES-CLOSE] Right {RightId}: the renewal row read faulted ({ExceptionType}).", rightId, row.FaultType);
+                return RenewalState.Unreadable;
         }
     }
 
@@ -348,7 +328,8 @@ internal sealed partial class ClosureService
     /// </summary>
     /// <remarks>
     /// <para>A record this call did not complete is read again: another close completed it first, so its date is the one that counts, never the date this call
-    /// came with.</para>
+    /// came with. When the record is not a Completed one of this close, the Task may be closed all the same, by an earlier call or by another person: that
+    /// is <see cref="ClosureCodes.FinishChanged"/>, never <see cref="ClosureCodes.RowChanged"/>, which says that nothing was written.</para>
     /// <para>IP refuses a period that has an outcome. When its row shows the period paid, by the close of the period's other Task or another channel, the
     /// payment is recorded and only the Action is left to do.</para>
     /// </remarks>
@@ -368,8 +349,9 @@ internal sealed partial class ClosureService
                 var stored = await _runs.ReadClosureAsync(action, close.RightId, taskId, afterWrite).ConfigureAwait(false);
                 if (stored is not { IsCompleted: true } || !IsSameClose(stored.Closure, close.Closure.MemberKey, close.Closure.Outcome))
                 {
-                    _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its closure record changed while it was finished ({Code}); nothing recorded.", taskId, ClosureCodes.RowChanged);
-                    return Conflict(ClosureCodes.RowChanged, "The Task changed while its close was finished. Try again.");
+                    _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its closure record changed while it was finished ({Code}); nothing recorded.", taskId, ClosureCodes.FinishChanged);
+                    return Conflict(ClosureCodes.FinishChanged,
+                        "The Task may be closed, but its next steps are not confirmed. Close it again with the same outcome.");
                 }
 
                 close = close with { Closure = stored.Closure };
