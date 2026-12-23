@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using NodaTime;
+using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Plans;
@@ -164,6 +165,23 @@ public sealed class RenewalInputsExecutionTests
         _world.Lease.Fails = (operation, id) => operation == "acquire" && id == RenewalRightGuard.LeaseIdOf(RenewalWorld.RightId);
         var waiting = await _world.RunAsync(_world.Make(version: 4), NewRun);
         (waiting.State, waiting.Code).Should().Be((PlanExecutionState.Failed, ExecutorCodes.RenewalLeaseUnavailable));
+    }
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-23) must-fire: with the renewal switch off, a due Task closed as Completed and the same period planned again by another Action: no second Task for any member, instruction, due or grace")]
+    public async Task SwitchedOff_AnotherActionPlansTheSamePeriod_NoMemberGetsASecondTask()
+    {
+        _world.SwitchedOn = false;
+        await _world.RunAsync(_world.Make(), Run);
+        var made = new[] { Instruction, Due, Grace }.Select(m => _world.TaskRow(m).Id).ToList();
+        _world.Write(_world.TaskRow(Due), EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Completed), RenewalWorld.Person);
+
+        var result = await _world.RunAsync(_world.Make(action: RenewalWorld.OtherAction), NewRun);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Skip(1).Select(i => (i.State, i.Code, i.EventId)).Should().Equal(
+            made.Select(id => (nameof(IntentState.AlreadyApplied), (string?)ExecutorCodes.PeriodTaskExists, (Guid?)id)));
+        _world.Members.Should().Equal(Instruction, Due, Grace);
+        _world.Renewals.Should().BeEmpty("the switch is off");
     }
 
     [Theory(DisplayName = "405n: with the renewal switch off a read of the period's row that fails holds nothing back; a row that can be read and is finished still means no Task")]
