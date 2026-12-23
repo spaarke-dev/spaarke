@@ -1,5 +1,6 @@
 # Dev BFF deploy coordination
 
+> **Last Reviewed**: 2026-12-23
 > **Owner (orchestrator):** the release coordinator session (`docs/procedures/release-coordination.md`), from 2026-12-23 (owner decision). `unified-access-control-r2` ran it from 2026-11-03 and hands over its record. Before that, `spaarke-SPA-external-access-platform-r3` ran every coordinated dev deploy (its record: `projects/spaarke-SPA-external-access-platform-r3/notes/contact-identity-dev-rollout-record.md` §9–17).
 > **Applies to:** `spaarke-bff-dev` (resource group `rg-spaarke-dev`), the single dev BFF that every active project shares. Production uses `production-release.md`; emergencies use `bff-deploy-emergency.md`.
 
