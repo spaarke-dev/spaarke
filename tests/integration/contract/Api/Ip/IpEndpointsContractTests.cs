@@ -22,6 +22,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
@@ -34,12 +35,49 @@ namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 /// </summary>
 /// <remarks><see cref="CustomWebAppFactory"/>'s fake handler authenticates on any <c>Authorization</c> header and answers 401
 /// without one, so the unauthenticated cases need no other fixture.</remarks>
-public class IpEndpointsContractTests : IClassFixture<CustomWebAppFactory>
+public class IpEndpointsContractTests
+    : SharedHostTest<IpEndpointsContractTests.IpHostFixture>, IClassFixture<IpEndpointsContractTests.IpHostFixture>
 {
     private static readonly Guid Right = Guid.Parse("a0210000-0000-4000-8000-0000000000c1");
-    private readonly CustomWebAppFactory _factory;
+    private readonly IpHostFixture _factory;
 
-    public IpEndpointsContractTests(CustomWebAppFactory factory) => _factory = factory;
+    public IpEndpointsContractTests(IpHostFixture factory) : base(factory) => _factory = factory;
+
+    /// <summary>One BFF host for the class. The caller's client and the application's Dataverse are slots a test sets (a call to one that is not set
+    /// throws, so a test that sets neither also shows that nothing was read); the access probe is the host's own unless a test sets one.</summary>
+    public sealed class IpHostFixture : CustomWebAppFactory, ISharedHostFixture
+    {
+        public IpHostFixture()
+        {
+            SharedHost = new SharedHostFixture(GetType());
+            CallerSlot = SharedHost.CreateSlot<IDataverseUserClient>();
+            ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
+            AppSlot = SharedHost.CreateSlot<IGenericEntityService>();
+        }
+
+        public SharedHostFixture SharedHost { get; }
+
+        public Slot<IDataverseUserClient> CallerSlot { get; }
+
+        public Slot<CallerRecordAccessProbe> ProbeSlot { get; }
+
+        public Slot<IGenericEntityService> AppSlot { get; }
+
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                var defaultProbe = RegisteredDefault.Of<CallerRecordAccessProbe>(services);
+                services.RemoveAll<CallerRecordAccessProbe>();
+                services.AddTransient(sp => ProbeSlot.IsSet ? ProbeSlot.Current : defaultProbe(sp));
+                services.RemoveAll<IDataverseUserClient>();
+                services.AddScoped(_ => CallerSlot.Proxy);
+                services.RemoveAll<IGenericEntityService>();
+                services.AddSingleton(AppSlot.Proxy);
+            });
+        }
+    }
 
     [Fact]
     public async Task CreateIpRight_WithoutAuthentication_Returns401()
@@ -184,16 +222,10 @@ public class IpEndpointsContractTests : IClassFixture<CustomWebAppFactory>
         var application = new Mock<IGenericEntityService>(MockBehavior.Loose);
         IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
 
-        using var host = _factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IDataverseUserClient>();
-            services.AddScoped<IDataverseUserClient>(_ => caller);
-            services.RemoveAll<CallerRecordAccessProbe>();
-            services.AddSingleton(probe.Object);
-            services.RemoveAll<IGenericEntityService>();
-            services.AddSingleton(application.Object);
-        }));
-        var client = host.CreateClient();
+        _factory.CallerSlot.Set(caller);
+        _factory.ProbeSlot.Set(probe.Object);
+        _factory.AppSlot.Set(application.Object);
+        var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
 
         async Task<string> Answer(object body)
