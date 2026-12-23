@@ -12,14 +12,14 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); I don't merge theirs. |
 | **Owner, 2026-12-23, this session** | Goes used: build 97, #4511, event column; "1. Yes add the permissions 2. Yes those pr merges should be pushed" (rate card role DONE, changed 3, -Verify PASS; #4500 and #4518 MERGED by the autonomy session). Standing: the Delete right in the roles decides; project sessions merge without asking when checks are green and my AGREE stands. **No open owner question.** |
-| **NEXT ACTION** | Wait for the two agents; send each verdict to its session; then the queue below. Build 98 needs a new owner go for an exact SHA. |
+| **NEXT ACTION** | Wait for the IP agent; send the verdict to local_81160a7a; then the queue below. Build 98 needs a new owner go for an exact SHA. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (2 of 2; don't duplicate)
-- Rules #4525 (reminder routes, #4473) at ad45e409ee: one Opus pass (export `pr4525`, copy `pr4525-p1`); result to local_52bf83b9. Rulings already sent; theirs is the other pass.
+## Agents running (1 of 2; don't duplicate)
 - IP last changed by, slice 1, at ff27cade44: one Opus pass (export `iplcb`, copy `iplcb-p1`); result to local_81160a7a. A guard for columns that become secured comes with the fixes.
 
 ## Review queue, in order
+- Rules #4525 (reminder routes): CHANGES sent at ad45e409ee (F1 external role, F2 restore refused, F3 two tests); I read only the fix diff, then AGREE (local_52bf83b9).
 - Messaging #4501: gap closed locally at 4ac97f8781; one Opus pass when the pushed head comes (local_200a8a1d).
 - Rules #4523 (408b B1): server side agreed; F1 client fix and two tests come with the 405c merge head; compare from ad7b695975, then AGREE (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed plus its test (switch off, due Task completed, no second Task).
 - Ebilling #4506: CHANGES sent at 15fdecd24c (F1 import order, F2 conflict text, tests); one scoped pass if the import's order of writes changes (local_30cf05b5).
