@@ -22,7 +22,10 @@ internal enum OutcomeApplyMode
 /// <param name="ClaimEventId">The row holding the intent's claim, once claimed.</param>
 internal sealed record OutcomeContext(PlanExecutionRequest Request, PlanIntent Intent, ContentGate Gate, EngineRunRoute Route, Guid? ClaimEventId = null);
 
-/// <summary>A handler's answer: applied, or refused for good with a stable code (a refusal is recorded and the plan goes on).</summary>
+/// <summary>
+/// A handler's answer: applied, refused for good with a stable code (a refusal is recorded and the plan goes on), or still owed after the final
+/// delivery (<see cref="StillOwed"/>: the plan goes on, then the run fails).
+/// </summary>
 internal sealed record OutcomeApplyResult(bool Applied, string? Code = null)
 {
     /// <summary>Applied.</summary>
@@ -30,6 +33,15 @@ internal sealed record OutcomeApplyResult(bool Applied, string? Code = null)
 
     /// <summary>Refused for good (retrying will not help).</summary>
     public static OutcomeApplyResult Refused(string code) => new(false, code);
+
+    /// <summary>
+    /// Task 405c (uac-r2 2026-12-22): not applied on the run's final delivery, and not refused either: the effect is still owed. The rest of the
+    /// plan runs, and then the execution fails with <paramref name="code"/>, so the run is Failed and a re-drive of it finishes this intent.
+    /// </summary>
+    public static OutcomeApplyResult StillOwed(string code) => new(false, code) { FailsRun = true };
+
+    /// <summary>True only for <see cref="StillOwed"/>.</summary>
+    public bool FailsRun { get; init; }
 }
 
 /// <summary>

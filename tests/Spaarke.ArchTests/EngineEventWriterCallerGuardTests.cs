@@ -228,7 +228,7 @@ public class EngineEventWriterCallerGuardTests
 
     /// <summary>
     /// Task 405b part 2 (ruling R4): the ONLY class that may call <see cref="EngineEventWriter.CloseByActionAsync"/>, the close of a renewal period's
-    /// Tasks by the system, anywhere in the BFF, the engine's own namespace included. It reads the renewals switch and IP's facts first.
+    /// Tasks by the system, anywhere in the BFF, the engine's own namespace included. It reads the renewals switch and IP's row first.
     /// </summary>
     private static readonly Type[] ActionCloseCallers = [typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalCompletionIntake)];
 

@@ -153,7 +153,7 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.future_completion': "A completion date can't be in the future.",
   'rules.closure.completion_before_task': "A completion date can't be before the Task was created.",
   'rules.closure.completed_date_mismatch':
-    'This Task is already closed with this outcome on another date. Use that date, or leave the date empty.',
+    'This Task is already closed, with another completion date. This attempt changed nothing.',
   'rules.closure.completed_date_required':
     'A renewal Task closed as Completed needs the date the renewal was paid. Enter the completion date and close it again.',
   'rules.closure.bulk_over_cap': 'Too many Tasks were selected for one bulk close. Select fewer and try again.',
@@ -163,7 +163,7 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.not_engine_task': "This item wasn't created by the rules engine, so it can't be closed here.",
   'rules.closure.no_source_action': "This item isn't linked to the record it came from, so it can't be closed here.",
   'rules.closure.source_action_deleted':
-    "The Action this Task belongs to was deleted, so the Task can't be closed here.",
+    "This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.",
   'rules.closure.no_task_type': "This Task has no type, so it can't be closed here.",
   'rules.closure.member_unknown': "How this Task closes isn't known, so it can't be closed here.",
   'rules.closure.block_mismatch': "How this Task closes isn't known, so it can't be closed here.",
@@ -217,6 +217,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.closed_without_renewal_record':
     "This Task was closed without a renewal record, so its payment isn't recorded. Reopen it and close it again, or ask an administrator to check the renewal.",
   // Server side
+  'rules.closure.close_unconfirmed':
+    "We couldn't confirm that the task was closed. Try again; it won't be closed twice.",
   'rules.closure.completion_not_enqueued':
     "The Task was closed, but its next steps didn't start. Close it again with the same outcome to retry them.",
   'rules.closure.completion_refused':
@@ -393,12 +395,10 @@ export function createDocketClosingService(options: {
 
 /**
  * Codes that say the Task is closed although a step after the close is not done; `true` when closing it again retries that step.
- * `finish_changed` belongs here too: the Task may be closed and its next steps are not confirmed, so it is never said to be open.
  */
 const CLOSED_NOT_FINISHED: Readonly<Record<string, boolean>> = {
   'rules.closure.renewal_not_recorded': true,
   'rules.closure.completion_not_enqueued': true,
-  'rules.closure.finish_changed': true,
   'rules.closure.renewal_refused': false,
   'rules.closure.completion_refused': false,
   'rules.closure.record_mismatch': false,
@@ -406,6 +406,12 @@ const CLOSED_NOT_FINISHED: Readonly<Record<string, boolean>> = {
   'rules.closure.record_untrusted': false,
   'rules.closure.closed_without_renewal_record': false,
 };
+
+/** Codes that say the Task was closed before, another way (another completion date, another outcome): nothing changed, and nothing to retry. */
+const ALREADY_CLOSED: readonly string[] = ['rules.closure.completed_date_mismatch', 'rules.closure.already_closed'];
+
+/** Codes that say the Task may be closed, without saying that it is: closing it again finds out and finishes it. */
+const NOT_CONFIRMED: readonly string[] = ['rules.closure.close_unconfirmed', 'rules.closure.finish_changed'];
 
 /** Codes answered by naming a completion date, or another one. */
 const DATE_CODES: readonly string[] = [
@@ -421,11 +427,18 @@ export function needsCompletionDate(errorCode: string | null | undefined): boole
 
 /**
  * What one item of a bulk close came to. `unfinished`: the Task is closed, and a step after it (recording the renewal as paid, the next
- * Action) is not done, or is not confirmed (`finish_changed`); `retry` says closing the same Task again with the same outcome and date can finish it.
+ * Action) is not done; `alreadyClosed`: the Task was closed before with another completion date or outcome, and this attempt changed nothing;
+ * `unconfirmed`: the Task may be closed, and that or its next steps could not be confirmed. `retry` says closing the same Task again with the
+ * same outcome and date can finish it.
  */
-export function bulkItemState(item: DocketBulkItemResult): { state: 'closed' | 'unfinished' | 'notClosed'; retry: boolean } {
+export function bulkItemState(item: DocketBulkItemResult): {
+  state: 'closed' | 'unfinished' | 'alreadyClosed' | 'unconfirmed' | 'notClosed';
+  retry: boolean;
+} {
   if (item.result === 'succeeded') return { state: 'closed', retry: false };
   const code = item.errorCode ?? '';
+  if (ALREADY_CLOSED.indexOf(code) >= 0) return { state: 'alreadyClosed', retry: false };
+  if (NOT_CONFIRMED.indexOf(code) >= 0) return { state: 'unconfirmed', retry: true };
   return Object.prototype.hasOwnProperty.call(CLOSED_NOT_FINISHED, code)
     ? { state: 'unfinished', retry: CLOSED_NOT_FINISHED[code] }
     : { state: 'notClosed', retry: false };

@@ -7,6 +7,7 @@ using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -98,9 +99,9 @@ internal sealed partial class ClosureService
 
     /// <summary>
     /// Quick-closes <paramref name="taskId"/> as <paramref name="caller"/> (see the class remarks for the order). A fault anywhere in the close
-    /// (a read, the release, the right seam, the write) answers 503 <see cref="ClosureCodes.Unavailable"/> rather than the global 500 (uac-r2 409a
-    /// F2); a request cancelled before the write stays cancelled. After it, the close is finished whatever the request does
-    /// (<see cref="AfterWriteLimit"/>), and a fault there keeps the close (decision 2).
+    /// (a read, the release, the right seam) answers 503 <see cref="ClosureCodes.Unavailable"/> rather than the global 500 (uac-r2 409a
+    /// F2), and a fault of the write 503 <see cref="ClosureCodes.CloseUnconfirmed"/>; a request cancelled before the write stays cancelled. After it, the
+    /// close is finished whatever the request does (<see cref="AfterWriteLimit"/>), and a fault there keeps the close (decision 2).
     /// </summary>
     internal async Task<ClosureResult> CloseAsync(
         Guid taskId, TaskCloseRequest? request, ClosureCaller caller, bool bulk, string correlationId, CancellationToken ct)
@@ -441,8 +442,21 @@ internal sealed partial class ClosureService
         var route = new EngineRunRoute(EngineRunKind.Closure, ClosureRunId.For(taskId, choice));
         var closes = new List<EngineEventUpdate> { Close(task, action, choice, completedOn, caller.SystemUserId) };
         closes.AddRange(siblings.Select(s => Close(s, action, CompletionOutcomeChoice.ClosedByBlock, completedOn, caller.SystemUserId)));
-        var written = await _writer.CloseAsync(
-            route, closes, openRecord is null ? null : _runs.ClosureCompletion(openRecord, renewal.Close!.Closure), closing.Token).ConfigureAwait(false);
+        EngineEventWriteResult written;
+        try
+        {
+            written = await _writer.CloseAsync(
+                route, closes, openRecord is null ? null : _runs.ClosureCompletion(openRecord, renewal.Close!.Closure), closing.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // uac-r2 (2026-12-23): the write may have gone through, so this answer never says that the Task was not closed.
+            _logger.LogError("[RULES-CLOSE] Task {TaskId}: the close's write ended without an answer ({ExceptionType}, {Code}); the same close again finds out.",
+                taskId, ex.GetType().Name, ClosureCodes.CloseUnconfirmed);
+            return ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.CloseUnconfirmed,
+                "We couldn't confirm that the task was closed. Try again; it won't be closed twice.");
+        }
+
         switch (written.Outcome)
         {
             case EngineEventWriteOutcome.Written:
@@ -492,7 +506,7 @@ internal sealed partial class ClosureService
     {
         _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its source Action was deleted ({Code}); nothing written.", taskId, ClosureCodes.SourceActionDeleted);
         return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.SourceActionDeleted,
-            "The Action this Task belongs to was deleted, so the Task cannot be closed here.");
+            "This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.");
     }
 
     /// <summary>
@@ -553,9 +567,9 @@ internal sealed partial class ClosureService
         if (recorded.State is CompletionRecordState.Refused or CompletionRecordState.Unavailable)
         {
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: closed, but its completion Action was not enqueued ({ReasonCode}).", taskId, recorded.Code);
-            // Only the record's own refusals (rules.completion.*) are final. A refused create (a record number collision, an owner an administrator can
-            // set) can succeed on a retry, so it keeps the retry answer.
-            return recorded is { State: CompletionRecordState.Refused, Code: { } code } && CompletionCodes.All.Contains(code)
+            // The enqueuer says which refusals are final (ClaimAndEnqueueAsync), and this takes its answer. One differs here: a claim holder that is not
+            // verified is a row an administrator can correct while the Task stays closed, so it keeps the retry answer.
+            return recorded is { State: CompletionRecordState.Refused, Code: not (null or ExecutorCodes.ClaimHolderUnverified) }
                 ? ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.CompletionRefused,
                     "The Task was closed, but its next steps cannot be started from it.", recorded.Code)
                 : NotEnqueued(recorded.Code);
@@ -619,7 +633,8 @@ internal sealed partial class ClosureService
         }
 
         return asked is { } date && date != stored
-            ? ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch, "The Task is already closed with this outcome on another date.")
+            ? ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.CompletedDateMismatch,
+                "This Task is already closed, with another completion date. This attempt changed nothing.")
             : null;
     }
 

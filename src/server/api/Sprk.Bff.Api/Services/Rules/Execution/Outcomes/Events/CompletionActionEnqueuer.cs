@@ -776,10 +776,16 @@ internal enum CompletionRecordState
     /// <summary>The outcome records no completion Action.</summary>
     NothingToRecord,
 
-    /// <summary>Refused for good (<see cref="CompletionRecordResult.Code"/>).</summary>
+    /// <summary>
+    /// Refused for good (<see cref="CompletionRecordResult.Code"/>): a record's own refusal (<see cref="CompletionCodes"/>,
+    /// <see cref="TaskMissedCodes"/>) or a claim holder that is not verified.
+    /// </summary>
     Refused,
 
-    /// <summary>A check of the one server create faulted, or the claim was held and its holder is gone: nothing written; the caller retries.</summary>
+    /// <summary>
+    /// The one server create refused the completion Action (a record number collision, an owner an administrator can set), a check of it faulted, or the
+    /// claim was held and its holder is gone: nothing recorded; the caller retries.
+    /// </summary>
     Unavailable,
 }
 
@@ -804,7 +810,7 @@ internal sealed record CompletionRecordResult(CompletionRecordState State, strin
 /// row is filed under) and carries the completed Task's rule stamps (the rule whose Task recorded it). App-only, background (PersonLessWriters:
 /// no person is recorded; the person who closed the Task is the closing route's to record, task 409).</para>
 /// <para><b>Renewal periods (task 405b).</b> <see cref="RecordPeriodAsync"/> records a period's completion Action when no Task close did, under the same
-/// key and through the same claim and enqueue. IP's own state of the period is recorded first (the W5 outcome before a close's record; IP's facts before
+/// key and through the same claim and enqueue. IP's own state of the period is recorded first (the W5 outcome before a close's record; IP's row before
 /// the intake's).</para>
 /// <para><b>Not here.</b> The Task close itself (status triple through <c>EventStateColumns</c>; waits on owner question Q-404-1); the facts a confirm close collects and the
 /// Action's regarding member, which the evaluation job does not read yet (hand-off to 409 and 401).</para>
@@ -992,7 +998,9 @@ internal sealed class CompletionActionEnqueuer
 
     /// <summary>
     /// The one claim-and-enqueue of a completion Action (task 403; shared by task 405b's period record): creates the Action under
-    /// <paramref name="key"/>, resumes only <paramref name="recorder"/>'s own verified and unchanged claim, and submits its evaluation.
+    /// <paramref name="key"/>, resumes only <paramref name="recorder"/>'s own verified and unchanged claim, and submits its evaluation. The one place that
+    /// says which refusals are final: only a claim holder that is not verified. A create the server refused is
+    /// <see cref="CompletionRecordState.Unavailable"/> with the create's code, because it can succeed on a retry (uac-r2, 2026-12-23).
     /// </summary>
     private async Task<CompletionRecordResult> ClaimAndEnqueueAsync(
         string key, string recorder, Guid parent, Guid rightId, string typeCode, LocalDate baseDate, EngineEventStamp stamp, string subject,
@@ -1046,9 +1054,8 @@ internal sealed class CompletionActionEnqueuer
 
                 actionEventId = holder.EventId;
                 break;
-            case EngineEventCreateOutcome.Refused:
-                return new CompletionRecordResult(CompletionRecordState.Refused, created.Code);
             default:
+                // A refused create too: a record number collision or an owner an administrator can set does not make the completion final.
                 return new CompletionRecordResult(CompletionRecordState.Unavailable, created.Code);
         }
 
@@ -1378,9 +1385,10 @@ internal sealed class CompletionActionEnqueuer
     /// (condition 5) and the open-block reader: an Action that claims to be the engine's (<see cref="EvaluateActionJobHandler.ClaimsEngine"/>) is
     /// trusted only through K3 (<see cref="EngineEventColumns.ReadEngineRight"/>), and one that fails K3 confirms nothing; a person's Action only
     /// through <see cref="ActionPlanEvaluator.TrustedRightAsync"/> (its intact evaluate run, which its current link must agree with), never its
-    /// link alone, so a re-filed link confirms nothing. Reads app-only; a fault is thrown (the caller retries).
+    /// link alone, so a re-filed link confirms nothing. Reads app-only; a fault is thrown (the caller retries). Task 405b part 2: IP's completion intake
+    /// asks it for the Action of a period's claim.
     /// </summary>
-    private async Task<Guid?> ConfirmedRightOfAsync(Guid actionId, Guid app, CancellationToken ct)
+    internal async Task<Guid?> ConfirmedRightOfAsync(Guid actionId, Guid app, CancellationToken ct)
     {
         var action = await ReadRowAsync(actionId, SourceActionColumns, ct).ConfigureAwait(false);
         if (action is null)

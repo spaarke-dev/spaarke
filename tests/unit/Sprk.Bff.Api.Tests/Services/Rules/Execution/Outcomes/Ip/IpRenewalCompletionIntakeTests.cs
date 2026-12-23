@@ -12,6 +12,7 @@ using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
@@ -45,6 +46,7 @@ public sealed class IpRenewalCompletionIntakeTests
     {
         _ip.Attach(_world.Dataverse);
         AddClaim(Claim, N);
+        ActionIsAbout(Right);
     }
 
     // ── What a raise records and closes ──
@@ -91,6 +93,7 @@ public sealed class IpRenewalCompletionIntakeTests
         result.State.Should().Be(IpRenewalCompletionState.Enqueued);
         (_world.Status(task), _world.Outcome(task)).Should().Be((EventStatusCode.Closed, CompletionOutcomeChoice.Of(Spaarke.Rules.Model.ContentCompletionOutcome.Abandoned)));
         _world.Rows[task].Contains(EventStateColumns.CompletedDate).Should().BeFalse("it was not completed");
+        _world.Rows[task].GetAttributeValue<string>(EngineEventColumns.FieldProvenance).Should().Contain("\"closedOn\":\"2027-01-11\"", "the day it was closed on");
         var action = _world.Rows[result.ActionEventId!.Value];
         action.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn).Should().Be(RenewalReleaseTestData.LapseAction);
         action.GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2027-01-11");
@@ -513,6 +516,8 @@ public sealed class IpRenewalCompletionIntakeTests
         ["a claim whose source Action was deleted"] = (t => With(t.OnlyClaim(), EngineEventColumns.SourceAction, null), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
         ["a claim with a Task's key"] = (t => With(t.OnlyClaim(), EngineEventColumns.IntentKey,
             IntentId.Compute(MissWorld.SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.CreateTask, $"period:{N}")), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
+        ["a claim whose Action is about another right"] = (t => t.ActionIsAbout(Guid.NewGuid()), r => r, IpRenewalCompletionCodes.ClaimRightMismatch),
+        ["a claim whose engine Action is about another right"] = (t => t.EngineActionAbout(Guid.NewGuid()), r => r, IpRenewalCompletionCodes.ClaimRightMismatch),
         ["the release does not hold the claim's rule"] = (t => t._world.ReleaseRead = _ => RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 2), r => r, RenewalPeriodCodes.ActionUnresolved),
         ["the release's Task type is not in the catalog"] = (t => t._world.ReleaseRead = _ => RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 3, dueTaskType: "NO.SUCH.TYPE"), r => r, RenewalPeriodCodes.ActionUnresolved),
         ["the release is not found"] = (t => t._world.ReleaseRead = _ => new ReleaseContentRead(ReleaseContentState.NotFound), r => r, RenewalPeriodCodes.ActionUnresolved),
@@ -532,8 +537,16 @@ public sealed class IpRenewalCompletionIntakeTests
         result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Refused, code));
         NothingWritten(task);
         _log.Entries.Should().ContainSingle().Which.Level.Should().Be(
-            code is IpRenewalCompletionCodes.PeriodNotRecorded or IpRenewalCompletionCodes.NoPeriodClaim ? LogLevel.Error : LogLevel.Warning);
+            LoggedAsErrors.Contains(code) ? LogLevel.Error : LogLevel.Warning, code);
     }
+
+    /// <summary>The refusals that end a raise for good while IP holds the period's outcome: a person has to look, so each is an error.</summary>
+    private static readonly string[] LoggedAsErrors =
+    [
+        "rules.ip_completion.period_not_recorded", "rules.ip_completion.no_period_claim", "rules.ip_completion.renewal_missing", "rules.ip_completion.renewal_untrusted",
+        "rules.ip_completion.paid_date_missing", "rules.ip_completion.due_date_missing", "rules.ip_completion.decision_date_missing",
+        "rules.ip_completion.claim_right_mismatch", "rules.renewal_period.action_unresolved",
+    ];
 
     [Theory(DisplayName = "405b part 2: a raise that comes before IP's record is refused and logged once as an error, with ids and the code; no stored value and nothing of the payload's own")]
     [InlineData(null)]
@@ -606,6 +619,7 @@ public sealed class IpRenewalCompletionIntakeTests
     {
         var later = Guid.Parse("41100000-0000-4000-8000-0000000a0002");
         AddClaim(Guid.NewGuid(), N, source: later, createdOn: new DateTime(2026, 9, 1));
+        _world.Rows[later] = new Entity(EngineEventColumns.Table, later);
         AddClaim(Guid.NewGuid(), N, source: Guid.NewGuid(), createdOn: new DateTime(2026, 12, 1), creator: MissWorld.Person);
         _ip.Paid(N, "2027-01-15");
 
@@ -638,6 +652,10 @@ public sealed class IpRenewalCompletionIntakeTests
     {
         ["the renewal row read faults"] = (t => t._ip.RowFault = new TimeoutException("secret-405"), IpRenewalOutcomeKind.Completed, IpRenewalCompletionCodes.RenewalUnavailable),
         ["the right read faults"] = (t => t._ip.Abandoned(N).RightFault = new TimeoutException("secret-405"), IpRenewalOutcomeKind.Lapsed, IpRenewalCompletionCodes.RightUnavailable),
+        ["the claim's Action read faults"] = (t => t._world.TrustedRight = (_, _) => throw new TimeoutException("secret-405"), IpRenewalOutcomeKind.Completed, IpRenewalCompletionCodes.Unavailable),
+        ["the claim's Action has no confirmed right"] = (t => t._world.TrustedRight = (_, _) => Task.FromResult(ActionTrustedRight.None(ActionEvaluationCodes.RightRunUntrusted)),
+            IpRenewalOutcomeKind.Completed, IpRenewalCompletionCodes.ClaimRightUnconfirmed),
+        ["the claim's Action is not there"] = (t => t._world.Rows.TryRemove(MissWorld.SourceAction, out _), IpRenewalOutcomeKind.Completed, IpRenewalCompletionCodes.ClaimRightUnconfirmed),
         ["the release is still being scanned"] = (t => t._world.ReleaseRead = _ => new ReleaseContentRead(ReleaseContentState.Pending), IpRenewalOutcomeKind.Completed, RenewalPeriodCodes.ReleaseUnavailable),
         ["the release read faults"] = (t => t._world.ReleaseRead = _ => throw new TimeoutException("secret-405"), IpRenewalOutcomeKind.Completed, RenewalPeriodCodes.ReleaseUnavailable),
     };
@@ -655,6 +673,48 @@ public sealed class IpRenewalCompletionIntakeTests
         result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Unavailable, FaultCases[name].Code));
         NothingWritten(task);
         _log.Text.Should().NotContain("secret-405");
+    }
+
+    [Fact(DisplayName = "405b part 2 (uac-r2, 2026-12-23): the right of the claim's Action is asked as for a Task close: an engine Action's own engine right that is the raise's goes through, and one that could not be read goes through once it can be")]
+    public async Task TheClaimsActionRight_ThatAgrees_GoesThrough()
+    {
+        _world.AddTask(Due, member: $"period:{N}/due");
+        _ip.Paid(N, "2027-01-15");
+        _world.TrustedRight = (_, _) => throw new TimeoutException("secret-405");
+        (await RaiseAsync(Raise())).State.Should().Be(IpRenewalCompletionState.Unavailable);
+
+        EngineActionAbout(Right); // its own engine right answers; the evaluate run's is not asked
+        (await RaiseAsync(Raise())).Should().Match<IpRenewalCompletionResult>(r => r.State == IpRenewalCompletionState.Enqueued && r.TasksClosed == 1);
+    }
+
+    [Theory(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): a completion Action whose create was refused (a record number collision, an owner that is not resolved) is Unavailable, though the period's Tasks are closed by then; the same raise again records it once")]
+    [InlineData("record_number_unavailable")]
+    [InlineData("owner_unresolved")]
+    public async Task ARefusedCreate_IsUnavailable_AndTheRepeatRecords(string code)
+    {
+        var task = _world.AddTask(Due, member: $"period:{N}/due").Id;
+        _ip.Paid(N, "2027-01-15");
+        (_world.Creator.Answer, _world.Creator.AnswerCode) = (EngineEventCreateOutcome.Refused, code);
+
+        (await RaiseAsync(Raise())).Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Unavailable, code, null, TasksClosed: 1));
+        _world.Status(task).Should().Be(EventStatusCode.Completed);
+        _world.Submitted.Should().BeEmpty();
+
+        _world.Creator.Answer = null;
+        (await RaiseAsync(Raise())).Should().Match<IpRenewalCompletionResult>(r => r.State == IpRenewalCompletionState.Enqueued && r.TasksClosed == 0);
+        _world.Creator.Created.Should().ContainSingle();
+        _world.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405b part 2 must-not-fire: a completion claim held by a row a person created is refused for good, never Unavailable")]
+    public async Task AnUnverifiedHolder_IsRefusedForGood()
+    {
+        _ip.Paid(N, "2027-01-15");
+        var held = AddClaim(Guid.NewGuid(), N + 9, creator: MissWorld.Person);
+        held[EngineEventColumns.IntentKey] = CompletionActionKey.For(Right, RenewalReleaseTestData.PaidAction, N);
+
+        (await RaiseAsync(Raise())).Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Refused, ExecutorCodes.ClaimHolderUnverified));
+        _world.Submitted.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): a completion claim that is held and whose holder is gone when it is read is Unavailable claim_fault, never already recorded; the same raise again records the Action once")]
@@ -733,6 +793,50 @@ public sealed class IpRenewalCompletionIntakeTests
         (await RaiseAsync(Raise())).Should().Match<IpRenewalCompletionResult>(r => r.State == IpRenewalCompletionState.Enqueued && r.TasksClosed == 1);
     }
 
+    [Theory(DisplayName = "405b part 2 (uac-r2, 2026-12-23): a Task that was deleted, or that the writer refuses, since the rows were read does not stop the raise: the period's other Task closes and its Action is recorded; the refused one is counted under the writer's code, the deleted one is not")]
+    [InlineData("deleted", null)]
+    [InlineData("refused", "engine_write.not_open=1")]
+    public async Task ATaskGoneOrRefusedSinceTheRead_DoesNotStopTheRaise(string change, string? left)
+    {
+        var task = _world.AddTask(Due, member: $"period:{N}/due").Id;
+        var other = _world.AddTask(Due, member: $"period:{N}/grace").Id;
+        _ip.Paid(N, "2027-01-15");
+        _world.OnQuery = query =>
+        {
+            if (query.PageInfo is { Count: > 0 } || !query.Criteria.Conditions.Any(c => c.Values.Contains(task)))
+                return; // the writer's own read of the Task is the next one
+            if (change == "deleted")
+                _world.Rows.TryRemove(task, out _);
+            else
+                _world.Rows[task][EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Closed);
+        };
+
+        var result = await RaiseAsync(Raise());
+
+        (result.State, result.TasksClosed).Should().Be((IpRenewalCompletionState.Enqueued, 1));
+        _world.Status(other).Should().Be(EventStatusCode.Completed);
+        _world.Submitted.Should().ContainSingle();
+        _log.ValuesOf("Left").Should().Equal(left is null ? [] : [left]);
+    }
+
+    [Fact(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): the right's period rows are read to the last page: with the period's claim and an open Task on the second page, the raise closes the Tasks of both pages and records the Action")]
+    public async Task ASecondPageOfRows_IsRead()
+    {
+        var first = _world.AddTask(Due, member: $"period:{N}/due").Id;
+        for (var i = 1; i < IpRenewalCompletionIntake.PageSize; i++)
+            _world.AddTask(Due, member: "period:9/due", status: EventStatusCode.Closed);
+        _world.Rows.TryRemove(Claim, out _);
+        AddClaim(Guid.Parse("40520000-0000-4000-8000-ffffffffff01"), N); // the last in the id order the read asks for
+        var second = _world.AddTask(Due, member: $"period:{N}/grace", id: Guid.Parse("40520000-0000-4000-8000-ffffffffff02")).Id;
+        _ip.Paid(N, "2027-01-15");
+
+        var result = await RaiseAsync(Raise());
+
+        (result.State, result.TasksClosed).Should().Be((IpRenewalCompletionState.Enqueued, 2));
+        (_world.Status(first), _world.Status(second)).Should().Be((EventStatusCode.Completed, EventStatusCode.Completed));
+        _world.Queries.Where(q => q.PageInfo is { Count: > 0 }).Select(q => q.PageInfo.PageNumber).Should().Equal(1, 2);
+    }
+
     [Fact(DisplayName = "405b part 2: more period rows than one read takes is refused, never decided on a part of them")]
     public async Task TooManyRows_IsRefused()
     {
@@ -806,6 +910,7 @@ public sealed class IpRenewalCompletionIntakeTests
     {
         var rig = new RenewalClosureTestRig();
         rig.Rig.Rows[Claim] = ClaimRow(Claim, RenewalClosureTestRig.Period, ClosureTestRig.Right, ClosureTestRig.SourceAction, ClosureTestRig.Engine);
+        rig.Rig.Rows[ClosureTestRig.SourceAction][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, ClosureTestRig.Right);
         var intake = Over(rig);
         var raise = Raise() with { RightId = ClosureTestRig.Right, RenewalId = RenewalClosureTestRig.Renewal };
 
@@ -863,6 +968,14 @@ public sealed class IpRenewalCompletionIntakeTests
 
     private static IpRenewalCompletion WithDesignItem(IpRenewalCompletion raise, Guid item) =>
         raise with { DesignItemId = item, RenewalId = IpRenewalRowId.RowIdOf(raise.RightId, item, raise.PeriodNumber) };
+
+    /// <summary>The claim's Action is a person's, and its evaluate run confirms <paramref name="right"/>.</summary>
+    private void ActionIsAbout(Guid right) => _world.TrustedRight = (_, _) => Task.FromResult(new ActionTrustedRight(right, null, null, "ASSET.GRANT.RECORDED", null));
+
+    /// <summary>The claim's Action is one the engine recorded about <paramref name="right"/>; what an evaluate run says of it does not count.</summary>
+    private void EngineActionAbout(Guid right) => _world.Rows[MissWorld.SourceAction] = EventOutcomeTestData.EngineRow(MissWorld.SourceAction,
+        (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, right)),
+        ("createdby", new EntityReference("systemuser", MissWorld.App)));
 
     private Entity AddClaim(
         Guid id, int period, Guid? right = null, Guid? source = null, DateTime? createdOn = null, Guid? creator = null)

@@ -252,10 +252,13 @@ internal sealed class CompleteTaskTool : McpToolDefinition
                 InvalidTransitionReasonCode,
                 string.IsNullOrWhiteSpace(result.Message) ? "This task cannot be completed from its current status." : result.Message,
                 StatusCodes.Status400BadRequest),
-            // rules-engine task 405b: a renewal Task is completed on the closure route only (REST's 409), or that could not be checked (REST's 503).
+            // rules-engine task 405b: a renewal Task is completed on the closure route only (REST's 409), or that could not be checked (REST's 503). The
+            // capability's text says where it is completed, or that it can't be closed any more; it names no record.
             EventCapabilityStatus.UseClosureRoute => new McpToolError(
                 result.ReasonCode!,
-                "This is a renewal task. Complete it in the docket task list in Spaarke with Close, so its next period is planned.",
+                string.IsNullOrWhiteSpace(result.Message)
+                    ? "This is a renewal task. Complete it in the docket task list in Spaarke with Close, so its next period is planned."
+                    : result.Message,
                 StatusCodes.Status409Conflict),
             EventCapabilityStatus.ClosureRouteCheckUnavailable => new McpToolError(
                 result.ReasonCode!,

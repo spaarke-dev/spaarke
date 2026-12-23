@@ -3761,7 +3761,9 @@ public static class ExternalProjectDataEndpoints
                     : Results.Problem(
                         statusCode: StatusCodes.Status409Conflict,
                         title: Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,
-                        detail: "This renewal task cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.",
+                        detail: Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.ActionIsGone(renewalRefusal)
+                            ? "This renewal task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it."
+                            : "This renewal task cannot be completed here. It is completed inside Spaarke, in the docket task list, with Close.",
                         extensions: new Dictionary<string, object?> { ["errorCode"] = renewalRefusal.RefusalCode });
             }
 

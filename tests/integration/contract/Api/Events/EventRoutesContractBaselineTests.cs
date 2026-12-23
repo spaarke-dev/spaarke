@@ -393,6 +393,28 @@ public sealed class EventRoutesContractBaselineTests
         NotCompleted(host);
     }
 
+    [Theory(DisplayName = "405b must-fire (uac-r2, 2026-12-23): the 409 says where a renewal Task is completed, or, when its Action was deleted, that it can't be closed any more and who can delete it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Complete_ARenewalTask_SaysWhatWorks(bool actionGone)
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        host.Probe.Grant(EventsSet, FirstEvent, AccessRights.Read | AccessRights.Write);
+        host.Events.Setup(e => e.GetEventAsync(FirstEvent, It.IsAny<CancellationToken>())).ReturnsAsync(Event(FirstEvent, "Renewal"));
+        host.RenewalStamps.MemberKeys[FirstEvent] = TestInfrastructure.RenewalStampReads.RenewalDue;
+        if (actionGone)
+            host.RenewalStamps.ActionGone.Add(FirstEvent);
+
+        var observed = await SendAsync(host, Complete(FirstEvent));
+
+        observed.Status.Should().Be(409, observed.Body);
+        var detail = JsonDocument.Parse(observed.Body).RootElement.GetProperty("detail").GetString();
+        detail.Should().Be(actionGone
+            ? "The event was not completed: this renewal task no longer names the Action it came from (deleted or removed), so it can't be closed any more; someone who may delete records can delete it."
+            : "The event was not completed: a renewal task is completed in the docket task list with Close, so that its payment is recorded and its next period is planned.");
+        NotCompleted(host);
+    }
+
     [Theory(DisplayName = "405b must-not-fire: another engine Task completes on this route as before (the general case is #4428)")]
     [InlineData(TestInfrastructure.RenewalStampReads.RenewalInstruction)]
     [InlineData(TestInfrastructure.RenewalStampReads.BlockMember)]

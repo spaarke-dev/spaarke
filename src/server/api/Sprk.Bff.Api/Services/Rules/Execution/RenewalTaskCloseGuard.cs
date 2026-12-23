@@ -53,11 +53,19 @@ internal static class RenewalTaskCloseGuard
     private const string UseClosureRouteReason =
         "a renewal task is completed in the docket task list with Close, so that its payment is recorded and its next period is planned";
 
+    /// <summary>
+    /// The words for a renewal Task that names no source Action any more (Dataverse empties the lookup when the Action is deleted): the closure route refuses
+    /// it too, so this never sends anyone there. The code stays <see cref="UseClosureRouteCode"/>.
+    /// </summary>
+    private const string ActionGoneReason =
+        "this renewal task no longer names the Action it came from (deleted or removed), so it can't be closed any more; someone who may delete records can delete it";
+
     private const string CheckUnavailableReason = "whether this task may be completed here could not be checked; try again";
 
     /// <summary>
     /// Null when <paramref name="eventId"/> may be completed by the asking path (always, with nothing read, while <paramref name="renewals"/> is off);
-    /// otherwise the refusal, and nothing may be written. For a path that has already checked the caller's access to the row.
+    /// otherwise the refusal, and nothing may be written. For a path that has already checked the caller's access to the row. The reason says where the Task
+    /// is completed, or that it cannot be closed any more (<see cref="ActionIsGone"/>).
     /// </summary>
     internal static async Task<RecordOwnerResolution?> RefuseCompletionAsync(
         IGenericEntityService? appOnlyEntities, IOptions<IpRenewalsOptions>? renewals, Guid eventId, ILogger logger, CancellationToken ct)
@@ -66,17 +74,19 @@ internal static class RenewalTaskCloseGuard
         if (renewals is { Value.Enabled: false })
             return null;
 
+        bool actionGone;
         try
         {
             if (appOnlyEntities is null)
                 throw new InvalidOperationException("No app-only entity service is available to read the Task's stamps.");
 
-            var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(RenewalTaskMember.StampColumns), TopCount = 1 };
+            var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet([.. RenewalTaskMember.StampColumns, EngineEventColumns.SourceAction]), TopCount = 1 };
             query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.Equal, eventId);
             var answer = await appOnlyEntities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The read of the Task's stamps gave no answer.");
             if (answer.Entities.FirstOrDefault() is not { } row || !RenewalTaskMember.IsDueOrGraceTask(row))
                 return null;
+            actionGone = (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id ?? Guid.Empty) == Guid.Empty;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -85,7 +95,14 @@ internal static class RenewalTaskCloseGuard
 
         logger.LogInformation("Completing {Entity} {RecordId} refused: a renewal due or grace Task is completed on the closure route ({Code}). Nothing was written.",
             EngineEventColumns.Table, eventId, UseClosureRouteCode);
-        return RecordOwnerResolution.Refused(UseClosureRouteCode, UseClosureRouteReason);
+        return RecordOwnerResolution.Refused(UseClosureRouteCode, actionGone ? ActionGoneReason : UseClosureRouteReason);
+    }
+
+    /// <summary>Whether <paramref name="refusal"/> says that the Task cannot be closed any more, for a path that words its own answer.</summary>
+    internal static bool ActionIsGone(RecordOwnerResolution refusal)
+    {
+        ArgumentNullException.ThrowIfNull(refusal);
+        return string.Equals(refusal.Reason, ActionGoneReason, StringComparison.Ordinal);
     }
 
     /// <summary>

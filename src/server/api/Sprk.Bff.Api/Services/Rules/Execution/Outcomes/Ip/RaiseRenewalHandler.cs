@@ -1,8 +1,10 @@
 using System.Globalization;
 using Microsoft.Extensions.Options;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
@@ -34,11 +36,15 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// <see cref="Codes.UnexpectedOutcome"/>.</para>
 /// <para><b>Idempotent.</b> Two deliveries of one run may both reach <see cref="ApplyAsync"/>. W3's row id is deterministic per (right, design
 /// item, period), a create never overwrites, and a re-send with the same values is AlreadyWritten, so a second delivery writes nothing.</para>
-/// <para><b>Paid by another channel (task 405b part 2, ruling R3.3).</b> A period IP now holds as paid by another channel has no Tasks and no raise from IP,
-/// so <see cref="ApplyAsync"/> records its Completed Action itself, under the run's own Action, keyed by the period, with the period's due date as the base
+/// <para><b>Paid by another channel (task 405b part 2, ruling R3.3).</b> A plan creates no Tasks for a period it plans as paid by another channel, and IP
+/// raises nothing for one W3 wrote so. <see cref="ApplyAsync"/> therefore records its Completed Action itself, under the run's own Action, keyed by the period, with the period's due date as the base
 /// date (<see cref="RecordPaidElsewhereAsync"/>). That evaluation plans the next period. The chain ends: one completion Action per period, and W3 takes no
-/// period above <see cref="IpRenewalRowId.MaxPeriod"/>. A record that cannot be made now is retried like W3's own Unavailable; W3 then answers
-/// AlreadyWritten and the same claim is resumed.</para>
+/// period above <see cref="IpRenewalRowId.MaxPeriod"/>. What IP holds is what its row says (<see cref="IpRenewalRowReader"/>), read after W3 applied: W3
+/// sets the outcome only when it creates the row, so a period written earlier as open stays open, whatever the plan says now. Then W3's answer
+/// stands: nothing is recorded, the code is logged (<see cref="Codes.NotPaidElsewhere"/>), and the period stays an ordinary open one that its own close or
+/// payment completes. The same for a row that is missing or not this application's own. A row that cannot be read, or a record that cannot be made now, is
+/// retried like W3's own Unavailable; W3 then answers AlreadyWritten and the same claim is resumed. On the final delivery it is still
+/// owed (<see cref="OutcomeApplyResult.StillOwed"/>): the run fails, and its re-drive records it.</para>
 /// <para><b>Identity.</b> Background only: this runs inside <c>rules.evaluate</c> as the BFF's managed identity. W3 takes no principal and
 /// records the application as the writer (OQ-2). No new identity, privilege or app user.</para>
 /// <para><b>Gates.</b> No draft form (<see cref="CanDraft"/> false): Auto applies; Draft and Confirm are held for confirmation and Manual is a
@@ -64,19 +70,36 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
         /// <summary>The switch is off, and a caller reached <see cref="ApplyAsync"/> without the registry (defence in depth): refused, W3 not called.</summary>
         public const string SwitchedOff = "rules.exec.ip_renewals_off";
 
+        /// <summary>Paid by another channel: IP's row of the period could not be read, so its completion is not recorded yet: retried.</summary>
+        public const string RowUnavailable = "rules.renewal.row_unavailable";
+
+        /// <summary>Logged only. Paid by another channel: IP has no row of the period. Nothing recorded; W3's answer stands.</summary>
+        public const string RowMissing = "rules.renewal.row_missing";
+
+        /// <summary>Logged only. Paid by another channel: IP's row of the period is not one this application created for this right and period. Nothing recorded;
+        /// W3's answer stands.</summary>
+        public const string RowUntrusted = "rules.renewal.row_untrusted";
+
+        /// <summary>Logged only. The plan says paid by another channel and IP's row holds another outcome, or none yet. Nothing recorded; the row is left as it
+        /// is and W3's answer stands.</summary>
+        public const string NotPaidElsewhere = "rules.renewal.not_paid_elsewhere";
+
         /// <summary>Every code, for the length test.</summary>
-        internal static readonly IReadOnlyList<string> All = [UnexpectedOutcome, SwitchedOff];
+        internal static readonly IReadOnlyList<string> All = [UnexpectedOutcome, SwitchedOff, RowUnavailable, RowMissing, RowUntrusted, NotPaidElsewhere];
     }
 
     private const int NameMaxLength = 200;
 
+    private readonly IGenericEntityService _dataverse;
     private readonly IpRenewalPeriodWriter _writer;
     private readonly CompletionActionEnqueuer _actions;
     private readonly ILogger<RaiseRenewalHandler> _logger;
 
     public RaiseRenewalHandler(
-        IpRenewalPeriodWriter writer, CompletionActionEnqueuer actions, IOptions<IpRenewalsOptions> options, ILogger<RaiseRenewalHandler> logger)
+        IGenericEntityService dataverse, IpRenewalPeriodWriter writer, CompletionActionEnqueuer actions, IOptions<IpRenewalsOptions> options,
+        ILogger<RaiseRenewalHandler> logger)
     {
+        _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _actions = actions ?? throw new ArgumentNullException(nameof(actions));
         IsEnabled = (options ?? throw new ArgumentNullException(nameof(options))).Value.Enabled;
@@ -138,17 +161,47 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
                 request.RunId, intent.IntentId, result.Outcome, answer.Code, request.RightId, result.RenewalId);
         }
 
-        return answer.Applied && intent.PaidOtherChannel == true
-            ? await RecordPaidElsewhereAsync(request, intent, ct).ConfigureAwait(false)
-            : answer;
+        if (!answer.Applied || intent.PaidOtherChannel != true)
+            return answer;
+        try
+        {
+            return await RecordPaidElsewhereAsync(request, intent, answer, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (request.FinalDelivery && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            // A fault of the record or of the queue on the final delivery: still owed like every other one there, so the rest of the plan runs.
+            _logger.LogWarning("[RULES-RENEWAL] run {RunId}: intent {IntentId}: its completion Action is not recorded ({ExceptionType}, {Code}): right={RightId}.",
+                request.RunId, intent.IntentId, ex.GetType().Name, ExecutorCodes.HandlerFault, request.RightId);
+            return OutcomeApplyResult.StillOwed(ExecutorCodes.HandlerFault);
+        }
     }
 
     /// <summary>
-    /// Records the completion Action of a period IP holds as paid by another channel (see the class remarks). Only <see cref="ApplyAsync"/> calls it, after
-    /// the switch and W3. Nothing here undoes W3's row: a refusal names why the period's completion was not recorded.
+    /// Records the completion Action of a period IP holds as paid by another channel (see the class remarks), once IP's own row of the period says so. Only
+    /// <see cref="ApplyAsync"/> calls it, after the switch and W3; when the row does not say so, <paramref name="written"/> (W3's own answer) stands. Nothing
+    /// here changes IP's row.
     /// </summary>
-    private async Task<OutcomeApplyResult> RecordPaidElsewhereAsync(PlanExecutionRequest request, RaiseRenewalIntent intent, CancellationToken ct)
+    private async Task<OutcomeApplyResult> RecordPaidElsewhereAsync(
+        PlanExecutionRequest request, RaiseRenewalIntent intent, OutcomeApplyResult written, CancellationToken ct)
     {
+        var row = await IpRenewalRowReader.ReadAsync(_dataverse, request.RightId, intent.PeriodNumber, await ApplicationIdAsync(ct).ConfigureAwait(false), ct)
+            .ConfigureAwait(false);
+        switch (row.State)
+        {
+            case IpRenewalRowState.Found when row.Outcome == IpFactCodes.OutcomePaidOtherChannel:
+                break;
+            case IpRenewalRowState.Found:
+                return AsWritten(Codes.NotPaidElsewhere);
+            case IpRenewalRowState.Missing:
+                return AsWritten(Codes.RowMissing);
+            case IpRenewalRowState.Untrusted:
+                return AsWritten(Codes.RowUntrusted);
+            default:
+                _logger.LogWarning("[RULES-RENEWAL] run {RunId}: right={RightId}: IP's renewal row could not be read ({ExceptionType}).",
+                    request.RunId, request.RightId, row.FaultType);
+                return NotRecorded(Codes.RowUnavailable, retry: true);
+        }
+
         var action = await _actions.ResolvePeriodActionAsync(
             request.ReleaseId, intent.Rule.RuleKey, intent.Rule.Version, ContentCompletionOutcome.Completed, ct).ConfigureAwait(false);
         if (action.TypeCode is not { } typeCode)
@@ -163,11 +216,33 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
             ? OutcomeApplyResult.Done
             : NotRecorded(recorded.Code ?? Codes.UnexpectedOutcome, recorded.State == CompletionRecordState.Unavailable);
 
+        OutcomeApplyResult AsWritten(string code)
+        {
+            _logger.LogWarning("[RULES-RENEWAL] run {RunId}: intent {IntentId}: IP's row does not say paid by another channel, so no completion Action is recorded ({Code}): right={RightId}.",
+                request.RunId, intent.IntentId, code, request.RightId);
+            return written;
+        }
+
         OutcomeApplyResult NotRecorded(string code, bool retry)
         {
             _logger.LogWarning("[RULES-RENEWAL] run {RunId}: intent {IntentId}: its completion Action is not recorded ({Code}): right={RightId}.",
                 request.RunId, intent.IntentId, code, request.RightId);
-            return retry && !request.FinalDelivery ? throw new RaiseRenewalUnavailableException(code) : OutcomeApplyResult.Refused(code);
+            if (!retry)
+                return OutcomeApplyResult.Refused(code);
+            return request.FinalDelivery ? OutcomeApplyResult.StillOwed(code) : throw new RaiseRenewalUnavailableException(code);
+        }
+    }
+
+    /// <summary>This application's own id, or empty when it cannot be read now (the row reader then answers Unreadable).</summary>
+    private async Task<Guid> ApplicationIdAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return Guid.Empty;
         }
     }
 
@@ -224,8 +299,9 @@ internal sealed class RaiseRenewalHandler : IOutcomeHandler
 /// <summary>
 /// W3 answered Unavailable (a lease held, a read or write that faulted, or the standing hand-off still pending): nothing final happened, so
 /// <see cref="RaiseRenewalHandler"/> throws this and the executor treats it as a handler fault, releases the intent's claim and fails the run
-/// for the job to retry; the re-send finishes what is left. The same when the completion Action of a period paid by another channel cannot be recorded now
-/// (task 405b part 2). Carries IP's code, or the record's; never a message (the executor logs the type only, ADR-015).
+/// for the job to retry; the re-send finishes what is left. The same when IP's row of a period paid by another channel cannot be read, or its completion
+/// Action cannot be recorded, now (task 405b part 2). Carries IP's code, the record's or the handler's; never a message (the executor logs the type only,
+/// ADR-015).
 /// </summary>
 internal sealed class RaiseRenewalUnavailableException : Exception
 {

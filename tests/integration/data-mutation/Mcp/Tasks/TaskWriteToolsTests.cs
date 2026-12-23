@@ -478,6 +478,25 @@ public sealed class TaskWriteToolsTests
         VerifyWrites(host, id, Times.Never());
     }
 
+    [Theory(DisplayName = "405b: the MCP tool says where a renewal Task is completed, and that one without its Action can't be closed any more")]
+    [InlineData(false, "docket task list", "can't be closed any more")]
+    [InlineData(true, "can't be closed any more; someone who may delete records can delete it", "docket task list")]
+    public async Task Complete_ARenewalTask_SaysWhatWorks(bool actionGone, string says, string neverSays)
+    {
+        await using var host = await EventsAuthHost.StartAsync();
+        var (id, _) = WritableEvent(host, EventStatusCode.Open);
+        host.RenewalStamps.MemberKeys[id] = Sprk.Bff.Api.Tests.TestInfrastructure.RenewalStampReads.RenewalDue;
+        if (actionGone)
+            host.RenewalStamps.ActionGone.Add(id);
+        var (capability, request) = CapabilityOver(host);
+
+        var result = await Complete(capability, request(OidOne), new InMemoryTenantCache(), new { taskId = id, idempotencyKey = "c-renewal-words" });
+
+        ReasonOf(result).Should().Be("rules.close.use_closure_route");
+        Body(result).GetProperty("message").GetString().Should().Contain(says).And.NotContain(neverSays);
+        VerifyWrites(host, id, Times.Never());
+    }
+
     [Fact(DisplayName = "405b switch off: the MCP tool completes a renewal due Task as before, and its stamps are never read")]
     public async Task Complete_ARenewalTask_WhileRenewalsAreOff_IsCompleted()
     {

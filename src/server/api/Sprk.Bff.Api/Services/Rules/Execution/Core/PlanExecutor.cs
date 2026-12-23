@@ -67,7 +67,7 @@ internal enum IntentState
     /// <summary>Refused for good: recorded, the plan went on.</summary>
     Refused,
 
-    /// <summary>Faulted: compensated, the run is retried from here.</summary>
+    /// <summary>Faulted, or still owed after the final delivery (task 405c): compensated, the run is retried or re-driven from here.</summary>
     Failed,
 
     /// <summary>After a failed intent: not tried in this delivery.</summary>
@@ -90,8 +90,9 @@ internal enum IntentState
 /// <para><b>Partial state and compensation.</b> A permanent refusal is recorded and the loop goes on. A fault stops the loop: the failing
 /// intent's own effect is compensated and its claim (if this delivery took it) released, so the retry claims it again; intents applied before
 /// it keep their claims (the retry finds them held by this run and calls the idempotent handler again). A check that faulted in the one
-/// server create is a fault, never a refusal. Each intent's state is returned in <see cref="PlanExecutionResult.Intents"/> and
-/// recorded on the run.</para>
+/// server create is a fault, never a refusal. <b>An effect still owed</b> (<see cref="OutcomeApplyResult.StillOwed"/>: it could not be made on the
+/// final delivery) does not stop the loop: its claim is released, every other intent runs, and the execution then fails with its code. Each intent's
+/// state is returned in <see cref="PlanExecutionResult.Intents"/> and recorded on the run.</para>
 /// <para><b>A rule's tier (task 213).</b> A rule whose tier is a draft (migrated, Helios, authored) is applied with its warning
 /// (<see cref="AssuranceText.For"/>) on the row's description, so the Task shows it.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="NullPlanExecutor"/>, the seam task 401 left for this.
@@ -144,6 +145,9 @@ internal sealed class PlanExecutor : IPlanExecutor
         // period's RaiseRenewal intent before its Tasks (member keys "{period}/instruction", "/due", "/grace"); each later intent of the same
         // rule under that period is refused with the period's code and never claimed or created.
         List<(string RuleKey, string Prefix, string Code)>? refusedPeriods = null;
+
+        // Task 405c: the code of the first intent still owed. The loop goes on, and the execution then fails with it.
+        string? owedCode = null;
         for (var index = 0; index < intents.Count; index++)
         {
             ct.ThrowIfCancellationRequested();
@@ -164,20 +168,37 @@ internal sealed class PlanExecutor : IPlanExecutor
                 continue;
             }
 
-            var (failed, outcome) = await RunIntentAsync(request, route, intent, gate, handler, ct).ConfigureAwait(false);
+            var (failed, outcome, owed) = await RunIntentAsync(request, route, intent, gate, handler, ct).ConfigureAwait(false);
             outcomes.Add(outcome);
             if (intent is RaiseRenewalIntent && outcome.State == nameof(IntentState.Refused))
                 (refusedPeriods ??= []).Add((intent.Rule.RuleKey, intent.MemberKey + "/", outcome.Code ?? ExecutorCodes.ClaimRefused));
+            owedCode ??= owed;
             if (failed)
-                return Stop(intents, index, outcomes, outcome.Code ?? ExecutorCodes.HandlerFault);
+                return Stop(intents, index, outcomes, owedCode ?? outcome.Code ?? ExecutorCodes.HandlerFault);
+        }
+
+        if (owedCode is not null)
+        {
+            _logger.LogWarning("[RULES-EXEC] run {RunId}: {Count} intents executed and at least one is still owed ({Code}); the execution fails.",
+                request.RunId, intents.Count, owedCode);
+            return new PlanExecutionResult(PlanExecutionState.Failed, owedCode, outcomes);
         }
 
         _logger.LogInformation("[RULES-EXEC] run {RunId}: {Count} intents executed.", request.RunId, intents.Count);
         return new PlanExecutionResult(PlanExecutionState.Executed, null, outcomes);
     }
 
-    /// <summary>One intent: claim, then apply at its gate. Returns whether the run must stop (a fault) and the intent's outcome.</summary>
-    private async Task<(bool Failed, IntentOutcome Outcome)> RunIntentAsync(
+    /// <summary>
+    /// How one intent ended: whether the run must stop (a fault), its outcome, and the handler's code when the intent is still owed
+    /// (<see cref="OutcomeApplyResult.StillOwed"/>: the loop goes on, then the execution fails).
+    /// </summary>
+    private readonly record struct IntentRun(bool Failed, IntentOutcome Outcome, string? OwedCode)
+    {
+        public static implicit operator IntentRun((bool Failed, IntentOutcome Outcome) run) => new(run.Failed, run.Outcome, null);
+    }
+
+    /// <summary>One intent: claim, then apply at its gate.</summary>
+    private async Task<IntentRun> RunIntentAsync(
         PlanExecutionRequest request, EngineRunRoute route, PlanIntent intent, ContentGate gate, IOutcomeHandler handler, CancellationToken ct)
     {
         var mode = ModeOf(gate, handler);
@@ -251,7 +272,7 @@ internal sealed class PlanExecutor : IPlanExecutor
     /// Applies the intent. Only a delivery that created the claim (<paramref name="ownsClaim"/>) compensates and releases it; a resuming delivery
     /// reports a fault or refusal and leaves the claim and any effect as they are (the retry, or the delivery that owns it, finishes it).
     /// </summary>
-    private async Task<(bool Failed, IntentOutcome Outcome)> ApplyAsync(
+    private async Task<IntentRun> ApplyAsync(
         PlanExecutionRequest request, EngineRunRoute route, OutcomeContext context, IOutcomeHandler handler, OutcomeApplyMode mode, bool ownsClaim,
         CancellationToken ct)
     {
@@ -263,6 +284,15 @@ internal sealed class PlanExecutor : IPlanExecutor
                 return (false, Outcome(context.Intent, context.Gate, applied, null, context.ClaimEventId));
 
             var code = result.Code ?? ExecutorCodes.ClaimRefused;
+            if (result.FailsRun)
+            {
+                // Task 405c: still owed after the final delivery. Released like a fault, so a re-drive claims it again, but the loop goes on, also
+                // when the claim could not be released: the re-drive finds it held by this run and applies it.
+                var released = ownsClaim && await CompensateAsync(request, route, context, handler, ct).ConfigureAwait(false);
+                return new IntentRun(false, Outcome(context.Intent, context.Gate, IntentState.Failed,
+                    ownsClaim && !released ? ExecutorCodes.CompensationFault : code, released ? null : context.ClaimEventId), code);
+            }
+
             if (!ownsClaim)
                 return (false, Outcome(context.Intent, context.Gate, IntentState.Refused, code, context.ClaimEventId));
 

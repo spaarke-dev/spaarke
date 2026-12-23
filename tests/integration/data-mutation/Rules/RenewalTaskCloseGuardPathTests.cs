@@ -206,13 +206,19 @@ public sealed class RenewalTaskCloseGuardPathTests
 
     private async Task<(int Updated, int Failed, IReadOnlyList<string?> Codes)> Push(int status)
     {
+        var (updated, failed, errors) = await PushErrorsAsync(status);
+        return (updated, failed, errors.Select(e => e.ReasonCode).ToList());
+    }
+
+    private async Task<(int Updated, int Failed, IReadOnlyList<PushFieldMappingsError> Errors)> PushErrorsAsync(int status)
+    {
         var (updated, failed, _, errors, _) = await FieldMappingEndpoints.ApplyMappingsToChildRecordsAsync(
             Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping.PermissivePushSourceGate.AllowingEveryChild(),
             _writes.Object, new StampWorld().Restamper,
             [new FieldMappingRuleDto { SourceField = "statuscode", TargetField = "statuscode", SourceFieldType = "OptionSet", TargetFieldType = "OptionSet" }],
             new Dictionary<string, object?> { ["statuscode"] = status },
             Event, new[] { Row }, Person, NullLogger.Instance, CancellationToken.None, appOnlyEntities: App(), renewals: _stamps.Renewals);
-        return (updated, failed, errors.Select(e => e.ReasonCode).ToList());
+        return (updated, failed, errors.ToList());
     }
 
     // ── The re-file core: the browser child routes and the Assistant's update tool ──
@@ -345,6 +351,36 @@ public sealed class RenewalTaskCloseGuardPathTests
         Stored(RenewalStampReads.RenewalDue);
 
         (await RefusalOf(() => OutputMapping(EventStatusCode.Completed)))!.Message.Should().Contain("docket task list").And.Contain("Close");
+    }
+
+    [Theory(DisplayName = "405b must-fire (uac-r2, 2026-12-23): a renewal Task whose Action was deleted is never sent to the docket task list, which refuses it too: every writer says that it can't be closed any more and who can delete it, under the same code; nothing is written")]
+    [InlineData("output mapping")]
+    [InlineData("update record")]
+    [InlineData("push")]
+    [InlineData("re-file core")]
+    public async Task ATaskWhoseActionIsGone_IsNotSentOn(string writer)
+    {
+        Stored(RenewalStampReads.RenewalGrace);
+        _stamps.ActionGone.Add(Row);
+        TheCallerReads(200);
+
+        var (code, text) = writer switch
+        {
+            "output mapping" => Of(await RefusalOf(() => OutputMapping(EventStatusCode.Completed))),
+            "update record" => Of(await RefusalOf(() => UpdateRecord(EventStatusCode.Completed))),
+            "push" => await PushedAsync(),
+            _ => await RefiledAsync(),
+        };
+
+        code.Should().Be(RenewalTaskCloseGuard.UseClosureRouteCode);
+        text.Should().Contain("no longer names the Action it came from (deleted or removed)").And.Contain("can't be closed any more")
+            .And.Contain("someone who may delete records can delete it").And.NotContain("docket task list");
+        Written.Should().BeFalse();
+
+        static (string?, string?) Of(RecordOwnerUnresolvedException? refusal) => (refusal?.RefusalCode, refusal?.Message);
+        async Task<(string?, string?)> RefiledAsync() =>
+            (await Refile($$"""{ "statuscode": {{EventStatusCode.Completed}} }""", App())).OwnerRefusal is { } refusal ? (refusal.RefusalCode, refusal.Reason) : default;
+        async Task<(string?, string?)> PushedAsync() => (await PushErrorsAsync(EventStatusCode.Completed)).Errors.Select(e => (e.ReasonCode, e.Error)).Single();
     }
 
     // ── The HTTP answer of a writer's refusal ──

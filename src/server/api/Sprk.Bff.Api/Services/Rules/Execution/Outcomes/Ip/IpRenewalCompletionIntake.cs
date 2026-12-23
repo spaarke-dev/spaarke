@@ -132,6 +132,12 @@ internal static class IpRenewalCompletionCodes
     /// daily check and a person can find it.</summary>
     internal const string NoPeriodClaim = "rules.ip_completion.no_period_claim";
 
+    /// <summary>The period's claim row names this right, and the Action it was raised under is about another one.</summary>
+    internal const string ClaimRightMismatch = "rules.ip_completion.claim_right_mismatch";
+
+    /// <summary>The right of the Action the period was raised under cannot be confirmed now: raise it again.</summary>
+    internal const string ClaimRightUnconfirmed = "rules.ip_completion.claim_right_unconfirmed";
+
     /// <summary>The right has more renewal rows than one read takes.</summary>
     internal const string TooManyRows = "rules.ip_completion.too_many_rows";
 
@@ -158,7 +164,7 @@ internal static class IpRenewalCompletionCodes
     [
         SwitchedOff, InvalidRequest, ContractUnsupported, DesignItemUnsupported, RenewalMismatch, RenewalMissing, RenewalUntrusted, RenewalUnavailable,
         PeriodNotRecorded, PeriodNotPaid, PeriodPaid, PeriodNotAbandoned, PaidDateMissing, DueDateMissing, DecisionDateMissing,
-        RightNotClosed, RightUnavailable, NoPeriodClaim, TooManyRows, TaskChanged, Unavailable, RowUntrusted, RowUnbound, RowPending,
+        RightNotClosed, RightUnavailable, NoPeriodClaim, ClaimRightMismatch, ClaimRightUnconfirmed, TooManyRows, TaskChanged, Unavailable, RowUntrusted, RowUnbound, RowPending,
     ];
 }
 
@@ -171,8 +177,10 @@ internal static class IpRenewalCompletionCodes
 /// (right, period), IP's own row of that period (<see cref="IpRenewalRowReader"/>: its outcome is paid for Completed and Abandoned for a lapse; the right
 /// is Closed for Lapsed), and the period's own claim row.
 /// That row (the RaiseRenewal intent's, <c>period:{n}</c>) must be an engine row this application created for nobody, about this right, whose intent key is
-/// the RaiseRenewal intent id of its Action, rule and member key; the latest of several is taken. The Action type comes from the release that row is stamped
-/// with. The base date is the one IP's row holds for its outcome (<see cref="BaseDateOf"/>), so a late raise never moves it; without it the raise is refused.</para>
+/// the RaiseRenewal intent id of its Action, rule and member key; the latest of several is taken. The right its Action is about must be this right too
+/// (<see cref="CompletionActionEnqueuer.ConfirmedRightOfAsync"/>), as for a Task close. The Action type comes from the release that row is
+/// stamped with. The base date is the one IP's row holds for its outcome (<see cref="BaseDateOf"/>), so a late raise never moves it; without it the raise is
+/// refused.</para>
 /// <para><b>What it closes (ruling R4).</b> The period's open Tasks (instruction, due, grace) of this right, or for Lapsed every open period Task of the
 /// right: Completed for Completed, Abandoned for a lapse. A row that is not trusted, not bound by its intent key or held for confirmation is left as it is
 /// and counted under a code. Each write is conditional on the version read here, by the application as the system actor, never a delete.</para>
@@ -257,6 +265,13 @@ internal class IpRenewalCompletionIntake
                 return Ended(raise, IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.TooManyRows));
             if (ClaimOf(rows, raise, app) is not { } claim)
                 return Ended(raise, IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.NoPeriodClaim));
+
+            // uac-r2 (2026-12-23): the claim's own right and its Action's must agree, as for a Task close; a read that faults is the catch below.
+            var actionRight = await _actions.ConfirmedRightOfAsync(claim.SourceAction, app, ct).ConfigureAwait(false);
+            if (actionRight is null)
+                return Ended(raise, IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.ClaimRightUnconfirmed));
+            if (actionRight != raise.RightId)
+                return Ended(raise, IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.ClaimRightMismatch));
 
             var outcome = raise.OutcomeKind == IpRenewalOutcomeKind.Completed ? ContentCompletionOutcome.Completed : ContentCompletionOutcome.Abandoned;
             var action = await _actions.ResolvePeriodActionAsync(claim.Stamp.ReleaseId, claim.Stamp.RuleKey, claim.Version, outcome, ct).ConfigureAwait(false);
@@ -478,10 +493,21 @@ internal class IpRenewalCompletionIntake
 
     private static void Count(SortedDictionary<string, int> left, string code) => left[code] = left.GetValueOrDefault(code) + 1;
 
+    /// <summary>
+    /// The refusals logged as errors: IP holds the period's outcome, and the same raise is not accepted as the rows are now, so a person has to look (the
+    /// daily check finds the period by the logged right and period). Every other refusal, and every retry, is a warning.
+    /// </summary>
+    private static readonly string[] EndForGood =
+    [
+        IpRenewalCompletionCodes.PeriodNotRecorded, IpRenewalCompletionCodes.NoPeriodClaim, IpRenewalCompletionCodes.RenewalMissing, IpRenewalCompletionCodes.RenewalUntrusted,
+        IpRenewalCompletionCodes.PaidDateMissing, IpRenewalCompletionCodes.DueDateMissing, IpRenewalCompletionCodes.DecisionDateMissing,
+        IpRenewalCompletionCodes.ClaimRightMismatch, RenewalPeriodCodes.ActionUnresolved,
+    ];
+
     private IpRenewalCompletionResult Ended(IpRenewalCompletion raise, IpRenewalCompletionResult result)
     {
         var level = result.State is not (IpRenewalCompletionState.Refused or IpRenewalCompletionState.Unavailable) ? LogLevel.Information
-            : result.Code is IpRenewalCompletionCodes.PeriodNotRecorded or IpRenewalCompletionCodes.NoPeriodClaim ? LogLevel.Error
+            : EndForGood.Contains(result.Code) ? LogLevel.Error
             : LogLevel.Warning;
         _logger.Log(level,
             "[RULES-IP-COMPLETION] raise {RaiseKey}: {State} ({Code}): right={RightId} period={Period} action={ActionEventId}, {TasksClosed} Task(s) closed.",

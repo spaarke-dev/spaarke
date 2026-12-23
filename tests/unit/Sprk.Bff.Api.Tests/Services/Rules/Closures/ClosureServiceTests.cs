@@ -286,8 +286,54 @@ public sealed class ClosureServiceTests
 
         refused.Refusal!.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
         refused.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletionNotEnqueued);
+        refused.Refusal.ReasonCode.Should().Be("record_number_unavailable");
         again.Value!.Repeated.Should().BeTrue();
         _rig.Submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "409c must-not-fire: a completion claim held by a row that is not verified keeps the 503 retry answer: it is the one refusal of the enqueuer an administrator can correct while the Task stays closed")]
+    public async Task UnverifiedCompletionHolder_KeepsTheRetryAnswer()
+    {
+        _rig.Claims.HoldersUnverified = true;
+        _rig.FailJobs = true;
+        await CloseAsync(ClosureTestRig.TaskA); // the claim is there now
+        _rig.FailJobs = false;
+
+        var refusal = (await CloseAsync(ClosureTestRig.TaskA)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((503, ClosureCodes.CompletionNotEnqueued, "rules.exec.claim_holder_unverified"));
+        _rig.Submitted.Should().BeEmpty();
+    }
+
+    // ── uac-r2 (2026-12-23): a write that ended without an answer ──
+
+    [Theory(DisplayName = "405b must-fire (uac-r2, 2026-12-23): a write that ends without an answer is 503 close_unconfirmed, which never says the Task was not closed; the same close again closes it once and records its completion once, whether or not the write went through")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWriteWithNoAnswer_IsUnconfirmed_AndTheRepeatFinishesOnce(bool wentThrough)
+    {
+        Action noAnswer = () => throw new TimeoutException("the write timed out");
+        (_rig.OnWritten, _rig.OnWriting) = (wentThrough ? noAnswer : null, wentThrough ? null : noAnswer);
+        var request = ClosureTestRig.Request(completedDate: new DateOnly(2027, 1, 15));
+
+        var refusal = (await CloseAsync(ClosureTestRig.TaskA, request)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode, refusal.Detail).Should().Be(
+            (503, "rules.closure.close_unconfirmed", "We couldn't confirm that the task was closed. Try again; it won't be closed twice."));
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(wentThrough ? EventStatusCode.Completed : EventStatusCode.Open);
+        _rig.Claims.Rows.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+        (_rig.OnWritten, _rig.OnWriting) = (null, null);
+
+        var again = (await CloseAsync(ClosureTestRig.TaskA, request)).Value!;
+        var third = (await CloseAsync(ClosureTestRig.TaskA, request)).Value!;
+
+        (again.Repeated, again.Completion).Should().Be((wentThrough, nameof(CompletionRecordState.Enqueued)));
+        third.Repeated.Should().BeTrue();
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Completed);
+        _rig.Writes.Should().ContainSingle("it is closed once");
+        _rig.Claims.Rows.Should().ContainSingle("its completion is recorded once");
+        _rig.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("and evaluated once");
     }
 
     [Fact(DisplayName = "409c must-fire: a Task re-pointed between the caller's check and the write is 409 row_changed and stays open")]
@@ -582,7 +628,7 @@ public sealed class ClosureServiceTests
     private void SourceActionDeleted(ClosureResult result)
     {
         (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((422, ClosureCodes.SourceActionDeleted));
-        result.Refusal.Detail.Should().Be("The Action this Task belongs to was deleted, so the Task cannot be closed here.");
+        result.Refusal.Detail.Should().Be("This task no longer names the Action it came from (deleted or removed). It can't be closed any more; someone who may delete records can delete it.");
         NothingWritten();
     }
 
@@ -1088,6 +1134,7 @@ public sealed class ClosureServiceTests
         var other = await CloseAsync(ClosureTestRig.TaskA, ClosureTestRig.Request(completedDate: new DateOnly(2027, 1, 10)));
         other.Refusal!.Status.Should().Be(StatusCodes.Status409Conflict);
         other.Refusal.ErrorCode.Should().Be(ClosureCodes.CompletedDateMismatch);
+        other.Refusal.Detail.Should().Be("This Task is already closed, with another completion date. This attempt changed nothing.");
         _rig.Claims.Rows.Should().BeEmpty("a retry naming another date records nothing");
 
         var retry = await CloseAsync(ClosureTestRig.TaskA);

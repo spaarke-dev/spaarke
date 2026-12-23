@@ -46,7 +46,8 @@ internal readonly record struct IpRenewalRowRead(
 /// <para>Read app-only at the id the engine's own write gave the row. It counts only when this application created it for nobody, at that id, about this
 /// right (<see cref="IpRenewalDecisionRules.TrustedPeriod"/>, W5's own check). The one engine file that names W5 columns: the outcome, the paid date and the
 /// decision time, read and never written (<c>IpRenewalW5ColumnGuardTests</c>); the office zone W3 stored likewise
-/// (<c>IpRenewalOfficeZoneColumnGuardTests</c>). Its callers are pinned there too: the close, which uses the outcome only, and the completion intake.</para>
+/// (<c>IpRenewalOfficeZoneColumnGuardTests</c>). Its callers are pinned there too: the close and the RaiseRenewal handler, which use the outcome
+/// only, and the completion intake.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the close held this read as a private method. (2) Extension: it is that method,
 /// moved here so that the intake judges a period by the same rules. (3) Cost of doing nothing: two copies of one trust check.</para>
 /// </remarks>

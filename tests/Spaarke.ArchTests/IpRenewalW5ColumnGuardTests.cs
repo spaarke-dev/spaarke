@@ -28,7 +28,7 @@ namespace Spaarke.ArchTests;
 /// may take more than the state and the outcome from it, is pinned below from the compiled IL.</item>
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a new file naming a column, in each form; W3 naming a second
-/// W5 column; the engine's reader naming a fourth column, or one of its three in anything but a read; a type outside the two callers that reads the row, or takes
+/// W5 column; the engine's reader naming a fourth column, or one of its three in anything but a read; a type outside the three callers that reads the row, or takes
 /// one of its dates or its zone) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
 /// are in the renewal's <c>WriterOnlyColumns</c> and <c>MappingProtectedColumns</c> (uac-r2 U5).
 /// </remarks>
@@ -48,7 +48,7 @@ public sealed class IpRenewalW5ColumnGuardTests
         ["src/server/api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs"] = All(),
         // Rules-engine task 405b (uac-r2 rulings of 2026-12-22, items 3 and 6): how one period ended and when it was paid or decided, from IP's own row of that right
-        // and period, for the close of a renewal Task and for IP's completion raise. A read; the write stays W5's (IpRenewalDecisionWriterCallerGuardTests).
+        // and period, for the close of a renewal Task, for IP's completion raise and for a period the plan says is paid by another channel. A read; the write stays W5's (IpRenewalDecisionWriterCallerGuardTests).
         ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Ip/IpRenewalRowReader.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome", "sprk_paidon", "sprk_decidedon" },
     };
 
@@ -191,7 +191,8 @@ public sealed class IpRenewalW5ColumnGuardTests
     }
 
     /// <summary>The types that may read a period's row, and the ones among them that may take more of it than <see cref="ForEveryReader"/>.</summary>
-    private static readonly Type[] RowReaders = [typeof(ClosureService), typeof(IpRenewalCompletionIntake)], DateReaders = [typeof(IpRenewalCompletionIntake)];
+    private static readonly Type[] RowReaders = [typeof(ClosureService), typeof(IpRenewalCompletionIntake), typeof(RaiseRenewalHandler)],
+        DateReaders = [typeof(IpRenewalCompletionIntake)];
 
     /// <summary>What each reader may take from the row: never a date or the zone.</summary>
     private static readonly string[] ForEveryReader = ["get_State", "get_Outcome", "get_FaultType"];
@@ -206,14 +207,14 @@ public sealed class IpRenewalW5ColumnGuardTests
                 : null)
             .OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
 
-    [Fact(DisplayName = "Rules-engine task 405b: only the close and IP's completion intake read a period's row through the engine's reader, and only the intake takes a date or the office zone from it")]
-    public void OnlyTheCloseAndTheIntake_ReadThePeriodsRow()
+    [Fact(DisplayName = "Rules-engine task 405b: only the close, IP's completion intake and the RaiseRenewal handler read a period's row through the engine's reader, and only the intake takes a date or the office zone from it")]
+    public void OnlyTheCloseTheIntakeAndTheHandler_ReadThePeriodsRow()
     {
         var types = typeof(Program).Assembly.GetTypes();
 
         Assert.Empty(ReaderUsesOutside(types));
 
-        // The scan sees both allowed callers, so an empty answer is not a blind one.
+        // The scan sees every allowed caller, so an empty answer is not a blind one.
         var callers = IlCallScan.MethodReferences(types).Where(r => r.Target.DeclaringType == typeof(IpRenewalRowReader)).Select(r => IlCallScan.Outermost(r.Caller)).ToHashSet();
         Assert.True(callers.SetEquals(RowReaders), "Callers found: " + string.Join(", ", callers.Select(c => c.Name)));
     }

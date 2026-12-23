@@ -1132,7 +1132,9 @@ public sealed class RenewalClosureTests
         }
 
         // The test's own limit, as in AStepThatHangs_EndsAtTheLimit.
-        (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15)).WaitAsync(TimeSpan.FromSeconds(30))).Refusal!.Status.Should().Be(503);
+        var stopped = (await _r.CloseAsync(DueTask, on: new DateOnly(2027, 1, 15)).WaitAsync(TimeSpan.FromSeconds(30))).Refusal!;
+        stopped.Status.Should().Be(503);
+        (stopped.ErrorCode == ClosureCodes.CloseUnconfirmed).Should().Be(point == "the write's own answer", "every later step knows that the Task was closed");
 
         _r.Rig.Status(DueTask).Should().Be(EventStatusCode.Completed, "the close is kept");
         _r.Record(DueTask)!.Status.Should().Be(RulesRunStatus.Completed);

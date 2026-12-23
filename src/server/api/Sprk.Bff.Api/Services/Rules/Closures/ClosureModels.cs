@@ -35,6 +35,12 @@ internal static class ClosureCodes
     /// <summary>Decision B2 (409a, 2026-12-11): the server cannot confirm the right the close names is the Task's own (no right source yet).</summary>
     internal const string Unavailable = "rules.closure.unavailable";
 
+    /// <summary>
+    /// Task 405b: the close's write ended without an answer (a timeout), so whether the Task was closed is not known here. The same close again finds out:
+    /// it closes a Task that is still open, and finishes one that was closed. It never closes it twice.
+    /// </summary>
+    internal const string CloseUnconfirmed = "rules.closure.close_unconfirmed";
+
     /// <summary>Decision 2: the close was written but its completion Action was not enqueued. Closing the same Task with the same outcome again retries it.</summary>
     internal const string CompletionNotEnqueued = "rules.closure.completion_not_enqueued";
 
@@ -78,7 +84,7 @@ internal static class ClosureCodes
     internal const string StampMismatch = "rules.closure.stamp_mismatch";
 
     /// <summary>
-    /// Task 405b: the Action an engine Task belongs to was deleted, so the Task is not closed here: the close asks the caller's rights on that Action.
+    /// Task 405b: an engine Task no longer names the Action it came from, so the Task is not closed here: the close asks the caller's rights on that Action.
     /// Dataverse empties the Task's source Action when the Action is deleted, so the Task's own row says it (<c>EngineTaskOrigin.LostItsAction</c>); an
     /// Action deleted between the caller's check and the origin check is the other case. An Action id the caller's check does not find stays
     /// <see cref="SourceActionNotWritable"/>. Nothing is written.
