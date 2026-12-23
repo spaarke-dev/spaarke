@@ -25,8 +25,6 @@
 // writers, the safety net in the existing SecureRootInheritanceJob (ADR-036: no new job, no timer). No package, endpoint,
 // interface or DI registration; one Dataverse column (scripts/Set-AccessInheritanceSchema.ps1).
 
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -363,7 +361,7 @@ internal sealed record AccessInheritance(
 
     /// <summary>The column (Multiple lines of text) on <c>sprk_workassignment</c> and <c>sprk_project</c> (field-secured), and on
     /// <c>sprk_document</c> (task 189; not secured, see the remarks).</summary>
-    internal const string Column = "sprk_accessinheritance";
+    internal const string Column = Spaarke.Dataverse.Invariants.RecordColumnSets.DocumentAccessRecordColumn;
 
     /// <summary>
     /// Task 175 fix round (verifier F1-1): a caller-supplied write that names <see cref="Column"/> — the record of what is
@@ -377,27 +375,14 @@ internal sealed record AccessInheritance(
     internal static bool IsNamedIn(IEnumerable<KeyValuePair<string, object?>> writes) =>
         writes.Any(w => string.Equals(SecureRootInheritance.NormalizeColumn(w.Key), Column, StringComparison.OrdinalIgnoreCase));
 
-    private const int Version = 1;
-
-    private static readonly JsonSerializerOptions Json = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
-    };
-
-    /// <summary>
-    /// The stored shape. Owner round 122: <c>ownProvisional</c> is written only when true, so every other record's text is
-    /// unchanged; a record without it reads as not provisional. The version stays 1 (why: <see cref="Parse"/>).
-    /// </summary>
-    private sealed record Stored(
-        int V, IReadOnlyList<string>? Parents, bool FloorSecure, int FloorPermission, bool OwnSecure, int? OwnPermission,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OwnProvisional,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool OwnUntilReturn = false);
-
     /// <summary>The column's text. Task 021b: <c>ownUntilReturn</c> is written only when true, as <c>ownProvisional</c> is.</summary>
-    internal string Serialize() =>
-        JsonSerializer.Serialize(
-            new Stored(Version, Parents, FloorSecure, FloorPermission, OwnSecure, OwnPermission, OwnProvisional, OwnUntilReturn), Json);
+    /// <remarks>Data-onboarding task 015 slice 4d-3: the stored shape is the shared
+    /// <see cref="Spaarke.Dataverse.Invariants.AccessInheritanceText"/>, the one writer and reader of the text.</remarks>
+    internal string Serialize()
+    {
+        return Spaarke.Dataverse.Invariants.AccessInheritanceText.Write(new Spaarke.Dataverse.Invariants.AccessInheritanceFacts(
+            Parents, FloorSecure, FloorPermission, OwnSecure, OwnPermission, OwnProvisional, OwnUntilReturn));
+    }
 
     /// <summary>The record in <paramref name="text"/>: <c>(null, false)</c> when there is none yet, <c>(null, true)</c> when it
     /// cannot be read (never guessed at — the caller loosens nothing).</summary>
@@ -409,29 +394,12 @@ internal sealed record AccessInheritance(
     /// </remarks>
     internal static (AccessInheritance? Value, bool Unreadable) Parse(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text))
-            return (null, false);
-        try
-        {
-            var stored = JsonSerializer.Deserialize<Stored>(text, Json);
-            if (stored is null || stored.V != Version || stored.Parents is null
-                || SecureRootInheritance.RankOf(stored.FloorPermission) < 0
-                || (stored.OwnPermission is { } own && SecureRootInheritance.RankOf(own) < 0))
-                return (null, true);
-
-            // Task 021b: the until-return marker exists only on an own Restricted, never with the provisional one (its factory
-            // writes exactly that). Any other shape was not written by the BFF: unreadable, so the row is only ever raised.
-            if (stored.OwnUntilReturn
-                && (stored.OwnProvisional || stored.OwnPermission != InheritedAccessPermission.Restricted))
-                return (null, true);
-            return (new AccessInheritance(stored.Parents, stored.FloorSecure, stored.FloorPermission, stored.OwnSecure,
+        var (stored, unreadable) = Spaarke.Dataverse.Invariants.AccessInheritanceText.Parse(text);
+        return stored is null
+            ? (null, unreadable)
+            : (new AccessInheritance(stored.Parents, stored.FloorSecure, stored.FloorPermission, stored.OwnSecure,
                 stored.OwnPermission)
             { OwnProvisional = stored.OwnProvisional, OwnUntilReturn = stored.OwnUntilReturn }, false);
-        }
-        catch (JsonException)
-        {
-            return (null, true);
-        }
     }
 
     /// <summary>Same facts (the parent list compared as a set), including the provisional marker (owner round 122) and the
@@ -710,21 +678,10 @@ public sealed partial class SecureRootInheritance
         EffectiveRootFlags.RestrictedThroughFilingAsync(_dataverse, _logger, table, recordId, ct);
 
     /// <summary>The Access Permission option for a rank (Restricted 2 / Limited 1 / Standard 0).</summary>
-    internal static int PermissionOf(int rank) => rank switch
-    {
-        2 => InheritedAccessPermission.Restricted,
-        1 => InheritedAccessPermission.Limited,
-        _ => InheritedAccessPermission.Standard,
-    };
+    internal static int PermissionOf(int rank) => Spaarke.Dataverse.Invariants.AccessPermissionLevels.LevelOf(rank);
 
     /// <summary>An Access Permission's rank; null is Standard; an unknown option is -1 (never ranked by guess).</summary>
-    internal static int RankOf(int? value) => value switch
-    {
-        null or InheritedAccessPermission.Standard => 0,
-        InheritedAccessPermission.Limited => 1,
-        InheritedAccessPermission.Restricted => 2,
-        _ => -1,
-    };
+    internal static int RankOf(int? value) => Spaarke.Dataverse.Invariants.AccessPermissionLevels.RankOf(value);
 
     /// <summary>The floor a record's parents set: secure if any ancestor is, and the most restrictive rank through them.</summary>
     internal static (bool Secure, int Rank) FloorOf(SecureParentsAnswer ancestry) =>

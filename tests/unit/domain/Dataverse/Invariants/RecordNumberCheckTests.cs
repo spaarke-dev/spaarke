@@ -617,6 +617,9 @@ internal static class RecordNumberFixture
     /// <summary>A loader that finds no record holding any number.</summary>
     public static IReferenceFactLoader NoNumberTaken => new TakenLoader(new Dictionary<RecordNumberKey, RecordNumberHolders>());
 
+    /// <summary>A loader that answers Standard for every record asked, for a test of another row that files under one.</summary>
+    public static IReferenceFactLoader EveryParentStandard => new StandardLoader();
+
     /// <summary>The registry over every entry, with <see cref="NoNumberTaken"/>.</summary>
     public static RecordInvariantRegistry Registry { get; } = new(RecordInvariants.Entries, [NoNumberTaken]);
 
@@ -675,6 +678,16 @@ internal static class RecordNumberFixture
         }
 
         throw new InvalidOperationException("No repository root above " + AppContext.BaseDirectory);
+    }
+
+    private sealed class StandardLoader : ReferenceFactLoader<InheritedPermissionKey, InheritedPermission>
+    {
+        public override ReferenceFactKind<InheritedPermissionKey, InheritedPermission> Kind => InheritedPermission.Fact;
+
+        protected override Task<IReadOnlyDictionary<InheritedPermissionKey, InheritedPermission>> LoadAsync(
+            IReadOnlyCollection<InheritedPermissionKey> keys, InvariantWriteContext context, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<InheritedPermissionKey, InheritedPermission>>(
+                keys.ToDictionary(k => k, _ => InheritedPermission.FromTops([AccessPermissionLevels.Standard])));
     }
 
     /// <summary>A <see cref="RecordNumberCheck.RecordNumberTaken"/> loader over a fixed set of holders; it records the keys asked.</summary>
