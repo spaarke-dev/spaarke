@@ -25,7 +25,7 @@
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
 ## Waiting for a peer (I check only the fix diff)
-- Rules 405b part 2: both passes done on bba0a9099e; read the one fix commit, then AGREE with ArchTests and size.
+- Rules 405b part 2: fix commit e8577eea95 (range bba0a9099e..e8577eea95) being read: enqueuer, intake, executor StillOwed, client texts are fine; left: end of RaiseRenewalHandler and the write catch in ClosureService. ArchTests 3,983/0 and size 45,124,755 in. Then AGREE to local_4d54f7e0.
 - Rules: `RuleMatcher.cs` as resolved in the merge of 405i/405t with 405k.
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
 - Rules 405n: the conflict texts already in base 9fabe1bed0 are read when the final heads of 405b part 2, 405f and 405i are merged in (compare with a clean merge).
