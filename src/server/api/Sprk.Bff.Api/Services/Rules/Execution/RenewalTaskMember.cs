@@ -1,5 +1,7 @@
 using System.Globalization;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Plans;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution;
 
@@ -35,6 +37,18 @@ internal static class RenewalTaskMember
 
     /// <summary>The period of the RaiseRenewal intent's own member key, <c>period:{n}</c> (its claim row), or null for any other key, a Task's included.</summary>
     internal static int? ClaimPeriodOf(string? memberKey) => Read(memberKey) is { Part: null } key ? key.Period : null;
+
+    /// <summary>
+    /// Task 405n: the renewal period <paramref name="intent"/> is a part of, or null for any other intent: the period a RaiseRenewal intent raises, or the
+    /// period of a Task of it (instruction, due, grace, or the do-not-pay record).
+    /// </summary>
+    internal static int? PeriodOf(PlanIntent intent) => intent switch
+    {
+        RaiseRenewalIntent raise => raise.PeriodNumber,
+        CreateTaskIntent { EventKind: PlanEventKind.Task } task when TaskPeriodOf(task.MemberKey) is { } period => period,
+        CreateTaskIntent { EventKind: PlanEventKind.Task } task when CycleMemberKeys.IsDoNotPayRecord(task.MemberKey) => Read(task.MemberKey)?.Period,
+        _ => null,
+    };
 
     private static (int Period, string? Part)? Read(string? memberKey)
     {

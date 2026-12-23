@@ -11,7 +11,10 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 /// <see cref="RaiseRenewalHandler"/> (W3), <c>ClosureService.RecordRenewalPaidAsync</c> (the W5 outcome entry) and
 /// <see cref="EngineRenewalTaskConfirmation"/>. <see cref="IpRenewalCompletionIntake"/> reads it too, and <see cref="RaiseRenewalHandler"/>'s check also covers
 /// the completion Action it records for a period paid by another channel.</para>
-/// <para><b>Not behind it:</b> the Closed-right skip and the claim-holder checks of task 405a.</para>
+/// <para><b>Also read by</b> <c>RenewalInputsReader.Decides</c> (task 405n): while the flag is off the comparison of a renewal plan's inputs holds back no Task and
+/// asks for no retry; it is shown for review.</para>
+/// <para><b>Not behind it:</b> the Closed-right skip and the claim-holder checks of task 405a, and task 405n's lease per right and look-up of the Tasks a
+/// period already has.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>MissSweepOptions</c> (another feature's flag) and the tenant
 /// <c>killSwitches</c> (settings data, not a deployment gate). (2) Extension: neither can stop W3 for one environment without stopping
 /// something else. (3) Cost of doing nothing: any DEV build of master calls W3 before the review and field security it waits for.</para>

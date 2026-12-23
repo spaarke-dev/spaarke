@@ -235,6 +235,20 @@ public class IpFactReadModelTests
 
         // rules-engine-r1 405k: a fact added to the contract needs a decision whether the daily renewal check's fingerprint covers it.
         read.Facts.Names.Should().BeSubsetOf(RenewalInputsFingerprint.Facts.Keys);
+
+        // 405n: and every fact it covers is in the document, or a renewal write would wait for one that never comes.
+        var fingerprint = RenewalInputsFingerprint.Compute(new RenewalFingerprintInput
+        {
+            Slot = "ANY",
+            ReleaseContentHash = "sha256:" + new string('1', 64),
+            Period = 1,
+            Facts = read.Facts,
+            RecordedDate = null,
+            PeriodOutcome = RenewalPeriodOutcome.NoOutcome,
+            History = RenewalHistory.Of([]),
+            ParentHistoryUnreadable = false,
+        });
+        (fingerprint.Value is not null, fingerprint.NotReadable).Should().Be((true, (string?)null));
     }
 
     [Fact]

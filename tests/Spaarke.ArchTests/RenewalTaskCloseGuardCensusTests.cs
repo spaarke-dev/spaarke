@@ -53,6 +53,7 @@ public class RenewalTaskCloseGuardCensusTests
         ("EngineEventCreator.AddClosed", "Create only: the body of a new row (task 405c's do-not-pay record), and it refuses the Completed outcome.",
             null),
         ("CommunicationCreateTaskApplyService.StatusMappings", "Sets the status of the Task this service has just created, never of an engine Task.", null),
+        ("EngineEventCreator.AddClosed", "Create only: the columns of a new row the engine creates closed, a do-not-pay record (task 405c).", null),
         ("RecordCreationService.CreateAsync", "Create only: the row is new, and a renewal Task is raised by the engine.", null),
         ("InvoiceFamilyCoreRecordGuard.UpdateExistingAsync", NotAnEvent + "an invoice, its lines or its documents.", null),
         ("InvoiceFamilyLockedWrite.PatchAsCallerAsync", NotAnEvent + "an invoice or a record of its family.", null),

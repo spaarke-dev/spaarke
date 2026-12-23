@@ -12,17 +12,18 @@ namespace Spaarke.ArchTests;
 /// module through ONE pinned seam. The pins, IL scan of <c>Sprk.Bff.Api</c> (task 062's scan reused, as <see cref="IpCreatingActionWriterGuardTests"/>):
 /// <list type="number">
 /// <item><b>The writer.</b> <c>IpRenewalPeriodWriter.WriteAsync</c> is app-only and takes no principal, so a write is exactly as trusted as its
-/// caller. <see cref="AllowedWriterCallers"/> is exactly <see cref="RaiseRenewalApply"/>.</item>
+/// caller. <see cref="AllowedWriterCallers"/> is exactly <see cref="RaiseRenewalRaise"/>.</item>
 /// <item><b>The payload.</b> <c>IpRenewalPeriod</c> has one private constructor and one factory, <c>FromIntent</c>, which builds it only from the
-/// engine's <c>RaiseRenewalIntent</c> and its run (ruling 2b). <see cref="AllowedFactoryCallers"/> is exactly <see cref="RaiseRenewalApply"/>.</item>
-/// <item><b>The row state.</b> <c>IpRenewalPeriodWriter.ReadRowStateAsync</c> is called by the same one method, just before its write
-/// (<see cref="AllowedRowStateCallers"/>). <c>IpRenewalExpectedRow</c> has one private constructor, used only by its own read, and only
+/// engine's <c>RaiseRenewalIntent</c> and its run (ruling 2b). <see cref="AllowedFactoryCallers"/> is exactly <see cref="RaiseRenewalRaise"/>.</item>
+/// <item><b>The row state.</b> <c>IpRenewalPeriodWriter.ReadRowStateAsync</c> is called only by the engine's renewal guard, before it reads what it
+/// compares a plan with (<see cref="AllowedRowStateCallers"/>, rules task 405n); the write gets that same state through the guard's proof
+/// (<see cref="RenewalWriteProofGuardTests"/>). <c>IpRenewalExpectedRow</c> has one private constructor, used only by its own read, and only
 /// <c>ReadRowStateAsync</c> calls that read, so a state always comes from the stored row.</item>
 /// <item><b>The would-create read.</b> <c>IpRenewalPeriodWriter.WouldCreateAsync</c> writes nothing; <see cref="AllowedWouldCreateCallers"/> is
 /// empty, and a caller is added only under uac-r2 review.</item>
 /// </list>
-/// <para><b>Who is listed.</b> Rules task 405a added its executor method for <c>RaiseRenewalIntent</c>, <c>RaiseRenewalHandler.ApplyAsync</c>, to
-/// both lists (one full signature, never a namespace or a wildcard), under uac-r2 review, with its own tests. <c>InteractiveRulesService.CommitAsync</c>
+/// <para><b>Who is listed.</b> Rules task 405a added its executor method for <c>RaiseRenewalIntent</c>, <c>RaiseRenewalHandler.RaiseAsync</c> (named
+/// <c>ApplyAsync</c> until task 405n, which gave it the guard's proof to take), to both lists (one full signature, never a namespace or a wildcard), under uac-r2 review, with its own tests. <c>InteractiveRulesService.CommitAsync</c>
 /// (the in-request commit through <c>IPlanExecutor</c>) is NEVER listed (uac-r2 condition e): it reaches the handler only through the executor,
 /// is acceptable only while RightSource is unset (<c>RightSourceWiringGuardTests</c>), and if RightSource is ever wired, W3 and 405 go back to
 /// uac-r2 first.</para>
@@ -34,7 +35,7 @@ namespace Spaarke.ArchTests;
 /// <c>SetEngineColumns</c> and the writer's Dataverse writes (<see cref="InternalPath"/>): a new member of the writer, private or not, that
 /// calls them fails.</para>
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI), with must-fire controls (a direct call, an awaited call, a method group, a
-/// lambda; a lookalike <c>ApplyAsync</c> on another type against the real list; a second construction site of the payload or of the row state; a new member calling the internal
+/// lambda; a lookalike <c>RaiseAsync</c> on another type against the real list; a second construction site of the payload or of the row state; a new member calling the internal
 /// path or writing Dataverse) and must-not-fire controls (an allowed caller, a name only, the factory's own construction, the real path's shape,
 /// the real assembly with the handler listed). Not covered: reflection and <c>dynamic</c>
 /// (code review).
@@ -65,24 +66,30 @@ public class IpRenewalPeriodWriterCallerGuardTests
     /// <summary>The rules engine's RaiseRenewal outcome handler (rules task 405a): the one engine method that builds and writes a W3 period.</summary>
     internal const string RaiseRenewalHandler = "Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.RaiseRenewalHandler";
 
-    /// <summary><c>RaiseRenewalHandler.ApplyAsync</c>, by its full signature (its async state machine counts as the method).</summary>
-    internal static readonly MemberSig RaiseRenewalApply = Sig(RaiseRenewalHandler, "ApplyAsync",
-        "Sprk.Bff.Api.Services.Rules.Execution.Core.OutcomeContext", "Sprk.Bff.Api.Services.Rules.Execution.Core.OutcomeApplyMode", Ct);
+    /// <summary><c>RaiseRenewalHandler.RaiseAsync</c>, by its full signature (its async state machine counts as the method).</summary>
+    internal static readonly MemberSig RaiseRenewalRaise = Sig(RaiseRenewalHandler, "RaiseAsync",
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.OutcomeContext", "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalWriteProof", Ct);
+
+    /// <summary>The rules engine's renewal guard, one pass (rules task 405n): the row state first, then the inputs it compares, then the proof that carries both to the write.</summary>
+    internal const string GuardSession = "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalRightGuard/Session";
+
+    internal static readonly MemberSig GuardPass = Sig(GuardSession, "PassAsync",
+        "System.String", "System.Int32", "System.Collections.Generic.IReadOnlyCollection`1<System.Guid>", Ct);
 
     /// <summary>
-    /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: exactly <see cref="RaiseRenewalApply"/> (rules task 405a, under uac-r2
+    /// The methods allowed to call <c>IpRenewalPeriodWriter.WriteAsync</c>: exactly <see cref="RaiseRenewalRaise"/> (rules task 405a, under uac-r2
     /// review); <c>InteractiveRulesService.CommitAsync</c> never.
     /// </summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedWriterCallers = new HashSet<MemberSig> { RaiseRenewalApply };
+    internal static readonly IReadOnlySet<MemberSig> AllowedWriterCallers = new HashSet<MemberSig> { RaiseRenewalRaise };
 
     /// <summary>
-    /// The methods allowed to call <c>IpRenewalPeriod.FromIntent</c>: exactly <see cref="RaiseRenewalApply"/> (rules task 405a, under uac-r2
+    /// The methods allowed to call <c>IpRenewalPeriod.FromIntent</c>: exactly <see cref="RaiseRenewalRaise"/> (rules task 405a, under uac-r2
     /// review); <c>InteractiveRulesService.CommitAsync</c> never.
     /// </summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedFactoryCallers = new HashSet<MemberSig> { RaiseRenewalApply };
+    internal static readonly IReadOnlySet<MemberSig> AllowedFactoryCallers = new HashSet<MemberSig> { RaiseRenewalRaise };
 
-    /// <summary>The methods allowed to call <c>IpRenewalPeriodWriter.ReadRowStateAsync</c>: exactly the write's caller, <see cref="RaiseRenewalApply"/>.</summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedRowStateCallers = new HashSet<MemberSig> { RaiseRenewalApply };
+    /// <summary>The methods allowed to call <c>IpRenewalPeriodWriter.ReadRowStateAsync</c>: exactly the guard's pass, <see cref="GuardPass"/>.</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedRowStateCallers = new HashSet<MemberSig> { GuardPass };
 
     /// <summary>The methods allowed to call <c>IpRenewalPeriodWriter.WouldCreateAsync</c>: none. Rules task 405s adds itself under uac-r2 review.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedWouldCreateCallers = new HashSet<MemberSig>();
@@ -364,7 +371,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
     // The real assembly (must not fire)
     // =====================================================================================
 
-    [Fact(DisplayName = "IP renewal W3: no BFF method but RaiseRenewalHandler.ApplyAsync calls IpRenewalPeriodWriter.WriteAsync, and it does")]
+    [Fact(DisplayName = "IP renewal W3: no BFF method but RaiseRenewalHandler.RaiseAsync calls IpRenewalPeriodWriter.WriteAsync, and it does")]
     public void TheWriterIsCalledOnlyByTheAllowList()
     {
         using var module = Bff();
@@ -374,12 +381,12 @@ public class IpRenewalPeriodWriterCallerGuardTests
         problems.AddRange(DeclarationProblems(module, WriteAsync, "pinned target"));
 
         Assert.True(problems.Count == 0, "uac-r2 condition 1/a: the W3 writer is app-only and takes no principal; a caller is added only under uac-r2 "
-                                         + "review (rules task 405a's RaiseRenewalHandler.ApplyAsync; never InteractiveRulesService.CommitAsync):\n  "
+                                         + "review (rules task 405a's RaiseRenewalHandler.RaiseAsync; never InteractiveRulesService.CommitAsync):\n  "
                                          + string.Join("\n  ", problems));
-        Assert.Equal([RaiseRenewalApply.ToString()], AllowedWriterCallers.Select(c => c.ToString()));
+        Assert.Equal([RaiseRenewalRaise.ToString()], AllowedWriterCallers.Select(c => c.ToString()));
     }
 
-    [Fact(DisplayName = "IP renewal W3 row state: no BFF method but RaiseRenewalHandler.ApplyAsync calls ReadRowStateAsync, and it does")]
+    [Fact(DisplayName = "IP renewal W3 row state: no BFF method but the renewal guard's pass calls ReadRowStateAsync, and it does")]
     public void TheRowStateIsReadOnlyByTheAllowList()
     {
         using var module = Bff();
@@ -387,9 +394,9 @@ public class IpRenewalPeriodWriterCallerGuardTests
         var problems = IpFamilyWizardDecisionCallSiteGuardTests.CallerProblems(References(module), ReadRowState, AllowedRowStateCallers, callers: module);
         problems.AddRange(DeclarationProblems(module, ReadRowState, "pinned target"));
 
-        Assert.True(problems.Count == 0, "The state is read by the write's own caller, just before the write; a caller is added only under uac-r2 review:\n  "
+        Assert.True(problems.Count == 0, "The state is read by the renewal guard, before the inputs it compares; a caller is added only under uac-r2 review:\n  "
                                          + string.Join("\n  ", problems));
-        Assert.Equal([RaiseRenewalApply.ToString()], AllowedRowStateCallers.Select(c => c.ToString()));
+        Assert.Equal([GuardPass.ToString()], AllowedRowStateCallers.Select(c => c.ToString()));
     }
 
     [Fact(DisplayName = "IP renewal W3 would-create: no BFF method calls WouldCreateAsync")]
@@ -404,7 +411,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         Assert.Empty(AllowedWouldCreateCallers);
     }
 
-    [Fact(DisplayName = "IP renewal W3: no BFF method but RaiseRenewalHandler.ApplyAsync calls IpRenewalPeriod.FromIntent, and it does")]
+    [Fact(DisplayName = "IP renewal W3: no BFF method but RaiseRenewalHandler.RaiseAsync calls IpRenewalPeriod.FromIntent, and it does")]
     public void TheFactoryIsCalledOnlyByTheAllowList()
     {
         using var module = Bff();
@@ -414,7 +421,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
 
         Assert.True(problems.Count == 0, "uac-r2 condition 1 (ruling 2b): the W3 payload is built only from the engine's intent, by the engine's "
                                          + "RaiseRenewal handler; a caller is added only under uac-r2 review:\n  " + string.Join("\n  ", problems));
-        Assert.Equal([RaiseRenewalApply.ToString()], AllowedFactoryCallers.Select(c => c.ToString()));
+        Assert.Equal([RaiseRenewalRaise.ToString()], AllowedFactoryCallers.Select(c => c.ToString()));
     }
 
     [Fact(DisplayName = "IP renewal W3 (rules task 405a): the allow-lists name one full signature, never a namespace, a wildcard or the interactive commit")]
@@ -423,8 +430,7 @@ public class IpRenewalPeriodWriterCallerGuardTests
         foreach (var list in new[] { AllowedWriterCallers, AllowedFactoryCallers, AllowedRowStateCallers })
         {
             var only = Assert.Single(list);
-            Assert.Equal(RaiseRenewalHandler, only.Type);
-            Assert.Equal("ApplyAsync", only.Name);
+            Assert.Equal(list == AllowedRowStateCallers ? (GuardSession, "PassAsync") : (RaiseRenewalHandler, "RaiseAsync"), (only.Type, only.Name));
             Assert.DoesNotContain("*", only.ToString(), StringComparison.Ordinal);
             Assert.DoesNotContain("InteractiveRulesService", only.ToString(), StringComparison.Ordinal);
         }
@@ -433,8 +439,8 @@ public class IpRenewalPeriodWriterCallerGuardTests
         Assert.NotNull(typeof(Program).Assembly.GetType(RaiseRenewalHandler));
     }
 
-    [Theory(DisplayName = "IP renewal W3 guard control (must fire, rules task 405a): an ApplyAsync of the same shape on another type, against the real lists")]
-    [InlineData(nameof(RaiseRenewalHandlerLookalike.ApplyAsync))]
+    [Theory(DisplayName = "IP renewal W3 guard control (must fire, rules task 405a): a RaiseAsync of the same shape on another type, against the real lists")]
+    [InlineData(nameof(RaiseRenewalHandlerLookalike.RaiseAsync))]
     [InlineData(nameof(RaiseRenewalHandlerLookalike.CompensateAsync))]
     public void FiresOnALookalikeHandlerAgainstTheRealLists(string fixture)
     {
@@ -600,7 +606,7 @@ internal static class IpRenewalGuardControlFixtures
 /// the full type and signature, never a method name; and a second member of that type. Never called.</summary>
 internal sealed class RaiseRenewalHandlerLookalike(IpRenewalPeriodWriter writer)
 {
-    internal async Task<bool> ApplyAsync(Spaarke.Rules.Plans.RaiseRenewalIntent intent, Guid right, CancellationToken ct) =>
+    internal async Task<bool> RaiseAsync(Spaarke.Rules.Plans.RaiseRenewalIntent intent, Guid right, CancellationToken ct) =>
         (await writer.WriteAsync(IpRenewalPeriod.FromIntent(intent, right, "release", right, null),
             await writer.ReadRowStateAsync(right, null, 1, ct).ConfigureAwait(false), ct).ConfigureAwait(false)).Outcome == IpRenewalWriteOutcome.Written;
 

@@ -108,7 +108,7 @@ public sealed class RulesToolsAuthTests : IAsyncLifetime
                 ? throw new InvalidOperationException("the fact source is not configured")
                 : new InteractiveRulesService(
                     _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, _rig.Executor, _rig.Recorder, _rig.Time,
-                    NullLogger<InteractiveRulesService>.Instance))
+                    new Sprk.Bff.Api.Tests.Services.Rules.Execution.Core.RenewalInputsDouble(_rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance))
             .BuildServiceProvider();
 
         var http = new DefaultHttpContext { RequestServices = services.CreateScope().ServiceProvider, TraceIdentifier = "corr-604" };

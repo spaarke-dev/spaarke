@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
 
@@ -152,11 +153,12 @@ internal sealed class RecalculationWorld
     // ── The services ──
 
     public PlanExecutor Executor() =>
-        new(new OutcomeHandlerRegistry([new CreateTaskHandler()]), Creator, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), Creator);
 
     /// <summary>A <c>rules.evaluate</c> run of <paramref name="plan"/> through the real executor.</summary>
     public Task<PlanExecutionResult> EvaluateAsync(OutcomePlan plan, Guid run, string release, Guid? action = null) =>
-        Executor().ExecuteAsync(new PlanExecutionRequest(run, action ?? Action, Right, null, release, "settings-1", "corr-413a3", plan), CancellationToken.None);
+        Executor().ExecuteAsync(new PlanExecutionRequest(run, action ?? Action, Right, null, release, "settings-1", "corr-413a3", plan,
+            RenewalInputs: RenewalInputsDouble.InputsOf(plan, Right), Caller: Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun()), CancellationToken.None);
 
     public UpdateFieldHandler Fields() =>
         new(new EngineEventWriter(_dataverse.Object,

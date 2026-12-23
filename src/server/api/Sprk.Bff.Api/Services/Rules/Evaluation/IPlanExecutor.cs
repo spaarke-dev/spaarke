@@ -44,6 +44,15 @@ public interface IPlanExecutor
 /// evaluation, by the interactive commit, and by the job's resume after reading the release BY ITS ID (never the current release in its place).
 /// Null when those calendars could not be read: Tasks are then created with no zone, and the executor counts why.
 /// </param>
+/// <param name="RenewalInputs">
+/// Task 405n: what the plan's renewal parts were made from, as the run recorded it (<see cref="RulesRunState.RenewalInputs"/>). The executor compares it
+/// with the inputs as they are now before every renewal write. Null with renewal parts in the plan counts as different: those parts are not applied.
+/// </param>
+/// <param name="Caller">
+/// Task 405n: the background run whose plan this is (<c>FactCaller.ForBackgroundRun</c>); the job passes it. Before a renewal write the executor reads the
+/// facts again as this caller, never as one of its own. Null, or a signed-in user: no renewal part is written, because facts read as a user never feed an
+/// engine write (uac-r2 ruling 2b). The interactive commit passes none until it evaluates with background facts (uac-r2's condition for wiring its right source).
+/// </param>
 public sealed record PlanExecutionRequest(
     Guid RunId,
     Guid ActionEventId,
@@ -54,7 +63,9 @@ public sealed record PlanExecutionRequest(
     string CorrelationId,
     OutcomePlan Plan,
     bool FinalDelivery = false,
-    IReadOnlyDictionary<string, string>? OfficeZones = null)
+    IReadOnlyDictionary<string, string>? OfficeZones = null,
+    RenewalInputs? RenewalInputs = null,
+    Sprk.Bff.Api.Services.Rules.Facts.FactCaller? Caller = null)
 {
     /// <summary>
     /// Task 411-pre: calendar id to IANA zone id for every calendar of a release (<see cref="OfficeCalendar.TimeZone"/>, which the content loader
@@ -81,7 +92,9 @@ public enum PlanExecutionState
 /// <param name="State">How it ended.</param>
 /// <param name="Code">A stable code (<c>rules.exec.none</c>), never text built from rule, fact or document content (ADR-015). Null when there is nothing to say.</param>
 /// <param name="Intents">Task 402: what happened to each intent, in the plan's order (the run's partial state). Null when nothing ran.</param>
-public sealed record PlanExecutionResult(PlanExecutionState State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null);
+/// <param name="Reviews">Task 405n: the renewal periods this execution shows to a person, for the run's diagnostics (<c>RunDiagnostics.WithExecution</c>). Null when there are none.</param>
+public sealed record PlanExecutionResult(
+    PlanExecutionState State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null, IReadOnlyList<RunDiagnostic>? Reviews = null);
 
 /// <summary>
 /// Task 402: what the executor did with one intent: ids, kind and gate names and a stable code, never rule or document text (ADR-015).
@@ -92,5 +105,9 @@ public sealed record PlanExecutionResult(PlanExecutionState State, string? Code 
 /// <param name="State">The intent state name (<c>Applied</c>, <c>AlreadyApplied</c>, <c>AwaitingConfirmation</c>, <c>Drafted</c>,
 /// <c>ReviewItem</c>, <c>HeldNoHandler</c>, <c>Refused</c>, <c>Failed</c>, <c>NotReached</c>, <c>NotChosen</c>).</param>
 /// <param name="Code">The stable code for a held, refused, failed or not chosen intent.</param>
-/// <param name="EventId">The <c>sprk_event</c> row that holds the intent's claim, when there is one.</param>
-public sealed record IntentOutcome(string IntentId, string Kind, string Gate, string State, string? Code = null, Guid? EventId = null);
+/// <param name="EventId">The <c>sprk_event</c> row that holds the intent's claim, when there is one; for a renewal Task the period already has under
+/// another key, that Task (task 405n).</param>
+/// <param name="LookalikeEventId">Task 405n: a row that looks like the renewal period's Task and is not the engine's own, shown beside the Task that was
+/// created; or, when nothing was created, an engine Task whose source Action is empty, so that nobody can say whether it is the period's.</param>
+public sealed record IntentOutcome(
+    string IntentId, string Kind, string Gate, string State, string? Code = null, Guid? EventId = null, Guid? LookalikeEventId = null);

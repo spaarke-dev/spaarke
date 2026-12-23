@@ -53,6 +53,9 @@ internal static class InstructionLevelCases
         cycle["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
         cycle["instructionLead"] = "P1M";
         cycle["instructionCloseMode"] = "quick";
+
+        // The example matches on a fact no released cycle rule reads; the daily check plans only from facts the inputs fingerprint counts.
+        rule["match"]!["tests"] = new JsonArray(new JsonObject { ["attr"] = "asset.filingType.code", ["test"] = "in", ["values"] = new JsonArray("US-PAT-UTIL") });
         if (!Rolled(period))
         {
             cycle["roll"] = new JsonObject { ["mode"] = "none" };
