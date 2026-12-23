@@ -1847,6 +1847,15 @@ and the marker write fails CRITICAL (§7.4). Until steps 1 and 2 are done, publi
 does not contain task 154. The same rule is at the top of `.github/workflows/publish-bff-artifact.yml`, and §7.11 states it
 for the Worker.
 
+**Release order for a BFF that contains #4478 (decision answers that may leave a written record unnamed).** The pages that
+bundle the Decision wizard, `sprk_spaarkeai` and `sprk_recorddecisions`, go first; the BFF second. The wizard from #4478 works
+with an earlier BFF, but an earlier wizard stops with an error on a written record without an entity.
+
+1. publish a SpaarkeMaster release whose two pages are built from a master that contains #4478; H6 imports it before H9 runs;
+2. only then publish a BFF artifact built from a master that contains #4478.
+
+On dev: deploy both pages, then the BFF. The Copilot decisions widget is embedded in the BFF and needs no step.
+
 r3-era gates (all must pass — run in CI and recorded in the manifest):
 - Analyzers-as-errors
 - ~~God-class ratchet~~ — retired 2026-08-20 (root CLAUDE.md §11.5: complexity is judged at review, with a non-blocking `scripts/report-large-server-files.ps1` observation report)
