@@ -57,6 +57,8 @@ Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; it
 5. **#4506 (ebilling), agreed 2026-12-23.** Held until told #4397 is on master; ebilling then merges master in, gets uac-r2 and ontology-r1 to read the new head, merges and sends the merge commit. Deploys, both from here: the BFF first, then the Procedures page (`src/solutions/ProceduresPage`). ebilling runs its own check afterwards (rates import, publish, delete; row version moves on a same-value write). For any environment other than dev: the BFF writer profile needs create, update and read on `sprk_ratecard.sprk_procedureversion` before this build (in place on dev per uac-r2; not verified from here).
 6. **#4549 (messaging-r4, `095fe54491`).** Done: Console and conversation page live and read back 2026-12-23 (`notes/deploy-log.md`). Open: (a) PCF CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18: wait for messaging to merge bump PR #4556 and send the merge SHA, then `pcf-deploy` both from that commit and notify messaging; (b) BFF part (#4501) with the first master build; notify messaging when live.
 
+**HOLD on DEV Dataverse writes (set 2026-12-23 ~20:50Z):** uac-r2 is running an import test (`ZzThrowawayEmptyProfileTest`, on the owner's go in its session). No solution import, publish or control deploy from here until uac-r2 reports it finished. Remove this line then.
+
 ## Next actions
 
 1. Before the first BFF deploy: read uac-r2's records (paths in `notes/lessons.md`), copy its gate query, take a snapshot of build 97, and check the three must-stay-off switches by name. Tell uac-r2 and intake the SHA once the commit for the next build is fixed; uac-r2 reviews access-touching content at that SHA.
