@@ -37,6 +37,8 @@ function render(firmLookup: FirmLookup, scope: 'Firm' | 'ClientDefault' = 'Firm'
   return renderToStaticMarkup(
     React.createElement(AssignmentPanel, {
       ruleSet: summary({ scope, firmId: scope === 'Firm' ? 'f-1' : null }),
+      procedure: null,
+      firmNames: {},
       firmName: scope === 'Firm' ? 'Acme LLP' : null,
       firmLookup,
       canAssign: true,
