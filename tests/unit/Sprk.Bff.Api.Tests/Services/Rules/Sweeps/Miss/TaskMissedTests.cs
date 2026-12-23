@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
@@ -240,17 +241,39 @@ public sealed class TaskMissedTests
         _world.Submitted.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "411c-2: a claim held by a row that cannot be found is not trusted (no evaluation)")]
-    public async Task AHeldClaimWithNoHolder_IsNotTrusted()
+    [Fact(DisplayName = "405b must-fire (uac-r2): a miss's claim whose holder is gone when it is read is a claim fault: nothing is recorded or evaluated, and the caller retries")]
+    public async Task AHeldClaimWithNoHolder_IsAClaimFault()
     {
         var task = DeadlineTask();
         _world.Creator.Answer = EngineEventCreateOutcome.ClaimHeld;
 
         var result = await RecordAsync(task.Id);
 
-        result.State.Should().Be(CompletionRecordState.Refused);
-        result.Code.Should().Be("creator.answer", "the creator's own code is returned (pass 2)");
+        (result.State, result.Code).Should().Be((CompletionRecordState.Unavailable, ExecutorCodes.ClaimFault));
         _world.Submitted.Should().BeEmpty();
+
+        _world.Creator.Answer = null;
+        (await RecordAsync(task.Id)).State.Should().Be(CompletionRecordState.Enqueued);
+        _world.Creator.Creates.Should().ContainSingle().Which.IntentKey.Should().Be(TaskMissedAction.KeyFor(task.Id, Yesterday), "the retry records under the miss's own key");
+    }
+
+    [Fact(DisplayName = "405b must-fire (uac-r2): a miss's holder that is found and is gone when it is read again is a claim fault too: nothing is recorded beside the key, and the caller retries")]
+    public async Task AHolderGoneBeforeItsReread_IsAClaimFault()
+    {
+        var task = DeadlineTask();
+        var first = await RecordAsync(task.Id);
+        first.State.Should().Be(CompletionRecordState.Enqueued);
+        _world.Creator.AfterFind = () => _world.Rows.TryRemove(first.ActionEventId!.Value, out _);
+
+        var held = await RecordAsync(task.Id);
+
+        (held.State, held.Code).Should().Be((CompletionRecordState.Unavailable, ExecutorCodes.ClaimFault));
+        _world.Creator.Creates.Should().ContainSingle();
+        _world.Submitted.Should().ContainSingle();
+
+        _world.Creator.AfterFind = null;
+        (await RecordAsync(task.Id)).State.Should().Be(CompletionRecordState.Enqueued);
+        _world.Creator.Creates.Select(c => c.IntentKey).Should().Equal(TaskMissedAction.KeyFor(task.Id, Yesterday), TaskMissedAction.KeyFor(task.Id, Yesterday));
     }
 
     private Task<CompletionRecordResult> RecordAsync(Guid taskId) =>

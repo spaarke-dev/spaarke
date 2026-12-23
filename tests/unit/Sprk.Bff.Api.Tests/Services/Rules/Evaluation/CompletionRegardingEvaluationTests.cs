@@ -212,17 +212,26 @@ public class CompletionRegardingEvaluationTests
 
     // ── Must not fire: no regarding, no lookup ──
 
-    [Fact(DisplayName = "405b job (must not fire): a completion Action keyed on a renewal period is evaluated with no regarding, no Task lookup and no Warning")]
-    public async Task Job_APeriodKeyedCompletion_IsRegardedAsNothing()
+    [Theory(DisplayName = "405b job (must not fire): a completion Action keyed on a renewal period is evaluated with no regarding, no Task lookup and no Warning, whether its source Action is still there or was deleted (uac-r2)")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Job_APeriodKeyedCompletion_IsRegardedAsNothing(bool sourceAction)
     {
         var (rig, payload, action) = await RigAsync(CompletedMember(), ContentCompletionOutcome.Completed);
         action[EngineEventColumns.IntentKey] = CompletionActionKey.For(Right, CompletionCode, 3);
+        if (!sourceAction)
+            action.Attributes.Remove(EngineEventColumns.SourceAction);
+        var sibling = OpenSibling(); // open work of the right that the code's own rules close: something to plan
+        rig.Rows.Rows[sibling.Id] = sibling;
 
         var (outcome, log) = await RunLoggedAsync(rig, payload);
 
         outcome.Status.Should().Be(JobStatus.Completed);
         rig.StoredState(EvaluationRig.RunId(payload)).ErrorCode.Should().BeNull();
         FollowUps(PlanOf(rig, payload), Block).Should().BeEmpty();
+        PlanOf(rig, payload).Intents.OfType<CloseTaskIntent>().Should().Contain(i => i.MemberKey.StartsWith(Block, StringComparison.Ordinal),
+            "the rules its code triggers are planned");
+        rig.Executor.Requests.Should().ContainSingle("and executed");
         rig.Rows.Mock.Verify(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsTheLookup(q) && q.ColumnSet.Columns.Contains(EngineEventColumns.CompletionOutcome)),
             It.IsAny<CancellationToken>()), Times.Never);
         log.Entries.Should().NotContain(e => e.Level >= Microsoft.Extensions.Logging.LogLevel.Warning);
@@ -365,13 +374,23 @@ public class CompletionRegardingEvaluationTests
 
     // ── Must fire: the Action-side refusal and the retried fault ──
 
-    [Theory(DisplayName = "H-4 job (must fire): a completion Action that is not trusted (no intent key or source Action) fails the run; nothing evaluated or executed")]
+    [Theory(DisplayName = "H-4 job (must fire): a completion Action that is not trusted (no intent key; no source Action, unless its key is a renewal period's of its own right and code) fails the run; nothing evaluated or executed")]
     [InlineData("noKey")]
     [InlineData("noSource")]
+    [InlineData("noSource, another right's period key")]
+    [InlineData("noSource, another code's period key")]
+    [InlineData("noSource, a period past the last")]
     public async Task Job_AnUntrustedCompletionAction_FailsTheRun(string how)
     {
         var (rig, payload, action) = await RigAsync(CompletedMember());
         action.Attributes.Remove(how == "noKey" ? EngineEventColumns.IntentKey : EngineEventColumns.SourceAction);
+        action[EngineEventColumns.IntentKey] = how switch
+        {
+            "noSource, another right's period key" => CompletionActionKey.For(Guid.NewGuid(), CompletionCode, 3),
+            "noSource, another code's period key" => CompletionActionKey.For(Right, "US.TM.RENEWAL.OTHER", 3),
+            "noSource, a period past the last" => CompletionActionKey.For(Right, CompletionCode, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodRules.MaxPeriod + 1),
+            _ => action.GetAttributeValue<string>(EngineEventColumns.IntentKey),
+        };
 
         var (outcome, log) = await RunLoggedAsync(rig, payload);
 

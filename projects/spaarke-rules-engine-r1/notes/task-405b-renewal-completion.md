@@ -452,6 +452,14 @@ to the Close button. The controls are not the cause, and nothing was changed.
   use today, because the date becomes IP's paid date. A repeat needs no date: the record has it. While the switch is off no date reaches IP, so today is used as for every Task.
 - **The state of IP's row on a close as another outcome** is in the log line and the answer. A closure record carries it only when the close replaces an open record.
 
+### Records that were deleted (uac-r2, 2026-12-23)
+
+- **The next period is planned also when the source Action was deleted.** The evaluation of a completion Action asks for a renewal period's key before it requires a source Action. The source Action only says where the
+  completed Task is looked for, and a period key regards no Task. The trust comes from the engine's stamp and creator (K3), the Action's own right, the key itself (it binds the right, the type code and a period IP can
+  hold) and the base date. Every other key still needs its source Action (`completion_action_untrusted`).
+- **A claim whose holder is gone is a claim fault.** When a create answers that the claim is held and no row is found when the holder is read, the completion Action and the TaskMissed Action both answer
+  `rules.exec.claim_fault` and are retried: the close as 503 `completion_not_enqueued`, a missed Task on the next sweep. Only a holder that is there is `AlreadyRecorded`.
+
 ### The client
 
 `BulkQuickClose` says one of three things about each Task: Closed; Closed, not finished; Not closed. Each has its own count. Retry sends the unfinished Tasks that a retry can finish (`renewal_not_recorded`,

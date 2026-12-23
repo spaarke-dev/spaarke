@@ -105,6 +105,38 @@ public sealed class CompletionActionEnqueuerTests
         _submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("both messages name one run: the job evaluates it once");
     }
 
+    [Fact(DisplayName = "405b must-fire (uac-r2): a completion claim whose holder is gone when it is read is a claim fault, never already recorded; the same close again records the Action once")]
+    public async Task AHolderThatIsGone_IsAClaimFault_AndTheRepeatRecords()
+    {
+        await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+        _submitted.Clear();
+        _claims.BeforeFind = () => _claims.Rows.Clear(); // deleted between the create's answer and the holder's read
+
+        var held = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+
+        (held.State, held.Code, held.ActionEventId).Should().Be((CompletionRecordState.Unavailable, ExecutorCodes.ClaimFault, (Guid?)null));
+        _submitted.Should().BeEmpty();
+
+        _claims.BeforeFind = null;
+        var again = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+        again.State.Should().Be(CompletionRecordState.Enqueued);
+        _claims.Rows.Should().ContainSingle();
+        _submitted.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405b must-not-fire: a completion claim whose holder is another recorder's Action, there when it is read, is already recorded, with that Action's id")]
+    public async Task AHolderThatIsThere_IsAlreadyRecorded()
+    {
+        var other = Guid.Parse("40300000-0000-4000-8000-000000000102");
+        TheStoredTask(other);
+        var first = await Enqueuer().RecordAsync(Completed(other, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+
+        var held = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405b", CancellationToken.None);
+
+        (held.State, held.Code, held.ActionEventId).Should().Be((CompletionRecordState.AlreadyRecorded, (string?)null, first.ActionEventId));
+        _submitted.Should().ContainSingle();
+    }
+
     [Fact(DisplayName = "405a must-fire (uac-r2): a completion claim held by a row a person created is refused claim_holder_unverified; its id is never reused and nothing is enqueued")]
     public async Task AnUnverifiedCompletionHolder_IsRefused_AndItsIdIsNeverReused()
     {
@@ -427,6 +459,9 @@ public sealed class CompletionActionEnqueuerTests
 
         public int Creates => _creates;
 
+        /// <summary>Runs before the holder is read (a row deleted since the create's answer).</summary>
+        public Action? BeforeFind { get; set; }
+
         /// <summary>Intent keys whose holder is not verified (a person created it): FindClaimAsync's verdict, set per test.</summary>
         public HashSet<string> Unverified { get; } = new(StringComparer.Ordinal);
 
@@ -443,8 +478,11 @@ public sealed class CompletionActionEnqueuerTests
             return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, id));
         }
 
-        public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct) =>
-            Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = !Unverified.Contains(intentKey), Resumable = !Unverified.Contains(intentKey) && !Changed.Contains(intentKey) } : null);
+        public Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct)
+        {
+            BeforeFind?.Invoke();
+            return Task.FromResult(Rows.TryGetValue(intentKey, out var row) ? new EngineClaimHolder(row.Id, row.Run.ToString("D"), null) { Verified = !Unverified.Contains(intentKey), Resumable = !Unverified.Contains(intentKey) && !Changed.Contains(intentKey) } : null);
+        }
 
         public Task<bool> ReleaseClaimAsync(EngineRunRoute route, Guid eventId, string intentKey, CancellationToken ct) => Task.FromResult(false);
     }
