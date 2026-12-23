@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Api.Finance;
 /// <para><b>Admin-only, by Dataverse table privilege (D-76).</b> The "billing admin" is whoever holds the table privileges for what the
 /// route does, asked of Dataverse AS THE CALLER (<see cref="FinanceAuthorizationCheck.CallerPrivilege"/>, fail closed): the template needs
 /// Create on <c>sprk_ratecard</c>; the import (which the app then writes on the caller's behalf, owner decision G5) needs Create on the
-/// card, its rates and the timekeeper, and the caller's own Write on the Procedure the version belongs to (<see cref="RequireWriteOnTheVersionsProcedure"/>);
+/// card, its rates and the timekeeper, the caller's own Read on the Procedure Version and Write on the Procedure it belongs to (<see cref="RequireWriteOnTheVersionsProcedure"/>; Write on the version is never asked);
 /// the publish needs Create on the card and on the timekeeper, Write on <c>sprk_ruleset</c> (the billing-admin marker), and the caller's own Write on the card's Procedure (<see cref="RequireWriteOnTheCardsProcedure"/>).
 /// Nobody is asked for Write on the card or the timekeeper: at Basic it would reach imported rows natively, past the checks here (ISS-084). No role-name check, no app role. Each route carries its OWN authorization filter, then the eBilling flag filter
 /// (<c>RequireEbillingEnabled</c>, ADR-018): the flag never replaces authorization.</para>
@@ -101,7 +101,7 @@ public static class RateCardImportEndpoints
             .WithName("PublishRateCard")
             .WithSummary("Publish a Draft rate card")
             .WithDescription(
-                "Re-checks that no effective-date ranges overlap, approves the card's Pending timekeepers and moves the card to Published. " +
+                "Refuses a card of a Retired Procedure Version, re-checks that no effective-date ranges overlap, approves the card's Pending timekeepers and moves the card to Published. " +
                 "Asks the caller's Create on rate cards and timekeepers, Write on rule sets, and Write on the Procedure the card's version belongs to.")
             .Produces<RateCardPublishResult>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)

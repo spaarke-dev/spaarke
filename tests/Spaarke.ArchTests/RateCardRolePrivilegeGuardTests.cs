@@ -7,12 +7,15 @@ namespace Spaarke.ArchTests;
 /// <summary>
 /// ISS-084 (#4466; uac-r2 ruling 2026-12-22): rate cards, rates and timekeepers are published, changed and approved only by the BFF
 /// (RateCardImportService), so no source role gives a person a way around its checks.
+/// On the three tables every privilege except Read is refused for every source role, at any depth; Create alone is allowed, and only for the
+/// Billing Administrator (the marker the routes ask for).
 /// <list type="bullet">
 /// <item><b>No Write</b> on <c>sprk_ratecard</c>, <c>sprk_ratecardrate</c> or <c>sprk_timekeeper</c>, at any depth. Imported rows are owned by
 /// the importing user's default team, which even Basic reaches: a holder could set a card to Published without the overlap check, change a
 /// published rate, or approve a timekeeper, directly in Dataverse.</item>
 /// <item><b>No Append</b> on <c>sprk_ratecardrate</c> or <c>sprk_timekeeper</c>. It is what stops a natively created rate from naming a card, and
 /// a natively created timekeeper from naming a firm (the timekeeper matching uses a timekeeper only for its firm).</item>
+/// <item><b>No Delete, AppendTo, Assign or Share</b>: Delete removes a published rate; the others are used by nothing and would only widen who can.</item>
 /// </list>
 /// Enforced by: this guard. Maintenance: a role that must hold one of these is listed in <see cref="Exceptions"/> with its reason, only with
 /// uac-r2's written agreement.
@@ -25,9 +28,17 @@ public class RateCardRolePrivilegeGuardTests
     /// <summary>The three rate card tables (logical names).</summary>
     internal static readonly string[] Tables = ["sprk_ratecard", "sprk_ratecardrate", "sprk_timekeeper"];
 
+    private const string BillingAdministrator = "Spaarke Billing Administrator";
+
+    private static readonly string[] Verbs = ["Create", "Write", "Delete", "Append", "AppendTo", "Assign", "Share"];
+
     private static readonly Regex Forbidden = new(
-        "^prv(Write(sprk_ratecard|sprk_ratecardrate|sprk_timekeeper)|Append(sprk_ratecardrate|sprk_timekeeper))$",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        $"^prv(?<verb>{string.Join('|', Verbs)})({string.Join('|', Tables)})$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Every privilege but Read; Create passes for the Billing Administrator alone.</summary>
+    private static bool IsForbidden(string role, string privilege) =>
+        Forbidden.Match(privilege) is { Success: true } match
+        && !(role == BillingAdministrator && string.Equals(match.Groups["verb"].Value, "Create", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>One role allowed to hold one forbidden privilege, and why. The role name is matched exactly, the privilege in any casing.</summary>
     internal sealed record NamedException(string Role, string Privilege, string Reason);
@@ -35,7 +46,7 @@ public class RateCardRolePrivilegeGuardTests
     /// <summary>The agreed exceptions. None.</summary>
     private static readonly NamedException[] Exceptions = [];
 
-    [Fact(DisplayName = "ISS-084: no source role holds Write on a rate card table, nor Append on rates or timekeepers")]
+    [Fact(DisplayName = "ISS-084: on the rate card tables no source role holds anything but Read, and the Billing Administrator Create")]
     public void NoSourceRoleWritesTheRateCardTables()
     {
         var root = Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions");
@@ -64,10 +75,10 @@ public class RateCardRolePrivilegeGuardTests
     [Fact(DisplayName = "ISS-084 must-fire: every forbidden privilege is reported for any role, at any depth and casing")]
     public void GuardFiresOnEveryForbiddenPrivilege()
     {
-        foreach (var privilege in new[]
-        {
-            "prvWritesprk_ratecard", "prvWritesprk_ratecardrate", "prvWritesprk_Timekeeper", "prvAppendsprk_ratecardrate", "prvAppendsprk_Timekeeper",
-        })
+        foreach (var (verb, privilege) in
+                 from v in new[] { "Create", "Write", "Delete", "Append", "AppendTo", "Assign", "Share" }
+                 from table in new[] { "sprk_ratecard", "sprk_ratecardrate", "sprk_Timekeeper" }
+                 select (v, $"prv{v}{table}"))
         {
             foreach (var spelled in new[] { privilege, privilege.ToLowerInvariant(), privilege.ToUpperInvariant() })
             {
@@ -77,17 +88,20 @@ public class RateCardRolePrivilegeGuardTests
                 }
             }
 
-            Assert.Single(Violations(Role("Spaarke Billing Administrator", (privilege, "Basic")), []));
+            Assert.Equal(verb == "Create" ? 0 : 1, Violations(Role(BillingAdministrator, (privilege, "Basic")), []).Count);
         }
+
+        Assert.Single(Violations(Role("Spaarke Billing Administrator Copy", ("prvCreatesprk_ratecard", "Basic")), []));
     }
 
-    [Fact(DisplayName = "ISS-084 must-not-fire: Read, Create, Append on a card and look-alike names pass; a named exception covers only its own role and privilege")]
+    [Fact(DisplayName = "ISS-084 must-not-fire: Read, the Billing Administrator's Create and look-alike names pass; a named exception covers only its own role and privilege")]
     public void GuardAllowsTheOtherPrivileges_AndANamedExceptionOnly()
     {
         Assert.Empty(Violations(Role("Spaarke Core User",
-            ("prvReadsprk_ratecard", "Deep"), ("prvReadsprk_Timekeeper", "Deep"), ("prvCreatesprk_ratecard", "Basic"), ("prvCreatesprk_Timekeeper", "Basic"),
-            ("prvAppendsprk_ratecard", "Basic"), ("prvAppendTosprk_ratecardrate", "Basic"), ("prvWritesprk_ratecardx", "Basic"),
-            ("prvWritesprk_timekeeperrole", "Basic"), ("prvWritesprk_matter", "Deep")), []));
+            ("prvReadsprk_ratecard", "Deep"), ("prvReadsprk_ratecardrate", "Deep"), ("prvReadsprk_Timekeeper", "Deep"),
+            ("prvWritesprk_ratecardx", "Basic"), ("prvWritesprk_timekeeperrole", "Basic"), ("prvWritesprk_matter", "Deep")), []));
+        Assert.Empty(Violations(Role(BillingAdministrator,
+            ("prvCreatesprk_ratecard", "Basic"), ("prvCreatesprk_ratecardrate", "Basic"), ("prvCreatesprk_Timekeeper", "Basic")), []));
 
         NamedException[] seeded = [new("Seeded Role", "prvWritesprk_timekeeper", "seeded")];
         Assert.Empty(Violations(Role("Seeded Role", ("prvWritesprk_Timekeeper", "Basic")), seeded));
@@ -100,7 +114,7 @@ public class RateCardRolePrivilegeGuardTests
     {
         var role = (string?)XDocument.Parse(roleXml).Root?.Attribute("name") ?? string.Empty;
         return Privileges(roleXml)
-            .Where(p => Forbidden.IsMatch(p.Name))
+            .Where(p => IsForbidden(role, p.Name))
             .Where(p => !exceptions.Any(e => e.Role == role && string.Equals(e.Privilege, p.Name, StringComparison.OrdinalIgnoreCase)))
             .Select(p => $"{role}: {p.Name} ({p.Level})")
             .ToList();

@@ -84,6 +84,42 @@ public sealed class BillingAdministratorProcedureFlowTests
         host.Queued.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "ISS-084: with only the shipped grants, a rate card can be imported onto a rate card Procedure's version and published")]
+    public async Task TheShippedRole_ImportsAndPublishesARateCard()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+
+        (await host.RightsAsync(ProcedureEntity.VersionEntitySet, version)).Should().Be(AccessRights.Read, "the shipped roles give no Write on a version");
+        await host.SendGetAsync("/api/finance/ratecards/import-template", HttpStatusCode.OK);
+        var imported = await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created);
+        var card = imported["rateCardId"]!.GetValue<Guid>();
+        await host.SendAsync("POST", $"/api/finance/ratecards/{card}/publish", JsonContent.Create(new { }), HttpStatusCode.OK);
+
+        host.Store.Row("sprk_ratecard", card).GetAttributeValue<OptionSetValue>("statuscode").Value.Should().Be(RateCardImportService.CardPublished);
+    }
+
+    [Fact(DisplayName = "ISS-084 must-fire: the same caller without Write on the Procedure can neither import nor publish a rate card; no row is written")]
+    public async Task RateCard_WithoutWriteOnTheProcedure_IsRefused()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var imported = await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created);
+        var card = imported["rateCardId"]!.GetValue<Guid>();
+        host.Role.WithoutBillingAdministratorRecordRights = true;
+
+        var refused = await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Forbidden);
+        await host.SendAsync("POST", $"/api/finance/ratecards/{card}/publish", JsonContent.Create(new { }), HttpStatusCode.Forbidden);
+
+        refused["detail"]!.GetValue<string>().Should().Be("You need Write on this version's Procedure.");
+        host.Store.Rows["sprk_ratecard"].Should().ContainSingle()
+            .Which.GetAttributeValue<OptionSetValue>("statuscode").Value.Should().Be(RateCardImportService.CardDraft);
+    }
+
+    private static string ImportUrl(Guid version) => $"/api/finance/ratecards/import?procedureVersionId={version}&name=2027%20rates";
+
+    private static MultipartFormDataContent Workbook() => new() { { new ByteArrayContent(RateCardImportServiceTests.ValidWorkbook()), "file", "rates.xlsx" } };
+
     private static MultipartFormDataContent File() => new() { { new ByteArrayContent("%PDF-1.7 guideline"u8.ToArray()), "file", "ocg.pdf" } };
 
     /// <summary>The caller's rights and privileges, answered from the shipped role file.</summary>
@@ -109,6 +145,11 @@ public sealed class BillingAdministratorProcedureFlowTests
             foreach (var grant in root.GetProperty("procedureGrants").EnumerateArray())
             {
                 Add(_administrator, grant.GetProperty("table").GetString()!, grant.GetProperty("table").GetString()!, grant);
+            }
+
+            foreach (var grant in root.GetProperty("rateCardGrants").EnumerateArray())
+            {
+                Add(_administrator, grant.GetProperty("table").GetString()!, grant.GetProperty("schemaName").GetString()!, grant);
             }
 
             foreach (var grant in root.GetProperty("coreUser").GetProperty("grants").EnumerateArray())
@@ -154,6 +195,9 @@ public sealed class BillingAdministratorProcedureFlowTests
 
         public override Task<bool> CallerHoldsPrivilegeAsync(string? callerBearerToken, string privilegeName, CancellationToken ct = default) =>
             Task.FromResult(callerBearerToken is not null && _privileges.Contains(privilegeName));
+
+        public override Task<CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(string? callerBearerToken, string privilegeName, CancellationToken ct = default) =>
+            Task.FromResult(callerBearerToken is not null && _privileges.Contains(privilegeName) ? CallerPrivilegeAnswer.Held : CallerPrivilegeAnswer.NotHeld);
 
         public Task<AccessSnapshot> GetUserAccessAsync(string userId, string resourceId, string? userAccessToken = null, CancellationToken ct = default) =>
             throw new InvalidOperationException("No document is asked about here.");
@@ -217,8 +261,11 @@ public sealed class BillingAdministratorProcedureFlowTests
             builder.Services.AddSingleton<IIdempotencyService>(host._locks);
             builder.Services.AddSingleton(ruleSets);
             builder.Services.AddSingleton(host._jobs.Object);
-            builder.Services.AddSingleton(new StoredFileService(
-                entities, rig.Blobs, host.Role, rig.Owners.Object, rig.Provider, NullLogger<StoredFileService>.Instance));
+            var files = new StoredFileService(
+                entities, rig.Blobs, host.Role, rig.Owners.Object, rig.Provider, NullLogger<StoredFileService>.Instance);
+            builder.Services.AddSingleton(files);
+            builder.Services.AddSingleton(new RateCardImportService(
+                entities, files, host.Store.Ownership.Object, NullLogger<RateCardImportService>.Instance));
             builder.Services.AddSingleton(new ProcedureService(
                 entities, ruleSets,
                 (SignalClosureService)RuntimeHelpers.GetUninitializedObject(typeof(SignalClosureService)), // retire only
@@ -235,6 +282,7 @@ public sealed class BillingAdministratorProcedureFlowTests
             host._app.UseAuthentication();
             host._app.UseAuthorization();
             host._app.MapProcedureEndpoints();
+            host._app.MapRateCardImportEndpoints();
             await host._app.StartAsync();
             host._client = host._app.GetTestClient();
             return host;
@@ -270,6 +318,19 @@ public sealed class BillingAdministratorProcedureFlowTests
         }
 
         public Task<AccessRights> RightsAsync(string entitySet, Guid id) => Role.GetCallerRightsAsync("caller-token", entitySet, id);
+
+        /// <summary>A rate card Procedure of the seeded firm and its Draft version, both through the routes.</summary>
+        public async Task<Guid> RateCardVersionAsync()
+        {
+            Store.Seed(new Entity("transactioncurrency", Guid.NewGuid()) { ["isocurrencycode"] = "USD" });
+            var created = await SendAsync("POST", Base,
+                JsonContent.Create(new { name = "Acme rates", type = "RateCard", firmId = Store.Rows["sprk_organization"].Single().Id }), HttpStatusCode.Created);
+            var added = await SendAsync("POST", $"{Base}/{created["id"]!.GetValue<Guid>()}/versions", JsonContent.Create(new { }), HttpStatusCode.Created);
+            return added["version"]!["id"]!.GetValue<Guid>();
+        }
+
+        public async Task SendGetAsync(string url, HttpStatusCode expected) =>
+            (await _client.SendAsync(RateCardImportEndpointsTests.Req("GET", url))).StatusCode.Should().Be(expected);
 
         public async Task<JsonObject> SendAsync(string method, string url, HttpContent content, HttpStatusCode expected)
         {
