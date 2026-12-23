@@ -190,6 +190,15 @@ internal static class Diagnostics
         MissingFacts = [],
     };
 
+    /// <summary>
+    /// The standing instruction that covers a planned period holds a code the engine does not know (task 405f): for review, beside the period's
+    /// intents. Names the fact and its code, as a renewal scope code is named; hosts keep the message in the plan only.
+    /// </summary>
+    internal static PlanDiagnostic UnknownInstructionCode(string fact, string code, string ruleKey, string memberKey) => Defect(
+        "The renewal instruction code '" + code + "' (" + fact + ") is not one the engine knows, so it is read as ASK and the period is planned that way. Correct the code.",
+        ruleKey,
+        memberKey);
+
     internal static PlanDiagnostic Conflict(string message, string? ruleKey) => new()
     {
         Kind = PlanDiagnosticKind.HitPolicyConflict,

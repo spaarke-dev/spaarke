@@ -215,7 +215,9 @@ internal static class IntentText
         }
     }
 
-    internal static string Diagnostic(PlanDiagnostic diagnostic)
+    /// <param name="diagnostic">The diagnostic.</param>
+    /// <param name="planned">The plan holds the intent the diagnostic is about: it is said beside a decision, not instead of one.</param>
+    internal static string Diagnostic(PlanDiagnostic diagnostic, bool planned)
     {
         var head = diagnostic.Kind switch
         {
@@ -239,7 +241,7 @@ internal static class IntentText
             text += " Missing: " + string.Join(", ", diagnostic.MissingFacts) + ".";
         }
 
-        return text + " No outcome is created for it.";
+        return planned ? text : text + " No outcome is created for it.";
     }
 
     internal static string RenderPlan(OutcomePlan plan, Func<PlanRuleReference, ContentAssurance?> assuranceOf)
@@ -275,17 +277,29 @@ internal static class IntentText
             lines.AddAll(explanation.Split('\n'), 2);
         }
 
-        if (plan.Diagnostics.Count > 0)
+        // A diagnostic about an intent the plan holds (task 405f) is not a reason nothing was decided.
+        AddDiagnostics(lines, "Reasons nothing was decided", plan.Diagnostics.Where(d => !IsPlanned(plan, d)).ToList(), planned: false);
+        AddDiagnostics(lines, "Planned, and for review", plan.Diagnostics.Where(d => IsPlanned(plan, d)).ToList(), planned: true);
+        return lines.Join();
+    }
+
+    private static bool IsPlanned(OutcomePlan plan, PlanDiagnostic diagnostic) =>
+        diagnostic is { RuleKey: { } rule, MemberKey: { } member }
+        && plan.Intents.Any(i => string.Equals(i.Rule.RuleKey, rule, StringComparison.Ordinal) && string.Equals(i.MemberKey, member, StringComparison.Ordinal));
+
+    private static void AddDiagnostics(ExplanationLines lines, string heading, IReadOnlyList<PlanDiagnostic> diagnostics, bool planned)
+    {
+        if (diagnostics.Count == 0)
         {
-            lines.Add(string.Empty);
-            lines.Add("Reasons nothing was decided (" + ExplanationFormat.Number(plan.Diagnostics.Count) + "):");
-            for (var i = 0; i < plan.Diagnostics.Count; i++)
-            {
-                lines.Add(ExplanationFormat.Number(i + 1) + ". " + Diagnostic(plan.Diagnostics[i]), 1);
-            }
+            return;
         }
 
-        return lines.Join();
+        lines.Add(string.Empty);
+        lines.Add(heading + " (" + ExplanationFormat.Number(diagnostics.Count) + "):");
+        for (var i = 0; i < diagnostics.Count; i++)
+        {
+            lines.Add(ExplanationFormat.Number(i + 1) + ". " + Diagnostic(diagnostics[i], planned), 1);
+        }
     }
 
     // The tier the plan carries on the rule reference wins (the evaluator stamps it from the rule version, task 213); the caller's

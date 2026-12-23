@@ -125,6 +125,12 @@ public sealed class ExpectedRenewalResult
     /// </summary>
     public string? StandingDecision { get; init; }
 
+    /// <summary>
+    /// What the plan reports for review beside the planned period (<see cref="PlanDiagnosticKind.ContentDefect"/>: an instruction code the engine
+    /// does not know); empty otherwise. The period is planned all the same: never read this as "could not plan".
+    /// </summary>
+    public IReadOnlyList<PlanDiagnostic> Review { get; init; } = [];
+
     /// <summary>The period is due before the renewal service start date: the row is raised as paid elsewhere, with no Task.</summary>
     public bool PaidOtherChannel { get; init; }
 
@@ -339,6 +345,9 @@ public static class ExpectedRenewal
         GraceEnd = raise.GraceEnd,
         InstructionDeadline = raise.InstructionDeadline,
         StandingDecision = raise.StandingDecision,
+        Review = plan.Diagnostics
+            .Where(d => string.Equals(d.RuleKey, raise.Rule.RuleKey, StringComparison.Ordinal) && string.Equals(d.MemberKey, raise.MemberKey, StringComparison.Ordinal))
+            .ToList(),
         PaidOtherChannel = raise.PaidOtherChannel == true,
         Tasks = plan.Intents.OfType<CreateTaskIntent>()
             .Where(task => task.DueDate is not null)

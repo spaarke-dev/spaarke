@@ -121,6 +121,26 @@ public sealed class RenewalComparisonTests
         Assert.Equal((N, RenewalCheckNext.None, null), (result.Period, result.Next, result.Reason));
     }
 
+    [Fact(DisplayName = "405f: a period planned with something to review beside it (an unknown instruction code) compares as any planned period, never as could not plan")]
+    public void PlannedWithAReview_IsStillPlanned()
+    {
+        var expected = new ExpectedRenewalResult
+        {
+            Slot = SlotKey,
+            Status = ExpectedRenewalStatus.Planned,
+            Code = ExpectedRenewalCodes.Planned,
+            Period = N,
+            DueDate = Due,
+            GraceEnd = GraceEnd,
+            Tasks = Usual.Tasks,
+            StandingDecision = RenewalStandingDecision.None,
+            Review = [new PlanDiagnostic { Kind = PlanDiagnosticKind.ContentDefect, Message = "Why.", RuleKey = SlotKey, MemberKey = $"period:{N}", MissingFacts = [] }],
+        };
+
+        Only(RenewalCheckCodes.Equal, Whole with { Expected = expected });
+        Only(RenewalCheckCodes.Start, Nothing with { Expected = expected });
+    }
+
     [Fact(DisplayName = "1: the period's Tasks count whichever rule of the slot made them")]
     public void Result1_KeyIsNotTheRule()
     {

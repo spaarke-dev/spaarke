@@ -269,7 +269,10 @@ public sealed record EmailDraftIntent : PlanIntent
     public required bool External { get; init; }
 }
 
-/// <summary>The values of <see cref="RaiseRenewalIntent.StandingDecision"/>. Stored in plans and compared by the IP module: a value never changes its text or its meaning.</summary>
+/// <summary>
+/// The values of <see cref="RaiseRenewalIntent.StandingDecision"/>. Stored in plans and compared by the IP module: a value never changes its text or
+/// its meaning. A fifth value needs its own reader, deployed one build before the value is first written.
+/// </summary>
 public static class RenewalStandingDecision
 {
     /// <summary>The instruction for the period is to pay automatically.</summary>

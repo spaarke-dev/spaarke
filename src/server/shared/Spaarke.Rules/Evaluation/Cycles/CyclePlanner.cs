@@ -80,6 +80,9 @@ internal sealed class StandingInstruction
     internal string Decision =>
         Code is RenewalStandingDecision.PayAuto or RenewalStandingDecision.DoNotRenew or RenewalStandingDecision.PaidOtherChannel ? Code : RenewalStandingDecision.None;
 
+    /// <summary>The covering level holds a code the engine does not know: read as ASK, and reported so that a person corrects it.</summary>
+    internal bool IsUnknownCode => Level is not null && Code != AskCode && Decision == RenewalStandingDecision.None;
+
     /// <summary>
     /// The period is due before the covering level's service start date. The date itself is in service. <paramref name="rolledDue"/> is the date on
     /// the period's renewal row, the rolled one; with a service start and no due date the service is not shown to have started.

@@ -417,6 +417,20 @@ public sealed class TimelineProjectionTests
         Assert.Contains(Project("ENGINE_MANAGED").Items, i => i.MemberKey == "period:2/instruction");
     }
 
+    [Fact(DisplayName = "405f: an instruction code the engine does not know projects every period as for ASK, and is reported at each period it covers")]
+    public void AnUnknownInstructionCode_ProjectsAsAsk_AndIsReported()
+    {
+        TimelineProjection Project(string code) => TimelineProjector.Project(
+            Context(Instructed(InForce("2020-02-18", 1, 1), "ENGINE_MANAGED", code, 3), [InstructedMaintenance()], [RecordedGrant("2020-02-18")]), Settings("P10Y", 20));
+
+        var projection = Project("PAY_ATUO");
+
+        Assert.Equal(Project("ASK").Items.Select(i => (i.MemberKey, i.Date)), projection.Items.Select(i => (i.MemberKey, i.Date)));
+        Assert.Empty(Project("ASK").Diagnostics);
+        var diagnostic = Assert.Single(projection.Diagnostics); // period 2 is below the from-period
+        Assert.Equal((ProjectionDiagnosticKind.ContentDefect, "period:3"), (diagnostic.Kind, diagnostic.MemberKey));
+    }
+
     [Fact(DisplayName = "405c must-fire: a do-not-renew period is projected as both alternatives, the closed record and the open Tasks, and nothing after it")]
     public void DoNotRenew_EndsTheProjection()
     {

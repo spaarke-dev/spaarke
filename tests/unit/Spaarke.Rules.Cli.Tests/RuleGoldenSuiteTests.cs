@@ -542,6 +542,18 @@ public sealed class RuleGoldenSuiteTests
         }
     }
 
+    [Fact(DisplayName = "405f rule golden (negative): a case whose instruction code the engine does not know exits 1, although the period is planned as for ASK")]
+    public void UnknownInstructionCode_ExitsOne()
+    {
+        using var content = WithCycleRule();
+        content.Edit(RenewalCaseFile, root => root["cases"]![0]!["facts"]!["asset.renewalInstruction.code"] = "PAY_ATUO");
+
+        var run = Cli.Run("golden", content.Root);
+
+        run.Exit.Should().Be(ExitCodes.Errors);
+        run.Out.Should().Contain("US-PAT-MAINT-FEE/p1: unexpected ContentDefect diagnostic: The renewal instruction code 'PAY_ATUO'");
+    }
+
     [Fact(DisplayName = "rule golden (negative): an expected notStarted that is not a boolean does not read")]
     public void NotStartedNotBoolean_ExitsOne()
     {

@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using NodaTime;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Xunit;
@@ -71,6 +72,7 @@ public sealed class StandingInstructionTests
             // What the plan says and does. A row with no due date is the one state no plan can show, because the engine dates every period it raises:
             // there the planner's rule is asked directly.
             Check("StandingDecision", expected.Code == "ASK" ? "NONE" : expected.Code, raise.StandingDecision);
+            Check("the diagnostics", 0, plan.Diagnostics.Count);
             var decided = expected.Standing != InstructionLevelCases.Undecided;
             if (period.DueDate is null)
             {
@@ -126,6 +128,74 @@ public sealed class StandingInstructionTests
     {
         Assert.Equal("NONE", Raise(Plan(Level("ASK_LATER", 4, null, Level("DO_NOT_RENEW")))).StandingDecision);
         Assert.Equal("DO_NOT_RENEW", Raise(Plan(Level("ASK_LATER", 5, null, Level("DO_NOT_RENEW")))).StandingDecision);
+    }
+
+    [Theory(DisplayName = "405f must-fire: an unknown code in the level that covers the period plans it as for ASK, and says so once for review, with the fact and the code")]
+    [InlineData(0, "asset.renewalInstruction.code")]
+    [InlineData(1, Below + ".code")]
+    [InlineData(2, Below + ".belowFromPeriod.code")]
+    public void AnUnknownCode_IsReported(int depth, string fact)
+    {
+        JsonObject Levels(string code) => depth switch
+        {
+            0 => Level(code, 4, null, Level("DO_NOT_RENEW")),
+            1 => Level("DO_NOT_RENEW", 5, null, Level(code, 2, null, Level("PAY_AUTO"))),
+            _ => Level("DO_NOT_RENEW", 6, null, Level("PAY_AUTO", 5, null, Level(code))),
+        };
+
+        foreach (var asks in new[] { true, false })
+        {
+            JsonObject Rule() => asks ? InstructionLevelCases.Rule(Fourth) : AsksNobody(InstructionLevelCases.Rule(Fourth));
+            var context = ContextOf(Levels("PAY_ATUO"), rule: Rule());
+            var plan = Evaluator.Evaluate(context);
+
+            // The plan of ASK, but for the code in the trace.
+            var asked = Plan(Levels("ASK"), rule: Rule());
+            Assert.Empty(asked.Diagnostics);
+            Assert.Equal("NONE", Raise(plan).StandingDecision);
+            Assert.Equal(Json(asked), Json(plan with { Diagnostics = [] }).Replace("PAY_ATUO", "ASK", StringComparison.Ordinal));
+            Assert.Equal(asks, plan.Intents.Any(i => i.MemberKey == "period:4/instruction"));
+
+            var diagnostic = Assert.Single(plan.Diagnostics);
+            Assert.Equal((PlanDiagnosticKind.ContentDefect, Raise(plan).Rule.RuleKey, "period:4"), (diagnostic.Kind, diagnostic.RuleKey, diagnostic.MemberKey));
+            Assert.Contains("'PAY_ATUO' (" + fact + ")", diagnostic.Message, StringComparison.Ordinal);
+            Assert.Empty(diagnostic.MissingFacts);
+            Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(Json(plan))));
+
+            // Explained as a planned period to review, not as a reason nothing was decided.
+            var text = RuleExplainer.ExplainPlan(plan, _ => ContentAssurance.AuthoredDraft);
+            Assert.Contains("Planned, and for review (1):", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("Reasons nothing was decided", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("No outcome is created for it", text, StringComparison.Ordinal);
+
+            // The daily check: planned, with the diagnostic beside it; never "could not plan".
+            var check = Assert.Single(ExpectedRenewal.For(InstructionLevelCases.CheckContext(context)));
+            Assert.Equal((ExpectedRenewalStatus.Planned, ExpectedRenewalCodes.Planned, 4, "NONE"), (check.Status, check.Code, check.Period, check.StandingDecision));
+            Assert.Equal(diagnostic.Message, Assert.Single(check.Review).Message);
+            Assert.Equal(plan.Intents.OfType<CreateTaskIntent>().Select(t => t.MemberKey), check.Tasks.Select(t => t.MemberKey));
+        }
+    }
+
+    [Fact(DisplayName = "405f must-not-fire: ASK, no level that covers the period, Monitor only, and an unknown code in a level that does not cover it are not reported")]
+    public void NothingToReport()
+    {
+        (JsonObject Levels, string Scope)[] quiet =
+        [
+            (Level("ASK"), "ENGINE_MANAGED"),
+            (Level("DO_NOT_RENEW", 5), "ENGINE_MANAGED"), // no level left: the default
+            (Level("PAY_ATUO"), "MONITOR_ONLY"),
+            (Level("PAY_ATUO", 5, null, Level("PAY_AUTO")), "ENGINE_MANAGED"), // above the covering level
+            (Level("PAY_ATUO", 5), "ENGINE_MANAGED"),
+            (Level("PAY_AUTO", 4, null, Level("PAY_ATUO")), "ENGINE_MANAGED"), // below it
+        ];
+        Assert.All(quiet, q =>
+        {
+            var context = ContextOf(q.Levels, q.Scope);
+            var plan = Evaluator.Evaluate(context);
+            Assert.NotEmpty(plan.Intents);
+            Assert.Empty(plan.Diagnostics);
+            Assert.Empty(Assert.Single(ExpectedRenewal.For(InstructionLevelCases.CheckContext(context))).Review);
+        });
     }
 
     [Fact(DisplayName = "405f: a rule with no instruction Task type resolves the same instruction")]

@@ -134,6 +134,11 @@ internal static class CycleScheduleEvaluator
             StandingDecision = result.StandingDecision,
         });
         plan.UsedCalendar(result.Calendar);
+        if (result.Standing is { IsUnknownCode: true, Level: { } level } standing)
+        {
+            // The period is planned as for ASK, and somebody is told why (uac-r2 on task 405f): never a plan that looks like an ordinary ASK.
+            plan.Add(Diagnostics.UnknownInstructionCode(level.Code, standing.Code, rule.RuleKey, key));
+        }
 
         if (result.PaidOtherChannel)
         {

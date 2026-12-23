@@ -18,7 +18,7 @@ public sealed record PlanSource
 /// <summary>What a <see cref="PlanDiagnostic"/> reports. Closed.</summary>
 /// <remarks>
 /// <see cref="MissingFact"/>, <see cref="HitPolicyConflict"/>, <see cref="OutsideCalendarCoverage"/> and <see cref="ContentDefect"/> mean "could
-/// not plan, review this": a host shows them for review. Every other kind means "decided, nothing is planned" and is informational: a host
+/// not plan, review this": a host shows them for review. One <see cref="ContentDefect"/> stands beside a planned period: see there. Every other kind means "decided, nothing is planned" and is informational: a host
 /// must not treat it as a review item or as blocking (review R4c-7, tasks 405c and 405k).
 /// </remarks>
 public enum PlanDiagnosticKind
@@ -38,7 +38,9 @@ public enum PlanDiagnosticKind
     /// <summary>
     /// The rule content cannot be evaluated as written (an unknown calendar or parameter, a fiction with no entry for the date, an
     /// operator or anchor not evaluated in R1, two versions in force on one date). A content defect, reported, never a crash (task 104
-    /// hand-off); no intent.
+    /// hand-off); no intent. Also a fact that is not what the rule reads. One case is planned all the same (task 405f): the standing instruction of
+    /// a renewal period holds a code the engine does not know. The period is planned as for ASK, and the diagnostic, with the member key of the
+    /// period's <c>RaiseRenewal</c> intent, asks for the code to be corrected. So read "nothing was planned" from the intents, never from this kind.
     /// </summary>
     ContentDefect,
 
