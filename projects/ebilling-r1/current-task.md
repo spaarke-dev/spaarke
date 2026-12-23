@@ -8,9 +8,9 @@
 | Field | Value |
 |---|---|
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
-| **Step** | Fix round before the owner's retest (checklist section AT) |
+| **Step** | Step 6 (read-only forms) is PR #4562, open, head 18dce51fcf39c333bdf584628848c2a99237b8cc, worktree `C:/wt196r`: reviews asked of ontology-r1 and uac-r2 2026-12-23; CI not read yet. After the merge send the release coordinator the three dev steps in the PR body (web resource, version ribbon, form lock), check both forms on dev, then close 196 (POML, TASK-INDEX, checklist, portfolio sync) |
 | **Status** | Build 97 (edd015abb0, holds #4460 and #4470) LIVE on dev, gate passed 2026-12-23. Rate card role step DONE on dev 2026-12-23 (uac-r2, owner's go; -Verify PASS). ISS-083 (#4465) is PR #4506: ontology-r1 AGREE at 15fdecd24c; uac-r2 CHANGES (F1 a card reachable during its import, F2 a refusal for other cards' conflict): both fixed and pushed at 2ebfab18fc3ea151eced7390401d9ec357d77538 (master merged); CI not read yet |
-| **Next Action** | (0) HOLD the merge of #4506 until #4397 (contracts-r2) is on master (release coordinator, 2026-12-23; shared files: `DATAVERSE-WRITE-PATH-ARCHITECTURE.md`, `ExternalDocumentNarrowingGuardTests.cs`, `RouteAuthorizationGuardTests.Ledger.cs`). On its notice: merge master into `C:/wt083`, run the tests, push, read CI, ask uac-r2 and ontology-r1 to look at the new head, then merge pinned to it. Deploy requests and CI questions go to the release coordinator (session `local_3e41986c-c4c9-45e5-8384-395a824ad1c3`, `docs/procedures/release-coordination.md`), which replaces uac-r2 for builds and deploys. (1) PR #4506, head 2ebfab18fc3ea151eced7390401d9ec357d77538: CI job logs read, 0 'Failed!'; ontology-r1 AGREE at that head (2026-12-23); uac-r2 AGREE at that head too. Squash is not required for this branch; after the merge send the release coordinator the merge commit, the surfaces (BFF, Procedures page) and the checks to run after the deploy. (2) Checklist AT PASSED 2026-12-23; #4452 closed. Next for 196: read-only forms (design note section 5), then close the task. (3) After #4506 is live: check import, publish and delete of rates on dev as the test user |
+| **Next Action** | (0) HOLD the merge of #4506 until #4397 (contracts-r2) is on master (release coordinator, 2026-12-23; shared files: `DATAVERSE-WRITE-PATH-ARCHITECTURE.md`, `ExternalDocumentNarrowingGuardTests.cs`, `RouteAuthorizationGuardTests.Ledger.cs`). On its notice: merge master into `C:/wt083`, run the tests, push, read CI, ask uac-r2 and ontology-r1 to look at the new head, then merge pinned to it. Deploy requests and CI questions go to the release coordinator (session `local_3e41986c-c4c9-45e5-8384-395a824ad1c3`, `docs/procedures/release-coordination.md`), which replaces uac-r2 for builds and deploys. (1) PR #4506, head 2ebfab18fc3ea151eced7390401d9ec357d77538: CI job logs read, 0 'Failed!'; ontology-r1 AGREE at that head (2026-12-23); uac-r2 AGREE at that head too. Squash is not required for this branch; after the merge send the release coordinator the merge commit, the surfaces (BFF, Procedures page) and the checks to run after the deploy. (2) Checklist AT PASSED 2026-12-23; #4452 closed. 196 step 6 is PR #4562 (see Step). (3) After #4506 is live: check import, publish and delete of rates on dev as the test user |
 
 **Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
 
@@ -37,7 +37,7 @@
 
 1. Checklist AT passed on dev 2026-12-23 (create, version, upload, draft, review, publish, form button, Rate card Procedure).
 2. Then the temporary dev test access is removed, on the owner's word, through uac-r2. Details are only in the shared session notes, file `ebilling-r1-temp-dev-access.md`; never write them in the repo.
-3. Step 6 (read-only forms), then close 196: POML, TASK-INDEX, checklist, portfolio sync.
+3. Step 6 (PR #4562) live and checked on dev, then close 196: POML, TASK-INDEX, checklist, portfolio sync.
 
 ## Open owner questions
 
@@ -54,4 +54,5 @@
 
 ## Housekeeping
 
-- Worktrees to remove with `scripts/worktree/Remove-WorktreeSafe.ps1`: `C:\wt080` (after #4460), `wt196`, `wt196c`, `wt201`, `wt201b`, `wt207`; later `wt082`, `wt083`, `wt084`.
+- `C:\wt196f` is a half-made checkout from 2026-12-23 (cut off by a time limit; not a registered worktree, holds only checked-out repo files): remove it.
+- Worktrees to remove with `scripts/worktree/Remove-WorktreeSafe.ps1`: `C:\wt080` (after #4460), `wt196`, `wt196c`, `wt201`, `wt201b`, `wt207`; later `wt196r` (after #4562), `wt082`, `wt083`, `wt084`.
