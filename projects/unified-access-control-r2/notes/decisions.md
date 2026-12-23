@@ -3004,3 +3004,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 rules 405k stays agreed at d5108920de; the counted-facts fix comes once, in the 405n commit, with a test of 405k's comparison. 405l does not land before 405n. Switch-on row 41 added.
 - 2026-12-23 onboarding #4507: AGREE at 30c41a42a0 (CI logs on that head, then the owner go in their session).
 - 2026-12-23 rules 405n part 1, pass 2: CHANGES (tests and notes only). Before `RightSource` is wired: a commit with a renewal part is refused before a run is recorded, or evaluated with background facts.
+- 2026-12-23 merged on the owner go in the rules session (checked): #4510 (8e7a438f5c), #4513 (38f39b3e4f), 405b both parts on the IP branch (838ad402c7, code equals e8577eea95). #4499 (dev option of the deploy workflow) is on master too.
