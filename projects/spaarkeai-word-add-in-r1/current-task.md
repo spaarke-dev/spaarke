@@ -7,15 +7,15 @@
 | Field | Value |
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | 164 merged and live on the dev add-in site (#4467). 165 merged (#4462), in dev build 96 candidate `677b7e8079`, not deployed. 166 step 1 merged (#4488, 1411adf3a6), not deployed; step 2 not started |
-| **Next Action** | 166 step 2 in a fresh master worktree as its own PR (one family walk, approved repeats, S19 parallel reads), two uac-r2 passes. Owner: go for build 96; Outlook check of 164 |
+| **Status** | 164 merged and live on the dev add-in site (#4467). 165 merged (#4462), in dev build 96 candidate `677b7e8079`, not deployed. 166 step 1 merged (#4488, 1411adf3a6), not deployed; step 2 designed, no source edits yet |
+| **Next Action** | 166 step 2, code in `C:\wt166b` (branch `task/wai-166b-change-filing-one-walk`, base 1411adf3a6): build in the order B1/B2, one family walk, B3, B4, then decide S19. Settled design with file lines: last section of the shared note named below. Then tests, mutation checks, two uac-r2 passes, PR. Owner: go for build 96; Outlook check of 164 |
 
 ## Lanes
 - **165** — merged (4bddecfae8). Owed: owner's go for build 96 (asked, unanswered; uac-r2 deploys after the dev load test), then time a new email save (was 21.8 s).
 - **164** — merged (6cca022eba), confirmed live on the dev site 2026-12-22. Owed: the owner's Outlook check.
 - **166 step 1** — merged 2026-12-23 (#4488, 1411adf3a6; uac-r2 has the SHA). Goes to dev with the build after 96; uac-r2 compares the route's times there. Five rare hand-ons untested: #4485 (ISS-055). Pinned read counts unchanged after onboarding #4486; if they change after the IP module lands, check the extra reads are the new lookups before updating them. `C:\wt166` can be removed.
   - R3 reader test: edit in step 2 only, under uac-r2's B4 limits.
-- **166 step 2** — separate PR after step 1 passes: one family walk, approved repeats, S19 parallel reads. Binding rulings and the call inventory: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).
+- **166 step 2** — worktree `C:\wt166b` ready, first test build running, nothing uncommitted. Own PR; merge needs the owner's go. Binding rulings, the call inventory and the settled design: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).
 - Expected Change time after both steps: about 18-20 s, from 28 s.
 
 ## Open owner questions (none answered yet)
