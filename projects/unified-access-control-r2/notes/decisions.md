@@ -2923,3 +2923,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 rules 405t head c487939c0b: one pass, together with 405i.
 - 2026-12-22 rules 405k (c4406fc40d) pass started. 405t repair change read, no objection.
 - 2026-12-22 ebilling #4460: AGREE stands at 95efdac473, all conditions met; the one pass-1 failure is the wall-clock test of #4246 and passed on retry. It already holds the version rights rule I listed for #4470, so #4460 merges first.
+- 2026-12-22 IP row state c7362e2698 and history slice 2 92e7dceba8 received (tests only against the earlier heads, read). The unknown renewal scope becomes its own slice on top.
