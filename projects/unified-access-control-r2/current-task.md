@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); |
 | **Owner, 2026-12-23, this session** | Goes used: build 97, #4511, event column; "1. Yes add the permissions 2. Yes those pr merges should be pushed" (rate card role DONE, changed 3, -Verify PASS; #4500 and #4518 MERGED by the autonomy session). Standing: the Delete right in the roles decides; project sessions merge without asking when checks are green and my AGREE stands. **No open owner question.** |
-| **NEXT ACTION** | Wait for the #4535 pass, check its findings, answer local_40bb426b (they merge on my AGREE plus a green audit, PR #4536); then the review queue. Mine meanwhile: the Delete helper's check as an ordinary user, #4530. Build 98 needs a new owner go for an exact SHA. |
+| **NEXT ACTION** | Wait for the #4535 pass, check its findings, answer local_40bb426b (they merge on my AGREE plus a green audit; fix is on master 07ca92cafb); then the review queue. Mine meanwhile: the Delete helper's check as an ordinary user, #4530. Build 98 needs a new owner go for an exact SHA. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
 ## Agents running (1 of 2; don't duplicate)
@@ -24,7 +24,7 @@
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1) LANDED on the IP branch 307d38130c. DEPLOY CONDITION: no BFF build carries it without 405n part 1; 405n brings the test through the real close route.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
-- Intake #4478 is PR #4534: WAIT for their final head, then two passes (local_2df7a54d). RELEASE ORDER: Decision wizard pages before any BFF build with it; they ask me before merging. They also fix the red "Dependencies audit" on every PR (Scriban.Signed, tests only; branch fix/scriban-ghsa-7jvp): don't start another.
+- Intake #4478 is PR #4534: WAIT for their final head, then two passes (local_2df7a54d). RELEASE ORDER: Decision wizard pages before any BFF build with it; they ask me before merging. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
 - Rules: 405n part 1 AGREED 4a787d0e35, its merge head after 405f (PlannerNumber 2); then part 2 (two).
 
 ## Merge heads AGREED, to land on the IP branch in this order
