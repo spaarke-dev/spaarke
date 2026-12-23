@@ -119,8 +119,13 @@ internal static class IpRenewalCompletionCodes
     /// <summary>IP's row is Abandoned and holds no decision date.</summary>
     internal const string DecisionDateMissing = "rules.ip_completion.decision_date_missing";
 
-    /// <summary>IP's row is Abandoned and holds no office zone the engine knows, so its decision has no calendar date.</summary>
-    internal const string OfficeZoneUnresolved = "rules.ip_completion.office_zone_unresolved";
+    /// <summary>Logged as a warning, never answered: IP's row is Abandoned and holds no office zone (its renewal rule names no calendar), so the lapse is
+    /// recorded on the UTC date of the decision.</summary>
+    internal const string OfficeZoneMissing = "rules.ip_completion.office_zone_missing";
+
+    /// <summary>Logged as an error, never answered: as <see cref="OfficeZoneMissing"/>, but the row holds a zone id that is not valid. Only the engine
+    /// writes that column.</summary>
+    internal const string OfficeZoneInvalid = "rules.ip_completion.office_zone_invalid";
 
     /// <summary>No verified engine row raised this period for this right, so there is no Action to file under. A person may delete the period's claim row, or
     /// the Action it was raised under, and IP's record of the period stays: this refusal is logged as an error, with the right and the period, so that the
@@ -145,12 +150,15 @@ internal static class IpRenewalCompletionCodes
     /// <summary>Counted, left as it is: a period's Task still held for a person's confirmation.</summary>
     internal const string RowPending = "rules.ip_completion.row_pending";
 
-    /// <summary>Every code, for the length test.</summary>
+    /// <summary>The codes that are only logged, beside a raise that is recorded: no result and no count ever carries one.</summary>
+    internal static readonly IReadOnlyList<string> LogOnly = [OfficeZoneMissing, OfficeZoneInvalid];
+
+    /// <summary>Every code of a result or of a row left as it is, for the length test.</summary>
     internal static readonly IReadOnlyList<string> All =
     [
         SwitchedOff, InvalidRequest, ContractUnsupported, DesignItemUnsupported, RenewalMismatch, RenewalMissing, RenewalUntrusted, RenewalUnavailable,
         PeriodNotRecorded, PeriodNotPaid, PeriodPaid, PeriodNotAbandoned, PaidDateMissing, DueDateMissing, DecisionDateMissing,
-        OfficeZoneUnresolved, RightNotClosed, RightUnavailable, NoPeriodClaim, TooManyRows, TaskChanged, Unavailable, RowUntrusted, RowUnbound, RowPending,
+        RightNotClosed, RightUnavailable, NoPeriodClaim, TooManyRows, TaskChanged, Unavailable, RowUntrusted, RowUnbound, RowPending,
     ];
 }
 
@@ -287,6 +295,8 @@ internal class IpRenewalCompletionIntake
             var recorded = await _actions.RecordPeriodAsync(
                     new RenewalPeriodCompletion(claim.SourceAction, raise.RightId, raise.PeriodNumber, typeCode, baseDate, claim.Stamp, raise.RaiseKey), correlationId, ct)
                 .ConfigureAwait(false);
+            if (recorded.State is CompletionRecordState.Enqueued or CompletionRecordState.AlreadyRecorded)
+                LogZoneGap(raise, renewal, recorded.ActionEventId);
             return Ended(raise, recorded.State switch
             {
                 CompletionRecordState.Enqueued => new IpRenewalCompletionResult(IpRenewalCompletionState.Enqueued, null, recorded.ActionEventId, closed),
@@ -344,16 +354,29 @@ internal class IpRenewalCompletionIntake
     /// <summary>
     /// The completion Action's date, from IP's row alone, or the code of what the row does not hold (uac-r2, 2026-12-22). Paid: the paid date. Paid by another
     /// channel: the due date, which <see cref="RaiseRenewalHandler"/> records too. Abandoned: the calendar date of the decision at the office, in the zone the
-    /// engine resolved for the period and its Tasks (<see cref="RaiseRenewalHandler.OfficeZoneOf"/>, stored by W3). Never the current date, and never UTC's.
+    /// engine resolved for the period and its Tasks (<see cref="RaiseRenewalHandler.OfficeZoneOf"/>, stored by W3). A period whose rule names no calendar has
+    /// no zone for good: then it is the UTC date of the decision (<see cref="LogZoneGap"/>). Never the current date.
     /// </summary>
     private static (LocalDate? Date, string? Problem) BaseDateOf(IpRenewalRowRead row) => row.Outcome switch
     {
         IpFactCodes.OutcomePaid => row.PaidOn is { } paidOn ? (LocalDate.FromDateOnly(paidOn), null) : (null, IpRenewalCompletionCodes.PaidDateMissing),
         IpFactCodes.OutcomePaidOtherChannel => row.DueDate is { } dueDate ? (LocalDate.FromDateOnly(dueDate), null) : (null, IpRenewalCompletionCodes.DueDateMissing),
         _ => row.DecidedOn is not { } decidedOn ? (null, IpRenewalCompletionCodes.DecisionDateMissing)
-            : row.OfficeZone is not { } zone ? (null, IpRenewalCompletionCodes.OfficeZoneUnresolved)
-            : (decidedOn.InZone(zone).Date, null),
+            : (decidedOn.InZone(row.OfficeZone ?? DateTimeZone.Utc).Date, null),
     };
+
+    /// <summary>Logs, once per recorded raise and with ids only, that a lapse has its UTC date because the row holds no office zone (a warning) or one that is
+    /// not valid (an error).</summary>
+    private void LogZoneGap(IpRenewalCompletion raise, IpRenewalRowRead row, Guid? actionEventId)
+    {
+        if (row.Outcome != IpFactCodes.OutcomeAbandoned || row.OfficeZone is not null)
+            return;
+
+        _logger.Log(row.OfficeZoneInvalid ? LogLevel.Error : LogLevel.Warning,
+            "[RULES-IP-COMPLETION] raise {RaiseKey}: {Code}: a lapse is dated in UTC: right={RightId} action={ActionEventId}.",
+            raise.RaiseKey, row.OfficeZoneInvalid ? IpRenewalCompletionCodes.OfficeZoneInvalid : IpRenewalCompletionCodes.OfficeZoneMissing,
+            raise.RightId, actionEventId);
+    }
 
     /// <summary>Lapsed only: why the right does not count as Closed, or null. The evaluate job's own read of its one lifecycle column, app-only.</summary>
     private async Task<IpRenewalCompletionResult?> RightProblemAsync(Guid rightId, CancellationToken ct)

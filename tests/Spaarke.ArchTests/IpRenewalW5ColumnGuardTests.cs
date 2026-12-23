@@ -224,7 +224,8 @@ public sealed class IpRenewalW5ColumnGuardTests
         Assert.Equal(new[] { "RenewalRowControlAsync: the row" }, ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlAsync))));
         Assert.Equal(new[] { "RenewalRowControlDelegate: the row" }, ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlDelegate))));
         Assert.Equal(
-            new[] { "RenewalRowControlDates: get_DecidedOn", "RenewalRowControlDates: get_DueDate", "RenewalRowControlDates: get_OfficeZone", "RenewalRowControlDates: get_PaidOn" },
+            new[] { "RenewalRowControlDates: get_DecidedOn", "RenewalRowControlDates: get_DueDate", "RenewalRowControlDates: get_OfficeZone",
+                "RenewalRowControlDates: get_OfficeZoneInvalid", "RenewalRowControlDates: get_PaidOn" },
             ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlDates))));
         Assert.Equal(new[] { "RenewalRowControlEveryValue: Deconstruct" }, ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlEveryValue))));
         Assert.Empty(ReaderUsesOutside(IlCallScan.WithNested(typeof(RenewalRowControlState))));
@@ -269,7 +270,7 @@ internal static class RenewalRowControlDelegate
 /// <summary>MUST FIRE: each date and the zone of a row it was handed.</summary>
 internal static class RenewalRowControlDates
 {
-    internal static object?[] Run(IpRenewalRowRead row) => [row.PaidOn, row.DecidedOn, row.DueDate, row.OfficeZone];
+    internal static object?[] Run(IpRenewalRowRead row) => [row.PaidOn, row.DecidedOn, row.DueDate, row.OfficeZone, row.OfficeZoneInvalid];
 }
 
 /// <summary>MUST FIRE: every value of a row it was handed, by deconstruction.</summary>
@@ -277,7 +278,7 @@ internal static class RenewalRowControlEveryValue
 {
     internal static long? Run(IpRenewalRowRead row)
     {
-        var (_, outcome, _, _, _, _, _) = row;
+        var (_, outcome, _, _, _, _, _, _) = row;
         return outcome;
     }
 }

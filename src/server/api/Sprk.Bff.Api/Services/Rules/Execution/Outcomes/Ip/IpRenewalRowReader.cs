@@ -30,11 +30,13 @@ internal enum IpRenewalRowState
 /// <param name="PaidOn">The stored paid date (null: none; IP stores none for a period paid by another channel).</param>
 /// <param name="DecidedOn">The moment the stored decision was made (null: none).</param>
 /// <param name="DueDate">The stored due date, as the engine planned it (null: none).</param>
-/// <param name="OfficeZone">The office's time zone, as the engine resolved it from its release for the period and its Tasks (null: none it knows).</param>
+/// <param name="OfficeZone">The office's time zone, as the engine resolved it from its release for the period and its Tasks (null: the row holds none, or one
+/// that is not valid).</param>
+/// <param name="OfficeZoneInvalid">Whether the row holds an office zone id that is not one the engine knows; false when it holds none.</param>
 /// <param name="FaultType">The type of the read's fault, for the caller's log.</param>
 internal readonly record struct IpRenewalRowRead(
     IpRenewalRowState State, long? Outcome = null, DateOnly? PaidOn = null, Instant? DecidedOn = null, DateOnly? DueDate = null, DateTimeZone? OfficeZone = null,
-    string? FaultType = null);
+    bool OfficeZoneInvalid = false, string? FaultType = null);
 
 /// <summary>
 /// The engine's one read of IP's own renewal row of exactly one right and period (task 405b; uac-r2 items 3 and 6, 2026-12-22): how that period ended is
@@ -87,13 +89,14 @@ internal static class IpRenewalRowReader
                 return new IpRenewalRowRead(IpRenewalRowState.Untrusted);
 
             var zoneId = row.GetAttributeValue<string>(IpRenewalPeriodWriter.OfficeZoneColumn);
+            var zone = EngineEventColumns.ZoneIdProblem(zoneId) is null ? PinnedTimeZoneData.Zones.GetZoneOrNull(zoneId!) : null;
             return new IpRenewalRowRead(
                 IpRenewalRowState.Found, row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.OutcomeColumn)?.Value,
                 PaidOn: row.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.PaidOnColumn) is { } paidOn ? DateOnly.FromDateTime(paidOn) : null,
                 DecidedOn: row.GetAttributeValue<DateTime?>(IpRenewalDecisionRules.DecidedOnColumn) is { } decidedOn
                     ? Instant.FromDateTimeUtc(IpRenewalDecisionKey.ToStoredSecond(decidedOn)) : null,
                 DueDate: row.GetAttributeValue<DateTime?>(IpRenewalPeriodWriter.DueDateColumn) is { } dueDate ? DateOnly.FromDateTime(dueDate) : null,
-                OfficeZone: EngineEventColumns.ZoneIdProblem(zoneId) is null ? PinnedTimeZoneData.Zones.GetZoneOrNull(zoneId!) : null);
+                OfficeZone: zone, OfficeZoneInvalid: zone is null && !string.IsNullOrEmpty(zoneId));
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

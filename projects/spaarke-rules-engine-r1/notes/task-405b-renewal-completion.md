@@ -507,7 +507,7 @@ Dataverse itself.
 | that row holds an outcome other than On hold | `period_not_recorded` |
 | Completed: the outcome is Paid or Paid by another channel | `period_not_paid` |
 | LapseInstructed and Lapsed: the outcome is Abandoned | `period_paid` when it is paid; `period_not_abandoned` for any other |
-| the row holds the date of its outcome (see "The date") | `paid_date_missing`; `due_date_missing`; `decision_date_missing`; `office_zone_unresolved` |
+| the row holds the date of its outcome (see "The date") | `paid_date_missing`; `due_date_missing`; `decision_date_missing` |
 | Lapsed: the right is Closed | `right_not_closed`; `right_unavailable` (Unavailable) |
 | the period's verified RaiseRenewal claim row (the latest of several) | `no_period_claim` |
 | the claim's release names the completion Action | `rules.renewal_period.action_unresolved`; `release_unavailable` (Unavailable) |
@@ -526,11 +526,18 @@ Two refusals are final and logged at Error level, with the right, the period, id
 |---|---|
 | Paid | `sprk_paidon` |
 | Paid by another channel | `sprk_duedate`, the rolled date W3 writes from `intent.DueDate`; `RaiseRenewalHandler` records the same date, so both routes agree in either order |
-| Abandoned (LapseInstructed and Lapsed) | the calendar date of the moment `sprk_decidedon` in the office's time zone, `sprk_officetimezone` of the same row |
+| Abandoned (LapseInstructed and Lapsed), `sprk_officetimezone` of the row is a valid zone | the calendar date of the moment `sprk_decidedon` at the office |
+| Abandoned, the row holds no zone | the UTC calendar date of `sprk_decidedon`; one Warning per recorded raise, `office_zone_missing`, ids only |
+| Abandoned, the row holds a zone id that is not valid | the same UTC date; one Error per recorded raise, `office_zone_invalid`, ids only (only the engine writes that column) |
 
 The zone on the row is the answer of `PlanExecutor.OfficeZoneOf` for the period, the same as its `/due` Task's stamp; W3 stores it. It works for a period with no Task. The release and the rule alone do not decide it: that resolver uses
-the calendars the period's dates rolled on, or those of the whole plan, and the claim row carries neither. Without a date, or without a zone the engine knows, the raise is refused and nothing is written.
-IP writes these values on every row it raises for. After Abandon, Pay, Abandon the row holds the later decision date; an Action already recorded keeps its first date (the same raise resumes it, the other kind answers AlreadyRecorded).
+the calendars the period's dates rolled on, or those of the whole plan, and the claim row carries neither. Without the paid, due or decision date the raise is refused and nothing is written.
+
+**Why UTC without a zone (uac-r2, 2026-12-22).** Many renewal rules name no calendar, and W3 then stores no zone on their periods, for good; their lapses must still be recorded. The UTC date is right for them: it is stored once and never
+moves. For an evening decision in the Americas it can be one day later than the office date. No rule in our content starts from a lapse. Task 405v refuses a release where such a rule could be started by a renewal rule without a
+calendar, and holds the dates of such an Action for confirmation. The two zone codes are log codes, listed apart (`IpRenewalCompletionCodes.LogOnly`): the raise is a success and carries no code.
+
+IP writes the date of the outcome on every row it raises for. After Abandon, Pay, Abandon the row holds the later decision date; an Action already recorded keeps its first date (the same raise resumes it, the other kind answers AlreadyRecorded).
 Without this application's own id the reader answers Unreadable before any read: the raise is Unavailable, and is made again. A close in that state is refused before that, by the check of the Task's origin.
 
 **One period, one row (coordinator review, 2026-12-22).** A later period can be paid while this one was abandoned, so the right's `lastPaidPeriod` and `lastRecordedPeriod` do not say how a period ended. The intake
@@ -569,7 +576,7 @@ own claim. A fault is retried until the final delivery. The chain is bounded by 
 | `EngineRightStampGuardTests` | the intake may name the engine right; the two classes above are the only origins of a period completion's right |
 | `RulesBackgroundFactCallerTests` | no named caller: neither the intake nor the close reads the facts document |
 | `IpRenewalW5ColumnGuardTests` | `IpRenewalRowReader.cs` may name `sprk_outcome`, `sprk_paidon` and `sprk_decidedon`, to read them; `ClosureService.Renewal.cs` names no W5 column any more. Only the close and the intake call the reader, and only the intake takes a date or the office zone from it |
-| `IpRenewalOfficeZoneColumnGuardTests` | the reader may name the row's office zone, to read it |
+| `IpRenewalOfficeZoneColumnGuardTests` | the reader may name the row's office zone, to read it; a write of it in that file fails (control) |
 | `RecordOwnerAssignmentCensusTests` | the intake is listed as a person-less writer |
 
 ### Component justification (CLAUDE.md section 11)
@@ -588,20 +595,22 @@ remarks of each. The other new members extend existing classes.
 
 ### With the corrected part 1 (2026-12-23)
 
-- An outcome on IP's row that is neither a payment nor open is an ended period: the close reads it as such through the shared reader (`StateOf`), and a raise of any kind but the matching lapse is refused.
+- An outcome on IP's row that is neither a payment nor open is an ended period. The close reads it as such through the shared reader (`StateOf`). For a raise, Abandoned bears out a lapse; any other ended outcome is refused for every kind.
 - A completion claim that is held and whose holder is gone is `rules.exec.claim_fault`. The intake answers Unavailable and the same raise again records the Action; `RaiseRenewalHandler` retries until the final delivery.
+- The intake files the completion Action under the claim row's source Action, and the claim's intent key binds that Action. So a claim whose source Action was deleted is not verified, and the raise answers `no_period_claim`.
+- The Notify seam tests (`tests/integration/seam/Rules/`) build the whole handler registry, so they supply the enqueuer that `RaiseRenewalHandler` takes.
 
 ### Results
 
 | Check | Result |
 |---|---|
 | `-warnaserror` builds (BFF, unit tests, ArchTests) | 0 warnings, 0 errors |
-| BFF unit project: Rules, IP, Events, the closure auth tests | 5,378 passed |
+| BFF unit project: Rules, IP, Events and closure tests, auth and seam included (2026-12-23, on the corrected part 1) | 8,049 passed |
 | `Spaarke.Rules.Tests` | 2,662 passed |
-| `Spaarke.ArchTests`, the area's classes | 1,670 passed |
+| `Spaarke.ArchTests`, the classes about engine rows, rules and IP (2026-12-23) | 663 passed |
 | Packages | none added; `dotnet list package --vulnerable --include-transitive` finds none |
 
-The paid-by-another-channel tests were seen failing before the code existed (6 failed), the tests of the period's own row before the intake read it (19 failed), and the tests of the date and the log level before they were built (30 failed). The rest is proven by these seeds, each restored:
+The paid-by-another-channel tests were seen failing before the code existed (6 failed), the tests of the period's own row before the intake read it (19 failed), and the tests of the date and the log level before they were built (30 failed), and those of a lapse without a valid zone before that rule (8 failed). The rest is proven by these seeds, each restored:
 
 | Seed: the change made | Test methods that fail |
 |---|---|
@@ -618,17 +627,29 @@ The paid-by-another-channel tests were seen failing before the code existed (6 f
 | the reader: the next period's row read | 61 cases |
 | the reader: a fault answered as "no row" | 4 |
 | the reader: the caller's cancellation kept | 1 |
-| the UTC date taken for a lapse | 1 |
+| the UTC date taken for every lapse | 2 |
+| a lapse without a zone refused | 3 |
+| the current date taken without a zone | 2 |
+| the zone id check removed | 1 |
+| an invalid zone id answered as none | 1 |
+| no zone answered as an invalid one | 1 |
+| an invalid zone id logged as a warning | 1 |
+| a missing zone logged as an error | 1 |
+| the zone logged for a paid period | 1 |
+| the zone logged for an unanswered raise | 1 |
+| the zone not logged for an Action already recorded | 1 |
+| the reader's file writes the zone column | 1 ArchTest |
 | the current date taken without a decision date | 1 |
-| UTC taken without a zone | 1 |
 | the due date taken without a paid date | 1 |
 | the paid date taken for paid by another channel | 4 |
 | the decision date taken for a paid period | 17 |
 | the kind of the decision time ignored | 1 |
-| the zone id check removed | 1 |
 | the check for the application's own id removed | 1 |
 | the original due date read | 3 |
 | the error level removed | 2 |
+| the error level of `no_period_claim` removed | 2 |
+| the close: an ended period read as unpaid | 1 |
+| a completion claim whose holder is gone read as already recorded | 3 |
 | the error level for every refusal | 38 cases |
 | the renewal id check removed | 1 |
 | the trust check of the claim's right removed | 2 |

@@ -269,6 +269,77 @@ public sealed class IpRenewalCompletionIntakeTests
             }
     }
 
+    [Theory(DisplayName = "405b part 2 must-fire: a lapse at 23:30 at the office is recorded on that day with the row's zone, and on the UTC day without a zone the engine knows, logged once under its code; at once or three days late, for both kinds")]
+    [InlineData("America/New_York", "2027-01-14", null)]
+    [InlineData(null, "2027-01-15", "office_zone_missing")]
+    [InlineData("", "2027-01-15", "office_zone_missing")]
+    [InlineData("Mars/Olympus", "2027-01-15", "office_zone_invalid")]
+    [InlineData("UTC+01", "2027-01-15", "office_zone_invalid")] // a fixed offset is not a zone of the time zone data
+    [InlineData(" ", "2027-01-15", "office_zone_invalid")]
+    public async Task ALapseWithoutAZone_IsDatedInUtc_AndLogged(string? zone, string expected, string? code)
+    {
+        foreach (var kind in Lapses)
+            foreach (var days in new[] { 0, 3 })
+            {
+                var test = new IpRenewalCompletionIntakeTests();
+                var task = test._world.AddTask(Due, member: $"period:{N}/due").Id;
+                test._ip.Abandoned(N, "2027-01-15T04:30:00Z").Closed(true)[N]["sprk_officetimezone"] = zone;
+                var raise = Late(Raise(kind), days) with { BaseDate = new LocalDate(1999, 1, 1), OutcomeCode = "secret-405", ActorKind = "secret-405" };
+
+                var result = await test.RaiseAsync(raise);
+
+                var action = test._world.Rows[result.ActionEventId!.Value];
+                result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Enqueued, null, action.Id, 1), "it is recorded, with no code of a refusal");
+                test._world.Status(task).Should().Be(EventStatusCode.Closed);
+                action.GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be(expected, $"{kind}, {days} days late");
+                action.GetAttributeValue<string>(EngineEventColumns.IntentKey).Should().Be(CompletionActionKey.For(Right, RenewalReleaseTestData.LapseAction, N));
+
+                var answer = test._log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Information, "the raise's own line").Subject;
+                answer.Values.Should().Contain(v => v.Key == "State" && Equals(v.Value, IpRenewalCompletionState.Enqueued));
+                var others = test._log.Entries.Where(e => e.Level != LogLevel.Information).ToList();
+                others.Should().HaveCount(code is null ? 0 : 1);
+                foreach (var entry in others)
+                {
+                    entry.Level.Should().Be(code == "office_zone_invalid" ? LogLevel.Error : LogLevel.Warning);
+                    entry.Values.Where(v => v.Key != "{OriginalFormat}").Should().BeEquivalentTo(new Dictionary<string, object?>
+                    {
+                        ["RaiseKey"] = raise.RaiseKey,
+                        ["Code"] = "rules.ip_completion." + code,
+                        ["RightId"] = Right,
+                        ["ActionEventId"] = action.Id,
+                    });
+                }
+
+                test._log.Text.Should().NotContain("secret-405").And.NotContain("2027-01").And.NotContain("1999").And.NotContain("Mars").And.NotContain("UTC+01");
+            }
+    }
+
+    [Theory(DisplayName = "405b part 2: a lapse raised again days later, without a zone or with one that is not valid, keeps its one Action and its date; each raise is logged once, an unanswered one not at all")]
+    [InlineData(null)]
+    [InlineData("Mars/Olympus")]
+    public async Task ALapseWithoutAZone_RaisedAgain_KeepsItsDate(string? zone)
+    {
+        _ip.Abandoned(N, "2027-01-15T04:30:00Z").Closed(true)[N]["sprk_officetimezone"] = zone;
+        _world.Creator.Answer = EngineEventCreateOutcome.Unavailable;
+        (await RaiseAsync(Raise(IpRenewalOutcomeKind.Lapsed))).State.Should().Be(IpRenewalCompletionState.Unavailable);
+        _world.Creator.Answer = null;
+        _world.FailSubmit = true;
+        (await RaiseAsync(Raise(IpRenewalOutcomeKind.Lapsed))).State.Should().Be(IpRenewalCompletionState.Unavailable);
+        ZoneLines().Should().Be(0);
+        _world.FailSubmit = false;
+
+        var recorded = await RaiseAsync(Raise(IpRenewalOutcomeKind.Lapsed));
+        ZoneLines().Should().Be(1);
+        var again = await RaiseAsync(Late(Raise(IpRenewalOutcomeKind.LapseInstructed), 3));
+        ZoneLines().Should().Be(2);
+
+        (again.State, again.ActionEventId).Should().Be((IpRenewalCompletionState.AlreadyRecorded, recorded.ActionEventId));
+        _world.Creator.Created.Should().ContainSingle();
+        BaseDateOf(recorded).Should().Be("2027-01-15");
+
+        int ZoneLines() => _log.ValuesOf("Code").OfType<string>().Count(c => c.StartsWith("rules.ip_completion.office_zone_", StringComparison.Ordinal));
+    }
+
     [Theory(DisplayName = "405b part 2: a raise three days late gives the Action the date a raise at once gives it, for every outcome")]
     [InlineData(nameof(IpRenewalOutcomeKind.Completed), IpFactCodes.OutcomePaid, "2027-01-15")]
     [InlineData(nameof(IpRenewalOutcomeKind.Completed), IpFactCodes.OutcomePaidOtherChannel, "2027-01-31")]
@@ -331,14 +402,17 @@ public sealed class IpRenewalCompletionIntakeTests
         BaseDateOf(recorded).Should().Be("2027-01-11");
     }
 
-    [Fact(DisplayName = "405b part 2 must-not-fire: a paid period is dated by its paid date, whatever the decision to pay, the due date and the office zone say")]
-    public async Task Completed_UsesThePaidDateOnly()
+    [Theory(DisplayName = "405b part 2 must-not-fire: a paid period is dated by its paid date, whatever the decision to pay, the due date and the office zone say; its zone is not looked at, so nothing is logged of it")]
+    [InlineData(null)]
+    [InlineData("Mars/Olympus")]
+    public async Task Completed_UsesThePaidDateOnly(string? zone)
     {
         _ip.Row(N, IpFactCodes.OutcomePaid, "2027-01-15", "2027-01-11T14:30:00Z");
-        _ip[N].Attributes.Remove("sprk_officetimezone");
+        _ip[N]["sprk_officetimezone"] = zone;
         _ip[N].Attributes.Remove("sprk_duedate");
 
         BaseDateOf(await RaiseAsync(Raise())).Should().Be("2027-01-15");
+        _log.Entries.Should().ContainSingle().Which.Level.Should().Be(LogLevel.Information);
     }
 
     // ── The period's own outcome, never a later period's ──
@@ -422,9 +496,8 @@ public sealed class IpRenewalCompletionIntakeTests
         ["Paid by another channel, no due date"] = (t => t._ip.Row(N, IpFactCodes.OutcomePaidOtherChannel, "2027-01-15")[N]["sprk_duedate"] = null, r => r, IpRenewalCompletionCodes.DueDateMissing),
         ["LapseInstructed, no decision date"] = (t => t._ip.Abandoned(N)[N].Attributes.Remove("sprk_decidedon"), r => r with { OutcomeKind = IpRenewalOutcomeKind.LapseInstructed }, IpRenewalCompletionCodes.DecisionDateMissing),
         ["Lapsed, no decision date"] = (t => t._ip.Abandoned(N).Closed(true)[N].Attributes.Remove("sprk_decidedon"), r => r with { OutcomeKind = IpRenewalOutcomeKind.Lapsed }, IpRenewalCompletionCodes.DecisionDateMissing),
-        ["LapseInstructed, no office zone"] = (t => t._ip.Abandoned(N)[N].Attributes.Remove("sprk_officetimezone"), r => r with { OutcomeKind = IpRenewalOutcomeKind.LapseInstructed }, IpRenewalCompletionCodes.OfficeZoneUnresolved),
-        ["Lapsed, an office zone the engine does not know"] = (t => t._ip.Abandoned(N).Closed(true)[N]["sprk_officetimezone"] = "Mars/Olympus", r => r with { OutcomeKind = IpRenewalOutcomeKind.Lapsed }, IpRenewalCompletionCodes.OfficeZoneUnresolved),
-        ["LapseInstructed, a fixed offset for a zone"] = (t => t._ip.Abandoned(N)[N]["sprk_officetimezone"] = "UTC+01", r => r with { OutcomeKind = IpRenewalOutcomeKind.LapseInstructed }, IpRenewalCompletionCodes.OfficeZoneUnresolved),
+        ["Lapsed, no office zone and the right is not Closed"] = (t => t._ip.Abandoned(N)[N].Attributes.Remove("sprk_officetimezone"), r => r with { OutcomeKind = IpRenewalOutcomeKind.Lapsed }, IpRenewalCompletionCodes.RightNotClosed),
+        ["LapseInstructed, no office zone and no decision date"] = (t => { t._ip.Abandoned(N)[N].Attributes.Remove("sprk_officetimezone"); t._ip[N].Attributes.Remove("sprk_decidedon"); }, r => r with { OutcomeKind = IpRenewalOutcomeKind.LapseInstructed }, IpRenewalCompletionCodes.DecisionDateMissing),
         ["IP has no row of the period"] = (t => t._ip.NoRow(N), r => r, IpRenewalCompletionCodes.RenewalMissing),
         ["a row a person created"] = (t => t._ip[N]["createdby"] = new EntityReference("systemuser", MissWorld.Person), r => r, IpRenewalCompletionCodes.RenewalUntrusted),
         ["a row created on a person's behalf"] = (t => t._ip[N]["createdonbehalfby"] = new EntityReference("systemuser", MissWorld.Person), r => r, IpRenewalCompletionCodes.RenewalUntrusted),
@@ -699,11 +772,12 @@ public sealed class IpRenewalCompletionIntakeTests
         _ip.Reads.Should().Equal(kind == IpRenewalOutcomeKind.Lapsed ? [row, ("sprk_ipright", Right, "sprk_lifecycle")] : [row]);
     }
 
-    [Fact(DisplayName = "405b part 2: every code of the intake and of the period record fits sprk_errorcode (50); each is used once; the raise key is IP's")]
+    [Fact(DisplayName = "405b part 2: every code of the intake and of the period record fits sprk_errorcode (50); each is used once; those only logged are listed apart from those of a result; the raise key is IP's")]
     public void Codes_Fit()
     {
-        IpRenewalCompletionCodes.All.Concat(RenewalPeriodCodes.All).Should().OnlyHaveUniqueItems().And.OnlyContain(c => c.Length <= 50 && c.StartsWith("rules."));
-        IpRenewalCompletionCodes.All.Should().HaveCount(typeof(IpRenewalCompletionCodes)
+        IpRenewalCompletionCodes.LogOnly.Should().Equal("rules.ip_completion.office_zone_missing", "rules.ip_completion.office_zone_invalid");
+        IpRenewalCompletionCodes.All.Concat(IpRenewalCompletionCodes.LogOnly).Concat(RenewalPeriodCodes.All).Should().OnlyHaveUniqueItems().And.OnlyContain(c => c.Length <= 50 && c.StartsWith("rules."));
+        IpRenewalCompletionCodes.All.Concat(IpRenewalCompletionCodes.LogOnly).Should().HaveCount(typeof(IpRenewalCompletionCodes)
             .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).Count(f => f.IsLiteral));
         Raise(IpRenewalOutcomeKind.LapseInstructed).RaiseKey.Should().Be(IpRenewalRowId.RowIdOf(Right, null, N).ToString("D") + ":LapseInstructed");
     }
