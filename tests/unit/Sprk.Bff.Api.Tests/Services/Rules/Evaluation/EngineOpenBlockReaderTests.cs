@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -49,7 +50,7 @@ public class EngineOpenBlockReaderTests
             row["createdon"] = created;
         if (due is { } d)
             row[EventStateColumns.DueDate] = d;
-        return row;
+        return row.Sealed();
     }
 
     /// <summary>An engine Action (no block stamps) with its base date.</summary>
@@ -57,7 +58,7 @@ public class EngineOpenBlockReaderTests
     {
         var row = Stamped(id, right ?? Right, "SYS.COMPLETION", 1, createdBy);
         row[EngineEventColumns.BaseDate] = baseDate;
-        return row;
+        return row.Sealed();
     }
 
     internal static string BlockOf(Guid action, string ruleKey = RuleKey, int version = 1) =>
@@ -183,7 +184,7 @@ public class EngineOpenBlockReaderTests
         query.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == EngineEventColumns.BlockId && c.Operator == ConditionOperator.NotNull);
         query.ColumnSet.Columns.Should().Contain(EngineEventColumns.EngineRightReadColumns)
             .And.Contain([EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.SourceAction, EngineEventColumns.IntentKey, EventStateColumns.StatusCode])
-            .And.NotContain(EngineEventRegardingLock.RightColumn);
+            .And.Contain(EngineRowSeal.ReadColumns, "task 405h: the check's columns, the regarding right among them");
         var type = query.LinkEntities.Should().ContainSingle().Subject;
         (type.LinkToEntityName, type.LinkFromAttributeName, type.JoinOperator, type.EntityAlias).Should().Be((EventTypeColumns.Table, EventTypeColumns.Table, JoinOperator.LeftOuter, EngineOpenBlockReader.TypeAlias));
         type.Columns.Columns.Should().Equal(EventTypeColumns.Kind);
@@ -216,6 +217,7 @@ public class EngineOpenBlockReaderTests
         {
             // A trusted row with no right is not returned by the query; the store ignoring the condition must not widen the set.
             forged.Attributes.Remove(EngineEventColumns.EngineRight);
+            forged.Sealed();
             store.Mock.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EntityCollection([forged, store.Rows[0]]));
         }
@@ -299,7 +301,7 @@ public class EngineOpenBlockReaderTests
             case "nosource": row.Attributes.Remove(EngineEventColumns.SourceAction); break;
         }
 
-        store.Rows.Add(row);
+        store.Rows.Add(row.Sealed());
 
         var read = await store.ReadAsync();
 
@@ -550,6 +552,7 @@ public class EngineOpenBlockReaderTests
         store.Rows.Add(Member(PersonAction, "respond", EventStatusCode.Completed));
         var moved = Member(PersonAction, "extend");
         moved[EngineEventColumns.RuleVersion] = "2"; // recalculation re-stamps the version; never the block id or the intent key
+        moved.Sealed();
         store.Rows.Add(moved);
 
         var read = await store.ReadAsync();
@@ -566,7 +569,7 @@ public class EngineOpenBlockReaderTests
         var store = new Store();
         var row = Member(PersonAction);
         row[EngineEventColumns.IntentKey] = "sha256:edited";
-        store.Rows.Add(row);
+        store.Rows.Add(row.Sealed());
 
         var read = await store.ReadAsync();
 

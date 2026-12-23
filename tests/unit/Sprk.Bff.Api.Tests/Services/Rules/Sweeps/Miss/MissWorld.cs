@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Collections.Concurrent;
 using System.Data;
 using System.Data.SqlTypes;
@@ -393,8 +394,10 @@ internal sealed class MissWorld
                 ["versionnumber"] = 1L,
             };
             foreach (var (column, value) in create.Columns)
-                row[column] = value;
-            world.Rows[id] = row;
+                row[column] = column == EngineEventColumns.BaseDate && value is string day
+                    ? DateTime.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                    : value;
+            world.Rows[id] = row.Sealed();
             Created.Add(id);
             return System.Threading.Tasks.Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, id));
         }
@@ -460,7 +463,7 @@ internal sealed class MissWorld
             row["createdonbehalfby"] = new EntityReference("systemuser", Person);
         if (forPerson)
             row[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", Person);
-        Rows[taskId] = row;
+        Rows[taskId] = row.Sealed();
         return row;
     }
 

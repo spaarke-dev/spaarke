@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -67,7 +68,7 @@ public class CompletionRegardingEvaluationTests
             [EngineEventColumns.IntentKey] = CompletionActions.ActionId(completed.Id.ToString("D"), outcome, CompletionCode),
             [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, SourceAction),
         };
-        rig.Rows.Rows[action.Id] = action;
+        rig.Rows.Rows[action.Id] = action.Sealed();
         rig.Rows.Versions[action.Id] = 1;
         AnswerTheCompletedTaskLookup(rig.Rows);
         return (rig, new EvaluateActionPayload(EvaluationRig.ActionId, Right), action);
@@ -212,7 +213,7 @@ public class CompletionRegardingEvaluationTests
 
     // ── Must not fire: no regarding, no lookup ──
 
-    [Theory(DisplayName = "405b job (must not fire): a completion Action keyed on a renewal period is evaluated with no regarding, no Task lookup and no Warning, whether its source Action is still there or was deleted (uac-r2)")]
+    [Theory(DisplayName = "405b job (must not fire): a completion Action keyed on a renewal period is evaluated with no regarding, no Task lookup and no Warning, whether it names a source Action or not (uac-r2)")]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Job_APeriodKeyedCompletion_IsRegardedAsNothing(bool sourceAction)
@@ -221,6 +222,7 @@ public class CompletionRegardingEvaluationTests
         action[EngineEventColumns.IntentKey] = CompletionActionKey.For(Right, CompletionCode, 3);
         if (!sourceAction)
             action.Attributes.Remove(EngineEventColumns.SourceAction);
+        action.Sealed();
         var sibling = OpenSibling(); // open work of the right that the code's own rules close: something to plan
         rig.Rows.Rows[sibling.Id] = sibling;
 
@@ -265,6 +267,7 @@ public class CompletionRegardingEvaluationTests
         var (rig, payload, action) = await RigAsync(completed);
         action["sprk_eventtypecode"] = "SYS.COMPLETION";
         action[EngineEventColumns.IntentKey] = CompletionActions.ActionId(completed.Id.ToString("D"), ContentCompletionOutcome.Completed, "SYS.COMPLETION");
+        action.Sealed();
 
         (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Completed);
 
@@ -277,6 +280,7 @@ public class CompletionRegardingEvaluationTests
     {
         var completed = CompletedMember();
         completed.Attributes.Remove(EngineEventColumns.BlockId);
+        completed.Sealed();
         var (rig, payload, _) = await RigAsync(completed);
 
         var (outcome, log) = await RunLoggedAsync(rig, payload);
@@ -324,12 +328,14 @@ public class CompletionRegardingEvaluationTests
         {
             case "keyEdited":
                 action[EngineEventColumns.IntentKey] = CompletionActions.ActionId(Guid.NewGuid().ToString("D"), ContentCompletionOutcome.Completed, CompletionCode);
+                action.Sealed();
                 break;
             case "deleted":
                 rig.Rows.Rows.TryRemove(completed.Id, out _);
                 break;
             case "unstamped":
                 completed.Attributes.Remove(EngineEventColumns.EngineRight);
+                completed.Sealed();
                 break;
             case "reopened":
                 completed[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open);
@@ -347,6 +353,7 @@ public class CompletionRegardingEvaluationTests
                 break;
             case "identity":
                 completed[EngineEventColumns.BlockId] = EngineOpenBlockReaderTests.BlockOf(Guid.NewGuid(), DeadlineRule);
+                completed.Sealed();
                 break;
             case "tooMany":
                 for (var i = 0; i < CompletionRegarding.MaxCandidates; i++)
@@ -391,6 +398,7 @@ public class CompletionRegardingEvaluationTests
             "noSource, a period past the last" => CompletionActionKey.For(Right, CompletionCode, Spaarke.Dataverse.Ip.IpRenewalRowId.MaxPeriod + 1),
             _ => action.GetAttributeValue<string>(EngineEventColumns.IntentKey),
         };
+        action.Sealed();
 
         var (outcome, log) = await RunLoggedAsync(rig, payload);
 

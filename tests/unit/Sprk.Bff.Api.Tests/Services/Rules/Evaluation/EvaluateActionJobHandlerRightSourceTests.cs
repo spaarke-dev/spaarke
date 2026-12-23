@@ -4,6 +4,7 @@ using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
@@ -89,7 +90,9 @@ public class EvaluateActionJobHandlerRightSourceTests
     public async Task AnEngineAction_IsEvaluated_UnderItsOwnEngineRight()
     {
         var rig = await EvaluationRig.CreateAsync();
-        EngineAction(rig, RunRowsFake.AppIdentity)[EngineEventColumns.EngineRight] = IpRight(Right);
+        var action = EngineAction(rig, RunRowsFake.AppIdentity);
+        action[EngineEventColumns.EngineRight] = IpRight(Right);
+        action.Sealed();
 
         var outcome = await RunDirectAsync(rig, Payload(Right));
 
@@ -101,7 +104,9 @@ public class EvaluateActionJobHandlerRightSourceTests
     public async Task AnEngineAction_AboutAnotherRight_IsRefused()
     {
         var rig = await EvaluationRig.CreateAsync();
-        EngineAction(rig, RunRowsFake.AppIdentity)[EngineEventColumns.EngineRight] = IpRight(Right);
+        var action = EngineAction(rig, RunRowsFake.AppIdentity);
+        action[EngineEventColumns.EngineRight] = IpRight(Right);
+        action.Sealed();
 
         RefusedWith(rig, await RunDirectAsync(rig, Payload(OtherRight)), EvaluateActionJobHandler.RightMismatchCode);
     }
@@ -149,11 +154,60 @@ public class EvaluateActionJobHandlerRightSourceTests
         RefusedWith(rig, await RunDirectAsync(rig, Payload(Right)), EvaluateActionJobHandler.EngineActionUntrustedCode);
     }
 
+    [Theory(DisplayName = "405h must-fire: an engine Action that does not match its seal, or has none, is refused seal_refused; no run row")]
+    [InlineData("changed")]
+    [InlineData("no seal")]
+    public async Task AnEngineActionThatIsNotVerified_IsRefused(string how)
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        var action = EngineAction(rig, RunRowsFake.AppIdentity);
+        action[EngineEventColumns.EngineRight] = IpRight(OtherRight);
+        if (how == "changed")
+            action.Sealed();
+        action[EngineEventColumns.EngineRight] = IpRight(Right);
+
+        RefusedWith(rig, await RunDirectAsync(rig, Payload(Right)), Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused);
+    }
+
+    [Fact(DisplayName = "405h must-fire: a row that has a seal and none of the engine's stamps is refused, never run as a person's Action")]
+    public async Task ARowWithOnlyItsSealLeft_IsRefused()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        var action = EngineAction(rig, RunRowsFake.AppIdentity);
+        action[EngineEventColumns.EngineRight] = IpRight(Right);
+        action.Sealed();
+        foreach (var column in EngineEventColumns.RequiredStamps.Append(EngineEventColumns.Source).Append(EngineEventColumns.EngineRight))
+            action.Attributes.Remove(column);
+        action[EngineEventRegardingLock.RightColumn] = IpRight(Right);
+
+        RefusedWith(rig, await RunDirectAsync(rig, Payload(Right)), EvaluateActionJobHandler.EngineActionUntrustedCode);
+
+        // Without the seal it is a person's Action (created by this application, as IP's own are): it runs.
+        action.Attributes.Remove(EngineEventColumns.EngineSeal);
+        (await RunDirectAsync(rig, Payload(Right))).ErrorMessage.Should().NotBe(EvaluateActionJobHandler.EngineActionUntrustedCode);
+    }
+
+    [Fact(DisplayName = "405h must-fire: an engine Action whose source Action link was emptied no longer matches its seal and is refused seal_refused; it is never resealed")]
+    public async Task AnEngineActionWhoseSourceActionIsGone_IsRefused()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        var action = EngineAction(rig, RunRowsFake.AppIdentity);
+        action[EngineEventColumns.EngineRight] = IpRight(Right);
+        action[EngineEventColumns.SourceAction] = new EntityReference("sprk_event", Guid.NewGuid());
+        var seal = action.Sealed()[EngineEventColumns.EngineSeal];
+        action.Attributes.Remove(EngineEventColumns.SourceAction);
+
+        RefusedWith(rig, await RunDirectAsync(rig, Payload(Right)), Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused);
+        action[EngineEventColumns.EngineSeal].Should().Be(seal);
+    }
+
     [Fact(DisplayName = "411c condition 5 must-fire: a trusted engine Action with no engine right is refused engine_right_missing, never read through its regarding right")]
     public async Task ATrustedEngineAction_WithNoEngineRight_IsRefused_WithNoFallback()
     {
         var rig = await EvaluationRig.CreateAsync();
-        EngineAction(rig, RunRowsFake.AppIdentity)[EngineEventRegardingLock.RightColumn] = IpRight(Right);
+        var action = EngineAction(rig, RunRowsFake.AppIdentity);
+        action[EngineEventRegardingLock.RightColumn] = IpRight(Right);
+        action.Sealed();
 
         RefusedWith(rig, await RunDirectAsync(rig, Payload(Right)), EvaluateActionJobHandler.EngineRightMissingCode);
     }

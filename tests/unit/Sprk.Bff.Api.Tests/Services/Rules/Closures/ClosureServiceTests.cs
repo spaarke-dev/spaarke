@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
@@ -590,6 +591,7 @@ public sealed class ClosureServiceTests
     public async Task HalfMarkedBlockMember_IsRefused(bool dropMember, string code)
     {
         _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(dropMember ? EngineEventColumns.MemberKey : EngineEventColumns.BlockId);
+        _rig.Rows[ClosureTestRig.TaskA].Sealed();
 
         var result = await CloseAsync(ClosureTestRig.TaskA);
 
@@ -903,6 +905,8 @@ public sealed class ClosureServiceTests
                 request = request with { RightId = other };
                 foreach (var id in new[] { ClosureTestRig.TaskA, ClosureTestRig.SiblingB, ClosureTestRig.SourceAction })
                     _rig.Rows[id][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, other);
+                foreach (var id in new[] { ClosureTestRig.TaskA, ClosureTestRig.SiblingB, ClosureTestRig.SourceAction })
+                    _rig.Rows[id].Sealed();
                 break;
         }
 
@@ -925,8 +929,8 @@ public sealed class ClosureServiceTests
         _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Closed);
     }
 
-    [Fact(DisplayName = "409a K3 must-not-fire: a Task that closes alone (its own group) reads no run and closes")]
-    public async Task LoneTask_ClosesWithoutARunRead()
+    [Fact(DisplayName = "409a K3 must-not-fire: a Task that closes alone (its own group) closes and reports nothing left open; task 405h: the stored plan is read once, to see that it names no other member")]
+    public async Task LoneTask_Closes()
     {
         var lone = Guid.Parse("40900000-0000-4000-8000-0000000000a9");
         _rig.Rows[lone] = _rig.LoneTask(lone);
@@ -935,7 +939,7 @@ public sealed class ClosureServiceTests
 
         result.Value!.SiblingsClosed.Should().Be(0);
         result.Value.SiblingsNotClosed.Should().Be(0);
-        _rig.RunReads.Should().Be(0);
+        _rig.RunReads.Should().Be(1);
         _rig.Status(lone).Should().Be(EventStatusCode.Completed);
     }
 
@@ -945,6 +949,7 @@ public sealed class ClosureServiceTests
     public async Task BlockMemberWithItsBlockIdBlanked_Is422BlockMismatch()
     {
         _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(EngineEventColumns.BlockId);
+        _rig.Rows[ClosureTestRig.TaskA].Sealed();
 
         var result = await CloseAsync(ClosureTestRig.TaskA);
 
@@ -1047,6 +1052,7 @@ public sealed class ClosureServiceTests
         // Created at version 3 (its intent key), restamped to 4 by a recalculation; the release holds both, v3 Quick and v4 Decision.
         _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
         _rig.Rows[Renewal][EngineEventColumns.RuleVersion] = "4";
+        _rig.Rows[Renewal].Sealed();
         _rig.RulesHeld.Add((EventOutcomeTestData.RuleKey, 4));
         _rig.LoneRules[(EventOutcomeTestData.RuleKey, 4, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Decision, ContentTaskClass.Recommended);
 
@@ -1061,6 +1067,7 @@ public sealed class ClosureServiceTests
     {
         _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
         _rig.Rows[Renewal][EngineEventColumns.RuleVersion] = "4";
+        _rig.Rows[Renewal].Sealed();
         _rig.RulesHeld.Clear();
         _rig.RulesHeld.Add((EventOutcomeTestData.RuleKey, 4));
         _rig.LoneRules.Clear();

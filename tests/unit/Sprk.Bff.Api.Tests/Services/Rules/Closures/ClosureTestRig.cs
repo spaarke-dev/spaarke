@@ -412,7 +412,7 @@ internal sealed class ClosureTestRig
         var row = TaskRow(id, member);
         row.Attributes.Remove(EngineEventColumns.BlockId);
         row.Attributes.Remove(EngineEventColumns.ClosureGroup);
-        return row;
+        return row.Sealed();
     }
 
     /// <summary>The service with production's own right source (task 408b B1) unless a test gives another, reading the small release.</summary>
@@ -428,7 +428,7 @@ internal sealed class ClosureTestRig
     public Entity PersonsAction(Guid? right = null)
     {
         var action = Rows[SourceAction];
-        foreach (var column in EngineEventColumns.RequiredStamps.Append(EngineEventColumns.Source).Append(EngineEventColumns.EngineRight))
+        foreach (var column in EngineEventColumns.RequiredStamps.Append(EngineEventColumns.Source).Append(EngineEventColumns.EngineRight).Append(EngineEventColumns.EngineSeal))
             action.Attributes.Remove(column);
         action[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, right ?? Right);
         return action;

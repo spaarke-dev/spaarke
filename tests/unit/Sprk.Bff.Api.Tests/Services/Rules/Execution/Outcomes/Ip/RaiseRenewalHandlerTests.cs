@@ -728,7 +728,7 @@ public sealed class RaiseRenewalHandlerTests
             (await ApplyAsync()).Should().Be(RecordedAsPaid);
         }
 
-        world.Rows[world.Creator.Created.Should().ContainSingle().Subject].GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2026-06-03");
+        world.Rows[world.Creator.Created.Should().ContainSingle().Subject].GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate).Should().Be(new DateTime(2026, 6, 3));
         world.Submitted.Should().ContainSingle();
     }
 

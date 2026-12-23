@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Text;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
@@ -116,6 +117,29 @@ public class RecalculationServiceTests
             && i.Kind == (planned ? ChangeSetItemKind.Changed : ChangeSetItemKind.Superseded));
     }
 
+    [Theory(DisplayName = "405h must-fire: a Task that does not match its seal, or has none, is counted not selected; it is not moved, superseded, claimed or listed as created")]
+    [InlineData("changed")]
+    [InlineData("no seal")]
+    public async Task ATaskThatIsNotVerified_IsCountedAndNeverMoved(string how)
+    {
+        var world = await DocketAsync("m1", "m2");
+        var row = world.Rows[world.TaskOf("m1").Id];
+        if (how == "changed")
+            row[EngineEventColumns.BlockId] = "another-block";
+        else
+            row.Attributes.Remove(EngineEventColumns.EngineSeal);
+
+        var set = await world.ComputeAsync(RecalcRun, W.Plan(W.Release1, W.TaskIntent("m1", 1, NewDue, NewFinal), W.TaskIntent("m2", 1, NewDue, NewFinal)), W.Release1);
+
+        set.Problem().Should().BeNull();
+        set.NotSelectedCount.Should().Be(1);
+        set.Items.Should().NotBeEmpty().And.OnlyContain(i => i.TaskId == world.TaskOf("m2").Id && i.Kind == ChangeSetItemKind.Changed);
+
+        var gone = await world.ComputeAsync(RecalcRun2, W.Plan(W.Release1, W.TaskIntent("m2", 1, Due, Final)), W.Release1);
+        gone.NotSelectedCount.Should().Be(1);
+        gone.Items.Should().BeEmpty("a Task that is not verified is not superseded either");
+    }
+
     /// <summary>Task 405c: a do-not-renew period plans two alternatives. The one that did not happen is no missing Task; with neither, both are possible.</summary>
     [Theory(DisplayName = "405c: recalculation lists a period's other alternative as created only while neither side exists")]
     [InlineData("", "period:4/do-not-pay,period:4/due,period:4/grace")]
@@ -187,7 +211,7 @@ public class RecalculationServiceTests
         create.Columns.Keys.Should().Equal(PlanExecutor.NameColumn);
         create.Stamp.Should().Be(new EngineEventStamp(W.RuleKey, "2", W.Release2, W.Hash2) { EngineVersion = "engine-2", CalendarVersion = "USPTO 2027.2" });
         world.Creator.Creates.Last().Route.Should().Be(new EngineRunRoute(EngineRunKind.Recalculation, RecalcRun));
-        ClaimOnlyRow.Is(row).Should().BeTrue("D9: the row the apply created has the shape undo recognises");
+        ClaimOnlyRow.Is(row.Verified(W.App)).Should().BeTrue("D9: the row the apply created has the shape undo recognises");
     }
 
     [Fact]
@@ -295,7 +319,7 @@ public class RecalculationServiceTests
         var world = await DocketAsync();
         var result = await world.Service().ApplyAsync(await world.ComputeAsync(RecalcRun, V2(), W.Release2), null, CancellationToken.None);
         var row = world.Rows[result.Claims.Single().ClaimEventId!.Value];
-        ClaimOnlyRow.Is(row).Should().BeTrue();
+        ClaimOnlyRow.Is(row.Verified(W.App)).Should().BeTrue();
         switch (shape)
         {
             case "a member key": row[EngineEventColumns.MemberKey] = "m1"; break;
@@ -309,8 +333,12 @@ public class RecalculationServiceTests
             default: row.Attributes.Remove(EngineEventColumns.ContentHash); break;
         }
 
-        ClaimOnlyRow.Is(row).Should().BeFalse(shape);
-        UndoService.IsUntouchedClaimOnlyRow(row).Should().BeFalse(shape);
+        // Sealed again, so it is the shape that says no; a row without a stamp is not verified at all (task 405h).
+        if (EngineRowSeal.Verify(row.Sealed(), W.App).Verified is { } own)
+            ClaimOnlyRow.Is(own).Should().BeFalse(shape);
+        else
+            row.Contains(EngineEventColumns.ContentHash).Should().BeFalse(shape);
+        UndoService.IsUntouchedClaimOnlyRow(row, W.App).Should().BeFalse(shape);
     }
 
     [Fact]
@@ -342,7 +370,7 @@ public class RecalculationServiceTests
         world.Updates.Should().BeEmpty("the Task is not written");
         var claim = applied.Claims.Should().ContainSingle().Subject;
         claim.Outcome.Should().Be(EngineEventCreateOutcome.Created);
-        ClaimOnlyRow.Is(world.Rows[claim.ClaimEventId!.Value]).Should().BeTrue();
+        ClaimOnlyRow.Is(world.Rows[claim.ClaimEventId!.Value].Verified(W.App)).Should().BeTrue();
         world.Creator.Creates.Last().Create.Stamp.Should().Be(
             new EngineEventStamp(W.RuleKey, "2", W.Release2, W.Hash2) { EngineVersion = "engine-2", CalendarVersion = "USPTO 2027.2" }, "D11");
         evaluated.Intents.Should().ContainSingle().Which.State.Should().Be(nameof(IntentState.AlreadyApplied));
@@ -552,6 +580,7 @@ public class RecalculationServiceTests
             var row = world.TaskOf(member);
             row.Attributes.Remove(EngineEventColumns.EngineRight);
             row[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, W.Right); // never read in its place
+            row.Sealed();
         }
 
         var result = await world.Service().ApplyAsync(set, null, CancellationToken.None);
@@ -586,6 +615,7 @@ public class RecalculationServiceTests
         await world.Service().ApplyAsync(set, null, CancellationToken.None);
         world.PersonEdits(task.Id, EventStateColumns.DueDate, new DateOnly(2027, 3, 22)); // would be held
         world.Rows[task.Id].Attributes.Remove(EngineEventColumns.EngineRight);
+        world.Rows[task.Id].Sealed();
         var updates = world.Updates.Count;
         var creates = world.Creator.Creates.Count;
 

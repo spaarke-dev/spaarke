@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
 
@@ -180,6 +181,7 @@ public class RecalculationWriteTimeRecheckTests
             world.Rows[task][EngineEventColumns.MemberKey] = "m1-renamed";
         else
             world.Rows[task][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, W.OtherAction);
+        world.Rows[task].Sealed();
     }
 
     [Theory]
@@ -278,7 +280,7 @@ public class RecalculationWriteTimeRecheckTests
         var copy = new Entity(source.LogicalName, world.NextId()) { RowVersion = "1" };
         foreach (var (column, value) in source.Attributes)
             copy[column] = value;
-        world.Rows[copy.Id] = copy;
+        world.Rows[copy.Id] = copy.Sealed();
         return copy.Id;
     }
 
@@ -359,6 +361,7 @@ public class RecalculationWriteTimeRecheckTests
         var task = world.TaskOf("m1").Id;
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
         world.Rows[task][EngineEventColumns.IntentKey] = "sha256:" + new string('c', 64);
+        world.Rows[task].Sealed();
 
         var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
 
@@ -402,7 +405,7 @@ public class RecalculationWriteTimeRecheckTests
         applied.Items.Should().OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotOpenWorkCode);
         var claim = applied.Claims.Should().ContainSingle().Which;
         claim.Outcome.Should().Be(EngineEventCreateOutcome.Created);
-        ClaimOnlyRow.Is(world.Rows[claim.ClaimEventId!.Value]).Should().BeTrue("D7: a claim-only row, the Task itself is not touched");
+        ClaimOnlyRow.Is(world.Rows[claim.ClaimEventId!.Value].Verified(W.App)).Should().BeTrue("D7: a claim-only row, the Task itself is not touched");
         world.Updates.Should().BeEmpty();
         var rows = world.EngineRows.Count;
 
@@ -532,7 +535,7 @@ public class RecalculationWriteTimeRecheckTests
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.MatchKeyChangedCode);
         applied.Claims.Should().BeEmpty("never a claim for an Action the row no longer belongs to");
-        world.EngineRows.Should().NotContain(r => ClaimOnlyRow.Is(r));
+        world.EngineRows.Should().NotContain(r => EngineRowSeal.Verify(r, W.App).Verified != null && ClaimOnlyRow.Is(r.Verified(W.App)));
     }
 
     [Theory]
@@ -615,6 +618,7 @@ public class RecalculationWriteTimeRecheckTests
         MakeNotOpenWork(world, task, "completed");
         var claim = (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Claims.Single().ClaimEventId!.Value;
         world.Rows[claim][EngineEventColumns.MemberKey] = "m1"; // a native PATCH: the claim row already carries m1's CreateTask intent key
+        world.Rows[claim].Sealed();
 
         var again = await world.ComputeAsync(RunB, V2(), W.Release2);
 

@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
@@ -20,7 +21,6 @@ public sealed class UndoServiceTests
 {
     private static readonly Guid Completion = Guid.Parse("40300000-0000-4000-8000-000000000201");
     private static readonly Guid NextRenewal = Guid.Parse("40300000-0000-4000-8000-000000000202");
-    private static readonly Guid Engine = Guid.Parse("40300000-0000-4000-8000-0000000000e1");
     private static readonly Guid Person = Guid.Parse("40300000-0000-4000-8000-0000000000e2");
 
     private static readonly Guid Right = Guid.Parse("40300000-0000-4000-8000-0000000000f1");
@@ -35,7 +35,7 @@ public sealed class UndoServiceTests
     // The run is read by the real RunRecorder (uac-r2 access review F1: who wrote the row is part of the answer).
     private readonly Mock<IGenericEntityService> _runRows = new();
 
-    private Entity _action = EventOutcomeTestData.EngineRow(Completion);
+    private Entity _action = EventOutcomeTestData.EngineRow(Completion, (UndoService.CreatedByColumn, new EntityReference("systemuser", App)));
     private readonly List<Entity> _created = [];
     private Entity? _run = RunRow(RulesRunStatus.Completed);
 
@@ -47,6 +47,7 @@ public sealed class UndoServiceTests
                 ? Task.FromResult(row)
                 : Task.FromException<Entity>(new System.ServiceModel.FaultException<OrganizationServiceFault>(
                     new OrganizationServiceFault { ErrorCode = -2147220969, Message = "Does Not Exist" })));
+        _dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
         _dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) =>
             {
@@ -264,12 +265,12 @@ public sealed class UndoServiceTests
     {
         var row = EventOutcomeTestData.EngineRow(id,
             (UndoService.StateColumn, new OptionSetValue(0)),
-            (UndoService.CreatedByColumn, new EntityReference("systemuser", Engine)),
-            (UndoService.ModifiedByColumn, new EntityReference("systemuser", Engine)),
+            (UndoService.CreatedByColumn, new EntityReference("systemuser", App)),
+            (UndoService.ModifiedByColumn, new EntityReference("systemuser", App)),
             (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, Completion)),
             (EngineEventCreator.RegardingEventColumn, new EntityReference(EngineEventColumns.Table, Completion)));
         foreach (var (column, value) in overrides)
             row[column] = value;
-        return row;
+        return row.Sealed();
     }
 }

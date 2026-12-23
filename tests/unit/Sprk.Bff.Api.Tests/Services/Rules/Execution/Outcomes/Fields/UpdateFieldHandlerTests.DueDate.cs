@@ -95,7 +95,7 @@ public sealed partial class UpdateFieldHandlerTests
         accepted.Should().Be(new FieldWriteResult(FieldWriteOutcome.Written, null, EventStateColumns.DueDate));
         world.Value(EventStateColumns.DueDate).Should().Be(Proposed);
         world.Updates.Single().Keys.Should().BeEquivalentTo(
-            [EventStateColumns.DueDate, EventStateColumns.RescheduledDate, EngineEventColumns.FieldProvenance, EngineEventColumns.RunId]);
+            [EventStateColumns.DueDate, EventStateColumns.RescheduledDate, EngineEventColumns.FieldProvenance, EngineEventColumns.RunId, EngineEventColumns.EngineSeal]);
         var entry = FieldProvenance.Read(world.Target.GetAttributeValue<string>(EngineEventColumns.FieldProvenance))![EventStateColumns.DueDate];
         entry.Source.Should().Be(nameof(FieldValueSource.Human));
         entry.Override.Should().BeTrue();

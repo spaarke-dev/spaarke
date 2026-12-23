@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Data;
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
@@ -183,6 +184,8 @@ internal sealed class RecalculationWorld
         action[EngineEventColumns.RuleVersion] = "1";
         action[EngineEventColumns.ReleaseId] = Release1;
         action[EngineEventColumns.ContentHash] = Hash1;
+        action["createdby"] = new EntityReference("systemuser", App);
+        action.Sealed();
 
         var runId = RunRecorder.RunIdFor(Action, Right, EvaluateActionJobHandler.DefaultPassKey);
         var state = new RulesRunState
@@ -345,7 +348,7 @@ internal sealed class RecalculationWorld
                 };
             }
 
-            world.Rows[row.Id] = row;
+            world.Rows[row.Id] = row.Sealed();
             return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, row.Id));
         }
 

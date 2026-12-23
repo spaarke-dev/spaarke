@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
@@ -182,6 +183,7 @@ public sealed class MissFallbackTests
             task[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.Parse("41100000-0000-4000-8000-0000000a0bad"));
         else
             task[EngineEventColumns.SourceAction] = null;
+        task.Sealed();
 
         var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
 

@@ -12,6 +12,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
@@ -37,11 +38,9 @@ public sealed class TaskMissedRegardingTests
         var task = _world.AddTask(Yesterday, zone: zone, ruleKey: MissWorld.DeadlineRule, version: 1, member: member);
         if (inBlock)
             task[EngineEventColumns.BlockId] = Block;
+        task.Sealed();
         await _world.Sweep(JustAfterMidnightNewYork).RunAsync("corr-411c3", CancellationToken.None);
         var action = _world.MissedActions.Should().ContainSingle().Subject;
-
-        // Dataverse reads the date-only base date back as a DateTime (the create wrote it as text).
-        action[EngineEventColumns.BaseDate] = DateTime.Parse(action.GetAttributeValue<string>(EngineEventColumns.BaseDate), System.Globalization.CultureInfo.InvariantCulture);
         return (task, action);
     }
 
@@ -114,6 +113,7 @@ public sealed class TaskMissedRegardingTests
     {
         var (task, action) = await MissedAsync();
         action[EngineEventColumns.IntentKey] = CompletionActionEnqueuer.SquattedKeyOf(TaskMissedAction.KeyFor(task.Id, Yesterday));
+        action.Sealed();
 
         var read = await ResolveAsync(action);
 
@@ -180,6 +180,8 @@ public sealed class TaskMissedRegardingTests
             case "badSuffix": action[EngineEventColumns.IntentKey] = TaskMissedAction.KeyFor(task.Id, Yesterday) + "~not-a-suffix"; break;
         }
 
+        action.Sealed(); // task 405h: this path's own checks refuse it, not the seal
+
         var read = await ResolveAsync(action);
 
         read.Code.Should().Be(TaskMissedRegardingCodes.ActionUntrusted);
@@ -206,6 +208,8 @@ public sealed class TaskMissedRegardingTests
             case "taskForPerson": task[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", MissWorld.Person); break;
         }
 
+        action.Sealed();
+
         var read = await ResolveAsync(action);
 
         read.Code.Should().Be(TaskMissedRegardingCodes.TaskNotFound);
@@ -230,6 +234,7 @@ public sealed class TaskMissedRegardingTests
     {
         var (task, action) = await MissedAsync();
         task.Attributes.Remove(EngineEventColumns.EngineRight);
+        task.Sealed();
 
         var read = await ResolveAsync(action);
 
@@ -241,6 +246,7 @@ public sealed class TaskMissedRegardingTests
     {
         var (task, action) = await MissedAsync();
         task[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+        task.Sealed();
 
         var read = await ResolveAsync(action);
 
@@ -256,8 +262,10 @@ public sealed class TaskMissedRegardingTests
         var nextMonth = Yesterday.AddMonths(1);
         var live = _world.AddTask(nextMonth, ruleKey: MissWorld.DeadlineRule, version: 1, member: "bar");
         live[EngineEventColumns.BlockId] = Block;
+        live.Sealed();
         action[EngineEventColumns.IntentKey] = TaskMissedAction.KeyFor(live.Id, nextMonth);
         action[EngineEventColumns.BaseDate] = nextMonth.ToDateTime(TimeOnly.MinValue);
+        action.Sealed();
 
         var read = await ResolveAsync(action);
 
@@ -322,6 +330,7 @@ public sealed class TaskMissedRegardingTests
     {
         var (task, action) = await MissedAsync();
         task.Attributes.Remove(EngineEventColumns.OfficeTimeZone);
+        task.Sealed();
 
         (await ResolveAsync(action)).Code.Should().Be(TaskMissedRegardingCodes.NoOfficeZone);
     }

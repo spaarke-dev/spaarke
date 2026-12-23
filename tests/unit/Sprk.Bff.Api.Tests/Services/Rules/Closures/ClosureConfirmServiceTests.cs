@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
@@ -94,6 +95,7 @@ public sealed class ClosureConfirmServiceTests
     public async Task Confirm_KeepsTheOfficeZone()
     {
         Held[EngineEventColumns.OfficeTimeZone] = "America/New_York"; // as PlanExecutor.ClaimOf stamps every held Task item at create
+        Held.Sealed();
         EngineEventColumns.ReadOfficeTimeZone(Held, ClosureTestRig.Engine).Zone.Should().NotBeNull("the test's premise: the held item is an engine-stamped Task with a zone");
 
         (await ConfirmAsync()).Refusal.Should().BeNull();
@@ -474,6 +476,8 @@ public sealed class ClosureConfirmServiceTests
                 Held[EngineEventColumns.RuleVersion] = "4"; // a later stamped version still binds the key (a recalculation may restamp), but is not the plan's
                 break;
         }
+
+        Held.Sealed();
 
         (await ConfirmAsync()).Refusal!.ErrorCode.Should().Be(ClosureCodes.IntentNotInPlan);
         NothingWritten();

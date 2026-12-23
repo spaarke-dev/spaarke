@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Azure.Messaging.ServiceBus;
@@ -218,7 +219,8 @@ public sealed class CompletionActionEnqueuerTests
     public async Task AnEngineTaskWhoseTypeCodeWasCleared_IsRefused_NeverAnException()
     {
         _rows[RenewalTask] = EventOutcomeTestData.EngineRow(RenewalTask,
-            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)));
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
+            (EngineTaskOrigin.CreatedByColumn, new EntityReference("systemuser", App)));
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
@@ -232,7 +234,8 @@ public sealed class CompletionActionEnqueuerTests
         TheStoredTask(RenewalTask);
         _rows[RenewalTask] = EventOutcomeTestData.EngineRow(RenewalTask,
             (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalTaskType),
-            (EngineEventCreator.RegardingEventColumn, new EntityReference(EngineEventColumns.Table, SourceAction)));
+            (EngineEventCreator.RegardingEventColumn, new EntityReference(EngineEventColumns.Table, SourceAction)),
+            (EngineTaskOrigin.CreatedByColumn, new EntityReference("systemuser", App)));
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
@@ -248,6 +251,7 @@ public sealed class CompletionActionEnqueuerTests
         var other = Guid.Parse("40300000-0000-4000-8000-000000000199");
         _rows[other] = ActionRow(other, App);
         _rows[RenewalTask][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, other);
+        _rows[RenewalTask].Sealed();
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
@@ -333,6 +337,8 @@ public sealed class CompletionActionEnqueuerTests
                 break;
         }
 
+        _rows[RenewalTask].Sealed();
+
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
         result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
@@ -348,6 +354,37 @@ public sealed class CompletionActionEnqueuerTests
 
         result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
         _claims.Rows.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405h must-fire: a completed Task whose stamps do not match its seal, or that has none, records nothing: refused, nothing claimed or enqueued")]
+    [InlineData("right")]
+    [InlineData("source Action")]
+    [InlineData("member key")]
+    [InlineData("intent key")]
+    [InlineData("rule version")]
+    [InlineData("block id")]
+    [InlineData("type code")]
+    [InlineData("seal")]
+    public async Task ATaskThatIsNotVerified_RecordsNothing(string which)
+    {
+        var row = _rows[RenewalTask];
+        switch (which)
+        {
+            case "right": row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid()); break;
+            case "source Action": row[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, RenewalTask); break;
+            case "member key": row[EngineEventColumns.MemberKey] = "another"; break;
+            case "intent key": row[EngineEventColumns.IntentKey] = "sha256:" + new string('0', 64); break;
+            case "rule version": row[EngineEventColumns.RuleVersion] = "9"; break;
+            case "block id": row[EngineEventColumns.BlockId] = "another"; break;
+            case "type code": row[CreateTaskHandler.TypeCodeColumn] = "US.TM.ANOTHER"; break;
+            default: row.Attributes.Remove(EngineEventColumns.EngineSeal); break;
+        }
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-405h", CancellationToken.None);
+
+        result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, ExecutorCodes.SealRefused));
+        _claims.Rows.Should().BeEmpty();
+        _submitted.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "409a K3: the intent key of an earlier rule version (the key is the creating version's) still matches; a later one does not")]
@@ -368,6 +405,7 @@ public sealed class CompletionActionEnqueuerTests
     public async Task ACallersRight_ThatIsNotTheTasksEngineRight_IsRefused()
     {
         _rows[RenewalTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.Parse("40300000-0000-4000-8000-0000000000f2"));
+        _rows[RenewalTask].Sealed();
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
@@ -381,6 +419,7 @@ public sealed class CompletionActionEnqueuerTests
     {
         _rows[RenewalTask].Attributes.Remove(EngineEventColumns.EngineRight);
         _rows[RenewalTask][EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, Right);
+        _rows[RenewalTask].Sealed();
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 

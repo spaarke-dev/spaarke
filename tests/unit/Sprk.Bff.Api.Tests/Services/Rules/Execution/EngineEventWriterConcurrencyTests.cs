@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Data;
 using System.ServiceModel;
 using FluentAssertions;
@@ -7,6 +8,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution;
@@ -20,6 +22,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution;
 public sealed class EngineEventWriterConcurrencyTests
 {
     private static readonly Guid Row = Guid.Parse("40400000-0000-4000-8000-0000000e0e01");
+    private static readonly Guid App = Guid.Parse("40400000-0000-4000-8000-0000000e0e99");
     private static readonly Guid RunId = Guid.Parse("40400000-0000-4000-8000-0000000e0e7a");
     private const string Hash = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -75,6 +78,7 @@ public sealed class EngineEventWriterConcurrencyTests
             .ReturnsAsync(new EntityCollection([EngineRow()]));
         dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, Row, "42", It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(failure);
+        dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
 
         var writer = new EngineEventWriter(dataverse.Object, FailClosedManualValueGuard.Instance, NullLogger<EngineEventWriter>.Instance);
         return await writer.UpdateAsync(Route, new EngineEventUpdate(Row, Stamp) { FinalDueDate = new DateOnly(2027, 6, 30) }, CancellationToken.None);
@@ -90,9 +94,10 @@ public sealed class EngineEventWriterConcurrencyTests
             [EngineEventColumns.RuleVersion] = Stamp.RuleVersion,
             [EngineEventColumns.ReleaseId] = Stamp.ReleaseId,
             [EngineEventColumns.ContentHash] = Stamp.ContentHash,
+            [EngineTaskOrigin.CreatedByColumn] = new EntityReference("systemuser", App),
             ["versionnumber"] = 42L,
         };
         row.RowVersion = "42";
-        return row;
+        return row.Sealed();
     }
 }
