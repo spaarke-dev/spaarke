@@ -54,11 +54,14 @@ internal enum IpRenewalDecisionKind
 }
 
 /// <summary>The decision, its code, and for <see cref="IpRenewalDecisionKind.Update"/> whether someone other than the application had
-/// touched the row since W3 wrote it (the update then restores the engine's values, <see cref="IpRenewalPeriodRules.EngineValueRestoredCode"/>).</summary>
+/// touched the row since W3 wrote it and an engine value differs (the update then restores the engine's values,
+/// <see cref="IpRenewalPeriodRules.EngineValueRestoredCode"/>). Filling in a zone the row had none of, or no confirmed one, restores nothing.</summary>
 /// <remarks><c>ClosedReplanned</c>: an <see cref="IpRenewalDecisionKind.AlreadyWritten"/> for a period whose row is not payable or
 /// cancelled (not recorded, contract 1.3.0 §3.4 step 5): the engine re-planned a dead period, which W3 never reopens (Warning
-/// <see cref="IpRenewalPeriodRules.ClosedPeriodReplannedCode"/>).</remarks>
-internal sealed record IpRenewalDecision(IpRenewalDecisionKind Kind, string Code, bool Restored = false, bool ClosedReplanned = false);
+/// <see cref="IpRenewalPeriodRules.ClosedPeriodReplannedCode"/>). <c>ZoneOnly</c>: an <see cref="IpRenewalDecisionKind.Update"/> of a row that
+/// differs in its office zone alone; the row's update then holds that column only.</remarks>
+internal sealed record IpRenewalDecision(
+    IpRenewalDecisionKind Kind, string Code, bool Restored = false, bool ClosedReplanned = false, bool ZoneOnly = false);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 063 (slice 063a): the pure rules of W3, the one-open-period invariant and the row identity. No I/O.
@@ -106,6 +109,10 @@ internal static class IpRenewalPeriodRules
     /// (<see cref="IpRenewalDecisionRules.ScopeOffCode"/>).</summary>
     internal const string ScopeOffCode = IpRenewalDecisionRules.ScopeOffCode;
 
+    /// <summary>Final (contract 1.8.0): the right's provider scope is a value this code does not know, so no period is written. W5's code, one
+    /// spelling (<see cref="IpRenewalDecisionRules.ScopeUnknownCode"/>).</summary>
+    internal const string ScopeUnknownCode = IpRenewalDecisionRules.ScopeUnknownCode;
+
     /// <summary>The right does not exist, is not active, or is not an IP right (one generic answer).</summary>
     internal const string RightUnavailableCode = "ip_renewal.right_unavailable";
 
@@ -124,6 +131,10 @@ internal static class IpRenewalPeriodRules
 
     /// <summary>Final: the row state handed to the write is another period's row, so nothing can be compared. Nothing was read or written.</summary>
     internal const string RowStateMismatchCode = "ip_renewal.row_state_mismatch";
+
+    /// <summary>Retryable: the right's lease was no longer held when W3 renewed it just before a transaction; that transaction was not sent. W5's
+    /// code, one spelling (<see cref="IpRenewalDecisionRules.LeaseLostCode"/>).</summary>
+    internal const string LeaseLostCode = IpRenewalDecisionRules.LeaseLostCode;
 
     /// <summary>Retryable (task 064a, uac-r2 U6): the row is not, or is no longer, in the state read before it (W3: it appeared, went or moved after
     /// the caller's <see cref="IpRenewalRowState"/>, or a create met a row at its id; W3 and W5: a version-conditional update met another version);
@@ -185,13 +196,13 @@ internal static class IpRenewalPeriodRules
         code is null ? null : BasisKinds.TryGetValue(code, out var value) ? value : throw new ArgumentOutOfRangeException(nameof(code));
 
     /// <summary>
-    /// Task 064h: <see cref="ScopeOffCode"/> when the right's provider scope resolves to Off, else null. The scope is resolved by THE one helper,
-    /// as W5 does (<see cref="IpFactCodes.ResolveRenewalScope"/>): the right's own value, else its family's, else Engine-managed; an unknown
-    /// value counts as Off (fail closed). Engine-managed and Monitor only both write: Monitor only still records the period, it only decides
+    /// Task 064h: <see cref="ScopeOffCode"/> when the right's provider scope resolves to Off, <see cref="ScopeUnknownCode"/> when it is a value
+    /// this code does not know, else null: W5's one answer (<see cref="IpRenewalDecisionRules.ScopeProblem"/>), over the right's own value, else
+    /// its family's, else Engine-managed. Engine-managed and Monitor only both write: Monitor only still records the period, it only decides
     /// nothing (W5) and plans no instruction Task (the engine).
     /// </summary>
     internal static string? ScopeProblem(long? rightScope, long? familyScope) =>
-        IpFactCodes.ResolveRenewalScope(rightScope, familyScope) == IpFactCodes.RenewalScopeOff ? ScopeOffCode : null;
+        IpRenewalDecisionRules.ScopeProblem(rightScope, familyScope);
 
     /// <summary>The refusal code for a payload W3 cannot write, or null.</summary>
     internal static string? ShapeProblem(IpRenewalPeriod period)
@@ -236,12 +247,24 @@ internal static class IpRenewalPeriodRules
         && string.Equals(row.EngineRuleVersion, RuleVersionText(period.RuleVersion), StringComparison.Ordinal);
 
     /// <summary>
-    /// Task 064h: whether the stored office zone of <paramref name="row"/> is the engine's. Judged for an OPEN row only (<see cref="Decide"/>): a
-    /// row that is open and matches in everything else but the zone is Updated (so a row written before the column existed is filled in when the
-    /// engine resolves its zone); a recorded, not payable or cancelled row is history and is never rewritten for a zone.
+    /// The office zone an OPEN <paramref name="row"/> holds after <paramref name="period"/> (task 064h; engine task 405w, uac-r2 2026-12-22). A
+    /// recorded, not payable or cancelled row is history and is never rewritten for a zone.
+    /// <list type="bullet">
+    /// <item>The engine sends none: the stored zone stays. A late send of an old run, or a release without the office, never blanks a row.</item>
+    /// <item>Undecided: the engine's zone.</item>
+    /// <item>Decided: the engine's zone only where the row has no confirmed one (<see cref="IpOfficeLocalDate.HasConfirmedZone"/>); a confirmed
+    /// zone is never replaced under a person's decision.</item>
+    /// <item>Decided to abandon: never written.</item>
+    /// </list>
     /// </summary>
-    internal static bool OfficeZoneMatches(IpRenewalRow row, IpRenewalPeriod period) =>
-        string.Equals(row.OfficeZoneId ?? "", period.OfficeZoneId ?? "", StringComparison.Ordinal);
+    internal static string? OfficeZoneAfter(IpRenewalRow row, IpRenewalPeriod period)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(period);
+        if (period.OfficeZoneId is not { } sent || IsCurrentlyAbandoned(row))
+            return row.OfficeZoneId;
+        return row.Decision is null || !IpOfficeLocalDate.HasConfirmedZone(row.OfficeZoneId) ? sent : row.OfficeZoneId;
+    }
 
     /// <summary>
     /// The W3 decision for <paramref name="period"/>, given the row at its id (if any) and the right's judged history, which holds that row when it
@@ -268,9 +291,10 @@ internal static class IpRenewalPeriodRules
             var matches = EngineValuesMatch(atId, period);
             if (IpFactCodes.IsOpenOutcome(atId.Outcome))
             {
-                return matches && OfficeZoneMatches(atId, period)
+                return matches && string.Equals(OfficeZoneAfter(atId, period), atId.OfficeZoneId, StringComparison.Ordinal)
                     ? new IpRenewalDecision(IpRenewalDecisionKind.AlreadyWritten, AlreadyWrittenCode)
-                    : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode, Restored: TouchedByOthers(atId, me));
+                    : new IpRenewalDecision(IpRenewalDecisionKind.Update, UpdatedCode,
+                        Restored: TouchedByOthers(atId, me) && (!matches || IpOfficeLocalDate.HasConfirmedZone(atId.OfficeZoneId)), ZoneOnly: matches);
             }
 
             // Not open (recorded, not payable, cancelled): history stays. The same values are a re-send; other values are refused. A not

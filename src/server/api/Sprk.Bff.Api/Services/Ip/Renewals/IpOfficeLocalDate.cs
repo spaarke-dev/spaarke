@@ -1,3 +1,7 @@
+using NodaTime;
+using Spaarke.Rules;
+using Sprk.Bff.Api.Services.Rules.Execution;
+
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
 
 /// <summary>
@@ -8,8 +12,14 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// <remarks>
 /// <para><b>Zone known</b> (a valid IANA id, e.g. <c>Asia/Tokyo</c>): the date has passed once that whole day has ended in the office's zone,
 /// i.e. when the office-local date of <c>nowUtc</c> is later than it. The day ends at local midnight, whatever its length (a DST transition
-/// day is 23 or 25 hours; the conversion applies the zone's rules for that instant). .NET 10 resolves IANA ids on Windows and Linux. A Windows
-/// id (<c>Tokyo Standard Time</c>) is not an IANA id and counts as unknown.</para>
+/// day is 23 or 25 hours; the conversion applies the zone's rules for that instant). The id is checked and resolved as the engine does it
+/// (<see cref="EngineEventColumns.ZoneIdProblem"/>, <see cref="PinnedTimeZoneData"/>), so the answer never depends on the operating system. A
+/// Windows id (<c>Tokyo Standard Time</c>) is not an IANA id and counts as unknown.</para>
+/// <para><b>Office zone not confirmed</b> (engine task 405w; uac-r2 2026-12-22): until a person confirms an office's zone, the engine sends
+/// <see cref="UnconfirmedOfficeZoneId"/> for its periods, the last zone on earth to end a day, so a date has passed only once it has passed
+/// everywhere. <b>That id answers only "has this date passed?".</b> A reader that says how much time is left, or that a payment is still in time,
+/// and the date of a lapse Action, need the other side: they ask <see cref="HasConfirmedZone"/> and treat the id as no zone. People see it as
+/// "office time zone not confirmed", never as a place.</para>
 /// <para><b>No zone, or an unknown or invalid id</b> (uac-r2 final ruling): the date NEVER counts as passed. That is the fail-safe side for a
 /// lapse: a user can still reverse an Abandon and pay. The caller codes and counts it (<see cref="IpRenewalDecisionRules.LapseDateNoZoneCode"/>);
 /// the sweep (064f) skips, coded and counted, and never lapses.</para>
@@ -20,16 +30,20 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// </remarks>
 internal static class IpOfficeLocalDate
 {
-    /// <summary>The office's zone for a valid IANA <paramref name="zoneId"/>; null for none, a blank, an unknown id or a non-IANA id.</summary>
-    internal static TimeZoneInfo? ZoneOf(string? zoneId)
-    {
-        if (string.IsNullOrWhiteSpace(zoneId) || !TimeZoneInfo.TryConvertIanaIdToWindowsId(zoneId, out _))
-            return null;
-        return TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out var zone) ? zone : null;
-    }
+    /// <summary>THE zone of a renewal row whose office's zone nobody has confirmed: UTC-12, where every date ends last. The engine and IP use
+    /// this one constant (engine task 405w).</summary>
+    internal const string UnconfirmedOfficeZoneId = "Etc/GMT+12";
 
-    /// <summary>Whether <paramref name="zoneId"/> names a zone this helper uses (else no date ever counts as passed).</summary>
+    /// <summary>The zone for a valid IANA <paramref name="zoneId"/>; null for none, a blank, an unknown id or a non-IANA id.</summary>
+    internal static DateTimeZone? ZoneOf(string? zoneId) =>
+        EngineEventColumns.ZoneIdProblem(zoneId) is null ? PinnedTimeZoneData.Zones.GetZoneOrNull(zoneId!) : null;
+
+    /// <summary>Whether <paramref name="zoneId"/> names a zone <see cref="HasPassed"/> uses, the not-confirmed one included (else no date ever
+    /// counts as passed).</summary>
     internal static bool HasZone(string? zoneId) => ZoneOf(zoneId) is not null;
+
+    /// <summary>Whether <paramref name="zoneId"/> is the office's own zone: a usable one that is not <see cref="UnconfirmedOfficeZoneId"/>.</summary>
+    internal static bool HasConfirmedZone(string? zoneId) => HasZone(zoneId) && !string.Equals(zoneId, UnconfirmedOfficeZoneId, StringComparison.Ordinal);
 
     /// <summary>
     /// Whether the office-local calendar <paramref name="date"/> has passed at <paramref name="nowUtc"/>: the office-local date of now, in the
@@ -40,6 +54,6 @@ internal static class IpOfficeLocalDate
         if (ZoneOf(zoneId) is not { } zone)
             return false;
         var utc = nowUtc.Kind == DateTimeKind.Local ? nowUtc.ToUniversalTime() : DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc);
-        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(utc, zone)) > date;
+        return Instant.FromDateTimeUtc(utc).InZone(zone).Date.ToDateOnly() > date;
     }
 }

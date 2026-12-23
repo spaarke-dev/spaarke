@@ -379,6 +379,7 @@ public sealed class RaiseRenewalHandlerTests
     [Theory(DisplayName = "405a F1 must-fire: a period IP refuses for good takes its /instruction, /due and /grace Tasks with it (same code, never claimed); another period's and another rule's intents still run")]
     [InlineData("ip_renewal.after_abandon")]
     [InlineData(IpRenewalPeriodRules.ScopeOffCode)]
+    [InlineData(IpRenewalPeriodRules.ScopeUnknownCode)]
     [InlineData(IpRenewalPeriodRules.RightClosedCode)]
     public async Task ARefusedPeriod_RefusesItsOwnTasks_Only(string code)
     {

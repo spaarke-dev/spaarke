@@ -104,6 +104,28 @@ public sealed class IpRenewalInstructionLevelsReadersTests
         log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should().Equal(mayReadTheParent ? [Warning("PARENT")] : Array.Empty<string>());
     }
 
+    /// <summary>An unknown provider scope (contract 1.8.0): stated in the document and logged once, only when its level decides.</summary>
+    [Theory]
+    [InlineData(null, 659490999, "UNKNOWN", "FAMILY")]
+    [InlineData(659490999, 659490000, "UNKNOWN", "RIGHT")]
+    [InlineData(659490002, 659490999, "OFF", "RIGHT")]
+    public async Task AnUnknownScope_IsLoggedOnlyWhenTheDocumentGivesIt(int? right, int? family, string code, string source)
+    {
+        var scenario = new IpFactsScenario();
+        scenario.World.Row("sprk_ipright", IpFactsScenario.Open)["sprk_renewalscope"] = right is { } r ? InMemoryEntityWorld.Opt(r) : null;
+        scenario.World.Row("sprk_ipfamily", IpFactsScenario.FamilyId)["sprk_renewalscope"] = family is { } f ? InMemoryEntityWorld.Opt(f) : null;
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpFactSource>();
+        var (reader, _) = IpFactHarness.SourceFor(scenario, s => s.Insider(), log);
+
+        var read = await reader.ReadAsync(IpFactsScenario.Open, Now, IpFactHarness.UserCaller());
+
+        var scope = read.Document!.Value.GetProperty("renewalScope");
+        (scope.GetProperty("code").GetString(), scope.GetProperty("source").GetString()).Should().Be((code, source));
+        log.Entries.Where(e => e.Level >= LogLevel.Warning).Select(e => e.Message).Should().Equal(code == "UNKNOWN"
+            ? [$"IP facts: renewal scope | RightId: {IpFactsScenario.Open} | Code: UNKNOWN | Source: {source}"]
+            : Array.Empty<string>());
+    }
+
     /// <summary>The whole line: the right's id, the code and the levels' sources, and nothing else.</summary>
     private static string Warning(string sources) => $"IP facts: renewal instruction | RightId: {IpFactsScenario.Open} | Code: UNKNOWN | Source: {sources}";
 

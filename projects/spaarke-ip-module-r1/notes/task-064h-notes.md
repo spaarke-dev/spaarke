@@ -30,7 +30,7 @@ The zone is the rules engine's, resolved from trusted release data. Null means t
 - `IpRenewalPeriodRules.OfficeZoneOf`: trimmed; blank becomes null.
 - **One zone check (uac-r2 K4, supersedes the first draft, which stored any id).** `OfficeZoneOf` returns the trimmed id only when `EngineEventColumns.ZoneIdProblem(trimmed)` reports no problem: the engine's own check (the one it asks before it writes the Task's stamp and when it reads one). So W3 stores only a zone the engine accepts: a control character inside an id (NUL, tab, newline; a trailing BEL or zero-width space, which `Trim` leaves), a space (a Windows id), a fixed offset, a wrong case and an unknown zone are all stored as null, and the period is still written without it. `IpOfficeLocalDate` still treats a null zone as "no zone".
 - Length cap: `IpRenewalPeriodRules.OfficeZoneMaxLength = 64` (the column's maximum). A zone longer than that becomes null (`ZoneIdProblem` refuses it too; the constant equals `EngineEventColumns.OfficeTimeZoneMaxLength`). It is not truncated, because a cut-off id could name another zone, and no IANA id is that long. It is not refused either: a bad zone must not block the period (the rule key is refused, a zone is not worth that).
-- The zone is never logged (ids and codes only).
+- A new row's zone is not logged. A change of a stored zone is (engine task 405w): both checked IANA ids, never a stored text that is not one.
 
 ### The column
 
@@ -45,7 +45,7 @@ The zone is the rules engine's, resolved from trusted release data. Null means t
 
 W3 has both paths, so it writes the zone on both:
 - **Create:** `SetEngineColumns` writes it with the other engine columns.
-- **Update of an open row:** the column is in `EngineColumns`, and an open row that matches in everything but the zone is now `Updated`, not `AlreadyWritten` (`IpRenewalPeriodRules.OfficeZoneMatches`, judged for open rows only). So a row written before the column existed is filled in on the engine's next send, a natively edited zone is restored, and a zone the engine no longer has clears the column.
+- **Update of an open row:** the column is in `EngineColumns`, and an open row that matches in everything but the zone is now `Updated`, not `AlreadyWritten` (`IpRenewalPeriodRules.OfficeZoneMatches`, judged for open rows only). So a row written before the column existed is filled in on the engine's next send, a natively edited zone is restored on an undecided row. Since engine task 405w a decided row keeps its confirmed zone, edited or not, and a send without a zone keeps the stored one (contract §3.3).
 - **Closed rows** (recorded, not payable, cancelled) are history: never rewritten for a zone, and the zone alone never refuses them.
 - Visible effect on callers: a re-send of an open period after 405 starts passing zones returns `Updated` once, then `AlreadyWritten`.
 
@@ -181,7 +181,7 @@ Suggested by the rules engine; its own commit.
 ## Live steps pending (nothing here was applied)
 
 1. **Create the column.** Run `scripts/Set-IpRenewalSchema.ps1 -Apply` on DEV, or import SpaarkeMaster with the solution version bumped. The unpacked source has the attribute, but the solution version was NOT bumped here, so the bump and the live import are still to do.
-2. **Field security on `sprk_officetimezone`** (so a native edit cannot set it): add to DEF-40 / 064c's field-security list, next to the three instruction columns, `sprk_decisionactor` and `sprk_outcome`. Until then any IP user with Write on the table can edit it natively; W3 restores a natively edited zone on an open row at the engine's next send, but a recorded or Abandoned row is history and W3 never rewrites it, so a native edit there stands (W5 judges the lapse date on it with whatever zone it holds). Known limit under #4395 / DEF-40.
+2. **Field security on `sprk_officetimezone`** (so a native edit cannot set it): add to DEF-40 / 064c's field-security list, next to the three instruction columns, `sprk_decisionactor` and `sprk_outcome`. Until then any IP user with Write on the table can edit it natively; W3 restores a natively edited zone on an undecided row at the engine's next send. On a decided, recorded or Abandoned row a native edit stands (W5 judges the lapse date on it with whatever zone it holds). Known limit under #4395 / DEF-40.
    **Binding condition (uac-r2 review of 064h): before the rules engine's 405a caller goes live on dev, field security is applied to the DEF-40 list below.** It is a live step and needs the owner's go; nothing was applied here. The list (real logical names), also written into DEF-40 in `defer-issues.md`:
    - `sprk_ipright.sprk_lifecycle` (the derived status; the Closed-right backstop in W3 reads it as the application, and a native edit would move it);
    - `sprk_iprenewal.sprk_officetimezone`, `sprk_iprenewal.sprk_graceperiodend` and `sprk_iprenewal.sprk_duedate` (the zone, the grace end and the due date: the office-local lapse date W5 judges is the grace end read in the zone);

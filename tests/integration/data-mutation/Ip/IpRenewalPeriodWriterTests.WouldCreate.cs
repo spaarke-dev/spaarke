@@ -51,6 +51,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             t.SetScope(IpFactCodes.RenewalScopeOff, null);
         }),
         ["scope off"] = new(IpRenewalPeriodRules.ScopeOffCode, IpRenewalSamples.Period(4), t => t.SetScope(null, IpFactCodes.RenewalScopeOff)),
+        ["scope unknown"] = new(IpRenewalPeriodRules.ScopeUnknownCode, IpRenewalSamples.Period(4), t => t.SetScope(ScopeUnknown, null)),
         ["scope off, before a foreign row"] = new(IpRenewalPeriodRules.ScopeOffCode, IpRenewalSamples.Period(4), t =>
         {
             t.SetScope(IpFactCodes.RenewalScopeOff, null);
@@ -106,7 +107,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         {
             // Not refusals: the write's results, its retryable codes and its warnings.
             IpRenewalPeriodRules.WrittenCode, IpRenewalPeriodRules.UpdatedCode, IpRenewalPeriodRules.AlreadyWrittenCode, IpRenewalPeriodRules.BusyCode,
-            IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodRules.ChangedCode, IpRenewalPeriodRules.StandingPendingCode,
+            IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodRules.ChangedCode, IpRenewalPeriodRules.LeaseLostCode, IpRenewalPeriodRules.StandingPendingCode,
             IpRenewalPeriodRules.EngineValueRestoredCode, IpRenewalPeriodRules.ClosedPeriodReplannedCode,
             // About the caller's state, which the read takes none of; and the owner, resolved only at the write.
             IpRenewalPeriodRules.RowStateMismatchCode, IpRenewalPeriodRules.OwnerUnresolvedCode,

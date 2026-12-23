@@ -105,9 +105,9 @@ public class IpRenewalPeriodWriterCallerGuardTests
     {
         var writeAsync = Sig(writer, "WriteAsync", period, RowState, ct);
         var writePeriod = Sig(writer, "WritePeriodAsync", period, RowState, ct); // task 064a: WriteAsync = the period, then the standing hand-off
-        var underLease = Sig(writer, "WriteUnderLeaseAsync", period, "System.Guid", RowState, ct);
-        var create = Sig(writer, "CreateAsync", period, "System.Guid", "System.Nullable`1<System.Guid>", ct);
-        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid", "System.String"); // task 064a: conditional on the version read
+        var underLease = Sig(writer, "WriteUnderLeaseAsync", period, "System.Guid", RowState, "System.String", ct);
+        var create = Sig(writer, "CreateAsync", period, "System.Guid", "System.Nullable`1<System.Guid>", "System.String", ct);
+        var updateTarget = Sig(writer, "UpdateTarget", period, "System.Guid", "System.String", "System.String", "System.Boolean"); // task 064a: conditional on the version read; the office zone, alone or with the rest
         return new Dictionary<string, IReadOnlySet<MemberSig>>(StringComparer.Ordinal)
         {
             ["WritePeriodAsync"] = new HashSet<MemberSig> { writeAsync },
@@ -659,41 +659,42 @@ internal sealed class IpRenewalWriterLookalike(Spaarke.Dataverse.IGenericEntityS
     }
 
     private async Task<int> WritePeriodAsync(IpRenewalPeriodLookalike period, IpRenewalRowState expected, CancellationToken ct) =>
-        await WriteUnderLeaseAsync(period, Guid.Empty, expected, ct).ConfigureAwait(false);
+        await WriteUnderLeaseAsync(period, Guid.Empty, expected, "t", ct).ConfigureAwait(false);
 
     private static Task<int> HandOffStandingAsync(IpRenewalPeriodLookalike period, Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalWriteResult result, CancellationToken ct) =>
         Task.FromResult(period.Number + (result is null ? 0 : 1) + (ct.IsCancellationRequested ? 1 : 0));
 
     // A new member reaching the internal path: no shape check, no lease.
-    internal Task<int> Bypass(IpRenewalPeriodLookalike period) => WriteUnderLeaseAsync(period, Guid.Empty, null!, CancellationToken.None);
+    internal Task<int> Bypass(IpRenewalPeriodLookalike period) => WriteUnderLeaseAsync(period, Guid.Empty, null!, "t", CancellationToken.None);
 
-    internal Func<Task<int>> BypassLambda(IpRenewalPeriodLookalike period) => () => WriteUnderLeaseAsync(period, Guid.NewGuid(), null!, CancellationToken.None);
+    internal Func<Task<int>> BypassLambda(IpRenewalPeriodLookalike period) => () => WriteUnderLeaseAsync(period, Guid.NewGuid(), null!, "t", CancellationToken.None);
 
     internal Task DirectWrite(CancellationToken ct) => entities.ExecuteTransactionAsync([], ct);
 
     internal Task<IReadOnlyList<int>> Recalculate(IpRenewalPeriodLookalike period, CancellationToken ct) => RecalculateAsync(period, ct);
 
-    private async Task<int> WriteUnderLeaseAsync(IpRenewalPeriodLookalike period, Guid id, IpRenewalRowState expected, CancellationToken ct)
+    private async Task<int> WriteUnderLeaseAsync(IpRenewalPeriodLookalike period, Guid id, IpRenewalRowState expected, string leaseToken, CancellationToken ct)
     {
         _ = expected.RowId;
         _ = await entities.RetrieveMultipleAsync(new Microsoft.Xrm.Sdk.Query.QueryExpression("x"), ct).ConfigureAwait(false);
-        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id, "1") }, .. RightUpdate(period)], ct)
+        await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.UpdateRequest { Target = UpdateTarget(period, id, "1", null, false) }, .. RightUpdate(period)], ct)
             .ConfigureAwait(false);
-        return await CreateAsync(period, id, null, ct).ConfigureAwait(false) ? 1 : 0;
+        return await CreateAsync(period, id, null, leaseToken, ct).ConfigureAwait(false) ? 1 : 0;
     }
 
     private async Task<IReadOnlyList<int>> RecalculateAsync(IpRenewalPeriodLookalike period, CancellationToken ct) =>
-        [await CreateAsync(period, Guid.NewGuid(), null, ct).ConfigureAwait(false) ? 1 : 0];
+        [await CreateAsync(period, Guid.NewGuid(), null, "t", ct).ConfigureAwait(false) ? 1 : 0];
 
-    private async Task<bool> CreateAsync(IpRenewalPeriodLookalike period, Guid id, Guid? family, CancellationToken ct)
+    private async Task<bool> CreateAsync(IpRenewalPeriodLookalike period, Guid id, Guid? family, string leaseToken, CancellationToken ct)
     {
+        _ = leaseToken;
         var row = new Microsoft.Xrm.Sdk.Entity("x", id);
         SetEngineColumns(row, period);
         await entities.ExecuteTransactionAsync([new Microsoft.Xrm.Sdk.Messages.CreateRequest { Target = row }, .. RightUpdate(period)], ct).ConfigureAwait(false);
         return family is null;
     }
 
-    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id, string version)
+    private static Microsoft.Xrm.Sdk.Entity UpdateTarget(IpRenewalPeriodLookalike period, Guid id, string version, string? zone, bool zoneOnly)
     {
         var row = new Microsoft.Xrm.Sdk.Entity("x", id) { RowVersion = version };
         SetEngineColumns(row, period);

@@ -22,7 +22,8 @@ W3 makes one attempt per call. A create that finds its id taken ends as `ip_rene
 | Bad shape | Refused | `design_item_unsupported`, `payload_invalid` | yes |
 | State of another row | Refused | `ip_renewal.row_state_mismatch` (new); nothing read or written, no lease | yes |
 | Lease held | Unavailable | `ip_renewal.busy` | no |
-| Right unavailable or closed; scope off | Refused | as before, ahead of the comparison | yes |
+| Lease no longer held just before a transaction | Unavailable | `ip_renewal.lease_lost`; that transaction is not sent | no |
+| Right unavailable or closed; scope off, or its value unknown (`ip_renewal.scope_unknown`) | Refused | as before, ahead of the comparison | yes |
 | W3's own read gives a row without a version | Unavailable | `ip_renewal.unavailable` | no |
 | The row appeared, went or moved since the state was read | Unavailable | `ip_renewal.changed`, whatever `Decide` would answer | no |
 | Same state | what `Decide` answers | as before | |

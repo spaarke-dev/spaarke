@@ -36,7 +36,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     private readonly List<IReadOnlyList<OrganizationRequest>> _transactions = [];
     private readonly Mock<IGenericEntityService> _entities = new(MockBehavior.Strict);
     private readonly RecordOwnershipResolverDouble _resolver = new();
-    private readonly ProcessLocalScheduledJobLease _lease = new();
+    private readonly IpRenewalDecisionWriterTests.LosableLease _lease = new();
     private readonly IpCreatingActionRaiseTests.ListLogger<IpRenewalPeriodWriter> _log = new();
 
     // Task 064a: W5, for W3's post-commit standing hand-off, over the same scripted Dataverse.

@@ -294,7 +294,7 @@ internal sealed class IpRenewalDecisionWriter
                                 rightId, unknown.Code, unknown.Source);
                         }
 
-                        var undecided = derived.Code == IpRenewalDecisionRules.ScopeOffCode
+                        var undecided = derived.Code is IpRenewalDecisionRules.ScopeOffCode or IpRenewalDecisionRules.ScopeUnknownCode
                             ? Refused(input, derived.Code)
                             : Done(IpRenewalWriteOutcome.NotDecided, input, rightId, derived.Code);
                         return Unapplied(standingRecord, undecided) with

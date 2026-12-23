@@ -174,20 +174,22 @@ public class IpRenewalPeriodRulesTests
     // =====================================================================================
 
     [Theory]
-    [InlineData(null, null, false)]
-    [InlineData(IpFactCodes.RenewalScopeEngineManaged, null, false)]
-    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, null, false)]
-    [InlineData(IpFactCodes.RenewalScopeOff, null, true)]
-    [InlineData(null, IpFactCodes.RenewalScopeOff, true)]
-    [InlineData(IpFactCodes.RenewalScopeEngineManaged, IpFactCodes.RenewalScopeOff, false)] // the right wins over the family
-    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, IpFactCodes.RenewalScopeOff, false)]
-    [InlineData(IpFactCodes.RenewalScopeOff, IpFactCodes.RenewalScopeEngineManaged, true)]
-    [InlineData(123456789L, null, true)] // an unknown value is Off
-    [InlineData(null, 123456789L, true)]
-    [InlineData(IpFactCodes.RenewalScopeEngineManaged, 123456789L, false)]
-    public void TheScope_IsResolvedRightThenFamily_AndOnlyOffRefuses(long? right, long? family, bool refused)
+    [InlineData(null, null, null)]
+    [InlineData(IpFactCodes.RenewalScopeEngineManaged, null, null)]
+    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, null, null)]
+    [InlineData(IpFactCodes.RenewalScopeOff, null, "ip_renewal.scope_off")]
+    [InlineData(null, IpFactCodes.RenewalScopeOff, "ip_renewal.scope_off")]
+    [InlineData(IpFactCodes.RenewalScopeEngineManaged, IpFactCodes.RenewalScopeOff, null)] // the right wins over the family
+    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, IpFactCodes.RenewalScopeOff, null)]
+    [InlineData(IpFactCodes.RenewalScopeOff, IpFactCodes.RenewalScopeEngineManaged, "ip_renewal.scope_off")]
+    [InlineData(123456789L, null, "ip_renewal.scope_unknown")]
+    [InlineData(123456789L, IpFactCodes.RenewalScopeEngineManaged, "ip_renewal.scope_unknown")] // it never falls through
+    [InlineData(null, 123456789L, "ip_renewal.scope_unknown")]
+    [InlineData(IpFactCodes.RenewalScopeEngineManaged, 123456789L, null)]
+    [InlineData(IpFactCodes.RenewalScopeUnknown, null, "ip_renewal.scope_unknown")]
+    public void TheScope_IsResolvedRightThenFamily_AndOffAndUnknownRefuse_EachWithItsOwnCode(long? right, long? family, string? code)
     {
-        IpRenewalPeriodRules.ScopeProblem(right, family).Should().Be(refused ? "ip_renewal.scope_off" : null);
+        IpRenewalPeriodRules.ScopeProblem(right, family).Should().Be(code);
     }
 
     // =====================================================================================
@@ -255,12 +257,12 @@ public class IpRenewalPeriodRulesTests
         IpRenewalSamples.Decide(withZone, Me, IpRenewalSamples.RowFor(withZone), []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "the zone is the engine's");
         IpRenewalSamples.Decide(withZone, Me, predates, [])
-            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: false),
-                "a row written before the column existed is filled in");
+            .Should().Be(new IpRenewalDecision(IpRenewalDecisionKind.Update, IpRenewalPeriodRules.UpdatedCode, Restored: false, ZoneOnly: true),
+                "a row with no zone is filled in, and nothing else is written");
         IpRenewalSamples.Decide(withZone, Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
-            .Should().Be(IpRenewalDecisionKind.Update, "a natively edited zone is restored");
+            .Should().Be(IpRenewalDecisionKind.Update, "an undecided row takes the engine's zone");
         IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, predates with { OfficeZoneId = "Europe/London" }, []).Kind
-            .Should().Be(IpRenewalDecisionKind.Update, "the engine now has no calendar for the office: the zone is cleared");
+            .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "the engine sends no zone: the stored one stays");
         IpRenewalSamples.Decide(IpRenewalSamples.Period(4), Me, IpRenewalSamples.RowFor(IpRenewalSamples.Period(4)) with { OfficeZoneId = "" }, []).Kind
             .Should().Be(IpRenewalDecisionKind.AlreadyWritten, "an empty stored zone is no zone");
     }
