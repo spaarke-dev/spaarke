@@ -160,6 +160,15 @@ public class CommunicationServiceMessageAttachmentSendTests
                 return Task.CompletedTask;
             });
 
+        _directAccess
+            .Setup(d => d.GrantMessageAttachmentAccessAsync(It.IsAny<Guid>(), It.IsAny<ThreadAssignment>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid _, ThreadAssignment _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                _events.Add("grant:files");
+                return Task.CompletedTask;
+            });
+
         _enrichment
             .Setup(e => e.EnrichAsync(
                 It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
@@ -349,6 +358,7 @@ public class CommunicationServiceMessageAttachmentSendTests
             "ownDirect",                            // OwnDirectAfterContentAsync (#4211: before enrichment)
             "enrich",
             "grant",                                // #4211: the join's grant again, after enrichment
+            "grant:files",                          // #4501: the files of a message the Direct team does not own, its owner settled
             "arrived");
     }
 
@@ -463,7 +473,7 @@ public class CommunicationServiceMessageAttachmentSendTests
         _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationattachment");
         _uploaded.Should().ContainSingle();
         _events.SkipWhile(e => e != "file:thread").Should().Equal(
-            "file:thread", "grant", "ownDirect", "enrich", "grant", "arrived");
+            "file:thread", "grant", "ownDirect", "enrich", "grant", "grant:files", "arrived");
     }
 
     /// <summary>

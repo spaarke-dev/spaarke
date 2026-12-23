@@ -1236,6 +1236,11 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
             await GrantDirectContentAfterEnrichmentAsync(directJoin, correlationId, afterSendCt);
 
+            // #4501: a Direct-joined message the Direct team does not own (sent to several people, or no Direct team configured) has
+            // had only its own row shared; its readers need its files too. Its owner is settled by now.
+            if (storedAttachments.Count > 0)
+                await GrantMessageAttachmentsAsync(directJoin, correlationId, afterSendCt);
+
             // communication-arrived (spaarke-notification-spine-r1 task 024 / FR-09) — non-fatal, emitted
             // AFTER thread resolution + participant index so the fan-out junction + thread lookup are populated
             // (the same spine-owned producer + emit point the inbound + email send paths use — channel-identical).
@@ -2120,6 +2125,26 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             _logger.LogWarning(
                 ex,
                 "Direct grant after enrichment failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
+                correlationId, join.CommunicationId);
+        }
+    }
+
+    /// <summary>#4501: shares a Direct join's stored files with its message's readers
+    /// (<see cref="Access.IDirectThreadAccessService.GrantMessageAttachmentAccessAsync"/>). Best-effort, non-fatal (NFR-02).</summary>
+    private async Task GrantMessageAttachmentsAsync(Access.DirectOwnerJoin? join, string correlationId, CancellationToken ct)
+    {
+        if (join is null || _directThreadAccess is null)
+            return;
+
+        try
+        {
+            await _directThreadAccess.GrantMessageAttachmentAccessAsync(join.CommunicationId, join.Assignment, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                ex,
+                "Sharing the message's attachments failed (non-fatal) | CorrelationId: {CorrelationId}, CommunicationId: {CommunicationId}",
                 correlationId, join.CommunicationId);
         }
     }

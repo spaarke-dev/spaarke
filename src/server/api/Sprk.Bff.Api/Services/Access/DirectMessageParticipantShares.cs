@@ -920,22 +920,25 @@ internal sealed class DirectMessageParticipantShares
         RowOwnedByAsync(dataverse, CommunicationTable, communicationId, owner, step, logger, ct);
 
     /// <summary>
-    /// <c>true</c> when the row of <paramref name="table"/> is owned by exactly the team <paramref name="owner"/>, compared by id;
+    /// <c>true</c> when the row of <paramref name="table"/> is owned by exactly <paramref name="owner"/>, compared by id;
     /// <c>false</c> (logged) when it is not, is gone, or cannot be read. Never throws (cancellation aside).
     /// </summary>
-    private static async Task<bool> RowOwnedByAsync(
-        IGenericEntityService dataverse, string table, Guid id, Guid owner, string step, ILogger logger, CancellationToken ct)
+    /// <param name="ownerColumn">The lookup <paramref name="owner"/> is compared with: <c>owningteam</c>, or <c>owninguser</c> for a
+    /// user-owned row (#4501).</param>
+    internal static async Task<bool> RowOwnedByAsync(
+        IGenericEntityService dataverse, string table, Guid id, Guid owner, string step, ILogger logger, CancellationToken ct,
+        string ownerColumn = "owningteam")
     {
         try
         {
-            var query = new QueryExpression(table) { ColumnSet = new ColumnSet("owningteam"), TopCount = 1, NoLock = true };
+            var query = new QueryExpression(table) { ColumnSet = new ColumnSet(ownerColumn), TopCount = 1, NoLock = true };
             query.Criteria.AddCondition(table + "id", ConditionOperator.Equal, id);
             var now = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.FirstOrDefault()
-                ?.GetAttributeValue<EntityReference>("owningteam")?.Id;
+                ?.GetAttributeValue<EntityReference>(ownerColumn)?.Id;
             if (now is { } current && current != Guid.Empty && current == owner)
                 return true;
 
-            logger.LogWarning("{Prefix} {Table} {Id}: its owner changed before its {Step} (was team {Owner}, now {Now}); nothing more is " +
+            logger.LogWarning("{Prefix} {Table} {Id}: its owner changed before its {Step} (was {Owner}, now {Now}); nothing more is " +
                 "written, and it is retried.", LogPrefix, table, id, step, owner, now);
             return false;
         }
@@ -969,11 +972,13 @@ internal sealed class DirectMessageParticipantShares
     /// <param name="participants">The participants who may be granted (the caller applied the Restricted bar).</param>
     /// <param name="existingShares">The row's shares, read strictly by the caller BEFORE this call. A share read that faults is never
     /// "no shares": the caller grants nothing and does not call this.</param>
+    /// <param name="ownerColumn">The lookup <paramref name="directTeam"/> is confirmed in; <c>owninguser</c> for a row owned by the user
+    /// <paramref name="directTeam"/> then names (#4501).</param>
     /// <returns>The users granted and kept, and whether the row is settled.</returns>
     internal static async Task<(IReadOnlyList<Guid> Granted, bool Complete)> GrantContentRowAndConfirmAsync(
         IGenericEntityService dataverse, IDataverseRecordShareService shares, string table, Guid rowId, Guid directTeam,
         IReadOnlyCollection<Guid> participants, IReadOnlyList<DataversePrincipalAccess> existingShares, Guid communicationId,
-        ILogger logger, CancellationToken ct)
+        ILogger logger, CancellationToken ct, string ownerColumn = "owningteam")
     {
         ArgumentNullException.ThrowIfNull(participants);
         ArgumentNullException.ThrowIfNull(existingShares);
@@ -1024,7 +1029,7 @@ internal sealed class DirectMessageParticipantShares
             }
 
             confirmed = attempted.Count == 0
-                || await RowOwnedByAsync(dataverse, table, rowId, directTeam, "grant read-back", logger, ct).ConfigureAwait(false);
+                || await RowOwnedByAsync(dataverse, table, rowId, directTeam, "grant read-back", logger, ct, ownerColumn).ConfigureAwait(false);
             if (confirmed)
                 return (granted, complete);
         }
