@@ -69,3 +69,12 @@ Called the analysis chat-context route directly (read-only GET, Test User 1's ow
 
 - Owner account, analysis `302e32f9` in Matter Management: PASS. The Workspace opens the document the analysis record names (`Synthetic-SOW-Office-Plant-Care-NOT-AN-NDA.docx`). Before the fix it stayed empty.
 - Still seen, both known: `context-mappings/standalone` 400 and `sessions/by-analysis` 403 (#2197). The Assistant starts a new conversation instead of the earlier one.
+
+## Decision pages from #4534 (master 28fa3ef6a6) on dev, 2026-12-23, BFF still build 97
+
+Owner account, dark theme, read-only: nothing claimed or recorded.
+- Console, a closed decision (DR-1246): PASS. Number, class, decider, date, both taken actions and their values are shown, as before, with the BFF from before the change.
+- Record Decisions page on a matter with one open decision: PASS. The list and the wizard's first step load.
+- Dark theme on both: PASS (dark surfaces, readable text). This is the dark-theme check task 018's UI tests ask for; the page was opened by its address, not from the form's Decisions button.
+- Browser console: 404s, some for matters that no longer exist, and one script fetch error whose source was not traced. Neither page showed an error.
+- Not checked: what a reader who is not internal sees. That needs the BFF with #4534 and such an account.
