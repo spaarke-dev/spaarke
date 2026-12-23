@@ -14,6 +14,7 @@ internal sealed class CycleGoverning(IReadOnlyDictionary<CompiledRule, LocalDate
 
     /// <summary>The versions whose cycle cannot be computed (missing fact, content defect), each with what the planner found.</summary>
     internal IReadOnlyList<(CompiledRule Version, CyclePlan Plan)> Undated { get; } = undated;
+
     /// <summary>
     /// True when the dates choose the version. Otherwise (a version is undated, or no version plans a period) the matcher falls back to the
     /// Action's base date, and never to a version that is not in force on the date of the cycle it plans.
