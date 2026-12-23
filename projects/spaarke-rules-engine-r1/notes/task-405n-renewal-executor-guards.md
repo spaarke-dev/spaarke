@@ -197,6 +197,7 @@ Searched every handler: the renewal row and its creation outcome (W3), the stand
 |---|---|
 | Task under an older version, open, closed, inactive, each member; due does not stand for grace | X `TasksOfAnOlderVersion_AreThePeriodsTasks`, `ADueTask_DoesNotSuppressTheGraceTask`; G `EachMember_IsFoundUnderAnotherVersion` |
 | Completed before the grace date, then the completion Action's evaluation | X `TheCompletionActionsEvaluation_CreatesNoSecondTask` |
+| The switch off, from the grant's evaluation through 408b-1's close of the due Task as Completed to the evaluation of the completion Action it recorded: instruction, due and grace | J `WhileTheSwitchIsOff_TheDueTasksRealClose_LeadsToNoSecondTask` |
 | Settled: no Task; open: Tasks; an open Task stays; a failed read before a create | J `AnOrdinaryPlan_CreatesNoTask_WhenIpReadsSettled` and its partner; X `AFinishedPeriod_GetsNoTask`, `AFailedReadBeforeACreate_IsRetried` |
 | An ordinary plan over a standing abandonment: nothing; the plan with the two alternatives: the open Tasks when W3 answers Open | X `AnOrdinaryPlan_OverAStandingAbandonment_CreatesNothing`; J `AnOrdinaryPlan_CreatesNoTask_OverAStandingAbandonment`, `IpReadsOpen_CreatesTheOpenTasks` |
 | Row not trusted, outcome not known, last read fails | X `AnUntrustedRow_CreatesNothing`, `AnUnknownOutcome_WritesNothing`, `AFailedLastRead_IsRetried`; `RunDiagnosticsTests.A_period_to_look_at_asks_for_review` |
@@ -357,6 +358,12 @@ Each was made alone, built, and run against the renewal classes (261 tests).
 | The expected period planned although a fact is not counted | 1 |
 | The two new cases left out of the pair test | 1 |
 | Three changes of the planner that only the new cases show: the last day of a rule's date range, its first day, and an open period that is not the first term of its payment | 1 each |
+
+**The close with 408b-1, 2026-12-23.** A build with 408b-1 needs 405n part 1. `WhileTheSwitchIsOff_TheDueTasksRealClose_LeadsToNoSecondTask` runs the evaluate job, the executor, `ClosureService.CloseAsync` with `ClosureRight.Over` and the completion Action's own job, over one set of rows; the Dataverse service, the queue, the facts and the clock are doubles. The release is the committed one with an instruction and a grace Task added to the fee's two rules. Built, run and restored by hash:
+
+| Change made | Result |
+|---|---|
+| The look-up of the period's Tasks answers nothing (`RenewalPeriodTaskGuard.FindAsync`) | The test fails: six Tasks of the period instead of three |
 
 ## Checks
 

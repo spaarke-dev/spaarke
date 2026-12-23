@@ -43,7 +43,7 @@ internal sealed class RunRowsFake
 
     public RunRowsFake()
     {
-        Mock.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(AppIdentity);
+        Mock.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => Identity);
         Mock.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns((string table, Guid id, string[] _, CancellationToken _) =>
             {
@@ -61,7 +61,7 @@ internal sealed class RunRowsFake
                     return Task.FromException<Guid>(new InvalidOperationException("Cannot insert duplicate key"));
                 }
 
-                Rows[entity.Id] = Stamp(Clone(entity), AppIdentity, created: true);
+                Rows[entity.Id] = Stamp(Clone(entity), Identity, created: true);
                 Versions[entity.Id] = 1;
                 return Task.FromResult(entity.Id);
             });
@@ -74,7 +74,7 @@ internal sealed class RunRowsFake
                     return Task.FromException(NotFound());
                 }
 
-                Stamp(Apply(row, fields), AppIdentity);
+                Stamp(Apply(row, fields), Identity);
                 Versions[id]++;
                 return Task.CompletedTask;
             });
@@ -98,7 +98,7 @@ internal sealed class RunRowsFake
                     return Task.FromException(new DBConcurrencyException("version mismatch"));
                 }
 
-                Stamp(Apply(row, fields), AppIdentity);
+                Stamp(Apply(row, fields), Identity);
                 Versions[id]++;
                 return Task.CompletedTask;
             });
@@ -114,6 +114,9 @@ internal sealed class RunRowsFake
                 return Task.FromResult(new EntityCollection(matched) { MoreRecords = false });
             });
     }
+
+    /// <summary>The application every read and write runs as; a test that shares rows with another rig sets that one's.</summary>
+    public Guid Identity { get; set; } = AppIdentity;
 
     private int _openBlockReads;
 
@@ -148,7 +151,7 @@ internal sealed class RunRowsFake
     /// <summary>Another delivery's write (the application's own): sets <paramref name="fields"/> on the row and bumps its version.</summary>
     public void ForeignWrite(Guid id, Dictionary<string, object> fields)
     {
-        Stamp(Apply(Rows[id], fields), AppIdentity);
+        Stamp(Apply(Rows[id], fields), Identity);
         Versions[id]++;
     }
 
@@ -326,12 +329,12 @@ internal sealed class EvaluationRig
 
     public IFactResolver Facts { get; set; } = new FixtureFactResolver(RulesFactTestSupport.Options(), RulesFactTestSupport.Environment());
 
-    public static async Task<EvaluationRig> CreateAsync(bool importRelease = true)
+    public static async Task<EvaluationRig> CreateAsync(bool importRelease = true, (byte[] Bundle, byte[] Manifest)? release = null)
     {
         var rig = new EvaluationRig(new RulesStoreRig());
         if (importRelease)
         {
-            (await rig.Store.ImportAsync()).Outcome.Should().Be(Sprk.Bff.Api.Services.Rules.Store.ReleaseImportOutcome.Applied);
+            (await (release is { } files ? rig.Store.ImportAsync(files.Bundle, files.Manifest) : rig.Store.ImportAsync())).Outcome.Should().Be(Sprk.Bff.Api.Services.Rules.Store.ReleaseImportOutcome.Applied);
         }
 
         return rig;

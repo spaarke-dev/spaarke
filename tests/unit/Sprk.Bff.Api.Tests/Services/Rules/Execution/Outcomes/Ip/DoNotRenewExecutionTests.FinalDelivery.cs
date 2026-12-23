@@ -227,7 +227,7 @@ public sealed partial class DoNotRenewExecutionTests
         private readonly PlanExecutor _executor;
         private readonly StubFactResolver _facts;
         private readonly RenewalInputsReader _inputs;
-        private readonly EvaluateActionPayload _payload = new(EvaluationRig.ActionId, Right);
+        private EvaluateActionPayload _payload = new(EvaluationRig.ActionId, Right);
 
         private JobPath(EvaluationRig rig, World world, StubFactResolver facts, bool realInputs, bool switchedOn)
         {
@@ -290,9 +290,10 @@ public sealed partial class DoNotRenewExecutionTests
 
         public string? RunErrorCode => _rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ErrorCodeColumn);
 
-        public static async Task<JobPath> CreateAsync(DoNotRenewExecutionTests test, bool doNotRenew, bool realInputs = false, bool switchedOn = true)
+        public static async Task<JobPath> CreateAsync(
+            DoNotRenewExecutionTests test, bool doNotRenew, bool realInputs = false, bool switchedOn = true, (byte[] Bundle, byte[] Manifest)? release = null)
         {
-            var rig = await EvaluationRig.CreateAsync();
+            var rig = await EvaluationRig.CreateAsync(release: release);
             rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.GRANTED", new DateTime(Grant.Year, Grant.Month, Grant.Day));
             var served = (await rig.Facts.ResolveAsync(RulesFactTestSupport.Request(
                 RulesFactTestSupport.RightIdOf(RulesFactTestSupport.FixtureNames().First()), Sprk.Bff.Api.Services.Rules.Facts.FactCaller.ForBackgroundRun()))).Snapshot!;
@@ -338,14 +339,17 @@ public sealed partial class DoNotRenewExecutionTests
             new("asset.renewal", FactValue.Null),
         ];
 
-        /// <summary>One delivery of the job, and whether it is the final one.</summary>
-        public async Task<(JobOutcome Outcome, bool Final)> DeliverAsync(int deliveryCount)
+        /// <summary>One delivery of the job, and whether it is the final one. <paramref name="submitted"/>: a job another service submitted; it is this path's job from here on.</summary>
+        public async Task<(JobOutcome Outcome, bool Final)> DeliverAsync(int deliveryCount, JobContract? submitted = null)
         {
+            if (submitted is not null)
+                _payload = RenewalReleaseTestData.PayloadOf(submitted);
             var services = new ServiceCollection()
                 .AddSingleton(_rig.Rows.Service).AddSingleton(_rig.Recorder).AddSingleton(_rig.Store.Store)
                 .AddSingleton(_rig.Facts).AddSingleton<IPlanExecutor>(this).AddSingleton(_inputs)
                 .BuildServiceProvider();
-            var job = _rig.JobFor(_payload, deliveryCount);
+            var job = submitted ?? _rig.JobFor(_payload, deliveryCount);
+            job.DeliveryCount = deliveryCount;
             return (await _rig.Handler(services).ProcessAsync(job, CancellationToken.None), job.IsFinalDelivery);
         }
 
