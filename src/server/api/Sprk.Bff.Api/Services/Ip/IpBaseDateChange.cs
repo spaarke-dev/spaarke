@@ -136,7 +136,7 @@ internal static class IpBaseDateChange
 
         // ── The stored right, as the caller (a row they cannot read and a missing row: one 404) ──────────────────────────
         var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(
-            IpFamilyInvariant.RightTable, id, user, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
+            IpFamilyInvariant.RightTable, id, user, logger, Tag, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
 

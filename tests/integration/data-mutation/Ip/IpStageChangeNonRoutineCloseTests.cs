@@ -46,6 +46,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
     private static readonly Guid ClosedStage = Guid.Parse("a023b000-0000-4000-8000-0000000000e4");
     private static readonly Guid NotFiled = Guid.Parse("a023b000-0000-4000-8000-0000000000f1");
     private static readonly Guid Abandoned = Guid.Parse("a023b000-0000-4000-8000-0000000000f2");
+    private static readonly Guid Withdrawn = Guid.Parse("a023b000-0000-4000-8000-0000000000f4");
     private static readonly Guid Lapsed = Guid.Parse("a023b000-0000-4000-8000-0000000000f3");
     private static readonly Guid ActingUser = Guid.Parse("a023b000-0000-4000-8000-0000000000b1");
 
@@ -84,6 +85,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
         _caller.Rows[$"sprk_ipstage_refs({ClosedStage:D})"] = StageRow("CLOSED", Closed, Unspecified, 659490005);
         _caller.Rows[$"sprk_ipclosedreason_refs({NotFiled:D})"] = ReasonRow("NOT_FILED", false, Unspecified);
         _caller.Rows[$"sprk_ipclosedreason_refs({Abandoned:D})"] = ReasonRow("ABANDONED", true, NotActive);
+        _caller.Rows[$"sprk_ipclosedreason_refs({Withdrawn:D})"] = ReasonRow("WITHDRAWN", true, 659490002);
         // As seeded (sprk_ipclosedreason_ref.json: routine, Not active); DecisionRecordWriterIpCloseTests pins the seed's non-routine set.
         _caller.Rows[$"sprk_ipclosedreason_refs({Lapsed:D})"] = ReasonRow("LAPSED", false, NotActive);
 
@@ -153,10 +155,10 @@ public sealed class IpStageChangeNonRoutineCloseTests
             .Callback<string?, IReadOnlyList<(string, Guid)>, CancellationToken>((_, targets, _) => _asked.Add(targets))
             .ReturnsAsync(new AccessRights?[] { right });
 
-    private Task<IResult> Change(object body, bool wired = true) =>
+    private Task<IResult> Change(object body, bool wired = true, CancellationToken ct = default) =>
         IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
             new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), NullLogger.Instance, "trace-023b",
-            CancellationToken.None, new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero)), wired ? _writer : null);
+            ct, new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero)), wired ? _writer : null);
 
     private static object AbandonClose => new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Abandoned.ToString("D") };
 
@@ -448,6 +450,65 @@ public sealed class IpStageChangeNonRoutineCloseTests
         (await Change(AbandonClose)).Should().BeOfType<NoContent>();
 
         _asked.Should().ContainSingle("the caller's access is still checked first");
+        NothingWritten();
+    }
+
+    [Fact]
+    public async Task ClosingAClosedRightAgainForAnotherNonRoutineReason_WritesIt_WithItsDecisionRecord()
+    {
+        var right = _caller.Rows[$"sprk_iprights({RightId:D})"];
+        right["_sprk_stageid_value"] = ClosedStage.ToString("D");
+        right["_sprk_closedreasonid_value"] = Abandoned.ToString("D");
+        right["sprk_lifecycle"] = Closed;
+
+        (await Change(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Withdrawn.ToString("D") })).Should().BeOfType<NoContent>();
+
+        var requests = _transactions.Should().ContainSingle().Subject.Requests;
+        requests.OfType<UpdateRequest>().Should().ContainSingle().Subject.Target.GetAttributeValue<EntityReference>("sprk_closedreasonid")
+            .Should().Be(new EntityReference("sprk_ipclosedreason_ref", Withdrawn));
+        requests.OfType<CreateRequest>().Should().ContainSingle().Subject.Target.GetAttributeValue<string>("sprk_actioncode").Should().Be("ip-close-withdrawn");
+        _writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("the writer's read", false)]
+    [InlineData("the writer's read", true)]
+    [InlineData("the transaction", false)]
+    [InlineData("the transaction", true)]
+    public async Task ACancelledCallOfTheClose_IsARefusal_OrRethrownWhenTheCallerCausedIt(string call, bool byTheCaller)
+    {
+        using var request = new CancellationTokenSource();
+        TaskCanceledException Cancelled()
+        {
+            if (byTheCaller)
+                request.Cancel();
+            return new TaskCanceledException("scripted");
+        }
+
+        if (call == "the transaction")
+        {
+            _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(() => Task.FromException<OrganizationResponse>(Cancelled()));
+        }
+        else
+        {
+            _h.Ownership.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+                .Returns(() => Task.FromException<RecordOwnerResolution>(Cancelled()));
+        }
+
+        var act = () => Change(AbandonClose, ct: request.Token);
+
+        if (byTheCaller)
+        {
+            await act.Should().ThrowAsync<OperationCanceledException>();
+        }
+        else
+        {
+            Problem(await act(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed).ProblemDetails.Detail.Should().Be(call == "the transaction"
+                ? "The close could not be confirmed. Reload the record to see whether it was closed before trying again."
+                : "The close could not be recorded as a Decision, so nothing was changed.");
+        }
+
         NothingWritten();
     }
 

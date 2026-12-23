@@ -62,9 +62,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// </remarks>
 internal static class IpStageChange
 {
-    private const string UserApproverColumn = "sprk_approvedbyuserid";
-    private const string ContactApproverColumn = "sprk_approvedbycontactid";
-    private const string ApprovedOnColumn = "sprk_approvedtofileon";
+    internal const string UserApproverColumn = "sprk_approvedbyuserid";
+    internal const string ContactApproverColumn = "sprk_approvedbycontactid";
+    internal const string ApprovedOnColumn = "sprk_approvedtofileon";
+
+    /// <summary>Both approvers named together (the create says the same, <see cref="IpCreateApprovalRule"/>).</summary>
+    internal const string TwoApproversDetail = "At most one of the approving user and contact may be named.";
 
     /// <summary>The parsed change: the stage, the closed reason, and which approval columns the caller named (a named null clears).</summary>
     internal sealed record Change(
@@ -138,7 +141,7 @@ internal static class IpStageChange
         if (stage is null)
             return (null, Invalid("The change names no stage."));
         if (user is not null && contact is not null)
-            return (null, Invalid("At most one of the approving user and contact may be named."));
+            return (null, Invalid(TwoApproversDetail));
 
         return (new Change(stage.Value, reason, namedUser, user, namedContact, contact, namedOn, on), null);
     }
@@ -180,7 +183,8 @@ internal static class IpStageChange
 
         // ── The stored right, as the caller ──────────────────────────────────────────────────────────────────────────
         // Task 062: the right's two base dates ride along on the row's JSON (never in the values the checks see).
-        var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(entity, id, user, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
+        var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(
+            entity, id, user, logger, "[IP-STAGE-CHANGE]", traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
 
@@ -255,11 +259,15 @@ internal static class IpStageChange
 
         // ── The approval stamp (design §5.5.6): a move to Approved to file stamps what the caller did not give ──────────────
         var given = new IpStatusRules.Approval(change.UserId, change.ContactId, change.On);
-        // A re-send of the stage the right is already at is not a move: it stamps nothing (a retry must not replace the approver).
+        // A re-send of the stage the right is already at is not a move: it stamps nothing (a retry must not replace the approver), so what the
+        // caller names is written as given and a null clears its column.
         var alreadyThere = stored.Values.TryGetValue(IpClassificationRules.StageColumn, out var storedStage) && Equals(storedStage, stage.Id);
         var stamps = !alreadyThere && string.Equals(stage.Code, IpStatusRules.ApprovedToFileStageCode, StringComparison.OrdinalIgnoreCase);
         var now = (clock ?? TimeProvider.System).GetUtcNow();
-        var approval = IpStatusRules.StampApproval(stage.Code, given, onRight!.ActingUser, DateOnly.FromDateTime(now.UtcDateTime));
+        var actingUser = onRight!.ActingUser;
+        var approval = stamps
+            ? IpStatusRules.StampApproval(stage.Code, given, actingUser, DateOnly.FromDateTime(now.UtcDateTime))
+            : given;
 
         // ── What will be written: the derived status, and the approval when it is stamped or named ─────────────────────────────
         var fields = StatusFields(stage, status.ClosedReason, derived);

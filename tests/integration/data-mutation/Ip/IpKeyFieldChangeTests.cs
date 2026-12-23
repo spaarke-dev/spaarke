@@ -258,9 +258,9 @@ public partial class IpKeyFieldChangeTests
         return (new IpKeyFieldChange.FamilyMove(ownership.Object, _stamps.Restamper, Children(), null), reparents);
     }
 
-    private Task<IResult> ChangeWith(object body, IpKeyFieldChange.FamilyMove? move) =>
+    private Task<IResult> ChangeWith(object body, IpKeyFieldChange.FamilyMove? move, CancellationToken ct = default) =>
         IpKeyFieldChange.ApplyAsync("sprk_ipright", RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
-            NullLogger.Instance, "trace-030", CancellationToken.None, move);
+            NullLogger.Instance, "trace-030", ct, move);
 
     [Fact]
     public async Task ApplyAsync_MovingARightToAnotherFamily_WritesTheFamilyAndItsStampOnce_InsideTheReparent_AndRestampsItsRows()
@@ -919,6 +919,9 @@ public partial class IpKeyFieldChangeTests
         public int PatchStatus { get; set; } = StatusCodes.Status204NoContent;
         public Action? OnPatch { get; set; }
 
+        /// <summary>The write's own answer (a failure without a status included); <c>null</c>: <see cref="PatchStatus"/> decides.</summary>
+        public DataverseUserResponse? PatchAnswer { get; set; }
+
         public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
         {
             Reads.Add(relativePath);
@@ -979,6 +982,8 @@ public partial class IpKeyFieldChangeTests
         public Task<DataverseUserResponse> PatchAsync(string relativePath, string jsonBody, long expectedVersion, CancellationToken cancellationToken)
         {
             OnPatch?.Invoke();
+            if (PatchAnswer is { } answer)
+                return Task.FromResult(answer);
             if (PatchStatus >= 400)
                 return Task.FromResult(DataverseUserResponse.Fail(PatchStatus, DataverseUserClientErrorCodes.BadRequest, "Precondition failed."));
             Patches.Add((relativePath, jsonBody, expectedVersion));

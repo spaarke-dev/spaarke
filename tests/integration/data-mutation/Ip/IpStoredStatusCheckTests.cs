@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
@@ -22,7 +23,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// </summary>
 /// <remarks>The boundaries are the caller's client (<see cref="IpKeyFieldChangeTests.ScriptedCaller"/>, whose <c>Masked</c> columns come back empty with no
 /// error, as Dataverse returns a column-secured value) and the application's entity service (which reads the row as stored).</remarks>
-public class IpStoredStatusCheckTests
+public partial class IpStoredStatusCheckTests
 {
     private const string StageRoute = "stage", KeyFieldRoute = "key-field", BaseDateRoute = "base-date";
     private const string StageValue = "_sprk_stageid_value", ReasonValue = "_sprk_closedreasonid_value", LifecycleValue = "sprk_lifecycle";
@@ -192,6 +193,12 @@ public class IpStoredStatusCheckTests
         Refused(await Change(route), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
 
         ApplicationWasAsked.Should().BeFalse("the caller's read alone cannot be decided on");
+
+        // One Error line for the administrator who is asked to check it: the right and the column that was not read, never a value (Refused).
+        var missing = hidden == StageValue ? "sprk_stageid" : "sprk_lifecycle";
+        var line = _log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Error).Subject.Message;
+        line.Should().Contain($"Missing: {missing} ").And.Contain(RightId.ToString("D"))
+            .And.StartWith(route switch { StageRoute => "[IP-STAGE-CHANGE]", KeyFieldRoute => "[IP-KEY-CHANGE]", _ => "[IP-BASE-DATE-CHANGE]" });
     }
 
     [Theory]
@@ -210,6 +217,24 @@ public class IpStoredStatusCheckTests
         Refused(await Change(route), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
 
         _log.Messages.Should().ContainSingle(m => m.Contains("Columns: sprk_stageid ", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public async Task AColumnTypeTheComparisonDoesNotKnow_CountsAsDifferent(string route)
+    {
+        // The same lifecycle as text: not a type the application's read is known to return, so it equals nothing.
+        _application.Setup(a => a.RetrieveAsync("sprk_ipright", RightId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
+            {
+                var row = IpKeyFieldChangeTests.StoredAsApplication(_caller, table, id, columns);
+                row["sprk_lifecycle"] = Closed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return Task.FromResult(row);
+            });
+
+        Refused(await Change(route), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+
+        _log.Messages.Should().ContainSingle(m => m.Contains("Columns: sprk_lifecycle ", StringComparison.Ordinal));
     }
 
     // =====================================================================================
