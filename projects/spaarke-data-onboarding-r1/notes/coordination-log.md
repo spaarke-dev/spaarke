@@ -753,3 +753,11 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **Bulk writer (this branch).** A `RaisedAccessPermission` is accepted only on an Update, only for the Access Permission column, and only when the file supplies no level and the column was read. `BuildUpdateTarget` asks for its value with the row version of the target it puts it on, so the version sent is the version judged. A raise judged on another version fails the call before anything is sent. Tests: the version sent, a conflict writes nothing, and each refusal.
 - **For uac-r2:** `DocumentAccessPermissionWriterGuardTests` lists `BulkRecordWriter.BuildUpdateTarget` as a writer that decides nothing itself.
 - **Order:** 4e before 4d-4, as field-mapping-r1's review has it (its Secure-source rule needs the final owner). uac-r2 wrote "4d-4 is next"; confirm with the 4e design.
+
+## 2026-12-23: uac-r2 AGREE on the writer's raise at 255e818f16; order 4e, then 4d-4
+
+- A scoped look (guard entry included), not one of the two passes for 4e; those cover the writer again when it goes to master with 4e.
+- **Order agreed:** 4e first, then 4d-4.
+- **Binding:** no table opens for a real load, on DEV or elsewhere, until BOTH 4e and 4d-4 are in, unless the 4e design shows for a table why the Secure-source rule cannot apply to it.
+- **The 4e design must say** what the writer does until 4d-4 with a row whose source is Secure. uac-r2 expects a refusal with its own code.
+- The design goes to uac-r2 before any code, opening with the conditions, once the owner starts the slice.
