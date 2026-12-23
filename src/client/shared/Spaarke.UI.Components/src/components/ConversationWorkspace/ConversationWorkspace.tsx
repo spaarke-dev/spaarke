@@ -200,6 +200,15 @@ export interface ConversationWorkspaceProps {
   className?: string;
 }
 
+/** Shown under the loaded rows when the next page fails; the loaded rows stay. */
+const LOAD_MORE_FAILED = "Couldn't load more threads.";
+
+/** `loaded` followed by the rows of `page` it does not hold yet (a row shown ahead of the list is in both). */
+function appendRows(loaded: IThreadListItemDto[], page: IThreadListItemDto[]): IThreadListItemDto[] {
+  const ids = new Set(loaded.map(r => r.threadId));
+  return [...loaded, ...page.filter(r => !ids.has(r.threadId))];
+}
+
 /** Prefix of a private entry's list-row id, so it never collides with the pair thread's own id. */
 const PRIVATE_ROW_PREFIX = 'private:';
 
@@ -372,9 +381,21 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   const [errorMessage, setErrorMessage] = React.useState<string | undefined>(undefined);
   // Ontology task 221: the record's by-regarding read was cut by a bound (record mode only).
   const [listTruncated, setListTruncated] = React.useState(false);
+  // Lazy scroll (#2936, ADR-051): the token of the next page of the main list, and of the record's private entries. Null when
+  // there is no further page. The by-regarding read has no pages, so in record mode only the private entries can have one.
+  const [nextListToken, setNextListToken] = React.useState<string | null>(null);
+  const [nextPrivateToken, setNextPrivateToken] = React.useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = React.useState(false);
+  const [loadMoreError, setLoadMoreError] = React.useState<string | undefined>(undefined);
+  const loadingMoreRef = React.useRef(false);
+  // Goes up whenever the list starts again from its first page, so a page asked for before that is dropped.
+  const listGenerationRef = React.useRef(0);
 
   React.useEffect(() => {
     let cancelled = false;
+    setNextListToken(null);
+    setLoadingMore(false);
+    setLoadMoreError(undefined);
     setListStatus('loading');
     setErrorMessage(undefined);
     setListTruncated(false);
@@ -388,6 +409,7 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         if (cancelled) return;
         setAllRows(result.threads);
         setListTruncated(result.truncated === true);
+        setNextListToken(result.hasMore ? result.nextPageToken : null);
         setListStatus('ready');
       } catch (err) {
         if (cancelled) return;
@@ -400,12 +422,15 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
 
     return () => {
       cancelled = true;
+      listGenerationRef.current += 1;
+      loadingMoreRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entityType, recordId, messagesView, pageSize, client, reloadToken]);
 
   // — The record's private entries (fm task 056). A failure here must not break the record's own list. —
   React.useEffect(() => {
+    setNextPrivateToken(null);
     if (!privateRecord || !entityType || !recordId) {
       setPrivateRows([]);
       return undefined;
@@ -413,7 +438,9 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     let cancelled = false;
     listThreads({ top: pageSize, about: { entityType, id: recordId } }, client)
       .then(result => {
-        if (!cancelled) setPrivateRows(result.threads);
+        if (cancelled) return;
+        setPrivateRows(result.threads);
+        setNextPrivateToken(result.hasMore ? result.nextPageToken : null);
       })
       .catch(err => {
         console.warn('ConversationWorkspace: the private-entries list failed to load', err);
@@ -424,6 +451,44 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     };
   }, [privateRecord, entityType, recordId, pageSize, client, reloadToken]);
 
+  // — The next page (#2936): appended to the rows already loaded; a failure keeps them and offers a retry —
+  const handleLoadMore = React.useCallback(async () => {
+    const token = nextListToken ?? nextPrivateToken;
+    if (!token || loadingMoreRef.current) return;
+    const generation = listGenerationRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreError(undefined);
+    try {
+      if (nextListToken) {
+        const result = await listThreads(
+          { top: pageSize, pageToken: token, ...(messagesView ? { kind: 'direct' as const } : {}) },
+          client
+        );
+        if (generation !== listGenerationRef.current) return;
+        setAllRows(prev => appendRows(prev, result.threads));
+        setNextListToken(result.hasMore ? result.nextPageToken : null);
+      } else if (entityType && recordId) {
+        const result = await listThreads(
+          { top: pageSize, pageToken: token, about: { entityType, id: recordId } },
+          client
+        );
+        if (generation !== listGenerationRef.current) return;
+        setPrivateRows(prev => appendRows(prev, result.threads));
+        setNextPrivateToken(result.hasMore ? result.nextPageToken : null);
+      }
+    } catch (err) {
+      if (generation !== listGenerationRef.current) return;
+      setLoadMoreError(LOAD_MORE_FAILED);
+      if (err instanceof Error) onError?.(err);
+    } finally {
+      if (generation === listGenerationRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
+    }
+  }, [nextListToken, nextPrivateToken, pageSize, messagesView, client, entityType, recordId, onError]);
+
   // No thread-list text filter anymore (task 062 / §B4) — the visible set is
   // exactly the loaded, access-filtered set for the current scope.
   const visibleRows = allRows;
@@ -431,26 +496,40 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
   // — Per-thread unread signal (see communicationThreadListApi.ts "getThreadUnreadCount" note) —
   const [unreadCounts, setUnreadCounts] = React.useState<Record<string, number>>({});
   const rowIdsKey = visibleRows.map(r => r.threadId).join(',');
+  // The rows whose count was asked for in this scope. Each is asked once: a further page asks for its own rows only, so it
+  // neither repeats the earlier calls nor brings back a badge the user cleared (#2936).
+  const unreadAskedRef = React.useRef<Set<string>>(new Set());
+  const unreadGenerationRef = React.useRef(0);
 
   React.useEffect(() => {
-    if (visibleRows.length === 0) return;
-    let cancelled = false;
+    unreadAskedRef.current = new Set();
+    return () => {
+      unreadGenerationRef.current += 1;
+    };
+  }, [regardingKey, client]);
+
+  React.useEffect(() => {
+    const asked = unreadAskedRef.current;
+    const newRows = visibleRows.filter(r => !asked.has(r.threadId));
+    if (newRows.length === 0) return;
+    newRows.forEach(r => asked.add(r.threadId));
+    const generation = unreadGenerationRef.current;
 
     (async () => {
-      const results = await Promise.allSettled(visibleRows.map(r => getThreadUnreadCount(r.threadId, client)));
-      if (cancelled) return;
+      const results = await Promise.allSettled(newRows.map(r => getThreadUnreadCount(r.threadId, client)));
+      if (generation !== unreadGenerationRef.current) return;
       setUnreadCounts(prev => {
         const next = { ...prev };
         results.forEach((res, idx) => {
           if (res.status === 'fulfilled') {
-            next[visibleRows[idx].threadId] = res.value.unreadCount;
+            next[newRows[idx].threadId] = res.value.unreadCount;
           } else {
             // Soft-fail per row (code-review Suggestion, task 012): don't block or
             // error the whole list on one thread's unread-count call failing — just
             // leave that row's indicator absent and surface the failure for
             // telemetry/debugging visibility instead of swallowing it entirely.
             console.warn(
-              `ConversationWorkspace: unread-count fetch failed for thread ${visibleRows[idx].threadId}`,
+              `ConversationWorkspace: unread-count fetch failed for thread ${newRows[idx].threadId}`,
               res.reason
             );
           }
@@ -458,10 +537,6 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
         return next;
       });
     })();
-
-    return () => {
-      cancelled = true;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowIdsKey, client]);
 
@@ -698,26 +773,34 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
     return [...sorted, ...privateEntries];
   }, [visibleRows, unreadCounts, messagesView, privateRows]);
 
+  // The selected thread's row. A reload starts again from the first page, so a thread opened from a later page leaves the
+  // loaded rows; its last known row keeps the pane's name and "open record" link until the user scrolls to it again. Not in
+  // record mode: that list has no pages, and a thread outside it is a private entry, named below.
+  const loadedSelectedRow = allRows.find(r => r.threadId === selectedThreadId);
+  const [lastSelectedRow, setLastSelectedRow] = React.useState<IThreadListItemDto | undefined>(undefined);
+  React.useEffect(() => {
+    if (loadedSelectedRow) setLastSelectedRow(loadedSelectedRow);
+  }, [loadedSelectedRow]);
+  const selectedRow =
+    loadedSelectedRow ?? (!regarding && lastSelectedRow?.threadId === selectedThreadId ? lastSelectedRow : undefined);
+
   const rightPane = selectedThreadId ? (
     renderConversation ? (
       renderConversation({
         threadId: selectedThreadId,
         // Selected thread's display name for the message-pane header (round-8.4 item 3b).
         threadName: (() => {
-          const row = allRows.find(r => r.threadId === selectedThreadId);
-          if (row) return (messagesView && row.counterpartName) || row.name || undefined;
+          if (selectedRow) return (messagesView && selectedRow.counterpartName) || selectedRow.name || undefined;
           // Not one of the record's own threads: a private entry's pair thread (narrowed or opened in full).
           const who = privateRows.find(r => r.threadId === selectedThreadId)?.counterpartName;
           if (!who) return undefined;
           return privateSelected ? `Private · you and ${who}` : who;
         })(),
         // Selected thread's associated record for the message-pane "open record" affordance (round-8.4 item 3).
-        regarding: (() => {
-          const row = allRows.find(r => r.threadId === selectedThreadId);
-          return row?.regardingEntityType && row?.regardingId
-            ? { entityType: row.regardingEntityType, id: row.regardingId }
-            : undefined;
-        })(),
+        regarding:
+          selectedRow?.regardingEntityType && selectedRow.regardingId
+            ? { entityType: selectedRow.regardingEntityType, id: selectedRow.regardingId }
+            : undefined,
         about: privateSelected && regarding ? regarding : undefined,
         onOpenFullConversation: privateSelected ? handleOpenFullConversation : undefined,
         authenticatedFetch,
@@ -767,6 +850,10 @@ export const ConversationWorkspace: React.FC<ConversationWorkspaceProps> = ({
               onDeleteThread={handleDeleteThread}
               createLabel={messagesView ? 'New message' : 'New thread'}
               emptyText={messagesView ? 'No messages yet.' : undefined}
+              hasMore={!!nextListToken || !!nextPrivateToken}
+              onLoadMore={handleLoadMore}
+              loadingMore={loadingMore}
+              loadMoreError={loadMoreError}
               footnote={listTruncated ? 'Some messages may not be shown.' : undefined}
               subHeader={
                 regarding ? undefined : (
