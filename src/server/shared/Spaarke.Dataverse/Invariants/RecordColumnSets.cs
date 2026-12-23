@@ -30,8 +30,8 @@ public static class RecordColumnSets
 
     /// <summary>
     /// The columns the server owns on every create, whatever the table: a caller's payload that sets one is refused, never
-    /// honoured (<c>RecordTableRules.CommonServerOwnedColumns</c>). It holds the only mention of the
-    /// createdon override column in <c>src/server</c>, which <c>OverriddenCreatedOnWriteGuardTests</c> pins as a refusal.
+    /// honoured (<c>RecordTableRules.CommonServerOwnedColumns</c>). No code in <c>src/server</c> writes the
+    /// createdon override column: <c>OverriddenCreatedOnWriteGuardTests</c> pins this mention as a refusal, and every other as a read.
     /// </summary>
     public static readonly FrozenSet<string> CommonServerOwnedColumns = Of(
         "ownerid", "owninguser", "owningteam", "owningbusinessunit",

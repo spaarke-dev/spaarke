@@ -221,6 +221,9 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.EngineEventWriter.ConfirmAsync", Rules + "Execution.EngineEventRegardingLock.RefuseUpdateAsync",
         ],
 
+        // The columns that say who made a row: read with the check's own list only (CreatorPersonProvenanceOnlyGuardTests counts who names them).
+        [Rules + "Execution.EngineTaskRow." + nameof(EngineTaskRow.CreatorColumns)] = [Rules + "Execution.EngineTaskRow..cctor", Rules + "Execution.EngineRowSeal..cctor"],
+
         // The lists of sealed columns.
         [Rules + "Execution.EngineRowSeal." + nameof(EngineRowSeal.SealedColumns)] =
             [Rules + "Execution.EngineRowSeal..cctor", Rules + "Execution.EngineRowSeal.ForCreate", Rules + "Execution.EngineRowSeal.Reseal"],
@@ -440,6 +443,7 @@ public sealed class EngineRowSealGuardTests
                      (nameof(SealUseProbes.ComputesOne), "EventSeal.Compute"), (nameof(SealUseProbes.WritesOne), EngineEventColumns.EngineSeal),
                      (nameof(SealUseProbes.Reseals), "EngineRowSeal.Reseal"), (nameof(SealUseProbes.SealsACreate), "EngineRowSeal.ForCreate"),
                      (nameof(SealUseProbes.TakesAStampThroughTheList), "EngineRowSeal.SealedColumns"), (nameof(SealUseProbes.SelectsIt), "EngineRowSeal.With"),
+                     (nameof(SealUseProbes.SelectsTheCreator), "EngineTaskRow.CreatorColumns"),
                      (nameof(SealUseProbes.AsksAboutADeletedSource), "SourceDeletedAction.AskAsync"),
                      (nameof(SealUseProbes.TakesTheRunsRight), "EvaluateActionJobHandler.ActionRightInRunAsync"),
                      (nameof(SealUseProbes.KeepsAnId), "EngineEventCreate.set_KeepsSourceActionId"),
@@ -587,6 +591,9 @@ internal static class SealUseProbes
 
     /// <summary>MUST FIRE: a new read that selects it.</summary>
     internal static string[] SelectsIt() => EngineRowSeal.With("sprk_duedate");
+
+    /// <summary>MUST FIRE: a read that selects who made the row and not the seal.</summary>
+    internal static string[] SelectsTheCreator() => EngineTaskRow.CreatorColumns;
 
     /// <summary>MUST FIRE: a second reader that asks for the answer "verified, source deleted".</summary>
     internal static async Task<bool> AsksAboutADeletedSource(IGenericEntityService entities, Entity row, CancellationToken ct) =>
