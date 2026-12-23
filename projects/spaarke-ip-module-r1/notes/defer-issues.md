@@ -23,6 +23,7 @@
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
 | DEF-47 | Record a renewal period as Not payable or Cancelled | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4475 |
+| DEF-48 | IP writes other than stage, base date and key fields: say when a change could not be confirmed; own answer on a read timeout; one approver on a create at every stage | IP module. Before the first customer | #4491 |
 | DEF-40 | Native writes to sprk_ipright bypass the BFF's stage, key-field and base-date rules (dateless slice review) | IP module; uac-r2 reviews (c) with two Opus passes. Blocks the module merge | #4405 |
 | DEF-38 | sprk_iprenewal engine and decision columns writable only by the BFF (task 063) | IP module after #4228 | #4395 |
 | DEF-37 | Re-raise sweep for creating Actions that did not reach the rules engine (task 062) | IP module | #4390 |
@@ -685,3 +686,7 @@ Also covers a period whose record no longer exists (rules-engine-r1, same day): 
 ## DEF-47: record a period as Not payable or Cancelled (https://github.com/spaarke-dev/spaarke/issues/4475)
 
 Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` and close the period, but no route sets them. Paid by another channel comes with engine 405b part 2. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after DEF-46's or together with it.
+
+## DEF-48: consistent answers when a change could not be confirmed (https://github.com/spaarke-dev/spaarke/issues/4491)
+
+Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, section 6). The issue lists each write and read. Required before the first customer; not for DEV.
