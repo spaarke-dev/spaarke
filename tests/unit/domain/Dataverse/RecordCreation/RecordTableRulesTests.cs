@@ -314,7 +314,7 @@ public class RecordTableRulesTests
     {
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob",
-                "sprk_rulesimulation", "sprk_notificationoutbox");
+                "sprk_rulesimulation", "sprk_docketreminder", "sprk_notificationoutbox");
     }
 
     [Fact]
@@ -397,7 +397,7 @@ public class RecordTableRulesTests
             .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
-                "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
+                "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");

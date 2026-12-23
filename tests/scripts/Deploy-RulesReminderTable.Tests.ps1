@@ -132,11 +132,11 @@ BeforeAll {
     }
 
     $script:ExpectedColumns = [ordered]@{
-        sprk_event = 'Lookup'; sprk_offset = 'String'; sprk_duedate = 'DateTime'
+        sprk_event = 'Lookup'; sprk_offset = 'String'; sprk_duedate = 'DateTime'; sprk_recipientkey = 'String'
         sprk_kind = 'Picklist'; sprk_recipientrole = 'String'; sprk_snoozeuntil = 'DateTime'
         sprk_deliveredon = 'DateTime'; sprk_deliveryjobid = 'String'; sprk_channel = 'Picklist'; sprk_createdbyperson = 'Lookup'
     }
-    $script:Key = 'sprk_docketreminder_event_offset_duedate'
+    $script:Key = 'sprk_docketreminder_event_offset_due_recipient'
 }
 
 AfterAll {
@@ -155,7 +155,7 @@ Describe '-PlanOnly: the full plan with no connection' {
         $r.Exit | Should -Be 0
         $r.Out | Should -Match 'table sprk_docketreminder .*STANDARD table, user-owned'
         foreach ($c in $script:ExpectedColumns.Keys) { $r.Out | Should -Match ([regex]::Escape($c)) }
-        $r.Out | Should -Match 'alternate key sprk_docketreminder_event_offset_duedate on \(sprk_event, sprk_offset, sprk_duedate\)'
+        $r.Out | Should -Match 'alternate key sprk_docketreminder_event_offset_due_recipient on \(sprk_event, sprk_offset, sprk_duedate, sprk_recipientkey\)'
         $r.Out | Should -Match '100000002=Suppress'
         $r.Out | Should -Match '100000002=Digest'
         $global:Fake.Calls.Count | Should -Be 0 -Because '-PlanOnly makes no request'
@@ -196,7 +196,7 @@ Describe '-WhatIf: read only, lists what it would create' {
         $r.Exit | Should -Be 0 -Because $r.Out
         $r.Out | Should -Match 'WOULD CREATE table sprk_docketreminder \(user-owned\)'
         foreach ($c in $script:ExpectedColumns.Keys) { $r.Out | Should -Match "WOULD CREATE $c \($($script:ExpectedColumns[$c])" }
-        $r.Out | Should -Match 'WOULD CREATE alternate key sprk_docketreminder_event_offset_duedate on \(sprk_duedate,sprk_event,sprk_offset\)'
+        $r.Out | Should -Match 'WOULD CREATE alternate key sprk_docketreminder_event_offset_due_recipient on \(sprk_duedate,sprk_event,sprk_offset,sprk_recipientkey\)'
         $global:Fake.Writes.Count | Should -Be 0
         $global:Fake.Publishes.Count | Should -Be 0
         @($global:Fake.Calls | Where-Object { $_ -notlike 'GET *' }).Count | Should -Be 0 -Because 'a dry run issues no write request of any kind'
@@ -220,7 +220,7 @@ Describe '-Apply: creates once, then is idempotent' {
         $global:Fake.Attrs['sprk_docketreminder.sprk_deliveryjobid'].Max | Should -Be 36
         $global:Fake.Attrs['sprk_docketreminder.sprk_duedate'].Format | Should -Be 'DateOnly' -Because 'the key compares the Task due date, a date only'
         $global:Fake.Attrs['sprk_docketreminder.sprk_duedate'].Behavior | Should -Be 'DateOnly'
-        foreach ($c in 'sprk_event', 'sprk_offset', 'sprk_duedate') {
+        foreach ($c in 'sprk_event', 'sprk_offset', 'sprk_duedate', 'sprk_recipientkey') {
             $global:Fake.Attrs["sprk_docketreminder.$c"].Required | Should -Be 'SystemRequired' -Because "$c is a key column: a null would escape the unique key"
         }
         ($global:Fake.Attrs['sprk_docketreminder.sprk_kind'].Options | ForEach-Object { "$($_.Value)=$($_.Label)" }) |
@@ -231,7 +231,7 @@ Describe '-Apply: creates once, then is idempotent' {
         $global:Fake.Attrs['sprk_docketreminder.sprk_createdbyperson'].Target | Should -Be 'systemuser'
         $global:Fake.Keys.Count | Should -Be 1
         $global:Fake.Keys[0].Name | Should -Be $script:Key
-        ($global:Fake.Keys[0].Attrs -join ',') | Should -Be 'sprk_duedate,sprk_event,sprk_offset'
+        ($global:Fake.Keys[0].Attrs -join ',') | Should -Be 'sprk_duedate,sprk_event,sprk_offset,sprk_recipientkey'
         @($global:Fake.Writes | Where-Object { $_ -like 'relationship *' -and $_ -notlike '*menu=DoNotDisplay' }).Count | Should -Be 0 -Because 'no lookup adds an entry to the target Related menu'
         $global:Fake.Publishes.Count | Should -Be 1
         $global:Fake.Publishes[0] | Should -Be '<importexportxml><entities><entity>sprk_docketreminder</entity></entities></importexportxml>'
@@ -398,7 +398,7 @@ Describe '-Verify' {
         $global:Fake.Rels['sprk_docketreminder_event'].Delete = 'RemoveLink'
         $r2 = Invoke-Script @{ Verify = $true }
         $r2.Exit | Should -Be 1
-        $r2.Out | Should -Match 'alternate key sprk_docketreminder_event_offset_duedate does not exist'
+        $r2.Out | Should -Match 'alternate key sprk_docketreminder_event_offset_due_recipient does not exist'
         $r2.Out | Should -Match "sprk_event \(sprk_docketreminder_event\) cascade differs: Delete 'RemoveLink', expected Cascade"
     }
     It 'reports a key column that is not SystemRequired and a due date with another behaviour (must fire)' {

@@ -1240,6 +1240,19 @@ public sealed record RecordOwnershipContext
     internal bool RulesChangeSet { get; private init; }
 
     /// <summary>
+    /// spaarke-rules-engine-r1 task 412 (uac-r2 ruling 2026-12-22): the question for a <c>sprk_docketreminder</c> row (a delivery log, snooze,
+    /// override or suppression), answered as a change set's is: the customer's restricted-content owner team above the application user's own
+    /// business unit. No person reads the table, so the row does not follow its Task. The question names no parent and no caller.
+    /// </summary>
+    /// <remarks>The ONLY way to set <see cref="RulesReminder"/>. One caller, <c>ReminderStore.OwnerQuestionOf</c>, pinned by
+    /// <c>RulesChangeSetOwnerCallerGuardTests</c>.</remarks>
+    internal static RecordOwnershipContext ForRulesReminder() =>
+        new() { ChildEntityLogicalName = RecordOwnershipResolver.RulesReminderTable, RulesReminder = true };
+
+    /// <summary>Task 412: the question is a reminder row's (<see cref="ForRulesReminder"/>, the only setter).</summary>
+    internal bool RulesReminder { get; private init; }
+
+    /// <summary>
     /// ebilling-r1 ISS-080 (#4432, uac-r2 ruling 2026-12-22): the question for a Procedure or Procedure Version row. It is
     /// <see cref="ForRow"/>'s with no parent (neither row is filed under a record), so the caller's business unit decides; the
     /// resolver's ordinary exit then answers with the customer's restricted-content owner team in place of that unit's default team,
@@ -2765,6 +2778,13 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     public static IReadOnlyCollection<string> RulesChangeSetTables => RulesChangeSetTableSet;
 
     /// <summary>
+    /// spaarke-rules-engine-r1 task 412: the reminder table, owned as a change set is (<see cref="RecordOwnershipContext.ForRulesReminder"/>).
+    /// Kept out of <see cref="RulesChangeSetTables"/>, which <c>config/restricted-content-owner-role.json</c> must equal: that file's entry lands
+    /// with the table (task 700), because the control plane refuses a role that names a table a stamp does not have.
+    /// </summary>
+    internal const string RulesReminderTable = "sprk_docketreminder";
+
+    /// <summary>
     /// ebilling-r1 ISS-080 (uac-r2 ruling 2026-12-22): the tables whose rows <c>ProcedureService</c>, and only it, owns to the
     /// customer's restricted-content owner team (<see cref="RecordOwnershipContext.ForProcedure"/>). Not hard-deny tables
     /// (<see cref="RestrictedContentTableSet"/>); <c>config/restricted-content-owner-role.json</c> lists them beside those so the team
@@ -3026,7 +3046,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         // 413a-2b (D6): a recalculation change set is owned by the customer's restricted-content owner team above the application
         // user's own business unit; nothing below applies to it.
-        if (context.RulesChangeSet)
+        // Task 412: and so is a reminder row.
+        if (context.RulesChangeSet || context.RulesReminder)
             return await RulesChangeSetOwnerAsync(context, ct).ConfigureAwait(false);
 
         var parents = CollectParents(context);
@@ -6327,7 +6348,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// <see cref="RecordOwnershipContext.ForProcedure"/> built it.</summary>
     private static bool IsProceduresOwnQuestion(RecordOwnershipContext context) =>
         ProcedureTableSet.Contains(context.ChildEntityLogicalName ?? string.Empty)
-        && !context.OfficialRulesRelease && !context.RulesChangeSet
+        && !context.OfficialRulesRelease && !context.RulesChangeSet && !context.RulesReminder
         && !context.HasTarget && context.Parents.Count == 0 && context.SecureOnlyParents.Count == 0
         && context.WhenUnfiled == UnfiledOwnership.ActingUserTeam && context.UnfiledFrom is null
         && !context.KeepCreatorUnlessTargetIsTeamOwned && context.UnsecuringRoot is null && context.PlannedOwningTeams is null;
@@ -6426,7 +6447,10 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// </summary>
     private async Task<RecordOwnerResolution> RulesChangeSetOwnerAsync(RecordOwnershipContext context, CancellationToken ct)
     {
-        if (!RulesChangeSetTableSet.Contains(context.ChildEntityLogicalName ?? string.Empty)
+        var ownTable = context.RulesReminder
+            ? !context.RulesChangeSet && string.Equals(context.ChildEntityLogicalName, RulesReminderTable, StringComparison.OrdinalIgnoreCase)
+            : RulesChangeSetTableSet.Contains(context.ChildEntityLogicalName ?? string.Empty);
+        if (!ownTable
             || context.OfficialRulesRelease
             || context.HasTarget || context.Parents.Count > 0 || context.SecureOnlyParents.Count > 0
             || context.CallerObjectId is not null || context.CallerSystemUserId is not null
