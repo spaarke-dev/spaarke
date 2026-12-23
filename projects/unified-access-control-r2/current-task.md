@@ -22,14 +22,14 @@
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Messaging #4501: gap closed locally at 4ac97f8781; one Opus pass when the pushed head comes (local_200a8a1d).
 - Rules #4523 (408b B1): server side agreed; F1 client fix and two tests come with the 405c merge head; compare from ad7b695975, then AGREE (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed (its switch-off test exists) plus the same case through the real close route.
-- Ebilling #4506: CHANGES sent at 15fdecd24c (F1 import order, F2 conflict text, tests); one scoped pass if the import's order of writes changes (local_30cf05b5).
+- Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
 - Intake #4478: two passes when the head comes (local_2df7a54d).
 - Rules: 405n part 1 AGREED 4a787d0e35, its merge head after 405f (PlannerNumber 2); then part 2 (two).
 
 ## Merge heads AGREED, to land on the IP branch in this order
-405c LANDED f61650477c; 405k 57fb0ffe1e; 405i/405t ffd88405dc; 405f 820c620fc5. All subject to ArchTests, size and clean full suites (one run on 820c620fc5 is enough if they land together). Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
+405c LANDED f61650477c; 405k 57fb0ffe1e; 405i/405t ffd88405dc; 405f 820c620fc5; joint head 4740e7a55a. All subject to ArchTests, size and clean full suites (one run on 4740e7a55a is enough if they land together). Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
-**On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
+**On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
 **CI rule:** since #4518 (e36ae2fda5) read the unit-test verdict in Router; "no verdict" is not a pass. For older CI runs read each "Full Unit Tests" job LOG for "Failed!". PRs on the IP branch have no CI.
 
@@ -38,7 +38,7 @@
 - Rules 405n: the conflict texts already in base 9fabe1bed0 are read when the final heads of 405b part 2, 405f and 405i are merged in (compare with a clean merge).
 
 ## AGREED, waiting for their merge (owner's go in their session)
-rules script id lines 309a554240; one merge of master on the IP branch as its own commit (11 conflicts, I read each); onboarding #4507 at 30c41a42a0 (CI first); rules #4517 at 90b50925d5 with one change; IP closing role 5c504d5232 (live after DEF-40); IP row state 023114ad53; IP scope, zone and lease bce6068888 (follow-up read); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+rules script id lines 309a554240; one merge of master on the IP branch as its own commit (11 conflicts, I read each); rules #4517 at 90b50925d5 with one change; IP closing role LANDED on the IP branch 56d708c310 (live after DEF-40); IP row state 023114ad53; IP scope, zone and lease bce6068888 (follow-up read); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Designs agreed, builds coming
 - **Rules:** 405s (two on s1 and s2, one on s3); 405k later slices; 405h (two); 405m, 405o, 405q, 405r; 405u (short shape, two); 405v (shape of the second half first); 405w (one, six conditions); deleted-Task findings task before the switch; 414 to 416 re-plan as a separate job (short shape first; storage of result rows goes to the owner through me).
