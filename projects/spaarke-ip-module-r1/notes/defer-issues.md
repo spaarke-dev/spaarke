@@ -681,6 +681,24 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 
 **Lookup ids, follow-up (uac-r2, optional):** a guard that fails when an IP rule reads a lookup through `Id(...)` that is neither in `IpLookupIdCheck.ColumnsByTable` nor in a short list of rules that require it themselves. Take it with the one-history slice.
 
+**DEF-40: column security of the IP tables, the script (2026-12-23; repo only, nothing applied).** `scripts/Set-IpFieldSecurity.ps1 -Target ...` is the named entry point over the one mechanism, `scripts/Set-DocumentPointerFieldSecurity.ps1`. The columns are in `scripts/common/IpRenewalExpectedSecuredColumns.psd1`, one block per target, pinned both ways to `RecordTableRules` by `IpFieldSecurityTargetsGuardTests`. Everyone who can read a record keeps Read.
+
+| # | Target | Columns | Needs first | Confirmation switch (with `-Apply`) |
+|---|---|---|---|---|
+| 1 | `IpRenewalRow` | 14 on `sprk_iprenewal` | build with bb3a7fb971; the key `sprk_iprenewal_rightperiod` removed; `Set-IpRenewalSchema.ps1 -CheckRowIds` = 0 | `-BffWritesRenewalRowAsApp` |
+| 2 | `IpRenewalInstruction` | 6 on `sprk_ipright`, the same 6 on `sprk_ipfamily` | build with bb3a7fb971; a go that says nobody can set a renewal instruction there until 064c ships | `-BffRefusesGenericInstructionWrites` |
+| 3 | `IpRightStatus` | stage, lifecycle, closed reason on `sprk_ipright` | build with 7be44e7caf; the Ontology writer holds the writer profile | `-BffStageChangeWritesAsApp` |
+| 4 | `IpRightLastChangedBy` | `sprk_keychangebyid` on `sprk_ipright` | build with ff27cade44; the Ontology writer holds the writer profile | `-BffWritesKeyChangePersonAsApp` |
+
+- **Independent:** each target has its own go and can be applied, verified and reverted alone, in any order once its "Needs first" column holds. A run that stops part way keeps the columns it finished: run `-Apply` again, or `-Revert -Apply`.
+- **A live run needs:** the owner's go for that target and environment, an operator who is System Administrator there, the application ids of the BFF (`-BffApplicationIds`) and, for targets 3 and 4, of the Ontology writer (`-OntologyWriterApplicationId`), and a quiet moment, because a column is without its grants for a few seconds while it is secured.
+- **Steps:** dry run with every precondition OK -> go -> `-Apply` with the switch -> `-Verify`. Run `-Verify` again after every SpaarkeMaster import.
+- **The dry run** lists every form, view, flow, workflow, business rule and web resource that writes one of the columns. A web resource, or an active flow, workflow, action or business rule, must be changed first: `-Apply` refuses. Its output holds counts and column names, never people, teams or units.
+- **`-Verify`** also proves Read for the application, for IP User and for IP Administrator with the platform's own answer, so each role needs at least one holder who is not a System Administrator. It fails when a column that a change compares with the caller's own read is secured.
+- **Rollback:** `-Revert -Apply` for the target first, then the older BFF.
+- **Solution source:** it keeps `IsSecured` 0 for these columns (`IpStageChangeFieldSecurityGuardTests`; def40-c-stage-change-shape.md section 11), so an environment is never locked ahead of its BFF.
+- **No target:** `sprk_ipclosedreason_ref.sprk_code` is seeded reference data; requirement 4 above decides it.
+
 ## DEF-46: a checked way to correct a renewal record the daily check reports (https://github.com/spaarke-dev/spaarke/issues/4474)
 
 Asked by rules-engine-r1, 2026-12-22; it reports that uac-r2 agrees IP owns it. For a period whose record is not the application's, or a history that can't be read. No route exists today. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after the one-history slice.
