@@ -16,7 +16,6 @@ namespace Sprk.Bff.Api.Services.Ai.Nodes;
 /// </para>
 /// <code>
 /// {
-///   "indexName": "knowledge",
 ///   "source": "document",
 ///   "parentEntity": {
 ///     "entityType": "matter",
@@ -31,6 +30,10 @@ namespace Sprk.Bff.Api.Services.Ai.Nodes;
 /// AppOnlyAnalysisService or AnalysisOrchestrationService) and submits an
 /// existing RagIndexingJobPayload to the background job queue.
 /// </para>
+/// <para>
+/// The file always goes to the one configured index (<see cref="ISearchIndexNameResolver.GetDefaultIndexName"/>, FR-40), and
+/// that is the name the node reports. An <c>indexName</c> in an older node's config is accepted and ignored (GitHub #2539).
+/// </para>
 /// </remarks>
 public sealed class DeliverToIndexNodeExecutor : INodeExecutor
 {
@@ -38,15 +41,18 @@ public sealed class DeliverToIndexNodeExecutor : INodeExecutor
 
     private readonly ITemplateEngine _templateEngine;
     private readonly JobSubmissionService _jobSubmissionService;
+    private readonly ISearchIndexNameResolver _searchIndexNameResolver;
     private readonly ILogger<DeliverToIndexNodeExecutor> _logger;
 
     public DeliverToIndexNodeExecutor(
         ITemplateEngine templateEngine,
         JobSubmissionService jobSubmissionService,
+        ISearchIndexNameResolver searchIndexNameResolver,
         ILogger<DeliverToIndexNodeExecutor> logger)
     {
         _templateEngine = templateEngine;
         _jobSubmissionService = jobSubmissionService;
+        _searchIndexNameResolver = searchIndexNameResolver;
         _logger = logger;
     }
 
@@ -57,7 +63,7 @@ public sealed class DeliverToIndexNodeExecutor : INodeExecutor
     };
 
     // R7 task 085 / FR-23 — typed config schema for Playbook Builder canvas.
-    // Derived from DeliverToIndexNodeConfig: indexName (required), source (document/content),
+    // Derived from DeliverToIndexNodeConfig: indexName (ignored, kept for older nodes), source (document/content),
     // contentVariable (required when source=content), metadata, parentEntity.
     private static readonly ExecutorConfigSchema ConfigSchemaInstance = new(
         ExecutorTypeName: nameof(ExecutorType.DeliverToIndex),
@@ -68,8 +74,8 @@ public sealed class DeliverToIndexNodeExecutor : INodeExecutor
             new(
                 Name: "indexName",
                 Type: SchemaFieldType.String,
-                Required: true,
-                Description: "Target AI Search index name (e.g., 'knowledge'). Required. Supports {{var}} substitution.",
+                Required: false,
+                Description: "Deprecated and ignored. Every file goes to the one configured AI Search index, which the node reports.",
                 Default: null),
             new(
                 Name: "source",
@@ -106,12 +112,9 @@ public sealed class DeliverToIndexNodeExecutor : INodeExecutor
     {
         var config = ParseConfig(context.Node.ConfigJson);
         if (config == null)
-            return NodeValidationResult.Failure("DeliverToIndex node requires ConfigJson with at least 'indexName'.");
+            return NodeValidationResult.Failure("DeliverToIndex node requires a JSON object in ConfigJson ({} is enough).");
 
         var errors = new List<string>();
-
-        if (string.IsNullOrWhiteSpace(config.IndexName))
-            errors.Add("'indexName' is required.");
 
         var source = string.IsNullOrWhiteSpace(config.Source) ? "document" : config.Source;
 
@@ -156,8 +159,8 @@ public sealed class DeliverToIndexNodeExecutor : INodeExecutor
             // Build template context for variable resolution
             var templateContext = BuildTemplateContext(context);
 
-            // Resolve template variables
-            var indexName = ResolveTemplate(config.IndexName!, templateContext);
+            // The index the job writes to: the one configured index, never the node's own config (GitHub #2539).
+            var indexName = _searchIndexNameResolver.GetDefaultIndexName();
 
             // Extract DriveId/ItemId from DocumentContext.Metadata
             var driveId = context.Document?.Metadata?.TryGetValue("GraphDriveId", out var driveVal) == true
@@ -334,7 +337,6 @@ public sealed class DeliverToIndexNodeExecutor : INodeExecutor
 /// </summary>
 internal sealed record DeliverToIndexNodeConfig
 {
-    public string? IndexName { get; init; }
     public string? Source { get; init; }
     public string? ContentVariable { get; init; }
     public Dictionary<string, string>? Metadata { get; init; }
