@@ -28,14 +28,13 @@
 
 ## Waiting for a peer (I check only the fix diff)
 - Word-add-in 166 step 2 (e35269b9a9): pass 1 CHANGES (capped shared walk; two test gaps); one new head, then pass 2 (behaviour, tests) on it, with the fix diff.
-- Rules 405k (f179d53b73): fix round read, ten points met; one small commit to come (native completion under a decided row; open Tasks of a closed right or scope OFF), then AGREE.
 - Rules 405i + 405t (c487939c0b): 405t AGREE, 405i CHANGES (one finding), list sent; one new head.
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
 - Rules 405n: rulings given; two passes on the pushed head.
 - IP: full unit run on the four merges (4894fb7cd5, pushed on their branch, not on master).
 
 ## AGREED, waiting for their merge (owner's go in their session)
-rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405b part 1 at 25c11b518a (lands on the IP branch); rules 405h slice 1 at 4efadb75a9 (its full ArchTests open; live step on the owner go here); rules 405f at a5cb698060 (its full ArchTests and size open); one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP row state at 023114ad53; intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405k at ae1db22408; rules 405b part 1 at 25c11b518a (lands on the IP branch); rules 405h slice 1 at 4efadb75a9 (its full ArchTests open; live step on the owner go here); rules 405f at a5cb698060 (its full ArchTests and size open); one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP row state at 023114ad53; intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Build 97
 Holds: onboarding 4d-1 8cfee13198, 4d-2 1ac46faa10; ebilling #4460 603949dc89, #4470 ca078b4984; rules #4487 c76d5cd3de, #4490 4e04483487 (live before the IP module), #4476 b52043428c; word-add-in #4488 1411adf3a6 (compare filing route times at the gate); Ontology asked for a BEFORE notice.
