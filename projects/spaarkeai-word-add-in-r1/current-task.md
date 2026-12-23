@@ -8,9 +8,10 @@
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
 | **Status** | All merged. 164 live on the dev add-in site (#4467). 165 (#4462) live on dev since build 96. 166 step 1 (#4488) live on dev in build 97 (edd015abb0, 2026-12-23T13:13:26Z, gate PASSED per uac-r2). 166 step 2 merged 2026-12-23 (#4515, merge commit 27419ebfea), not deployed: goes into build 98 |
-| **Next Action** | Build 97 timed 2026-12-23: save 16.5 s (was 21.8), Change 19.2-22.4 s (was 28.2); table in `notes/164-166-slow-save-and-change.md`. Wait for build 98 (166 step 2), then time Change again with a new go. Owner to pick: skip or defer the 3 s AI classification when the user already picked the record; Change finishing part of its work after "done" |
+| **Next Action** | Build 97 timed 2026-12-23: save 16.5 s (was 21.8), Change 19.2-22.4 s (was 28.2); table in `notes/164-166-slow-save-and-change.md`. Wait for build 98 (166 step 2), then time Change again with a new go. Task 167 (save stops waiting for the AI classification) is designed: `notes/167-defer-ai-classification-design.md`. Build it only after the owner's go and uac-r2's answer to its section 6; then POML + TASK-INDEX row first |
 
 ## Lanes
+- **167** — design written 2026-12-23 (owner: "Yes, design it"), not built. uac-r2 asked to check section 6.
 - **165** — merged, live on dev, timed (16.5 s, was 21.8 s).
 - **164** — merged (6cca022eba), confirmed live on the dev site 2026-12-22. Owed: the owner's Outlook check.
 - **166 step 1** — merged (#4488), live on dev in build 97. Five rare hand-ons untested: #4485 (ISS-055). Pinned read counts: if they change after the IP module lands, check the extra reads are the new lookups before updating them.
