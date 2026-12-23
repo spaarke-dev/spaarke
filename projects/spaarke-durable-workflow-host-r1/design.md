@@ -1,6 +1,6 @@
 # Spaarke Durable Workflow Host R1 — Design (draft for the owner)
 
-> **Status:** v0.1, 2026-12-23. Draft. Nothing is approved to build, and the project is not registered yet.
+> **Status:** v0.2, 2026-12-23. Draft. The owner decided that the host is its own project, this one. Nothing is approved to build, and the project is not registered on the board yet.
 > **Written by:** `spaarke-ai-platform-consolidation-r1`, at the owner's request ("let's get this project defined and ensure coordinated with the rules-engine-r1 project").
 > **Governing rules:** ADR-052 (two durable hosts, one contract), [`SPAARKE-AI-PLATFORM-MODEL.md`](../../docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md) §0.2.
 
@@ -12,7 +12,7 @@ ADR-052 already names the place for this work: **Durable Task, in its own host**
 - the rules engine's design made Durable Task conditional on a volume test;
 - on 2026-12-23 the owner decided that its docket build and impact preview run in a separate **Container Apps Job**, and that Durable Task is not needed for them (`projects/spaarke-rules-engine-r1/notes/volume-sizing.md` §3).
 
-So the host needs its own owner, and its first user is AI work, not rules work.
+The owner made the host its own project on 2026-12-23. Its first user is AI work, not rules work.
 
 ## 2. What exists
 
@@ -79,7 +79,7 @@ Build starts when one of these is true:
 
 | Project | Agreement needed |
 |---|---|
-| rules-engine-r1 | **Answered 2026-12-23:** no objection to the host moving out; no planned need for it; will review this design. Moving ownership is the owner's decision. A multi-step approval with escalation timers would change its need; none is planned in its R1 |
+| rules-engine-r1 | **Answered 2026-12-23:** no objection to the host moving out; no planned need for it; will review this design. The owner moved it here the same day. A multi-step approval with escalation timers would change its need; none is planned in its R1 |
 | consolidation-r1 | Owns the contract; finishes 063 first, so both hosts are tested against the same contract |
 | mcp-r2 / r3 | No tool change: start, status and results stay as they are |
 | uac-r2 | Reviews identity and "on behalf of" for steps that return to the BFF |
@@ -105,5 +105,5 @@ The data and progress rules are good defaults for every workflow on this host.
 
 ## 10. Questions for the owner
 
-1. Approve the host as its own project, taking it over from the rules engine?
+1. **Answered 2026-12-23:** the host is its own project, taken over from the rules engine ("Its own project").
 2. Which workflow is the first user? Recommendation: bulk document review.
