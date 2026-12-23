@@ -893,24 +893,79 @@ public sealed class CycleScheduleTests
         Assert.Equal(["asset.parent.lastPaidPeriod"], Assert.Single(missing.Diagnostics).MissingFacts);
     }
 
-    [Fact(DisplayName = "P14b: a period due before the renewal service start is raised as paid by another channel, with no Task")]
-    public void P14b_PaidOtherChannelBeforeServiceStart()
+    /// <summary>The service start date the facts give: before the next period's due date (2024-05-20), after it, none, or not given at all.</summary>
+    public static TheoryData<string> ServiceStarts() => new() { "2024-01-01", "2025-01-01", "none", "missing" };
+
+    [Theory(DisplayName = "405i (P14b) must-fire: a stored rule that sets the service-start flag plans nothing and says why (RV069), whatever the service start date")]
+    [MemberData(nameof(ServiceStarts))]
+    public void P14b_ServiceStartFlag_IsRefused(string serviceStart)
     {
         var rule = Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true);
-        var start = ("asset.renewalInstruction.serviceStartDate", FactValue.OfDate(Date("2025-01-01")));
+        foreach (var instruction in new[] { "ASK", "DO_NOT_RENEW", "PAY_AUTO" })
+        {
+            var plan = Run(rule, ServiceStartFacts(serviceStart, instruction), baseDate: Date("2024-09-18"));
 
-        // Annuity 4 is due 2024-05-20, before the service start: recorded as paid elsewhere, no Task.
-        var before = Run(rule, Patent(Date("2024-09-18"), 3, 3, extra: [start]), baseDate: Date("2024-09-18"));
-        Assert.True(Raise(before).PaidOtherChannel);
-        Assert.Empty(before.Intents.OfType<CreateTaskIntent>());
+            Assert.Empty(plan.Intents);
+            var said = Assert.Single(plan.Diagnostics);
+            Assert.Equal(PlanDiagnosticKind.ContentDefect, said.Kind);
+            Assert.Equal(rule["ruleKey"]!.GetValue<string>(), said.RuleKey);
+            Assert.StartsWith("RV069: ", said.Message, StringComparison.Ordinal);
+        }
+    }
 
-        // Annuity 5 (2025-05-20) is after it: an ordinary period.
-        var after = Run(rule, Patent(Date("2024-09-18"), 4, 4, extra: [start]), baseDate: Date("2024-09-18"));
-        Assert.Null(Raise(after).PaidOtherChannel);
-        Assert.Single(after.Intents.OfType<CreateTaskIntent>());
+    [Theory(DisplayName = "405i (P14b) must-not-fire: the same rule without the flag plans its period and Task and never reads the service start date")]
+    [MemberData(nameof(ServiceStarts))]
+    public void P14b_WithoutTheFlag_PlansAsBefore(string serviceStart)
+    {
+        var plan = Run(Annuity(), ServiceStartFacts(serviceStart, "ASK"), baseDate: Date("2024-09-18"));
 
-        // No service start date: nothing is paid elsewhere.
-        Assert.Null(Raise(Run(rule, Patent(Date("2024-09-18"), 3, 3, extra: [("asset.renewalInstruction.serviceStartDate", FactValue.Null)]), baseDate: Date("2024-09-18"))).PaidOtherChannel);
+        Assert.Empty(plan.Diagnostics);
+        Assert.Equal(["period:4", "period:4/due"], Members(plan));
+        Assert.Null(Raise(plan).PaidOtherChannel);
+        Assert.Null(TraceFact(Raise(plan), "asset.renewalInstruction.serviceStartDate"));
+    }
+
+    [Fact(DisplayName = "405i: beside a rule with the flag, a rule without it plans exactly what it plans alone")]
+    public void P14b_OnlyTheFlaggedRulePlansNothing()
+    {
+        var facts = Patent(Date("2023-08-15"), extra: [("asset.renewalInstruction.serviceStartDate", FactValue.Null)]);
+        var flagged = Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true);
+        flagged["ruleKey"] = "US-PAT-ANNUITY-FLAGGED";
+        flagged["slot"] = "US-PAT-ANNUITY-FLAGGED";
+
+        var alone = Run(Maintenance(), facts);
+        var both = Evaluator.Evaluate(Ctx([Maintenance(), flagged], facts, Granted, Date("2023-08-15")));
+
+        Assert.NotEmpty(alone.Intents);
+        Assert.Equal(Members(alone), Members(both));
+        Assert.All(both.Intents, i => Assert.Equal("US-PAT-MAINTENANCE", i.Rule.RuleKey));
+        var said = Assert.Single(both.Diagnostics);
+        Assert.Equal("US-PAT-ANNUITY-FLAGGED", said.RuleKey);
+        Assert.StartsWith("RV069: ", said.Message, StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "405i (P14b): the renewal scope is read before the refusal: a right whose scope is off, or not one the engine knows, answers ScopeOff for a rule with the flag too")]
+    [InlineData("OFF")]
+    [InlineData("PROVIDER_X")]
+    public void P14b_ScopeIsReadBeforeTheRefusal(string scope)
+    {
+        var plan = Run(Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true), Scoped(scope));
+
+        Assert.Empty(plan.Intents);
+        Assert.Equal(PlanDiagnosticKind.ScopeOff, Assert.Single(plan.Diagnostics).Kind);
+    }
+
+    /// <summary>A right with periods 1 to 3 paid (period 4 is next), the standing instruction and the service start date.</summary>
+    private static FactSnapshot ServiceStartFacts(string serviceStart, string instruction)
+    {
+        const string Fact = "asset.renewalInstruction.serviceStartDate";
+        var facts = Patent(Date("2024-09-18"), 3, 3, extra: [(InstructionCode, FactValue.OfText(instruction))]);
+        return serviceStart switch
+        {
+            "missing" => facts,
+            "none" => With(facts, (Fact, FactValue.Null)),
+            _ => With(facts, (Fact, FactValue.OfDate(Date(serviceStart)))),
+        };
     }
 
     [Fact(DisplayName = "Legacy G8: a rule plans only the cycles whose unrolled due date is in its range")]
@@ -1148,17 +1203,6 @@ public sealed class CycleScheduleTests
         Assert.Equal(PlanJson.Hash(Run(Maintenance(), Scoped("ENGINE_MANAGED", lastRecorded: 1, lastPaid: 1))), PlanJson.Hash(plan));
     }
 
-    [Fact(DisplayName = "405c: a period paid by another channel (parameter 14b) stays the row alone, also under Do not renew: there is nothing to decide")]
-    public void DoNotRenew_PaidOtherChannel_RowOnly()
-    {
-        var rule = Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true);
-        var facts = Patent(Date("2024-09-18"), 3, 3, extra:
-            [(InstructionCode, FactValue.OfText("DO_NOT_RENEW")), ("asset.renewalInstruction.serviceStartDate", FactValue.OfDate(Date("2025-01-01")))]);
-        var plan = Run(rule, facts, baseDate: Date("2024-09-18"));
-        Assert.Equal(["period:4"], Members(plan));
-        Assert.True(Raise(plan).PaidOtherChannel);
-    }
-
     [Fact(DisplayName = "405c (D2): the plan follows the period's latest decision through IP's renewal state: abandoned plans nothing; reversed plans it again; paid plans the next; on hold plans the same")]
     public void LatestDecision_FollowsTheRenewalState()
     {
@@ -1331,6 +1375,140 @@ public sealed class CycleScheduleTests
         // Period 1 of a 2016 grant (2019-08-16) is v1's.
         var early = Evaluator.Evaluate(Ctx([v1, v2], Patent(Date("2016-02-16")), Granted, Date("2016-02-16"), asOf: Date("2019-01-01")));
         Assert.Equal(1, Raise(early).Rule.Version);
+    }
+
+    /// <summary>
+    /// Two versions of the maintenance rule: v1 (Task type PAT.MAINT.FEE.OLD) in force to 2027-03-31, v2 from 2027-04-01. For a grant on
+    /// 2020-02-18 with period 1 paid, period 2 falls due 2027-08-18: v2 governs it, and the Action's own date is in v1's window.
+    /// </summary>
+    private static (JsonObject V1, JsonObject V2) TwoVersions(Action<JsonObject>? v1Cycle = null, Action<JsonObject>? v2Cycle = null)
+    {
+        var v1 = Maintenance(c =>
+        {
+            c["dueTaskType"] = "PAT.MAINT.FEE.OLD";
+            v1Cycle?.Invoke(c);
+        });
+        v1["effective"] = new JsonObject { ["from"] = "2013-03-19", ["to"] = "2027-03-31" };
+        var v2 = Maintenance(v2Cycle);
+        v2["version"] = 2;
+        v2["effective"] = new JsonObject { ["from"] = "2027-04-01" };
+        return (v1, v2);
+    }
+
+    /// <summary>The plan of the grant on 2020-02-18 with period 1 paid (<see cref="TwoVersions"/>).</summary>
+    private static OutcomePlan PlanPeriod2(JsonObject v1, JsonObject v2, params (string Name, FactValue Value)[] facts) =>
+        Evaluator.Evaluate(Ctx([v1, v2], With(Patent(Date("2020-02-18"), 1, 1), facts), Granted, Date("2020-02-18")));
+
+    [Fact(DisplayName = "405i (cycleDate) must-fire: when the version in force on the cycle's due date sets the service-start flag, the answer is RV069 and no plan, never the older version's plan")]
+    public void CycleDate_FlaggedVersionInForce_IsRefused()
+    {
+        var (v1, v2) = TwoVersions(v2Cycle: c => c["paidOtherChannelBeforeServiceStart"] = true);
+
+        var plan = PlanPeriod2(v1, v2);
+
+        Assert.Empty(plan.Intents);
+        var said = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, said.Kind);
+        Assert.StartsWith("RV069: ", said.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "405i (cycleDate) must-not-fire: the flag on an older version leaves the version in force alone: it plans the same bytes as without the flag")]
+    public void CycleDate_FlaggedOlderVersion_LeavesTheVersionInForce()
+    {
+        var (v1, v2) = TwoVersions();
+        var (flagged, _) = TwoVersions(v1Cycle: c => c["paidOtherChannelBeforeServiceStart"] = true);
+
+        var plan = PlanPeriod2(flagged, v2);
+
+        Assert.Equal(2, Raise(plan).Rule.Version);
+        Assert.Equal(PlanJson.Canonical(PlanPeriod2(v1, v2)), PlanJson.Canonical(plan));
+    }
+
+    /// <summary>
+    /// The ways the version in force on the cycle's due date cannot date its own cycle: the edit of v2 (or the whole of v2), the facts, and
+    /// what the plan must say.
+    /// </summary>
+    public static TheoryData<string> UndatedVersions() => new()
+    {
+        "missing fact", "granularity", "accumulated mode", "calendar not in the release", "instalment table", "open period not a term",
+        "fact of another kind", "no cycle",
+    };
+
+    private static (JsonObject V1, JsonObject V2, (string Name, FactValue Value)[] Facts, PlanDiagnosticKind Kind, string Says) Undated(string why)
+    {
+        var filingAsText = ("asset.dates.filing", FactValue.OfText("soon"));
+        var parent = ("asset.parent", FactValue.OfText("parent"));
+        (Action<JsonObject> Edit, (string, FactValue)[] Facts, PlanDiagnosticKind Kind, string Says) given = why switch
+        {
+            "missing fact" => (c => c["inheritPaidTermsFromParent"] = true, [parent], PlanDiagnosticKind.MissingFact, "asset.parent.lastPaidPeriod"),
+            "granularity" => (c => c["granularity"] = "class", [], PlanDiagnosticKind.ContentDefect, "one series per class"),
+            "accumulated mode" => (c => c["accumulatedAtGrant"] = new JsonObject { ["mode"] = "yearBeforeGrant", ["dueOffset"] = "P3M" }, [], PlanDiagnosticKind.ContentDefect, "accumulated-at-grant mode"),
+            "calendar not in the release" => (c => c["roll"]!["calendar"] = "NOT-THERE", [], PlanDiagnosticKind.ContentDefect, "NOT-THERE"),
+            "instalment table" => (c =>
+            {
+                c.Remove("period");
+                c["instalments"] = new JsonArray(
+                    new JsonObject { ["term"] = 3, ["offset"] = "P7Y6M" }, new JsonObject { ["term"] = 2, ["offset"] = "P11Y6M" });
+            }, [], PlanDiagnosticKind.ContentDefect, "instalment table"),
+            "open period not a term" => (c => c["until"]!["count"] = 1, [("asset.renewal.openPeriodNumber", Int(2))], PlanDiagnosticKind.ContentDefect, "is not a term of this series"),
+            "fact of another kind" => (c => c["base"]!["fact"] = "asset.dates.filing", [filingAsText], PlanDiagnosticKind.ContentDefect, "asset.dates.filing is not a date"),
+            _ => (_ => { }, [], PlanDiagnosticKind.ContentDefect, "carries its cycle"),
+        };
+        var (v1, v2) = TwoVersions(v2Cycle: given.Edit);
+        if (why == "no cycle")
+        {
+            v2 = Variant(ExampleRule("rule.valid.deadline-family.json"), "US-PAT-MAINTENANCE", rule =>
+            {
+                foreach (var name in new[] { "version", "effective", "governingDate", "scope", "match", "slot", "hitPolicy" })
+                {
+                    rule[name] = v2[name]!.DeepClone();
+                }
+            });
+        }
+
+        return (v1, v2, given.Facts, given.Kind, given.Says);
+    }
+
+    [Theory(DisplayName = "cycleDate must-fire: when a newer version cannot date its cycle and the older one is not in force on the date of the cycle it plans, nothing is planned and the plan says why; the older version is never used instead")]
+    [MemberData(nameof(UndatedVersions))]
+    public void CycleDate_AVersionWithoutADate_NeverFallsBackSilently(string why)
+    {
+        var (v1, v2, facts, kind, says) = Undated(why);
+
+        var plan = PlanPeriod2(v1, v2, facts);
+
+        Assert.Empty(plan.Intents);
+        var said = Assert.Single(plan.Diagnostics);
+        Assert.Equal(kind, said.Kind);
+        Assert.Equal("US-PAT-MAINTENANCE", said.RuleKey);
+        Assert.Contains(says, said.Message + string.Join(",", said.MissingFacts), StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "cycleDate must-not-fire: the older version still plans the cycles that fall in its own window, with nothing said, whatever is wrong with the newer one")]
+    [MemberData(nameof(UndatedVersions))]
+    public void CycleDate_AVersionWithoutADate_LeavesTheOtherVersionsOwnCycles(string why)
+    {
+        var (v1, v2, facts, _, _) = Undated(why);
+        v1["effective"]!["to"] = "2027-08-18"; // period 2's due date: the last day of v1's window
+        v2["effective"]!["from"] = "2027-08-19";
+
+        var plan = PlanPeriod2(v1, v2, facts);
+
+        Assert.Empty(plan.Diagnostics);
+        Assert.Equal(1, Raise(plan).Rule.Version);
+        Assert.Equal(["period:2", "period:2/due", "period:2/grace"], Members(plan));
+        Assert.Equal(Date("2020-02-18"), Raise(plan).Trace.EffectiveDate);
+    }
+
+    [Fact(DisplayName = "cycleDate must-not-fire: a right outside every version's scope and tests is told nothing about a version that cannot date its cycle, only why the rule does not match")]
+    public void CycleDate_AVersionWithoutADate_OutOfScope_SaysOnlyThat()
+    {
+        var (v1, v2, facts, _, _) = Undated("missing fact");
+
+        var plan = PlanPeriod2(v1, v2, [.. facts, ("asset.filingType.subtypeCode", FactValue.OfText("DESIGN"))]);
+
+        Nothing(PlanDiagnosticKind.RuleNotMatched, plan);
+        Assert.Contains("asset.filingType.subtypeCode", plan.Diagnostics[0].Message, StringComparison.Ordinal);
     }
 
     [Fact(DisplayName = "R3b-3: when no version is in force on its own cycle date the rule is undecided and says so, never dropped silently")]

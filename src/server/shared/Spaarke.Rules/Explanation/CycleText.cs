@@ -91,7 +91,7 @@ internal static class CycleText
 
         if (cycle.PaidOtherChannelBeforeServiceStart)
         {
-            lines.Add("Terms due before the renewal service start date resolve to \"paid by another channel\"");
+            lines.Add("Sets the renewal service start flag, which is refused (RV069): the rule plans nothing");
         }
 
         if (cycle.AppliesWhenCycleDate is { } range)

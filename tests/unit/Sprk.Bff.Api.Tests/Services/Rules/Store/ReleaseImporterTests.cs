@@ -651,6 +651,34 @@ public sealed class ReleaseImporterTests
         result.Outcome.Should().Be(ReleaseImportOutcome.Applied, result.Detail);
     }
 
+    // ── Task 405i: no release with a rule that sets the service-start flag (RV069, the validator's own check) ──
+
+    [Fact(DisplayName = "405i (must-fire): one rule with the service-start flag among the release's good ones refuses the whole release 422 content_invalid, naming RV069 and the rule; nothing written")]
+    public async Task AServiceStartFlag_RefusesTheRelease_NothingWritten()
+    {
+        var rig = new RulesStoreRig();
+        var (bundle, manifest) = RulesReleaseFiles.WithServiceStartFlag("US-TM-RENEWAL");
+        ReleaseBundleReader.Read(bundle).Content!.Rules.Should().HaveCountGreaterThan(1, "the control: the bundle loads, so only the import's own check can refuse it");
+
+        var result = await rig.ImportAsync(bundle, manifest);
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.Refused);
+        result.ErrorCode.Should().Be("rules.release.content_invalid");
+        result.Detail.Should().Contain("RV069").And.Contain("US-TM-RENEWAL v1");
+        result.Detail.Should().NotContain("US-TM-S8-SIXTH-YEAR", "only the refused rule is named");
+        Sprk.Bff.Api.Api.Rules.RulesEndpoints.StatusOf(result.ErrorCode).Should().Be(422);
+        AssertNothingWritten(rig);
+    }
+
+    [Fact(DisplayName = "405i (must-not-fire): the same release without the flag imports and applies")]
+    public async Task TheSameReleaseWithoutTheServiceStartFlag_Imports()
+    {
+        var content = ReleaseBundleReader.Read(RulesReleaseFiles.CanonicalBundle).Content!;
+        content.Rules.Should().Contain(r => r.Document.RuleKey == "US-TM-RENEWAL").And.OnlyContain(r => r.Document.Cycle == null || !r.Document.Cycle.PaidOtherChannelBeforeServiceStart);
+
+        (await new RulesStoreRig().ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+    }
+
     private static string FullDraftRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)

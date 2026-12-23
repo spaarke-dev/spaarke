@@ -2,6 +2,7 @@ using NodaTime;
 using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Dates;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Validation;
 
 namespace Spaarke.Rules.Evaluation.Cycles;
 
@@ -223,6 +224,11 @@ internal static class CyclePlanner
             facts.TryRead(ScopeFact, out _);
         }
 
+        if (RuleValidator.ServiceStartRefusal(cycle) is { } refusal)
+        {
+            return Defect(DiagnosticCodes.CycleServiceStartRefused + ": " + refusal + ". Nothing is planned for the rule."); // a stored rule (task 405i)
+        }
+
         if (cycle.Granularity != ParametersCycleGranularity.Right)
         {
             // The fact contract carries the renewal state per right only (1.3.0 renewal.*): a series per design item or class has no
@@ -260,7 +266,7 @@ internal static class CyclePlanner
         // Parameter 11: the grant date the accumulated terms are payable after.
         var grant = cycle.AccumulatedAtGrant is not null ? RequiredDate(GrantFact, facts, missing) : null;
 
-        // Parameter 14b: the renewal service start date (null: none).
+        // Parameter 14b: the renewal service start date (null: none). Reached only once the refusal above is lifted.
         var serviceStart = cycle.PaidOtherChannelBeforeServiceStart ? OptionalDate(ServiceStartFact, facts, missing) : null;
 
         // The standing instruction decides whether the instruction Task is created, and Do not renew decides the whole period, so it is read
