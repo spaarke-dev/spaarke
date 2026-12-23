@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="044" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Port Windows CI jobs to Linux where nothing binds them</title>
+    <phase>5 Cutover and migration</phase>
+    <gate>blocked until 042 is complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes the runner OS of blocking Tier 1 gates; 6+ steps</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Per-job investigation with a precedent (the unit-test shards moved on 2026-12-09) and a closed test-count check</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>042</deps>
+    <tags>ci-cd, testing, migration</tags>
+  </metadata>
+
+  <prompt>For each of the six Windows CI job definitions, find out whether anything ties it to Windows; port the ones that are free to Linux with the runner expression; record the rest as Windows-bound with the reason.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in cross-platform .NET and PowerShell 7.</role>
+  <goal>Eval Gate, Tenant Isolation, Naming Conformance, Compose Fidelity Gate, Plugin Size and Agent guard tests each either run on Linux with the same test count and verdict as on Windows, or are listed in notes/windows-jobs.md with the concrete Windows dependency.</goal>
+
+  <context>
+    <background>Windows jobs are 10% of runner-minutes (about 12,500 minutes a month, about $107 after the Pro allowance) and are the remaining hosted bill. A Windows runner VM would cost more than that. Spec FR-19, design section 5.2 step 7.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-tier1-blocking.yml</file>
+      <file role="modify">.github/workflows/ci-tier2-advisory.yml</file>
+      <file role="modify">.github/workflows/ci-standalone-checks.yml</file>
+      <file role="modify">tests/Spaarke.ArchTests/Baselines/workflow-runner-policy-baseline.json</file>
+      <file role="canonical-reference">.github/workflows/nightly-health.yml</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="042" status="pending">Wave 2: remaining PR workflows, local build hand-off, rollback drill</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">A ported job runs the same tests and assertions as on Windows. Its test count on Linux equals its count on Windows for the same commit; a test that passes on Windows and fails on Linux is fixed (product or test defect) or the job stays on Windows. No test is skipped or made platform-conditional to get the port through.</constraint>
+    <constraint source="project">Agent guard tests exercise hooks and safe worktree removal, which guard Windows junction behaviour (FAILURE-MODES G-20): expect this one to be Windows-bound; confirm from its script before deciding.</constraint>
+    <constraint source="project">Plugin Size (ADR-002) and anything invoking Windows-only tooling (`pac`, MSBuild for .NET Framework, `az.cmd` paths) is Windows-bound unless the tool runs under PowerShell 7 on Linux as invoked.</constraint>
+    <constraint source="project">The two deploy jobs in deploy-spaarke-ai.yml and adr-audit.yml are out of scope and stay as they are.</constraint>
+    <constraint source="project">This task edits only the six job definitions and their direct steps in the three listed workflows.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+    </files>
+    <patterns>
+      <pattern name="previous Windows-to-Linux move" location=".github/workflows/ci-tier2-advisory.yml">The RUNNER comment above full-unit-tests-shard: reasoning and checks used on 2026-12-09</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">For each of the six jobs read every step: shells used, tools invoked, paths with backslashes or drive letters, case-sensitivity assumptions, line-ending assumptions in fixtures.</step>
+    <step order="2">Classify each job: portable as is, portable with a fix, Windows-bound. Record the evidence in notes/windows-jobs.md.</step>
+    <step order="3">For each portable job: on a scratch PR run it on both `windows-latest` and Linux (matrix, temporarily) for the same commit; compare test counts and results.</step>
+    <step order="4">Fix cross-platform defects found (path separators, case, line endings) in product or test code in this PR, each with a one-line note.</step>
+    <step order="5">Switch ported jobs to the runner expression; remove the temporary matrix; update the guard baseline and the comments that explain the runner choice.</step>
+    <step order="6">Run the ArchTests and actionlint and verify all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before porting a blocking Tier 1 gate whose Linux run differs from Windows in any test result that cannot be fixed as a plain defect, because the gate would then decide on different evidence (root CLAUDE.md §6). Leave that job on Windows meanwhile.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-tier1-blocking.yml</output>
+    <output type="code">.github/workflows/ci-tier2-advisory.yml</output>
+    <output type="code">.github/workflows/ci-standalone-checks.yml</output>
+    <output type="docs">projects/ci-self-hosting-r1/notes/windows-jobs.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/windows-jobs.md has one row per job (six) with the classification and the evidence.</criterion>
+    <criterion testable="true">For each ported job, a run of the same commit on Windows and on Linux shows equal test counts and equal results (run links in the note).</criterion>
+    <criterion testable="true">Negative: no test gained a platform condition, a skip or a relaxed assertion in this PR, other than a defect fix explained in the note.</criterion>
+    <criterion testable="true">Negative: a Windows-bound job still runs on `windows-latest` and still passes.</criterion>
+    <criterion testable="true">Ported jobs use the runner expression and pass the guard; all ArchTests and actionlint pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Compose Fidelity is the largest (about 950 minutes a week); it round-trips a docx corpus, so watch for line-ending and path-case differences in fixtures.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

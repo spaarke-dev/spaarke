@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="015" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Reuse the verdict for an identical tree on master (C6, conditional)</title>
+    <phase>2 Run less</phase>
+    <gate>blocked until 002 shows a hit rate above 30% and D7 is answered yes; otherwise cancel this task</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes how the required check is decided on master; 6+ steps</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Judgment-heavy change to the required check with a correctness argument to protect</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001, 002, 024</deps>
+    <tags>ci-cd, testing</tags>
+  </metadata>
+
+  <prompt>When a commit pushed to master has the same git tree as a commit whose CI Router run was green, make the master run record that verdict and link the run instead of repeating Tier 1 and the unit-test shards.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in git object identity and GitHub Actions run metadata.</role>
+  <goal>On push to master, ci-router.yml looks up a green Router run for the same tree hash; on a hit it skips Tier 1 and Tier 2, and the Router job reports success with a link to the reused run; on a miss everything runs as today.</goal>
+
+  <context>
+    <background>Pushes to master are 24% of all runner-minutes and repeat what the PR ran. When master did not move between the PR's last run and the merge, the merge commit's tree is identical to the tree the PR run tested. Spec FR-06, design cut C6.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-router.yml</file>
+      <file role="new">scripts/ci/find-green-run-for-tree.ps1</file>
+      <file role="new">tests/scripts/Find-Green-Run-For-Tree.Tests.ps1</file>
+      <file role="modify">.github/workflows/master-ci-alert.yml</file>
+      <file role="canonical-reference">scripts/ci/master-ci-verdict.ps1</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/baseline-2026-12.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Record owner decisions D1 to D7</dependency>
+      <dependency task="002" status="pending">Runner-minutes script and baseline</dependency>
+      <dependency task="024" status="pending">Runner expression in the router tiers and the runner policy guard</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Reuse happens only when the tree hash (`git rev-parse HEAD^{tree}`) of the master commit equals the tree hash of the commit the reused run tested, compared as full 40-character hashes. The PR run tests the merge ref, so the lookup compares against the tree of that run's merge commit, recorded by the run itself as an artifact or a run annotation, never inferred.</constraint>
+    <constraint source="project">The reused run must be: workflow ci-router.yml, conclusion success, unit-test verdict `pass` when tests were due, not a draft-skipped run, and using the same ci-router.yml, ci-tier1-blocking.yml and ci-tier2-advisory.yml blob hashes as the master commit.</constraint>
+    <constraint source="project">On any error, ambiguity or API failure in the lookup, the full run executes. The lookup fails closed.</constraint>
+    <constraint source="project">master-ci-alert.yml must read a reused verdict as that commit's verdict; it must not report the skipped tiers as missing.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>projects/ci-self-hosting-r1/notes/decisions.md</file>
+    </files>
+    <patterns>
+      <pattern name="unit test structure" location=".claude/patterns/testing/unit-test-structure.md">Arrange-act-assert layout and naming for new test classes</pattern>
+      <pattern name="mocking" location=".claude/patterns/testing/mocking-patterns.md">How external calls are replaced in tests</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the gate: hit rate above 30% in notes/baseline-2026-12.md and D7 "yes" in notes/decisions.md. If either fails, set this task to cancelled in TASK-INDEX.md and stop.</step>
+    <step order="2">Make every Router run record the tree hash it tested (step summary plus a small artifact `router-tree`).</step>
+    <step order="3">Write scripts/ci/find-green-run-for-tree.ps1: input tree hash and the three workflow blob hashes; output a run id or nothing. Pester tests with recorded API fixtures.</step>
+    <step order="4">In ci-router.yml on push to master: run the lookup in `classify`; on a hit set an output that skips `tier1` and `tier2`; `router-result` then reports success and links the reused run.</step>
+    <step order="5">Update master-ci-alert.yml and scripts/ci/master-ci-verdict.ps1 so a reused verdict counts as the commit's verdict.</step>
+    <step order="6">Seeding proof: a fixture with a tree differing in one file returns no run; a fixture whose reused run had verdict `no-verdict` returns no run.</step>
+    <step order="7">Run the Pester tests and the ArchTests and verify all pass.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before merging this task's PR, because it changes how the required check is decided on master, a rule the owner set on 2026-08-27 (root CLAUDE.md §6). The work up to an open PR needs no approval once D7 is yes.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>scripts/ci/master-ci-verdict.ps1:146 and :186 read runs and jobs for a master commit; CAPABILITY-INDEX: no row (keyword grep, notes/reuse-scan.md row 6). No code looks a run up by tree hash.</existing>
+    <extension>No. master-ci-verdict.ps1 evaluates master's current state for alerts; the lookup is a different question (which earlier run tested this tree) asked inside the router before jobs start.</extension>
+    <cost-of-doing-nothing>Without it every master merge repeats Tier 1 and six shards for a tree already tested: 24% of runner-minutes, and the same share of the runner pool's peak (spec FR-06).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-router.yml</output>
+    <output type="code">scripts/ci/find-green-run-for-tree.ps1</output>
+    <output type="test">tests/scripts/Find-Green-Run-For-Tree.Tests.ps1</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a master commit whose tree equals a green Router run's tree and whose three router workflow files are unchanged, the master run skips Tier 1 and Tier 2 and the Router reports success with a link to that run.</criterion>
+    <criterion testable="true">Negative: a tree differing by one byte in any file leads to a full run (seeding proof recorded).</criterion>
+    <criterion testable="true">Negative: a candidate run with unit-test verdict `fail`, `no-verdict`, `cancelled` or empty when tests were due is never reused.</criterion>
+    <criterion testable="true">Negative: a candidate run that was a draft-PR run (tiers skipped) is never reused.</criterion>
+    <criterion testable="true">Negative: an API error in the lookup leads to a full run, not a failure and not a reuse.</criterion>
+    <criterion testable="true">master-ci-alert reports the reused verdict for that commit and raises no "missing tier" alert.</criterion>
+    <criterion testable="true">Pester tests cover the lookup contract and the negative cases above; all pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Squash and rebase merges create a commit with a different parent but can have the same tree; tree identity, not commit identity, is the test.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

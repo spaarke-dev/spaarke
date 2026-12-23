@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="022" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Trivy without SARIF upload; artifact retention</title>
+    <phase>3 Private-readiness</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Has explicit constraints; workflow configuration change</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Small, well-specified change in three workflows</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>ci-cd, config</tags>
+  </metadata>
+
+  <prompt>Remove the three `github/codeql-action/upload-sarif` steps, which stop working on a private personal-account repository, keep the Trivy report as a run artifact and keep failing the job on a HIGH or CRITICAL finding; set a retention on every artifact upload that has none.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Trivy and GitHub Actions artifacts.</role>
+  <goal>The Trivy jobs in ci-standalone-checks.yml, build-intake-engine-image.yml and build-provisioning-sidecar.yml behave the same on a public and a private repository, and every upload-artifact step in the repository states `retention-days`.</goal>
+
+  <context>
+    <background>Code scanning is not available on a private repository without a paid add-on that a personal account cannot buy. Private repositories also count artifact storage against the plan. Spec FR-10, design section 4.1.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-standalone-checks.yml</file>
+      <file role="modify">.github/workflows/build-intake-engine-image.yml</file>
+      <file role="modify">.github/workflows/build-provisioning-sidecar.yml</file>
+    </relevant-files>
+    <dependencies>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">A Trivy finding that fails a job today still fails it: severity thresholds, ignore files and exit codes are unchanged.</constraint>
+    <constraint source="project">Retention values added by this task: 7 days for test results and scan reports, 1 day for hand-off artifacts between jobs of one run, 30 days for deployment packages that deploy-promote.yml downloads. Existing explicit values are not changed.</constraint>
+    <constraint source="project">This task edits only the three listed workflows for the SARIF change. Missing `retention-days` in other workflows are fixed in the same PR only in ci-standalone-checks.yml; the others are listed in task notes for tasks 014, 024, 042 and 043, which already edit those files.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/procedures/ci-cd-workflow.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the three Trivy jobs and how each decides pass or fail today (exit-code, severity, the step that handles an upload failure in build-intake-engine-image.yml).</step>
+    <step order="2">Replace each upload-sarif step with upload-artifact of the SARIF file (7 days) and a step that writes a table of findings to the job summary.</step>
+    <step order="3">Remove steps that only handled an upload-sarif failure, and the `security-events: write` permission where nothing else needs it.</step>
+    <step order="4">List every upload-artifact step in .github/workflows without `retention-days`; fix those in ci-standalone-checks.yml; record the rest in task notes.</step>
+    <step order="5">Run actionlint on the changed files.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-standalone-checks.yml</output>
+    <output type="code">.github/workflows/build-intake-engine-image.yml</output>
+    <output type="code">.github/workflows/build-provisioning-sidecar.yml</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">No workflow references `github/codeql-action/upload-sarif`.</criterion>
+    <criterion testable="true">Each of the three Trivy jobs uploads its report as an artifact with `retention-days: 7` and writes a findings table to the job summary.</criterion>
+    <criterion testable="true">Negative: a seeded HIGH finding (a pinned vulnerable package in a scratch branch) still fails the job that fails on it today.</criterion>
+    <criterion testable="true">Negative: a job that today passes with only LOW or MEDIUM findings still passes.</criterion>
+    <criterion testable="true">Every upload-artifact step in ci-standalone-checks.yml states `retention-days`.</criterion>
+    <criterion testable="true">actionlint passes on the changed files.</criterion>
+  </acceptance-criteria>
+
+  <notes>deploy-promote.yml downloads `deployment-packages` from a master run of ci-standalone-checks.yml: do not shorten that artifact below 30 days.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

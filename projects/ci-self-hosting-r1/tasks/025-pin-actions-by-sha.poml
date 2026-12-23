@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="025" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Pin actions by commit SHA in CI workflows</title>
+    <phase>3 Private-readiness</phase>
+    <gate>blocked until 024 is complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Mechanical workflow edits under an explicit guard</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mechanical, repeated edit with a guard that verifies it</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>024</deps>
+    <tags>ci-cd, config</tags>
+  </metadata>
+
+  <prompt>Pin every third-party and GitHub-owned action used by ci-router.yml, ci-tier1-blocking.yml and ci-tier2-advisory.yml to a full commit SHA with the version in a trailing comment, and shrink the rule (d) baseline to the workflows not yet migrated.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub Actions supply-chain hygiene.</role>
+  <goal>No `uses:` in the three router workflows refers to a tag or branch; the baseline lists unpinned actions only for workflows that do not yet carry the runner expression.</goal>
+
+  <context>
+    <background>A persistent runner executes whatever an action's tag points at on the day; a moved tag would run new code on the owner's machine. Today every action is pinned to a tag. Design section 3.</background>
+    <relevant-files>
+      <file role="modify">.github/workflows/ci-router.yml</file>
+      <file role="modify">.github/workflows/ci-tier1-blocking.yml</file>
+      <file role="modify">.github/workflows/ci-tier2-advisory.yml</file>
+      <file role="modify">tests/Spaarke.ArchTests/Baselines/workflow-runner-policy-baseline.json</file>
+      <file role="modify">docs/procedures/ci-cd-workflow.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="024" status="pending">Runner expression in the router tiers and the runner policy guard</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Each pin is the commit the currently used tag points at on the day of the change, resolved with `gh api repos/{owner}/{action}/git/ref/tags/{tag}` (following an annotated tag to its commit), written as `uses: owner/action@&lt;40-hex&gt; # vX.Y.Z`. No action version is upgraded in this task.</constraint>
+    <constraint source="project">Local actions (`./.github/actions/...`) and local reusable workflows are not pinned.</constraint>
+    <constraint source="project">This task runs after task 015 if 015 is active, or independently if 015 is cancelled; it does not edit lines 015 adds beyond pinning their `uses:`.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/procedures/ci-cd-workflow.md</file>
+      <file>docs/procedures/DEPENDENCY-MANAGEMENT.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">List the distinct `uses:` values in the three workflows.</step>
+    <step order="2">Resolve each tag to its commit SHA and replace it, keeping the version as a trailing comment.</step>
+    <step order="3">Remove the corresponding entries from the rule (d) baseline; confirm the shrink-only test passes.</step>
+    <step order="4">Add a short "Updating a pinned action" paragraph to docs/procedures/ci-cd-workflow.md (resolve the new tag, replace SHA and comment in one PR).</step>
+    <step order="5">Run actionlint and the ArchTests and verify all pass.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">.github/workflows/ci-router.yml</output>
+    <output type="code">.github/workflows/ci-tier1-blocking.yml</output>
+    <output type="code">.github/workflows/ci-tier2-advisory.yml</output>
+    <output type="code">tests/Spaarke.ArchTests/Baselines/workflow-runner-policy-baseline.json</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every non-local `uses:` in the three workflows is a 40-hex SHA followed by a version comment.</criterion>
+    <criterion testable="true">Each SHA equals the commit the previously used tag resolved to on the day of the change (recorded as a table in the PR description).</criterion>
+    <criterion testable="true">The rule (d) baseline contains no entry for the three workflows.</criterion>
+    <criterion testable="true">Negative: no action changed its major or minor version.</criterion>
+    <criterion testable="true">A ready PR run is green; actionlint and all ArchTests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>About 25 distinct actions repo-wide; these three files use a subset (checkout, setup-dotnet, setup-node, cache, upload-artifact, download-artifact, paths-filter, alls-green, github-script).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
