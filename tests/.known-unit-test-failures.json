@@ -1,0 +1,11 @@
+{
+  "_readme": [
+    "Tests that already fail on master and are tracked by an open issue. A listed test is reported",
+    "but does not fail the unit-test verdict (scripts/ci/select-blocking-failures.ps1).",
+    "Add an entry only for a test that fails on master at the merge base, never for a test the",
+    "branch itself broke: that one is fixed, or deleted when what it covers is gone (root CLAUDE.md section 6).",
+    "The list is worked down: remove the entry in the PR that fixes or deletes the test.",
+    "Entry: { \"test\": \"Namespace.Class.Method\", \"issue\": 1234, \"reason\": \"one line\" }"
+  ],
+  "entries": []
+}
