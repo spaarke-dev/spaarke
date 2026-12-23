@@ -15,6 +15,10 @@ internal static class RefusedColumnAdvice
     /// <summary>The advice for <paramref name="column"/> (a logical name) of <paramref name="table"/>. It holds no row value.</summary>
     internal static string For(string table, string column, InvariantRow row)
     {
+        // Asked of the whole row: whichever column is refused first, a private message stays out.
+        if (PrivateContextReference.IsPrivate(row.Row))
+            return "this row is a private message, which a load cannot carry; leave this row out of the file";
+
         if (string.Equals(column, RecordColumnSets.AccessPermissionColumn, StringComparison.OrdinalIgnoreCase))
         {
             return RecordFilingLookups.ByTable.ContainsKey(table)
@@ -23,8 +27,7 @@ internal static class RefusedColumnAdvice
         }
 
         var says = string.Equals(column, "sprk_isinternalonly", StringComparison.OrdinalIgnoreCase)
-                   || PrivateContextReference.All.Contains(column, StringComparer.OrdinalIgnoreCase)
-            ? "internal or private"
+            ? "internal"
             : string.Equals(column, "sprk_issecure", StringComparison.OrdinalIgnoreCase) ? "Secure" : null;
         return says is not null && IsSet(row, column)
             ? $"it says this record is {says}, which a load cannot carry; leave this row out of the file"

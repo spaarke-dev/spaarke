@@ -333,10 +333,7 @@ public class AccessColumnsCheckTests
 
     /// <summary>A value that says fewer people may see the record is never answered with "omit it" (uac-r2 ruling, 2026-12-23).</summary>
     [Theory]
-    [InlineData("sprk_communication", "sprk_isinternalonly", "internal or private")]
-    [InlineData("sprk_communication", "sprk_privatecontextmatter", "internal or private")]
-    [InlineData("sprk_communication", "sprk_privatecontextproject", "internal or private")]
-    [InlineData("sprk_communication", "sprk_privatecontextworkassignment", "internal or private")]
+    [InlineData("sprk_communication", "sprk_isinternalonly", "internal")]
     [InlineData("sprk_matter", "sprk_issecure", "Secure")]
     [InlineData("sprk_project", "sprk_issecure", "Secure")]
     public async Task ARowThatSaysItIsClosed_StaysOut_AndAnExplicitNoIsOmitted(string table, string column, string says)
@@ -353,6 +350,31 @@ public class AccessColumnsCheckTests
         (await Reason(true)).Should().Contain(says).And.Contain("leave this row out of the file").And.NotContain("omit");
         (await Reason("x")).Should().Contain("leave this row out of the file");
         (await Reason(false)).Should().Contain("omit it from the source row").And.NotContain("leave this row out");
+    }
+
+    /// <summary>
+    /// A private message stays out whichever of its columns is refused: "omit" for one of the others would drop the row's meaning
+    /// only on the next try.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_privatecontextmatter", null)]
+    [InlineData("sprk_privatecontextproject", null)]
+    [InlineData("sprk_privatecontextworkassignment", null)]
+    [InlineData("sprk_privatecontextmatter", "sprk_directrecipient")]
+    [InlineData("sprk_privatecontextmatter", "sprk_accesspermission")]
+    public async Task APrivateMessage_StaysOut_WhicheverColumnIsRefused(string reference, string? other)
+    {
+        async Task<string> Reason(object? value)
+        {
+            var row = Create("sprk_communication", other is null ? ["sprk_name", reference] : ["sprk_name", reference, other]);
+            row.Row[reference] = value;
+            return (await Registry.EvaluateAsync("sprk_communication", [WithOwnerBind(row)], Context)).Single().Reason!;
+        }
+
+        (await Reason(new EntityReference("sprk_matter", Guid.NewGuid()))).Should()
+            .Contain("private message").And.Contain("leave this row out of the file").And.NotContain("omit");
+        if (other is not null)
+            (await Reason(null)).Should().Contain("omit").And.NotContain("private message");
     }
 
     [Theory]
