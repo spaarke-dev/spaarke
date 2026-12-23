@@ -12,11 +12,11 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3) since 2026-12-23; send requesters there.** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); |
 | **Owner, 2026-12-23, this session** | Goes used: build 97, #4511, event column; "1. Yes add the permissions 2. Yes those pr merges should be pushed" (rate card role DONE, changed 3, -Verify PASS; #4500 and #4518 MERGED by the autonomy session). Standing: the Delete right in the roles decides; project sessions merge without asking when checks are green and my AGREE stands. **No open owner question.** |
-| **NEXT ACTION** | IP field-security script 88ebc12a01 (ip-r1/field-security-script, base 1adafb455b, local_81160a7a): one Opus pass on targets 1 and 2 and the whole engine (exports S/ipfs, S/ipfs-p1), and MY RULING on which profile the Ontology writer gets for targets 3 and 4 (IP recommends a third narrow profile added to provisioning's S24 list). Then the queue as heads arrive. Mine: the Delete helper's check as an ordinary user; #4530. The coordinator sends me the build 98 SHA for the access review. No open owner question. |
+| **NEXT ACTION** | Check the IP field-security pass when it reports, answer on the 27 unsecured columns, send one result to IP (local_81160a7a). Ruling on the Ontology writer's profile sent (decisions.md). Then the queue as heads arrive. Mine: the Delete helper's check as an ordinary user; #4530. The coordinator sends me the build 98 SHA for the access review. No open owner question. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (0 of 2)
-- None.
+## Agents running (1 of 2; don't duplicate)
+- IP field-security script 88ebc12a01: Opus pass (`ipfs`, `ipfs-p1`, `ipfs.diff`).
 
 ## Review queue, in order
 - Rules #4535 (414a) MERGED b98af7b13f; next 414b (one pass; local_40bb426b).
