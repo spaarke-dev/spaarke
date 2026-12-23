@@ -68,6 +68,8 @@ internal static class IpRenewalHistoryCases
             W3: (IpRenewalPeriodRules.PeriodNotOpenCode, IpRenewalPeriodRules.PeriodNotOpenCode)),
         new("our intact rows", r => [Row(r, 3, Paid), Row(r, 4)], LastPaid: 3, Open: 4, AnyRow: true,
             W3: (IpRenewalPeriodRules.UpdatedCode, IpRenewalPeriodRules.PeriodNotOpenCode)),
+        new("our row on hold", r => [Row(r, 3, Paid), Row(r, 4, 100000005)], LastPaid: 3, Open: 4, AnyRow: true,
+            W3: (IpRenewalPeriodRules.UpdatedCode, IpRenewalPeriodRules.PeriodNotOpenCode)),
         new("our paid block", r => [With(Row(r, 3, Paid), "sprk_periodscovered", 2)], LastPaid: 4, AnyRow: true,
             W3: (IpRenewalPeriodRules.PeriodRecordedCode, IpRenewalPeriodRules.WrittenCode)),
         new("a design item's rows alone", r => [Row(r, 3, Paid, item: Item), Row(r, 4, item: Item)], W3: BothCreated),

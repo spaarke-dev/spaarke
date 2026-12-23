@@ -364,6 +364,19 @@ public class IpFactReadModelTests
     }
 
     [Fact]
+    public void Renewal_ABlock_NeverCoversPastTheLastPeriod()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", coveredRenewals: [(3, IpFactCodes.OutcomePaid, int.MaxValue)]);
+
+        doc["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(200);
+        doc["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(200);
+        IpFactCodes.LastPeriodCovered(1, int.MaxValue).Should().Be(200);
+        IpFactCodes.LastPeriodCovered(200, int.MaxValue).Should().Be(200);
+        IpFactCodes.LastPeriodCovered(1, 200).Should().Be(200);
+        IpFactCodes.LastPeriodCovered(2, 198).Should().Be(199, "a block that ends below the last period keeps its end");
+    }
+
+    [Fact]
     public void Renewal_WithNoRows_IsNull_AndTheParentsLastPaidTermIsReadFromTheParentsRows()
     {
         var doc = Fixtures.Build("patent-family.json", "pat-ep-up", parentRenewals: [(4, 100000000, "2026-03-03"), (5, 100000001, "2026-09-09")]);

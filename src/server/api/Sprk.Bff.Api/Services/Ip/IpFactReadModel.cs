@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using NodaTime;
+using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 
 namespace Sprk.Bff.Api.Services.Ip;
@@ -920,9 +921,11 @@ internal static class IpFactCodes
 
     /// <summary>
     /// The last period a row covers: <c>period + covered − 1</c>, where covered (<c>sprk_periodscovered</c>) counts at least 1 (task 063: a
-    /// block payment records every term it covers). One count for the read model's <c>lastRecordedPeriod</c> and W3's invariant.
+    /// block payment records every term it covers). Never past the last period there is (<see cref="IpRenewalRowId.MaxPeriod"/>), whatever is
+    /// stored. One count for the read model's <c>lastRecordedPeriod</c> and W3's invariant.
     /// </summary>
-    internal static int LastPeriodCovered(int period, int? covered) => period + Math.Max(covered ?? 1, 1) - 1;
+    internal static int LastPeriodCovered(int period, int? covered) =>
+        (int)Math.Min((long)period + Math.Max(covered ?? 1, 1) - 1, IpRenewalRowId.MaxPeriod);
 
     /// <summary>The contract treaty codes of the Yes flags, in the contract's order (the flags are the office row's treaty columns).</summary>
     internal static IReadOnlyList<string> Treaties(bool pct, bool epc, bool up, bool madrid, bool hague, bool paris, bool eu)

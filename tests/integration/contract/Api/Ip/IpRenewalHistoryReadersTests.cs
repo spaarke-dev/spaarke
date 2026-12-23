@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -210,6 +211,15 @@ public sealed class IpRenewalHistoryReadersTests
         doc.GetProperty("parent").TryGetProperty("lastPaidPeriod", out _).Should().BeFalse();
         doc.GetProperty("parent").TryGetProperty("lastPaidOn", out _).Should().BeFalse();
         _factLog.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Which.Message.Should().Contain(Parent.ToString("D"));
+
+        // Nothing else of the child's document changes.
+        scenario.World.RemoveWhere("sprk_iprenewal", _ => true);
+        var readable = JsonNode.Parse((await DocumentAsync(scenario)).GetRawText())!.AsObject();
+        readable["parent"]!.AsObject().Remove("lastPaidPeriod").Should().BeTrue();
+        readable["parent"]!.AsObject().Remove("lastPaidOn").Should().BeTrue();
+        var rest = JsonNode.Parse(doc.GetRawText())!.AsObject();
+        rest.Remove("unavailableFacts");
+        rest.ToJsonString().Should().Be(readable.ToJsonString());
     }
 
     [Fact]

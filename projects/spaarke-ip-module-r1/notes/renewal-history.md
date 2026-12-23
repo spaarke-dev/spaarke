@@ -96,7 +96,30 @@ Each change was made to the code, the IP renewal, fact, instruction and `DoNotRe
 
 ### Follow-up, 2026-12-23
 
-The unknown outcome, the creator that is not found, the changed right in W5 and the warning for a person's rows were added after the table above. The contract version stays 1.7.0: the document's shape is unchanged.
+The unknown outcome, the creator that is not found, the changed right in W5 and the warning for a person's rows were added after the table above. The contract version stays 1.7.0: the document's shape is unchanged. A block payment never covers past the last period there is, 200, whatever `sprk_periodscovered` holds (`IpFactCodes.LastPeriodCovered`).
+
+A parent the caller cannot read is not a parent here either: its renewal rows are not read or judged, nothing about it is logged, and the document is the one of a right with no parent (`AWalledParentsUnreadableHistory_LeavesNoTrace`).
+
+Each change was made to the code, the IP renewal, fact, instruction and `DoNotRenewExecution` tests were run, and the file was restored. All are caught.
+
+| Change | Failed | Tests that fail, first of them |
+|---|---|---|
+| The judge does not test the outcome | 8 | `TheDocumentAndW3_JudgeTheSameRowsAlike`, `ARowThatDoesNotCount_IsRefused_ByWhatItIs` |
+| `CountedPeriod` does not test the outcome | 6 | `ARowWithAnyOtherOutcome_IsUnreadable_AndGivesNoPeriod`, `TheGates_HoldAFinishedPeriodOpen_...` |
+| Not payable and cancelled are not known values | 21 | `ARowWithAKnownOutcome_Counts` |
+| W5 does not test the changed right, or answers `not_found` | 2, 2 | `ARowPutBackBetweenTheTwoReads_IsChanged_...` |
+| A creator that is not found is a failed read | 5 | `TheDocumentAndW3_JudgeTheSameRowsAlike`, `AnUnreadableHistoryOfTheParent_...` |
+| A creator that is not found is a person | 6 | the same two |
+| A failed read of a creator is "not known" | 5 | `ACreatorThatCannotBeRead_...` in the readers, W3 and W5 |
+| A failed read of an on-behalf-of user is thrown | 2 | `AnOnBehalfOfUserThatCannotBeRead_NeverFailsTheRead_InAnyReader` |
+| A cancellation is "not known" | 1 | `ACancellationTheCallerAskedFor_EndsTheReadOfTheCreators` |
+| No warning for a person's rows: the document, W3 | 3, 2 | `PersonRowsWithAnApplication_AreOneWarningForEachJudgedRight_...` |
+| The fault is handed to the log | 1 | `ACreatorThatCannotBeRead_IsLoggedByItsIdOnly` |
+| A parent the caller cannot read is read and judged | 1 | `AWalledParentsUnreadableHistory_LeavesNoTrace` |
+| A block is not held to the last period | 1 | `Renewal_ABlock_NeverCoversPastTheLastPeriod` |
+| The highest, or the first, open period | 1, 1 | `WithTwoOpenPeriods_TheLowestIsTheOpenOne_...` |
+| Ids up to 199; only the first 200 ids | 2, 4 | `AMovedRowOfTheLastPeriod_IsFoundFromTheRightItCameFrom` |
+| Only 50 rows | 1 | `AHistoryOfMoreThanFiftyRows_IsJudgedWhole` |
 
 ## An unknown instruction value (its own commit; contract 1.7.0)
 
@@ -117,6 +140,10 @@ A level that holds an option value the BFF does not know gives the code `UNKNOWN
 
 - **Design items.** A design item's row that was moved off its right is found only from the right it names now, because its id holds the design item. No writer makes such rows. The slice that lets W3 write them adds those ids to the query.
 - A deleted row cannot be seen here. The daily check covers it through the engine's Tasks.
+- **`ReadManyAsync`** fails the whole batch when the creators of one right's rows cannot be read. To be settled before its first production caller.
+- **An abandoned period below a paid one**, reachable only by a direct edit of the rows: the document gives the open or next period and the engine plans it, and W3 refuses it (`ip_renewal.after_abandon`).
+- **A row restored or imported under this application between W3's read and its create** is not in the history W3 judged. The next delivery judges it.
+- **Condition of 064c-2:** the closure route checks the caller's access before it shows any of W5's answers, `history_unreadable` and `changed` included.
 - Imported rows are another application's, so a right that holds one is unreadable until slice 4. No renewal row may be loaded before then.
 - A person who creates a row through a flow looks like a person, and the row is ignored.
 - `sprk_outcome` (a known value), `sprk_paidon` and `sprk_periodscovered` of a row that counts are taken as stored (#4395).
