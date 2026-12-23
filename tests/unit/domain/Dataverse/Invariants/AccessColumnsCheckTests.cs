@@ -32,7 +32,10 @@ public class AccessColumnsCheckTests
     private static readonly InvariantWriteContext Context = new(
         new InvariantPrincipal.Migration("migration", Guid.Parse("30000000-0000-0000-0000-000000000003"),
             Guid.Parse("10000000-0000-0000-0000-000000000001"), null),
-        "corr-row-2");
+        "corr-row-2")
+    {
+        LoadingIdentityId = OwnerFixture.LoadingIdentity,
+    };
 
     // Slice 4c: every entry, with row 10's taken fact loaded (no event number is taken), so a Create of a number table that
     // carries a legacy number (Create) is decided by rows 1 and 2 here.
@@ -297,7 +300,7 @@ public class AccessColumnsCheckTests
         {
             var refused = await Registry.EvaluateAsync(
                 table, [WithOwnerBind(Create(table, "sprk_name", column)), Update(table, "sprk_name", column)], Context);
-            refused.Select(d => d.Code).Should().Equal(EmailDocumentLinkCheck.NoCommunicationCode, EmailDocumentLinkCheck.UndecidedCode);
+            refused.Should().AllSatisfy(d => d.Code.Should().Be(EmailDocumentLinkCheck.NoCommunicationCode)); // read, and it holds no communication
         }
 
         if (table == "sprk_document")
@@ -424,7 +427,7 @@ public class AccessColumnsCheckTests
     {
         var row = new Entity(table);
         foreach (var column in columns)
-            row[column] = "value";
+            row[column] = OwnerFixture.ValueFor(table, column);
         // Slice 4c: a number table's Create carries a legacy number, as the source must (row 10).
         return RecordNumberFixture.WithLegacyNumber(new InvariantRow(row, InvariantOperation.Create)
         {
@@ -434,17 +437,13 @@ public class AccessColumnsCheckTests
 
     private static InvariantRow Update(string table, params string[] columns)
     {
-        var stored = new Entity(table) { ["sprk_name"] = "stored", ["ownerid"] = new EntityReference("systemuser", Guid.NewGuid()) };
+        var stored = new Entity(table) { ["sprk_name"] = "stored" };
         var payload = new Entity(table);
         foreach (var column in columns)
-            payload[column] = "value";
-        return new InvariantRow(payload, InvariantOperation.Update(stored));
+            payload[column] = OwnerFixture.ValueFor(table, column);
+        return OwnerFixture.AsLoaded(new InvariantRow(payload, InvariantOperation.Update(stored)));
     }
 
     /// <summary>The Create seam: the source's columns stay declared, then the writer binds its own <c>ownerid</c>.</summary>
-    private static InvariantRow WithOwnerBind(InvariantRow row)
-    {
-        row.Row["ownerid"] = new EntityReference("systemuser", Guid.Parse("10000000-0000-0000-0000-000000000001"));
-        return row;
-    }
+    private static InvariantRow WithOwnerBind(InvariantRow row) => RecordNumberFixture.WithOwnerBind(row);
 }

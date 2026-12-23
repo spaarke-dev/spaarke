@@ -310,7 +310,7 @@ public sealed class RecordInvariantRegistry : IRecordInvariantRegistry
         var working = Copy(supplied.Row);
         var derived = new Dictionary<string, object?>(StringComparer.Ordinal);
         var proposers = new Dictionary<string, List<IRowDerivation>>(StringComparer.Ordinal);
-        var row = supplied with { Row = working, JudgedColumns = ServerOwnedColumnsCheck.JudgedColumnsOf(supplied) };
+        var row = supplied with { Row = working, JudgedColumns = ServerOwnedColumnsCheck.JudgedColumnsOf(supplied), HandedIn = supplied.Row };
 
         // 1. Every derivation, in order.
         foreach (var entry in entries.Where(e => e.Kind == InvariantKind.Derivation))

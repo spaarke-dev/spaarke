@@ -487,19 +487,22 @@ public class RegardingRecordUrlCheckTests
     {
         var stored = Stored(table, Absolute, Id, Type());
         var loader = new TypeTableLoader(new Dictionary<Guid, string> { [MatterType] = "sprk_matter" });
-        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, loader]);
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, loader, .. OwnerFixture.Loaders(new Dictionary<Guid, string> { [MatterType] = "sprk_matter" })]);
 
         // The keyed read declares what it read: row 4 (slice 4d-2) judges an Update naming the pair on every filing column.
         var decisions = await registry.EvaluateAsync(
             table,
             [
-                Update(table, Pair(table, Id, Type()), stored, StoredColumns.All),
-                Update(table, Pair(table, OtherId, Type()), stored, StoredColumns.All),
+                OwnerFixture.AsLoaded(Update(table, Pair(table, Id, Type()), stored, StoredColumns.All)),
+                OwnerFixture.AsLoaded(Update(table, Pair(table, OtherId, Type()), stored, StoredColumns.All)),
             ],
             Context);
 
-        decisions.Select(d => d.Code).Should().Equal(null, Differs);
-        decisions[1].Column.Should().Be(UrlColumn);
+        // Slice 4e: a changed pair is refused before its URL is judged, and a project's pair waits for the re-file pass.
+        decisions.Select(d => d.Code).Should().Equal(table == "sprk_project"
+            ? [ProjectPairCheck.RefileCode, ProjectPairCheck.RefileCode]
+            : [null, FilingNotMovedCheck.ReparentCode]);
+        Check(table, Update(table, Pair(table, OtherId, Type()), stored, StoredColumns.All), MatterNamed).Code.Should().Be(Differs);
     }
 
     [Fact]
@@ -571,7 +574,7 @@ public class RegardingRecordUrlCheckTests
     public async Task ThroughTheRegistry_TheTypesTableIsLoadedOnce_AndEachDecisionReachesTheRow(string table)
     {
         var loader = new TypeTableLoader(new Dictionary<Guid, string> { [MatterType] = "sprk_matter" });
-        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, loader]);
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, loader, .. OwnerFixture.Loaders(new Dictionary<Guid, string> { [MatterType] = "sprk_matter" })]);
 
         var decisions = await registry.EvaluateAsync(
             table,
@@ -584,7 +587,9 @@ public class RegardingRecordUrlCheckTests
             Context);
 
         decisions.Select(d => d.Code).Should().Equal(
-            null, Mismatch, TypeOnlyRegardingPairCheck.TypeOnlyPairCode, TypeOnlyRegardingPairCheck.IdOnlyPairCode);
+            table == "sprk_project" ? ProjectPairCheck.RefileCode : null, // slice 4e: a project is loaded unfiled
+            table == "sprk_project" ? ProjectPairCheck.RefileCode : Mismatch,
+            TypeOnlyRegardingPairCheck.TypeOnlyPairCode, TypeOnlyRegardingPairCheck.IdOnlyPairCode);
         loader.Asked.Should().Equal([MatterType], "one set read for the chunk, one distinct key");
     }
 

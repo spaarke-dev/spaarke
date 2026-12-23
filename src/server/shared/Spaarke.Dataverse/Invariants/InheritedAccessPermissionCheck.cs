@@ -10,7 +10,8 @@ namespace Spaarke.Dataverse.Invariants;
 /// <list type="bullet">
 /// <item>What cannot be told is refused. The BFF writes nothing and the reconcile job looks again.</item>
 /// <item>An Update never writes the record, and writes the level only to raise a row that was filed under nothing and never narrowed
-/// (<see cref="RaisedAccessPermission"/>). Any other stored level below what the new parents give is refused, and one at or above it
+/// to Limited (<see cref="RaisedAccessPermission"/>). A raise to Restricted waits for the re-file pass
+/// (<see cref="RestrictedRefileCode"/>). Any other stored level below what the new parents give is refused, and one at or above it
 /// waits for the reconcile job. The BFF writes the new one.</item>
 /// <item>A row is judged against its parents as stored before the chunk, so parents load first, in an earlier chunk.</item>
 /// </list>
@@ -30,6 +31,9 @@ public sealed class InheritedAccessPermissionCheck : IRowCheck
 
     /// <summary>A record the row is filed under does not exist.</summary>
     public const string ParentNotFoundCode = "invariant.I-16.parent_not_found";
+
+    /// <summary>The records a stored row is being filed under make it Restricted: the re-file pass takes it.</summary>
+    public const string RestrictedRefileCode = "invariant.I-16.restricted_refile";
 
     /// <summary>What the row inherits could not be told.</summary>
     public const string UndecidedCode = "invariant.I-16.undecided";

@@ -37,12 +37,17 @@ public class R1TableColumnPoliciesTests
     /// <summary>Slice 4d-3: the R1 tables with contract row 7 (the inherited Access Permission): a derivation and a check each.</summary>
     private static readonly string[] InheritingTables = ["sprk_communication", "sprk_document", "sprk_event"];
 
+    /// <summary>Slice 4e: the R1 tables with a lookup that decides their owner.</summary>
+    private static readonly string[] OwnedByParentTables = ["contact", "sprk_communication", "sprk_document", "sprk_event"];
+
     /// <summary>Rows 1 and 2 and the column supply on every R1 table, row 9 on four, row 10 on three, rows NEW-7 and NEW-8 on
     /// three, row 4's two entries on two, the private message rule on the communication, row 7's two entries on three,
-    /// and the email document rule on the document.</summary>
+    /// the email document rule on the document, and slice 4e's rules: two on the tables with an ownership lookup, one on the project,
+    /// and four on every table.</summary>
     private static readonly int EntryCount =
         (3 * R1Tables.Length) + RowNineTables.Length + RowTenTables.Length + (2 * RegardingPairTables.Length)
-        + (2 * CoreAncestorTables.Length) + 1 + (2 * InheritingTables.Length) + 1;
+        + (2 * CoreAncestorTables.Length) + 1 + (2 * InheritingTables.Length) + 1
+        + (2 * OwnedByParentTables.Length) + 1 + (4 * R1Tables.Length);
 
     [Fact]
     public void ThePolicies_AreTheSixR1Tables_FrozenAndInAnyCase()
@@ -138,6 +143,13 @@ public class R1TableColumnPoliciesTests
             if (table == "sprk_document")
                 expected.Add((table, EmailDocumentLinkCheck.Order, EmailDocumentLinkCheck.InvariantName));
             expected.Add((table, ServerOwnedColumnsCheck.Order, ServerOwnedColumnsCheck.InvariantName));
+            if (OwnedByParentTables.Contains(table))
+                expected.Add((table, ParentByIdCheck.Order, ParentByIdCheck.InvariantName));
+            if (table == "sprk_project")
+                expected.Add((table, ProjectPairCheck.Order, ProjectPairCheck.InvariantName));
+            expected.Add((table, UnchangedSinceLoadCheck.Order, UnchangedSinceLoadCheck.InvariantName));
+            if (OwnedByParentTables.Contains(table))
+                expected.Add((table, FilingNotMovedCheck.Order, FilingNotMovedCheck.InvariantName));
             expected.Add((table, AccessColumnsCheck.Order, AccessColumnsCheck.InvariantName));
             expected.Add((table, ColumnSupplyCheck.Order, ColumnSupplyCheck.InvariantName));
             if (RowNineTables.Contains(table))
@@ -164,12 +176,20 @@ public class R1TableColumnPoliciesTests
                 expected.Add((table, InheritedAccessPermissionDerivation.Order, InheritedAccessPermissionCheck.InvariantName));
                 expected.Add((table, InheritedAccessPermissionCheck.Order, InheritedAccessPermissionCheck.InvariantName));
             }
+
+            expected.Add((table, SecureSinglePathCheck.Order, SecureSinglePathCheck.InvariantName));
+            expected.Add((table, OwnerCheck.Order, OwnerCheck.InvariantName));
+            expected.Add((table, OwnerScopeCheck.Order, OwnerScopeCheck.InvariantName));
         }
 
         entries.Select(e => (e.TableLogicalName, e.Order, e.Invariant.Name)).Should().Equal(expected);
         entries.Where(e => e.Kind == InvariantKind.Derivation).Select(e => (e.TableLogicalName, e.Invariant.GetType())).Should().BeEquivalentTo(
             CoreAncestorTables.Select(t => (t, typeof(CoreAncestorStampDerivation)))
                 .Concat(InheritingTables.Select(t => (t, typeof(InheritedAccessPermissionDerivation)))));
+        (ParentByIdCheck.Order, ProjectPairCheck.Order, UnchangedSinceLoadCheck.Order, FilingNotMovedCheck.Order).Should().Be((205, 206, 207, 209));
+        (SecureSinglePathCheck.Order, OwnerCheck.Order, OwnerScopeCheck.Order).Should().Be((290, 300, 310));
+        OwnedByParentTables.Should().BeEquivalentTo(OwnershipLookups.ByTable.Where(t => t.Value.Count > 0).Select(t => t.Key));
+        OwnershipLookups.ByTable.Keys.Should().BeEquivalentTo(R1Tables);
         InheritingTables.Should().BeEquivalentTo(RecordFilingLookups.ByTable.Keys);
         CoreAncestorTables.Should().BeEquivalentTo(RecordColumnSets.R1CoreAncestorColumns.Keys);
         entries.Where(e => e.Order == ServerOwnedColumnsCheck.Order).Should().AllSatisfy(e => e.Invariant.Should().BeOfType<ServerOwnedColumnsCheck>());
@@ -256,12 +276,39 @@ public class R1TableColumnPoliciesTests
     }
 
     [Fact]
-    public void TheRegistry_OverTheEntries_KnowsExactlyTheR1Tables_AndAdmitsNoneBeforeTheOwnerRule()
+    public void TheRegistry_OverTheEntries_KnowsExactlyTheR1Tables_AndAdmitsNoneBeforeItsLastRow()
     {
         var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
         foreach (var table in R1Tables)
-            registry.GetTableAdmission(table.ToUpperInvariant()).Should().Be(RecordTableAdmission.RulesIncomplete, "{0} has no owner rule before slice 4e", table);
+            registry.GetTableAdmission(table.ToUpperInvariant()).Should().Be(RecordTableAdmission.RulesIncomplete, "{0} waits for its remaining contract rows", table);
         registry.GetTableAdmission("sprk_invoice").Should().Be(RecordTableAdmission.Unregistered);
         registry.GetTableAdmission("sprk_organization").Should().Be(RecordTableAdmission.Unregistered, "no rule yet (Q-F5)");
+    }
+
+    /// <summary>
+    /// The contract §4 rows a table still needs before a load may write it (slice 4d-4): row 3, the field mapping from its filing
+    /// parent, and row 11, what a person's create defaults. A table leaves <see cref="RecordInvariants.ClosedToLoads"/> only with its
+    /// line here empty and slice 4d-4 in; the contact needs neither row and still waits for that slice (uac-r2, 2026-12-23).
+    /// </summary>
+    private static readonly Dictionary<string, string[]> RowsStillNeeded = new(StringComparer.Ordinal)
+    {
+        ["contact"] = [],
+        ["sprk_matter"] = ["row 3", "row 11"],
+        ["sprk_project"] = ["row 3", "row 11"],
+        ["sprk_event"] = ["row 3", "row 11"],
+        ["sprk_communication"] = ["row 3", "row 11"],
+        ["sprk_document"] = ["row 3"],
+    };
+
+    [Fact]
+    public void EveryTable_IsClosed_WhileARowItNeedsIsNotRegistered()
+    {
+        RowsStillNeeded.Keys.Should().BeEquivalentTo(R1Tables);
+        RecordInvariants.ClosedToLoads.Should().BeEquivalentTo(R1Tables, "slice 4e opens no table");
+        foreach (var (table, rows) in RowsStillNeeded)
+        {
+            if (rows.Length > 0)
+                RecordInvariants.ClosedToLoads.Should().Contain(table, "it still needs {0}", string.Join(" and ", rows));
+        }
     }
 }

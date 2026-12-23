@@ -251,6 +251,18 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     public FrozenSet<string>? JudgedColumns { get; internal init; }
 
     /// <summary>
+    /// The <c>systemuser</c> the row's legacy creator was mapped to: the person a row filed under nothing is created for, whose
+    /// business unit's team owns it (<see cref="OwnerCheck"/>). It is never a column of the row. Null when there is none.
+    /// </summary>
+    public Guid? MappedCreatorId { get; init; }
+
+    /// <summary>
+    /// <see cref="Row"/> as handed to the registry, before any derivation: what the facts were asked about. Registry-owned, like
+    /// <see cref="JudgedColumns"/>; null outside the registry, where <see cref="Row"/> is the row as handed in.
+    /// </summary>
+    internal Entity? HandedIn { get; init; }
+
+    /// <summary>
     /// The value of <paramref name="column"/> on the <b>merged row</b> (contract §2.1 rev. 4.1, §2.7): what the row will hold. A
     /// supplied payload value wins; otherwise, on <see cref="InvariantOperationKind.Update"/>, the stored row's supplied value;
     /// otherwise null. "Supplied" is <see cref="RowSupply.IsSupplied"/>, so a blank payload value never hides a stored one. A null
@@ -294,6 +306,10 @@ public sealed record InvariantWriteContext
 
     /// <summary>The caller's correlation id, for the registry's own logs.</summary>
     public string? CorrelationId { get; }
+
+    /// <summary>The <c>systemuser</c> id of the identity that writes the rows. A stored row anybody else changed last is not updated
+    /// (<see cref="UnchangedSinceLoadCheck"/>); null, an Update is refused.</summary>
+    public Guid? LoadingIdentityId { get; init; }
 }
 
 /// <summary>
