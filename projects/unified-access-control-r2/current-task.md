@@ -23,13 +23,13 @@
 - Messaging #4501 = PR #4549: AGREED 806e9b3f82; they merge when CI is clean (local_200a8a1d), then the build 98 list.
 - IP renewal landing LANDED 34f916883f. Last changed by: the DEV column step needs the owner's go and the full dry run first (local_81160a7a).
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
-- Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met when 405n part 1 lands. A build with this branch still needs IP's live steps and a master merge I read.
+- Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met. A build with this branch still needs IP's live steps and a master merge I read.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
-- Intake #4534: MERGED 28fa3ef6a6; merge when CI is clean. RELEASE ORDER: merge, wizard pages, then a BFF build. Pages: `sprk_spaarkeai` (deploys itself), `sprk_recorddecisions` (owner go).
-- Rules 405n part 1: AGREED 39c1b77da7 if the run is clean, every test project named (local_4d54f7e0); then part 2 (two passes).
+- Intake #4534: MERGED 28fa3ef6a6. The coordinator deploys `sprk_spaarkeai` and `sprk_recorddecisions` before a BFF build.
+- Rules 405n part 1 LANDED 56b00c6822 (local_4d54f7e0). Next: 405h slices 2-4, 405n part 2 (two passes each).
 
 ## Merge heads AGREED, to land on the IP branch in this order
-LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 34f916883f landed. Next: 405n part 1. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
+LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 34f916883f landed; 405n part 1 56b00c6822. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
 **Build 98 = master only, after #4397 is merged** (AGREED d94284fa5d; waits for clean CI and the owner go in their session). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add), #4535 (b98af7b13f); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
@@ -37,7 +37,6 @@ LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 3
 
 ## Waiting for a peer (I check only the fix diff)
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
-- Rules 405n: compare its final merge with a clean one.
 
 ## AGREED, waiting for their merge (owner's go in their session)
 rules script id lines 309a554240; one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP closing role LANDED on the IP branch 56d708c310 (live after DEF-40); IP row state 023114ad53; IP scope, zone and lease bce6068888 (follow-up read); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
