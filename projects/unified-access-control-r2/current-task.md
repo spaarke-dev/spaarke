@@ -19,7 +19,7 @@
 - None.
 
 ## Review queue, in order
-- Rules #4535 (414a): three tests asked at ec9c35c483; read the test diff and compare the master merge, then AGREE (local_40bb426b).
+- Rules #4535 (414a): AGREED 976cd36609; they merge when CI is clean (local_40bb426b), then the build 98 list.
 - Messaging #4501: CHANGES sent at 01ef302b72; read only the fix diff, then compare their master merge (local_200a8a1d).
 - IP last changed by, slice 1: AGREED 938fbb05d3; compare its landing merge; DEV step needs the owner's go and the full dry run first (local_81160a7a). Next from IP: the renewal landing head.
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
