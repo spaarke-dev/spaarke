@@ -323,60 +323,87 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         if (assignment.Audience != ThreadGrantAudience.DirectParticipants)
             return;
 
-        var threadId = assignment.ThreadId;
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            var (ordinary, owningTeam) = await ReadMessageOwnershipAsync(communicationId, threadId, ct);
-            if (!ordinary)
-                return;
-
-            // Direct-team owned (or that cannot be told): the message grant and the share job own its content rows.
-            if (owningTeam is { } team && await IsDirectMessageOwnerTeamAsync(team, ct) is not false)
-                return;
-
-            var (ownerColumn, ownerId) = owningTeam is { } ordinaryTeam
-                ? ("owningteam", ordinaryTeam)
-                : ("owninguser", await ReadMessageUserOwnerAsync(communicationId, ct));
-            var rows = ownerId == Guid.Empty ? [] : await ReadAttachmentRowsAsync(communicationId, ownerColumn, ownerId, ct);
-            var readers = (await _accessGrant.GetPrincipalAccessOrThrowAsync(MessageEntity, communicationId, ct))
-                .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser && (s.AccessRightsMask & ReadAccessMask) != 0)
-                .Select(s => s.Principal.Id)
-                .Distinct()
-                .ToList();
-            if (rows.Count == 0 || readers.Count == 0)
+            try
             {
-                _logger.LogError(
-                    "Message {CommunicationId} has attachments, but {Rows} of its attachment rows and {Readers} of its readers were " +
-                    "found; its files are shared with nobody (ThreadId={ThreadId}).", communicationId, rows.Count, readers.Count, threadId);
+                await GrantOrdinaryMessageAttachmentsAsync(communicationId, assignment.ThreadId, ct);
                 return;
             }
-
-            var granteesFor = await ClearAttachmentReadersAsync(communicationId, threadId, rows, readers, ct);
-
-            // The decisions above took reads of their own: a message re-owned meanwhile is its new owner's path to share.
-            if (!await DirectMessageParticipantShares.RowOwnedByAsync(
-                    _entityService, MessageEntity, communicationId, ownerId, "attachment grants", _logger, ct, ownerColumn))
+            catch (Exception ex) when (attempt < AttachmentGrantAttempts && !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    ex, "Message attachment grant faulted (attempt {Attempt}); trying again | CommunicationId={CommunicationId}, " +
+                    "ThreadId={ThreadId}", attempt, communicationId, assignment.ThreadId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Message attachment grant failed (non-fatal); its readers may be unable to open its files | " +
+                    "CommunicationId={CommunicationId}, ThreadId={ThreadId}", communicationId, assignment.ThreadId);
                 return;
-
-            foreach (var (table, rowId) in rows)
-                await GrantAttachmentRowAsync(communicationId, threadId, table, rowId, ownerColumn, ownerId, granteesFor(table, rowId), ct);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(
-                ex,
-                "Message attachment grant failed (non-fatal); its readers may be unable to open its files | " +
-                "CommunicationId={CommunicationId}, ThreadId={ThreadId}", communicationId, threadId);
+            }
         }
     }
 
-    /// <summary>#4501: the user that owns the message, or <see cref="Guid.Empty"/> when it is not user-owned or not found.</summary>
-    private async Task<Guid> ReadMessageUserOwnerAsync(Guid communicationId, CancellationToken ct)
+    /// <summary>One attempt of <see cref="GrantMessageAttachmentAccessAsync"/>. A fault before the row grants propagates (the caller
+    /// tries again: a user who already holds a share is not granted twice); each row grant settles its own faults.</summary>
+    private async Task GrantOrdinaryMessageAttachmentsAsync(Guid communicationId, Guid threadId, CancellationToken ct)
     {
-        var query = new QueryExpression(MessageEntity) { ColumnSet = new ColumnSet("owninguser"), TopCount = 1, NoLock = true };
+        var (ordinary, owningTeam) = await ReadMessageOwnershipAsync(communicationId, threadId, ct);
+        if (!ordinary)
+            return;
+
+        // Direct-team owned: the message grant and the share job own its content rows.
+        if (owningTeam is { } team)
+        {
+            var direct = await IsDirectMessageOwnerTeamAsync(team, ct);
+            if (direct == true)
+                return;
+            if (direct is null)
+                throw new InvalidOperationException("Whether the Direct message owner team owns the message could not be read.");
+        }
+
+        var ownerColumn = owningTeam is null ? "owninguser" : "owningteam";
+        var ownerId = await ReadMessageOwnerAsync(communicationId, ownerColumn, ct);
+        var rows = ownerId == Guid.Empty ? [] : await ReadAttachmentRowsAsync(communicationId, ownerColumn, ownerId, ct);
+        var readers = (await _accessGrant.GetPrincipalAccessOrThrowAsync(MessageEntity, communicationId, ct))
+            .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser && (s.AccessRightsMask & ReadAccessMask) != 0)
+            .Select(s => s.Principal.Id)
+            .Distinct()
+            .ToList();
+        if (rows.Count == 0 || readers.Count == 0)
+        {
+            _logger.LogError(
+                "Message {CommunicationId} has attachments, but {Rows} of its attachment rows and {Readers} of its readers were " +
+                "found; its files are shared with nobody (ThreadId={ThreadId}).", communicationId, rows.Count, readers.Count, threadId);
+            return;
+        }
+
+        var granteesFor = await ClearAttachmentReadersAsync(communicationId, threadId, rows, readers, ct);
+
+        // The decisions above took reads of their own: a message re-owned meanwhile is its new owner's path to share.
+        if (await ReadMessageOwnerAsync(communicationId, ownerColumn, ct) != ownerId)
+        {
+            _logger.LogWarning(
+                "Message {CommunicationId} changed owner before its files were shared; they are not shared here (ThreadId={ThreadId}).",
+                communicationId, threadId);
+            return;
+        }
+
+        foreach (var (table, rowId) in rows)
+            await GrantAttachmentRowAsync(communicationId, threadId, table, rowId, ownerColumn, ownerId, granteesFor(table, rowId), ct);
+    }
+
+    /// <summary>#4501: the id in <paramref name="ownerColumn"/> of the message, or <see cref="Guid.Empty"/> when it holds none or the
+    /// message is not found. A fault propagates.</summary>
+    private async Task<Guid> ReadMessageOwnerAsync(Guid communicationId, string ownerColumn, CancellationToken ct)
+    {
+        var query = new QueryExpression(MessageEntity) { ColumnSet = new ColumnSet(ownerColumn), TopCount = 1, NoLock = true };
         query.Criteria.AddCondition("sprk_communicationid", ConditionOperator.Equal, communicationId);
         return (await _entityService.RetrieveMultipleAsync(query, ct))?.Entities.FirstOrDefault()
-            ?.GetAttributeValue<EntityReference>("owninguser")?.Id ?? Guid.Empty;
+            ?.GetAttributeValue<EntityReference>(ownerColumn)?.Id ?? Guid.Empty;
     }
 
     /// <summary>#4501: the message's attachment rows and their document copies that have the message's owner. A fault propagates.</summary>

@@ -12,6 +12,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models;
@@ -308,6 +309,103 @@ public class MessageAttachmentAccessTests
         VerifyGrant(AttachmentSet, attachmentId, Sender, Times.Once());
     }
 
+    /// <summary>Would fail if a secure record's message had its files shared with thread participants: its readers are the record's
+    /// sharees.</summary>
+    [Fact]
+    public async Task GrantMessageAttachmentAccess_AMessageOwnedByTheSecureTeam_GrantsNothing()
+    {
+        await StoreAttachmentsAsync(MessageId, OrdinaryTeamId, "Contract.pdf");
+        OrdinaryMessageWorld(OrdinaryTeamId, Sender, Recipient);
+        var unit = Guid.NewGuid();
+        _entities
+            .Setup(s => s.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "businessunit"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity>
+            {
+                new("businessunit", unit) { ["name"] = SecureRecordOwnerTeam.DefaultBusinessUnitName },
+            }));
+        _entities
+            .Setup(s => s.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "team"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity>
+            {
+                new("team", OrdinaryTeamId)
+                {
+                    ["teamid"] = OrdinaryTeamId,
+                    ["name"] = SecureRecordOwnerTeam.DefaultOwnerTeamName,
+                    ["businessunitid"] = new EntityReference("businessunit", unit),
+                    ["isdefault"] = false,
+                    ["teamtype"] = new OptionSetValue(0),
+                },
+            }));
+
+        await DirectSut().GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        VerifyGrantCount(0);
+    }
+
+    /// <summary>Would fail if the owner were not read again after the decisions: a message re-owned meanwhile (here while the
+    /// visibility predicate answers) is its new owner's to share.</summary>
+    [Fact]
+    public async Task GrantMessageAttachmentAccess_AMessageReownedDuringTheDecision_GrantsNothing()
+    {
+        await StoreAttachmentsAsync(MessageId, CreatorOwned, "Contract.pdf");
+        OrdinaryMessageWorld(CreatorOwned, Sender, Recipient);
+        var users = new UserFlagDirectoryDouble().Internal(Sender);
+        users.Flags[Recipient] = true;
+        var visibility = new ExternalVisibilitySeamStub();
+        var asked = false;
+        AppOnlyExternalVisibility seam = (rows, ct) =>
+        {
+            asked = true;
+            _messageOwnerTeam = OrdinaryTeamId;
+            return visibility.Seam(rows, ct);
+        };
+
+        await DirectSut(users, Scopes(seam)).GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        asked.Should().BeTrue();
+        VerifyGrantCount(0);
+    }
+
+    /// <summary>Would fail if the Restricted bar were not asked for a reader flagged external: the visibility predicate alone reads
+    /// roots only, so it would show an unfiled Restricted message's files.</summary>
+    [Fact]
+    public async Task GrantMessageAttachmentAccess_ARestrictedMessage_GrantsAReaderFlaggedExternalNothing()
+    {
+        await StoreAttachmentsAsync(MessageId, CreatorOwned, "Contract.pdf");
+        OrdinaryMessageWorld(CreatorOwned, Sender, Recipient);
+        _messageAccessPermission = Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Restricted;
+        var users = new UserFlagDirectoryDouble().Internal(Sender);
+        users.Flags[Recipient] = true;
+
+        await DirectSut(users, Scopes(new ExternalVisibilitySeamStub().Seam))
+            .GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        VerifyGrantTo(Sender, Times.Exactly(2));
+        VerifyGrantCount(2);
+    }
+
+    /// <summary>Would fail if a passing fault of a read before the row grants left every file unshared (no job repeats this), or if a
+    /// lasting one threw into the send.</summary>
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(99, 0)]
+    public async Task GrantMessageAttachmentAccess_AFaultingMessageRead_IsTriedOnceMore_AndNeverThrows(int faults, int grants)
+    {
+        await StoreAttachmentsAsync(MessageId, CreatorOwned, "Contract.pdf");
+        OrdinaryMessageWorld(CreatorOwned, Sender);
+        var left = faults;
+        _shares
+            .Setup(g => g.GetPrincipalAccessOrThrowAsync("sprk_communication", MessageId, It.IsAny<CancellationToken>()))
+            .Returns(() => left-- > 0
+                ? Task.FromException<IReadOnlyList<DataversePrincipalAccess>>(new HttpRequestException("Test: throttled."))
+                : Task.FromResult<IReadOnlyList<DataversePrincipalAccess>>(
+                    [new DataversePrincipalAccess(DataversePrincipalRef.User(Sender), 1, DateTimeOffset.UtcNow)]));
+
+        await DirectSut().GrantMessageAttachmentAccessAsync(MessageId, ThreadAssignment.Direct(ThreadId));
+
+        VerifyGrantCount(grants);
+    }
+
     // ═══ NFR-01 (2): a record reader who is not a participant reads the rows through the impersonated thread read ═════════
 
     /// <summary>
@@ -429,8 +527,15 @@ public class MessageAttachmentAccessTests
 
     private void DirectTeamMessageWorld() => DirectTeamMessageWorld(DirectTeamId);
 
+    /// <summary>The team that owns the message now (<c>null</c>: its creator); a test re-owns it mid-grant.</summary>
+    private Guid? _messageOwnerTeam;
+
+    /// <summary>The message's own Access Permission (<c>null</c>: not set).</summary>
+    private int? _messageAccessPermission;
+
     private void DirectTeamMessageWorld(Guid? messageOwnerTeam)
     {
+        _messageOwnerTeam = messageOwnerTeam;
         // The thread: owned by the sender, shared to the recipient AND (anomalously) a third user.
         _entities
             .Setup(s => s.RetrieveAsync("sprk_communicationthread", ThreadId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -460,13 +565,15 @@ public class MessageAttachmentAccessTests
             {
                 var row = new Entity("sprk_communication", MessageId)
                 {
-                    [messageOwnerTeam is null ? "owninguser" : "owningteam"] = messageOwnerTeam is { } ownerTeam
+                    [_messageOwnerTeam is null ? "owninguser" : "owningteam"] = _messageOwnerTeam is { } ownerTeam
                         ? new EntityReference("team", ownerTeam)
                         : new EntityReference("systemuser", Creator),
                     ["sprk_sentby"] = new EntityReference("systemuser", Sender),
                     ["sprk_directrecipient"] = new EntityReference("systemuser", Recipient),
                     ["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", ThreadId),
                 };
+                if (_messageAccessPermission is { } permission)
+                    row[Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column] = new OptionSetValue(permission);
                 var projected = new Entity(row.LogicalName, row.Id);
                 foreach (var column in row.Attributes.Keys.Where(c => q.ColumnSet.AllColumns || q.ColumnSet.Columns.Contains(c)))
                     projected[column] = row[column];

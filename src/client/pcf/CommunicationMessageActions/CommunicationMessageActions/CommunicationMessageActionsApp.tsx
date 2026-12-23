@@ -208,6 +208,9 @@ export const CommunicationMessageActionsApp: React.FC<ICommunicationMessageActio
         const result = await sendCommunication(
           {
             to: payload.to,
+            cc: payload.cc,
+            bcc: payload.bcc,
+            subject: payload.subject,
             body: payload.body,
             bodyFormat: payload.bodyFormat === 'PlainText' ? 'text' : 'html',
             attachmentDocumentIds: payload.attachmentDocumentIds,
