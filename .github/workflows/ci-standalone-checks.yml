@@ -525,15 +525,20 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci
+            scripts/common
             tests/scripts
 
+      # Auth-V4-Operator-Script-Gates.Tests.ps1 (#4538): the secret-free gate in scripts/common and source guards
+      # on three operator scripts directly under scripts/ (cone mode includes a parent directory's files). `az` is
+      # replaced by a function; no Azure login, no network. A suite that does not load is counted in
+      # FailedContainersCount, not in FailedCount, so both are checked.
       - name: Pester
         shell: pwsh
         run: |
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -MinimumVersion 5.5.0
-          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1 -Output Detailed -PassThru
-          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
       # an unreadable diff fails closed (#1821). Temp git repos, no network. Also the fix-status column of the

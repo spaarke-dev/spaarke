@@ -7,6 +7,21 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-23 - PCF: one build and deploy procedure
+
+Root `CLAUDE.md` unchanged (0 bytes). Owner, 2026-12-23: "we need THE canonical approach".
+
+- **`pcf-deploy` is the only PCF procedure.** Three documents each held a full procedure and disagreed in nine places (bundle size, version locations, import command, `pac pcf push`, schema names, copy paths).
+- **`dataverse-deploy`** holds no PCF steps any more (795 to 294 lines; removed from the skill-length baseline). **`docs/guides/PCF-DEPLOYMENT-GUIDE.md`** is reference material only; its rules and nine-step workflow are gone, and the platform-library section moved there.
+- **Corrected against the 19 controls:** expected bundle size is the control's committed bundle (13 KB to 1.2 MB in the repo, not "400-600 KB"); the Solution copy of `ControlManifest.xml` is never hand-edited; a table gives each control's manifest location and solution name; Custom Page differences, orphaned-control and empty-solution fixes are in the skill.
+- Guides that told readers to run `pac pcf push` or carried their own steps now point to the skill. Enforced by: the `pac pcf push` permission rule (PR 4537); prose for the rest. Not verified by a real deploy.
+###### 2026-12-23 - Release coordinator; master check at push, PR and merge
+
+Root `CLAUDE.md` +385 bytes (§6: the last sentence now names the release coordinator).
+
+- **One session deploys** (owner, 2026-12-23): the release coordinator, a standing role with its own folder `projects/release-coordinator/` (rules, state, deploy log, lessons) and charter `docs/procedures/release-coordination.md`. It deploys dev on its own decision when the gates pass and the owning projects agree, rolls dev back when a read-back fails, coordinates merge flow and oversees CI. Production still needs the owner's go. Replaces uac-r2 as orchestrator in `dev-bff-deploy-coordination.md` (gate 1 is no longer a per-commit owner go), `master-deploy`, `bff-extensions.md` and FAILURE-MODES.
+- **`master-currency.py` fires on events**: before `gh pr create` it fetches master and denies the call from a branch 40 merges or 2 days behind; after `git push`, `gh pr create` and `gh pr merge` it says when the branch is behind. Enforced by: hook, 16 controls in `scripts/quality/tests/test_master_currency.py`.
+
 ###### 2026-12-23 - BFF size check in CI; production confirmation rules; Key Vault hold extended
 
 Root `CLAUDE.md` +440 bytes (one sentence in §16 for the new hook).

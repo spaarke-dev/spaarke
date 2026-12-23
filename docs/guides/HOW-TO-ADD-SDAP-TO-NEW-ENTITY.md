@@ -163,29 +163,15 @@ Build the updated PCF control and deploy to Dataverse.
 # Navigate to the PCF project (relative to repo root)
 cd src/client/pcf/UniversalQuickCreate
 
-# Build the control
-npm run build:prod
-
-# Dev loop only: pac pcf push. Releases go through /pcf-deploy (solution-ZIP import).
-pac pcf push --publisher-prefix sprk
+# Build and deploy: follow the pcf-deploy skill (.claude/skills/pcf-deploy/SKILL.md).
+# It is the only PCF deploy procedure. Never pac pcf push.
 ```
-
-> **Note:** Use the `/dataverse-deploy` skill (`pcf-deploy`) for the full deployment procedure including solution packaging.
 
 **Verification:**
 - Build should complete with no errors
 - Deploy should show "Solution Imported successfully"
 - Customizations are published automatically
 
-**Alternative - Manual Deployment:**
-If `pac pcf push` fails, use the solution file:
-```bash
-# Build solution package
-msbuild /t:Rebuild /p:Configuration=Release
-
-# Import via Power Apps
-# Solutions → Import → Select bin/Debug/UniversalQuickCreateSolution.zip
-```
 
 ---
 
@@ -441,8 +427,7 @@ If you need to rename an existing relationship to follow standard naming convent
 
 ```bash
 cd /c/code_files/spaarke/src/controls/UniversalQuickCreate
-npm run build
-pac pcf push --publisher-prefix sprk
+# Deploy through the pcf-deploy skill (.claude/skills/pcf-deploy/SKILL.md). Never pac pcf push.
 ```
 
 ---
@@ -540,8 +525,7 @@ File: src/controls/UniversalQuickCreate/UniversalQuickCreate/config/EntityDocume
 After making changes, build and deploy the PCF control:
 ```bash
 cd /c/code_files/spaarke/src/controls/UniversalQuickCreate
-npm run build
-pac pcf push --publisher-prefix sprk
+# Deploy through the pcf-deploy skill (.claude/skills/pcf-deploy/SKILL.md). Never pac pcf push.
 ```
 ```
 

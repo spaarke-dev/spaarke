@@ -26,6 +26,7 @@ using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Threads;
 using Sprk.Bff.Api.Tests.Services.Communication;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Communication;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using EA = Sprk.Bff.Api.Infrastructure.ExternalAccess;

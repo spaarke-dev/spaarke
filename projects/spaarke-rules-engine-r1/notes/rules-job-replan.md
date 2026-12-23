@@ -1,6 +1,6 @@
 # Rules engine job: re-plan of tasks 414, 415 and 416
 
-> Status: **uac-r2 agrees** (design review, 90b50925d5, 2026-12-23, with one change, made here). The owner has not yet approved the job, its identity, the store or the write cap. Nothing here is a security sign-off.
+> Status: **uac-r2 agrees** (design review, 90b50925d5, 2026-12-23, with one change, made here). **The owner approved** the job, its identity, the store and the write cap on 2026-12-23, and added a preview for restricted rights (§5, piece 414f), which uac-r2 has not reviewed yet.
 > Decided by the owner (2026-12-23): docket build and impact preview run outside the BFF (D-DK-19), in **the rules engine's own job**, not an extension of the onboarding import job.
 
 ## 1. Shape
@@ -62,7 +62,7 @@ These are **calculations from DEV prototype figures**, to be measured again on a
 | 10 rows/s | 6.1 h | 12.3 h |
 | 25 rows/s: proposed **upper limit** | 2.5 h | 4.9 h |
 
-**25 rows/s is a limit, not a promise.** One follow-up job on DEV handled about 15,000 changed rows an hour per table, and 25 rows/s would produce 90,000 (uac-r2; #4471 with #4449). Until that is solved the usable rate is about 4 rows/s, which misses the 8-hour target and spreads a build over two or more nights. The apply runs outside working hours, pauses on any 429, stops at the end of the window and resumes the next night.
+**25 rows/s is a limit, not a promise.** One follow-up job on DEV handled about 15,000 changed rows an hour per table, and 25 rows/s would produce 90,000 (uac-r2; #4471 with #4449). Until that is solved the usable rate is about 4 rows/s, which misses the 8-hour target and spreads a build over two or more nights. The apply runs at night and all day at weekends, pauses on any 429, stops at the end of the window and resumes the next night.
 
 **Alternative: the job writes the Tasks itself.** This takes the writes off the BFF's allowance, but the trust rule must accept a second identity, the ownership code must move to a shared library, and the job gets write access to events. Dataverse carries the same load either way. **Not recommended** unless the capped rate still affects users in the re-measurement.
 
@@ -77,11 +77,10 @@ These are **calculations from DEV prototype figures**, to be measured again on a
 | The approver's right at apply time, when nobody is signed in | uac-r2's three conditions for work done for a person who is not signed in (ruling 2026-12-11), asked about the approver's stored user id: **(1)** an enabled, real user, by `InternalShareEndpoints.ClassifyEligibility` (a disabled user, an application user or an unreadable flag names nobody); **(2)** Write on the right, by `CallerRecordAccessProbe.GetPrincipalRightsAppOnlyOrUnknownAsync`; **(3)** no No Access decision for that person on the right or on what it is filed under, by `SecureShareNoAccessGuard`. The non-secure part also needs the rules administrator privilege (`PrincipalHoldsPrivilegeAppOnlyOrUnknownAsync`). No answer to any of them counts as no: nothing is written for that right, and it stays listed. Reuse `RunOnBehalfOfResolver` and `NotificationRecipientAccess`, which combine these conditions on master; extend them to ask for Write (today both ask for Read), never a second evaluator. 416 first checks that the No Access guard knows what an IP right is filed under |
 | Exactly once, also against the engine's own runs | The same intent keys and atomic claims as every other engine write; no separate check |
 
-**For the owner**
-1. Approve the job, its read-only identity and its own storage account (ADR-052, ADR-028).
-2. Approve 25 rows/s as the upper limit, and the hours the apply may run. The usable rate depends on #4471.
-3. Approve the store and the retention of 30 and 90 days.
-4. **A rule change can go live without anyone having seen its effect on restricted rights,** because previews leave them out. Accept that for now, or add later a preview per restricted family for the people who can open it.
+**Owner's decisions (2026-12-23)**
+1. **Approved:** the job, its read-only identity, its own storage account, and results kept 30 days for previews and 90 for docket builds. Each deployment to DEV still needs its own go.
+2. **Approved:** at most 25 rows/s, at night and all day at weekends. The usable rate depends on #4471.
+3. **Restricted rights need a preview of their own before go-live.** The owner did not accept previews that leave them out. This is piece 414f, in R1.
 
 ## 6. Work, in order
 
@@ -89,11 +88,12 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 
 | Piece | What | Waits for |
 |---|---|---|
-| 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there | Nothing; can start now. One uac-r2 pass |
+| 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there. **Built 2026-12-23.** `RulesFor` (office, IP type, Action type) is replaced by `RulesForAction` (Action type, open blocks): a rule outside the office or IP type can still add a diagnostic, and versions of one key can differ in scope or trigger, so the narrower key changes plans. The golden suites and an ArchTest hold it | Nothing. One uac-r2 pass |
 | 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. Built, not deployed | 414a. One uac-r2 pass |
-| 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. Measure it | 414b; **the owner's approval (§5)**; a live IP fact source on master. Two passes |
+| 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. Measure it | 414b; a live IP fact source on master. Two passes |
 | 414d | Impact preview: evaluate old and new, compare, write files, resume after a kill | 414c |
 | 414e | BFF routes: start, stop, status, and the per-reader report | 414d. Two passes |
+| 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code | 414e. Before go-live. Two passes |
 | 415 | Docket build, evaluation half, as a second run type | 414c; onboarding 040, 056 and 063 on master. Two passes |
 | 416 | Reconciliation, approval and the capped apply in the BFF | 415, 417; 405n on master; onboarding 014, 015 and 016 on master; ADR-002 WP-7 amendment; #4471. Two passes |
 | New deploy task | Deploy the job to DEV. Task 707 covers only the BFF | 414e; owner's go through uac-r2 |

@@ -196,6 +196,78 @@ describe('ConversationView attach menu — from this computer', () => {
     await waitFor(() => expect(sendButton()).toBeEnabled());
   });
 
+  it('removing a file while it uploads frees Send at once, and discards the document when it arrives', async () => {
+    const { fetchMock, sends } = buildFetch(() => ok({ communicationId: 'c1' }));
+    let finish: (r: IUploadedLocalAttachment) => void = () => undefined;
+    const discard = jest.fn(async () => undefined);
+    const onUploadLocalAttachment = jest.fn(() => new Promise<IUploadedLocalAttachment>(resolve => (finish = resolve)));
+    renderBar({ authenticatedFetch: asFetch(fetchMock), onUploadLocalAttachment });
+
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'never mind the file');
+    await pickFiles(fileOf('Wrong.pdf', PDF));
+    await waitFor(() => expect(sendButton()).toBeDisabled());
+
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Wrong.pdf' }));
+    await waitFor(() => expect(sendButton()).toBeEnabled()); // the upload is still running
+
+    await userEvent.click(sendButton());
+    await waitFor(() => expect(sends).toHaveLength(1));
+    expect(sends[0]).toMatchObject({ body: 'never mind the file' });
+    expect(sends[0].attachmentDocumentIds).toBeUndefined();
+
+    await act(async () => finish({ documentId: 'doc-late', discard }));
+    await waitFor(() => expect(discard).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText('Wrong.pdf')).toBeNull();
+  });
+
+  it('a removed file whose upload then fails raises no error', async () => {
+    const { fetchMock } = buildFetch(() => ok({ communicationId: 'c1' }));
+    let fail: (e: Error) => void = () => undefined;
+    const onUploadLocalAttachment = jest.fn(
+      () => new Promise<IUploadedLocalAttachment>((_, reject) => (fail = reject))
+    );
+    renderBar({ authenticatedFetch: asFetch(fetchMock), onUploadLocalAttachment });
+
+    await pickFiles(fileOf('Wrong.pdf', PDF));
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove Wrong.pdf' }));
+    await act(async () => fail(new Error('storage is down')));
+    await flush();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('text typed while a send is in flight is kept, with the Internal Only choice it was typed under', async () => {
+    let answer: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (answer = resolve));
+    const sends: Record<string, unknown>[] = [];
+    const { fetchMock } = buildFetch(() => ok({ communicationId: 'c1' }));
+    const slow = jest.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST')
+        return (fetchMock as unknown as (u: string, i?: RequestInit) => Promise<unknown>)(url, init);
+      sends.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      if (sends.length === 1) await gate;
+      return ok({ communicationId: `c${sends.length}` });
+    });
+    renderBar({ authenticatedFetch: slow as unknown as ConversationViewProps['authenticatedFetch'] });
+
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    await userEvent.click(screen.getByText('Internal Only'));
+    await userEvent.type(box, 'first');
+    await userEvent.click(sendButton());
+    await waitFor(() => expect(sends).toHaveLength(1));
+    await userEvent.type(box, ' second');
+    await act(async () => answer());
+
+    await waitFor(() => expect(box).toHaveValue('second')); // the sent text is gone, the new text is not
+    await waitFor(() => expect(sendButton()).toBeEnabled());
+    await userEvent.click(sendButton());
+    await waitFor(() => expect(sends).toHaveLength(2));
+    expect(sends.map(s => [s.body, s.isInternalOnly])).toEqual([
+      ['first', true],
+      ['second', true],
+    ]);
+    await waitFor(() => expect(box).toHaveValue(''));
+  });
+
   it('an empty message with no attachment cannot be sent', async () => {
     const { fetchMock, sends } = buildFetch(() => ok({ communicationId: 'c1' }));
     renderBar({

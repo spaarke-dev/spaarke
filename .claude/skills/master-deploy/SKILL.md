@@ -1,6 +1,6 @@
 ---
 name: master-deploy
-description: Deploy every deployable surface (code pages, web resources, BFF API) to spaarkedev1 from one unified master HEAD after several PRs have merged. Run only in the deploy orchestrator session (docs/procedures/dev-bff-deploy-coordination.md); other sessions ask it for a deploy. Not for a single code page (use its Deploy-*.ps1), a BFF-only change (bff-deploy) or PCF controls (pcf-deploy).
+description: Deploy every deployable surface (code pages, web resources, BFF API) to spaarkedev1 from one unified master HEAD after several PRs have merged. Run only in the release coordinator session (docs/procedures/release-coordination.md); other sessions ask it for a deploy. Not for a single code page (use its Deploy-*.ps1), a BFF-only change (bff-deploy) or PCF controls (pcf-deploy).
 ---
 
 # Master Deploy
@@ -14,8 +14,8 @@ description: Deploy every deployable surface (code pages, web resources, BFF API
 ## Discipline (binding)
 
 1. **Master is the only deploy source for spaarkedev1 web resources.** No feature-branch deploys.
-2. **One session deploys: the deploy orchestrator** named in `docs/procedures/dev-bff-deploy-coordination.md` (its gates apply to the BFF row). Every other session opens its PR and asks the orchestrator; it does not deploy.
-3. **The orchestrator runs this skill once** after the last PR of a batch lands, to bring all surfaces back to a unified state.
+2. **One session deploys: the release coordinator** (`docs/procedures/release-coordination.md`; the gates of `docs/procedures/dev-bff-deploy-coordination.md` apply to the BFF row). Every other session opens its PR and asks the orchestrator; it does not deploy.
+3. **The coordinator runs this skill once** after the last PR of a batch lands, to bring all surfaces back to a unified state.
 4. **The skill is run autonomously.** No questions. Reasonable defaults. If a step fails, the skill recovers per the embedded failure-mode handlers, not by asking.
 
 ## What this skill deploys (canonical surface manifest)
