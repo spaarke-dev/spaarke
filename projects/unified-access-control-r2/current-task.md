@@ -16,18 +16,17 @@
 | **Uncommitted, not mine to touch** | See "Leave alone". |
 
 ## Agents running (2 of 2)
-- Rules 405b part 1 pass 1 (production code, b5a10e2ea5): agent `a15f3b8f6fbb8d946` running. Hold its result; pass 2 (tests) next. Send both to local_4d54f7e0.
 - Onboarding 4d-2 #4486, c498025e5c: the one pass, `a5ddb58a9632d9cfb`. Result to local_88c89de6 (AGREE for the exact SHA, or the list).
 
 ## Review queue, in order
-1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): pass 1 running, then pass 2; 408b waits for it.
+1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): pass 1 done, CHANGES, held in scratchpad `405b-pass1-findings.md`. **NEXT FREE SLOT: pass 2** (tests, guards, behaviour), then send both to local_4d54f7e0.
 2. **Rules 405c with IP PeriodStanding**, 37fcbddfa0 (contains IP 52ed27911a; export `r405cc`, `r405c-rules.diff`, `r405c-ip.diff`): two passes on this one head; start with DoNotRenewExecutionTests.RealStanding.cs.
 3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes (job logs read, clean). Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
 5. **Rules 405k**, 37fcbddfa0..c4406fc40d (`r405k.diff`, export still to make): one pass after 405c. Look at: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the two lower instruction levels in the fingerprint.
 6. **IP W3 expected row state**, 37fcbddfa0..11370648dc on `ip-r1/renewal-row-state` (`rrowstate.diff`, export still to make): read by me, no objection; one pass after 405c, beside 405k. Look at a create that committed but lost its answer on the final delivery, and the handler read failure. Result to local_81160a7a.
 7. **Rules 405i**, 37fcbddfa0..4ac972c75b (`r405i.diff`): source read, no objection; one pass after 405c, same agent as 405k. Not urgent.
-- **NEXT FREE SLOT: rules reader build #4487**, 7f1789af87, base 8cfee13198 (export `r4487` + `r4487.done`, `r4487.diff`): one pass. Source and CI job logs read, clean. The pass also checks the refusal to execute and the informational kinds everywhere a diagnostic is shown. Result to local_4d54f7e0.
+- Rules reader build #4487 (7f1789af87): the one pass is RUNNING. Result to local_4d54f7e0.
 - **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Logs read and clean: #4463, #4480, #4443, #4437; only #4460 fails.
 
 ## Waiting for a peer (I check only the fix diff)

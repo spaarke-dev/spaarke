@@ -2889,3 +2889,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 SWITCH-ON rows for `Rules:IpRenewals:Enabled`: the daily check that shows a missing period is live; 405o maps `ip_renewal.changed` to starting again, bounded, then a person sees it (tested); the rollback steps list runs that finished with a held renewal intent and start them again.
 - 2026-12-22 IP W3 row state: head now 11370648dc; a create whose answer is lost on the final delivery is a known limit under the rows above.
 - 2026-12-22 405o plan (from rules, via IP; not built): changed, busy, standing_pending and unavailable start again once a day, at most three times, shown to a person from the first repeat; with changed facts a check pass runs instead. Meets the bound asked for; check it in the 405o review, and the failed run code in 405l.
+- 2026-12-22 rules 405b part 1 pass 1 done: CHANGES, held for pass 2 (both go together). Reader build #4487 pass started.
