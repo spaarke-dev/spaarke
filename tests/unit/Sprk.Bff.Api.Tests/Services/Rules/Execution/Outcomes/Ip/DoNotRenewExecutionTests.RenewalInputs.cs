@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
@@ -301,17 +302,7 @@ public sealed partial class DoNotRenewExecutionTests
         var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
         await RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
         Finish("paid");
-        var action = path.Rig.Rows.Rows[EvaluationRig.ActionId];
-        action["sprk_eventtypecode"] = FeePaid;
-        action["sprk_basedate"] = new DateTime(2026, 12, 8);
-        action[EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue);
-        action[EngineEventColumns.RuleKey] = RuleKey;
-        action[EngineEventColumns.RuleVersion] = "1";
-        action[EngineEventColumns.ReleaseId] = "2027.Q1-draft2";
-        action[EngineEventColumns.ContentHash] = "sha256:abc";
-        action[EngineEventColumns.IntentKey] = CompletionActionKey.For(Right, FeePaid, 1);
-        action[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Right);
-        action[RunRecorder.CreatedByColumn] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+        var action = PaidAction(path);
         if (kind == "the source Action is there") // Dataverse empties the lookup when the row it names is deleted
             action[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.NewGuid());
         path.ChangeFacts = (read, facts) =>
@@ -334,6 +325,46 @@ public sealed partial class DoNotRenewExecutionTests
         OtherTasks().Should().Be(1);
         path.State.Status.Should().Be(gone ? RulesRunStatus.CompletedWithDiagnostics : RulesRunStatus.Completed);
         (path.State.Diagnostics ?? []).Any(d => d.Kind == RunDiagnostics.RenewalSupersededKind).Should().Be(gone);
+    }
+
+    /// <summary>The rig's Action as the engine's record that period 1 was paid.</summary>
+    private static Entity PaidAction(JobPath path)
+    {
+        var action = path.Rig.Rows.Rows[EvaluationRig.ActionId];
+        action["sprk_eventtypecode"] = FeePaid;
+        action["sprk_basedate"] = new DateTime(2026, 12, 8);
+        action[EngineEventColumns.Source] = new OptionSetValue(EngineEventColumns.EngineSourceValue);
+        action[EngineEventColumns.RuleKey] = RuleKey;
+        action[EngineEventColumns.RuleVersion] = "1";
+        action[EngineEventColumns.ReleaseId] = "2027.Q1-draft2";
+        action[EngineEventColumns.ContentHash] = "sha256:abc";
+        action[EngineEventColumns.IntentKey] = CompletionActionKey.For(Right, FeePaid, 1);
+        action[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Right);
+        action[RunRecorder.CreatedByColumn] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+        return action;
+    }
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-23) must-fire: with the renewal switch off a due Task closed as Completed gets no second Task: the evaluation of its completion Action plans the same period again and finds the closed Task")]
+    public async Task WhileTheSwitchIsOff_ACompletedDueTask_GetsNoSecondTask()
+    {
+        await ExecuteAsync(Ordinary(Plan(await ContentAsync())), Run, switchedOn: false);
+        var due = _world.Rows.Values.Single(r => MemberOf(r) == DueMember);
+        due[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: false);
+        PaidAction(path)[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Action);
+        Action.Should().NotBe(EvaluationRig.ActionId, "the test's premise: another Action made the Task");
+        _world.Entities.Setup(e => e.RetrieveAsync(EngineEventColumns.Table, Action, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity(EngineEventColumns.Table, Action) { [EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, Right) });
+
+        (await path.DeliverAsync(1)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.Executed!.Intents.Select(i => i.MemberKey).Should().Contain(DueMember, "the test's premise: IP was not told, so the same period is planned again");
+        _world.Renewals.Should().Be(0, "the switch is off");
+        Members().Should().Equal(DueMember);
+        _world.Rows.Values.Single(r => MemberOf(r) == DueMember).Should().BeSameAs(due);
+        path.State.Execution!.Intents!.Single(i => i.IntentId == path.Executed.Intents.Single(p => p.MemberKey == DueMember).IntentId).Should().Match<IntentOutcome>(i =>
+            i.State == nameof(IntentState.AlreadyApplied) && i.Code == ExecutorCodes.PeriodTaskExists && i.EventId == due.Id);
+        OtherTasks().Should().Be(1, "the rest of the plan runs");
     }
 
     // ── Another planner, another text (uac-r2 2026-12-23): #4382 stands above a new plan ──
