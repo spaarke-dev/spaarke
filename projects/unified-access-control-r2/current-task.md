@@ -19,7 +19,7 @@
 - IP last changed by, slice 1, at ff27cade44: one Opus pass (export `iplcb`, copy `iplcb-p1`); result to local_81160a7a. A guard for columns that become secured comes with the fixes.
 
 ## Review queue, in order
-- Rules #4525 (reminder routes): CHANGES sent at ad45e409ee (F1 external role, F2 restore refused, F3 two tests); I read only the fix diff, then AGREE (local_52bf83b9).
+- Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Messaging #4501: gap closed locally at 4ac97f8781; one Opus pass when the pushed head comes (local_200a8a1d).
 - Rules #4523 (408b B1): server side agreed; F1 client fix and two tests come with the 405c merge head; compare from ad7b695975, then AGREE (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed (its switch-off test exists) plus the same case through the real close route.
 - Ebilling #4506: CHANGES sent at 15fdecd24c (F1 import order, F2 conflict text, tests); one scoped pass if the import's order of writes changes (local_30cf05b5).
