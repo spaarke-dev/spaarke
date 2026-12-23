@@ -35,9 +35,10 @@ public interface ISearchIndexNameResolver
 public sealed class SearchIndexNameResolver : ISearchIndexNameResolver
 {
     // Source-entity columns. Internal (field-mapping-server-write-path-r1 tasks 015 and 041): the unified create drops a
-    // client's value for these columns (RecordTableRules), by these names; nothing on the server writes them.
-    internal const string LookupColumn = "sprk_ai_search_index";              // lookup on source entities (Matter/Project/Doc/...)
-    internal const string LegacyTextColumn = "sprk_searchindexname";          // deprecated text column on source entities
+    // client's value for these columns (RecordTableRules), by these names; nothing on the server writes them. Data-onboarding
+    // task 015 slice 4c: both are the shared constants (RecordColumnSets.SearchIndexColumns), which the bulk path's row 9 reads.
+    internal const string LookupColumn = Spaarke.Dataverse.Invariants.RecordColumnSets.SearchIndexLookupColumn;          // lookup on source entities (Matter/Project/Doc/...)
+    internal const string LegacyTextColumn = Spaarke.Dataverse.Invariants.RecordColumnSets.SearchIndexLegacyTextColumn;  // deprecated text column on source entities
 
     private readonly AiSearchOptions _aiSearchOptions;
 

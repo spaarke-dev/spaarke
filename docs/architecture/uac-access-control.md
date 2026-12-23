@@ -125,7 +125,7 @@ Actual level → effective-rights mapping per `ExternalCallerContext.ToAccessRig
 
 ## Parents and Children — How Inheritance Works (FR-26/FR-27; task 058, recorded at 090)
 
-**Two kinds of record.** `Services/Dataverse/CoreAncestorResolver.cs` holds the taxonomy, pinned literally by test on both
+**Two kinds of record.** `src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs` holds the taxonomy (the BFF's `CoreAncestorResolver` members are those lists), pinned literally by test on both
 sides (`Taxonomy_MatchesTheTypeScriptSide`; TypeScript `CORE_RECORD_ENTITIES` / `CHILD_RECORD_ENTITIES` in
 `src/client/shared/Spaarke.UI.Components/src/services/PolymorphicResolverService.ts`):
 

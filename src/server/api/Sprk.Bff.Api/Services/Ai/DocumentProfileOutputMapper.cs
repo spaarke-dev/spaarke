@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Access;
@@ -34,7 +35,11 @@ namespace Sprk.Bff.Api.Services.Ai;
 /// relocation column (<c>sprk_graphitemid</c>, <c>sprk_graphitemidbound</c>, ...), a link source, the owner, an unknown
 /// name. A key is mapped only in its plain form (a case or surrounding-whitespace variant of a listed column, written under
 /// the listed name); an <c>@odata.bind</c> or <c>_{column}_value</c> form is dropped even when it names a listed column.
-/// Each key is first asked the app-only refusal the generic writers ask
+/// Each key is trimmed and classified once (<see cref="ServerOwnedColumnRule.TryNormalizeWellFormedColumn"/>); a key that is
+/// still malformed (inner whitespace, a non-ASCII character, an <c>@</c> suffix other than <c>@odata.bind</c>) is dropped with
+/// <see cref="InheritedAccessPermission.ColumnKeyMalformedReasonCode"/> and is never logged, only counted (task 015 slice 4b
+/// commit 3). Every other key is then asked the app-only refusal the generic writers ask, under its classified column (for a
+/// listed column, the listed name it is written under; never the model's own key)
 /// (<see cref="InheritedAccessPermission.RefuseAppOnlyWrite"/>: a document's Access Permission and own-narrowing record,
 /// task 189, its D7 link columns, task 188, and its BFF-owned pointer, relocation, file-path and email-archive columns,
 /// #2240). No listed column is one it refuses, so today it drops nothing the list
@@ -123,23 +128,39 @@ public static class DocumentProfileOutputMapper
         // #2239: the profile columns a key has already named (the first one is mapped; later ones are dropped).
         var claimedColumns = new HashSet<string>(StringComparer.Ordinal);
 
+        // Task 015 slice 4b commit 3: the malformed keys dropped so far. A malformed key is never logged: the Warning lists a
+        // numbered placeholder for it, so the count stays right and no model text reaches the log.
+        var malformedKeys = 0;
+
         foreach (var prop in root.EnumerateObject())
         {
             var kind = prop.Value.ValueKind;
 
-            // Asked per key, as Repair's mapping asks it, so every refused key is dropped and the rest is still mapped.
-            // Redundant with the list below today (no listed column is refused); kept for its reason codes and in case
-            // the list is ever widened by mistake.
-            if (InheritedAccessPermission.RefuseAppOnlyWrite(ExternalDocumentNarrowing.DocumentTable, [prop.Name]) is { } refusal)
+            // Task 015 slice 4b commit 3 (uac-r2): the model key is trimmed (a surrounding-whitespace variant of a listed column
+            // is mapped, as before), then classified once. A key that is still not a well-formed write key (inner whitespace, a
+            // non-ASCII character, an @ suffix other than @odata.bind, no column) is dropped with the shared rule's code.
+            var trimmedKey = prop.Name.Trim();
+            if (!ServerOwnedColumnRule.TryNormalizeWellFormedColumn(trimmedKey, out var column))
             {
-                // The normalized name is one of the refusal's own constants, never model text.
-                droppedKeys.Add(SecureRootInheritance.NormalizeColumn(prop.Name));
-                dropCodes.Add(refusal.RefusalCode ?? InheritedAccessPermission.AppOnlyDocumentWriteReasonCode);
+                droppedKeys.Add($"(malformed key {++malformedKeys})");
+                dropCodes.Add(InheritedAccessPermission.ColumnKeyMalformedReasonCode);
                 continue;
             }
 
-            var column = SecureRootInheritance.NormalizeColumn(prop.Name);
-            var plainForm = string.Equals(prop.Name.Trim(), column, StringComparison.OrdinalIgnoreCase);
+            var plainForm = string.Equals(trimmedKey, column, StringComparison.OrdinalIgnoreCase);
+            var listed = plainForm && ProfileColumns.Contains(column);
+
+            // Asked per key, as Repair's mapping asks it, so every refused key is dropped and the rest is still mapped. Never with
+            // the model's key: a listed column is asked under its LISTED name, the name it is written under (uac-r2); any other
+            // key under its classified column, only to give the drop its reason code (it is never written). No listed column is
+            // refused today; kept for its reason codes and in case the list is ever widened by mistake.
+            if (InheritedAccessPermission.RefuseAppOnlyWrite(ExternalDocumentNarrowing.DocumentTable, [column], logger: logger) is { } refusal)
+            {
+                // A refused column is a member of the refusal's own sets, never free model text.
+                droppedKeys.Add(column);
+                dropCodes.Add(refusal.RefusalCode ?? InheritedAccessPermission.AppOnlyDocumentWriteReasonCode);
+                continue;
+            }
 
             // #2239: a computed column named by the model is skipped quietly; the mapper sets it below.
             if (plainForm && ComputedColumns.Contains(column))
@@ -149,7 +170,7 @@ public static class DocumentProfileOutputMapper
 
             // Fail closed: only a listed profile column, in its plain form, is mapped, under its listed name. A form the
             // normalization collapses (@odata.bind, _x_value) is dropped, since the writer would use the raw key.
-            if (!ProfileColumns.Contains(column) || !plainForm)
+            if (!listed)
             {
                 droppedKeys.Add(WarningKey(prop.Name));
                 dropCodes.Add(NotProfileColumnReasonCode);

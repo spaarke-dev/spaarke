@@ -105,6 +105,16 @@ internal static class IntentText
             + (task.TaskClass is { } taskClass ? ", " + ExplanationFormat.TaskClass(taskClass) : string.Empty)
             + (task.ClosureGroup is null ? string.Empty : ", closure group " + task.ClosureGroup)
             + (task.BlockId is null ? string.Empty : ", block " + task.BlockId));
+        if (task.Alternative is { } alternative)
+        {
+            lines.Add(AlternativeLine(alternative), 1);
+        }
+
+        if (task.ClosedOutcome is { } closed)
+        {
+            lines.Add("Created already closed as " + ExplanationFormat.Outcome(closed) + ", to record the decision: nobody has to act on it", 1);
+        }
+
         if (task.CloseMode is { } closeMode)
         {
             lines.Add("Close mode: " + ExplanationFormat.CloseMode(closeMode, null), 1);
@@ -121,6 +131,16 @@ internal static class IntentText
             lines.Add("Reminders: " + task.Reminders, 1);
         }
     }
+
+    /// <summary>Which of the period's two alternatives the Task is, and when it is the one created (task 405c). The first line under the Task, so a cut explanation keeps it.</summary>
+    private static string AlternativeLine(PlanAlternative alternative) => alternative switch
+    {
+        PlanAlternative.DoNotPayRecord =>
+            "One of two possibilities for this period: created only if the IP record confirms that the renewal is abandoned. If the IP record does not confirm it, the open Tasks are created instead. If the period is already finished in the IP record, neither is created",
+        PlanAlternative.OpenTasks =>
+            "One of two possibilities for this period: created if the IP record does not confirm that the renewal is abandoned. If the IP record confirms it, the closed do-not-pay record is created instead. If the period is already finished in the IP record, neither is created",
+        _ => throw new ExplanationException("The alternative is not one of DoNotPayRecord or OpenTasks."),
+    };
 
     /// <summary>
     /// The due date and, when the intent carries the roll data, the roll as a sentence: "Due Monday 1 Mar 2027. Computed 28 Feb 2027,
@@ -204,7 +224,12 @@ internal static class IntentText
             PlanDiagnosticKind.OutsideCalendarCoverage => "Outside calendar coverage",
             PlanDiagnosticKind.ContentDefect => "Content defect",
             PlanDiagnosticKind.NotStarted => "Not started (information only, not for review)",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect or NotStarted."),
+            PlanDiagnosticKind.ScopeOff => "Renewal planning is off (information only, not for review)",
+            PlanDiagnosticKind.Abandoned => "Renewals ended by an abandoned period (information only, not for review)",
+            PlanDiagnosticKind.SeriesComplete => "Renewal series complete (information only, not for review)",
+            PlanDiagnosticKind.OutsideRuleRange => "Outside the dates of the rule (information only, not for review)",
+            PlanDiagnosticKind.RuleNotMatched => "Rule does not apply (information only, not for review)",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange or RuleNotMatched."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")

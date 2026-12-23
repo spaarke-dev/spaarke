@@ -18,10 +18,19 @@ public class RunDiagnosticsTests
     }
 
     [Fact]
-    public void NotStarted_is_informational_and_the_other_kinds_ask_for_review()
+    public void The_kinds_that_say_nothing_is_due_are_informational_and_the_other_kinds_ask_for_review()
     {
-        RunDiagnostics.SeverityOf(PlanDiagnosticKind.NotStarted).Should().Be(RunDiagnosticSeverity.Info);
-        foreach (var kind in Enum.GetValues<PlanDiagnosticKind>().Where(k => k != PlanDiagnosticKind.NotStarted))
+        PlanDiagnosticKind[] decided =
+        [
+            PlanDiagnosticKind.NotStarted, PlanDiagnosticKind.ScopeOff, PlanDiagnosticKind.Abandoned,
+            PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched,
+        ];
+        foreach (var kind in decided)
+        {
+            RunDiagnostics.SeverityOf(kind).Should().Be(RunDiagnosticSeverity.Info, "a decision that nothing is planned is not a problem to review: " + kind);
+        }
+
+        foreach (var kind in Enum.GetValues<PlanDiagnosticKind>().Except(decided))
         {
             RunDiagnostics.SeverityOf(kind).Should().Be(RunDiagnosticSeverity.Review, kind.ToString());
         }

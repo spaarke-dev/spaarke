@@ -217,7 +217,8 @@ public partial class RouteAuthorizationGuardTests
             + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
             + "sprk_events, taskId) (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), the bulk close asks the same decision "
             + "(DecideRouteRecordAsync) per item in its handler (HandlerDecisions), and a close that closes firstCompletes siblings asks it for every sibling too "
-            + "(spaarke-rules-engine-r1 task 409a; the confirm is task 409b: one held item, no siblings, the origin check before the right check). "
+            + "(spaarke-rules-engine-r1 task 409a; the confirm is task 409b: one held item, no siblings, the source Action check, then the origin check, then the right check). "
+            + "Every close, bulk item and confirm also asks it for the row's source Action, before the origin check (task 409c: an absent Action, no Read, no Write or a fault is one 403). "
             + "401/403/404 proven by tests/integration/auth/Rules/ClosureAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesTimelineEndpoints.cs", Scope.GroupGated,
             "/api/rules/rights/{id}/timeline and /api/rules/families/{id}/timeline — read-only, under the /api/rules group (signed-in), internal users only (AddEndpointFilter(RequireInternalCallerAsync), the shared uac-r2 filter: a contact, an external or a lookup fault is a 403 before anything is read; TimelineAuthTests must-fire). The right is then read AS THE CALLER, with no "
@@ -432,7 +433,9 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Finance/RateCardImportEndpoints.cs", Scope.RouteLevelGate,
             "/api/finance/ratecards/* (ebilling-r1 task 078, FR-29) -- rate card and timekeeper workbook template, import and publish. "
             + "Each route declares the Dataverse table privileges the caller must hold (AddFinanceAuthorizationFilter, D-76, fail closed), "
-            + "plus a Read check on any matter, project or work assignment the card is scoped to; the eBilling kill switch runs after it."),
+            + "then the eBilling kill switch, then the caller's rights on the card's place: import asks Read on the Procedure Version and Write on "
+            + "the Procedure it belongs to (read from the stored row; a missing or unreadable version is one 404); publish asks Write on the "
+            + "Procedure of the card's version, which the write then re-checks. Nobody is asked for Write on the version (ISS-082, ISS-084)."),
         new GovernedFile("Api/Finance/RuleSetEndpoints.cs", Scope.RouteLevelGate,
             "/api/finance/rulesets/* (ebilling-r1 task 076, FR-28) -- list / read a rule set with its rules, "
             + "edit / accept / reject a rule, publish, assign, visibility. Task 116 RETIRED POST / (create from a source document) and POST "
@@ -454,14 +457,14 @@ public partial class RouteAuthorizationGuardTests
             + "sprk_policy; POST .../retire -- the same plus Write on sprk_policy. Task 116 adds two routes in this file (the count of endpoint "
             + "files is unchanged): POST .../versions/{versionId}/draft -- BillingAdminAuthorization.DraftProcedureVersion: Write on the Procedure "
             + "(Record path) plus DraftRules() (Write on sprk_ruleset, Create on sprk_policy and sprk_policyversion) plus DecideRule()'s privileges "
-            + "(what a reject of the drafts needs), no Delete check (EB-D-216); then, in the handler, the version's own Read and Write (K1), and "
+            + "(what a reject of the drafts needs), no Delete check (EB-D-216); then, in the handler, Read on the version and Write on its Procedure (K1; ISS-082), and "
             + "BEFORE any read of draft state the reject route's two caller checks on the version's rule set, by the same bodies its filters run: "
             + "RuleSetEndpoints.CallerAccessToTheRuleSetRefusalAsync (Read on the set, answered as the missing-version 404, its record when "
             + "record-scoped) and BillingAdminAuthorization.CallerRightsOnTheRuleSetsProcedureRefusalAsync (Write on its Procedure, 403) "
             + "(EB-D-216a: row-level rights on draft rows are not the gate). A superseded draft outside the checked set or version is 409 "
             + "ruleset.redraft_scope_mismatch, nothing written; the route holds the drafting job's per-version lock around plan, deactivate and "
             + "queue (409 ruleset.drafting_in_progress when a run holds it), and the application deactivates the drafts all or none; PUT .../versions/{versionId}/file "
-            + "-- WriteProcedure, then the file store's own step 0 and the caller's Write on the version (UploadForCallerAsync). On both, a version of "
+            + "-- WriteProcedure, then the file store's own step 0 and the caller's right to change the version (UploadForCallerAsync; ISS-082). On both, a version of "
             + "another Procedure is the unknown-id 404. The eBilling kill switch runs after it."),
         new GovernedFile("Api/Finance/ProcedureAssignmentEndpoints.cs", Scope.RouteLevelGate,
             "POST /api/finance/{matters|projects|workassignments}/{recordId}/procedure-assignments and .../rule-overrides/exclude (ebilling-r1 "

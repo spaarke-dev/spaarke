@@ -96,7 +96,7 @@ public class ReconciledEmailFilingTests
                 Dataverse.Object, Dataverse.Object, mapper, CoreAncestorResolverFixtures.Inert(), Ownership,
                 NullLogger<IncomingAssociationResolver>.Instance, Threads.Object);
             var capture = new EmailUploadCaptureService(
-                Dataverse.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), Ownership,
+                Dataverse.Object, resolver, EmailCaptureEnrichmentQueue.Accepting(), EmailCaptureEnrichmentQueue.NoScope, Ownership,
                 NullLogger<EmailUploadCaptureService>.Instance, Threads.Object, Grants.Object);
 
             // The reconciler's share mirror and descendant pass run over loose doubles; it never throws by contract.

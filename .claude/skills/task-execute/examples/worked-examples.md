@@ -82,5 +82,5 @@ Claude:
 
    Next: Step 6 - Add dark mode support
 
-   Ready to continue?"
+   Continuing with Step 6."
 ```

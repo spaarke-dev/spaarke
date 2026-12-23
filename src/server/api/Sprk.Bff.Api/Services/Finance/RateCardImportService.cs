@@ -15,7 +15,7 @@ namespace Sprk.Bff.Api.Services.Finance;
 /// What the caller asked to import (ebilling-r1 085, model 7.2): the card is created under <see cref="ProcedureVersionId"/> (a Draft version of a
 /// Rate card Procedure) and takes its firm from that Procedure. <see cref="FirmId"/> is optional; when given it must be that firm. Server-derived
 /// fields (<see cref="CallerObjectId"/>, <see cref="Caller"/> and <see cref="CallerBearerToken"/>) never come from the request body; the last two
-/// are what the file store asks step 0 and the caller's own Write on the version with (task 116).
+/// are what the file store asks step 0 and the caller's own right to change the version with (task 116, ISS-082).
 /// </summary>
 public sealed record RateCardImportRequest(
     Guid? FirmId, string Name, Guid ProcedureVersionId, Guid? CallerObjectId, ClaimsPrincipal Caller, string? CallerBearerToken);
@@ -86,7 +86,7 @@ public sealed class RateCardOutcome<T> where T : class
 /// <para><b>Server-side owner (ADR-002).</b> Manual edits on the model-driven forms bypass the BFF, so publish re-checks the effective-date
 /// overlap rule against the rows as they are now; publish is the one place that sets <c>Published</c>. Nothing is in force before it.</para>
 /// <para><b>Source workbook (task 116, model 7.2 and 12).</b> Stored as the Procedure Version's source file through
-/// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's own Write on the version, the owner, then the earlier source file
+/// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's own right to change the version, the owner, then the earlier source file
 /// Removed), AFTER the card, its rates and the timekeepers. A refused or failed file write removes the rows this import created. The card
 /// has no source-document lookup; its workbook is the version's file.</para>
 /// <para><b>Keyed to a Procedure Version (085, EB-D-148, D-120).</b> A card belongs to a Procedure Version, not to a core record: the import
@@ -117,6 +117,8 @@ public class RateCardImportService
     internal const string CodeNotFound = "ratecard.not_found";
     internal const string CodeNotDraft = "ratecard.not_draft";
     internal const string CodeVersionChanged = "ratecard.version_changed";
+    internal const string CodeVersionRetired = "ratecard.version_retired";
+    internal const string CodeChanged = "ratecard.changed";
     internal const string CodeOverlap = "ratecard.publish_invalid";
     internal const string CodeImportFailed = "ratecard.import_failed";
     internal const string CodeProcedureVersionInvalid = "ratecard.procedure_version_invalid";
@@ -565,12 +567,19 @@ public class RateCardImportService
     /// <c>RequireWriteOnTheCardsProcedure</c>). It is required: the card is read again here, before any write, and a card that now names
     /// another version (or none) is refused 409 <c>ratecard.version_changed</c>, so the Procedure checked is the Procedure published to, on
     /// every path.
+    /// <para><b>The version's state (ISS-084).</b> A card is published on a Draft, Active or Superseded version; any other state (Retired, or a
+    /// version that is gone or has no status) is refused 409 <c>ratecard.version_retired</c>. Active and Superseded are allowed because both stay
+    /// in force for their own window and a version can be published while its card is still a Draft: refusing them would leave that version with
+    /// no rates and no way to give it any. The caller holds Write on the Procedure, the right that puts a version in force. Two Published cards
+    /// that disagree are never guessed between (<see cref="Resolution.RateCardResolver"/> answers Ambiguous).</para>
+    /// <para><b>The last write is conditional</b> on the card's row version as read here: a card changed in between is refused 409
+    /// <c>ratecard.changed</c> and stays as the other writer left it. Timekeepers already approved stay approved, as after any partial failure.</para>
     /// </summary>
     public virtual async Task<RateCardOutcome<RateCardPublishResult>> PublishAsync(Guid rateCardId, Guid expectedVersionId, CancellationToken ct)
     {
         var cards = await _entities.RetrieveMultipleAsync(new QueryExpression(RateCardEntity)
         {
-            ColumnSet = new ColumnSet("statuscode", "sprk_firm", "sprk_procedureversion"),
+            ColumnSet = new ColumnSet("statuscode", "sprk_firm", "sprk_procedureversion", "versionnumber"),
             Criteria = { Conditions = { new ConditionExpression("sprk_ratecardid", ConditionOperator.Equal, rateCardId) } },
             TopCount = 1,
         }, ct);
@@ -591,6 +600,27 @@ public class RateCardImportService
         {
             return RateCardOutcome<RateCardPublishResult>.Refused(
                 StatusCodes.Status409Conflict, CodeNotDraft, "Only a Draft rate card can be published.");
+        }
+
+        // Before any write: without it the last write could not be conditional.
+        var cardRowVersion = card.RowVersion
+            ?? (card.GetAttributeValue<long?>("versionnumber") is { } number ? number.ToString(CultureInfo.InvariantCulture) : null);
+        if (string.IsNullOrWhiteSpace(cardRowVersion))
+        {
+            throw new InvalidOperationException($"Rate card {rateCardId} was read without a row version, so it cannot be published conditionally.");
+        }
+
+        var version = (await _entities.RetrieveMultipleAsync(new QueryExpression(ProcedureEntity.VersionEntity)
+        {
+            ColumnSet = new ColumnSet(ProcedureEntity.VersionStatusColumn),
+            Criteria = { Conditions = { new ConditionExpression(ProcedureEntity.VersionEntity + "id", ConditionOperator.Equal, expectedVersionId) } },
+            TopCount = 1,
+        }, ct)).Entities.FirstOrDefault();
+        if (version?.GetAttributeValue<OptionSetValue>(ProcedureEntity.VersionStatusColumn)?.Value
+            is not (ProcedureEntity.VersionStatusDraft or ProcedureEntity.VersionStatusActive or ProcedureEntity.VersionStatusSuperseded))
+        {
+            return RateCardOutcome<RateCardPublishResult>.Refused(
+                StatusCodes.Status409Conflict, CodeVersionRetired, "The rate card's Procedure Version is retired; nothing was published.");
         }
 
         var rateRows = await _entities.RetrieveMultipleAsync(new QueryExpression(RateEntity)
@@ -657,11 +687,20 @@ public class RateCardImportService
             await _entities.BulkUpdateAsync(TimekeeperEntity, chunk.ToList(), ct);
         }
 
-        await _entities.UpdateAsync(RateCardEntity, rateCardId, new Dictionary<string, object>
+        try
         {
-            ["statecode"] = new OptionSetValue(0),
-            ["statuscode"] = new OptionSetValue(CardPublished),
-        }, ct);
+            await _entities.UpdateIfRowVersionMatchesAsync(RateCardEntity, rateCardId, cardRowVersion, new Dictionary<string, object>
+            {
+                ["statecode"] = new OptionSetValue(0),
+                ["statuscode"] = new OptionSetValue(CardPublished),
+            }, ct);
+        }
+        catch (System.Data.DBConcurrencyException)
+        {
+            _logger.LogWarning("Rate card {RateCardId} changed while it was being published; not published", rateCardId);
+            return RateCardOutcome<RateCardPublishResult>.Refused(
+                StatusCodes.Status409Conflict, CodeChanged, "The rate card was changed while it was being published. It was not published; check it and try again.");
+        }
 
         _logger.LogInformation("Rate card {RateCardId} published; {Approved} timekeepers approved", rateCardId, approvals.Count);
         return RateCardOutcome<RateCardPublishResult>.Done(new RateCardPublishResult(rateCardId, "Published", approvals.Count));

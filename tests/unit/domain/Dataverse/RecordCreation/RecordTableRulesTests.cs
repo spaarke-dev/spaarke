@@ -314,7 +314,7 @@ public class RecordTableRulesTests
     {
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob",
-                "sprk_rulesimulation", "sprk_notificationoutbox");
+                "sprk_rulesimulation", "sprk_docketreminder", "sprk_notificationoutbox");
     }
 
     [Fact]
@@ -397,7 +397,7 @@ public class RecordTableRulesTests
             .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
-                "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
+                "sprk_docketreminder", "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");
@@ -824,6 +824,40 @@ public class RecordTableRulesTests
     [InlineData("not_registered", "sprk_corerecordid")]
     [InlineData(null, "sprk_corerecordid")]
     public void RefuseFixedAfterCreateColumns_AnotherColumn_OrAnotherTable_IsNotRefused(string? table, string key) =>
+        RecordTableRules.RefuseFixedAfterCreateColumns(table, [key]).Should().BeNull();
+
+    /// <summary>
+    /// The record number (<see cref="RecordTableRule.AutonumberColumn"/>), filled by the platform at create, is fixed after create
+    /// on every generic update path, in any key form (must fire). MUTATION: dropping the AutonumberColumn arm lets each through.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matternumber")]
+    [InlineData("sprk_project", "SPRK_ProjectNumber")]
+    [InlineData("sprk_event", " sprk_eventnumber ")]
+    [InlineData("sprk_budget", "sprk_budgetnumber")]
+    [InlineData(" SPRK_Matter ", "_sprk_matternumber_value")]
+    public void RefuseFixedAfterCreateColumns_TheRecordNumber_IsRefused(string table, string key)
+    {
+        var refusal = RecordTableRules.RefuseFixedAfterCreateColumns(table, ["sprk_description", key]);
+
+        refusal.Should().NotBeNull();
+        refusal!.RefusalCode.Should().Be(RecordTableRules.FixedAfterCreateReasonCode);
+        refusal.Reason.Should().EndWith("cannot be changed");
+    }
+
+    /// <summary>Every table with a record number refuses it after create: the set is the registry's, not a list here.</summary>
+    [Fact]
+    public void RefuseFixedAfterCreateColumns_EveryAutonumberColumn_IsRefused() =>
+        RecordTableRules.All.Where(r => r.AutonumberColumn is not null)
+            .Where(r => RecordTableRules.RefuseFixedAfterCreateColumns(r.Table, [r.AutonumberColumn!]) is null)
+            .Select(r => r.Table).Should().BeEmpty();
+
+    /// <summary>Must not fire: another table's number column, and the number's own table with other columns only.</summary>
+    [Theory]
+    [InlineData("sprk_todo", "sprk_matternumber")]
+    [InlineData("sprk_matter", "sprk_projectnumber")]
+    [InlineData("sprk_matter", "sprk_mattername")]
+    public void RefuseFixedAfterCreateColumns_NotTheTablesNumber_IsNotRefused(string table, string key) =>
         RecordTableRules.RefuseFixedAfterCreateColumns(table, [key]).Should().BeNull();
 
     [Fact]

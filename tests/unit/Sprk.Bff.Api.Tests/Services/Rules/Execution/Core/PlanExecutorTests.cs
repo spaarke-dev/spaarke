@@ -369,6 +369,63 @@ public sealed class PlanExecutorTests
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────
 
+    // ── Stored plans of a later build (tests/fixtures/rules-plans) ──
+
+    [Theory(DisplayName = "A plan with either member of a later build is refused by the executor itself: nothing claimed, nothing applied")]
+    [InlineData(StoredPlanFixtures.Case.Both)]
+    [InlineData(StoredPlanFixtures.Case.AlternativeOnly)]
+    [InlineData(StoredPlanFixtures.Case.ClosedOutcomeOnly)]
+    public async Task APlanThatNeedsANewerBuild_IsNotExecuted(StoredPlanFixtures.Case held)
+    {
+        var handler = new RecordingHandler(IntentKind.CreateTask);
+        var plan = StoredPlanFixtures.DoNotRenew(held);
+
+        var result = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Failed);
+        result.Code.Should().Be(ExecutorCodes.PlanNeedsNewerBuild);
+        result.Intents!.Select(o => o.State).Should().HaveCount(plan.Intents.Count).And.OnlyContain(s => s == nameof(IntentState.NotReached));
+        _store.Rows.Should().BeEmpty();
+        handler.Applied.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "A plan whose only new content is a diagnostic kind is executed: every Task of its block is claimed once")]
+    [MemberData(nameof(StoredPlanFixtures.DiagnosticsOnly), MemberType = typeof(StoredPlanFixtures))]
+    public async Task APlanWithANewDiagnosticKind_IsExecuted(string fixture)
+    {
+        var handler = new RecordingHandler(IntentKind.CreateTask);
+        var plan = PlanJson.Parse(StoredPlanFixtures.Json(fixture));
+
+        var result = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        _store.Rows.Keys.Should().BeEquivalentTo(plan.Intents.Select(i => i.IntentId));
+        handler.Applied.Should().Equal(plan.Intents.Where(i => i.Gate == ContentGate.Auto).Select(i => i.IntentId));
+    }
+
+    [Theory(DisplayName = "405f: standingDecision changes nothing this build does with a plan: it is executed as the same plan without it")]
+    [MemberData(nameof(StoredPlanFixtures.StandingDecision), MemberType = typeof(StoredPlanFixtures))]
+    public async Task APlanWithAStandingDecision_IsExecutedAsThePlanWithoutIt(string fixture)
+    {
+        var plan = PlanJson.Parse(StoredPlanFixtures.Json(fixture));
+        var without = plan with { Intents = plan.Intents.Select(i => i is RaiseRenewalIntent renewal ? renewal with { StandingDecision = null } : i).ToList() };
+        plan.Intents.OfType<RaiseRenewalIntent>().Single().StandingDecision.Should().NotBeNull();
+        var handler = new RecordingHandler(IntentKind.CreateTask);
+        var otherHandler = new RecordingHandler(IntentKind.CreateTask);
+        var otherStore = new ClaimStore();
+        var other = new PlanExecutor(new OutcomeHandlerRegistry([otherHandler]), otherStore, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+
+        var result = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+        var expected = await other.ExecuteAsync(Request(without, RunA), CancellationToken.None);
+
+        // Each claim generates its own row id; everything else is the same, the held renewal included.
+        result.Should().BeEquivalentTo(expected, options => options.Excluding(info => info.Path.EndsWith("EventId")));
+        result.Intents!.Should().ContainSingle(o => o.State == nameof(IntentState.HeldNoHandler));
+        _store.Rows.Should().NotBeEmpty();
+        _store.Rows.Values.Select(r => r.Create).Should().BeEquivalentTo(otherStore.Rows.Values.Select(r => r.Create));
+        handler.Applied.Should().Equal(otherHandler.Applied);
+    }
+
     private PlanExecutor Executor(IOutcomeHandler handler, GateSettings? settings = null) =>
         new(new OutcomeHandlerRegistry([handler]), _store, settings ?? GateSettings.None, NullLogger<PlanExecutor>.Instance);
 

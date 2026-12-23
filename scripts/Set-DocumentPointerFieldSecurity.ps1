@@ -62,7 +62,8 @@
     Set-RecordCreatorPersonSchema.ps1 -Apply (reader), then THIS target's -Apply (writer), then -Verify.
 
     PRECONDITIONS (checked in every mode; -Apply refuses unless all pass):
-      (p1) both profiles exist and are in -SolutionUniqueName;
+      (p1) both profiles exist and are in -SolutionUniqueName (AccessMarkerColumns' writer outside a MANAGED -SolutionUniqueName is
+           INFO, not a gap: a managed stamp cannot take it by hand until the release carries it, #4228);
       (p2) the reader profile is on EVERY business unit's default team but the reserved units' (else those users read the
            columns EMPTY); a reserved unit's team ON it is a FAIL (scripts/common/OntologyWriterUnit.ps1);
       (p3) the writer profile's members are exactly the -BffApplicationIds application users (no human, no team);
@@ -403,13 +404,16 @@ if ($IsMarkerTarget -and $writer -and $writer.fieldsecurityprofileid.ToString() 
     Report 'FAIL' "(p1) profile '$WriterProfileName' has id $($writer.fieldsecurityprofileid), not the fixed id $($TargetSpec.WriterProfileId) — it was not made by this script; remove it by hand"
 }
 
-$solution = @((Invoke-DvGet "solutions?`$select=solutionid&`$filter=uniquename eq '$SolutionUniqueName'").value) | Select-Object -First 1
+$solution = @((Invoke-DvGet "solutions?`$select=solutionid,ismanaged&`$filter=uniquename eq '$SolutionUniqueName'").value) | Select-Object -First 1
 if (-not $solution) { Report 'FAIL' "(p1) solution '$SolutionUniqueName' not found" }
 else {
     # Solution membership through the ONE shared helper (scripts/common/DataverseSolutionMembership.ps1; every page read).
     $membership = Get-DvSolutionMembership -Api $Api -Headers $headers -SolutionId $solution.solutionid
     foreach ($p in @($reader, $writer) | Where-Object { $_ }) {
         if (Test-DvInSolution -Membership $membership -ComponentId $p.fieldsecurityprofileid) { Report 'OK' "(p1) '$($p.name)' is in $SolutionUniqueName" }
+        # A MANAGED solution (a customer stamp) cannot take a component by hand: until the release carries the writer profile (#4228) it
+        # lives outside the solution under its fixed id (checked above), which is expected there. On an unmanaged solution it stays a FAIL.
+        elseif ($IsMarkerTarget -and $p -eq $writer -and $solution.ismanaged -eq $true) { Report 'INFO' "(p1) '$($p.name)' is not in managed $SolutionUniqueName — expected on a managed stamp until the release carries it (#4228); its fixed id is checked" }
         elseif ($IsMarkerTarget -and $p -eq $writer) { Report 'FAIL' "(p1) '$($p.name)' is not in $SolutionUniqueName — add it by hand (AddSolutionComponent, type 70)" }
         else { Report 'FAIL' "(p1) '$($p.name)' is not in $SolutionUniqueName — Set-RecordCreatorPersonSchema.ps1 -Apply adds it" }
     }

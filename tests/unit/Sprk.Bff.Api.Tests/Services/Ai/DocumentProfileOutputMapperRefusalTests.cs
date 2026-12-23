@@ -9,7 +9,10 @@
 // BFF-owned column (the pointer and its binding, the relocation record, the file path, the email-archive key); every
 // other key that is not a listed profile column (the owner, an unknown name, an @odata.bind or
 // _x_value form of a listed column) is dropped by the list. One Warning names the document id, the keys and the codes
-// only, and the rest of the profile is still mapped.
+// only, and the rest of the profile is still mapped. Task 015 slice 4b commit 3: a key is trimmed and classified first; a key
+// that is still malformed is dropped with the shared rule's malformed-key code and is never logged (a numbered placeholder
+// stands in for it), and the refusal is asked about the classified column (a listed column's listed name), never the
+// model's own key.
 //
 // No doubles beyond a capturing ILogger: the mapper is a pure function of the JSON output, and the refusal it asks is the
 // real one.
@@ -302,11 +305,75 @@ public sealed class DocumentProfileOutputMapperRefusalTests
 
         var warning = logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
         warning.Should().NotContain("\r").And.NotContain("\n").And.NotContain("\t").And.NotContain("\u0007");
-        warning.Should().Contain("sprk_x??[ERR] forged line?end?");
+        // Task 015 slice 4b commit 3: a key with control characters is a malformed key, so none of its text is logged; it is
+        // counted under a numbered placeholder with the malformed-key code.
+        warning.Should().NotContain("forged").And.NotContain("[ERR]");
+        warning.Should().Contain("(malformed key 1)").And.Contain(InheritedAccessPermission.ColumnKeyMalformedReasonCode);
         warning.Should().Contain("sprk_" + new string('L', 95)).And.NotContain("sprk_" + new string('L', 96));
         warning.Should().Contain(" 27 key(s)").And.Contain(",+7 more");
         // Sorted ordinally: the two sprk_ keys sort before every zz_ key, so the listed twenty end at zz_unknown_17.
         warning.Should().Contain("zz_unknown_17").And.NotContain("zz_unknown_18");
+    }
+
+    // ── Task 015 slice 4b commit 3 (uac-r2): malformed keys, and the name the refusal is asked about ─────────────────────
+
+    [Theory]
+    [InlineData("sprk_file tldr")]               // inner space
+    [InlineData("sprk_filetldr\uFF20odata.bind")] // fullwidth ＠
+    [InlineData("sprk_filetldr @odata.bind")]    // a space before the suffix
+    [InlineData("sprk_filetldr@odata.type")]     // another @ suffix
+    [InlineData("sprk_filetldr\u00A0x")]         // a non-breaking space inside the key
+    public void BuildFields_MalformedKey_IsDropped_AndTheWarningHoldsNoModelText(string key)
+    {
+        var documentId = Guid.NewGuid();
+        var logger = new CapturingLogger();
+
+        var fields = DocumentProfileOutputMapper.BuildFields(
+            documentId,
+            Output($"{{{ProfileProperties},{JsonSerializer.Serialize(key)}:\"MALFORMEDVALUE\"}}"),
+            FileName, parentEntity: null, logger);
+
+        // Dropped; the profile is mapped as before, under the listed names (sprk_filetldr keeps its own value).
+        fields.Keys.Should().BeEquivalentTo(
+            "sprk_filesummary", "sprk_filetldr", "sprk_documenttype", "sprk_filekeywords", "sprk_filetype");
+        fields["sprk_filetldr"].Should().Be("tldr");
+        fields.Values.OfType<string>().Should().NotContain(v => v.Contains("MALFORMEDVALUE"));
+
+        // One Warning: the code and a placeholder, never the key or its value.
+        var warning = logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
+        warning.Should().Contain(documentId.ToString())
+            .And.Contain("(malformed key 1)")
+            .And.Contain(InheritedAccessPermission.ColumnKeyMalformedReasonCode)
+            .And.Contain(" 1 key(s)");
+        warning.Should().NotContain(key).And.NotContain(key.Trim()).And.NotContain("\uFF20").And.NotContain("\u00A0")
+            .And.NotContain("file tldr").And.NotContain("odata.type").And.NotContain("MALFORMEDVALUE");
+    }
+
+    [Theory]
+    [InlineData(" sprk_accesspermission ")]
+    [InlineData(" SPRK_AccessPermission ")]
+    [InlineData("sprk_AccessPermission\t")]
+    public void BuildFields_KeyThatTrimsToAProtectedColumn_IsRefused_NotMapped_AndLoggedAsTheRulesColumn(string key)
+    {
+        var documentId = Guid.NewGuid();
+        var logger = new CapturingLogger();
+
+        var fields = DocumentProfileOutputMapper.BuildFields(
+            documentId, Output($"{{{ProfileProperties},{JsonSerializer.Serialize(key)}:1}}"), FileName, parentEntity: null, logger);
+
+        // Refused: not mapped in any form, and the rest of the profile is.
+        fields.Keys.Should().NotContain(k => k.Trim().Equals("sprk_accesspermission", StringComparison.OrdinalIgnoreCase));
+        fields.Keys.Should().BeEquivalentTo(
+            "sprk_filesummary", "sprk_filetldr", "sprk_documenttype", "sprk_filekeywords", "sprk_filetype");
+
+        // The Warning names the refusal's own column (lower case, trimmed) and its code; the model's key is not in it.
+        var warning = logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning).Subject.Message;
+        warning.Should().Contain(
+            $"not written: sprk_accesspermission ({InheritedAccessPermission.AppOnlyDocumentWriteReasonCode})");
+        if (key.Trim() != "sprk_accesspermission")
+            warning.Should().NotContain(key.Trim());
+        // The raw key (with its whitespace) would follow "not written: " directly; it does not.
+        warning.Should().NotContain(": " + key).And.NotContain("\t");
     }
 
     [Fact]

@@ -145,6 +145,17 @@ internal static class DraftAssembler
             var draftPaths = candidates.Keys.ToHashSet(StringComparer.Ordinal);
             var draftMaps = maps.Where(m => m.Included).Select(m => m.ReleasePath!).ToHashSet(StringComparer.Ordinal);
             var errors = all.Where(f => f.Severity == ContentSeverity.Error).ToList();
+
+            // RV057 (reference data not supplied, e.g. no --updatable-field) is the caller's omission, not a defect of a rule: it
+            // stops the run. Left to the exclusion below it would drop every draft that writes a field, reported as an error finding
+            // on the rule (issue 4352: 14 drafts of 2027.Q1-full-draft2 left out of a cut run without --updatable-field).
+            var dataMissing = errors.Where(f => string.Equals(f.Code, DiagnosticCodes.ReferenceDataMissing, StringComparison.Ordinal)).ToList();
+            if (dataMissing.Count > 0)
+            {
+                failures.AddRange(dataMissing);
+                return null;
+            }
+
             var onCurated = errors.Where(f => !draftPaths.Contains(f.Source) && !draftMaps.Contains(f.Source)).ToList();
             if (onCurated.Count > 0)
             {

@@ -170,13 +170,10 @@ internal static class SecureChildLineage
         _ => 2,
     };
 
-    /// <summary>Document link targets this SECURE lineage map leaves out: identities and the email activity (relationships, not
-    /// parents), and a service request — which IS an ordinary ownership and filing parent (<c>RecordOwnershipResolver.FilingParentOf</c>;
-    /// the ordinary pass walks it), but a root of its own that the Secure lineage does not list (the class remarks).</summary>
-    private static readonly HashSet<string> DocumentLinksThatAreNotFiling = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "contact", "sprk_organization", "email", "sprk_servicerequest",
-    };
+    /// <summary>The filing lookups of an event, a communication or a document: the shared definition, which a data-onboarding load
+    /// reads too (its task 015 slice 4d-3).</summary>
+    private static (string Column, string Target)[] SharedFiling(string table) =>
+        [.. Spaarke.Dataverse.Invariants.RecordFilingLookups.ByTable[table]];
 
     // The "regarding" lookups most activity-like children share.
     private static (string, string)[] Regarding(params string[] targets) =>
@@ -211,9 +208,7 @@ internal static class SecureChildLineage
         T("sprk_budgetbucket", "sprk_budgetbuckets", ExternalMarker.None,
             ("sprk_budget", "sprk_budget")),
         T("sprk_communication", "sprk_communications", ExternalMarker.Predicate(ExternalOwnRule.Communication065),
-            new[] { ("sprk_communicationthread", "sprk_communicationthread") }
-                .Concat(Regarding("sprk_analysis", "sprk_budget", "sprk_event", "sprk_invoice", Matter, Project, "sprk_reportcard", WorkAssignment))
-                .ToArray()) with
+            SharedFiling("sprk_communication")) with
         {
             // UAC task 194b R4: the thread's filing ranks AFTER the message's own lookups — the parents a record thread is
             // filed under are asked under the column that files the message there (RecordThreadFiling.FilingLookupsOf), after
@@ -255,14 +250,8 @@ internal static class SecureChildLineage
         // (contact, organization, vendor organization, email) and the service request (see the remarks); plus the three
         // document→document / →version lookups that are not record links.
         T("sprk_document", "sprk_documents", ExternalMarker.Predicate(ExternalOwnRule.DocumentNarrowing),
-            DocumentLinkFields.All
-                .Where(f => !DocumentLinksThatAreNotFiling.Contains(f.TargetEntityLogicalName))
-                .Select(f => (f.LogicalName, f.TargetEntityLogicalName))
-                .Concat(new[]
-                {
-                    ("sprk_canonicaldocument", "sprk_document"), ("sprk_currentversionid", "sprk_fileversion"),
-                    ("sprk_parentdocument", "sprk_document"),
-                })
+            SharedFiling("sprk_document")
+                .Append(("sprk_currentversionid", "sprk_fileversion"))
                 .OrderBy(l => DocumentPrimaryRank(l.Item1)) // 194b: stable, so each group keeps its declaration order
                 .ToArray()),
         T("sprk_emailartifact", "sprk_emailartifacts", ExternalMarker.Never,
@@ -270,8 +259,7 @@ internal static class SecureChildLineage
         T("sprk_emailreviewlog", "sprk_emailreviewlogs", ExternalMarker.Never,
             ("sprk_communication", "sprk_communication")),
         T("sprk_event", "sprk_events", ExternalMarker.None,
-            Regarding("sprk_agreement", "sprk_analysis", "sprk_budget", "sprk_communication", "sprk_event", "sprk_invoice",
-                Matter, Project, "sprk_reportcard", WorkAssignment)),
+            SharedFiling("sprk_event")),
         T("sprk_eventlog", "sprk_eventlogs", ExternalMarker.None,
             ("sprk_event", "sprk_event")),
         T("sprk_fileversion", "sprk_fileversions", ExternalMarker.None,

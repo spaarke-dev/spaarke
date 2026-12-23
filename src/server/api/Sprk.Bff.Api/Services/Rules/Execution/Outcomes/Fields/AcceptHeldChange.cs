@@ -17,12 +17,10 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 /// <para><b>What is applied.</b> The proposal is read from the held change's intent key (<see cref="HeldFieldChange.KeyFor"/>), never from its
 /// description. The held change must be an open, engine-stamped Task of <see cref="HeldFieldChange.TypeCode"/>. A repeat acceptance finds the
 /// value already written and writes no new value.</para>
-/// <para><b>The key is not unforgeable.</b> <c>sprk_intentkey</c> and <c>sprk_rulekey</c> are writer-only by a BFF rule (task 305), not by
-/// Dataverse field security (<c>scripts/rules/Deploy-RulesEventSchema.ps1</c>: none of the engine columns is field-secured), so a person
-/// with write access to the held Task can edit them through a form or <c>Xrm.WebApi</c>, and a person with create access can make a row
-/// that looks like one. A writer check (<see cref="RunRecorder.IntegrityOf"/>, the rules run's rule; <see cref="HeldChangeNotIntactCode"/>)
-/// refuses a row a person created, and a row whose LAST writer was a person (or anyone on a person's behalf). It looks at the last writer
-/// only, so a later app-only write to the row (a re-file through <c>CoreAncestorRestamper</c>, the secure-child or stamp jobs) makes a
+/// <para><b>The key alone is not the authority.</b> <c>sprk_intentkey</c> and <c>sprk_rulekey</c> are writer-only by a BFF rule (task 305),
+/// so the acceptance also requires the following. A writer check (<see cref="RunRecorder.IntegrityOf"/>, the rules run's rule;
+/// <see cref="HeldChangeNotIntactCode"/>) refuses a row a person created, and a row whose LAST writer was a person (or anyone on a
+/// person's behalf). It looks at the last writer only, so a later app-only write to the row (a re-file through <c>CoreAncestorRestamper</c>, the secure-child or stamp jobs) makes a
 /// person-edited row pass it again: it is a filter, not the bound. The bound is the caller's Write on the target row (the
 /// route filter), the row the key names must be that authorized row (<see cref="HeldChangeTargetMismatchCode"/>), the target must still hold
 /// the value the held change was raised over (<see cref="HeldChangeStaleCode"/>, checked by the writer in the same read its conditional

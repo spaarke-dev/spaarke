@@ -750,6 +750,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
     {
         private static readonly Dictionary<string, string> EntitySets = new()
         {
+            ["sprk_ratecard"] = "sprk_ratecards", // ebilling-r1 ISS-084
+            ["sprk_ratecardrate"] = "sprk_ratecardrates",
+            ["sprk_timekeeper"] = "sprk_timekeepers",
             ["sprk_todo"] = "sprk_todos",
             ["sprk_matter"] = "sprk_matters",
             ["sprk_project"] = "sprk_projects",
@@ -1242,6 +1245,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         public List<(string Path, string Body)> Posts { get; } = new();
         public List<(string Path, string Body)> Patches { get; } = new();
 
+        /// <summary>Told every read, before it is answered.</summary>
+        public Action<string>? OnGet { get; set; }
+
         /// <summary>#2143: called with every PATCH Dataverse accepted — the harness lands it on its rows, because the resolver
         /// reads the row after the change.</summary>
         public Action<string, string>? OnPatch { get; set; }
@@ -1356,7 +1362,13 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
             "sprk_matter", "sprk_project", "sprk_workassignment", "sprk_invoice",
         };
 
-        public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken) =>
+        public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
+        {
+            OnGet?.Invoke(relativePath);
+            return AnswerAsync(relativePath);
+        }
+
+        private Task<DataverseUserResponse> AnswerAsync(string relativePath) =>
             Task.FromResult(Get(Uri.UnescapeDataString(relativePath)));
 
         private DataverseUserResponse Get(string path)

@@ -376,6 +376,12 @@ public class EventWriterOnlyColumnsRefusalOnlyGuardTests
             "Contract row 1's one pure function: a payload or derived key naming a writer-only column is refused.",
         ["Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.RefuseWriterOnlyColumns"] =
             "The BFF's writer-only column refusal, asked by every generic writer (uac-r2 U1-U2).",
+        ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.RefuseAppOnlyWrite"] =
+            "Data-onboarding 015 slice 4b: passes the table's writer-only set to the shared AppOnlyColumnRule, whose writer-only arm refuses " +
+            "a payload naming one (then RecordTableRules.RefuseWriterOnlyColumns words the refusal); the set is only tested, never written.",
+        ["Spaarke.Dataverse.Invariants.AccessColumnsCheck..ctor"] =
+            "Data-onboarding 015 slice 4b commit 4: contract row 2 keeps its table's writer-only set to pass to the shared AppOnlyColumnRule, " +
+            "whose writer-only arm refuses a payload naming one (a refusal); the set is only tested, never written.",
         ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService.ColumnPolicyOf"] =
             "Step 2 builds the rule's row-1 policy for ServerOwnedColumnRule (a refusal).",
         ["Spaarke.Dataverse.Invariants.TableColumnPolicy.PrintMembers"] =

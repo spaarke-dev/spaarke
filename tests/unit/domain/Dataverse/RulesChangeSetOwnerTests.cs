@@ -86,6 +86,17 @@ public class RulesChangeSetOwnerTests
         directory.UserKeyColumns.Should().Equal(new[] { "systemuserid" }, "the application user's own row is read by its id, once");
     }
 
+    [Fact(DisplayName = "412 (uac-r2 2026-12-22): a reminder row is owned by the same team; a reminder question that gains a caller refuses")]
+    public async Task AReminderRow_IsOwnedByTheCustomersRestrictedContentTeam()
+    {
+        var question = Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore.OwnerQuestionOf();
+        question.ChildEntityLogicalName.Should().Be(Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore.Table);
+
+        (await AskAsync(World(), question)).OwningTeamId.Should().Be(CustomerContentTeam);
+        ShouldRefuse(await AskAsync(World(), question with { CallerSystemUserId = Requester }));
+        ShouldRefuse(await AskAsync(World(), question with { ChildEntityLogicalName = "sprk_rulesimulation" }));
+    }
+
     [Fact(DisplayName = "D6 must fire: the owner is never the requester's team — the requester is recorded and decides nothing")]
     public async Task TheRequester_IsRecorded_AndDecidesNothing()
     {

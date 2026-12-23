@@ -181,6 +181,13 @@ public static class DiagnosticCodes
     /// </summary>
     public const string CycleDueDaysWithMonthPeriod = "RV067";
 
+    /// <summary>
+    /// A DeadlineFamily member is keyed <c>watch</c>, the member key of a watch item (<c>WatchEvaluator.MemberKey</c>). The miss sweep tells a watch
+    /// item from a deadline by that key (a watch lapses and is never missed), so a deadline member with it would be treated as a watch item and no
+    /// "Task date passed" Action would be recorded for it (#4364). Only a Watch rule's own item carries the key, and it is never a listed member.
+    /// </summary>
+    public const string MemberKeyReserved = "RV068";
+
     // ── RV07x: outcomes ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>An outcome has the wrong gate: CreateRecord and CreateFamilyMembers are Confirm, Email is Draft (R1 sends no external mail without a human).</summary>
@@ -265,6 +272,7 @@ public static class DiagnosticCodes
         Info(ClosingActionRepeated, nameof(ClosingActionRepeated), ContentSeverity.Error, "One Action type is listed twice among a group's closing entries or the block-closing entries."),
         Info(MemberDateCycle, nameof(MemberDateCycle), ContentSeverity.Error, "Trigger members read each other's dates in a cycle."),
         Info(CycleDueDaysWithMonthPeriod, nameof(CycleDueDaysWithMonthPeriod), ContentSeverity.Error, "A cycle's due offset carries days and its grace or window, in months, counts from the anchor."),
+        Info(MemberKeyReserved, nameof(MemberKeyReserved), ContentSeverity.Error, "A DeadlineFamily member is keyed 'watch', the key the miss sweep reads as a watch item."),
         Info(OutcomeGateInvalid, nameof(OutcomeGateInvalid), ContentSeverity.Error, "The outcome has the wrong gate."),
         Info(UpdateFieldValueInvalid, nameof(UpdateFieldValueInvalid), ContentSeverity.Error, "The UpdateField value does not fit its value kind."),
         Info(FieldWrittenTwice, nameof(FieldWrittenTwice), ContentSeverity.Error, "One rule writes one field twice."),

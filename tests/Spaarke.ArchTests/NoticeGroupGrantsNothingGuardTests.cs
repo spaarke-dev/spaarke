@@ -51,6 +51,11 @@ public class NoticeGroupGrantsNothingGuardTests
         "src/server/api/Sprk.Bff.Api/Services/Rules/Admin/DocketingRunSettingsLoader.cs",
         "src/server/api/Sprk.Bff.Api/Services/Rules/Admin/DocketingSettingsValidator.cs",
         "src/server/api/Sprk.Bff.Api/Services/Rules/Admin/DocketingSettingsService.cs",
+
+        // Task 412: a reminder whose role is a team role goes to that group's members, each access-checked on the Task (the Notify outcome's own
+        // NoticeGroups.ResolveAsync). Both files only read the group, and the write scan below covers them.
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderNotifier.cs",
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Reminder/ReminderSweepOptions.cs",
     ];
 
     private static readonly HashSet<string> TeamTables = new(StringComparer.OrdinalIgnoreCase)

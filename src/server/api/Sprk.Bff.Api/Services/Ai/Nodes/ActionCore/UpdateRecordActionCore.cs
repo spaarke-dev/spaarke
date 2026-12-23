@@ -211,7 +211,7 @@ internal sealed class UpdateRecordActionCore
         if ((input.PayloadSource != UpdateRecordPayloadSource.ConfirmedProposal
                 || input.ImpersonateSystemUserId is not { } confirmingUser || confirmingUser == Guid.Empty)
             && InheritedAccessPermission.RefuseAppOnlyWrite(
-                input.EntityLogicalName, updatePayload.Keys, InheritedAccessPermission.WriteIdentity.Playbook) is { } documentRefusal)
+                input.EntityLogicalName, updatePayload.Keys, InheritedAccessPermission.WriteIdentity.Playbook, _logger) is { } documentRefusal)
         {
             // Every refusal here is about an update to an existing row (EB-D-207's writer-only column, an access column, an
             // access table...): not the owner constructor, whose message is about a create's owner (DEF-057). The update's own

@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.Invariants;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
 
@@ -24,6 +25,10 @@ namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
 /// <c>RecordTableRule</c> yet (Q-F5), so it has no policy and is not in the corpus.</para>
 /// <para>Route A (step 4 plan): until the writer-level parity tests land, the bulk side is the registry, not
 /// <c>BulkRecordWriter</c>. Pure functions and an in-memory registry with no loaders: <c>tests/unit/domain/**</c>.</para>
+/// <para><b>Row 1 alone (slice 4b commit 4).</b> The corpus compares row 1 with the single path's step 2, so its bulk side is the
+/// row-1 entries of <see cref="RecordInvariants.Entries"/> (<see cref="RowOneRegistry"/>): row 2 is bulk-only stricter (it refuses,
+/// for example, a document's Access Permission, which step 2 leaves to the app-only refusal) and has its own parity
+/// (<see cref="AccessColumnsParityTests"/>). <see cref="OnUpdate_RowsOneAndTwo_JudgeThePayload"/> (U4, U10) runs every entry.</para>
 /// </remarks>
 public class InvariantParityTests
 {
@@ -35,7 +40,12 @@ public class InvariantParityTests
             Guid.Parse("10000000-0000-0000-0000-000000000001"), null),
         "corr-parity");
 
-    private static readonly RecordInvariantRegistry Registry = new(RecordInvariants.Entries, []);
+    // Slice 4c: every entry, with row 10's taken fact loaded (no event number is taken).
+    private static readonly RecordInvariantRegistry Registry = RecordNumberFixture.Registry;
+
+    /// <summary>The row-1 entries of <see cref="RecordInvariants.Entries"/>: the bulk side of the row-1 corpus.</summary>
+    private static readonly RecordInvariantRegistry RowOneRegistry =
+        new(RecordInvariants.Entries.Where(e => e.Invariant is ServerOwnedColumnsCheck), []);
 
     /// <summary>table, payload columns, expected code (null = accepted), expected column.</summary>
     public static TheoryData<string, string[], string?, string?> Corpus() => new()
@@ -92,7 +102,7 @@ public class InvariantParityTests
         var row = Row(table, columns);
 
         var bff = RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(table), table, row.Attributes.Keys.ToList());
-        var bulk = (await Registry.EvaluateAsync(table, [WithTheWritersOwnerBind(row)], Context)).Single();
+        var bulk = (await RowOneRegistry.EvaluateAsync(table, [WithTheWritersOwnerBind(row)], Context)).Single();
 
         if (expectedCode is null)
         {
@@ -128,6 +138,80 @@ public class InvariantParityTests
         bulk.IsAccepted.Should().BeTrue("the bulk path keeps legacy numbers (Q-F3)");
     }
 
+    /// <summary>
+    /// U4 (row 1 on Update: server-owned and creator columns) and U10 (row 2 on Update: the access columns), slice 4b commit 4:
+    /// table, payload columns, expected code (null = accepted), expected column. The stored row carries every protected column of
+    /// its table, so a refusal can only come from the payload.
+    /// </summary>
+    public static TheoryData<string, string[], string?, string?> UpdateCorpus() => new()
+    {
+        // U4: row 1 on Update.
+        { "contact", ["firstname", "createdon"], Blocked, "createdon" },
+        { "contact", ["firstname", "sprk_createdbyperson"], Blocked, "sprk_createdbyperson" },
+        { "sprk_matter", ["sprk_description", "sprk_containerid"], Blocked, "sprk_containerid" },
+        { "sprk_matter", ["sprk_description", "owningbusinessunit"], Blocked, "owningbusinessunit" },
+        { "sprk_project", ["sprk_description", "sprk_securitybu"], Blocked, "sprk_securitybu" },
+        { "sprk_event", ["sprk_description", "sprk_runid"], WriterOnly, "sprk_runid" },
+        { "sprk_communication", ["sprk_body", "sprk_directrecipient"], Blocked, "sprk_directrecipient" },
+        { "sprk_document", ["sprk_description", "modifiedby"], Blocked, "modifiedby" },
+
+        // U10: row 2 on Update (the access columns, the secure-root columns, the narrowing, the creator).
+        { "contact", ["firstname", "sprk_externaltenantid"], AppOnlyColumnRule.Codes.AccessColumn, "sprk_externaltenantid" },
+        { "contact", ["firstname", "sprk_accesspermissiongrant"], AppOnlyColumnRule.Codes.AccessColumn, "sprk_accesspermissiongrant" },
+        { "contact", ["firstname", "sprk_requestedby"], AppOnlyColumnRule.Codes.Creator, "sprk_requestedby" },
+        { "sprk_matter", ["sprk_description", "sprk_issecure"], AppOnlyColumnRule.Codes.SecureRoot, "sprk_issecure" },
+        { "sprk_project", ["sprk_description", "sprk_accessinheritance"], AppOnlyColumnRule.Codes.SecureRoot, "sprk_accessinheritance" },
+        { "sprk_event", ["sprk_description", "sprk_createdbycontact"], AppOnlyColumnRule.Codes.Creator, "sprk_createdbycontact" },
+        { "sprk_communication", ["sprk_body", "sprk_isinternalonly"], AppOnlyColumnRule.Codes.AccessColumn, "sprk_isinternalonly" },
+        { "sprk_communication", ["sprk_body", "sprk_accesspermission"], AppOnlyColumnRule.Codes.Narrowing, "sprk_accesspermission" },
+        { "sprk_document", ["sprk_description", "sprk_relatedcommunication"], AppOnlyColumnRule.Codes.DocumentLink, "sprk_relatedcommunication" },
+        { "sprk_document", ["sprk_description", "sprk_filepath"], AppOnlyColumnRule.Codes.DocumentBffColumn, "sprk_filepath" },
+
+        // Neither: an ordinary payload over a stored row full of protected columns.
+        { "contact", ["firstname", "lastname"], null, null },
+        { "sprk_matter", ["sprk_description"], null, null },
+        { "sprk_document", ["sprk_description"], null, null },
+    };
+
+    [Theory]
+    [MemberData(nameof(UpdateCorpus))]
+    public async Task OnUpdate_RowsOneAndTwo_JudgeThePayload(string table, string[] columns, string? expectedCode, string? expectedColumn)
+    {
+        var stored = Row(table, StoredProtectedColumns(table));
+        var update = new InvariantRow(Row(table, columns), InvariantOperation.Update(stored));
+
+        var bulk = (await Registry.EvaluateAsync(table, [update], Context)).Single();
+
+        if (expectedCode is null)
+        {
+            bulk.IsAccepted.Should().BeTrue("the stored row's protected columns are not this write's");
+            return;
+        }
+
+        bulk.Code.Should().Be(expectedCode);
+        bulk.Column.Should().Be(expectedColumn);
+        if (expectedCode.StartsWith("sdap.access.", StringComparison.Ordinal))
+        {
+            // U10: the single path's app-only refusal gives the same code for the same payload (contract §2.5).
+            InheritedAccessPermission.RefuseAppOnlyWrite(table, columns, InheritedAccessPermission.WriteIdentity.AppOnly)!
+                .RefusalCode.Should().Be(expectedCode);
+        }
+    }
+
+    /// <summary>Every column row 1 or row 2 refuses on <paramref name="table"/>, for the stored row of an Update.</summary>
+    private static IEnumerable<string> StoredProtectedColumns(string table) =>
+        RecordColumnSets.CommonServerOwnedColumns
+            .Concat(RecordColumnSets.R1TableColumnPolicies[table].TableOwnedColumns)
+            .Concat(RecordColumnSets.R1TableColumnPolicies[table].WriterOnlyColumns)
+            .Concat(RecordColumnSets.R1TableAccessColumns[table])
+            .Concat(RecordColumnSets.R1SecureRootTables.Contains(table) ? RecordColumnSets.SecureRootColumns : [])
+            .Concat(RecordColumnSets.CreatorColumns)
+            .Concat(RecordColumnSets.BffOwnedCommunicationColumns.TryGetValue(table, out var owned) ? owned : [])
+            .Concat(table == RecordColumnSets.DocumentTable
+                ? [.. RecordColumnSets.DocumentLinkColumns, .. RecordColumnSets.BffOwnedDocumentColumns, RecordColumnSets.AccessPermissionColumn]
+                : [])
+            .Distinct(StringComparer.Ordinal);
+
     [Fact]
     public async Task OnUpdate_ThePayloadIsJudged_NotTheStoredRowsServerOwnedColumns()
     {
@@ -154,6 +238,8 @@ public class InvariantParityTests
         RecordCreationService.CallerBlockedColumnRefusal(RecordTableRules.Get(table), table, named.Attributes.Keys.ToList())!
             .Code.Should().Be(Blocked, "a caller's payload never names the owner");
 
+        // Slice 4c: a number table's bulk Create carries a legacy number, as the source must (row 10).
+        source = RecordNumberFixture.WithLegacyNumber(new InvariantRow(source, InvariantOperation.Create)).Row;
         var bound = (await Registry.EvaluateAsync(table, [WithTheWritersOwnerBind(source)], Context)).Single();
         bound.IsAccepted.Should().BeTrue("the writer's own ownerid bind is not in the declared source columns");
 

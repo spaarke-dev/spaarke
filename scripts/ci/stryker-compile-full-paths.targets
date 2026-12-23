@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    Imported only by the mutation run: scripts/ci/run-stryker.sh points MSBuild's
+    CustomAfterMicrosoftCommonTargets at this file. No other build reads it.
+
+    Why (#1821): Sprk.Bff.Api.Tests compiles most of its tests from other folders
+    (<Compile Include="..\..\integration\contract\**\*.cs" /> and the six globs like it). Stryker
+    records each test file under the path the compiler was given, so a linked file is
+    ".../tests/unit/Sprk.Bff.Api.Tests/../../integration/contract/X.cs", while test discovery reports
+    the same file as ".../tests/integration/contract/X.cs". After the initial test run Stryker 5.0.0
+    matches every test to its file by comparing those two strings (ProjectMutator.TryAddTestByLineNumber).
+    For a linked file they never match, and it falls back to walking the syntax tree of every test file
+    in the project, once per test (FindTestMethodByName). On 2026-12-23 that took about 80 of the job's
+    190 minutes for 4,244 tests, and the night was cancelled with its mutants untested.
+
+    Giving the compiler full paths makes the two strings equal. Which files compile, and what they
+    compile to, does not change.
+  -->
+  <Target Name="SpaarkeStrykerCompileFullPaths" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <_SpaarkeStrykerCompile Include="@(Compile->'%(FullPath)')" />
+      <Compile Remove="@(Compile)" />
+      <Compile Include="@(_SpaarkeStrykerCompile)" />
+      <_SpaarkeStrykerCompile Remove="@(_SpaarkeStrykerCompile)" />
+    </ItemGroup>
+  </Target>
+</Project>

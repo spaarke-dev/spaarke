@@ -59,6 +59,14 @@ public sealed class H11cBillingAdminRoleHandlerTests
         {
             h.Dataverse.DepthOf(h.Dataverse.BillingRoleId, $"prv{g.Verb}{g.Table}").Should().Be(g.Depth);
         }
+        // ISS-084: the rate card tables get the Create markers and nothing else.
+        foreach (var schema in new[] { "sprk_ratecard", "sprk_ratecardrate", "sprk_Timekeeper" })
+        {
+            foreach (var verb in BillingAdminRoleGrants.Verbs)
+            {
+                h.Dataverse.DepthOf(h.Dataverse.BillingRoleId, $"prv{verb}{schema}").Should().Be(verb == "Create" ? "Basic" : "(none)");
+            }
+        }
         // Step 4: Core and Basic User lose the Read on sprk_ruleset; nothing else of theirs changes.
         h.Dataverse.DepthOf(h.Dataverse.CoreRoleId, "prvReadsprk_ruleset").Should().Be("(none)");
         h.Dataverse.DepthOf(h.Dataverse.BasicRoleId, "prvReadsprk_ruleset").Should().Be("(none)");
@@ -606,11 +614,15 @@ public sealed class H11cBillingAdminRoleHandlerTests
         h.Dataverse.Writes.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task TheBillingRoleHoldingAForbiddenVerb_Refuses_BeforeAnyWrite()
+    [Theory]
+    [InlineData("prvDeletesprk_ruleset")]
+    [InlineData("prvWritesprk_ratecard")]
+    [InlineData("prvAppendsprk_ratecardrate")]
+    [InlineData("prvWritesprk_Timekeeper")]
+    public async Task TheBillingRoleHoldingAForbiddenVerb_Refuses_BeforeAnyWrite(string privilege)
     {
         var h = Harness.Create();
-        h.Dataverse.Grant(h.Dataverse.BillingRoleId, "prvDeletesprk_ruleset", "Basic");
+        h.Dataverse.Grant(h.Dataverse.BillingRoleId, privilege, "Basic");
 
         await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.BillingRoleForbiddenPrivilege);
         h.Dataverse.Writes.Should().BeEmpty();
@@ -760,6 +772,16 @@ public sealed class H11cBillingAdminRoleHandlerTests
     {
         var h = Harness.Create();
         h.Dataverse.AddTable("sprk_policy", "sprk_policy");   // prvWritesprk_policy, not prvWritesprk_Policy
+
+        await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.MetadataMismatch);
+        h.Dataverse.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARateCardPrivilegeNamedInAnotherCasing_Refuses_AsAMetadataMismatch()
+    {
+        var h = Harness.Create();
+        h.Dataverse.AddTable("sprk_timekeeper", "sprk_timekeeper");   // prvCreatesprk_timekeeper, not prvCreatesprk_Timekeeper
 
         await h.ExpectRefusalAsync(BillingAdminRoleRejectionCodes.MetadataMismatch);
         h.Dataverse.Writes.Should().BeEmpty();

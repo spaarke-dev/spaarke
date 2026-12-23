@@ -162,6 +162,63 @@ public static class RecordColumnSets
                 "sprk_documentfilingpending"),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
+    // ── uac-r2: InheritedAccessPermission.RefuseAppOnlyWrite's column arms (data-onboarding task 015 slice 4b) ──────
+
+    /// <summary>
+    /// A record's Access Permission (<c>InheritedAccessPermission.Column</c>, which is this constant). On a document or a
+    /// communication it is refused to the app-only generic writers with the narrowing record (<see cref="AppOnlyColumnRule"/>).
+    /// </summary>
+    public const string AccessPermissionColumn = "sprk_accesspermission";
+
+    /// <summary>
+    /// The invoice-submission marker on an .eml document (<c>InheritedAccessPermission.SubmissionMarkerColumn</c>, which is this
+    /// constant; ebilling-r1 task 088). Only the invoice submission writes it, with the narrowing.
+    /// </summary>
+    public const string SubmissionMarkerColumn = "sprk_restrictedbysubmission";
+
+    /// <summary>
+    /// The document table, the one table the D7 link, BFF-owned document and submission-marker arms of
+    /// <see cref="AppOnlyColumnRule"/> apply to. Equal to the BFF's <c>ExternalDocumentNarrowing.DocumentTable</c>; a BFF test pins
+    /// the two equal.
+    /// </summary>
+    public const string DocumentTable = "sprk_document";
+
+    /// <summary>
+    /// The tables whose rows record their own narrowing in <see cref="DocumentAccessRecordColumn"/>
+    /// (<c>InheritedAccessPermission.RecordTables</c>, task 189 and #4311): document and communication.
+    /// </summary>
+    public static readonly FrozenSet<string> NarrowingRecordTables = Of(DocumentTable, "sprk_communication");
+
+    /// <summary>
+    /// A document's D7 link columns (<c>InheritedAccessPermission.DocumentLinkColumns</c>, task 188 round 4e): its parent
+    /// document and the communication it comes from. Equal to the BFF's <c>ExternalDocumentNarrowing</c> attributes; a BFF test
+    /// pins them equal.
+    /// </summary>
+    public static readonly FrozenSet<string> DocumentLinkColumns = Of("sprk_parentdocument", "sprk_relatedcommunication");
+
+    /// <summary>
+    /// A document's BFF-owned columns (<c>InheritedAccessPermission.BffOwnedDocumentColumns</c>, #2240): its file pointer, binding
+    /// and legacy item id, relocation record, file path and email-archive key. Only the BFF's typed writers write them.
+    /// </summary>
+    public static readonly FrozenSet<string> BffOwnedDocumentColumns = Of(
+        "sprk_graphdriveid",
+        "sprk_graphitemid",
+        "sprk_graphitemidbound",
+        "sprk_driveitemid",
+        "sprk_relocationpending",
+        "sprk_relocatedversions",
+        "sprk_filepath",
+        "sprk_emailmessageid",
+        "sprk_isemailarchive");
+
+    /// <summary>
+    /// A secure root's secure flag, access columns and SharePoint Embedded container (the value set of
+    /// <c>InheritedAccessPermission.SecureRootColumns</c>, #2251): <c>RecordTableRules.SecureRootAccessColumns</c> plus
+    /// <c>RecordContainerResolver.ContainerColumn</c>. Only the BFF's typed writers write them.
+    /// </summary>
+    public static readonly FrozenSet<string> SecureRootColumns = Of(
+        "sprk_issecure", AccessPermissionColumn, DocumentAccessRecordColumn, "sprk_securitybu", "sprk_containerid");
+
     // ── data-onboarding task 015 step 4a: contract row 1 per R1 table ───────────────────────────────────────────
 
     /// <summary>
@@ -182,6 +239,179 @@ public static class RecordColumnSets
                 Of(CommunicationAccessRecordColumn), null, Of(CommunicationAccessRecordColumn)),
             ["sprk_document"] = new(Of(DocumentAccessRecordColumn), null, FrozenSet<string>.Empty),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    // ── data-onboarding task 015 slice 4b commit 4: contract row 2's per-table inputs for the R1 tables ───────────────
+
+    /// <summary>
+    /// A communication's access column (<c>InheritedAccessPermission.AccessColumns["sprk_communication"]</c>, uac-r2): its
+    /// internal-only flag (<c>CommunicationInternalOnlyFloor.InternalOnlyField</c>), which decides whether the external plane may
+    /// see it. Only the BFF's typed writers write it. The BFF keeps its own entry; <c>AccessColumnsCheckTests</c> pins the two
+    /// equal (the conversion of the BFF entry to this set is follow-up #4408's).
+    /// </summary>
+    public static readonly FrozenSet<string> CommunicationAccessColumns = Of("sprk_isinternalonly");
+
+    /// <summary>
+    /// The R1 tables that are secure roots (the BFF's <c>InheritedAccessPermission.SecureRootColumns</c> keys, which are the
+    /// <c>RecordTableKind.Root</c> tables, restricted to <see cref="R1TableColumnPolicies"/>): matter and project. Contract row 2
+    /// (<see cref="AccessColumnsCheck"/>) refuses their <see cref="SecureRootColumns"/>. <c>AccessColumnsCheckTests</c> pins it.
+    /// </summary>
+    public static readonly FrozenSet<string> R1SecureRootTables = Of("sprk_matter", "sprk_project");
+
+    /// <summary>
+    /// The access-column set of each R1 table (the BFF's <c>InheritedAccessPermission.AccessColumns[table]</c>, or the empty set
+    /// when it has none), keyed by table in any case: contact's <see cref="ContactAccessColumns"/>, the communication's
+    /// <see cref="CommunicationAccessColumns"/>, none on the others. <c>sprk_organization</c> is not here (no R1 policy, Q-F5).
+    /// <c>AccessColumnsCheckTests</c> pins each entry equal to the BFF's.
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> R1TableAccessColumns =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["contact"] = ContactAccessColumns,
+            ["sprk_matter"] = FrozenSet<string>.Empty,
+            ["sprk_project"] = FrozenSet<string>.Empty,
+            ["sprk_event"] = FrozenSet<string>.Empty,
+            ["sprk_communication"] = CommunicationAccessColumns,
+            ["sprk_document"] = FrozenSet<string>.Empty,
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    // ── data-onboarding task 015 slice 4c: contract rows 9 (search index) and 10 (record number) ────────────────────
+
+    /// <summary>
+    /// A search-indexed record's index lookup (to <c>sprk_aisearchindex</c>). The BFF's <c>SearchIndexNameResolver.LookupColumn</c>
+    /// is this constant; a BFF test pins the two equal.
+    /// </summary>
+    public const string SearchIndexLookupColumn = "sprk_ai_search_index";
+
+    /// <summary>
+    /// A search-indexed record's deprecated index-name text column. The BFF's <c>SearchIndexNameResolver.LegacyTextColumn</c> is
+    /// this constant; a BFF test pins the two equal.
+    /// </summary>
+    public const string SearchIndexLegacyTextColumn = "sprk_searchindexname";
+
+    /// <summary>
+    /// The search-index columns of a search-indexed table (FR-38, contract row 9): the index lookup and the legacy index-name text
+    /// column. Only the indexing pipeline writes them. The BFF's single path drops a client or mapped value for either
+    /// (<c>RecordTableRules.SearchIndexColumnOf</c> reads this set; <c>client_search_index_dropped</c>); the bulk path refuses it
+    /// (<see cref="SearchIndexColumnsCheck"/>).
+    /// </summary>
+    public static readonly FrozenSet<string> SearchIndexColumns = Of(SearchIndexLookupColumn, SearchIndexLegacyTextColumn);
+
+    /// <summary>
+    /// The R1 tables whose search index is the server's (the BFF's <c>RecordTableRule.SearchIndexed</c> tables, restricted to
+    /// <see cref="R1TableColumnPolicies"/>): matter, project, event and document. Contract row 9 (<see cref="SearchIndexColumnsCheck"/>)
+    /// is registered for exactly these. <c>SearchIndexColumnsCheckTests</c> pins it against <c>RecordTableRules</c>.
+    /// </summary>
+    public static readonly FrozenSet<string> R1SearchIndexedTables = Of("sprk_matter", "sprk_project", "sprk_event", DocumentTable);
+
+    /// <summary>
+    /// The digit count of the platform autonumber on every R1 number table (<c>{SEQNUM:6}</c>).
+    /// </summary>
+    public const int PlatformNumberDigits = 6;
+
+    /// <summary>
+    /// The platform autonumber prefix of each R1 number table, keyed by table in any case: the table's
+    /// <c>AutoNumberFormat</c> is the prefix followed by <c>{SEQNUM:</c><see cref="PlatformNumberDigits"/><c>}</c>. The one C# copy;
+    /// <c>RecordNumberCheckTests</c> pins each against the SpaarkeMaster solution's <c>Entity.xml</c> (what deploys), on the
+    /// table's <see cref="TableColumnPolicy.AutonumberColumn"/>. Contract row 10 (<see cref="RecordNumberCheck"/>) refuses a value
+    /// in that shape, so a kept legacy number can never collide with a later sequence value (Q-F3).
+    /// </summary>
+    public static readonly FrozenDictionary<string, string> R1RecordNumberPrefixes =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_matter"] = "MAT-",
+            ["sprk_project"] = "PRJ-",
+            ["sprk_event"] = "EVT-",
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The R1 number tables with no alternate key on their number column, so nothing in Dataverse stops a second record taking a
+    /// number: the event. Contract row 10 asks the <see cref="RecordNumberCheck.RecordNumberTaken"/> fact for these only; matter
+    /// and project rely on their alternate keys (<c>sprk_MatterNumber</c>, <c>sprk_ProjectNumber</c>). <c>RecordNumberCheckTests</c>
+    /// pins it against the SpaarkeMaster solution's <c>EntityKeys</c>.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RecordNumberTablesWithoutKey = Of("sprk_event");
+
+    // ── data-onboarding task 015 slice 4d-1: contract rows NEW-7 (type-only pair) and NEW-8 (regarding record URL) ──
+
+    /// <summary>
+    /// The regarding record URL, the ADR-024 pair's link column. Equal to the BFF's <c>RegardingPairWrite.RecordUrlColumn</c>; a BFF
+    /// test pins the two equal.
+    /// </summary>
+    public const string RegardingRecordUrlColumn = "sprk_regardingrecordurl";
+
+    /// <summary>
+    /// The R1 tables that hold the whole ADR-024 regarding pair (the BFF's <c>OwnedChildWrite.RegardingPairTables</c>, restricted to
+    /// <see cref="R1TableColumnPolicies"/>): event, communication and project. Not the matter, whose regarding type stands alone.
+    /// Contract row NEW-7 (<see cref="TypeOnlyRegardingPairCheck"/>) is registered for exactly these.
+    /// <c>TypeOnlyRegardingPairCheckTests</c> pins it.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RegardingPairTables = Of("sprk_event", "sprk_communication", "sprk_project");
+
+    /// <summary>
+    /// The R1 tables whose regarding record URL must name the pair's record (those the BFF's
+    /// <c>OwnedChildWrite.RegardingRecordUrlRuleApplies</c> answers for, restricted to <see cref="R1TableColumnPolicies"/>): event,
+    /// communication and project. Contract row NEW-8 (<see cref="RegardingRecordUrlCheck"/>) is registered for exactly these. The
+    /// same members as <see cref="R1RegardingPairTables"/> today, but the BFF's two sets differ (the invoice family, the thread),
+    /// so each has its own pin; <c>RegardingRecordUrlCheckTests</c> holds this one.
+    /// </summary>
+    public static readonly FrozenSet<string> R1RegardingRecordUrlTables = Of("sprk_event", "sprk_communication", "sprk_project");
+
+    // ── data-onboarding task 015 slice 4d-2: contract row 4 (I-1, the core ancestor stamp) and the private message ────
+
+    /// <summary>
+    /// The core ancestor columns (<c>CoreAncestorTaxonomy.CoreAncestorLookups</c>) that <c>sprk_event</c> holds: all four. Source:
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/Entity.xml</c>, and
+    /// <c>docs/data-model/sprk_event-related-tables.md</c>. <c>RecordColumnSetsTests</c> pins it against the solution file.
+    /// </summary>
+    public static readonly FrozenSet<string> EventCoreAncestorColumns = Of(
+        "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment", "sprk_regardingservicerequest");
+
+    /// <summary>
+    /// The core ancestor columns that <c>sprk_communication</c> holds: all four. Source:
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Communication/Entity.xml</c>, and
+    /// <c>docs/data-model/sprk_communication.md</c>. <c>RecordColumnSetsTests</c> pins it against the solution file.
+    /// </summary>
+    public static readonly FrozenSet<string> CommunicationCoreAncestorColumns = Of(
+        "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment", "sprk_regardingservicerequest");
+
+    /// <summary>
+    /// The R1 tables the core ancestor stamp is judged on (contract row 4: <see cref="CoreAncestorStampCheck"/> and
+    /// <see cref="CoreAncestorStampDerivation"/>), each with the core columns it holds, keyed by table in any case. A core column a
+    /// table lacks makes a stamp unstampable, which is refused.
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> R1CoreAncestorColumns =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_event"] = EventCoreAncestorColumns,
+            ["sprk_communication"] = CommunicationCoreAncestorColumns,
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The regarding lookups of each stamped table that the core ancestor rule does not support, keyed by table in any case:
+    /// the IP right and IP family lookups. A row that holds one is refused (<c>invariant.I-1.regarding_table_unsupported</c>),
+    /// never read as filed under nothing. <c>RecordColumnSetsTests</c> pins that every regarding lookup of each table's
+    /// <c>Entity.xml</c> is a stamp source, a core column, a party column, the pair's type or a member of this set.
+    /// </summary>
+    public static readonly FrozenDictionary<string, FrozenSet<string>> R1UnsupportedRegardingLookups =
+        new Dictionary<string, FrozenSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_event"] = Of("sprk_regardingipright", "sprk_regardingipfamily"),
+            ["sprk_communication"] = Of("sprk_regardingipright", "sprk_regardingipfamily"),
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The columns that file a <c>sprk_communication</c> under a record, which a private message never holds
+    /// (<see cref="PrivateMessageNeverFiledCheck"/>): every typed regarding lookup, parties included, the regarding pair, and the
+    /// pair's display columns. Not the thread lookup. Equal to the BFF's <c>DirectMessageOwnerStep.PrivateFilingColumns</c> and
+    /// <c>PrivateDisplayColumns</c> together, which the BFF derives from its own registries; a test pins the two equal.
+    /// </summary>
+    public static readonly FrozenSet<string> CommunicationFilingColumns = Of(
+        "sprk_regardingmatter", "sprk_regardingproject", "sprk_regardingworkassignment", "sprk_regardingservicerequest",
+        "sprk_regardinganalysis", "sprk_regardingbudget", "sprk_regardingevent", "sprk_regardinginvoice",
+        "sprk_regardingreportcard",
+        "sprk_regardingperson", "sprk_regardingorganization", "sprk_regardingaccount",
+        RegardingPairIdColumn, RegardingPairTypeColumn,
+        "sprk_regardingrecordname", "sprk_regardingrecordnumber", RegardingRecordUrlColumn);
 
     // ── uac-r2 pass 2 condition (a): the columns no derivation may propose ─────────────────────────────────────
 

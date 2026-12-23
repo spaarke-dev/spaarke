@@ -134,6 +134,22 @@ public interface IThreadResolver
         CancellationToken ct = default);
 
     /// <summary>
+    /// Task 166: the overload above for the communication filing route, with that request's configuration cache
+    /// (<paramref name="ownerLookups"/>, <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache"/>) for the owner questions
+    /// the step asks: R's team, the owner of a thread it creates, the email's owner on the move, and which team is the Secure
+    /// Record owner team. The email, the threads and their owners are read every time. An implementation without it reads as
+    /// before.
+    /// </summary>
+    Task ReconcileThreadForFilingAsync(
+        Guid communicationId,
+        FilingReconcileHost host,
+        Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        Func<CancellationToken, Task>? beforeMessageGrant,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups,
+        CancellationToken ct = default) =>
+        ReconcileThreadForFilingAsync(communicationId, host, secureExitCaller, beforeMessageGrant, ct);
+
+    /// <summary>
     /// spaarkeai-word-add-in-r1 task 129 (backfill sweep): gives an ACTIVE, Open thread that is anchored to a record (a typed
     /// regarding lookup — the one anchor rule, <see cref="ThreadResolver"/>'s <c>ThreadAnchorOf</c>) the owner S6 gives such a
     /// thread: the anchor record's team, resolved by the SAME step the filing reconcile and the thread-create paths use. Fixes

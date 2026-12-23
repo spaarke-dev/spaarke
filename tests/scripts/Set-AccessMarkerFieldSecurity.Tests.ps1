@@ -38,7 +38,7 @@ BeforeAll {
             Carrying = @($script:Pairs | Where-Object { $_ -like '*.sprk_accesspermission' } | ForEach-Object { ($_ -split '\.')[0] })
             # OQ-1 (a), 2026-12-06: the External Collaborators team is NOT on the reader (it holds no profile).
             ReaderTeams = [System.Collections.Generic.List[string]]@($ids.RootTeam, $ids.SecureTeam)
-            WriterExists = $locked
+            WriterExists = $locked; WriterInSolution = $true; Managed = $false
             WriterTeams = [System.Collections.Generic.List[string]]::new()
             WriterUsers = [System.Collections.Generic.List[string]]::new()
             Secured = @{}; Perms = @{}
@@ -131,10 +131,10 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
                 }
                 return @{ value = @() }
             }
-            if ($u -match '/solutions\?') { return @{ value = @([pscustomobject]@{ solutionid = $ids.Solution }) } }
+            if ($u -match '/solutions\?') { return @{ value = @([pscustomobject]@{ solutionid = $ids.Solution; ismanaged = $w.Managed }) } }
             if ($u -match '/solutioncomponents\?') {
                 $rows = @([pscustomobject]@{ objectid = $ids.Reader; componenttype = 70; rootcomponentbehavior = $null })
-                if ($w.WriterExists) { $rows += [pscustomobject]@{ objectid = $ids.Writer; componenttype = 70; rootcomponentbehavior = $null } }
+                if ($w.WriterExists -and $w.WriterInSolution) { $rows += [pscustomobject]@{ objectid = $ids.Writer; componenttype = 70; rootcomponentbehavior = $null } }
                 foreach ($t in @($w.Pairs | ForEach-Object { ($_ -split '\.')[0] } | Select-Object -Unique)) {
                     $rows += [pscustomobject]@{ objectid = "meta-$t"; componenttype = 1; rootcomponentbehavior = 0 }
                 }
@@ -392,6 +392,32 @@ Describe 'Set-AccessMarkerFieldSecurity.ps1 (mocked Dataverse)' {
                 $global:AccessMarkerTestWorld.Perms["$($ids.Writer)|$p"].canupdate | Should -Be 4
             }
             foreach ($t in $script:Tables) { $global:AccessMarkerTestWorld.PublishXml | Should -Match "<entity>$t</entity>" }
+        }
+
+        It 're-locks a MANAGED stamp after an import reset the columns, with the writer profile outside the solution (#4228)' {
+            Reset-World 'Locked'
+            $w = $global:AccessMarkerTestWorld
+            $w.Managed = $true; $w.WriterInSolution = $false; $w.AllowWrites = $true
+            foreach ($p in $script:Pairs) { $w.Secured[$p] = $false; $w.Perms.Remove("$($w.Ids.Reader)|$p"); $w.Perms.Remove("$($w.Ids.Writer)|$p") }
+            $r = Invoke-Script $script:EntryPoint @{ Apply = $true; BffOmitsMarkersFromCallerCreates = $true }
+            $r.Error | Should -BeNullOrEmpty
+            $r.ExitCode | Should -Be 0
+            $r.Output | Should -Match "INFO\s+\(p1\) 'Spaarke Access Marker Writers' is not in managed SpaarkeMaster"
+            $r.Output | Should -Match 'PASS: '
+            @($w.Writes | Where-Object { $_ -like 'Post fieldsecurityprofiles' }).Count | Should -Be 0
+            foreach ($p in $script:Pairs) { $w.Secured[$p] | Should -BeTrue; $w.Perms["$($w.Ids.Writer)|$p"].canupdate | Should -Be 4 }
+        }
+
+        It 'still refuses on an UNMANAGED solution without the writer profile (p1, must-fire)' {
+            Reset-World 'Locked'
+            $w = $global:AccessMarkerTestWorld
+            $w.Managed = $false; $w.WriterInSolution = $false; $w.AllowWrites = $true
+            foreach ($p in $script:Pairs) { $w.Secured[$p] = $false }
+            $r = Invoke-Script $script:EntryPoint @{ Apply = $true; BffOmitsMarkersFromCallerCreates = $true }
+            $r.ExitCode | Should -Not -Be 0
+            $r.Output | Should -Match "FAIL\s+\(p1\) 'Spaarke Access Marker Writers' is not in SpaarkeMaster"
+            $r.Output | Should -Match 'REFUSED'
+            @($w.Writes | Where-Object { $_ -like 'Put *' }).Count | Should -Be 0
         }
 
         It 'stops with nothing secured when a writer member does not land (read-back)' {

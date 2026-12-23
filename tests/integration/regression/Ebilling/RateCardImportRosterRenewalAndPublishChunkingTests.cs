@@ -280,7 +280,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
         h.BulkUpdated.SelectMany(b => b.Updates).Select(u => u.id).Should().BeEquivalentTo(pending, "every Pending timekeeper is approved exactly once");
 
         var order = h.Entities.Invocations
-            .Select(i => i.Method.Name == "BulkUpdateAsync" ? "bulk" : i.Method.Name == "UpdateAsync" ? "card" : null)
+            .Select(i => i.Method.Name == "BulkUpdateAsync" ? "bulk" : i.Method.Name == "UpdateIfRowVersionMatchesAsync" ? "card" : null)
             .Where(x => x is not null).ToList();
         order.Should().Equal(Enumerable.Repeat("bulk", expectedChunks.Length).Append("card"), "the card is set Published after every chunk");
     }

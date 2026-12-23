@@ -16,7 +16,8 @@ namespace Spaarke.ArchTests;
 /// lists (the BFF and its <c>Spaarke.</c> / <c>Sprk.</c> referenced-assembly closure, pinned by name there; no onboarding job
 /// assembly exists in this tree yet). The triples come from the production registrations, <see cref="RecordInvariants.Entries"/>: a derivation is
 /// registered per table, and the registration is what scopes its declaration (the registry reads only the declarations of the
-/// table it evaluates). Both lists are empty today: no production derivation exists yet.</para>
+/// table it evaluates). Two production derivations exist: the core ancestor stamp (data-onboarding task 015 slice 4d-2), which
+/// declares no column, and the inherited Access Permission (slice 4d-3).</para>
 /// <para><b>Snapshot.</b> Each list must equal its literal expected list exactly, so a new derivation, a new registration or a
 /// new declared column fails until uac-r2 reviews it and the literal is updated. Enforced by: this ArchTest (CLAUDE.md §16
 /// ladder), with must-fire controls over a compiled fixture.</para>
@@ -25,11 +26,23 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
 {
     private const string ReviewMessage = "a change to this snapshot needs uac-r2 review";
 
-    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name. Empty: none exists yet.</summary>
-    private static readonly string[] ExpectedDerivationTypes = [];
+    /// <summary>The production types that implement <see cref="IRowDerivation"/>, by full name.</summary>
+    private static readonly string[] ExpectedDerivationTypes =
+    [
+        "Spaarke.Dataverse.Invariants.CoreAncestorStampDerivation",
+        "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation",
+    ];
 
-    /// <summary>The (derivation type, table, declared server-owned column) triples of the production registrations. Empty today.</summary>
-    private static readonly string[] ExpectedDeclarations = [];
+    /// <summary>The (derivation type, table, declared server-owned column) triples of the production registrations: slice
+    /// 4d-3's row 7, the Access Permission of the three filed tables and the access record of the two that keep one.</summary>
+    private static readonly string[] ExpectedDeclarations =
+    [
+        "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_communication | sprk_accessinheritance",
+        "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_communication | sprk_accesspermission",
+        "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_document | sprk_accessinheritance",
+        "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_document | sprk_accesspermission",
+        "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_event | sprk_accesspermission",
+    ];
 
     [Fact(DisplayName = "uac-r2 pass 2 condition b: the production derivations and their declared server-owned columns equal the reviewed snapshot")]
     public void TheDeclaredServerOwnedColumns_EqualTheReviewedSnapshot()

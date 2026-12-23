@@ -8,11 +8,22 @@
  * turns every failure into one {@link ApiFailure} shape.
  *
  * `authenticatedFetch` THROWS on any non-2xx (`ApiError`, with the parsed ProblemDetails) and on an exhausted 401
- * (`AuthError`); it never returns a failed response, so every outcome is decided in the `catch` below, through the
- * `@spaarke/auth` guards (`isApiError`, `problemOf`, `isAuthFailure`).
+ * (`AuthError`); it never returns a failed response, so every outcome is decided in the `catch` below, through the shared
+ * `toFailure` (`_ebilling-shared/problemFailure.ts`, #2866).
  */
 
-import { isApiError, isAuthFailure, problemOf, type AuthenticatedFetchFn } from '@spaarke/auth';
+import type { AuthenticatedFetchFn } from '@spaarke/auth';
+import { isBillingAdminRefusal, toFailure, type ApiFailure, type ApiResult } from '../../../_ebilling-shared/problemFailure';
+
+// The failure shape is the e-billing pages' shared one (#2866), re-exported so the page's imports stay where they were.
+export {
+  CODE_EBILLING_DISABLED,
+  REASON_INSUFFICIENT_PRIVILEGE,
+  isBillingAdminRefusal,
+  isEbillingDisabled,
+  toFailure,
+} from '../../../_ebilling-shared/problemFailure';
+export type { ApiFailure, ApiResult, FieldError } from '../../../_ebilling-shared/problemFailure';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Wire types (076's JSON, camelCase)
@@ -169,48 +180,12 @@ export interface RuleEdit {
 // Failures
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** One problem with one field of one rule (400 `errors`). */
-export interface FieldError {
-  policyId: string | null;
-  rule: string | null;
-  field: string;
-  message: string;
-  reason: string | null;
-}
-
-/** Everything the page needs of a failed call, whatever raised it. */
-export interface ApiFailure {
-  /** HTTP status; 0 when no response arrived (network, or a token that could not be acquired). */
-  status: number;
-  /** The stable `errorCode` of ProblemDetails (ADR-019), when there is one. */
-  errorCode: string | null;
-  /** `reasonCode` of a 403 (`sdap.access.deny.insufficient_privilege`). */
-  reasonCode: string | null;
-  title: string | null;
-  detail: string | null;
-  errors: FieldError[];
-  /** True when sign-in failed (an exhausted 401 or no token). */
-  signInFailed: boolean;
-}
-
-export type ApiResult<T> = { ok: true; value: T } | { ok: false; failure: ApiFailure };
-
 /** The longest rejection reason the server accepts (D-113; the column's maximum). */
 export const MAX_REJECTION_REASON = 2000;
 
 export const CODE_CONCURRENT_EDIT = 'ruleset.concurrent_edit';
-export const CODE_EBILLING_DISABLED = 'ebilling.disabled';
 
 export const isForbidden = (f: ApiFailure): boolean => f.status === 403;
-
-/** `reasonCode` of the billing-admin gate's 403: the caller does not hold the billing administrator right. */
-export const REASON_INSUFFICIENT_PRIVILEGE = 'sdap.access.deny.insufficient_privilege';
-
-/**
- * The 403 that means "you are not a billing administrator". Any other 403 (a Procedure's `insufficient_rights`, a `system_failure`)
- * is a refusal of that one call only: it says nothing about the caller's billing-admin right (uac-r2 re-check round 3, F1).
- */
-export const isBillingAdminRefusal = (f: ApiFailure): boolean => f.status === 403 && f.reasonCode === REASON_INSUFFICIENT_PRIVILEGE;
 
 /** What the page knows of the caller's right: decided by the server's answers, never guessed. */
 export type PageAccess = 'unknown' | 'readOnly';
@@ -255,52 +230,8 @@ export function readOnlyBanner(access: PageAccess, openPermissions: RuleSetPermi
   if (access === 'readOnly') return 'notAdmin';
   return openPermissions && !hasAnyWrite(openPermissions) ? 'noRights' : null;
 }
-export const isEbillingDisabled = (f: ApiFailure): boolean => f.errorCode === CODE_EBILLING_DISABLED;
 /** The rule changed after the page showed it (or the set was edited / published meanwhile): reload and look again. */
 export const isStale = (f: ApiFailure): boolean => f.status === 409 && f.errorCode === CODE_CONCURRENT_EDIT;
-
-function str(value: unknown): string | null {
-  return typeof value === 'string' && value.length > 0 ? value : null;
-}
-
-function fieldErrors(value: unknown): FieldError[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((e): e is Record<string, unknown> => typeof e === 'object' && e !== null)
-    .map(e => ({
-      policyId: str(e.policyId),
-      rule: str(e.rule),
-      field: str(e.field) ?? '',
-      message: str(e.message) ?? '',
-      reason: str(e.reason),
-    }));
-}
-
-/** Turn whatever `authenticatedFetch` threw into an {@link ApiFailure}. Exported for the tests. */
-export function toFailure(err: unknown): ApiFailure {
-  if (isApiError(err)) {
-    const p = problemOf(err);
-    return {
-      status: err.status,
-      errorCode: str(p?.errorCode),
-      reasonCode: str(p?.reasonCode),
-      title: str(p?.title),
-      detail: str(p?.detail) ?? str(err.message),
-      errors: fieldErrors(p?.errors),
-      signInFailed: isAuthFailure(err),
-    };
-  }
-  const signIn = isAuthFailure(err);
-  return {
-    status: 0,
-    errorCode: null,
-    reasonCode: null,
-    title: signIn ? 'Sign-in failed' : 'The request could not be sent',
-    detail: err instanceof Error ? err.message : null,
-    errors: [],
-    signInFailed: signIn,
-  };
-}
 
 /** One line for a failure: the server's detail, with its stable code, as the page shows it. */
 export function describeFailure(f: ApiFailure): string {

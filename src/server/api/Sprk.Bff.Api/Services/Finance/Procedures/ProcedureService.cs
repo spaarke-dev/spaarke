@@ -136,7 +136,7 @@ public sealed record ProcedureUpdateRequest(
 /// (its pending key or run lock is held, the state publish refuses on), false when neither is held, null when the lock store could not be
 /// read. Null on every non-Draft version (not read). Filled only by <c>GET /procedures/{id}</c>; null elsewhere.</param>
 /// <param name="CanUploadFile">Task 196 (owner option A): may the caller store this version's source file (<c>PUT …/versions/{versionId}/file</c>)?
-/// The route's own declaration (<c>BillingAdminAuthorization.WriteProcedure</c>) and the caller's Read and Write on the version
+/// The route's own declaration (<c>BillingAdminAuthorization.WriteProcedure</c>) and the caller's right to change the version (Read on it, Write on its Procedure: ISS-082)
 /// (<c>ProcedureEndpoints.CallerVersionRightsAsync</c>). True or false on a Draft version, false on every other; null outside
 /// <c>GET /procedures/{id}</c>. A hint for the page: the route still decides.</param>
 /// <param name="CanDraft">Task 196: may the caller start drafting this version's rules (<c>POST …/versions/{versionId}/draft</c>)? The route's
@@ -208,9 +208,10 @@ public sealed record ProcedureRetired(
 /// (<c>withBillingSubject</c>); the job sweep and the admin retire close select the same rows without them (ontology review F1).</para>
 /// <para><b>Identity.</b> The routes have already refused flagged-external callers (step 0) and checked the caller's own rights (Write or Read
 /// on the Procedure, the billing-admin privilege, or Create on <c>sprk_procedure</c>). The writes then run as the BFF application user, because
-/// the dates, status, Applies to and Firm are field-secured to it (I-P2). A new Procedure and its versions are owned by the caller's
-/// business-unit team (<see cref="IRecordOwnershipResolver"/> with no parents, model 5.1); the rule set and the copied policy versions are
-/// hard-deny rows, asked through <see cref="RuleSetService.ContentOwnerContext"/> (EB-D-168 / EB-D-168a: the restricted-content owner team).
+/// the dates, status, Applies to and Firm are field-secured to it (I-P2). A new Procedure and its versions are owned by the
+/// customer's restricted-content owner team (<see cref="OwnerQuestionOf"/>, ISS-080: a default team may hold no Read on either table); the
+/// rule set and the copied policy versions are hard-deny rows, asked through <see cref="RuleSetService.ContentOwnerContext"/> (EB-D-168 /
+/// EB-D-168a: the same team).
 /// Every new row records the caller as creator person.</para>
 /// <para><b>Serialised on the Procedure row.</b> Every write includes a conditional update of the Procedure row (row version as read), so a
 /// publish, a date change, a version create or a scope change racing a retire (or each other) is refused 409 <c>procedure.concurrent_edit</c>
@@ -337,7 +338,7 @@ public class ProcedureService
             return RuleSetOutcome<ProcedureView>.Invalid(CodeFirmRequired, new[] { FirmRequiredError(type) });
         }
 
-        var owner = await _ownership.ResolveOwnerAsync(RuleSetService.CallerOwnerContext(callerObjectId), ct);
+        var owner = await _ownership.ResolveOwnerAsync(OwnerQuestionOf(ProcedureEntity.Entity, callerObjectId), ct);
         if (!owner.IsOwned)
         {
             return RuleSetOutcome<ProcedureView>.OwnerRefused(owner);
@@ -591,7 +592,7 @@ public class ProcedureService
                 return Refused<ProcedureVersionCreated>(StatusCodes.Status409Conflict, CodeRuleSetMissing, "The Procedure has no rule set.");
             }
 
-            var owner = await _ownership.ResolveOwnerAsync(RuleSetService.CallerOwnerContext(callerObjectId), ct);
+            var owner = await _ownership.ResolveOwnerAsync(OwnerQuestionOf(ProcedureEntity.VersionEntity, callerObjectId), ct);
             if (!owner.IsOwned)
             {
                 return RuleSetOutcome<ProcedureVersionCreated>.OwnerRefused(owner);
@@ -1519,6 +1520,14 @@ public class ProcedureService
         var name = procedureName ?? string.Empty;
         return (name.Length + suffix.Length > MaxNameChars ? name[..(MaxNameChars - suffix.Length)].TrimEnd() : name) + suffix;
     }
+
+    /// <summary>
+    /// ISS-080: the ownership question for a Procedure or a Procedure Version row
+    /// (<see cref="RecordOwnershipContext.ForProcedure"/>): the customer's restricted-content owner team, never the caller's
+    /// business-unit default team, which may hold no Read on either table (EB-D-168). Records the caller as the person who asked.
+    /// </summary>
+    internal static RecordOwnershipContext OwnerQuestionOf(string table, Guid? callerObjectId) =>
+        RecordOwnershipContext.ForProcedure(table, callerObjectId) with { RequestedBy = RecordRequester.Of(objectId: callerObjectId) };
 
     private static RuleSetError Error(string field, string message) => new(null, null, field, message, null);
 

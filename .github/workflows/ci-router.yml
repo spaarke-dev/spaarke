@@ -378,8 +378,9 @@ jobs:
   # JOB 3 — tier2: Advisory checks (format, lint, full tests, ADR, etc.)
   # ==========================================================================
   # Reusable workflow call. Skipped on docs_only diffs. Tier 2 is ADVISORY
-  # (non-blocking) per spec FR-A03 — handled by `allowed-skips: tier2` in
-  # the router-result gate below, so Tier 2 failures or skips DO NOT block.
+  # (non-blocking) per spec FR-A03 — it is left out of the router-result
+  # adjudication below, so Tier 2 failures or skips DO NOT block. One exception:
+  # a unit-test verdict of `fail` (router-result, "Unit-test verdict" step).
   # Per spec NFR-02: p95 ≤ 8 min.
   #
   # COST TRIM (2026-12-09, owner decision after the repo went private and Actions minutes
@@ -443,8 +444,9 @@ jobs:
   #   - failure     -> FAIL (this fails the required check)
   #   - cancelled   -> FAIL
   #
-  # `allowed-skips: tier2` means tier2's status (success OR failure OR skipped)
-  # does not affect the router result. tier1 failures DO fail the router.
+  # tier2's status (success OR failure OR skipped) does not affect the router
+  # result, except its unit-test verdict: `fail` fails the router (see below).
+  # tier1 failures DO fail the router.
   # classify failure DOES fail the router (since classify is unconditional).
   # ==========================================================================
   router-result:
@@ -479,6 +481,16 @@ jobs:
       #
       # tier2 stays in `needs:` so the Router still sequences after it and the
       # decision summary below still reports its real result.
+      #
+      # ONE EXCEPTION (2026-12-23, owner decision; narrows FR-A03): the unit-test
+      # verdict. `needs.tier2.outputs.unit-tests-result == 'fail'` fails this gate
+      # in the "Unit-test verdict" step below. `fail` means a test failed twice in
+      # both passes of the run and is not in tests/.known-unit-test-failures.json,
+      # the tests could not be built or run, or a verdict was lost. An empty value
+      # when tests were due is also a failure. It is read from the verdict output, never
+      # from tier2's job result, so the cancellation problem above cannot return:
+      # `cancelled`, `no-verdict` (a shard cancelled or timed out) and, when no tests were due, an empty
+      # value (tests not run) do not fail the gate. Every other Tier 2 job stays advisory.
       # ----------------------------------------------------------------------
       - name: Build adjudication set (tier2 excluded — advisory per FR-A03)
         id: adjudicate
@@ -503,6 +515,38 @@ jobs:
           # prerequisites manifest or skill. A skipped job counts as success.
           allowed-skips: tier1,prereqs
 
+      - name: Unit-test verdict (a new, repeated test failure blocks)
+        if: always()
+        shell: bash
+        env:
+          UNIT_TESTS: ${{ needs.tier2.outputs.unit-tests-result }}
+          TESTS_EXPECTED: ${{ needs.classify.outputs.dotnet_tests }}
+          TIER2_RESULT: ${{ needs.tier2.result }}
+        run: |
+          case "$UNIT_TESTS" in
+            fail)
+              echo "::error::Full Unit Tests (Debug) verdict is fail. A test failed in both passes of this run and is not a known failure, or the tests did not build or run, or a shard's verdict was lost. See the 'Full Unit Tests (Debug) / <shard>' logs ('Test verdict' step). Fix the test or the code, or delete the test if what it covers is gone, and push. If the cause was the runner (checkout, SDK setup, restore), re-run ALL jobs: 're-run failed jobs' re-runs only this check."
+              exit 1 ;;
+            no-verdict|cancelled)
+              echo "::warning::Full Unit Tests (Debug): $UNIT_TESTS — a shard was cancelled or timed out. Not a pass: re-run the failed jobs before merge." ;;
+            pass) echo "Full Unit Tests (Debug): pass" ;;
+            '')
+              # Tests were due (classify) and Tier 2 ran, yet no result came back: the
+              # aggregating job died before it reported. Not "not run".
+              if [ "$TESTS_EXPECTED" = "true" ] && [ "$TIER2_RESULT" != "skipped" ] && [ "$TIER2_RESULT" != "cancelled" ]; then
+                echo "::error::Full Unit Tests (Debug) were due for this change but reported no result (the 'Full Unit Tests (Debug)' job did not finish). Re-run all jobs."
+                exit 1
+              fi
+              if [ "$TESTS_EXPECTED" = "true" ] && [ "$TIER2_RESULT" = "cancelled" ]; then
+                echo "::warning::Full Unit Tests (Debug) were due but Tier 2 was cancelled and reported no result. Not a pass: re-run the failed jobs before merge."
+              else
+                echo "Full Unit Tests (Debug): not run for this change"
+              fi ;;
+            *)
+              echo "::error::Unknown unit-test verdict '$UNIT_TESTS' — ci-tier2-advisory.yml and this step are out of sync"
+              exit 1 ;;
+          esac
+
       - name: Router decision summary
         if: always()
         shell: bash
@@ -516,7 +560,8 @@ jobs:
             echo "| tier1 (blocking) | ${{ needs.tier1.result }} |"
             echo "| prereqs (blocking) | ${{ needs.prereqs.result }} |"
             echo "| tier2 (advisory) | ${{ needs.tier2.result }} |"
+            echo "| unit-test verdict (fail is blocking) | ${{ needs.tier2.outputs.unit-tests-result || 'not run' }} |"
             echo ""
-            echo "Tier 2 is **advisory** — its result does NOT block merge (per spec FR-A03)."
+            echo "Tier 2 is **advisory** — its result does NOT block merge (per spec FR-A03) — except a unit-test verdict of \`fail\`."
             echo "Tier 1, prereqs or classify failure DOES fail the required check \`CI / Router\`."
           } >> "$GITHUB_STEP_SUMMARY"

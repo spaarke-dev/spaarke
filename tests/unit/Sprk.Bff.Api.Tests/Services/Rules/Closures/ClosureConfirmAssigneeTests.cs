@@ -59,7 +59,7 @@ public sealed class ClosureConfirmAssigneeTests
     private Guid? Slot(string column) => Held.GetAttributeValue<EntityReference>(column)?.Id;
 
     private async Task<ConfirmResult> ConfirmAsync() =>
-        await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), ClosureTestRig.Person, CancellationToken.None);
+        await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), _rig.Caller(), CancellationToken.None);
 
     /// <summary>
     /// Confirmed in one write. <paramref name="notFilled"/>: the code the answer must carry when the slots were NOT filled (uac-r2 ruling, 421 K3-a), and

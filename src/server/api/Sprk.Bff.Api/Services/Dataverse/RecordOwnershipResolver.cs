@@ -305,6 +305,23 @@ internal sealed record UnfiledCommunicationFacts(Guid CommunicationId, Guid? Cre
 /// enrichment rows and participant index, and drops it when the run ends. Both follow the request rule below: the same three
 /// configuration reads, only a found answer kept. The send and the job write no team or business unit either
 /// (<c>DecisionCommitTeamWriteGuardTests</c> covers the whole BFF).</para>
+/// <para><b>spaarkeai-word-add-in-r1 task 166: one per change of a communication's filing.</b>
+/// <c>PATCH /api/communications/{id}/filing</c> builds the request's instance (<see cref="ForRequest"/>) and hands it down the
+/// re-file explicitly: <see cref="RecordReparent.LookupCache"/> (the reparent, and through it the email-document mirror and each
+/// document's re-file), <c>SecureChildReconciler.AfterRefileAsync</c>, the share synchronizers and the filing thread step. The
+/// reason: one such request read the Secure Record business unit and owner team about twenty times each for one answer. It is
+/// sound for the same reason as the routes above: every step it reaches writes the OWNER, shares or columns of a
+/// communication, document, thread or a row filed under them, and none writes a team, a business unit or a user's business unit
+/// (<c>DecisionCommitTeamWriteGuardTests</c>); the steps run one after another, so one caller at a time reads through it. The
+/// other callers of that handler (the document PUT, the invoice submission), every other re-file writer and the jobs hand none
+/// and read as before, and the reconciler's own pass (<c>SecureChildReconciler.Pass</c>) keeps its own instance, never this
+/// one. "Is this team (or this row's owner) the Secure Record owner team" takes no instance in <c>IsSecureOwnerTeamAsync</c> and
+/// <c>IsSecureTeamOwnedAsync</c> (review F4). This route asks <c>IsFoundSecureOwnerTeamAsync</c> and
+/// <c>IsOwnedByFoundSecureTeamAsync</c>, which compare the owner, read each time, with a Secure owner team already FOUND here
+/// (<see cref="FoundSecureOwnerTeam"/>), and ask those readers when none was. Only a request's instance is accepted there
+/// (<see cref="RequireRequestScoped"/>).
+/// Accepted limit (uac-r2): if an administrator replaces the Secure Record owner team while such a request runs, the request
+/// finishes on the answer it read first, and the two-minute share job corrects the shares.</para>
 /// <para><b>What is kept.</b> In a request's instance, only a successful, non-empty answer: a fault, a cancellation, "not found", "ambiguous" and a
 /// refusal are removed (the exact entry, <c>TryRemove</c> of that key and instance) before the reader returns or rethrows, so the
 /// next read goes to the wire and a misconfiguration refuses the same way on every create. A pass keeps every R1 and R4 answer
@@ -338,7 +355,8 @@ public sealed class RecordOwnerLookupCache
     /// <summary>
     /// ISS-010 D1: the request's instance, created on first use; <see langword="null"/> without a request or once it has ended
     /// (each owner question then reads as before). Called by <c>ChildRecordEndpoints.CreateAsync</c> and, since bff-performance-r1
-    /// task 010, the email send route (<c>CommunicationEndpoints</c>), and nowhere else
+    /// task 010, the email send route and, since spaarkeai-word-add-in-r1 task 166, the filing route
+    /// <c>PATCH /api/communications/{id}/filing</c> (both in <c>CommunicationEndpoints</c>), and nowhere else
     /// (<c>RequestOwnerLookupCacheCallerGuardTests</c>). Locks the request, then its <c>Items</c>, in the order
     /// <c>CallerMetadataReadMemo.RequestScope.Of</c> does (#2851).
     /// </summary>
@@ -381,6 +399,18 @@ public sealed class RecordOwnerLookupCache
     /// request rule; the acting user's own path (<c>ResolveFromUserAsync</c>) takes R1 and R4 from a request's instance only.</summary>
     internal bool RequestScoped { get; }
 
+    /// <summary>
+    /// Task 166 (uac-r2 review): <paramref name="cache"/> as given, or a throw when it is a pass's (<c>new RecordOwnerLookupCache()</c>),
+    /// which keeps "not found" and "is this communication filed". The change of a communication's filing must never read either
+    /// from an earlier answer, so every place that takes its cache asks this first, before anything is written.
+    /// <see langword="null"/> (each read is asked) passes.
+    /// </summary>
+    internal static RecordOwnerLookupCache? RequireRequestScoped(RecordOwnerLookupCache? cache) =>
+        cache is null or { RequestScoped: true }
+            ? cache
+            : throw new ArgumentException(
+                "Only a request's owner lookup cache (RecordOwnerLookupCache.ForRequest) may be used here, never a pass's.", nameof(cache));
+
     private readonly ConcurrentDictionary<string, Lazy<Task<(Guid? Id, bool Ambiguous)>>> _secureBusinessUnits = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Guid, Lazy<Task<RecordOwnerResolution>>> _defaultOwnerTeams = new();
     private readonly ConcurrentDictionary<(string BusinessUnitName, string TeamName), Lazy<Task<(Guid? TeamId, string? Refusal)>>> _secureOwnerTeams = new();
@@ -415,6 +445,16 @@ public sealed class RecordOwnerLookupCache
     internal Task<(Guid? TeamId, string? Refusal)> SecureOwnerTeamAsync(
         string businessUnitName, string teamName, Func<Task<(Guid? TeamId, string? Refusal)>> read) =>
         OnceAsync(_secureOwnerTeams, (businessUnitName, teamName), read, a => a.TeamId is { } id && id != Guid.Empty && a.Refusal is null);
+
+    /// <summary>Task 166: the Secure Record owner team this instance has already FOUND under those names; <see langword="null"/>
+    /// when it holds none. Never reads and never waits: a caller that gets <see langword="null"/> asks for itself.</summary>
+    internal Guid? FoundSecureOwnerTeam(string businessUnitName, string teamName) =>
+        RequestScoped
+        && _secureOwnerTeams.TryGetValue((businessUnitName, teamName), out var entry)
+        && entry is { IsValueCreated: true, Value: { IsCompletedSuccessfully: true, Result: { TeamId: { } id, Refusal: null } } }
+        && id != Guid.Empty
+            ? id
+            : null;
 
 
     /// <summary>
@@ -1212,6 +1252,49 @@ public sealed record RecordOwnershipContext
     internal bool RulesChangeSet { get; private init; }
 
     /// <summary>
+    /// spaarke-rules-engine-r1 task 412 (uac-r2 ruling 2026-12-22): the question for a <c>sprk_docketreminder</c> row (a delivery log, snooze,
+    /// override or suppression), answered as a change set's is: the customer's restricted-content owner team above the application user's own
+    /// business unit. No person reads the table, so the row does not follow its Task. The question names no parent and no caller.
+    /// </summary>
+    /// <remarks>The ONLY way to set <see cref="RulesReminder"/>. One caller, <c>ReminderStore.OwnerQuestionOf</c>, pinned by
+    /// <c>RulesChangeSetOwnerCallerGuardTests</c>.</remarks>
+    internal static RecordOwnershipContext ForRulesReminder() =>
+        new() { ChildEntityLogicalName = RecordOwnershipResolver.RulesReminderTable, RulesReminder = true };
+
+    /// <summary>Task 412: the question is a reminder row's (<see cref="ForRulesReminder"/>, the only setter).</summary>
+    internal bool RulesReminder { get; private init; }
+
+    /// <summary>
+    /// ebilling-r1 ISS-080 (#4432, uac-r2 ruling 2026-12-22): the question for a Procedure or Procedure Version row. It is
+    /// <see cref="ForRow"/>'s with no parent (neither row is filed under a record), so the caller's business unit decides; the
+    /// resolver's ordinary exit then answers with the customer's restricted-content owner team in place of that unit's default team,
+    /// which may hold no Read on either table (EB-D-168). A caller in the root is refused
+    /// (<see cref="RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved"/>), and so is a caller in the Secure Record unit: a Procedure is
+    /// filed under nothing, so it never belongs to a secure record, and billing administrators could not see one that team owned.
+    /// </summary>
+    /// <remarks>
+    /// The ONLY way to set <see cref="ProcedureRow"/> (private setter). One caller, <c>ProcedureService.OwnerQuestionOf</c>, pinned by
+    /// <c>ProcedureOwnerCallerGuardTests</c>. The tables are deliberately NOT hard-deny tables
+    /// (<see cref="RecordOwnershipResolver.RestrictedContentTables"/>): billing administrators hold Read on them (D-76, EB-D-220).
+    /// </remarks>
+    /// <param name="table"><c>sprk_procedure</c> or <c>sprk_procedureversion</c> (<see cref="RecordOwnershipResolver.ProcedureTables"/>).</param>
+    /// <param name="callerObjectId">The Entra object id of the person creating the row.</param>
+    /// <exception cref="ArgumentException"><paramref name="table"/> is not one of those two.</exception>
+    internal static RecordOwnershipContext ForProcedure(string table, Guid? callerObjectId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        if (!RecordOwnershipResolver.ProcedureTables.Contains(table.Trim(), StringComparer.OrdinalIgnoreCase))
+            throw new ArgumentException($"'{table}' is not a Procedure table.", nameof(table));
+        return ForRow(table, Array.Empty<KeyValuePair<string, RecordOwnershipParent?>>(), callerObjectId: callerObjectId) with
+        {
+            ProcedureRow = true,
+        };
+    }
+
+    /// <summary>ISS-080: the question is a Procedure's or a Procedure Version's (<see cref="ForProcedure"/>, the only setter).</summary>
+    internal bool ProcedureRow { get; private init; }
+
+    /// <summary>
     /// The owner is the given user's business-unit team; used when a row is owned on behalf of a person who is not the
     /// caller (D-134: a personal To Do's Assigned To). No parent is named, so the resolver answers through its unfiled
     /// path (<see cref="UnfiledOwnership.ActingUserTeam"/>) with <paramref name="systemUserId"/> as the user.
@@ -1403,6 +1486,33 @@ public sealed record RecordReparent
     /// app-only automation): such a move is refused (fail closed, ADR-003). Moves that leave no secure root never ask.
     /// </summary>
     public Sprk.Bff.Api.Services.Access.SecureRemovalCaller? SecureExitCaller { get; init; }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 166: the request's business-unit and team configuration cache
+    /// (<see cref="RecordOwnerLookupCache.ForRequest"/>), set by <c>PATCH /api/communications/{id}/filing</c> only. The re-file's
+    /// owner questions and its Secure Record business unit reads take R1 and R4 through it, and the email-document mirror hands
+    /// it to each document it re-files. Never a parent, an owner, a version, a share or a caller-access answer: those are read
+    /// each time. <see langword="null"/> (every other writer and job): every read is asked, as before.
+    /// </summary>
+    /// <remarks>A pass's cache is refused (<see cref="RecordOwnerLookupCache.RequireRequestScoped"/>).</remarks>
+    internal RecordOwnerLookupCache? LookupCache
+    {
+        get;
+        init => field = RecordOwnerLookupCache.RequireRequestScoped(value);
+    }
+
+    /// <summary>
+    /// Task 166: the family walk after the mirror's re-file of a document may ask one level's probes together
+    /// (<see cref="Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer.DescendantsAsync"/>). Set by the same route only;
+    /// <see langword="false"/>: one by one, as before.
+    /// </summary>
+    internal bool ParallelFamilyProbes { get; init; }
+
+    /// <summary>
+    /// Task 166: the same request's documents whose family walk is left to the one after the communication's own re-file
+    /// (<see cref="Sprk.Bff.Api.Services.Access.DeferredFamilyWalks"/>). <see langword="null"/>: each is walked where it is re-filed.
+    /// </summary>
+    internal Sprk.Bff.Api.Services.Access.DeferredFamilyWalks? DeferredWalks { get; init; }
 
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 154 (uac-r2 review R2-S5): the writer states that the change moves no parent — it moves the
@@ -2112,7 +2222,7 @@ public static class RecordOwnerRefusal
     public const string ParentUndetermined = "record_owner_parent_undetermined";
 
     /// <summary>UAC task 194b R4b-2/R4b-2c: a hard-deny row's restricted-content owner team cannot be used — the answer is in
-    /// the root itself or under the Secure Record unit, the parent chain cannot be read or loops, or the team in the customer's
+    /// the root itself or under the Secure Record unit (for a Procedure, in it too: ISS-080), the parent chain cannot be read or loops, or the team in the customer's
     /// top business unit is missing, ambiguous or has a member
     /// (<see cref="Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus"/>).</summary>
     public const string RestrictedContentOwnerTeamUnresolved = "record_owner_restricted_content_team_unresolved";
@@ -2685,6 +2795,25 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// <summary>The rules change set tables (<see cref="RulesChangeSetTableSet"/>).</summary>
     public static IReadOnlyCollection<string> RulesChangeSetTables => RulesChangeSetTableSet;
 
+    /// <summary>
+    /// spaarke-rules-engine-r1 task 412: the reminder table, owned as a change set is (<see cref="RecordOwnershipContext.ForRulesReminder"/>).
+    /// Kept out of <see cref="RulesChangeSetTables"/>, which <c>config/restricted-content-owner-role.json</c> must equal: that file's entry lands
+    /// with the table (task 700), because the control plane refuses a role that names a table a stamp does not have.
+    /// </summary>
+    internal const string RulesReminderTable = "sprk_docketreminder";
+
+    /// <summary>
+    /// ebilling-r1 ISS-080 (uac-r2 ruling 2026-12-22): the tables whose rows <c>ProcedureService</c>, and only it, owns to the
+    /// customer's restricted-content owner team (<see cref="RecordOwnershipContext.ForProcedure"/>). Not hard-deny tables
+    /// (<see cref="RestrictedContentTableSet"/>); <c>config/restricted-content-owner-role.json</c> lists them beside those so the team
+    /// may own their rows (<c>RestrictedContentOwnerRoleGuardTests</c>).
+    /// </summary>
+    private static readonly HashSet<string> ProcedureTableSet = new(
+        ["sprk_procedure", "sprk_procedureversion"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The Procedure tables (<see cref="ProcedureTableSet"/>).</summary>
+    public static IReadOnlyCollection<string> ProcedureTables => ProcedureTableSet;
+
     private sealed class CitationComparer : IEqualityComparer<(string Table, string Column)>
     {
         public static readonly CitationComparer Instance = new();
@@ -2917,13 +3046,26 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private async Task<RecordOwnerResolution> ResolveOwnerOnlyAsync(
         RecordOwnershipContext context, bool committedParentReads, CancellationToken ct)
     {
+        // ISS-080: a Procedure question that was changed after ForProcedure built it (another table, a parent, another unfiled rule)
+        // is refused before any read; only the caller, RequestedBy and the lookup cache may be set.
+        if (context.ProcedureRow && !IsProceduresOwnQuestion(context))
+        {
+            _logger.LogError(
+                "Refusing to resolve an owner for a Procedure question on {Table}: it is not ProcedureService's own (it names another "
+                + "table, a parent or another rule). ISS-080.", context.ChildEntityLogicalName);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved,
+                "a Procedure row is owned only through the Procedure service's own question");
+        }
+
         // Q-700-1: an Official rules release row is Spaarke product content, owned in the root; nothing below applies to it.
         if (context.OfficialRulesRelease)
             return await OfficialRulesReleaseOwnerAsync(context, ct).ConfigureAwait(false);
 
         // 413a-2b (D6): a recalculation change set is owned by the customer's restricted-content owner team above the application
         // user's own business unit; nothing below applies to it.
-        if (context.RulesChangeSet)
+        // Task 412: and so is a reminder row.
+        if (context.RulesChangeSet || context.RulesReminder)
             return await RulesChangeSetOwnerAsync(context, ct).ConfigureAwait(false);
 
         var parents = CollectParents(context);
@@ -3964,6 +4106,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 CallerObjectId = request.CallerObjectId,
                 WhenUnfiled = request.WhenUnfiled,
                 UnfiledFrom = unfiledFrom,
+                LookupCache = request.LookupCache, // task 166: configuration only; the parents are read each time
             },
             committedParentReads: true,
             ct);
@@ -4112,7 +4255,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             }
 
             if (!target.IsSecureOwner
-                && await WouldLeaveSecureBusinessUnitAsync(state, parentsAsResolved, before, ct).ConfigureAwait(false))
+                && await WouldLeaveSecureBusinessUnitAsync(state, parentsAsResolved, before, request.LookupCache, ct).ConfigureAwait(false))
             {
                 _logger.LogWarning(
                     "Re-file of {Entity} {RecordId}: the owner its parents give now is ordinary, but the row is held in the "
@@ -4354,7 +4497,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             return SecureWriteRelease.Held;
         }
 
-        var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger).ConfigureAwait(false);
+        var secureBu = await SecureBusinessUnitAsync(request.LookupCache, ct).ConfigureAwait(false);
         if (secureBu.Ambiguous || secureBu.Id is not { } secureBuId
             || lastRead.OwningBusinessUnit is not { } lastBu || lastBu == secureBuId)
         {
@@ -4395,9 +4538,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// <c>false</c>.
     /// </summary>
     private async Task<bool> WouldLeaveSecureBusinessUnitAsync(
-        RowOwnership state, bool parentsAsResolved, RowBeforeChange before, CancellationToken ct)
+        RowOwnership state, bool parentsAsResolved, RowBeforeChange before, RecordOwnerLookupCache? cache, CancellationToken ct)
     {
-        var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger).ConfigureAwait(false);
+        var secureBu = await SecureBusinessUnitAsync(cache, ct).ConfigureAwait(false);
         if (secureBu.Ambiguous)
             return true;
         if (secureBu.Id is not { } secureBuId)
@@ -4512,7 +4655,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             return (null, false, null);
         }
 
-        var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger).ConfigureAwait(false);
+        var secureBu = await SecureBusinessUnitAsync(request.LookupCache, ct).ConfigureAwait(false);
         if (secureBu.Ambiguous)
         {
             return (RecordOwnerResolution.Refused(
@@ -4521,10 +4664,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 + "cannot be decided"), false, null);
         }
 
+        var rows = new SecureExitRows(); // this check's walks go over the same rows; each is read once
         (IReadOnlyList<RecordOwnershipParent> Roots, RecordOwnershipParent? TooDeepAt) none =
             (Array.Empty<RecordOwnershipParent>(), null);
-        var before = removesAParent ? await SecureRootsAboveAsync(filedUnderBefore, secureBu.Id, ct).ConfigureAwait(false) : none;
-        var after = removesAParent ? await SecureRootsAboveAsync(filedUnderAfter, secureBu.Id, ct).ConfigureAwait(false) : none;
+        var before = removesAParent ? await SecureRootsAboveAsync(filedUnderBefore, secureBu.Id, rows, ct).ConfigureAwait(false) : none;
+        var after = removesAParent ? await SecureRootsAboveAsync(filedUnderAfter, secureBu.Id, rows, ct).ConfigureAwait(false) : none;
         if ((before.TooDeepAt ?? after.TooDeepAt) is { } tooDeep)
         {
             return (RecordOwnerResolution.Refused(
@@ -4541,8 +4685,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // caller. A caller without Full Access on the record is refused here, before anything is written.
         if (removesAnOwnParent)
         {
-            var ownRootsBefore = await SecureRootsAboveAsync(ownBefore, secureBu.Id, ct).ConfigureAwait(false);
-            var ownRootsAfter = await SecureRootsAboveAsync(ownAfter, secureBu.Id, ct).ConfigureAwait(false);
+            var ownRootsBefore = await SecureRootsAboveAsync(ownBefore, secureBu.Id, rows, ct).ConfigureAwait(false);
+            var ownRootsAfter = await SecureRootsAboveAsync(ownAfter, secureBu.Id, rows, ct).ConfigureAwait(false);
             if ((ownRootsBefore.TooDeepAt ?? ownRootsAfter.TooDeepAt) is { } ownTooDeep)
             {
                 return (RecordOwnerResolution.Refused(
@@ -4560,8 +4704,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // thread move acts for the same person, round 7a). A caller without Full Access on it is refused.
         if (threadTheReconcileMayLeave.Count > 0)
         {
-            var threadRoots = await SecureRootsAboveAsync(threadTheReconcileMayLeave, secureBu.Id, ct).ConfigureAwait(false);
-            var keptByOwn = await SecureRootsAboveAsync(ownAfter, secureBu.Id, ct).ConfigureAwait(false);
+            var threadRoots = await SecureRootsAboveAsync(threadTheReconcileMayLeave, secureBu.Id, rows, ct).ConfigureAwait(false);
+            var keptByOwn = await SecureRootsAboveAsync(ownAfter, secureBu.Id, rows, ct).ConfigureAwait(false);
             if ((threadRoots.TooDeepAt ?? keptByOwn.TooDeepAt) is { } threadTooDeep)
             {
                 return (RecordOwnerResolution.Refused(
@@ -4641,7 +4785,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         var rootsAfter = after.Roots;
         if (!removesAParent)
         {
-            var walked = await SecureRootsAboveAsync(filedUnderAfter, secureBu.Id, ct).ConfigureAwait(false);
+            var walked = await SecureRootsAboveAsync(filedUnderAfter, secureBu.Id, rows, ct).ConfigureAwait(false);
             rootsAfter = walked.TooDeepAt is null ? walked.Roots : Array.Empty<RecordOwnershipParent>();
         }
 
@@ -4660,6 +4804,19 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     };
 
     /// <summary>
+    /// Task 166: the rows ONE call of <see cref="RefuseUnlessPermittedToLeaveSecureRootsAsync"/> has read, shared by its walks
+    /// (the same parents before and after the change, up to seven walks). Never handed out of that call: the owner resolution,
+    /// another record's check and a retry read for themselves. Only a row that was found is kept; a missing row and a fault
+    /// are read again.
+    /// </summary>
+    private sealed class SecureExitRows
+    {
+        public Dictionary<RecordOwnershipParent, ParentFacts> Facts { get; } = [];
+
+        public Dictionary<RecordOwnershipParent, IReadOnlyList<RecordOwnershipParent>> Filings { get; } = [];
+    }
+
+    /// <summary>
     /// The secure ROOTS (the three <c>sprk_issecure</c> tables) that <paramref name="parents"/> sit under: each parent
     /// that is such a root and is owned in the Secure Record business unit or flagged <c>sprk_issecure</c>, and — for a
     /// parent that is itself a child — the secure roots above what IT is filed under, up to <see cref="MaxLineageDepth"/>
@@ -4668,7 +4825,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// fault propagates.
     /// </summary>
     private async Task<(IReadOnlyList<RecordOwnershipParent> Roots, RecordOwnershipParent? TooDeepAt)> SecureRootsAboveAsync(
-        IEnumerable<RecordOwnershipParent> parents, Guid? secureBuId, CancellationToken ct)
+        IEnumerable<RecordOwnershipParent> parents, Guid? secureBuId, SecureExitRows rows, CancellationToken ct)
     {
         static RecordOwnershipParent Normalize(RecordOwnershipParent p) =>
             p with { EntityLogicalName = p.EntityLogicalName.Trim().ToLowerInvariant() };
@@ -4688,14 +4845,26 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 if (SecureFlaggedRoots.Contains(node.EntityLogicalName))
                 {
                     // Live facts only: F3 asks which secure roots the row leaves NOW (no planned-owner overlay).
-                    var fact = await ReadParentAsync(node, plannedOwningTeams: null, committedReads: true, ct)
-                        .ConfigureAwait(false);
+                    if (!rows.Facts.TryGetValue(node, out var fact))
+                    {
+                        fact = await ReadParentAsync(node, plannedOwningTeams: null, committedReads: true, ct)
+                            .ConfigureAwait(false);
+                        if (fact is not null)
+                            rows.Facts[node] = fact;
+                    }
+
                     if (fact is not null && (fact.FlaggedSecure || (secureBuId is { } sbu && fact.BusinessUnitId == sbu)))
                         roots.Add(node);
                 }
                 else if (IsReparentableChild(node.EntityLogicalName))
                 {
-                    var filing = await ReadOwnershipParentsOfAsync(node, committedReads: true, ct).ConfigureAwait(false);
+                    if (!rows.Filings.TryGetValue(node, out var filing))
+                    {
+                        filing = await ReadOwnershipParentsOfAsync(node, committedReads: true, ct).ConfigureAwait(false);
+                        if (filing is not null)
+                            rows.Filings[node] = filing;
+                    }
+
                     if (filing is not null)
                         next.AddRange(filing.Select(Normalize));
                 }
@@ -5379,8 +5548,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         try
         {
-            var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger)
-                .ConfigureAwait(false);
+            var secureBu = await SecureBusinessUnitAsync(request.LookupCache, ct).ConfigureAwait(false);
             if (secureBu.Ambiguous)
                 return UnfiledCommunicationFacts.Keep(id, "the Secure Record business unit cannot be decided");
 
@@ -5486,8 +5654,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         bool leavesSecureOwner;
         try
         {
-            var secureBu = await SecureRecordOwnerTeam.ResolveSecureBusinessUnitAsync(_dataverse, _configuration, ct, _logger)
-                .ConfigureAwait(false);
+            var secureBu = await SecureBusinessUnitAsync(request.LookupCache, ct).ConfigureAwait(false);
             if (secureBu.Ambiguous)
             {
                 _logger.LogWarning(Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.UnfileRefusedEvent,
@@ -6203,6 +6370,17 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 "more than one business unit carries the Secure Record name, so the acting user's business unit cannot be classified");
         }
 
+        // ISS-080 (uac-r2 2026-12-22): a Procedure never belongs to a secure record, and that team holds no Read on its tables.
+        if (context.ProcedureRow && secureBu.Id == businessUnitId)
+        {
+            _logger.LogError(
+                "Refusing to resolve an owner for a {Table} row: the acting user is in the Secure Record business unit "
+                + "{BusinessUnitId}, and a Procedure is never owned there. ISS-080.", context.ChildEntityLogicalName, businessUnitId);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved,
+                "a Procedure cannot be created by a user in the Secure Record business unit");
+        }
+
         return secureBu.Id == businessUnitId
             ? await ResolveNamedSecureOwnerTeamAsync(businessUnitId.Value, ct).ConfigureAwait(false)
             : await OrdinaryExitAsync(
@@ -6210,10 +6388,20 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 .ConfigureAwait(false);
     }
 
+    /// <summary>ISS-080: whether a <see cref="RecordOwnershipContext.ProcedureRow"/> question is still as
+    /// <see cref="RecordOwnershipContext.ForProcedure"/> built it.</summary>
+    private static bool IsProceduresOwnQuestion(RecordOwnershipContext context) =>
+        ProcedureTableSet.Contains(context.ChildEntityLogicalName ?? string.Empty)
+        && !context.OfficialRulesRelease && !context.RulesChangeSet && !context.RulesReminder
+        && !context.HasTarget && context.Parents.Count == 0 && context.SecureOnlyParents.Count == 0
+        && context.WhenUnfiled == UnfiledOwnership.ActingUserTeam && context.UnfiledFrom is null
+        && !context.KeepCreatorUnlessTargetIsTeamOwned && context.UnsecuringRoot is null && context.PlannedOwningTeams is null;
+
     /// <summary>
     /// UAC task 194b R4b-2 (owner round 131) and R4b-2c (owner round 136): the ordinary exit. A business unit's default team
     /// answer for a row of a hard-deny table (<see cref="IsRestrictedContentTable"/>, the table
-    /// <see cref="RecordOwnershipContext.ChildEntityLogicalName"/> names) becomes the restricted-content owner team of the
+    /// <see cref="RecordOwnershipContext.ChildEntityLogicalName"/> names), or for a Procedure question
+    /// (<see cref="RecordOwnershipContext.ProcedureRow"/>, ISS-080), becomes the restricted-content owner team of the
     /// CUSTOMER's top business unit above <paramref name="answerBusinessUnitId"/> (the root's direct child it sits under) —
     /// the walk and the team kept for the pass when the question carries the pass's cache — recording the default team it
     /// replaced (<see cref="RecordOwnerResolution.InPlaceOfDefaultTeamId"/>). Every other answer passes through unchanged: a
@@ -6224,7 +6412,8 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     private async Task<RecordOwnerResolution> OrdinaryExitAsync(
         RecordOwnerResolution defaultTeam, Guid answerBusinessUnitId, RecordOwnershipContext context, CancellationToken ct)
     {
-        if (!defaultTeam.IsOwned || defaultTeam.IsSecureOwner || !IsRestrictedContentTable(context.ChildEntityLogicalName))
+        if (!defaultTeam.IsOwned || defaultTeam.IsSecureOwner
+            || !(IsRestrictedContentTable(context.ChildEntityLogicalName) || context.ProcedureRow))
             return defaultTeam;
 
         var identity = await RestrictedContentOwnerTeamForAsync(answerBusinessUnitId, context.LookupCache, ct).ConfigureAwait(false);
@@ -6233,7 +6422,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
             _logger.LogError(
                 "Refusing to resolve an owning team for a {Table} row: the restricted-content owner team cannot be used "
                 + "({Status}; answer business unit {AnswerBusinessUnitId}, customer business unit {CustomerBusinessUnitId}; "
-                + "{MembersFound} member(s) read). A hard-deny row is never owned by a business unit's default team "
+                + "{MembersFound} member(s) read). A hard-deny or Procedure row is never owned by a business unit's default team "
                 + "(UAC task 194b R4b-2c).",
                 context.ChildEntityLogicalName, identity.Status, answerBusinessUnitId, identity.CustomerBusinessUnitId,
                 identity.MembersFound);
@@ -6302,7 +6491,10 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// </summary>
     private async Task<RecordOwnerResolution> RulesChangeSetOwnerAsync(RecordOwnershipContext context, CancellationToken ct)
     {
-        if (!RulesChangeSetTableSet.Contains(context.ChildEntityLogicalName ?? string.Empty)
+        var ownTable = context.RulesReminder
+            ? !context.RulesChangeSet && string.Equals(context.ChildEntityLogicalName, RulesReminderTable, StringComparison.OrdinalIgnoreCase)
+            : RulesChangeSetTableSet.Contains(context.ChildEntityLogicalName ?? string.Empty);
+        if (!ownTable
             || context.OfficialRulesRelease
             || context.HasTarget || context.Parents.Count > 0 || context.SecureOnlyParents.Count > 0
             || context.CallerObjectId is not null || context.CallerSystemUserId is not null

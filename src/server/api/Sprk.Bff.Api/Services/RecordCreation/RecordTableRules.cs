@@ -162,13 +162,17 @@ internal static partial class RecordTableRules
     /// declaring them here cannot create a static-initialisation cycle. Declared before <see cref="All"/>.
     /// <c>internal</c> (#2251): the update side reads the same set (<c>InheritedAccessPermission.SecureRootColumns</c>,
     /// refused to the app-only generic writers on every root), so create and update cannot drift.
+    /// <para>Data-onboarding task 015 slice 4b (uac-r2, 2026-12-20): derived from the one definition,
+    /// <see cref="RecordColumnSets.SecureRootColumns"/> without the container (<c>RecordContainerResolver.ContainerColumn</c>), in
+    /// ordinal order. <c>RecordColumnSetsTests</c> pins it equal to the secure flag, the Access Permission, the access record and the
+    /// secure business unit (<see cref="SecurableEntityRegistry"/>, <see cref="InheritedAccessPermission.Column"/>,
+    /// <c>AccessInheritance.Column</c>).</para>
     /// </summary>
     internal static readonly IReadOnlyList<string> SecureRootAccessColumns =
     [
-        SecurableEntityRegistry.SecureFlagAttribute,
-        InheritedAccessPermission.Column,
-        Sprk.Bff.Api.Services.Access.AccessInheritance.Column,
-        SecurableEntityRegistry.SecurityBusinessUnitAttribute,
+        .. RecordColumnSets.SecureRootColumns
+            .Where(column => !string.Equals(column, Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ContainerColumn, StringComparison.OrdinalIgnoreCase))
+            .Order(StringComparer.Ordinal),
     ];
 
     /// <summary>
@@ -403,8 +407,9 @@ internal static partial class RecordTableRules
         // ebilling-r1 DEF-061 (owner-approved schema change, 2026-11-09): the Procedure Version's publish stamp. Only ProcedureService.PublishVersionAsync
         // writes it, and the resolver reads "this version opened a window" from it, so no generic writer that asks InheritedAccessPermission.RefuseAppOnlyWrite
         // (a field-mapping rule, an AI output mapping, the Update Record node, the record-creation mapping) sets, moves or clears it: a user-set stamp
-        // would make a never-published Draft hold work as a gap, and a cleared one would hide a published version's window. Registered for those two
-        // columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
+        // would make a never-published Draft hold work as a gap, and a cleared one would hide a published version's window. ISS-082 (uac-r2 review of
+        // PR #4460) adds the version's Procedure lookup: the column is set by its own writer (ProcedureService.CreateVersionAsync), once, at create.
+        // Registered for those two columns only, and every other column of the table is exactly as it was. A Procedure Version is created by ProcedureService alone, so the generic
         // create is refused (GenericCreateOnlyRefused): RecordCreationService answers record_creation.table_unsupported, the same as for an unregistered
         // table, and the chat create tool answers in its own words (DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage). Repair
         // skips the table (RecordCreationService.AppendOnlyTables) because it has no generic owner to repair.
@@ -412,8 +417,12 @@ internal static partial class RecordTableRules
         {
             Table = "sprk_procedureversion",
             Kind = RecordTableKind.Child,
-            MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
-            WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
+            MappingProtectedColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionProcedureColumn),
             GenericCreateOnlyRefused = true,
         },
         // spaarke-ai-platform-consolidation-r1 task 062, uac-r2 review (2026-12-10): the columns the run row's read decision reads
@@ -606,6 +615,17 @@ internal static partial class RecordTableRules
             CreatedOnlyByItsWriter = true,
         },
 
+        // ── The rules engine's reminder rows: written only by its typed writer (spaarke-rules-engine-r1 task 412) ──
+        // A sprk_docketreminder row silences, moves or records a Task's reminder (docs/data-model/sprk_docketreminder.md). The generic writers run
+        // app-only as the user the sweep trusts, so a playbook or a field-mapping push could otherwise suppress a deadline's reminder. Every generic
+        // create, update and delete is refused for every identity, as for sprk_rulesimulation; Services/Rules/Sweeps/Reminder/ReminderStore writes it.
+        new RecordTableRule
+        {
+            Table = "sprk_docketreminder",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
+
         // ── Policies and policy versions: the columns that decide which rule is in force (uac-r2 pass 1 on spaarke-rules-engine-r1 task 418, item 2) ──
         // uac-r2 ruling on the fix round: every column that changes what is in force, not only the body. The policy: its current-version pointer,
         // code, domain, enabled switch, rule set and record (sprk_matter: a record rule's record), and its state and status. The version: its body,
@@ -719,13 +739,16 @@ internal static partial class RecordTableRules
     {
         ArgumentNullException.ThrowIfNull(keys);
         var keyList = keys as IReadOnlyCollection<string> ?? keys.ToList();
-        if (Find(table) is not { FixedAfterCreateColumns.Count: > 0 } rule)
+        if (Find(table) is not { } rule || (rule.FixedAfterCreateColumns.Count == 0 && rule.AutonumberColumn is null))
             return InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList);
 
         // Trimmed after the normalization too, so a space before the '@' of a bind key ("sprk_corerecordtype @odata.bind")
-        // still names its column.
+        // still names its column. The table's autonumber column (RecordTableRule.AutonumberColumn: the record number the
+        // platform fills at create) is fixed after create too: no generic update path renumbers a record, as no create path
+        // may set the number.
         var named = keyList.Select(k => Sprk.Bff.Api.Services.Access.SecureRootInheritance.NormalizeColumn(k).Trim())
-            .FirstOrDefault(rule.FixedAfterCreateColumns.Contains);
+            .FirstOrDefault(c => rule.FixedAfterCreateColumns.Contains(c)
+                                 || string.Equals(c, rule.AutonumberColumn, StringComparison.OrdinalIgnoreCase));
         return named is null
             ? InheritedAccessPermission.RefuseBffOwnedCommunicationColumn(table, keyList)
             : RecordOwnerResolution.Refused(FixedAfterCreateReasonCode,
@@ -896,8 +919,6 @@ internal static partial class RecordTableRules
     /// <summary>Where a dropped search-index value came from: an adapter's post-mapping default (step 3½).</summary>
     internal const string SearchIndexOriginDefault = "default";
 
-    private const string BindSuffix = "@odata.bind";
-
     /// <summary>
     /// FR-38: whether <paramref name="table"/> has a SERVER-OWNED search index, i.e. its registry entry is
     /// <see cref="RecordTableRule.SearchIndexed"/>. The one question every create and update path asks before it drops.
@@ -906,23 +927,22 @@ internal static partial class RecordTableRules
 
     /// <summary>
     /// FR-38: the index column a payload key names, or <c>null</c> for any other key. Matches the lookup
-    /// (<c>sprk_ai_search_index</c>, its navigation property <c>sprk_AI_Search_Index</c> and either one's
-    /// <c>@odata.bind</c>, in any case) and the legacy text column (<c>sprk_searchindexname</c>). The canonical logical
-    /// name is returned.
+    /// (<c>sprk_ai_search_index</c>, its navigation property <c>sprk_AI_Search_Index</c>) and the legacy text column
+    /// (<c>sprk_searchindexname</c>) in every form row 1's normaliser (<see cref="ServerOwnedColumnRule.NormalizeColumn"/>) reads:
+    /// any case or padding, any suffix after an ASCII <c>@</c> (<c>@odata.bind</c> among them; a fullwidth <c>＠</c> is not split here, and 4b refuses such a key as malformed on the app-only paths) and the read form <c>_{column}_value</c>. The
+    /// canonical logical name is returned. The columns are the shared <see cref="RecordColumnSets.SearchIndexColumns"/>
+    /// (data-onboarding task 015 slice 4c), the set the bulk path's row 9 refuses with the same normaliser, so the drop here and
+    /// the refusal there cannot name different columns or read a key differently. (Slice 4c made the drop stricter: before it,
+    /// a <c>_{column}_value</c> key and an <c>@</c> suffix other than <c>@odata.bind</c> were not dropped.)
     /// </summary>
     internal static string? SearchIndexColumnOf(string? key)
     {
         if (string.IsNullOrWhiteSpace(key))
             return null;
 
-        var name = key.Trim();
-        if (name.EndsWith(BindSuffix, StringComparison.OrdinalIgnoreCase))
-            name = name[..^BindSuffix.Length].TrimEnd();
-
-        if (string.Equals(name, SearchIndexColumns.LookupColumn, StringComparison.OrdinalIgnoreCase))
-            return SearchIndexColumns.LookupColumn;
-        return string.Equals(name, SearchIndexColumns.LegacyTextColumn, StringComparison.OrdinalIgnoreCase)
-            ? SearchIndexColumns.LegacyTextColumn
+        // The set's own member (lower case): the canonical logical name.
+        return RecordColumnSets.SearchIndexColumns.TryGetValue(ServerOwnedColumnRule.NormalizeColumn(key).Trim(), out var column)
+            ? column
             : null;
     }
 

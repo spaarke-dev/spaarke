@@ -4,7 +4,7 @@
     <title>Miss sweep</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>startable after 403</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and job; a new IScheduledJob with lease and idempotency requirements.</rigor-reason>
     <model-tier>sonnet</model-tier>
