@@ -30,7 +30,7 @@
 - **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Logs read and clean: #4463, #4480, #4443, #4437; only #4460 fails.
 
 ## Waiting for a peer (I check only the fix diff)
-- **ebilling #4460** (b304dcc364): both passes done, CHANGES: golden file not regenerated (test fails in CI too), the "same reads" test proves nothing, `Faulted` in the finance filter; check the diff only.
+- **ebilling #4460: AGREE at 95efdac473** once its server test job logs show no "Failed!" (they send a line); merge on the owner go in their session; build 97.
 - **IP DEF-40 (c)** (557bf227b7): both passes done, CHANGES sent (approver cleared on a re-send, create with a secured stage column, a missing log line, two older key-field points, tests). Check the diff from 557bf227b7, closely the create exemption. The live step for `sprk_stageid` waits for it.
 - **Word-add-in 166 step 1:** AGREE at 3b43d6dbfd; PR, then merge on the owner go in their session (build 97; compare the filing route times at that gate). Step 2 (two passes) and the task 165 guard line to come.
 - **IP:** full suites for 6c132b846e; size delta for 52ed27911a.
