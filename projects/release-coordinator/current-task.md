@@ -50,6 +50,7 @@ Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; it
    - IP branch (`work/spaarke-ip-module-r1`, not on master): a BFF build with it needs tasks 408b-1 and 405n part 1 together, IP's live steps on dev first, a master merge uac-r2 has read, and the owner's go.
    - `Rules:IpRenewals:Enabled` and `Rules:MissSweep:Enabled` stay off; each needs its own owner go. Check both by name at every gate.
    - Task 405h (in progress): before a build that writes the engine seal, the BFF application user must be in "Spaarke Rules Engine Field Writers" in that environment; engine jobs are off during a deploy or rollback of such a build until the old process stops. Exact steps come with that PR.
+5. **#4506 (ebilling), agreed 2026-12-23.** Held until told #4397 is on master; ebilling then merges master in, gets uac-r2 and ontology-r1 to read the new head, merges and sends the merge commit. Deploys, both from here: the BFF first, then the Procedures page (`src/solutions/ProceduresPage`). ebilling runs its own check afterwards (rates import, publish, delete; row version moves on a same-value write). For any environment other than dev: the BFF writer profile needs create, update and read on `sprk_ratecard.sprk_procedureversion` before this build (in place on dev per uac-r2; not verified from here).
 
 ## Next actions
 
