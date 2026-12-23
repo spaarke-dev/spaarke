@@ -434,7 +434,9 @@ public sealed class RenewalComparisonTests
         // A row that is not trusted, open or on hold decides nothing.
         foreach (var row in new[] { decided with { Trusted = false }, decided with { Outcome = RenewalPeriodOutcome.NoOutcome }, decided with { Outcome = RenewalPeriodOutcome.OnHold } })
         {
-            Only(RenewalCheckCodes.PeriodMoved, Whole with { Remembered = before, LastRecordedPeriod = null, Rows = [Row, row] });
+            // An open row of this application beside the expected period's is a second open period, which is said as well.
+            string[] codes = row.Trusted ? [RenewalCheckCodes.TwoOpenPeriods, RenewalCheckCodes.PeriodMoved] : [RenewalCheckCodes.PeriodMoved];
+            Assert.Equal(codes, Codes(Whole with { Remembered = before, LastRecordedPeriod = null, Rows = [Row, row] }));
         }
 
         // The last period ended with no record: also a move.
@@ -557,12 +559,57 @@ public sealed class RenewalComparisonTests
         Only(RenewalCheckCodes.NothingDue, input with { Expected = None(ExpectedRenewalCodes.NoRule), Tasks = [other] });
     }
 
+    [Theory(DisplayName = "Two open periods of one right are said on every pass, with the open rows, earliest period first")]
+    [InlineData(N - 1, false)]
+    [InlineData(N + 1, false)]
+    [InlineData(N + 1, true)]
+    public void TwoOpenPeriods_AreShown(int otherPeriod, bool onHold)
+    {
+        var second = Row with { Id = Id(101), Period = otherPeriod, Outcome = onHold ? RenewalPeriodOutcome.OnHold : RenewalPeriodOutcome.NoOutcome };
+        var input = Whole with { Rows = [Row, second] };
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var outcome = Compare(input);
+            var found = Assert.Single(outcome.Results, r => r.Code == RenewalCheckCodes.TwoOpenPeriods);
+            Assert.Equal((Math.Min(N, otherPeriod), null, RenewalCheckNext.Show), (found.Period, found.Member, found.Next));
+            Assert.Equal(otherPeriod < N ? [Id(101), Id(100)] : [Id(100), Id(101)], found.RowIds);
+            Assert.DoesNotContain(outcome.Results, r => r.Code == RenewalCheckCodes.Equal);
+            input = input with { Remembered = outcome.Remember };
+        }
+    }
+
+    [Fact(DisplayName = "Two open periods are said beside the other results, whatever is expected, and once for three open rows")]
+    public void TwoOpenPeriods_BesideTheOthers()
+    {
+        RenewalRowState[] three = [Row, Row with { Id = Id(101), Period = N + 1 }, Row with { Id = Id(102), Period = N + 2 }];
+        Assert.Equal([RenewalCheckCodes.TwoOpenPeriods, RenewalCheckCodes.TaskMissing], Codes(Whole with { Rows = three, Tasks = [DueTask, InstructionTask] }));
+        Assert.Equal(3, Only(RenewalCheckCodes.TwoOpenPeriods, Whole with { Rows = three }).RowIds.Count);
+        Assert.Contains(RenewalCheckCodes.TwoOpenPeriods, Codes(Nothing with { Rows = three, Expected = None(ExpectedRenewalCodes.NoRule) }));
+        Assert.Contains(RenewalCheckCodes.TwoOpenPeriods, Codes(Nothing with { Rows = three, Expected = None(ExpectedRenewalCodes.MissingFact, ExpectedRenewalStatus.CouldNotPlan) }));
+    }
+
+    [Fact(DisplayName = "One open period is not two: an earlier period with an outcome, a row of another creator, a right that is not planned, a history that cannot be read")]
+    public void TwoOpenPeriods_MustNotFire()
+    {
+        var other = Row with { Id = Id(101), Period = N - 1 };
+        foreach (var outcome in Enum.GetValues<RenewalPeriodOutcome>().Where(o => o is not (RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold)))
+        {
+            Assert.DoesNotContain(RenewalCheckCodes.TwoOpenPeriods, Codes(Whole with { Rows = [Row, other with { Outcome = outcome }] }));
+        }
+
+        RenewalComparisonInput both = Whole with { Rows = [Row, other] };
+        Assert.DoesNotContain(RenewalCheckCodes.TwoOpenPeriods, Codes(Whole with { Rows = [Row, other with { Trusted = false }] }));
+        Assert.DoesNotContain(RenewalCheckCodes.TwoOpenPeriods, Codes(both with { RightClosed = true }));
+        Assert.DoesNotContain(RenewalCheckCodes.TwoOpenPeriods, Codes(both with { Expected = None(ExpectedRenewalCodes.ScopeOff) }));
+        Only(RenewalCheckCodes.HistoryUnreadable, both with { UnreadableHistory = [Id(101)] });
+    }
+
     [Fact(DisplayName = "The set of results is closed: every code says what to do, and none of them is to close a Task")]
     public void Codes_AreClosed()
     {
         var codes = typeof(RenewalCheckCodes).GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
             .Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
-        Assert.Equal(23, codes.Count);
+        Assert.Equal(24, codes.Count);
         Assert.Equal(codes.Order(StringComparer.Ordinal), RenewalCheckCodes.NextOf.Keys.Order(StringComparer.Ordinal));
         Assert.Equal(["None", "Show", "Start", "LookAgain", "ByRefusalCode", "CountAsFault"], Enum.GetNames<RenewalCheckNext>().AsEnumerable());
     }

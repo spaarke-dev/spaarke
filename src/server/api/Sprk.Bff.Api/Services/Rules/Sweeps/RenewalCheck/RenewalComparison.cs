@@ -126,6 +126,13 @@ internal static class RenewalCheckCodes
     /// </summary>
     internal const string RightNotPlanned = "right_not_planned";
 
+    /// <summary>
+    /// The right has more than one open period: rows of this application with no outcome or on hold, at different periods. A right has one open period
+    /// at a time, so a person says which one stands. One result for the right, beside those of the expected period; its rows are the open ones, earliest
+    /// period first, and its period is the earliest. Said on every pass until one is left. Not said of a right that is closed or whose planning is off.
+    /// </summary>
+    internal const string TwoOpenPeriods = "two_open_periods";
+
     /// <summary>What the caller does with each code. Every code is here.</summary>
     internal static IReadOnlyDictionary<string, RenewalCheckNext> NextOf { get; } = new Dictionary<string, RenewalCheckNext>(StringComparer.Ordinal)
     {
@@ -152,6 +159,7 @@ internal static class RenewalCheckCodes
         [ContradictsPayment] = RenewalCheckNext.Show,
         [HistoryUnreadable] = RenewalCheckNext.Show,
         [RightNotPlanned] = RenewalCheckNext.Show,
+        [TwoOpenPeriods] = RenewalCheckNext.Show,
     };
 }
 
@@ -448,6 +456,7 @@ internal static class RenewalComparison
         }
 
         var slot = new Slot(input, now);
+        slot.TwoOpenPeriods();
         slot.Seals();
         slot.WithoutOutcome();
         slot.ContradictsPayment();
@@ -524,9 +533,20 @@ internal static class RenewalComparison
         private bool Settled(int period)
         {
             var own = input.Rows.Where(r => r.Period == period && r.Trusted).ToList();
-            return own.Count > 0
-                ? own.All(r => r.Outcome is not (RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold))
-                : period <= input.LastRecordedPeriod;
+            return own.Count > 0 ? own.All(r => !IsOpenRow(r)) : period <= input.LastRecordedPeriod;
+        }
+
+        /// <summary>The row has no outcome or is on hold (as <c>IpFactCodes.IsOpenOutcome</c> counts it).</summary>
+        private static bool IsOpenRow(RenewalRowState row) => row.Outcome is RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold;
+
+        /// <summary>More than one open period: IP's own rows alone decide it, whatever the Tasks say.</summary>
+        internal void TwoOpenPeriods()
+        {
+            var open = input.Rows.Where(r => r.Trusted && IsOpenRow(r)).OrderBy(r => r.Period).ThenBy(r => r.Id).ToList();
+            if (open.Select(r => r.Period).Distinct().Count() > 1)
+            {
+                Add(new RenewalCheckResult(RenewalCheckCodes.TwoOpenPeriods) { Period = open[0].Period, RowIds = open.Select(r => r.Id).ToList() });
+            }
         }
 
         /// <summary>The period has an engine Task with no seal and no outcome: its seal code is the only result it gets (in its slot, when one is named).</summary>
