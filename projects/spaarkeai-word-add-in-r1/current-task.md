@@ -7,8 +7,8 @@
 | Field | Value |
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | 164 merged and live on the dev add-in site (#4467). 165 merged (#4462), in dev build 96 candidate `677b7e8079`, not deployed. 166 step 1 merged (#4488, 1411adf3a6), not deployed; step 2 source built, tests in progress |
-| **Next Action** | 166 step 2 in `C:\wt166b` (branch `task/wai-166b-change-filing-one-walk`, local WIP commit, not pushed): update the 19 expected failures in `FilingRouteOwnerLookupCacheTests`, add the owed tests, mutation checks, full suites, publish size, two uac-r2 passes, PR. Exact list: last section of the shared note. Owner: go for build 96; Outlook check of 164 |
+| **Status** | 164 merged and live on the dev add-in site (#4467). 165 merged (#4462), in dev build 96 candidate `677b7e8079`, deploy to dev announced by uac-r2 2026-12-23, LIVE not yet seen. 166 step 1 merged (#4488, 1411adf3a6), not deployed; step 2 with uac-r2 for review (62a68b84d0, local) |
+| **Next Action** | Do NOT move the head of `task/wai-166b-change-filing-one-walk` (62a68b84d0, `C:\wt166b`) until uac-r2's two passes are done. After uac-r2's LIVE notice for build 96: on exactly that SHA run the full BFF test project (three filters, scratchpad `full.sh` without its commit step), ArchTests, publish size against master b52043428c (`C:\wt166`), and the `b4.passAccepted` mutation (in `C:\wt166`, never in the worktree under review); send uac-r2 the results with names of failures. Then review fixes, PR (body draft: scratchpad `pr166b.md`), owner's merge go. Also owed: time a new email save on dev after the GATE notice (needs the owner's go); Outlook check of 164 (owner) |
 
 ## Lanes
 - **165** — merged (4bddecfae8). Owed: owner's go for build 96 (asked, unanswered; uac-r2 deploys after the dev load test), then time a new email save (was 21.8 s).
