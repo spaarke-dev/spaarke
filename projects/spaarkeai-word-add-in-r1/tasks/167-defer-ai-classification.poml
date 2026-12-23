@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="167" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>Outlook save: run the AI classification in the background job</title>
+    <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <parallel-safe>true</parallel-safe>
+    <deps>165</deps>
+    <tags>bff-api, api, worker, job</tags>
+  </metadata>
+  <prompt>Build notes/167-defer-ai-classification-design.md exactly: the Outlook save leaves out association rung 5 and the CommunicationPostSend job adds its labels to sprk_associationprovenance before enrichment reads them. Owner go 2026-12-23 ("Yes, build it"); uac-r2 agreed the design with the conditions in the note.</prompt>
+  <goal>A new email save makes no AI classification call, files exactly as today, and triage gets the same classification from the job.</goal>
+  <context>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/Engine/AssociationContext.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/IncomingAssociationResolver.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/EmailUploadCaptureService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Office/ReconciledEmailFiling.cs</file>
+      <file role="modify">docs/architecture/communication-intelligence-architecture.md (enrichment order, rung 5)</file>
+      <file role="reference">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationEnrichmentService.cs (AssignOwningTeamAsync, VersionOf: the conditional write to copy)</file>
+    </relevant-files>
+  </context>
+  <constraints>
+    <constraint source="uac-r2">Sections 4 and 6 of the design note are binding. The job's write holds exactly one key.</constraint>
+    <constraint source="project">The semantic search (rung 4) stays in the save. Mailbox intake and the preview endpoints still classify.</constraint>
+    <constraint source="project">Do not edit uac-r2's tests (tests/integration/auth/UnifiedAccessControl/*, SecureBuRoleDepthAssertion*, FakeRecordShareTable.cs).</constraint>
+    <constraint source="CLAUDE.md §11">No new endpoint, column, setting, package or service: one flag and one resolver method.</constraint>
+    <constraint source="ADR-013">AI only through ICommunicationClassificationAi, by the existing rung.</constraint>
+    <constraint source="ADR-015">Log ids, counts and outcomes only; never the labels' free text.</constraint>
+    <constraint source="ADR-029">Measure publish size against a fresh master build.</constraint>
+  </constraints>
+  <knowledge><files><file>projects/spaarkeai-word-add-in-r1/notes/167-defer-ai-classification-design.md</file><file>projects/spaarkeai-word-add-in-r1/CLAUDE.md</file></files></knowledge>
+  <steps mode="directional">
+    <step order="1">Flag, resolver method and job call.</step>
+    <step order="2">Re-save of an unfiled email: carry labels and override fields over; always call the method after a filing.</step>
+    <step order="3">Tests of the note's section 8.</step>
+    <step order="4">Docs, publish size, one independent Opus review, PR, uac-r2's agreement at the head.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">The Outlook save makes no classification call; the record search still runs.</criterion>
+    <criterion testable="true">With and without the flag the decision has the same status, writes, candidates, conflicts and AutoFiled.</criterion>
+    <criterion testable="true">The job stores the labels before triage reads them; a redelivery or existing labels make no AI call.</criterion>
+    <criterion testable="true">The job never writes any column but sprk_associationprovenance in this step, and never loses a concurrent change to it.</criterion>
+    <criterion testable="true">A re-save of an unfiled email never loses stored labels or an override reason.</criterion>
+    <criterion testable="true">Release build 0/0; every test project run on the head with only known failures; publish size reported.</criterion>
+  </acceptance-criteria>
+  <escalation><trigger>The build shows the classification can change a filing, an owner or a share.</trigger></escalation>
+  <notes></notes>
+</task>

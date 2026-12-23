@@ -6,12 +6,31 @@
 
 | Field | Value |
 |-------|-------|
-| **Tasks** | 167 (designed, not built), 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
-| **Status** | All merged. 164 live on the dev add-in site (#4467). 165 (#4462) live on dev since build 96. 166 step 1 (#4488) live on dev in build 97 (edd015abb0, 2026-12-23T13:13:26Z, gate PASSED per uac-r2). 166 step 2 merged 2026-12-23 (#4515, merge commit 27419ebfea), not deployed: goes into build 98 |
-| **Next Action** | Build 97 timed 2026-12-23: save 16.5 s (was 21.8), Change 19.2-22.4 s (was 28.2); table in `notes/164-166-slow-save-and-change.md`. Wait for build 98 (166 step 2), then time Change again with a new go. Task 167 (save stops waiting for the AI classification) is designed: `notes/167-defer-ai-classification-design.md`. uac-r2 agreed with conditions (in the note). Build it only after the owner's go; POML + TASK-INDEX row first |
+| **Task** | 167 - the Outlook save stops waiting for the AI classification (owner go 2026-12-23: "Yes, build it") |
+| **Step** | 2 of 7: build the save and job changes (steps: 1 worktree, 2 save + job, 3 re-save, 4 tests, 5 independent review, 6 PR + uac-r2, 7 merge + records) |
+| **Status** | in-progress. FULL rigor, opus tier, directional steps |
+| **Next Action** | In `C:\wt167`: add `internal static SignalsOf(IEnumerable<RungMatch>)` to `Engine/AssociationStatusMapper.cs` and use it in `Decide` (the resolver already calls it; the build fails without it), then `dotnet build src/server/api/Sprk.Bff.Api/` |
+
+### Uncommitted in `C:\wt167` (branch `work/word-add-in-167-defer-classification`, from master dce8147170; never built yet)
+All under `src/server/api/Sprk.Bff.Api/Services/`:
+- `Communication/Engine/AssociationProvenanceJson.cs` (new): JSON edits of the stored trail (add labels, carry over)
+- `Communication/Engine/AssociationContext.cs`: `DeferClassification`
+- `Communication/IncomingAssociationResolver.cs`: `AddDeferredClassificationAsync`, `ClassifyAsync`, `WithStoredLabelsAsync` (used by `ApplyToExistingRecordAsync`)
+- `Communication/EmailUploadCaptureService.cs`: flag on all three `BuildContext` returns; `BuildEnvelope` internal
+- `Communication/CommunicationPostSendJobHandler.cs`: resolver dependency; labels added before the enrichment start marker
+- `Office/ReconciledEmailFiling.cs`: labels added after a filing
+
+### Still to do for 167
+- Class remarks that say rung 5 runs in the save (`AiClassificationRung`, `PersistedClassificationSignalReader`, handler payload doc) and `docs/architecture/communication-intelligence-architecture.md` (~49-52, 98).
+- Tests: the note's section 8. Handler constructions to update: `BudgetInquiryEmailFilingTests`, `CommunicationPostSendTests` (`CountingHandler`, and the scope in `CommunicationPostSendTests.CapturedEmail.cs`).
+- Full test projects + ArchTests, publish size against fresh master, CVE check, one independent Opus review, PR, uac-r2 agreement at the exact head (send every test project's result), merge under the merge rule. Deploy and timing need separate owner goes.
+
+### Critical Context
+Binding design and uac-r2's conditions: `notes/167-defer-ai-classification-design.md`. One change from the note: the conditional write uses `IGenericEntityService.UpdateIfRowVersionMatchesAsync` (already a resolver dependency), not `IFieldMappingDataverseService`; record it in the note and PR and tell uac-r2. uac-r2's agreement is a peer's, not the owner's approval.
 
 ## Lanes
-- **167** — design written 2026-12-23 (owner: "Yes, design it"), not built. uac-r2 agreed 2026-12-23; its conditions are in the note. Waiting on the owner's go to build.
+- **167** — building in `C:\wt167` (see Quick Recovery).
+- **After build 98 is live** (owner go needed): offer to time Change again (build 97: save 16.5 s, Change 19.2-22.4 s; table in `notes/164-166-slow-save-and-change.md`).
 - **165** — merged, live on dev, timed (16.5 s, was 21.8 s).
 - **164** — merged (6cca022eba), confirmed live on the dev site 2026-12-22. Owed: the owner's Outlook check.
 - **166 step 1** — merged (#4488), live on dev in build 97. Five rare hand-ons untested: #4485 (ISS-055). Pinned read counts: if they change after the IP module lands, check the extra reads are the new lookups before updating them.
@@ -19,7 +38,6 @@
 - Expected Change (estimates): build 97 about 244 calls; build 98 about 195-205 calls, 18-20 s, from 264 calls / 28.2 s.
 
 ## Open owner questions (none answered yet)
-0. **Asked 2026-12-23, waiting:** build task 167 ("Yes, build it" / "Not now")? On yes: write POML 167 + TASK-INDEX row, fresh short-path worktree of master (`C:\wt167`), task-execute at FULL, one independent Opus review, then send uac-r2 the head with a complete run (every test project named).
 1. Change: finish part of the work after the user sees "done"? (recommended: yes, design it; uac-r2 must agree too)
 2. Look into moving the dev BFF closer to Dataverse? (78 ms floor per call; Dataverse region inferred, not confirmed)
 3. Save attachments that were not stored with a saved email on their own? (recommended yes)
