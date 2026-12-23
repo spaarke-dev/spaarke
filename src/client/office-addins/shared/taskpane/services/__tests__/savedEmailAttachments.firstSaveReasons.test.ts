@@ -97,13 +97,13 @@ describe('unsavedAttachmentReasons + describeUnsavedAttachments (task 151)', () 
     ]);
   });
 
-  it('an attachment the stored email does not hold: "could not be stored", with Save again as the next step', () => {
+  it('an attachment the stored email does not hold: "could not be stored", and it cannot be added from here', () => {
     const states = classifySavedAttachments([A, B], ['Exhibit A.pdf']);
     const groups = unsavedAttachmentReasons([A, B], states, undefined, ['Exhibit B.pdf']);
 
     expect(groups).toEqual([{ reason: 'notStored', names: ['Exhibit B.pdf'] }]);
     expect(describeUnsavedAttachments(groups, true)).toEqual([
-      'Could not be stored with this email: Exhibit B.pdf. Choose "Save again as a new document" to include it.',
+      "Could not be stored with this email: Exhibit B.pdf. It can't be added from here.",
     ]);
   });
 
@@ -117,12 +117,21 @@ describe('unsavedAttachmentReasons + describeUnsavedAttachments (task 151)', () 
     ]);
   });
 
-  it('when the pane cannot add here, the next step is Save again as a new document', () => {
+  it('when the pane cannot add here, it says so and offers no next step', () => {
     const states = classifySavedAttachments([A, B], ['Exhibit A.pdf']);
     const groups = unsavedAttachmentReasons([A, B], states, undefined, undefined);
 
     expect(describeUnsavedAttachments(groups, false)).toEqual([
-      'Not saved with this email: Exhibit B.pdf. Choose "Save again as a new document" to include it.',
+      "Not saved with this email: Exhibit B.pdf. It can't be added from here.",
+    ]);
+  });
+
+  it('several attachments that cannot be added: one line, plural', () => {
+    const states = classifySavedAttachments([A, B, C], ['Exhibit A.pdf']);
+    const groups = unsavedAttachmentReasons([A, B, C], states, [A.id], undefined);
+
+    expect(describeUnsavedAttachments(groups, false)).toEqual([
+      "Not selected when the email was saved: Exhibit B.pdf, Exhibit C.pdf. They can't be added from here.",
     ]);
   });
 

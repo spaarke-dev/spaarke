@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Finance.Procedures;
 
 namespace Sprk.Bff.Api.Services.Finance.Files;
 
@@ -427,7 +428,21 @@ public sealed class StoredFileService
             return StoredFileCreateResult.Refused(StoredFileRefusal.NotConfigured);
         }
 
-        var rights = await GetCallerRightsOnParentAsync(callerBearerToken, parent, ct).ConfigureAwait(false);
+        AccessRights rights;
+        try
+        {
+            // Null (no answer) is refused too; both callers checked the right first, so they answer this refusal as a system failure.
+            rights = await GetCallerRightsOnParentAsync(callerBearerToken, parent, ct).ConfigureAwait(false) ?? AccessRights.None;
+        }
+        catch (Exception ex) when (parent.Kind == StoredFileParentKind.ProcedureVersion
+            && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+        {
+            // ISS-082: the version's Procedure could not be read (a Dataverse timeout is an OperationCanceledException too, on a token that is
+            // not the caller's), so the right cannot be decided: refused, never a write.
+            _logger.LogWarning(ex, "Stored file upload: the caller's rights on {ParentTable} {ParentId} could not be decided", parent.Table, parent.Id);
+            rights = AccessRights.None;
+        }
+
         if (!rights.HasFlag(AccessRights.Write))
         {
             _logger.LogWarning("Stored file upload refused: no Write on {ParentTable} {ParentId} ({Code})",
@@ -441,10 +456,50 @@ public sealed class StoredFileService
     /// <summary>
     /// The caller's own rights on <paramref name="parent"/>, asked as the user through the authorization-gate probe: the check
     /// <see cref="UploadForCallerAsync"/> makes (task 116 fix round 1: the version routes ask it before their other answers, and the upload
-    /// keeps it as a backstop). A fault throws.
+    /// keeps it as a backstop). A fault of the version read throws.
+    /// <para>ISS-082 (#4452, uac-r2 ruling 2026-12-22): on a Procedure Version, Write in the answer means the caller's own Write on the
+    /// version's PROCEDURE, with Read on the version. No role holds Write on <c>sprk_procedureversion</c>
+    /// (<c>ProcedureRolePrivilegeGuardTests</c>), so Write on the version itself decides nothing. The Procedure is read app-only from the
+    /// stored version, never taken from the request, and only once the caller may read the version; a version that names no Procedure gives no
+    /// Write. This is the ONE decision for the version routes, the rate card import and the upload's backstop. <see langword="null"/>: either
+    /// question got no answer (a 429, a 5xx, a token failure), which is a fault, never a missing right
+    /// (<see cref="CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateOrUnknownAsync"/>). Every other parent kind
+    /// answers with the caller's rights on the parent itself, never null.</para>
     /// </summary>
-    internal Task<AccessRights> GetCallerRightsOnParentAsync(string? callerBearerToken, StoredFileParent parent, CancellationToken ct) =>
-        _probe.GetCallerRightsForAuthorizationGateAsync(callerBearerToken, parent.EntitySet, parent.Id, ct);
+    internal async Task<AccessRights?> GetCallerRightsOnParentAsync(string? callerBearerToken, StoredFileParent parent, CancellationToken ct)
+    {
+        if (parent.Kind != StoredFileParentKind.ProcedureVersion)
+        {
+            return await _probe.GetCallerRightsForAuthorizationGateAsync(callerBearerToken, parent.EntitySet, parent.Id, ct).ConfigureAwait(false);
+        }
+
+        if (await _probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(callerBearerToken, parent.EntitySet, parent.Id, ct)
+                .ConfigureAwait(false) is not { } onParent)
+        {
+            return null;
+        }
+
+        if (!onParent.HasFlag(AccessRights.Read))
+        {
+            return AccessRights.None;
+        }
+
+        var version = await _entities.RetrieveAsync(
+            ProcedureEntity.VersionEntity, parent.Id, [ProcedureEntity.VersionProcedureColumn], ct).ConfigureAwait(false);
+        if (version.GetAttributeValue<EntityReference>(ProcedureEntity.VersionProcedureColumn)?.Id is not { } procedureId || procedureId == Guid.Empty)
+        {
+            _logger.LogError("Procedure Version {ProcedureVersionId} names no Procedure; the caller may not change it", parent.Id);
+            return onParent & ~AccessRights.Write;
+        }
+
+        if (await _probe.GetCallerRightsForAuthorizationGateOrUnknownAsync(
+                callerBearerToken, ProcedureEntity.EntitySet, procedureId, ct).ConfigureAwait(false) is not { } onProcedure)
+        {
+            return null;
+        }
+
+        return onProcedure.HasFlag(AccessRights.Write) ? onParent | AccessRights.Write : onParent & ~AccessRights.Write;
+    }
 
     /// <summary>
     /// Task 116 fix round 2: the refusals <see cref="UploadForCallerAsync"/> would give for the request itself (the row's name and type rules,

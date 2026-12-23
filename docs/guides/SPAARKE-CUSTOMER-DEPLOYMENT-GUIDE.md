@@ -2237,7 +2237,7 @@ Run intake no longer takes `communicationGraphResource` / `emailGraphResource`. 
 > creates (`customerBusinessUnitId`, a sibling of `Secure Record`), never in the root, which holds only Spaarke product data.
 > The BFF finds the team from the answer itself: it walks up from the answer's business unit to the root's direct child and
 > uses the team there. The team holds that unit's copy of the role `Restricted Content Owner` (created once in the root;
-> Read at Basic on exactly those five tables, `config/restricted-content-owner-role.json`). Every customer unit needs the team,
+> Read at Basic on exactly the tables listed in `config/restricted-content-owner-role.json`). Every customer unit needs the team,
 > set up **after H10** (which creates the unit). Until this step's `-Verify` exits 0, a BFF that carries the rule refuses every
 > ordinary write to those tables (`record_owner_restricted_content_team_unresolved`, also when the team has a member or
 > there are two, when the answer is in the root itself, or when it sits under `Secure Record`), and Dataverse refuses the
@@ -3028,10 +3028,10 @@ pac admin assign-user --environment "https://spaarke-acme.crm.dynamics.com/" `
 # §3-§5 (the unit, the named owner team, the role), and pass its name as -SecureBusinessUnitName when it is not
 # 'Secure Record'. The script refuses to run while no unit (or more than one) has that name.
 # The BFF deployed in Phase 6 carries the hard-deny rule: until this step's -Verify exits 0 it REFUSES every ordinary write
-# to the five hard-deny tables (record_owner_restricted_content_team_unresolved). One run sets up both declared teams.
+# to the hard-deny tables, Procedures and Procedure Versions (record_owner_restricted_content_team_unresolved). One run sets up both declared teams.
 # (1) The memberless 'Spaarke Restricted Content Owners' team in the CUSTOMER's business unit (H10's customerBusinessUnitId,
 # a direct child of the root; never the root, never 'Secure Record'), holding that unit's copy of the role 'Restricted
-# Content Owner' (created once in the root; Read at Basic on exactly the five tables in
+# Content Owner' (created once in the root; Read at Basic on exactly the tables listed in
 # config/restricted-content-owner-role.json) and no other role. Run once per customer business unit. The script refuses the
 # root, the Secure Record unit, a unit that is not a direct child of the root, and a -SecureBusinessUnitName (default
 # 'Secure Record'; pass SecureRecord:BusinessUnitName when it differs) that names no unit or two. -Apply never removes a

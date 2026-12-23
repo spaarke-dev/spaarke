@@ -506,7 +506,7 @@ Assigned-To automatic grants are not limited by anyone's role.
 | **Spaarke Basic User** | Read and AppendTo at Deep on matter, project, work assignment and document; Read on the grant table; Read and Share only on `sprk_contactorganization`; no Write or Share | Default role for B2B guest users; cannot manage access |
 | **Spaarke Access Administrator** | Create, Read, Write, Append, AppendTo on `sprk_noaccessentry` at Global; Create, Read, Write, Append on `sprk_contactorganization` at Global | Authors No Access entries; adds and ends contact-organization memberships (no other Spaarke role writes them); assigned together with a role that holds Share |
 | **Secure Record Owner** | User (Basic) depth on the secure table set | Held only by the Secure Record Owners team; created by provisioning, not in the solution |
-| **Restricted Content Owner** | Read at User (Basic) depth on exactly the five hard-deny tables (`config/restricted-content-owner-role.json`) | Created once in the root business unit (Dataverse copies it into every unit); each customer unit's copy is held only by that unit's memberless Spaarke Restricted Content Owners team. Set up per customer unit by `scripts/Set-CustomerOwnerTeams.ps1`, not in the solution |
+| **Restricted Content Owner** | Read at User (Basic) depth on exactly the tables listed in `config/restricted-content-owner-role.json`: the hard-deny tables, plus the tables this team owns through a question of their own (rule simulations; Procedures and Procedure Versions, ebilling-r1 ISS-080) | Created once in the root business unit (Dataverse copies it into every unit); each customer unit's copy is held only by that unit's memberless Spaarke Restricted Content Owners team. Set up per customer unit by `scripts/Set-CustomerOwnerTeams.ps1`, not in the solution |
 | **Customer Configuration Owner** | Read at User (Basic) depth on exactly the declared customer configuration tables (`sprk_aisearchindex`, `sprk_fieldmappingprofile`, `sprk_fieldmappingrule`; `config/customer-configuration-owner-role.json`) | Created once in the root business unit; each customer unit's copy is held only by that unit's memberless Spaarke Customer Configuration Owners team, so Dataverse accepts the team as the owner of the customer's configuration rows. Set up by the same run of `scripts/Set-CustomerOwnerTeams.ps1`, not in the solution |
 
 Partners are contacts, not systemusers, and hold no Dataverse role.
@@ -566,6 +566,13 @@ least as strict as the matter.
   hard-deny row owned by a non-default team other than the restricted-content team is always reported, by id. A mirrored
   share on a hard-deny row (a Secure root's sharee on its `sprk_policy` or `sprk_policyversion` child) carries Read only,
   whatever the root share carries (#2560); the share reconcile narrows a wider one and logs `HardDenyRowShareWiderThanRead`.
+- **Where a billing administrator is homed (ebilling-r1 ISS-080 / ISS-082, uac-r2 2026-12-22).** Give `Spaarke Billing
+  Administrator` to people homed in the customer's top business unit. In the root unit, creating a Procedure or a version is
+  refused by design (its rows are never owned in the root). In a unit below the top unit, drafting a version's rules is refused:
+  it needs Read on the Procedure's rule set, held at Deep and owned in the top unit (EB-D-162). The page then offers no Draft.
+  The right to change a version's file, draft its rules or import a rate card into it is the caller's Write on its Procedure
+  plus Read on the version. Changing its dates, publishing it and retiring it ask Write on the Procedure (and the route's table
+  privileges), not Read on the version. No role holds Write on `sprk_procedureversion`.
 - **Reading billing rules across the customer (`Billing Rule Reader`; ebilling-r1 task 089d, owner 2026-11-03 and
   2026-11-04).** A billing rule (`sprk_policy`) sits in the customer's top business unit, and Billing Administrator reads rules
   at Deep from the admin's own unit, so an admin homed in a child unit cannot read it, and the rule-exclude route refuses that
@@ -896,7 +903,7 @@ teams.)
 |---|---|---|
 | **Secure Record Owners** (named, non-default, in the Secure Record business unit) | Every Secure record, its family, and the grant rows on it | **None, ever** — that is what makes the record reachable only by shares. Spaarke refuses to add anyone to a team in that business unit. |
 | A business unit's **default owner team** | Ordinary records, children created through Spaarke, grant rows on ordinary records, contacts created by registration (the customer business unit's team) | Everyone in the business unit (managed by the platform) |
-| **Spaarke Restricted Content Owners** (named, non-default, one in EACH customer's top business unit; never the root) | Ordinary rows of the five hard-deny tables (stored files, procedure assignments, rule sets, rules, rule versions) under that customer unit | **None, ever.** Its copy of the role holds Read at Basic on those five tables only. |
+| **Spaarke Restricted Content Owners** (named, non-default, one in EACH customer's top business unit; never the root) | Ordinary rows of the hard-deny tables (stored files, procedure assignments, rule sets, rules, rule versions), and rows of the other tables in the role file (rule simulations; Procedures and Procedure Versions, ebilling-r1 ISS-080), under that customer unit | **None, ever.** Its copy of the role holds Read at Basic on the tables listed in the role file only. |
 | **Spaarke Customer Configuration Owners** (named, non-default, one in EACH customer's top business unit; never the root) | The customer's configuration rows of the declared tables (AI Search indexes, field-mapping profiles and rules). Provisioning's H12b creates new field-mapping rows and the Semantic Search index picker rows owned by this team, and re-owns to it the existing rows it matches; other rows keep the seeding identity until a new run or an operator re-owns them | **None, ever.** Its copy of the role holds Read at Basic on those tables only. |
 
 **Customer configuration rows** (R4b-3b, field-mapping #2399) are owned in the customer's top business unit, never the

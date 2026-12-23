@@ -80,7 +80,7 @@ public sealed class RateCardImportServiceTests
         public Harness(bool storeConfigured = true)
         {
             Files = new StoredFileRig(configured: storeConfigured);
-            Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read | AccessRights.Write);
+            Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read | AccessRights.Write);
             Seed(new Entity("sprk_organization", FirmId));
             Seed(ProcedureRow(ProcedureId, ProcedureType.RateCard, FirmId), VersionRow(VersionId, ProcedureId, ProcedureEntity.VersionStatusDraft));
             Seed(Currency("USD", UsdId), Currency("EUR", Guid.NewGuid()));
@@ -402,7 +402,7 @@ public sealed class RateCardImportServiceTests
         file.GetAttributeValue<string>(StoredFileSchema.Name).Should().EndWith(".xlsx").And.NotContain("/");
         rowsWhenTheFileWasStaged.Should().Be(h.Created.Count, "the file is written after every card, rate and timekeeper row");
         h.Files.Probe.Calls.Should().Contain(c => c.Set == StoredFileSchema.ProcedureVersionEntitySet && c.Id == VersionId && c.Token == "caller-token",
-            "the caller's own Write on the version is asked, with the caller's token");
+            "the caller's own right to change the version is asked, with the caller's token");
     }
 
     [Fact(DisplayName = "116: a second import replaces the version's source file: the new one Servable, the earlier one Removed")]
@@ -429,7 +429,7 @@ public sealed class RateCardImportServiceTests
         h.Files.SeedFile(earlier, VersionParent, new byte[] { 1 }, purpose: StoredFilePurpose.ProcedureSource);
         if (scenario == "noWrite")
         {
-            h.Files.Probe.Grant(StoredFileSchema.ProcedureVersionEntitySet, VersionId, AccessRights.Read);
+            h.Files.GrantVersion(VersionId, ProcedureId, AccessRights.Read);
         }
         else
         {
