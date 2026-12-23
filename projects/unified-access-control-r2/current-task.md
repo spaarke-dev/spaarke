@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 97 edd015abb0** (started 2026-12-23T13:13:26Z; health 200, LIVE notices sent; gate runs from 13:43Z). Rollback = 96 (677b7e8079, `C:/wtdep96`).
+> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 97 edd015abb0** (started 2026-12-23T13:13:26Z; GATE PASSED, p95 124 ms, all notices sent). Rollback = 96 (677b7e8079, `C:/wtdep96`).
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. The PC is at 100% CPU: pushes can time out, run them in the background.
 
@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); I don't merge theirs. |
 | **Owner go, given 2026-12-23 in this session** | "Yes merge #4511 and deploy build 97 and add new events column" (update permissions and build 96 were done before). #4511 MERGED dd3849aa92. |
-| **NEXT ACTION** | (1) Event column step DONE and reported (created 3; then 0; verify as expected). (2) Gate of build 97 with -Start 2026-12-23T13:13:26Z, compare p95 with 138 ms at 96, GATE notices, record. (3) Owner ASKED for the rate card role step (OPEN). On yes, after the gate, from `C:/wtdep97`: `scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com` (no -WhatIf writes), then -Verify exit 0; result to ebilling. |
+| **NEXT ACTION** | (1) Event column step DONE and reported (created 3; then 0; verify as expected). (2) Gate of build 97 PASSED and reported. (3) Owner ASKED for the rate card role step (OPEN). On yes, from `C:/wtdep97`: `scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com` (no -WhatIf writes), then -Verify exit 0; result to ebilling. |
 | **Owner answers 2026-12-23 in this session** | (1) "Delete should come with the permissions assigned to user": the Delete right in the roles decides; roles stay as they are; the shared grid must offer Delete only to holders (MINE to design next, with "delete an Action with its Tasks"). (2) All project sessions merge without asking when checks are green, test logs are read and my AGREE stands; a relevant failing test is fixed in the same merge, an irrelevant one deleted. Sent to all sessions. NO open owner questions. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
