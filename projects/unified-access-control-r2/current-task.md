@@ -21,7 +21,7 @@
 - Not an agent: rules 405n part 1: both passes done, CHANGES sent (b673e8e57a); one fix commit comes, I read only its diff, then AGREE with full ArchTests, size and Linux hashes.
 
 ## Review queue, in order
-1. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
+1. Empty. Rules 412 routes #4473 (two passes) come when code exists.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
