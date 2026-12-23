@@ -699,3 +699,15 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **Binding on 4e, before any table opens:** a raised row may already be shared with people. Show which job removes those shares, and how soon.
 - **Merge evidence:** the full unit run and package size on the final head, on a quiet machine.
 - **uac-r2 on 6eec8fe881:** the raise matches the ruling in all five points, and the guard's reason for `SettleStored` is accepted. Both passes run on that SHA: keep it still. The owed writer change needs two tests: the version sent in the update is the very one passed to `For(...)`, and a version conflict writes nothing.
+
+## 2026-12-23: uac-r2 pass 1 on slice 4d-3: AGREE; fixes in 31c13d83bc
+
+- **Changed on request:** literal tests of who supplies the access columns; a reference with an id and key attributes is refused (filing lookups, and the pair's type); `ForChecks()` guarded to the registry; own refusal texts (row version not read, already filed under these records, a document's IP links); the pair's answer held to its own parent.
+- **Ruling: email documents.** A load refuses a document that comes from an email or a message and names no communication (`EmailDocumentLinkCheck`, order 290), until we send uac-r2 a short shape for them. Never loaded as Standard. Source files must load communications before their documents (tasks 034, 037).
+- **Binding on 4e, before any table opens:**
+  1. Show which job removes a raised row's existing shares, and how soon.
+  2. A parent in the same load goes first, in an earlier chunk; a row whose parent is in the same chunk is refused.
+  3. A parent's level and its stamps come from ONE read.
+  4. EVERY Update that moves the filing is conditional on the judged row version, not only a raise.
+  5. The writer's raise support has tests that the version sent is the one passed to `For(...)`, and that a conflict writes nothing.
+- **Known limit:** a new access column is caught only by its name pattern; whoever adds one lists it in `RecordColumnSupply`.
