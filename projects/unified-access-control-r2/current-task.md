@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); I don't merge theirs. |
 | **Owner, 2026-12-23, this session** | Goes used: build 97, #4511, event column; "1. Yes add the permissions 2. Yes those pr merges should be pushed" (rate card role DONE, changed 3, -Verify PASS; #4500 and #4518 MERGED by the autonomy session). Standing: the Delete right in the roles decides; project sessions merge without asking when checks are green and my AGREE stands. **No open owner question.** |
-| **NEXT ACTION** | Handle the review queue below. Build 98 needs a new owner go for an exact SHA. |
+| **NEXT ACTION** | Wait for the #4501 pass, check its findings, send one result to messaging (I read the server diff too, nothing found by reading); then the review queue. Mine meanwhile: the Delete helper's check as an ordinary user, #4530. Build 98 needs a new owner go for an exact SHA. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
 ## Agents running (1 of 2; don't duplicate)
@@ -29,7 +29,7 @@
 ## Merge heads AGREED, to land on the IP branch in this order
 405c LANDED f61650477c; 405k 57fb0ffe1e; 405i/405t ffd88405dc; 405f 820c620fc5; joint head 4740e7a55a. All subject to ArchTests, size and clean full suites (one run on 4740e7a55a is enough if they land together). Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
-**Build 98 = master plus contracts-r2's branch** (#4397, AGREED 5a3cf7733d; dev has carried it since 89; from master alone once it is merged). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
+**Build 98 = master plus contracts-r2's branch** (#4397, AGREED 5a3cf7733d; dev has carried it since 89; from master alone once it is merged). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
 **CI rule:** since #4518 (e36ae2fda5) read the unit-test verdict in Router; "no verdict" is not a pass. For older CI runs read each "Full Unit Tests" job LOG for "Failed!". PRs on the IP branch have no CI.
 
@@ -38,7 +38,7 @@
 - Rules 405n: the conflict texts already in base 9fabe1bed0 are read when the final heads of 405b part 2, 405f and 405i are merged in (compare with a clean merge).
 
 ## AGREED, waiting for their merge (owner's go in their session)
-rules script id lines 309a554240; one merge of master on the IP branch as its own commit (11 conflicts, I read each); rules #4517 at 90b50925d5 with one change; IP closing role LANDED on the IP branch 56d708c310 (live after DEF-40); IP row state 023114ad53; IP scope, zone and lease bce6068888 (follow-up read); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+rules script id lines 309a554240; one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP closing role LANDED on the IP branch 56d708c310 (live after DEF-40); IP row state 023114ad53; IP scope, zone and lease bce6068888 (follow-up read); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Designs agreed, builds coming
 - **Rules:** 405s (two on s1 and s2, one on s3); 405k later slices; 405h (two); 405m, 405o, 405q, 405r; 405u (short shape, two); 405v (shape of the second half first); 405w (one, six conditions); deleted-Task findings task before the switch; 414 to 416 re-plan as a separate job (short shape first; storage of result rows goes to the owner through me).
