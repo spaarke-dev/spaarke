@@ -219,6 +219,8 @@ internal sealed class CyclePlan
 /// computed (clamped, unrolled) due date plus or minus the period (15 USC 1059(a): after the end of the period). The instruction deadline (a firm-practice lead time)
 /// counts back from the clamped, unrolled due date, so it is never less than the lead before it. With parameter 8 the grace end and
 /// the window opening move to the month end like the due date (Helios). A roll outside the calendar's coverage plans nothing (no guessed date).</para>
+/// <para><b>Changing this planner.</b> A change that gives some right another plan raises <see cref="RenewalInputsFingerprint.PlannerNumber"/>.
+/// <c>RenewalPlannerPairTests</c> fails when the plans of its fixed cases change and the number does not; a change no case shows needs a case.</para>
 /// </remarks>
 internal static class CyclePlanner
 {

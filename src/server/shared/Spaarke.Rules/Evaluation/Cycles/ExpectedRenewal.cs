@@ -62,6 +62,12 @@ public static class ExpectedRenewalCodes
 
     /// <summary>Could not plan: a date of the period is outside the calendar's coverage.</summary>
     public const string OutsideCalendarCoverage = "outside_calendar_coverage";
+
+    /// <summary>
+    /// Could not plan: a rule of the slot (<see cref="ExpectedRenewalResult.RuleKey"/>) reads a fact (<see cref="ExpectedRenewalResult.MissingFacts"/>) that
+    /// the inputs fingerprint does not count, so nobody could tell when the period's inputs change (<see cref="RenewalInputsFingerprint.NotCounted"/>).
+    /// </summary>
+    public const string FactNotCounted = "fact_not_counted";
 }
 
 /// <summary>One Task the plan of an expected period has. A class: no culture-sensitive PrintMembers.</summary>
@@ -98,10 +104,10 @@ public sealed class ExpectedRenewalResult
     /// <summary>The reason, one of <see cref="ExpectedRenewalCodes"/>. Never empty.</summary>
     public required string Code { get; init; }
 
-    /// <summary>The facts that are missing (<see cref="ExpectedRenewalCodes.MissingFact"/>); empty otherwise.</summary>
+    /// <summary>The facts that are missing (<see cref="ExpectedRenewalCodes.MissingFact"/>), or the one that is not counted (<see cref="ExpectedRenewalCodes.FactNotCounted"/>); empty otherwise.</summary>
     public IReadOnlyList<string> MissingFacts { get; init; } = [];
 
-    /// <summary>The rule that planned the period. For a person to read: never compare on it (a first rule and its -NEXT rule share one slot).</summary>
+    /// <summary>The rule that planned the period, or that reads the fact that is not counted. For a person to read: never compare on it (a first rule and its -NEXT rule share one slot).</summary>
     public string? RuleKey { get; init; }
 
     /// <summary>The expected period (its first term); set when planned.</summary>
@@ -293,7 +299,16 @@ public static class ExpectedRenewal
         var raised = plan.Intents.OfType<RaiseRenewalIntent>().ToList();
         return raised.Count switch
         {
-            1 => Planned(slot, raised[0], plan),
+            1 => RenewalInputsFingerprint.NotCounted(rules, slot, raised[0].Rule.RuleKey) is { } notCounted
+                ? new ExpectedRenewalResult
+                {
+                    Slot = slot,
+                    Status = ExpectedRenewalStatus.CouldNotPlan,
+                    Code = ExpectedRenewalCodes.FactNotCounted,
+                    RuleKey = notCounted.RuleKey,
+                    MissingFacts = [notCounted.Fact],
+                }
+                : Planned(slot, raised[0], plan),
             0 => Reason(slot, evaluation, plan, applying),
             _ => CouldNot(slot, ExpectedRenewalCodes.HitPolicyConflict), // two periods of one slot: neither is "the" expected one
         };

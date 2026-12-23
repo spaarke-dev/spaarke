@@ -354,7 +354,7 @@ internal sealed class ClosureTestRig
         return services.BuildServiceProvider();
     }
 
-    public CompletionActionEnqueuer Enqueuer() => new(Dataverse.Object, Claims, Jobs.Object,
+    public CompletionActionEnqueuer Enqueuer(IEngineEventCreator? creator = null) => new(Dataverse.Object, creator ?? Claims, Jobs.Object,
         new Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader(null!, null!, NullLogger<Sprk.Bff.Api.Services.Rules.Store.ReleaseRulesReader>.Instance),
         Evaluation.TrustedRightTestSupport.Over(Dataverse.Object), // the source Action's right is read only by the TaskMissed path (task 411c-3)
         NullLogger<CompletionActionEnqueuer>.Instance); // the release is read only by the TaskMissed path (task 411c-2)
@@ -415,12 +415,15 @@ internal sealed class ClosureTestRig
         return row;
     }
 
-    /// <summary>The service with production's own right source (task 408b B1) unless a test gives another, reading the small release.</summary>
-    public ClosureService Service(ClosureRightSource? rightSource = null) =>
-        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), Services(), ServiceLogger)
+    /// <summary>
+    /// The service with production's own right source (task 408b B1) unless a test gives another, reading the small release and creating the completion
+    /// Action as a claim only, unless a test gives its own release or creator.
+    /// </summary>
+    public ClosureService Service(ClosureRightSource? rightSource = null, ClosureRelease? release = null, IEngineEventCreator? creator = null) =>
+        new(Dataverse.Object, Writer(), Enqueuer(creator), Runs(), Services(), ServiceLogger)
         {
             RightSource = rightSource ?? ClosureRight.Over(Dataverse.Object),
-            ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
+            ReleaseSource = _ => Task.FromResult<ClosureRelease?>(release ?? Release()),
             AfterWriteLimit = AfterWriteLimit,
         };
 

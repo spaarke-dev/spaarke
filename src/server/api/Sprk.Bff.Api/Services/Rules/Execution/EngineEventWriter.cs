@@ -168,6 +168,13 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     public ExpectedFieldValue? ExpectedCurrent { get; init; }
 
     /// <summary>
+    /// Task 405n: the row version the caller decided on, from its <c>RenewalWriteProof</c>. The write is then conditional on THIS version instead of the one
+    /// the writer reads: another version is <see cref="EngineEventWriteOutcome.Conflict"/> with <see cref="EngineEventWriter.RowChangedCode"/>, nothing is
+    /// written and nothing is tried again. <see langword="null"/>: conditional on the version the writer reads, as before.
+    /// </summary>
+    public string? ExpectedRowVersion { get; init; }
+
+    /// <summary>
     /// The person (system user id) accepting a held change. Required when the route is <see cref="EngineRunKind.HeldChangeAccept"/>, and
     /// refused on any other route: only an acceptance writes as a person.
     /// </summary>
@@ -461,7 +468,7 @@ internal sealed class EngineEventWriter
     /// </summary>
     internal const string WatchMemberKey = "watch";
 
-    private const string VersionNumberColumn = "versionnumber";
+    internal const string VersionNumberColumn = "versionnumber";
 
     private readonly IGenericEntityService _dataverse;
     private readonly IEngineManualValueGuard _manualValues;
@@ -567,12 +574,16 @@ internal sealed class EngineEventWriter
             return EngineEventWriteResult.Refused(refusal);
         }
 
-        var version = row.RowVersion
-            ?? (row.GetAttributeValue<long?>(VersionNumberColumn) is { } number
-                ? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
-                : null);
-        if (string.IsNullOrWhiteSpace(version))
+        if (VersionOf(row) is not { } version)
             return EngineEventWriteResult.Refused(RowVersionUnknownCode);
+
+        // Task 405n: the caller decided on a version it read before; the values below were then read from another row state, so none of them is written.
+        if (update.ExpectedRowVersion is { } expectedVersion && !string.Equals(expectedVersion, version, StringComparison.Ordinal))
+        {
+            _logger.LogInformation("[RULES-WRITE] The event is not at the version the caller decided on; nothing written: event {EventId}, run {RunId}.",
+                update.EventId, route.RunId);
+            return new EngineEventWriteResult(EngineEventWriteOutcome.Conflict, RowChangedCode, [], []);
+        }
 
         var fields = new Dictionary<string, object>(StringComparer.Ordinal);
         var held = new List<EngineHeldField>();
@@ -1236,6 +1247,17 @@ internal sealed class EngineEventWriter
         && close.ClosedOn is { } closedOn && (close.CompletedDate is null || close.CompletedDate == closedOn)
         && close.FinalDueDate is null && close.BaseDate is null && close.DueDate is null
         && close.ExpectedCurrent is null && close.AcceptedBy is null && close.RaisedOver is null;
+
+    /// <summary>The row version as text, from the SDK row version or <c>versionnumber</c>; null when the row carries neither.</summary>
+    internal static string? VersionOf(Entity row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var version = row.RowVersion
+            ?? (row.GetAttributeValue<long?>(VersionNumberColumn) is { } number
+                ? number.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : null);
+        return string.IsNullOrWhiteSpace(version) ? null : version;
+    }
 
     /// <summary>The row version as a number (the bulk conditional write's form), from the SDK row version or <c>versionnumber</c>.</summary>
     internal static bool TryRowVersion(Entity row, out long version)

@@ -9,7 +9,9 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
 
@@ -64,6 +66,7 @@ public class EvaluateActionJobHandlerTests
 
         outcome.Status.Should().Be(JobStatus.Completed);
         var request = rig.Executor.Requests.Should().ContainSingle().Subject;
+        request.Caller!.Kind.Should().Be(FactCallerKind.BackgroundSystem);
         request.RunId.Should().Be(EvaluationRig.RunId(payload));
         request.Plan.Intents.Should().NotBeEmpty();
         var state = rig.StoredState(request.RunId);
@@ -370,7 +373,7 @@ public class EvaluateActionJobHandlerTests
         var found = await rig.FindAsync(p => p.Intents.Count > 0);
         rig.Rows.AddAction(EvaluationRig.ActionId, found!.Value.Trigger, new DateTime(2026, 12, 9));
         var provider = new ServiceCollection()
-            .AddSingleton(rig.Rows.Service).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store).AddSingleton(rig.Facts)
+            .AddSingleton(rig.Rows.Service).AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(rig.Rows.Service)).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store).AddSingleton(rig.Facts)
             .AddSingleton<IPlanExecutor, NullPlanExecutor>().BuildServiceProvider();
         var payload = PayloadFor(found.Value.Fixture);
 
@@ -398,7 +401,7 @@ public class EvaluateActionJobHandlerTests
         var rig = await EvaluationRig.CreateAsync();
         rig.Rows.AddAction(EvaluationRig.ActionId, UnknownTrigger, BaseDate);
         var provider = new ServiceCollection()
-            .AddSingleton(rig.Rows.Service).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store)
+            .AddSingleton(rig.Rows.Service).AddSingleton<RenewalInputsReader>(new RenewalInputsDouble(rig.Rows.Service)).AddSingleton(rig.Recorder).AddSingleton(rig.Store.Store)
             .AddSingleton<IFactResolver>(_ => throw new InvalidOperationException("not Development"))
             .BuildServiceProvider();
         var payload = PayloadFor();

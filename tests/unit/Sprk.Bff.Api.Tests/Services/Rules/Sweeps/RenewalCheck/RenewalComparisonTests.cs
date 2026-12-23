@@ -1,8 +1,13 @@
 using NodaTime;
+using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Spaarke.Rules.Timeline;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Sweeps.RenewalCheck;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.RenewalCheck;
@@ -1099,5 +1104,75 @@ public sealed class RenewalComparisonTests
         // A date no person set is shown every time.
         var engine = Whole with { Tasks = [DueTask with { DueDate = Due.PlusDays(-7) }, GraceTask, InstructionTask] };
         Only(RenewalCheckCodes.OtherDueDate, engine with { Remembered = Compare(engine).Remember });
+    }
+
+    // ── what the evaluation and the check answer alike (task 405n) ──────────────────────────────────────────────────
+
+    /// <summary>What the committed full release expects of a right under a rule that counts from the filing date.</summary>
+    private static ExpectedRenewalResult ExpectedOf(ReleaseBundleContent content, LocalDate filing) => Assert.Single(ExpectedRenewal.For(new ProjectionContext
+    {
+        Facts = RenewalInputsExecutionTests.FilingFacts(filing),
+        Rules = content.Rules.Where(r => r.Document.RuleKey == RenewalInputsExecutionTests.FilingRule).ToList(),
+        Calendars = content.Calendars,
+        Parameters = content.Parameters,
+        Catalog = content.Catalog,
+        Settings = new EvaluationSettings { EngineVersion = "test", Release = content.ReleaseId },
+        AsOf = new LocalDate(2026, 12, 8),
+        CalendarKnownAt = Instant.FromDateTimeOffset(Now),
+        OpenBlocks = [],
+        RecordedActions = [],
+    }));
+
+    /// <summary>A right that has exactly what <paramref name="expected"/> says, stored.</summary>
+    private static RenewalComparisonInput StoredAs(ExpectedRenewalResult expected) => Whole with
+    {
+        Expected = expected,
+        Rows = [Row with { Period = expected.Period!.Value, DueDate = expected.DueDate }],
+        Tasks = expected.Tasks.Select((t, i) => Task(t.MemberKey[(t.MemberKey.IndexOf('/') + 1)..], t.DueDate, i + 1, expected.Period.Value) with { Slot = expected.Slot! }).ToList(),
+        LastRecordedPeriod = null,
+        Remembered = new RenewalMemory { ExpectedPeriod = expected.Period },
+    };
+
+    [Fact(DisplayName = "405n: a right under a rule of the committed full release that counts from the filing date is equal while that date stands, and shown with another due date when it changes")]
+    public void AChangedFilingDate_IsShown()
+    {
+        var content = RenewalInputsExecutionTests.FullRelease();
+        var stored = StoredAs(ExpectedOf(content, new LocalDate(2018, 3, 1)));
+        Assert.Equal([RenewalCheckCodes.Equal], Codes(stored));
+
+        var changed = Compare(stored with { Expected = ExpectedOf(content, new LocalDate(2018, 9, 1)) }).Results;
+
+        Assert.NotEmpty(changed);
+        Assert.All(changed, r => Assert.Equal(RenewalCheckCodes.OtherDueDate, r.Code));
+        Assert.Contains(changed, r => r.RowIds.Contains(Row.Id));
+    }
+
+    [Fact(DisplayName = "405n: a right under a rule that reads a fact the inputs fingerprint does not count could not be planned, with the evaluation's own code, the rule and the fact; never equal")]
+    public void AFactThatIsNotCounted_IsShown()
+    {
+        var filing = new LocalDate(2018, 3, 1);
+        var stored = StoredAs(ExpectedOf(RenewalInputsExecutionTests.FullRelease(), filing));
+        var expected = ExpectedOf(RenewalInputsExecutionTests.FullRelease(uncounted: true), filing);
+
+        var result = Only(RenewalCheckCodes.CouldNotPlan, stored with { Expected = expected });
+
+        Assert.Equal((ExecutorCodes.RenewalFactNotCounted, RenewalInputsExecutionTests.FilingRule, RenewalCheckNext.Show), (result.Reason, result.RuleKey, result.Next));
+        Assert.Equal([RenewalInputsExecutionTests.UncountedFact], result.MissingFacts);
+    }
+
+    [Theory(DisplayName = "405n: a row of this application whose outcome this build does not know is the only result, with the evaluation's own code and the rows' ids; what was remembered stays; another creator's row does not count")]
+    [InlineData(N, ExecutorCodes.PeriodOutcomeUnknown)]
+    [InlineData(N - 1, ExecutorCodes.NeighbourOutcomeUnknown)]
+    public void AnUnknownOutcome_IsShown(int period, string reason)
+    {
+        var unknown = Row with { Id = Id(101), Period = period, Outcome = null };
+        var input = Whole with { Rows = period == N ? [unknown] : [Row, unknown] };
+
+        var result = Only(RenewalCheckCodes.CouldNotPlan, input);
+
+        Assert.Equal((reason, RenewalCheckNext.Show, N), (result.Reason, result.Next, result.Period));
+        Assert.Equal([Id(101)], result.RowIds);
+        Assert.Equal(RememberedN, Compare(input).Remember);
+        Assert.DoesNotContain(RenewalCheckCodes.CouldNotPlan, Codes(Whole with { Rows = [Row, unknown with { Period = N - 1, Trusted = false }] }));
     }
 }
