@@ -1,6 +1,6 @@
 # Task 405n: guards for renewal plans
 
-Branch `work/spaarke-rules-engine-r1-t405n`. Brief: `tasks/405n-renewal-executor-guards.poml`. This file covers step 0 and the first builder's part, 405n-1. The second part, 405n-2, starts after the first review pass. **Neither part lands alone.** The renewal switch stays off.
+Branch `work/spaarke-rules-engine-r1-t405n`. Brief: `tasks/405n-renewal-executor-guards.poml`. This file covers step 0 and the first builder's part, 405n-1. The second part, 405n-2, starts after the first review pass. Part 1 lands first (uac-r2, 2026-12-23), and part 2 lands before the renewal switch goes on. The renewal switch stays off.
 
 ## Base (step 0)
 
