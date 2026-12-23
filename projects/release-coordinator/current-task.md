@@ -5,7 +5,7 @@
 ## Status (2026-12-23, first session)
 
 Took the role. Nothing deployed. Read-backs done at about 19:00Z; master was `d58574d0ec` (#4542).
-uac-r2's handover is received and recorded (`notes/lessons.md`, `notes/deploy-log.md`). Waiting on the owner's answer to question 1 below. **No BFF deploy until question 1 is answered.**
+uac-r2's handover is received and recorded (`notes/lessons.md`, `notes/deploy-log.md`). **Owner decision 2026-12-23 (in this session): hold dev BFF deploys until PR 4397 merges, then deploy master.** No "master + 4397" branch candidates are built from here. The decision is not a go to merge 4397: that session gets the owner's go in its own session.
 
 ## Live on dev (read back 2026-12-23 ~19:00Z, not inferred)
 
@@ -46,15 +46,14 @@ Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; it
 ## Next actions
 
 1. Before the first BFF deploy: read uac-r2's records (paths in `notes/lessons.md`), copy its gate query, take a snapshot of build 97, and check the three must-stay-off switches by name. Tell uac-r2 and intake the SHA once the commit for the next build is fixed; uac-r2 reviews access-touching content at that SHA.
-2. Act on the owner's answer to question 1.
+2. When PR 4397 merges: fix the next-build commit on master (it must not contain #4534 unless both pages are live), collect peer OKs for that SHA, send it to uac-r2 and intake, then run the BFF procedure.
 3. Tell the active project sessions (`projects/INDEX.md`) that deploy requests and CI questions come here (first action 4, not done yet).
 4. Find the owner of the 3 branch-only web resources before any `master-deploy`.
 5. CI on master `d58574d0ec` was still running at the read-back: check Router before using that commit.
 
 ## Open questions for the owner
 
-1. **Dev BFF runs a branch build, not master.** Directive 2 says deploy only a commit on `origin/master`. A master deploy today would remove the specialist-legal-agents work from dev (about 150 server files differ, plus the Agent Profile page and Copilot plugin files) while delivering the 7 waiting BFF PRs. Options: (a) hold BFF deploys until PR 4397 merges, then deploy master (recommended; 4397 currently conflicts with master and its session waits for the owner's go to merge); (b) keep building "master + 4397" candidates as an exception to directive 2 until it merges; (c) deploy master now and accept the regression on dev.
-2. May the coordinator keep its web-resource restore points somewhere durable outside the repo (they contain live bytes, so not in git)?
+1. May the coordinator keep its web-resource restore points somewhere durable outside the repo (they contain live bytes, so not in git)?
 
 ## Owned after CI moves to self-hosted runners (ci-self-hosting-r1 design §6, draft PR 4545)
 
