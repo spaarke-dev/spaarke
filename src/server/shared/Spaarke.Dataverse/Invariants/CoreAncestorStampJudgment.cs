@@ -218,7 +218,8 @@ internal sealed class CoreAncestorStampJudgment
             values[column] = stored.Value;
         }
 
-        var merged = new Entity(_table);
+        // Scratch, never written: no table name, so the create census does not read it as a create.
+        var merged = new Entity();
         foreach (var column in _lookups)
         {
             if (values[column] is not { } value)
