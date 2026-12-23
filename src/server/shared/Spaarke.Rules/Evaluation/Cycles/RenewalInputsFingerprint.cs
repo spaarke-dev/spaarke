@@ -407,12 +407,12 @@ public static class RenewalInputsFingerprint
             ["asset.renewalInstruction.serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),
 
             // The next levels up, for the periods before a level's own from-period (contract 1.6.0): right, parent, family, so two below the first.
-            // IP decides a period by them, so they count before the planner reads them (task 405f).
-            [Below] = RenewalFactDecision.NotAnInput(Holder),
+            // The planner and IP decide a period by them (task 405f).
+            [Below] = RenewalFactDecision.NotAnInput(Holder, plannerMayRead: true),
             [Below + ".code"] = RenewalFactDecision.Input(FactKind.Text),
             [Below + ".fromPeriod"] = RenewalFactDecision.Input(FactKind.Integer),
             [Below + ".serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),
-            [BelowTwice] = RenewalFactDecision.NotAnInput(Holder),
+            [BelowTwice] = RenewalFactDecision.NotAnInput(Holder, plannerMayRead: true),
             [BelowTwice + ".code"] = RenewalFactDecision.Input(FactKind.Text),
             [BelowTwice + ".fromPeriod"] = RenewalFactDecision.Input(FactKind.Integer),
             [BelowTwice + ".serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),

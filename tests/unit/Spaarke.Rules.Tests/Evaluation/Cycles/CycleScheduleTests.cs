@@ -61,6 +61,8 @@ public sealed class CycleScheduleTests
             ["asset.renewalScope.code"] = FactValue.OfText("ENGINE_MANAGED"),
             ["asset.renewalInstruction.code"] = FactValue.OfText("ASK"),
             ["asset.renewalInstruction.fromPeriod"] = FactValue.Null,
+            ["asset.renewalInstruction.serviceStartDate"] = FactValue.Null,
+            ["asset.renewalInstruction.belowFromPeriod"] = FactValue.Null,
         };
         foreach (var (name, value) in extra)
         {
@@ -305,6 +307,7 @@ public sealed class CycleScheduleTests
         Assert.Equal(Date("2027-01-15"), raise.InstructionDeadline);
         Assert.Equal(raise.DueDate, raise.NextRenewalDate);
         Assert.Null(raise.PaidOtherChannel);
+        Assert.Equal("NONE", raise.StandingDecision);
         Assert.Null(raise.DesignItem);
         Assert.Equal(new LocalDate(2027, 2, 15), raise.Trace.EffectiveDate); // cycleDate governs
 
@@ -315,7 +318,7 @@ public sealed class CycleScheduleTests
         var json = PlanJson.Serialize(plan);
         var node = JsonNode.Parse(json)!["intents"]![0]!.AsObject();
         Assert.Equal("RaiseRenewal", node["kind"]!.GetValue<string>());
-        foreach (var field in new[] { "periodNumber", "periodKind", "basisDate", "basisDateKind", "dueDate", "graceEnd", "instructionDeadline", "nextRenewalDate" })
+        foreach (var field in new[] { "periodNumber", "periodKind", "basisDate", "basisDateKind", "dueDate", "graceEnd", "instructionDeadline", "nextRenewalDate", "standingDecision" })
         {
             Assert.True(node.ContainsKey(field), field);
         }
@@ -807,17 +810,25 @@ public sealed class CycleScheduleTests
         Assert.DoesNotContain("\"stageCode\":", json, StringComparison.Ordinal);
         Assert.DoesNotContain("\"startStageCodes\":", json, StringComparison.Ordinal);
 
-        // Pinned before R4c-7: the hash of the canonical plan of an eligible start (changes only if the example rule or the plan model does).
+        // The hash of the canonical plan of an eligible start (changes only if the example rule or the plan model does).
         var hash = PlanJson.Hash(plan);
         Assert.True(string.Equals(EligiblePlanHash, hash, StringComparison.Ordinal), "The eligible plan's hash moved: " + hash);
+
+        // Task 405f added standingDecision to the renewal, and nothing else: without it the plan is byte for byte the one pinned before R4c-7.
+        json = json.Replace("\"standingDecision\":\"NONE\",", string.Empty, StringComparison.Ordinal);
+        Assert.Equal(EligiblePlanHashBefore405f, HashOf(json));
 
         // Task 213 added the rule's tier to each rule reference, additively: without those values the plan is byte for byte the one
         // pinned before task 213.
         var before213 = System.Text.RegularExpressions.Regex.Replace(json, "\"assurance\":\"[a-z-]+\",", string.Empty);
-        Assert.Equal(EligiblePlanHashBefore213, Spaarke.Rules.Canonical.ContentHash.OfCanonicalBytes(System.Text.Encoding.UTF8.GetBytes(before213)));
+        Assert.Equal(EligiblePlanHashBefore213, HashOf(before213));
     }
 
-    private const string EligiblePlanHash = "sha256:d12f970642b4aae3c3efeb8c2a82ba553739e721c02cab446b6ccf80d76682ff";
+    private static string HashOf(string canonicalJson) => Spaarke.Rules.Canonical.ContentHash.OfCanonicalBytes(System.Text.Encoding.UTF8.GetBytes(canonicalJson));
+
+    private const string EligiblePlanHash = "sha256:e7f388559487e07d90690e1e130840be904c379416487d2b3b5674c4e52565fa";
+
+    private const string EligiblePlanHashBefore405f = "sha256:d12f970642b4aae3c3efeb8c2a82ba553739e721c02cab446b6ccf80d76682ff";
 
     private const string EligiblePlanHashBefore213 = "sha256:9e35541865125756c8eb6ca8917f7e94d278a7d3b76e859e99e52b439b3dd2a9";
 
@@ -962,7 +973,7 @@ public sealed class CycleScheduleTests
         var facts = Patent(Date("2024-09-18"), 3, 3, extra: [(InstructionCode, FactValue.OfText(instruction))]);
         return serviceStart switch
         {
-            "missing" => facts,
+            "missing" => Without(facts, Fact),
             "none" => With(facts, (Fact, FactValue.Null)),
             _ => With(facts, (Fact, FactValue.OfDate(Date(serviceStart)))),
         };
@@ -1160,7 +1171,7 @@ public sealed class CycleScheduleTests
         Assert.NotEqual(due.IntentId, record.IntentId);
 
         // The renewal itself is the period's as usual, and the trace says why there is no open Task.
-        Assert.Equal(Raise(asked) with { Trace = Raise(plan).Trace }, Raise(plan));
+        Assert.Equal(Raise(asked) with { Trace = Raise(plan).Trace, StandingDecision = "DO_NOT_RENEW" }, Raise(plan));
         Assert.All(plan.Intents, i => Assert.Equal("DO_NOT_RENEW", TraceFact(i, InstructionCode)));
 
         // Every other Task is open work.
@@ -1174,13 +1185,19 @@ public sealed class CycleScheduleTests
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(json)));
     }
 
-    [Fact(DisplayName = "405c must-not-fire: a rule with no instruction Task type and ASK or PAY_AUTO plans exactly what it did before (the pinned plan)")]
+    [Fact(DisplayName = "405c must-not-fire: a rule with no instruction Task type and ASK or PAY_AUTO plans exactly what it did before (the pinned plan), and says which instruction it was, with the level for PAY_AUTO")]
     public void Ask_PlansTheSameBytes()
     {
         foreach (var instruction in new[] { "ASK", "PAY_AUTO" })
         {
             var plan = Run(Maintenance(), Scoped("ENGINE_MANAGED", instruction));
-            Assert.Equal(EligiblePlanHash, PlanJson.Hash(plan));
+            var decision = "\"standingDecision\":\"" + (instruction == "ASK" ? "NONE" : instruction) + "\",";
+            var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
+            Assert.Contains(decision, json, StringComparison.Ordinal);
+            const string level = "{\"name\":\"asset.renewalInstruction.code\",\"value\":\"PAY_AUTO\"},{\"name\":\"asset.renewalInstruction.fromPeriod\"},";
+            Assert.Equal(instruction == "ASK" ? 0 : plan.Intents.Count, json.Split(level).Length - 1);
+            var before = json.Replace(decision, string.Empty, StringComparison.Ordinal).Replace(level, string.Empty, StringComparison.Ordinal);
+            Assert.Equal(EligiblePlanHashBefore405f, HashOf(before));
             Assert.DoesNotContain("closedOutcome", System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan)), StringComparison.Ordinal);
             Assert.DoesNotContain("alternative", System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan)), StringComparison.OrdinalIgnoreCase);
         }

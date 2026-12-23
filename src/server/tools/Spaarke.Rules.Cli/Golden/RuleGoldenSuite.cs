@@ -330,7 +330,7 @@ internal static class RuleGoldenSuite
     /// optional <c>throughPeriod</c> (integer), <c>periodKind</c>, <c>basisDateKind</c>, <c>designItem</c>, <c>graceEnd</c>,
     /// <c>windowOpen</c> (the earliest payable date, read from the trace fact <c>cycle.windowOpen</c> until the intent carries it,
     /// O-114-3), <c>instructionDeadline</c>, <c>nextRenewal</c> and <c>paidOtherChannel</c> (boolean). An absent optional field means
-    /// the plan must not carry it.
+    /// the plan must not carry it. <c>standingDecision</c> is optional too, and absent means <c>NONE</c>: a plan always carries it (task 405f).
     /// </summary>
     private static string ExpectedRenewal(JsonObject renewal) =>
         Renewal(
@@ -352,7 +352,8 @@ internal static class RuleGoldenSuite
                 JsonValue paid when paid.GetValueKind() == JsonValueKind.True => "paid-other-channel",
                 JsonValue paid when paid.GetValueKind() == JsonValueKind.False => "-",
                 _ => throw new InvalidDataException("'paidOtherChannel' is not a boolean"),
-            });
+            },
+            renewal["standingDecision"] is null ? RenewalStandingDecision.None : Text(renewal, "standingDecision"));
 
     private static string ActualRenewal(RaiseRenewalIntent intent) =>
         Renewal(
@@ -368,11 +369,12 @@ internal static class RuleGoldenSuite
             intent.Trace.Facts.FirstOrDefault(f => string.Equals(f.Name, "cycle.windowOpen", StringComparison.Ordinal))?.Value ?? "-",
             Format(intent.InstructionDeadline),
             Format(intent.NextRenewalDate),
-            intent.PaidOtherChannel == true ? "paid-other-channel" : "-");
+            intent.PaidOtherChannel == true ? "paid-other-channel" : "-",
+            intent.StandingDecision ?? "-");
 
-    private static string Renewal(string member, string period, string through, string kind, string designItem, string basis, string basisKind, string due, string graceEnd, string windowOpen, string instruction, string nextRenewal, string paidOther) =>
+    private static string Renewal(string member, string period, string through, string kind, string designItem, string basis, string basisKind, string due, string graceEnd, string windowOpen, string instruction, string nextRenewal, string paidOther, string standing) =>
         "renewal " + member + " period " + period + " through " + through + " " + kind + " design " + designItem + " basis " + basis + " " + basisKind
-        + " due " + due + " grace " + graceEnd + " window " + windowOpen + " instruction " + instruction + " next " + nextRenewal + " " + paidOther;
+        + " due " + due + " grace " + graceEnd + " window " + windowOpen + " instruction " + instruction + " next " + nextRenewal + " " + paidOther + " standing " + standing;
 
     private static string Integer(JsonObject node, string name) =>
         node[name] is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue<int>(out var number)

@@ -28,6 +28,35 @@ public class IntentSnapshotTests
         Snapshot.Assert("intent." + kindName, text);
     }
 
+    [Theory(DisplayName = "405f snapshot: a renewal says the standing instruction of its period")]
+    [InlineData(RenewalStandingDecision.PayAuto, "pay-auto", "Standing instruction for this period: pay automatically")]
+    [InlineData(RenewalStandingDecision.DoNotRenew, "do-not-renew", "Standing instruction for this period: do not renew")]
+    [InlineData(RenewalStandingDecision.PaidOtherChannel, "paid-other-channel", "Standing instruction for this period: paid by another channel")]
+    [InlineData(RenewalStandingDecision.None, "none", "No standing instruction decides this period")]
+    [InlineData(null, "not-known", "Standing instruction for this period: not known")]
+    public void ExplainIntent_RaiseRenewal_SaysTheStandingInstruction(string? decision, string name, string line)
+    {
+        var text = ExplainRenewal(decision);
+
+        Assert.Single(text.ReplaceLineEndings("\n").Split('\n'), l => l == "  " + line);
+        Assert.DoesNotContain("missed", text, StringComparison.OrdinalIgnoreCase);
+        // The preview tool clips each explanation to 1,500 bytes: the line must be inside it.
+        Assert.InRange(text.IndexOf(line, StringComparison.Ordinal), 0, 400);
+        Snapshot.Assert("intent.variant.renewal-standing-" + name, text);
+    }
+
+    [Fact(DisplayName = "405f: a renewal stored before the plan carried the decision never reads as one with no standing instruction; an unknown value has no text")]
+    public void ExplainIntent_RaiseRenewal_NotKnownIsNotNone()
+    {
+        Assert.NotEqual(ExplainRenewal(RenewalStandingDecision.None), ExplainRenewal(null));
+        Assert.DoesNotContain("No standing instruction", ExplainRenewal(null), StringComparison.Ordinal);
+        Assert.DoesNotContain("not known", ExplainRenewal(RenewalStandingDecision.None), StringComparison.Ordinal);
+        Assert.Throws<ExplanationException>(() => ExplainRenewal("SOMETHING_ELSE"));
+    }
+
+    private static string ExplainRenewal(string? decision) => RuleExplainer.ExplainIntent(
+        (RaiseRenewalIntent)PlanSamples.Intent(IntentKind.RaiseRenewal) with { StandingDecision = decision }, ContentAssurance.MigratedDraft, Release);
+
     [Fact(DisplayName = "FR-09 snapshot: a derivation trace on its own")]
     public void ExplainTrace_FullTrace_MatchesItsSnapshot() =>
         Snapshot.Assert("trace.full", RuleExplainer.ExplainTrace(PlanSamples.Trace(), ContentAssurance.HeliosDraft, Release));
