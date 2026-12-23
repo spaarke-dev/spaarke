@@ -9,14 +9,13 @@
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (docs branch; reaches master with the next project-branch merge) |
 | **Status** | Every task ✅ (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). |
-| **#2936** | PR #4565, worktree `C:\wt2936`, head 02e8c50e2e (two client-lint suppressions pruned; local lint and 57 component tests pass). Independent review done, all findings fixed. Auto-fix is on. **Next:** when CI is green and no job log shows "Failed!", merge under the owner's rule, then `Remove-WorktreeSafe.ps1`. No access code touched, so no uac-r2 AGREE needed. |
-| **#2539** | Worktree `C:\wt2539`, branch `fix/2539-index-node-real-index`, head ed087ba047, pushed, **no PR yet**. 947 related BFF tests pass. ArchTests, publish delta and vulnerable check run in the background. **Next:** correct the comment at `Workers/Office/IndexingWorkerHostedService.cs:40` (the resolver is now a singleton), open the PR (project label, "Fixes #2539"), one independent review with a named model, merge when green, remove the worktree. |
-| **Review for mcp-r3** | PR #4566 (their PR, not ours to merge): shared create wizards and `ChildRecordEndpoints.cs`, requested 2026-12-23. |
+| **#2936** | Done: PR #4565 merged 668569bc6b, 2026-12-23. Not live: needs the Console and `CommunicationConversationPanel` deploy (owner go). |
+| **#2539** | PR #4568, worktree `C:\wt2539`, head 5fb5a1da2b. Independent review, ArchTests, publish size (+189 bytes) and vulnerable check done. **Next:** when CI is green and no job log shows "Failed!", merge, then `Remove-WorktreeSafe.ps1`. |
+| **Review for mcp-r3** | PR #4566: AGREE sent at c4f21ed40c for the wizard and child-records parts (condition: BFF live before the new wizard bundles). |
 | **Open owner questions** | None. Deploys of #2936 (Console, `CommunicationConversationPanel`) and #2539 (BFF) need the owner's go. |
 
 ## After those
 
-1. `notes/defer-issues.md`: DI-014 (#2539) and DI-035 (#2936) say handed off; both are done here. Update them.
 2. Check #2922 and #2923 against their scope; close if built.
 3. Other open issues: #2540 (needs ebilling-r1's agreement), #2485, #2479, #2137, #2612.
 4. Design #4343 (DI-068) with uac-r2. Details are in the side-session notes folder, not the repo.
