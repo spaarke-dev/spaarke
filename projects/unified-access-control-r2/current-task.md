@@ -40,7 +40,7 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 - **Rules 405c with IP PeriodStanding** (37fcbddfa0): both passes done, CHANGES (tests, a guard, two texts; production right); one new head coming, check only the diff. Branches on top merge it in.
 - **Rules 405b part 1** (b5a10e2ea5): both passes done, combined list of 13 and three rulings sent; one new head coming.
 - **Rules 412 #4480** (2a12e73c7d): both passes done, CHANGES (combined list sent to local_52bf83b9); new head: I check the diff, closely the snooze fallback and the reassigned Task.
-- **ebilling #4470** (d61a28b55f): pass done, CHANGES; its item 1 (rights on a version) is already #4460's change. New head on master with #4460 merged: I check the diff.
+- **ebilling #4470: AGREE at 87172339e7** once its test job logs are clean (they send a line); owner go in their session; build 97. Rate card role step after build 97 is live.
 - **IP DEF-40 (c): AGREE at 2a809ac574, all conditions met**; merge on the owner go in the IP session. Securing `sprk_stageid` only after a build with it runs on dev, on the owner go here.
 - **IP test fix b87c2d4af2**: AGREE; to be merged into the 405c fix head.
 - **Word-add-in 166 step 1:** AGREE at 3b43d6dbfd; PR, then merge on the owner go in their session (build 97; compare the filing route times at that gate). Step 2 (two passes) and the task 165 guard line to come.
