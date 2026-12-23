@@ -7,9 +7,9 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing is deploying. Waiting for #4397 to merge |
+| **Active** | #4565 (field-mapping, thread list paging): conversation page building in `C:\wtcp-668569bc` from `668569bc6b`; not deployed. Asked messaging-r4 (page owner) to agree. BFF waits for #4397 |
 | **Last done** | #4567 (ebilling: Rule Review page), #4562 (ebilling: read-only Procedure forms, version ribbon) and both messaging PCF controls, live and verified on dev (`notes/deploy-log.md`) |
-| **Next action** | When contracts-r2 sends the merge SHA of #4397: release the held PRs, then "Then: the BFF deploy" below |
+| **Next action** | On messaging's yes: build the page, deploy with `Deploy-WebResourceInline.ps1`, read back (marker "Couldn't load more threads."), log, tell field-mapping and messaging, remove the worktree. When contracts-r2 sends the merge SHA of #4397: release the held PRs, then "Then: the BFF deploy" below |
 
 ## Pull request
 
@@ -25,7 +25,7 @@
 | Surface | Commit / version | Rollback |
 |---|---|---|
 | BFF | Build 97 `edd015abb0` (`deploy/build97` = master `b52043428c` + unmerged #4397; not on master), since 2026-12-23 13:13:26Z, 245 settings | Build 96 `677b7e8079` from `C:\wtdep96`; no snapshot of 97 yet. OpenAI key rotated 22:05Z: two settings are now Key Vault references; never restore them from an older snapshot |
-| Console `sprk_spaarkeai` | `095fe54491` (merge workflow, 19:58Z; read it back again if a later merge redeployed it) | Restore points |
+| Console `sprk_spaarkeai` | `668569bc6b` (merge workflow, 23:30Z, #4565 marker present; read it back again if a later merge redeployed it) | Restore points |
 | `sprk_communicationconversationpage.html` | `095fe54491` (20:07Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
@@ -33,7 +33,7 @@
 
 ## Waiting for the first master BFF build
 
-#4540 (uac-r2), #4507 (data onboarding), #4515 (word-add-in), #4463 #4450 #4534 #4550 (intake), #4480 #4535 #4513 (rules engine), #4549 (messaging). Pages for #4534 and #4549 are already live.
+#4540 (uac-r2), #4507 (data onboarding), #4515 (word-add-in), #4463 #4450 #4534 #4550 (intake), #4480 #4535 #4513 (rules engine), #4549 (messaging), #4568 (field-mapping, `1e60f7f28e`). Pages for #4534 and #4549 are already live.
 Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control plane), #4499 (workflow file only).
 
 ## #4397 (contracts-r2) and the merge order
@@ -61,6 +61,8 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 
 ## Small items
 
+- **CommunicationConversationPanel 1.18.19:** the panel bundles #4565's component. Asked field-mapping-r1 for a bump PR agreed with messaging; deploy with `pcf-deploy` when the merge commit arrives.
+- **#4572 (field-mapping, BFF access check, not merged):** no request yet; uac-r2 agreed at `a7228cf04b` per field-mapping.
 - **#4570 (ebilling, not merged):** fixes the version form's hidden button. ebilling sends the merge commit and the ribbon steps for both tables; then a second ribbon deploy.
 - Tell word-add-in-r1 and provisioning-r1 that deploy requests and CI questions come here.
 - Fix `code-page-deploy`'s single-page guidance once `Deploy-WizardCodePages.ps1 -Name` is on master (arrives with #4397).
