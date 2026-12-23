@@ -570,7 +570,7 @@ If, after the sync, `Tasks Completed == Task Count` (all POMLs complete), set `P
 
 ### Step 9.7: UI Testing (PCF/Frontend Tasks)
 
-Applies when the task's tags include `pcf`, `frontend`, `fluent-ui` or `e2e-test`, Chrome integration is connected (`--chrome`), a deployed or local environment is running, and the task has `<ui-tests>` or UI-related acceptance criteria. It runs only with the user's confirmation.
+Applies when the task's tags include `pcf`, `frontend`, `fluent-ui` or `e2e-test`, Chrome integration is connected (`--chrome`), a deployed or local environment is running, and the task has `<ui-tests>` or UI-related acceptance criteria. It runs without asking.
 
 **If the task's tags include `pcf`, `frontend`, `fluent-ui` or `e2e-test`, read `references/ui-testing.md` before continuing.** Otherwise go to Step 10.
 
@@ -618,11 +618,10 @@ IF running in a worktree (not main repo):
        COMPARE with current-task.md "Files Modified"
        IF overlap:
          ⚠️ WARN: "Master has changes to files you modified"
-         RECOMMEND rebasing before pushing:
-           git fetch origin master && git rebase origin/master
-           # resolve conflicts
-           git push --force-with-lease
-  4. IF no overlap OR the user chooses to continue: PROCEED with commit and push
+         Merge master in (git merge origin/master), resolve conflicts, re-run the
+         affected tests. Ask (root §6) only when a conflict forces a choice between
+         two projects' behaviour.
+  4. PROCEED with commit and push
 ```
 
 Detecting overlap at task end is cheaper than at merge time, and small rebases conflict less.

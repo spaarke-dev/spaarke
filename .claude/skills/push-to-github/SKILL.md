@@ -142,8 +142,7 @@ Before committing, verify code quality:
 ```
 CHECK current branch:
   IF on main/master AND has changes:
-    → WARN: "You're on the main branch. Create a feature branch first?"
-    → SUGGEST: git checkout -b feature/{description}
+    → Create a feature branch and continue: git switch -c feature/{description}
 
 CHECK for uncommitted changes:
   git status --porcelain
@@ -151,16 +150,14 @@ CHECK for uncommitted changes:
     → "No changes to commit. Nothing to do."
     → STOP
 
-RUN quality checks (ask user first):
-  → "Should I run linting, code review, and ADR check before committing? (recommended)"
-  IF yes:
+RUN quality checks (skip only what task-execute Step 9.5 already ran on these files):
     → Execute linting on changed files:
       • TypeScript/PCF: cd src/client/pcf && npm run lint
       • C#: dotnet build --warnaserror (Roslyn analyzers)
     → Execute /code-review on changed files
     → Execute /adr-check on changed files
     → Report any issues found
-    → IF lint errors OR critical issues: STOP and ask user to fix first
+    → IF lint errors OR critical issues: fix them, re-run, then continue
 ```
 
 ### Step 1.5: Check for Untracked Source Files (MANDATORY)
@@ -456,12 +453,12 @@ After pushing, CI runs automatically. The CI Router runs Tier 1 and Tier 2; `Cli
 | Workflow | Role | Blocking? |
 |---|---|---|
 | **`CI` (Router)** → `ci-tier1-blocking.yml` | Compile, Arch Tests (MUST-NOT subset), auth/tenant/eval/fidelity gates, format of changed C# files. Target p95 ≤3 min. | **Yes** — this is the verdict that matters |
-| **`CI` (Router)** → `ci-tier2-advisory.yml` | Full unit tests, format, lint, ADR NetArchTest, markdown links, plugin size | **No — advisory by design.** A red Tier 2 does **not** block a merge |
+| **`CI` (Router)** → `ci-tier2-advisory.yml` | Full unit tests, format, lint, ADR NetArchTest, markdown links, plugin size | **No — advisory by design**, except the unit-test verdict: `fail` fails the Router (since 2026-12-23) |
 | **`Client lint (type-aware ratchet)`** (`client-lint.yml`) | Typed ESLint ratchet on client packages | **Yes — required** |
 | **`CI Standalone Checks`** (`ci-standalone-checks.yml`) | Dependency audit, Release build + BFF publish, Compose client gate, client typecheck, PCF ESLint | **No — advisory** (red jobs on master raise quality alerts). `sdap-ci.yml` was retired 2026-10-14 (CICD-077) |
 
-Tier 2 being advisory is deliberate, not an oversight — it exists so slow/flaky checks cannot hold up
-high-frequency master pushes. Do **not** "fix" a red Tier 2 by making it blocking.
+Tier 2 being advisory is deliberate — slow/flaky checks must not hold up master. The owner made one exception
+(2026-12-23): a test that fails both passes of a run and is not a known failure. Make nothing else blocking.
 
 ```powershell
 gh pr checks {N}
@@ -597,13 +594,13 @@ When user requests "merge to master" or "merge and sync":
 
 | Situation | Response |
 |-----------|----------|
-| On main/master branch | Warn user, suggest creating feature branch |
+| On main/master branch | Create a feature branch and continue |
 | No changes to commit | Inform user, stop workflow |
-| Code review finds critical issues | Report issues, ask user to fix before continuing |
+| Code review finds critical issues | Fix them, re-run, continue |
 | Push rejected (behind remote) | Suggest `git pull --rebase origin {branch}` |
 | Push rejected (no upstream) | Use `git push -u origin HEAD` |
 | `gh` CLI not installed | Fall back to manual PR creation with URL |
-| Merge conflicts | Stop and guide user through resolution |
+| Merge conflicts | Resolve, re-run build and affected tests, continue |
 
 ---
 
@@ -648,7 +645,7 @@ gh pr create                            # Create PR (if gh installed)
   infrastructure step (Checkout, setup-dotnet) failing is not a code defect
 - **Never judge a result while checks are `pending`.** "0 failures so far" is not "passing";
   confirm `gh pr checks {N} | grep -c pending` is `0` first
-- Merge on a green **Tier 1**. **Tier 2 is advisory and does not block** — report a red Tier 2, judge
+- Merge on a green **Router**. **Tier 2 does not block, except a unit-test verdict of `fail`** — report a red Tier 2, judge
   whether it is real, but do not treat it as a merge blocker (that is the design, per north star
   "CI must not hold up high-frequency pushes")
 - `ci-router.yml` / `ci-tier1-blocking.yml` / `ci-tier2-advisory.yml` were frozen during the CI shadow
