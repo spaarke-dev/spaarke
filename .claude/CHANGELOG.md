@@ -7,6 +7,10 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-23 — `deploy-bff-api.yml` dev runs deployed to production
+
+- **`constraints/bff-extensions.md`** dev-deploy rule 2 told sessions to prefer `gh workflow run deploy-bff-api.yml -f environment=dev`. Every job in that workflow targets `spaarke-bff-prod`. The rule now names `scripts/Deploy-BffApi.ps1`; the workflow's `dev` option is removed.
+
 ###### 2026-12-23 — Decision authority replaces stop-and-ask (prune group 1)
 
 Research for `projects/claude-code-autonomy-r1` found that accumulated stop-and-ask instructions are the main cause of sessions ending a turn with a question (baseline: 15% and 27% of turns in two projects, most about merge, PR or continuing). Root `CLAUDE.md` +1,314 bytes, +4 lines.
