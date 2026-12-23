@@ -12,7 +12,7 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers. **DEPLOYS: only the Release coordinator (local_3e41986c-c4c9-45e5-8384-395a824ad1c3) since 2026-12-23; send requesters there.** Any other live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); |
 | **Owner, 2026-12-23, this session** | Goes used: build 97, #4511, event column; "1. Yes add the permissions 2. Yes those pr merges should be pushed" (rate card role DONE, changed 3, -Verify PASS; #4500 and #4518 MERGED by the autonomy session). Standing: the Delete right in the roles decides; project sessions merge without asking when checks are green and my AGREE stands. **No open owner question.** |
-| **NEXT ACTION** | The queue as heads arrive (contracts #4397: master merge head). Mine: the Delete helper's check as an ordinary user; #4530 stays open until a real code is logged. Build 98: the coordinator decides; I check that its access changes have my AGREE. |
+| **NEXT ACTION** | The queue as heads arrive. Mine: the Delete helper's check as an ordinary user; #4530 stays open until a real code is logged. Build 98: the coordinator decides; I check that its access changes have my AGREE. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
 ## Agents running (0 of 2)
@@ -31,7 +31,7 @@
 ## Merge heads AGREED, to land on the IP branch in this order
 LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 34f916883f landed. Next: 405n part 1. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
-**Build 98 = master only, after #4397 is merged** (AGREED c74cfd9167; its master merge head comes to me). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
+**Build 98 = master only, after #4397 is merged** (AGREED d94284fa5d; waits for clean CI and the owner go in their session). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
 **CI rule:** since #4518 (e36ae2fda5) read the unit-test verdict in Router; "no verdict" is not a pass. For older CI runs read each "Full Unit Tests" job LOG for "Failed!". PRs on the IP branch have no CI.
 
