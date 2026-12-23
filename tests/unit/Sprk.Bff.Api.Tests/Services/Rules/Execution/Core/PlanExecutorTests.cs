@@ -369,6 +369,40 @@ public sealed class PlanExecutorTests
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────
 
+    // ── Stored plans of a later build (tests/fixtures/rules-plans) ──
+
+    [Theory(DisplayName = "A plan with either member of a later build is refused by the executor itself: nothing claimed, nothing applied")]
+    [InlineData(StoredPlanFixtures.Case.Both)]
+    [InlineData(StoredPlanFixtures.Case.AlternativeOnly)]
+    [InlineData(StoredPlanFixtures.Case.ClosedOutcomeOnly)]
+    public async Task APlanThatNeedsANewerBuild_IsNotExecuted(StoredPlanFixtures.Case held)
+    {
+        var handler = new RecordingHandler(IntentKind.CreateTask);
+        var plan = StoredPlanFixtures.DoNotRenew(held);
+
+        var result = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Failed);
+        result.Code.Should().Be(ExecutorCodes.PlanNeedsNewerBuild);
+        result.Intents!.Select(o => o.State).Should().HaveCount(plan.Intents.Count).And.OnlyContain(s => s == nameof(IntentState.NotReached));
+        _store.Rows.Should().BeEmpty();
+        handler.Applied.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "A plan whose only new content is a diagnostic kind is executed: every Task of its block is claimed once")]
+    [MemberData(nameof(StoredPlanFixtures.DiagnosticsOnly), MemberType = typeof(StoredPlanFixtures))]
+    public async Task APlanWithANewDiagnosticKind_IsExecuted(string fixture)
+    {
+        var handler = new RecordingHandler(IntentKind.CreateTask);
+        var plan = PlanJson.Parse(StoredPlanFixtures.Json(fixture));
+
+        var result = await Executor(handler).ExecuteAsync(Request(plan, RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        _store.Rows.Keys.Should().BeEquivalentTo(plan.Intents.Select(i => i.IntentId));
+        handler.Applied.Should().Equal(plan.Intents.Where(i => i.Gate == ContentGate.Auto).Select(i => i.IntentId));
+    }
+
     private PlanExecutor Executor(IOutcomeHandler handler, GateSettings? settings = null) =>
         new(new OutcomeHandlerRegistry([handler]), _store, settings ?? GateSettings.None, NullLogger<PlanExecutor>.Instance);
 

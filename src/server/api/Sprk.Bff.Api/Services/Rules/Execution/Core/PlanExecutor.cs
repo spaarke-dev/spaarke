@@ -26,8 +26,15 @@ internal static class ExecutorCodes
     /// <summary>The one server create refused the claim row for good.</summary>
     internal const string ClaimRefused = "rules.exec.claim_refused";
 
+    /// <summary>
+    /// The plan holds a Task that a later build creates (<see cref="PlanExecutor.NeedsNewerBuild"/>). This build reads such a plan and never
+    /// executes it: nothing is applied, and the run is Failed, never retried. The stored plan stays, so the later build can finish the run.
+    /// </summary>
+    internal const string PlanNeedsNewerBuild = "rules.exec.plan_needs_newer_build";
+
     /// <summary>Every executor code, for the length test.</summary>
-    internal static readonly IReadOnlyList<string> All = [HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused];
+    internal static readonly IReadOnlyList<string> All =
+        [HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused, PlanNeedsNewerBuild];
 }
 
 /// <summary>Where one intent ended in a run (the partial state, <see cref="IntentOutcome.State"/>).</summary>
@@ -112,6 +119,14 @@ internal sealed class PlanExecutor : IPlanExecutor
         var intents = request.Plan.Intents;
         var outcomes = new List<IntentOutcome>(intents.Count);
 
+        // Every caller of the executor passes here. The job also asks before it writes the run (EvaluateActionJobHandler.ExecuteAsync).
+        if (NeedsNewerBuild(request.Plan))
+        {
+            _logger.LogError("[RULES-EXEC] run {RunId}: the plan needs a newer build ({Code}); nothing applied.", request.RunId, ExecutorCodes.PlanNeedsNewerBuild);
+            return new PlanExecutionResult(PlanExecutionState.Failed, ExecutorCodes.PlanNeedsNewerBuild,
+                intents.Select(i => Outcome(i, GatePolicy.Effective(i, _settings), IntentState.NotReached, ExecutorCodes.PlanNeedsNewerBuild)).ToList());
+        }
+
         // Review K5: a kind outside the closed set fails the run BEFORE anything is applied (never part way through the plan).
         for (var index = 0; index < intents.Count; index++)
         {
@@ -149,6 +164,14 @@ internal sealed class PlanExecutor : IPlanExecutor
         _logger.LogInformation("[RULES-EXEC] run {RunId}: {Count} intents executed.", request.RunId, intents.Count);
         return new PlanExecutionResult(PlanExecutionState.Executed, null, outcomes);
     }
+
+    /// <summary>
+    /// Whether <paramref name="plan"/> holds a Task this build must not create: one side of a renewal period's two alternatives
+    /// (<see cref="CreateTaskIntent.Alternative"/>, of which one side at most is created) or a Task created closed
+    /// (<see cref="CreateTaskIntent.ClosedOutcome"/>). The build that writes such plans also executes them, and its change removes this check.
+    /// </summary>
+    internal static bool NeedsNewerBuild(OutcomePlan plan) =>
+        plan.Intents.OfType<CreateTaskIntent>().Any(t => t.Alternative is not null || t.ClosedOutcome is not null);
 
     /// <summary>One intent: claim, then apply at its gate. Returns whether the run must stop (a fault) and the intent's outcome.</summary>
     private async Task<(bool Failed, IntentOutcome Outcome)> RunIntentAsync(
