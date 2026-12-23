@@ -164,7 +164,7 @@ CHECK 4 - Conflict preview (read-only; touches no working tree, no checkout need
 
   IF conflicts:
     REPORT: "{N} files will have conflicts: {list}"
-    ASK: "Proceed with merge? Conflicts will need manual resolution. [y/n]"
+    Merge master into the branch, resolve there, re-run the build and affected tests, continue. Ask (root §6) only when a conflict forces a choice between two projects' behaviour.
   ELSE:
     REPORT: "Clean merge — no conflicts expected ✅"
 ```
