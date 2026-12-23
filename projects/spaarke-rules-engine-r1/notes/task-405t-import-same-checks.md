@@ -1,0 +1,48 @@
+# Task 405t: a release import asks the validator of save and publish
+
+`POST /api/rules/releases` judges the whole content of a release with the validator that `validate`, `build-bundle` and `assemble` use, at the publish stage, before anything is written.
+
+## One method, two callers
+
+`ContentReleaseValidator.CheckRelease` (Spaarke.Rules) is every check of a release: `RuleValidator` over each rule, `CheckCatalog`, `CheckSignalMaps`. The CLI's rule loop moved into it. `ReleaseImporter.Judge` asks the same method. The importer holds no list of codes, so a check added to the validator applies to both.
+
+| What | How the import decides |
+|---|---|
+| Rule text | The JSON of each rule artifact in the canonical bundle, as read. No rule is serialized again |
+| Reference data | The bundle's own catalogs, parameter sets, calendars and signal maps |
+| Fields an UpdateField may write | `FieldAllowList.Fields`, the server's list. The CLI's `--updatable-field` is an option of the build only |
+| An error | Refuses the whole release: 422 `rules.release.content_invalid`. The detail gives code, rule key, version, file and pointer, and the code's summary, for the first 20 |
+| A draft or citation finding, or a warning | Does not refuse. Returned in `findings` (code, summary, count, first 20 rule keys) and logged (code, count, rule keys) |
+| A rule that is not a schema v1 document | The bundle does not load. The detail gives RV001 with the rule key and version, then the reader's own problems |
+
+## Draft and citation findings
+
+`DiagnosticCodes.IsDraftCitationFinding` states them once: RV026 on a `migrated-draft` or `helios-draft` rule. `--allow-uncited-drafts` and the import both ask it. RV026 on an `authored-draft` rule is an error at every stage, for save, publish and import.
+
+## Decisions
+
+- **The held-change guard (K3) stays and is asked first.** The fields of the engine event are on the server's list, so the validator accepts them and `rules.release.held_change_unsafe` still answers for them until 413c.
+- **The separate RV069 call is gone from the importer.** The validator gives RV069 there. The planner still asks `RuleValidator.ServiceStartRefusal` for a rule that is already stored.
+- **A stored release is not judged.** `ReleaseBundleReader` and `RuleStore` are unchanged.
+- **Every post is judged, also a second post of the same release.** It can put files back and run the after-apply steps, so it is held to the same checks. A refused second post changes nothing: the applied release stays applied and keeps loading.
+- **The detail carries the code's summary, not the finding's message.** A message can quote content; `validate` prints it in full.
+
+## The committed releases
+
+| Release | Rules | Result |
+|---|---|---|
+| 2027.Q1-draft | 46 | Imports, no findings |
+| 2027.Q1-draft2 | 46 | Imports, no findings |
+| 2027.Q1-full-draft | 1,491 | Imports; RV026 on 1,445 migrated drafts, reported |
+| 2027.Q1-full-draft2 | 1,491 | Imports; RV026 on 1,445 migrated drafts, reported |
+
+`ReleaseContentImportTests` states these results and fails when a committed release has none.
+
+## Tests
+
+The validator's case table (`ValidatorCases`, `ReleaseCases`) is linked into Sprk.Bff.Api.Tests. Each case also gives its content as the files of a release, and each case whose finding is an error is posted to the import. A new code needs a case there (`RuleValidatorTests` requires it), so it is posted without an edit to the importer or to its tests.
+
+## Component justification (CLAUDE.md section 11)
+
+- `CheckRelease`: (1) the CLI's rule loop; (2) moved into the shared library, not copied; (3) publish and import must ask one method, or the two lists of checks drift.
+- `findings` on the import response: (1) the import response; (2) one field added to it; (3) an administrator must be told when a release holds uncited drafts.

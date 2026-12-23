@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405t" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>A release import asks the same validator as save and publish</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405i in the base branch. A change of its own, one uac-r2 pass.</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api: decides which rules a release may bring in.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>One validator, two callers, and four released bundles that must be judged correctly.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Edits the importer and the validator's context only. Not beside a task that edits ReleaseImporter.</parallel-reason>
+    <deps>405i</deps>
+    <tags>bff-api</tags>
+  </metadata>
+
+  <prompt>Make POST /api/rules/releases judge every rule of a release with the validator that save and publish use, before anything is written.</prompt>
+  <role>SPAARKE platform developer. Expert in .NET 10 and the rules engine's content pipeline. Follow the ADRs strictly.</role>
+  <goal>A release with a rule that save or publish refuses at error level is refused at import with that rule's code, and nothing is written. Draft and citation findings are returned and logged, and do not refuse. Releases already stored load as before.</goal>
+
+  <context>
+    <background>The CLI runs RuleValidator and ContentReleaseValidator (ValidateCommand.Check). Task 405i added one shared check, RV069, to ReleaseImporter. uac-r2 ruled on 2026-12-22 that import holds every error-level check of save and publish, through the same validator. Line numbers may have moved: check before editing.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Store/ReleaseImporter.cs (ImportAsync, beside HeldChangeUnsafe and RV069) and the import endpoint's response</file>
+      <file role="modify">src/server/tools/Spaarke.Rules.Cli/Commands/ValidateCommand.cs (Check): only if its rule loop moves into the shared library</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/Validation/RuleValidator.cs, RuleValidationContext.cs, RuleChecker.Outcomes.cs, DiagnosticCodes.cs; ContentReleaseValidator; src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Fields/FieldAllowList.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Store/ReleaseImporterTests.cs, RuleStoreTests.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 1">The same validator decides, never a second list of codes in the importer. The catalog and signal map checks that publish enforces at error level are included. One failing rule refuses the whole release (422 rules.release.content_invalid, each code with its rule key and version, within the existing limit) and nothing is written.</constraint>
+    <constraint source="uac-r2 2">Draft and citation findings do not refuse. They are returned with the import result and logged (codes and rule keys only). A release built with --allow-uncited-drafts imports and says so. Which codes these are is stated once, next to the codes, and shared with the CLI option.</constraint>
+    <constraint source="uac-r2 3">--updatable-field gives no exemption. The context's UpdatableFields come from the server's own list (FieldAllowList). A field that is not on it is refused, whatever the CLI was told.</constraint>
+    <constraint source="uac-r2 4">Only a new import is judged. ReleaseBundleReader and RuleStore's load are not changed: a stored release keeps loading.</constraint>
+    <constraint source="405i">The separate RV069 call in the importer goes away if the validator covers it there. The planner's own check stays.</constraint>
+    <constraint source="CLAUDE.md 11">No new endpoint, registration, package or setting. If the validator needs the rule's JSON, validate the bytes that were read; never serialize a loaded rule again to get them.</constraint>
+    <constraint source="public repository">Comments, tests, notes and commit messages say what is required, never what an earlier build did not check.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run the four committed releases (content/docketing/releases) through the validator at the publish stage with the server's field list, as a test. Report every code before building the rest.</step>
+    <step order="2">Judge in the importer, and return and log the findings that do not refuse.</step>
+    <step order="3">Tests, seeded defects, notes.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">For each error-level code of the validator, taken from the validator's own case table, a release with that rule is refused with that code and nothing is written. A new error-level code is covered without an edit to the importer or to this test.</criterion>
+    <criterion testable="true">A release whose only findings are draft or citation findings imports; the response and the log name them.</criterion>
+    <criterion testable="true">An UpdateField outcome on a field outside the server's list is refused; one on the list imports.</criterion>
+    <criterion testable="true">A stored release with a rule that import would now refuse still loads, and its other rules plan as before.</criterion>
+    <criterion testable="true">Each of the four committed releases has a test that states its result.</criterion>
+    <criterion testable="true">The CLI's results are unchanged on every existing test.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>A committed release is refused: report its codes and stop. No exemption is added.</trigger>
+    <trigger>The importer no longer has a rule's original JSON where it judges.</trigger>
+  </escalation>
+</task>
