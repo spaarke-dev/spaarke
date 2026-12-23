@@ -1,74 +1,78 @@
 # Current state — release-coordinator
 
-> State, not history. Rewrite at every checkpoint.
+> **Last Updated**: 2026-12-23 ~22:15Z. State, not history: rewrite at every checkpoint.
+> Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
-## Status (2026-12-23, first session)
+## Quick Recovery (READ THIS FIRST)
 
-Took the role. Two code page deploys so far (`sprk_recorddecisions` at `28fa3ef6a6`, `sprk_communicationconversationpage.html` at `095fe54491`). No BFF deploy. Read-backs done at about 19:00Z; master was `d58574d0ec` (#4542).
-uac-r2's handover is received and recorded (`notes/lessons.md`, `notes/deploy-log.md`). **Owner decision 2026-12-23 (in this session): hold dev BFF deploys until PR 4397 merges, then deploy master.** No "master + 4397" branch candidates are built from here. The decision is not a go to merge 4397: that session gets the owner's go in its own session.
+| Field | Value |
+|---|---|
+| **Active** | PCF deploy for messaging-r4 (#4502), from master `b6e96807ac` (#4556), worktree `C:\wtpcf-b6e96807` |
+| **Status** | CommunicationMessageActions 1.0.14: imported 22:01Z and again 22:05Z, **registry row still 1.0.13**. CommunicationConversationPanel 1.18.18: building, not imported |
+| **Next action** | Find why the registry row does not update (below); then import the panel, verify, log, notify messaging, remove the worktree |
 
-## Live on dev (read back 2026-12-23 ~19:00Z, not inferred)
+### Open problem: control registry row stays at 1.0.13
+Solution version (1.0.14), import jobs (100%, no failure) and live `bundle.js` (sha256 `41b1c6a7…4aef826` = the build) are right, but `customcontrols` still holds version and manifest 1.0.13, modified 2026-12-10. The ZIP's manifest says 1.0.14. The panel's row did update on its 2026-12-22 import. Browsers may keep serving the old control. Do not tell messaging it is live until the row says 1.0.14 or the cause is known.
 
-| Surface | Commit / version | Deployed | Rollback target |
-|---|---|---|---|
-| BFF (`spaarke-bff-dev`) | `edd015abb0` = branch `deploy/build97` ("build 97"): master `b52043428c` (#4476) plus unmerged `specialist-legal-agents-contracts-r2` work (PR 4397). **Not on `origin/master`.** healthz 200, healthz/dataverse 200, anonymous /api/me 401, runtime `DOTNETCORE\|10.0`, 245 app settings, the four gate-6 switches at their expected values, three `Finance__FileStore__*` names present | Started 2026-12-23 13:13:26Z by uac-r2; its 30-minute gate passed | Build 96, `677b7e8079`, redeployed from `C:\wtdep96` (kept by uac-r2). No snapshot exists: take one before the first deploy |
-| Code pages and web resources (`spaarkedev1`) | No single commit. 301 Spaarke web resources: 77 match master, 19 match an older master version, 169 match only the solution snapshot, 33 are built artefacts that cannot be attributed, **3 are branch-only** (`sprk_wizard_commands`, `sprk_ipadministration`, `sprk_ipright_form.js`, written 2026-12-10; the IP module's, confirmed). `sprk_agentprofile` (2026-12-14) has no source on master (PR 4397) | Newest writes, 2026-12-23: `sprk_communicationconversationpage.html` 20:07Z (from here) and `sprk_spaarkeai` 19:58Z (merge workflow), both from master `095fe54491`; `sprk_recorddecisions` 19:45Z from `28fa3ef6a6` | Restore points are in `C:\code_files\spaarke-restore-points\dev` (standing rule 10): the full set of 301 from 2026-12-23 ~19:00Z, before any write from here, plus the previous bytes of each page deployed since |
-| PCF controls | 24 controls, per-control versions. Newest: CommunicationConversationPanel 1.18.17 (2026-12-22 15:32Z), RecordSection 1.0.4 (12-13), VisualHost 1.4.46 (12-11); 15 controls imported in one batch 2026-12-10 ~14:00Z. Import jobs for these show 100% | See left | Previous solution version per control (none recorded yet) |
+Rollback bytes: `C:\code_files\spaarke-restore-points\dev\webresources\cc_Spaarke.Controls.Communication*`. Previous versions: 1.0.13 and 1.18.17 (source: the parent of `b6e96807ac`).
 
-How to repeat the read-backs: `notes/lessons.md`, entry "How to read back dev".
+## Pull request
 
-## Waiting for a deploy
+#4563 (this branch): notes and the settings count only. Auto-fix is on. Merge it once CI is clean and no review finding is open.
 
-Merged to master after `b52043428c` (the master base of the live BFF build) and not live:
+## Owner decisions in force
 
-| PR | Surface | Owning project |
+- Dev BFF deploys are on hold until #4397 is on master, then master is deployed. No branch candidates.
+- Restore points: standing rule 10 in `CLAUDE.md`.
+
+## Live on dev
+
+| Surface | Commit / version | Rollback |
 |---|---|---|
-| #4540 share write error | BFF | unified-access-control-r2 |
-| #4507 access permission | BFF | customer data onboarding |
-| #4515 change filing, one walk | BFF | spaarkeai-word-add-in-r1 |
-| #4463, #4450 signals fixes | BFF | intake-pipeline-r1 session (signals) |
-| #4480 reminder sweep | BFF | spaarke-rules-engine-r1 |
-| #4499 deploy workflow dev option | `deploy-bff-api.yml` (no server code) | claude-code-autonomy-r1 |
-| #4535 one rule index (merged 2026-12-23, `b98af7b13f`) | BFF | spaarke-rules-engine-r1 |
-| #4534 decision reader rule (`28fa3ef6a6`; pages already live) | BFF | intake-pipeline-r1 |
-| #4549 Direct message files (`095fe54491`; pages already live) | BFF | messaging-communication-app-r4 |
-| #4550 intake fix (`f690c9aac5`; BFF only, nothing to run) | BFF | intake-pipeline-r1 |
-| #4513 task 405h | BFF + Dataverse solution files | spaarke-rules-engine-r1 |
-| #4521 405h solution | Dataverse solution / web resources | spaarke-rules-engine-r1 |
-| #4519 document pointer settings | Provisioning control plane service (not the BFF) | customer-provisioning-orchestration-r1 |
+| BFF | Build 97 `edd015abb0` (`deploy/build97` = master `b52043428c` + unmerged #4397; not on master), since 2026-12-23 13:13:26Z, 245 settings | Build 96 `677b7e8079` from `C:\wtdep96`; no snapshot of 97 yet |
+| Console `sprk_spaarkeai` | `095fe54491` (merge workflow, 19:58Z; read it back again if a later merge redeployed it) | Restore points |
+| `sprk_communicationconversationpage.html` | `095fe54491` (20:07Z) | Restore points |
+| `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
+| Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
+| PCF | 24 controls, own versions; the two above in progress | Previous solution version |
 
-No PCF source changed on master in that range.
+## Waiting for the first master BFF build
 
-uac-r2 has agreed these open PR heads (PR heads, not a deploy SHA): #4397 at `c74cfd9167`, #4506 at `2ebfab18fc`, #4525 at `528f621c4e`, #4535 at `976cd36609`; #4534's new head is not yet read by it. #4534 order: merge, then `sprk_spaarkeai` and `sprk_recorddecisions`, then the BFF build. No peer OK exists for any next-build SHA.
+#4540 (uac-r2), #4507 (data onboarding), #4515 (word-add-in), #4463 #4450 #4534 #4550 (intake), #4480 #4535 #4513 (rules engine), #4549 (messaging). Pages for #4534 and #4549 are already live.
+Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control plane), #4499 (workflow file only).
 
-Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; its code is already live on dev through build 97; conflicts with master), #4535 and #4525 (rules engine, BFF), #4534 (signals, BFF), #4506 (ebilling, BFF), #4547 (consolidation, tests only), #4214 (spa-r4 grid, PCF or shared lib), #4196 and #4118 (older BFF/auth fixes). #4543 (one PCF procedure, docs) changes my PCF runbook when it merges.
+## #4397 (contracts-r2) and the merge order
 
-## Queue
+- Head `47b2ac7756`: that session reports the owner's merge go; CI was running at the last look (50 pass, 7 pending); uac-r2's agreement on this head not seen yet. Its session merges and sends the SHA.
+- **When it lands, tell:** rre-412 (`local_52bf83b9-7ac4-4740-9c89-e8672c8ec736`, holds #4525); ebilling (holds #4506); and mcp-r3, data-onboarding, ip-module, ci-self-hosting (hold any PR that edits `projects/INDEX.md`).
+- Until then check every merge request against #4397's files (`git merge-tree --write-tree --name-only origin/master <head>`).
 
-1. **#4534 (intake): done 2026-12-23.** Merged as `28fa3ef6a6`; both pages are live and read back (`notes/deploy-log.md`), so a BFF build containing it may go to dev. Intake's #4550 merged as `f690c9aac5` and is on the waiting list. **Owed after the next BFF deploy:** tell intake when a BFF with #4534 is on dev (it then checks the non-internal reader view).
+## Then: the BFF deploy
 
-2. **Merge order around #4397** (contracts-r2 asked 2026-12-23). Master does not require up-to-date branches, so only conflicting merges matter. #4525 (rules-engine) and #4506 (ebilling) share guard-test ledger files with #4397: both were asked to merge after it; tell them when it lands. #4534, #4535, #4547, #4543 share no file and may merge. #4397 at `d94284fa5d` conflicts with master again (`projects/INDEX.md` only, caused by #4545): contracts-r2 must merge master in, then clean CI and uac-r2's agreement on the new head, then the owner's go in that session. No other recent open PR edits `projects/INDEX.md`; check every new merge request against #4397's files.
-3. **After the first master BFF deploy:** tell contracts-r2 when dev is free for its read-only check of the profile routes and MCP tool list (the deploy first brings the external-caller refusal `7b8aa47543` to dev).
-4. **Conditions from rules-engine-r1 (2026-12-23; a peer's information).** No objection to a master BFF build with #4480, #4513, #4521 (#4513's schema script already ran on dev; no master BFF code writes that column yet). rre-412 holds #4525 until told #4397 is on master (session `local_52bf83b9-7ac4-4740-9c89-e8672c8ec736`); rre-414 merges #4535 when green and sends the merge commit. Later builds:
-   - #4525: its reminder table must exist on dev before the feature is used; the table is a schema change and needs the owner's go.
-   - IP branch (`work/spaarke-ip-module-r1`, not on master): a BFF build with it needs tasks 408b-1 and 405n part 1 together, IP's live steps on dev first, a master merge uac-r2 has read, and the owner's go.
-   - `Rules:IpRenewals:Enabled` and `Rules:MissSweep:Enabled` stay off; each needs its own owner go. Check both by name at every gate.
-   - Task 405h (in progress): before a build that writes the engine seal, the BFF application user must be in "Spaarke Rules Engine Field Writers" in that environment; engine jobs are off during a deploy or rollback of such a build until the old process stops. Exact steps come with that PR.
-5. **#4506 (ebilling), agreed 2026-12-23.** Held until told #4397 is on master; ebilling then merges master in, gets uac-r2 and ontology-r1 to read the new head, merges and sends the merge commit. Deploys, both from here: the BFF first, then the Procedures page (`src/solutions/ProceduresPage`). ebilling runs its own check afterwards (rates import, publish, delete; row version moves on a same-value write). For any environment other than dev: the BFF writer profile needs create, update and read on `sprk_ratecard.sprk_procedureversion` before this build (in place on dev per uac-r2; not verified from here).
-6. **#4549 (messaging-r4, `095fe54491`).** Done: Console and conversation page live and read back 2026-12-23 (`notes/deploy-log.md`). Open: (a) PCF CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18: wait for messaging to merge bump PR #4556 and send the merge SHA, then `pcf-deploy` both from that commit and notify messaging; (b) BFF part (#4501) with the first master build; notify messaging when live.
+1. Read uac-r2's records and copy its gate query (paths in `notes/lessons.md`).
+2. Fix the SHA on master; check Router on it; send it to uac-r2 (access review) and intake; collect OKs from every project in the waiting list.
+3. Snapshot build 97; run the gates; check by name that `Rules:IpRenewals:Enabled`, `Rules:MissSweep:Enabled` and `ContractAgents__EngineOperations__Enabled` are off.
+4. Deploy, read back, watch 30 minutes, log, then notices.
 
-## Next actions
+**Notices owed after it:** contracts-r2 (dev is free for its read-only check of profile routes and the MCP tool list; the build first brings `7b8aa47543`); intake (non-internal reader view, and #4550); messaging (#4501); word-add-in (timing comparison); rules engine including rre-414; uac-r2 (#4530 refused-share code).
 
-1. Before the first BFF deploy: read uac-r2's records (paths in `notes/lessons.md`), copy its gate query, take a snapshot of build 97, and check the three must-stay-off switches by name. Tell uac-r2 and intake the SHA once the commit for the next build is fixed; uac-r2 reviews access-touching content at that SHA.
-2. When PR 4397 merges: fix the next-build commit on master (it must not contain #4534 unless both pages are live), collect peer OKs for that SHA, send it to uac-r2 and intake, then run the BFF procedure.
-3. Tell the active project sessions (`projects/INDEX.md`) that deploy requests and CI questions come here (first action 4, not done yet).
-4. **Do not overwrite the 3 branch-only web resources** (`sprk_wizard_commands`, `sprk_ipadministration`, `sprk_ipright_form.js`): they are the IP module's (`work/spaarke-ip-module-r1`, confirmed by that session 2026-12-23; owner OK recorded in its task 042/044 notes). Master's `sprk_wizard_commands` lacks the IP launchers, so replacing it breaks the "New IP Right" buttons on dev. A newer master version on dev needs a merge of both files and the owner's decision. So: never run `Deploy-WizardCodePages.ps1` as a batch, and exclude these three from any `master-deploy` until the IP module is on master.
-5. CI on master `d58574d0ec` was still running at the read-back: check Router before using that commit.
+## Conditions for later builds (peers' information)
+
+- **#4506 ebilling:** after #4397 it merges master in, gets uac-r2 and ontology-r1 to read the new head, merges, sends the SHA. Deploy the BFF, then `src/solutions/ProceduresPage`; ebilling checks. Outside dev, the BFF writer profile first needs create, update and read on `sprk_ratecard.sprk_procedureversion`.
+- **#4525:** its reminder table must exist on dev before the feature is used (schema change: owner's go).
+- **IP branch:** needs rules tasks 408b-1 and 405n part 1 together, IP's live steps on dev, a master merge uac-r2 has read, and the owner's go.
+- **Task 405h:** the BFF application user must be in "Spaarke Rules Engine Field Writers" first; engine jobs off during deploy or rollback of that build. Steps come with its PR.
+- **ci-self-hosting tasks 024 and 025** (wide workflow PRs): sequence them when announced.
+
+## Small items
+
+- Tell word-add-in-r1 and provisioning-r1 that deploy requests and CI questions come here.
+- Fix `code-page-deploy`'s single-page guidance once `Deploy-WizardCodePages.ps1 -Name` is on master (arrives with #4397).
 
 ## Open questions for the owner
 
 None.
 
-## Owned after CI moves to self-hosted runners (ci-self-hosting-r1 design §6, draft PR 4545)
+## Later: self-hosted CI runners
 
-Runner health; weekly capacity numbers; flipping `CI_SELF_HOSTED`; restart, clean and re-image; removing runner registrations; refusing deploys from CI runners; a monthly read-back of repository settings; the monitoring table in §6.5. The owner keeps spend, resource-group and identity changes, adding registrations, repository settings and the production deploy window. Task 050 delivers the runbook; tasks 024 and 025 are wide workflow PRs to sequence against other `.github/workflows/**` PRs.
+ci-self-hosting-r1 `design.md` §6 (on master since #4545) lists what this role will own; its task 050 delivers the runbook.
