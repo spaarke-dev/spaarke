@@ -16,6 +16,13 @@
 - **2026-12-06, owner (refinement)**: two hosts, one contract. The BFF keeps multi-step work where it is most efficient; Durable Task takes high-volume and complex work. Conditions: one contract, one run record and status API, a written routing rule, BFF runner features frozen at the contract, no third host. Design §5.6.
 - **2026-12-06, spec interview**: routing by shape (sequential, no fan-out, no durable timers, under a volume cap; waits of any length); runner extraction in r1 with intake-r1 after its Phase 1, scheduled runs first.
 
+## merge-rule
+**2026-12-23, owner** ("yes, the merge rule applies here too", confirming here the rule given in the uac-r2 session): this project merges its own PRs without a go per PR when all of these hold. Replaces the per-PR go of 2026-12-04.
+- Checks are green AND the test job logs show no "Failed!" (the full unit test job can be green with failures).
+- A failing test that still matters is fixed in the same PR; a test whose subject is gone is deleted in the same PR with a line of reason. A load time-out counts as passed only when its class passes alone.
+- PRs that touch access, roles or BFF authorization also need uac-r2's agreement on that exact head.
+- Not covered: deploys, dev changes, roles, settings. Auto-merge stays off.
+
 ## spec-interview
 **2026-12-06, owner**: #3650 routes via chat dispatch; run rows readable by admins plus anyone who can open the document or matter a System run worked on; spec defaults 1–8 accepted.
 - *Withdrawn 2026-12-07*: default 1 (failure categories `invalid-configuration`/`transient`/`internal`). #3615 had already shipped `configuration`/`transient`/`access`/`input`/`unknown`; renaming would change mcp-r2's tool contract for no gain. Found in pipeline discovery.

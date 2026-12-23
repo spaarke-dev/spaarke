@@ -33,7 +33,8 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 ## 3. Owner directives and standing decisions
 
 - 2026-12-04 — Engine model (b): a playbook is a coded workflow whose steps are Actions — see `notes/decisions.md#engine`.
-- 2026-12-04 — Coordination role folded in; a PR that changes only the register and coordination notes may merge when CI is green; anything else needs the owner's go per PR — `notes/decisions.md#coordination`.
+- 2026-12-04 — Coordination role folded in; a PR that changes only the register and coordination notes may merge when CI is green (the per-PR go for other PRs was replaced on 2026-12-23, next line) — `notes/decisions.md#coordination`.
+- 2026-12-23 — Merge this project's own PRs without asking when checks are green and the test logs show no "Failed!"; never defer a failing test that still matters. Deploys, dev changes, roles and settings still need the owner's go — `notes/decisions.md#merge-rule`.
 - 2026-12-04 — D7: this project builds checks 1–4; content stays with its owners — `notes/decisions.md#d7`.
 - 2026-12-06 — Durable host: two hosts, one contract; routing by shape; waits of any length on the BFF runner; runner extraction in r1, scheduled runs first — `notes/decisions.md#durable-host`.
 - 2026-12-06 — #3650 via chat dispatch; run rows readable by admins + document access; spec defaults accepted — `notes/decisions.md#spec-interview`.
