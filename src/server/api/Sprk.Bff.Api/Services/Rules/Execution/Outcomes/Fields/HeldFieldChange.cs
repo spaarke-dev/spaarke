@@ -58,8 +58,7 @@ internal sealed record HeldFieldChangeKey(Guid TargetId, string Column, string? 
 /// <remarks>
 /// <para><b>Where the proposal is read from.</b> The machine-readable proposal (row, field, the value it was raised over, the proposed value)
 /// is the Task's intent key (<see cref="KeyFor"/>), an engine stamp. Writer-only is a BFF rule (task 305: every BFF generic writer refuses
-/// it); the column is NOT field-secured (<c>scripts/rules/Deploy-RulesEventSchema.ps1</c>), so a person with write access to the Task can
-/// change it through a form or <c>Xrm.WebApi</c>. The acceptance therefore checks the key's row against the row the caller authorized
+/// it). The acceptance also checks the key's row against the row the caller authorized
 /// (<see cref="AcceptHeldChangeService.HeldChangeTargetMismatchCode"/>). The description is for people; the acceptance never reads it.</para>
 /// <para><b>Idempotent.</b> The key is the claim (alternate key <c>sprk_event_intentkey</c>): the same proposal over the same stored value, from
 /// a repeat delivery or a later run, finds the Task already held and creates nothing. A different value, or the same value over a different
