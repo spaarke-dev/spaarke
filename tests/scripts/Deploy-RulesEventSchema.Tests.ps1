@@ -45,18 +45,15 @@ BeforeAll {
                     }
                     if ($Matches.rest -like '/Microsoft.Dynamics.CRM.LookupAttributeMetadata*') { return [pscustomobject]@{ Targets = @($attr.Target) } }
                     return [pscustomobject]@{ LogicalName = $Matches.c; AttributeType = $attr.Type; MaxLength = $attr.Max
-                        IsSecured = [bool]$attr.IsSecured; IsAuditEnabled = [pscustomobject]@{ Value = [bool]$attr.IsAuditEnabled } }
+                        IsSecured = [bool]$attr.IsSecured; IsAuditEnabled = [pscustomobject]@{ Value = [bool]$attr.IsAuditEnabled }
+                        MetadataId = $(if (-not $f.NoMetadataId) { "id-of-$($Matches.t).$($Matches.c)" }) }
                 }
                 if ($Path -match "^fieldsecurityprofiles\?.*name eq '(?<n>[^']+)'") { return [pscustomobject]@{ value = @($f.Profiles | Where-Object { $_.name -eq $Matches.n }) } }
                 if ($Path -match '^fieldsecurityprofiles\((?<id>[^)]+)\)/systemuserprofiles_association') { return [pscustomobject]@{ value = @($f.UserMembers) } }
                 if ($Path -match '^fieldsecurityprofiles\((?<id>[^)]+)\)/teamprofiles_association') { return [pscustomobject]@{ value = @($f.TeamMembers) } }
                 if ($Path -match "^fieldpermissions\?.*entityname eq 'sprk_event' and attributelogicalname eq '(?<c>[a-z_]+)'") { return [pscustomobject]@{ value = @($f.Permissions | Where-Object { $_.Column -eq $Matches.c }) } }
+                if ($Path -match '^principalobjectattributeaccessset\?.*\$filter=attributeid eq (?<id>\S+)$') { return [pscustomobject]@{ value = @($f.Shares | Where-Object { $_.attributeid -eq $Matches.id }) } }
                 if ($Path -match "^environmentvariabledefinitions\?.*schemaname eq 'sprk_RulesSealStartedOn'") { return [pscustomobject]@{ value = @($f.Definitions) } }
-                if ($Path -match '^environmentvariablevalues\?.*_environmentvariabledefinitionid_value eq (?<id>\S+)$') {
-                    # Through JSON, as Invoke-RestMethod does: a value that looks like an instant arrives as a DateTime, not as text.
-                    $rows = @($f.Values | Where-Object { $_.DefinitionId -eq $Matches.id } | ForEach-Object { @{ environmentvariablevalueid = $_.Id; value = $_.Value; createdon = $_.CreatedOn } })
-                    return (@{ value = $rows } | ConvertTo-Json -Depth 5 | ConvertFrom-Json)
-                }
                 throw "fake: unexpected GET $Path"
             }
             if ($Path -like 'EntityDefinitions(LogicalName=*)/Attributes') {
@@ -79,13 +76,6 @@ BeforeAll {
                 $f.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; schemaname = $Body.schemaname; type = $Body.type; defaultvalue = $Body.defaultvalue })
                 $f.Writes.Add("definition $($Body.schemaname) solution=$($ExtraHeaders['MSCRM.SolutionUniqueName'])"); return $null
             }
-            if ($Path -eq 'environmentvariablevalues') {
-                if ($f.OtherRunRecords) { $f.Values.Add([pscustomobject]@{ Id = $Body.environmentvariablevalueid; DefinitionId = 'def-1'; Value = $f.OtherRunRecords; CreatedOn = $f.OtherRunRecords }); $f.OtherRunRecords = $null }
-                if (@($f.Values | Where-Object { $_.Id -eq $Body.environmentvariablevalueid }).Count -gt 0) { throw [System.Exception]::new("API error (POST $Path) HTTP 412: 0x80040237: Operation failed due to a SQL integrity violation.") }
-                $id = $Body.'EnvironmentVariableDefinitionId@odata.bind' -replace '^/environmentvariabledefinitions\(|\)$', ''
-                $f.Values.Add([pscustomobject]@{ Id = $Body.environmentvariablevalueid; DefinitionId = $id; Value = $Body.value; CreatedOn = '2027-01-05T09:30:16Z' })
-                $f.Writes.Add("value $($Body.value) solution=$($ExtraHeaders['MSCRM.SolutionUniqueName'])"); return $null
-            }
             if ($Path -eq 'RelationshipDefinitions') {
                 $c = $Body.Lookup.SchemaName.ToLowerInvariant()
                 $f.Attrs["$($Body.ReferencingEntity).$c"] = @{ Type = 'Lookup'; Target = $Body.ReferencedEntity; Options = @() }
@@ -102,11 +92,40 @@ BeforeAll {
             if ($Path -eq 'PublishXml') { $f.Publishes.Add($Body.ParameterXml); return $null }
             throw "fake: unexpected $Method $Path"
         }
-        # Only -RecordSealStart asks for one (its WhoAmI request, which the tests answer): everything else goes through Invoke-Dv.
+        # Only -Verify and -RecordSealStart ask for one, for the requests that Invoke-WebRequest (below) answers: the rest is Invoke-Dv.
         function script:Get-DataverseToken { if ($global:Fake.AllowToken) { return 'fake-token' }; throw 'fake: a token must never be requested in these tests' }
     }
 
-    $script:WriterId = '3cfbae46-10f4-f111-a5ee-00224820fd20'
+    # Dataverse's answer as it is sent: the Date header (an array of text, as Invoke-WebRequest gives it) and the body as JSON text.
+    Mock Invoke-WebRequest {
+        $f = $global:Fake
+        $path = "$Uri" -replace '^.*/api/data/v9\.2/', ''
+        $f.Calls.Add("$Method $path")
+        foreach ($k in @($f.Fail.Keys)) { if ("$Method $path" -match $k) { throw [System.Exception]::new("HTTP 400: $($f.Fail[$k])") } }
+        $answer = '{}'
+        if ("$Method $path" -eq 'POST environmentvariablevalues') {
+            $row = $Body | ConvertFrom-Json -AsHashtable
+            $text = [System.Text.Json.JsonDocument]::Parse($Body).RootElement.GetProperty('value').GetString()
+            if ($f.OtherRunRecords) { $f.Values.Add([pscustomobject]@{ Id = $row.environmentvariablevalueid; DefinitionId = 'def-1'; Value = $f.OtherRunRecords; CreatedOn = $f.OtherRunRecords; ModifiedOn = $f.OtherRunRecords }); $f.OtherRunRecords = $null }
+            if (@($f.Values | Where-Object { $_.Id -eq $row.environmentvariablevalueid }).Count -gt 0) {
+                # The code is in the body of the answer, not in the exception's own message, as Invoke-WebRequest gives it.
+                $refusal = [System.Management.Automation.ErrorRecord]::new([System.Exception]::new('Response status code does not indicate success: 412 (Precondition Failed).'), 'fake', 'InvalidOperation', $null)
+                $refusal.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"error":{"code":"0x80040237","message":"Operation failed due to a SQL integrity violation."}}')
+                throw $refusal
+            }
+            $f.Values.Add([pscustomobject]@{ Id = $row.environmentvariablevalueid; DefinitionId = ($row.'EnvironmentVariableDefinitionId@odata.bind' -replace '^/environmentvariabledefinitions\(|\)$', ''); Value = $text; CreatedOn = $f.RowCreatedOn; ModifiedOn = $f.RowCreatedOn })
+            $f.Writes.Add("value $text solution=$($Headers['MSCRM.SolutionUniqueName'])")
+        }
+        elseif ($path -match '^environmentvariablevalues\?.*_environmentvariabledefinitionid_value eq (?<id>\S+)$') {
+            $rows = @($f.Values | Where-Object { $_.DefinitionId -eq $Matches.id } | ForEach-Object { @{ environmentvariablevalueid = $_.Id; value = $_.Value; createdon = $_.CreatedOn; modifiedon = $_.ModifiedOn } })
+            $answer = @{ value = $rows } | ConvertTo-Json -Depth 5
+        }
+        elseif ($path -ne 'WhoAmI') { throw "fake: unexpected web request $path" }
+        return [pscustomobject]@{ Headers = @{ Date = [string[]]@($f.Date) }; Content = $answer }
+    }
+
+    $script:SealStartValueId = '405b5ea1-0000-4000-8000-000000000001' # the script's fixed id of the value row
+    $script:WriterId = '00000000-0000-0000-0000-0000000000f1'
     $script:SystemAdminProfileId = '572329c1-a042-4e22-be47-367c6374ea45'
     $script:BffApps = @('5967251e-171c-46fe-a6c2-ef843c90309d', '1e40baad-e065-4aea-a8d4-4b7ab273458c')
     $script:FirstStart = '2027-01-05T09:30:15Z'
@@ -129,16 +148,18 @@ BeforeAll {
             UserMembers = @($script:BffApps | ForEach-Object { [pscustomobject]@{ systemuserid = "user-$_"; fullname = "BFF app $_"; applicationid = $_ } }); TeamMembers = @()
             Permissions = [System.Collections.Generic.List[object]]::new(); GrantRefusals = 0; GrantRefusal = ''; CreatesUnsecured = $false
             Definitions = [System.Collections.Generic.List[object]]::new(); Values = [System.Collections.Generic.List[object]]::new(); OtherRunRecords = $null; AllowToken = $false
+            Shares = [System.Collections.Generic.List[object]]::new(); NoMetadataId = $false; Date = 'Wed, 06 Jan 2027 12:00:00 GMT'; RowCreatedOn = '2027-01-05T09:30:16Z'
             Attrs = @{ 'sprk_event.sprk_source' = @{ Type = 'Picklist'; Options = @($SourceOptions.Keys | ForEach-Object { @{ Value = [int]$_; Label = $SourceOptions[$_] } }) } }
         }
         if (-not $NoStart) {
             $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; schemaname = 'sprk_RulesSealStartedOn'; type = 100000000; defaultvalue = $null })
-            $global:Fake.Values.Add([pscustomobject]@{ Id = 'recorded-earlier'; DefinitionId = 'def-1'; Value = $script:FirstStart; CreatedOn = $script:FirstStart })
+            $global:Fake.Values.Add([pscustomobject]@{ Id = $script:SealStartValueId; DefinitionId = 'def-1'; Value = $script:FirstStart; CreatedOn = '2027-01-05T09:30:16Z'; ModifiedOn = '2027-01-05T09:30:16Z' })
         }
     }
 
     # Runs the real script in this process (against the in-memory Dataverse); returns its output text and exit code.
     function Invoke-Script([hashtable]$Arguments) {
+        $global:Fake.AllowToken = [bool]($Arguments.Verify -or $Arguments.RecordSealStart)
         $out = & $script:ScriptPath @Arguments *>&1 | Out-String
         return [pscustomobject]@{ Out = $out; Exit = $LASTEXITCODE }
     }
@@ -568,7 +589,7 @@ Describe 'sprk_engineseal is created secured and granted to the writers only (ta
 
     It 'a failed grant stops with exit 1 and leaves the column secured, and a re-run grants what is missing (must fire)' {
         New-Fake -NoStart
-        $global:Fake.Fail['^POST fieldpermissions$'] = '0x80040220: a privilege is missing'
+        $global:Fake.Fail['^POST fieldpermissions$'] = '0x80040220: refused'
         $r = Invoke-Script @{ Apply = $true }
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'the grant failed'
@@ -605,11 +626,12 @@ Describe 'sprk_engineseal is created secured and granted to the writers only (ta
     It 'checks the field security before the first write: <Case> stops with exit 2 and writes nothing (must fire)' -TestCases @(
         @{ Case = 'no writer profile'; Change = { $global:Fake.Profiles = @() }; Says = '0 found, expected 1' }
         @{ Case = 'a member that is not a BFF application user'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'p'; fullname = 'A Person'; applicationid = $null } }; Says = "member 'A Person'" }
-        @{ Case = 'a team as a member'; Change = { $global:Fake.TeamMembers = @([pscustomobject]@{ teamid = 't'; name = 'Root BU' }) }; Says = "team 'Root BU'" }
+        @{ Case = 'a team as a member'; Change = { $global:Fake.TeamMembers = @([pscustomobject]@{ teamid = 't'; name = 'A Team' }) }; Says = "team 'A Team'" }
         @{ Case = 'a BFF application user that is not a member'; Change = { $global:Fake.UserMembers = @($global:Fake.UserMembers[0]) }; Says = '1e40baad-e065-4aea-a8d4-4b7ab273458c is not a member' }
         @{ Case = 'the column there but not secured'; Change = { $global:Fake.Attrs['sprk_event.sprk_engineseal'] = @{ Type = 'String'; Max = 100; IsSecured = $false; IsAuditEnabled = $true } }; Says = 'exists and is not field-secured' }
         @{ Case = 'an incomplete permission of the writers'; Change = { Add-FakePermission $script:WriterId 'Spaarke Rules Engine Field Writers' 4 0 0 }; Says = 'read=4 create=0 update=0, expected' }
         @{ Case = 'another profile with a permission'; Change = { Add-FakePermission 'other' 'Another Profile' 4 0 0 }; Says = "profile 'Another Profile'" }
+        @{ Case = 'the column there and shared on a record'; Change = { $global:Fake.Attrs['sprk_event.sprk_engineseal'] = @{ Type = 'String'; Max = 100; IsSecured = $true; IsAuditEnabled = $true }; $global:Fake.Shares.Add([pscustomobject]@{ attributeid = 'id-of-sprk_event.sprk_engineseal' }) }; Says = 'is shared on single records' }
         @{ Case = 'a definition with a default value'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; type = 100000000; defaultvalue = '2020-01-01T00:00:00Z' }) }; Says = 'has a default value' }
         @{ Case = 'a definition of another type'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-1'; type = 100000001; defaultvalue = $null }) }; Says = 'has type 100000001' }
     ) {
@@ -621,6 +643,15 @@ Describe 'sprk_engineseal is created secured and granted to the writers only (ta
             $r.Out | Should -Match ([regex]::Escape($Says))
             $global:Fake.Writes.Count | Should -Be 0
         }
+    }
+
+    It 'asks for shares before the first write only when the column exists, and a failed read stops it (must fire)' {
+        New-Fake -NoStart
+        $global:Fake.Fail['^GET principalobjectattributeaccessset'] = 'denied'
+        (Invoke-Script @{ Apply = $true }).Exit | Should -Be 0 -Because 'a column that does not exist has no shares to ask for'
+        $global:Fake.Writes.Clear()
+        (Invoke-Script @{ Apply = $true }).Exit | Should -Be 1
+        $global:Fake.Writes.Count | Should -Be 0
     }
 
     It '-WhatIf lists the secured create, the grant and the definition, and writes nothing' {
@@ -660,6 +691,11 @@ Describe '-Verify part 1, column checks of the seal (task 405h)' {
         (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
     }
 
+    It 'a share of another column is not a share of the seal (must not fire)' {
+        $global:Fake.Shares.Add([pscustomobject]@{ attributeid = 'id-of-sprk_event.sprk_other' })
+        (Invoke-Script @{ Verify = $true }).Exit | Should -Be 0
+    }
+
     It 'fails in part 1 only, and names it: <Case> (must fire)' -TestCases @(
         @{ Case = 'wrong type'; Change = { $global:Fake.Attrs['sprk_event.sprk_engineseal'].Type = 'Memo' }; Says = "sprk_engineseal is 'Memo', expected String" }
         @{ Case = 'wrong length'; Change = { $global:Fake.Attrs['sprk_event.sprk_engineseal'].Max = 50 }; Says = 'sprk_engineseal has MaxLength 50, expected 100' }
@@ -674,9 +710,12 @@ Describe '-Verify part 1, column checks of the seal (task 405h)' {
         @{ Case = 'a custom profile that is only named System Administrator'; Change = { Add-FakePermission 'other' 'System Administrator' 4 4 4 }; Says = "profile 'System Administrator' (other) is granted" }
         @{ Case = 'a person in the profile'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'p'; fullname = 'A Person'; applicationid = $null } }; Says = "member 'A Person', which is not one of the BFF application users" }
         @{ Case = 'another application in the profile'; Change = { $global:Fake.UserMembers += [pscustomobject]@{ systemuserid = 'a'; fullname = 'Other App'; applicationid = '00000000-0000-0000-0000-00000000000a' } }; Says = "member 'Other App', which is not one of the BFF application users" }
-        @{ Case = 'a team in the profile'; Change = { $global:Fake.TeamMembers = @([pscustomobject]@{ teamid = 't'; name = 'Root BU' }) }; Says = "team 'Root BU' as a member" }
+        @{ Case = 'a team in the profile'; Change = { $global:Fake.TeamMembers = @([pscustomobject]@{ teamid = 't'; name = 'A Team' }) }; Says = "team 'A Team' as a member" }
         @{ Case = 'a BFF application user missing from the profile'; Change = { $global:Fake.UserMembers = @($global:Fake.UserMembers[1]) }; Says = 'BFF application 5967251e-171c-46fe-a6c2-ef843c90309d is not a member' }
         @{ Case = 'no writer profile'; Change = { $global:Fake.Profiles = @() }; Says = "'Spaarke Rules Engine Field Writers': 0 found" }
+        @{ Case = 'the column shared on a record'; Change = { $global:Fake.Shares.Add([pscustomobject]@{ attributeid = 'id-of-sprk_event.sprk_engineseal' }) }; Says = 'sprk_event.sprk_engineseal is shared on single records (1 ' }
+        @{ Case = 'shares that cannot be read'; Change = { $global:Fake.Fail['^GET principalobjectattributeaccessset'] = 'denied' }; Says = 'column checks: FAIL. ERROR' }
+        @{ Case = 'no metadata id to ask for shares with'; Change = { $global:Fake.NoMetadataId = $true }; Says = 'the metadata id of sprk_event.sprk_engineseal could not be read' }
         @{ Case = 'permissions that cannot be read'; Change = { $global:Fake.Fail['^GET fieldpermissions'] = 'denied' }; Says = 'column checks: FAIL. ERROR' }
     ) {
         & $Change
@@ -712,7 +751,17 @@ Describe '-Verify part 2, the start of sealing (task 405h)' {
         @{ Case = 'a time without a zone'; Change = { $global:Fake.Values[0].Value = '2027-01-05T09:30:15' }; Says = 'is not a valid UTC instant' }
         @{ Case = 'a time in another zone'; Change = { $global:Fake.Values[0].Value = '2027-01-05T09:30:15+02:00' }; Says = 'is not a valid UTC instant' }
         @{ Case = 'a day that does not exist'; Change = { $global:Fake.Values[0].Value = '2027-02-30T09:30:15Z' }; Says = 'is not a valid UTC instant' }
-        @{ Case = 'two values'; Change = { $global:Fake.Values.Add([pscustomobject]@{ Id = 'v2'; DefinitionId = 'def-1'; Value = '2027-01-06T00:00:00Z'; CreatedOn = '2027-01-06T00:00:00Z' }) }; Says = 'has 2 values, expected 1' }
+        @{ Case = 'two values'; Change = { $global:Fake.Values.Add([pscustomobject]@{ Id = 'v2'; DefinitionId = 'def-1'; Value = '2027-01-06T00:00:00Z'; CreatedOn = '2027-01-06T00:00:00Z'; ModifiedOn = '2027-01-06T00:00:00Z' }) }; Says = 'has 2 values, expected 1' }
+        @{ Case = 'two definitions'; Change = { $global:Fake.Definitions.Add([pscustomobject]@{ environmentvariabledefinitionid = 'def-2'; type = 100000000; defaultvalue = $null }) }; Says = '2 environment variable definitions are named sprk_RulesSealStartedOn' }
+        @{ Case = 'a value with parts of a second'; Change = { $global:Fake.Values[0].Value = '2027-01-05T09:30:15.0Z' }; Says = 'is not a valid UTC instant' }
+        @{ Case = 'a value row with another id'; Change = { $global:Fake.Values[0].Id = '00000000-0000-0000-0000-0000000000f2' }; Says = 'does not have the id -RecordSealStart gives it' }
+        @{ Case = 'a row modified after it was created'; Change = { $global:Fake.Values[0].ModifiedOn = '2027-01-05T09:30:17Z' }; Says = 'was modified after it was created' }
+        @{ Case = 'a row without createdon'; Change = { $global:Fake.Values[0].CreatedOn = $null }; Says = 'has no readable createdon' }
+        @{ Case = 'a row without modifiedon'; Change = { $global:Fake.Values[0].ModifiedOn = $null }; Says = 'has no readable modifiedon' }
+        @{ Case = 'a start one second in the future'; Change = { $global:Fake.Date = 'Tue, 05 Jan 2027 09:30:14 GMT' }; Says = 'is in the future' }
+        @{ Case = 'a start 61 seconds before its row'; Change = { $global:Fake.Values[0].Value = '2027-01-05T09:29:15Z' }; Says = 'is more than one minute from the time its row was created' }
+        @{ Case = 'a start 61 seconds after its row'; Change = { $global:Fake.Values[0].Value = '2027-01-05T09:31:17Z' }; Says = 'is more than one minute from the time its row was created' }
+        @{ Case = 'no time of Dataverse to compare with'; Change = { $global:Fake.Date = '' }; Says = 'It could not be read' }
         @{ Case = 'a default value'; Change = { $global:Fake.Definitions[0].defaultvalue = '2027-01-05T09:30:15Z' }; Says = 'has a default value' }
         @{ Case = 'a value that cannot be read'; Change = { $global:Fake.Fail['^GET environmentvariablevalues'] = 'denied' }; Says = 'It could not be read' }
         @{ Case = 'a definition that cannot be read'; Change = { $global:Fake.Fail['^GET environmentvariabledefinitions'] = 'denied' }; Says = 'It could not be read' }
@@ -723,7 +772,38 @@ Describe '-Verify part 2, the start of sealing (task 405h)' {
         $r.Out | Should -Match 'Part 1, column checks: PASS'
         $r.Out | Should -Match 'Part 2, start of sealing: FAIL'
         $r.Out | Should -Match ([regex]::Escape($Says))
+        [regex]::Matches($r.Out, 'start of sealing: FAIL').Count | Should -Be 1 -Because 'each gap has its own name and nothing else is reported'
         $global:Fake.Writes.Count | Should -Be 0
+
+        # -RecordSealStart uses the same rule: with a start that is not valid it reports no success and changes nothing.
+        if (@($global:Fake.Values).Count -gt 0) {
+            $record = Invoke-Script @{ RecordSealStart = $true }
+            $record.Exit | Should -Be 1
+            $record.Out | Should -Not -Match 'RECORDED'
+            if ($Says -ne 'It could not be read') { $record.Out | Should -Match ([regex]::Escape($Says)) }
+            $global:Fake.Writes.Count | Should -Be 0
+        }
+    }
+
+    It 'passes a start exactly one minute from its row, or exactly at Dataverse''s time: <Case> (must not fire)' -TestCases @(
+        @{ Case = 'one minute before'; Start = '2027-01-05T09:29:16Z'; Date = 'Wed, 06 Jan 2027 12:00:00 GMT' }
+        @{ Case = 'one minute after'; Start = '2027-01-05T09:31:16Z'; Date = 'Wed, 06 Jan 2027 12:00:00 GMT' }
+        @{ Case = 'at the time of the read'; Start = '2027-01-05T09:30:15Z'; Date = 'Tue, 05 Jan 2027 09:30:15 GMT' }
+    ) {
+        $global:Fake.Values[0].Value = $Start
+        $global:Fake.Date = $Date
+        $r = Invoke-Script @{ Verify = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r = Invoke-Script @{ RecordSealStart = $true }
+        $r.Exit | Should -Be 0 -Because $r.Out
+        $r.Out | Should -Match "ALREADY RECORDED: sealing started on $Start"
+    }
+
+    It 'names every gap of one row, not only the first (must fire)' {
+        $global:Fake.Values[0].Id = '00000000-0000-0000-0000-0000000000f2'
+        $global:Fake.Values[0].ModifiedOn = '2027-01-05T10:00:00Z'
+        $r = Invoke-Script @{ Verify = $true }
+        [regex]::Matches($r.Out, 'start of sealing: FAIL').Count | Should -Be 2
     }
 }
 
@@ -732,10 +812,7 @@ Describe '-RecordSealStart records the start once per environment (task 405h)' {
         New-Fake -NoStart
         $null = Invoke-Script @{ Apply = $true }
         $global:Fake.Writes.Clear()
-        $global:Fake.AllowToken = $true
-        # The Date header of Dataverse's answer, as Invoke-WebRequest gives it (an array of text).
         $global:Fake.Date = 'Tue, 05 Jan 2027 09:30:15 GMT'
-        Mock Invoke-WebRequest { [pscustomobject]@{ Headers = @{ Date = [string[]]@($global:Fake.Date) } } }
     }
 
     It '-Apply creates the definition in the solution, with no default and no value' {
@@ -772,12 +849,13 @@ Describe '-RecordSealStart records the start once per environment (task 405h)' {
 
     It 'is refused until the column checks pass, and writes nothing (must fire)' {
         $global:Fake.Permissions.Clear()
+        $global:Fake.Calls.Clear()
         $r = Invoke-Script @{ RecordSealStart = $true }
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'REFUSED'
         $r.Out | Should -Match 'has no permission on sprk_event.sprk_engineseal'
         $global:Fake.Writes.Count | Should -Be 0
-        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+        @($global:Fake.Calls | Where-Object { $_ -match 'WhoAmI|environmentvariablevalues' }).Count | Should -Be 0
     }
 
     It 'is refused when the column does not exist or the checks cannot be read (must fire)' {
@@ -790,12 +868,36 @@ Describe '-RecordSealStart records the start once per environment (task 405h)' {
     }
 
     It 'never replaces a value that is there but not valid (must fire)' {
-        $global:Fake.Values.Add([pscustomobject]@{ Id = 'typed'; DefinitionId = 'def-1'; Value = 'yes'; CreatedOn = '2027-01-01T00:00:00Z' })
+        $global:Fake.Values.Add([pscustomobject]@{ Id = 'typed'; DefinitionId = 'def-1'; Value = 'yes'; CreatedOn = '2027-01-01T00:00:00Z'; ModifiedOn = '2027-01-01T00:00:00Z' })
         $r = Invoke-Script @{ RecordSealStart = $true }
         $r.Exit | Should -Be 1
-        $r.Out | Should -Match 'never replaces a value'
+        $r.Out | Should -Match 'never replaces or deletes a value'
         $global:Fake.Writes.Count | Should -Be 0
         $global:Fake.Values[0].Value | Should -Be 'yes'
+    }
+
+    It 'reports no success for its own write when the stored start is not valid, and does not replace it (must fire)' {
+        $global:Fake.RowCreatedOn = '2027-01-05T09:31:16Z'
+        $r = Invoke-Script @{ RecordSealStart = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Not -Match 'RECORDED'
+        $r.Out | Should -Match 'is more than one minute from the time its row was created'
+        $r.Out | Should -Not -Match 'Nothing was written'
+        $global:Fake.Writes.Count | Should -Be 1
+        $global:Fake.Values.Count | Should -Be 1
+    }
+
+    It 'sends the create once: a failed one is reported, not repeated later with an old time, and a re-run records the time of then (must fire)' {
+        $global:Fake.Fail['^POST environmentvariablevalues$'] = 'try again later'
+        $r = Invoke-Script @{ RecordSealStart = $true }
+        $r.Exit | Should -Be 1
+        $r.Out | Should -Match 'try again later'
+        @($global:Fake.Calls | Where-Object { $_ -eq 'POST environmentvariablevalues' }).Count | Should -Be 1
+        $global:Fake.Values.Count | Should -Be 0
+        $global:Fake.Fail.Clear()
+        $global:Fake.Date = 'Tue, 05 Jan 2027 09:50:00 GMT'
+        $global:Fake.RowCreatedOn = '2027-01-05T09:50:01Z'
+        (Invoke-Script @{ RecordSealStart = $true }).Out | Should -Match 'RECORDED: sealing started on 2027-01-05T09:50:00Z'
     }
 
     It 'two runs at once record one time: the refused one reports the stored time' {
