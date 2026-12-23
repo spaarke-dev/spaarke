@@ -10,7 +10,7 @@
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Fix round before the owner's retest (checklist section AT) |
 | **Status** | Build 97 (edd015abb0, holds #4460 and #4470) LIVE on dev, gate passed 2026-12-23. Rate card role step DONE on dev 2026-12-23 (uac-r2, owner's go; -Verify PASS). ISS-083 (#4465) is PR #4506: ontology-r1 AGREE at 15fdecd24c; uac-r2 CHANGES (F1 a card reachable during its import, F2 a refusal for other cards' conflict): both fixed and pushed at 2ebfab18fc3ea151eced7390401d9ec357d77538 (master merged); CI not read yet |
-| **Next Action** | (1) PR #4506: read CI logs at 2ebfab18fc for 'Failed!', then uac-r2 one scoped pass on the import's write order (the card names its version LAST) and tell ontology-r1 the new commits and RateCardResolver.CheckVersion(ofCard). (2) Owner's retest of checklist AT. Importing and publishing rates has no screen on dev until #4506's page is live |
+| **Next Action** | (1) IN PROGRESS 2026-12-23: checklist AT run by Claude in the app's Browser pane, where the owner signed in as the test user (never sign out or enter passwords); record each result in the checklist. (2) PR #4506, head 2ebfab18fc3ea151eced7390401d9ec357d77538: read CI job logs for 'Failed!', then uac-r2 one scoped pass on the import's write order (the card names its version LAST), and tell ontology-r1 the commits after its AGREE (15fdecd24c) and `RateCardResolver.CheckVersion(ofCard)`; then the owner's go to merge |
 
 **Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
 
@@ -41,6 +41,8 @@
 
 ## Open owner questions
 
+- May Claude merge its own PRs without asking (uac-r2 relayed a yes; the owner has not confirmed it here)? Until then: ask per PR.
+- Auto-fix for PR #4506: off unless the owner says so.
 - ISS-081 (#4433): who may open the Spaarke Administration app. Can wait.
 - Owner checks on dev: ISS-076 (#4301, Rule Review) and task 201 (Copilot matter finance alerts); close both once accepted.
 - 079 step 10 and 161 (live runs); billing firm K1 and K2; #3805; #3925 (provisioning-r1).
