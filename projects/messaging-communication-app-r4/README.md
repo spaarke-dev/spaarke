@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| **Status** | Complete; merge and archive pending |
+| **Status** | Complete and merged; dev check and archive pending |
 | **Phase** | Complete |
 | **Progress** | 100% of the build work; task 090 closes with the merge and the archive |
 | **Last Updated** | 2026-12-23 |
