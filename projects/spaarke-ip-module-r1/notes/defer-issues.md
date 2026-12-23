@@ -763,3 +763,11 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - `-Verify` names both cases an import can leave, each with what to run: a column that is no longer field-secured, and a column that is still field-secured while a profile has no row on it (users read it as empty, and the application's writes can fail).
 - **Guard:** a column of a target that the source secures has its rows in the source too: the reader's, the writer's and, where it applies, the Ontology writer's (`IpFieldSecurityTargetsGuardTests`).
 - **Done when:** the source holds the security for all four targets, the guards require it, and `-Verify` passes after an import without an `-Apply`.
+
+**Tested 2026-12-23 on the development environment:** a field-security profile without rows imports. A later managed import (stage and upgrade, overwrite unmanaged customizations, as a release does) removes profile rows that were added in the environment.
+
+**So a release requires, in every environment that gets SpaarkeMaster by managed import:**
+- The security of the IP columns comes from the package: `IsSecured` 1 plus the rows of every profile concerned, the Ontology writer's own profile included.
+- Order: the BFF build that the target needs, the SpaarkeMaster version with the profile and an H7b run that adds its member, the SpaarkeMaster version with the security, then `-Verify`.
+- The script's `-Apply` is for the development environment and for repair. Until the source holds the security, such an environment does not use the IP module.
+- `-Verify` names both cases after an import: the column is not secured; the column is secured but profile rows are absent.
