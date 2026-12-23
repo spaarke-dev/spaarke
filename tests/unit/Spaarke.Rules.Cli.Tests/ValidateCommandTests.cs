@@ -186,6 +186,26 @@ public sealed class ValidateCommandTests
         withValid.Out.Should().NotContain("signal-map/US-PAT.json#", "the valid example map must give no finding of its own");
     }
 
+    [Fact(DisplayName = "405t: validate checks the signal maps against the catalog: a map to an Action type the catalog lacks exits 1 with RV110 at the map's entry; the same tree with the Action types gives none")]
+    public void SignalMapToAnUnknownActionType_ExitsOne()
+    {
+        using var content = TempContent.WithValidRule();
+        content.Copy(RepoContent.Example("signal-map.valid.us-pat.json"), "signal-map/US-PAT.json");
+
+        var without = Cli.Run("validate", content.Root);
+        foreach (var code in new[] { "US.PAT.OA.FINAL.MAILED", "US.PAT.ALLOWANCE.MAILED" })
+        {
+            content.AddActionType(code);
+        }
+
+        var with = Cli.Run("validate", content.Root);
+
+        without.Exit.Should().Be(ExitCodes.Errors, without.Out);
+        without.Out.Should().Contain("error RV110 signal-map/US-PAT.json#/entries/");
+        with.Out.Should().NotContain("RV110");
+        with.Exit.Should().Be(ExitCodes.Ok, with.Out);
+    }
+
     [Fact(DisplayName = "validate: a calendar file that does not load exits 1")]
     public void BrokenCalendar_ExitsOne()
     {
