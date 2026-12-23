@@ -1,6 +1,8 @@
-# PCF Deployment Guide
+# PCF Deployment Guide (reference)
 
-> **Last Updated**: 2026-04-05
+> **This guide is reference material, not a procedure.** The one procedure for building, packing and deploying a PCF control is the `pcf-deploy` skill (`.claude/skills/pcf-deploy/SKILL.md`). This guide explains the files that procedure touches.
+
+> **Last Updated**: 2026-12-23
 >
 > **Related Skill**: `.claude/skills/pcf-deploy/SKILL.md`
 
@@ -8,7 +10,7 @@
 
 ## Two Control Types
 
-This guide covers **both** PCF control types. Identify which you have before proceeding:
+There are two PCF control types:
 
 | Aspect | Field-Based PCF | Custom Page PCF |
 |--------|----------------|-----------------|
@@ -19,7 +21,7 @@ This guide covers **both** PCF control types. Identify which you have before pro
 | **React version in manifest** | `16.14.0` | `16.14.0` (even if code uses React 18 createRoot) |
 | **Required `<property>` node** | Yes (bound to field) | Yes (can be dummy `SingleLine.Text` with `required="false"`) |
 | **`styles.css` produced** | Usually yes | Often no (Griffel CSS-in-JS compiles into bundle) |
-| **Bundle size** | ~200-400 KB typical | 1-5 MB typical (full app with many components) |
+| **Bundle size** | 13 KB to about 1.2 MB in this repo; compare with the control's committed bundle | 1-5 MB typical (full app with many components) |
 | **Post-import** | Bind to field on form | Create Custom Page, add to app sitemap |
 | **Example** | EventFormController | LegalWorkspace |
 
@@ -48,7 +50,7 @@ This name MUST appear identically in ALL of:
 - Solution `Controls/` folder name
 - `pack.ps1` `$ControlFolderName` variable
 
-**Common mistake**: Adding `.Controls.` to the name (e.g., `sprk_Spaarke.Controls.LegalWorkspace`) — this does NOT match the manifest and causes: `"Root component missing for custom control Spaarke.LegalWorkspace"`
+**The name comes from the manifest, never from a pattern.** Controls in this repo use several namespaces (`Spaarke.Controls`, `Spaarke.Records`, `Spaarke.Visuals`, `Sprk`, ...). A schema name that does not equal `sprk_{namespace}.{constructor}` causes `"Root component missing for custom control"`. Never rename an existing control's namespace: it orphans the deployed control.
 
 **To derive the correct name**:
 1. Open `ControlManifest.Input.xml`
@@ -60,34 +62,6 @@ This name MUST appear identically in ALL of:
 | EventFormController | Spaarke | EventFormController | `sprk_Spaarke.EventFormController` |
 | LegalWorkspace | Spaarke | LegalWorkspace | `sprk_Spaarke.LegalWorkspace` |
 | AiToolAgent | Spaarke | AiToolAgent | `sprk_Spaarke.AiToolAgent` |
-
----
-
-## Critical Rules
-
-### MUST:
-- **MUST** use unmanaged solution unless explicitly told to use managed (ADR-022)
-- **MUST** use Dataverse publisher `Spaarke` with prefix `sprk_`
-- **MUST** rebuild fresh every deployment with `npm run build:prod` (production mode: tree-shaking + minification), run through `scripts/Invoke-PcfBuildProd.ps1`
-- **MUST** stop when the build failed, judged from its **output**: `pcf-scripts build` **exits 0 when webpack fails** (it logs `[build] Failed:` / `[pcf-1033]` and returns), so trusting the exit code can pack the PREVIOUS bundle. `scripts/Invoke-PcfBuildProd.ps1` exits 1 on failure
-- **MUST** copy build output files to Solution folder (bundle.js, ControlManifest.xml, and styles.css if produced)
-- **MUST** update version in ALL version locations (see Version Locations below)
-- **MUST** include `.js` and `.css` entries in `[Content_Types].xml`
-- **MUST** use `pack.ps1` script (creates forward slashes in ZIP)
-- **MUST** verify build output path matches your control type (see table above)
-
-### NEVER:
-- ❌ **NEVER** use managed solution unless explicitly told - unmanaged is the default
-- ❌ **NEVER** use or create a new publisher - always use `Spaarke` (`sprk_`)
-- ❌ **NEVER** reuse old solution ZIPs - always pack fresh
-- ❌ **NEVER** use `pac pcf push` - creates temp solutions, rebuilds in dev mode
-- ❌ **NEVER** use `Compress-Archive` - creates backslashes, breaks import
-- ❌ **NEVER** skip copying files - stale bundles cause silent failures
-- ❌ **NEVER** include web resources (JS/HTML) in a PCF-only solution — deploy web resources separately via Dataverse UI or their own solution
-- ❌ **NEVER** use placeholder GUIDs (e.g., `{00000000-...}`) for web resource IDs — Dataverse rejects GUIDs that don't match existing records
-- ❌ **NEVER** hand-edit `Solution/Controls/.../ControlManifest.xml` - always copy from build output
-- ❌ **NEVER** use plain `npm run build` for a deploy: it is **development mode** (no tree-shaking), and bundles come out 10–15× larger. Every deployable PCF has `"build:prod": "pcf-scripts build --buildMode production"` (root CLAUDE.md §12; FAILURE-MODES AP-1)
-- ❌ **NEVER** use special characters (em dashes, smart quotes) in pack.ps1 - breaks PowerShell parsing
 
 ---
 
@@ -149,205 +123,9 @@ const wrong = `${getBffBaseUrl()}/communications/send`;                 // ❌ M
 
 ---
 
-## Deployment Workflow
+## Deployment procedure
 
-### Step 1: Identify Control Type and Build Output Path
-
-```bash
-cd src/client/pcf/{ControlName}
-
-# Check: Is ControlManifest.Input.xml in a control/ subfolder or in the root?
-# Field-based:  control/ControlManifest.Input.xml  -> output at out/controls/control/
-# Custom Page:  ControlManifest.Input.xml           -> output at out/controls/
-```
-
-### Step 1.5: Compile Shared Library (if modified) — CRITICAL
-
-**If the PCF imports from `@spaarke/ui-components/dist/...` AND you modified any files in `src/client/shared/Spaarke.UI.Components/src/`, you MUST compile the shared lib `dist/` BEFORE the PCF build.**
-
-The PCF webpack bundles pre-compiled JS from `dist/` — NOT the `.tsx` source files. If `dist/` is stale, the PCF bundle will silently contain OLD code no matter how many times you rebuild the PCF.
-
-```bash
-cd src/client/shared/Spaarke.UI.Components
-
-# Option A: Full build (preferred, if it succeeds)
-npm run build
-
-# Option B: If full build fails due to pre-existing errors in unrelated files,
-# compile ONLY the changed files:
-npx tsc \
-  --target ES2020 --module ESNext --jsx react \
-  --declaration --declarationMap --sourceMap \
-  --outDir ./dist --rootDir ./src \
-  --esModuleInterop --skipLibCheck \
-  --moduleResolution node --resolveJsonModule \
-  --isolatedModules --allowSyntheticDefaultImports \
-  --strict false \
-  src/components/YourChanged/YourChanged.tsx \
-  src/types/YourTypes.ts
-```
-
-**Verify dist/ is fresh** — timestamps MUST be newer than source edits:
-```bash
-stat -c '%y' dist/components/YourChanged/YourChanged.js   # Must be newer
-stat -c '%y' src/components/YourChanged/YourChanged.tsx    # Than this
-```
-
-### Step 1.6: Compile @spaarke/auth (if imported by the control)
-
-**If the PCF control imports from `@spaarke/auth`** (canonical for v2 per [ADR-028](../../.claude/adr/ADR-028-spaarke-auth-architecture.md)), the auth library's `dist/` directory must exist before the PCF build. This is a local file reference (`file:../../shared/Spaarke.Auth`) that needs compilation.
-
-```bash
-cd src/client/shared/Spaarke.Auth
-npm install --legacy-peer-deps
-npm run build
-```
-
-**Verify `dist/` exists** — if `dist/index.js` is missing, the PCF build will fail with module resolution errors.
-
-**Controls that import @spaarke/auth**: UniversalDatasetGrid, SpeFileViewer, SpeDocumentViewer, SemanticSearchControl, DocumentRelationshipViewer, RelatedDocumentCount (and potentially others — check `package.json` for `@spaarke/auth`).
-
-> **Auth v2 contract (ADR-028)**: PCFs consuming `@spaarke/auth` MUST use `await initAuth({...})` once in the React `useEffect`, then consume tokens via `useAuth()` or `authenticatedFetch`. NEVER instantiate `PublicClientApplication` directly. NEVER pass `accessToken: string` as a typed prop. See [`spaarke-sso-binding.md`](../../.claude/patterns/auth/spaarke-sso-binding.md) for INV-1..INV-8 and [`auth-deployment-setup.md`](auth-deployment-setup.md) for env-var setup.
->
-> **No pre-v2 holdouts remain**: `UniversalQuickCreate`, the last PCF with its own local `MsalAuthProvider.ts`, was deleted on 2026-06-22 (`pcf-orphan-cleanup-r1`). Do NOT recreate a local MSAL provider in a PCF.
-
-**Note**: build each control on its own, from its own folder. You may need to install its dependencies there first:
-```bash
-cd src/client/pcf/{ControlName}
-npm install --legacy-peer-deps
-pwsh -File ../../../../scripts/Invoke-PcfBuildProd.ps1 -PcfPath .
-```
-
-Some controls also require the `scheduler` package (React peer dependency) to be installed separately:
-```bash
-cd src/client/pcf/{ControlName}
-npm install scheduler --legacy-peer-deps
-```
-
-### Step 2: Build Fresh
-
-```bash
-cd src/client/pcf/{ControlName}   # stay here for the following steps
-rm -rf out/                       # a failed build must leave NO bundle behind
-
-pwsh -File ../../../../scripts/Invoke-PcfBuildProd.ps1 -PcfPath .
-# STOP on a non-zero exit. A bare `npm run build:prod` exits 0 even when webpack fails.
-
-# Verify build output exists at the CORRECT path for your control type:
-#   Field-based:  ls -la out/controls/control/bundle.js
-#   Custom Page:  ls -la out/controls/bundle.js
-```
-
-**Important**: the deploy build is `npm run build:prod` (`pcf-scripts build --buildMode production`), never plain `npm run build` (development mode). And `pcf-scripts` **exits 0 even when the build fails**, which is why the build goes through `scripts/Invoke-PcfBuildProd.ps1`: it runs `build:prod` and fails on `[build] Failed`, a `compiled with N error(s)` line or `[pcf-1033]`, passing only on `[build] Succeeded`. The nightly CI workflow `.github/workflows/pcf-build-prod-nightly.yml` uses the same rule.
-
-### Step 3: Verify Build Output Files
-
-After build, check what files were produced:
-
-```bash
-# Field-based PCF:
-ls out/controls/control/
-# Expected: bundle.js  ControlManifest.xml  styles.css
-
-# Custom Page PCF:
-ls out/controls/
-# Expected: bundle.js  ControlManifest.xml  (styles.css may NOT exist)
-```
-
-**Why styles.css may be missing**: Custom Page controls using Fluent UI v9 with Griffel (makeStyles) compile all CSS into JavaScript at runtime. No separate CSS file is produced. This is normal and expected.
-
-### Step 4: Update Version (All Locations)
-
-#### Field-Based PCF (5 locations):
-
-| # | File | Update |
-|---|------|--------|
-| 1 | `control/ControlManifest.Input.xml` | `version="X.Y.Z"` + description |
-| 2 | `control/{Component}.tsx` | UI version footer |
-| 3 | `Solution/solution.xml` | `<Version>X.Y.Z</Version>` |
-| 4 | `Solution/Controls/.../ControlManifest.xml` | Copied from build output (auto-updated) |
-| 5 | `Solution/pack.ps1` | `$version = "X.Y.Z"` (or auto-detect from solution.xml) |
-
-#### Custom Page PCF (4 locations + auto):
-
-| # | File | Update |
-|---|------|--------|
-| 1 | `ControlManifest.Input.xml` (root) | `version="X.Y.Z"` |
-| 2 | `index.ts` (`CONTROL_VERSION` constant) | UI version footer |
-| 3 | `Solution/solution.xml` | `<Version>X.Y.Z</Version>` |
-| 4 | `Solution/Controls/.../ControlManifest.xml` | **Always copy from build output** - never edit manually |
-
-**Note**: pack.ps1 should auto-detect version from solution.xml. If it uses a hardcoded `$version` variable, update that too.
-
-### Step 5: Copy Fresh Build to Solution
-
-```bash
-# FIELD-BASED PCF (3 files):
-cp out/controls/control/bundle.js \
-   out/controls/control/ControlManifest.xml \
-   out/controls/control/styles.css \
-   Solution/Controls/sprk_{Namespace}.{Constructor}/
-
-# CUSTOM PAGE PCF (2 files - styles.css typically not produced):
-cp out/controls/bundle.js \
-   out/controls/ControlManifest.xml \
-   Solution/Controls/sprk_{Namespace}.{Constructor}/
-
-# If styles.css WAS produced, copy it too:
-cp out/controls/styles.css \
-   Solution/Controls/sprk_{Namespace}.{Constructor}/ 2>/dev/null || true
-```
-
-**Critical**: The `ControlManifest.xml` in the Solution folder must ALWAYS be the one from build output. It contains the `api-version` and `built-by` attributes that pcf-scripts generates. Never hand-edit this file.
-
-### Step 6: Pack Solution
-
-```bash
-cd Solution
-powershell -ExecutionPolicy Bypass -File pack.ps1
-```
-
-This creates: `bin/{SolutionName}_v{X.Y.Z}.zip`
-
-### Step 7: Import
-
-```bash
-pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl <url> -ZipPath bin/{SolutionName}_vX.Y.Z.zip -SolutionUniqueName <name>
-```
-
-(The old "disable CPM" step is gone: the repository-root `Directory.Packages.props` was removed on 2026-11-10.)
-
-### Step 8: Verify Import
-
-```bash
-pac solution list | grep -i "{SolutionName}"
-```
-
-### Step 9: Post-Import (differs by control type)
-
-#### Field-Based PCF:
-1. Open the entity form in the form designer
-2. Add or verify the control is bound to the target field
-3. Save and Publish the form
-4. Hard refresh browser (`Ctrl+Shift+R`)
-5. Verify version footer
-
-#### Custom Page PCF:
-1. Go to [make.powerapps.com](https://make.powerapps.com) > select environment
-2. Navigate to **Solutions** > find your solution
-3. **Create Custom Page** (first time only):
-   - Click **New** > **Page** > **Custom Page**
-   - Name the page (e.g., "Legal Workspace Home")
-   - Add the PCF control to the page canvas
-   - Bind the control's `boundField` property to a text field
-   - Save and Publish the Custom Page
-4. **Add to Model-Driven App** (first time only):
-   - Open the target app in the app designer
-   - Add the Custom Page to the sitemap navigation
-   - Save and Publish the app
-5. Publish only the affected components (`scripts/Import-SolutionScoped.ps1` / `PublishXml`); never a tenant-wide publish
-6. Hard refresh browser (`Ctrl+Shift+R`)
-7. Verify the workspace loads correctly
+Use the `pcf-deploy` skill. It covers the version bump, the shared-library build order, `build:prod`, copying the output, `pack.ps1`, the scoped import, verification and the Custom Page differences.
 
 ---
 
@@ -630,7 +408,7 @@ src/client/pcf/{ControlName}/
 ## Bundle Size
 
 ### Field-Based PCF
-- Target: ~200-400 KB
+- Target: the size of the control's committed `Solution/Controls/.../bundle.js` (13 KB to about 1.2 MB across this repo)
 - If 8MB: Missing platform libraries, building in dev mode
 
 ### Custom Page PCF
@@ -663,6 +441,110 @@ And enable in featureconfig.json:
   "pcfAllowCustomWebpack": "on"
 }
 ```
+
+---
+
+## Platform libraries and large bundles
+
+**Use when**: PCF bundle exceeds 5MB due to bundled React/Fluent UI.
+
+If your bundle is > 1MB, you're likely bundling React and Fluent UI. Use **platform libraries** so Dataverse provides these at runtime.
+
+### Check Bundle Size
+
+```bash
+ls -la out/controls/*/bundle.js
+# Should be 300-500KB with platform libraries, 5MB+ without
+```
+
+### Fix ControlManifest.Input.xml
+
+Add `<platform-library>` elements:
+
+```xml
+<resources>
+  <code path="index.ts" order="1" />
+  <!-- Host-provided: DO NOT bundle React/Fluent -->
+  <platform-library name="React" version="16.14.0" />
+  <platform-library name="Fluent" version="9.46.2" />
+</resources>
+```
+
+### Create featureconfig.json (CRITICAL)
+
+pcf-scripts requires a feature flag to externalize ReactDOM:
+
+```json
+{
+  "pcfReactPlatformLibraries": "on"
+}
+```
+
+Without this file, React is externalized but ReactDOM is still bundled, causing React version mismatch errors at runtime.
+
+### Enable Custom Webpack for Icon Tree-Shaking (CRITICAL for large bundles)
+
+If your bundle is still large (>500KB) after adding platform libraries, `@fluentui/react-icons` is likely not tree-shaking. The full icon library is ~6.8MB.
+
+**Solution**: Enable custom webpack with `sideEffects: false` for icons:
+
+1. **Update featureconfig.json** (add `pcfAllowCustomWebpack`):
+```json
+{
+  "pcfReactPlatformLibraries": "on",
+  "pcfAllowCustomWebpack": "on"
+}
+```
+
+2. **Create webpack.config.js** in control root:
+```javascript
+// Custom webpack configuration for PCF
+// Enables tree-shaking for @fluentui/react-icons
+module.exports = {
+  optimization: {
+    usedExports: true,
+    sideEffects: true,
+    innerGraph: true,
+    providedExports: true
+  },
+  module: {
+    rules: [
+      {
+        // Mark @fluentui/react-icons as side-effect-free
+        test: /[\\/]node_modules[\\/]@fluentui[\\/]react-icons[\\/]/,
+        sideEffects: false
+      }
+    ]
+  }
+};
+```
+
+**Result**: Bundle size typically drops from 5-9MB to 200-400KB.
+
+> **⚠️ NOTE**: These settings only take effect in a production build (`npm run build:prod`, as the `pcf-deploy` skill runs it).
+
+### Fix package.json
+
+Move React/Fluent to `devDependencies` (type-checking only):
+
+```json
+{
+  "devDependencies": {
+    "@types/react": "^16.14.0",
+    "@types/react-dom": "^16.9.0",
+    "react": "^16.14.0",
+    "react-dom": "^16.14.0",
+    "@fluentui/react-components": "^9.46.0"
+  }
+}
+```
+
+> **Note**: Use React 16 types to match the platform runtime. See [ADR-022](../../adr/ADR-022-pcf-platform-libraries.md).
+
+**Remove** from `dependencies`: any `react`, `react-dom`, or `@fluentui/react-*` packages (keep in devDependencies only).
+
+> **Full details**: See [`docs/guides/PCF-DEPLOYMENT-GUIDE.md`](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md)
+
 
 ---
 

@@ -127,11 +127,11 @@ Usage: `<tags>bff-api, refactoring, services</tags>` · `<tags>pcf, react, front
 | `auth`, `oauth`, `authorization` | `.claude/constraints/auth.md` | `.claude/patterns/auth/spaarke-sso-binding.md` (canonical v2), `.claude/patterns/auth/obo-flow.md`, `.claude/patterns/auth/oauth-scopes.md` | `.claude/adr/ADR-028-spaarke-auth-architecture.md`, `docs/guides/auth-deployment-setup.md` |
 | `cache`, `redis`, `caching` | `.claude/constraints/data.md` | `.claude/patterns/caching/distributed-cache.md` | — |
 | `ai`, `azure-openai`, `document-intelligence` | `.claude/constraints/ai.md` | `.claude/patterns/ai/streaming-endpoints.md` | — |
-| `deploy` | — | — | `.claude/skills/dataverse-deploy/SKILL.md`, `docs/guides/PCF-DEPLOYMENT-GUIDE.md` |
+| `deploy` | — | — | the deploy skill for the surface: `pcf-deploy` (PCF), `code-page-deploy`, `bff-deploy`, `dataverse-deploy` (solutions, web resources) |
 | `testing`, `unit-test`, `integration-test` | `.claude/constraints/testing.md` | `.claude/patterns/testing/unit-test-structure.md`, `.claude/patterns/testing/mocking-patterns.md` | — |
 | `worker`, `job`, `background` | `.claude/constraints/jobs.md` | `.claude/patterns/api/background-workers.md` (queue), `.claude/patterns/api/scheduled-jobs.md` (schedule) | `.claude/adr/ADR-052-workload-placement.md` (where it runs) |
 
-**PCF tasks MUST reference `docs/guides/PCF-DEPLOYMENT-GUIDE.md`.** It holds the mandatory version bump: every location in the `pcf-deploy` skill's version table, plus the footer version. Skipping it ships stale deployments.
+**PCF tasks that deploy reference the `pcf-deploy` skill**, the only PCF build and deploy procedure (it holds the mandatory version bump). `docs/guides/PCF-DEPLOYMENT-GUIDE.md` is reference material for the files it touches.
 
 ```
 FOR each task:
