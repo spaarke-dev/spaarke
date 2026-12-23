@@ -12,8 +12,8 @@
 |-------|-------|
 | **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5) |
 | **Step** | All build tasks are done and pushed (001-003, 010-013, 020-030, 040-044; 043 = 93c2ca4d95). Nothing is deployed. |
-| **Status** | merged with master (481aec134f) as 7d1f79547d; owner's go given 2026-12-22 for that SHA (DEV only); request received by uac-r2 |
-| **Next Action** | uac-r2 has message ba175c51 (receipt confirmed 2026-12-22, no answer yet). Act on its answers: candidate, PR to master first or not, window after task 414's load, Redis sizing, review of the email-document gate port. If the deployed SHA must differ, get a new owner go. |
+| **Status** | merged with master (481aec134f) as 7d1f79547d; owner's go given 2026-12-22 for that SHA (DEV only); superseded 2026-12-23, request lost |
+| **Next Action** | The deploy request to uac-r2 was lost and 7d1f79547d is superseded (DEV is on build 97). Ask the owner, then: merge master, repeat the gates and publish size, open a PR, get the reviews, join build 98 or later. See notes/deploy-dev-019.md, Correction 2026-12-23. |
 
 ### Deploy facts (2026-12-22)
 - The 2026-12-14 deploy request never reached uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`): not in its transcript or notes.
@@ -33,7 +33,7 @@
 
 ## Blockers
 
-Deploys wait on uac-r2's reply and a DEV slot.
+Deploys wait on the branch reaching master through a reviewed PR.
 
 ---
 

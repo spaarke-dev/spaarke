@@ -29,3 +29,9 @@ Merge of master 481aec134f. Checks on 2026-12-22:
 - The owner, asked "Do you want me to ask the access-control team to deploy build 7d1f79547d to DEV: yes, or hold off?", answered: "Yes, ask them". Covers this SHA on DEV only.
 - Request sent to uac-r2 (message ba175c51-34a3-48e2-9991-6de495c6cb0f), confirmed in its transcript the same day; no answer yet.
 - Asked: which candidate and whether a PR must merge first; timing against rules-engine task 414's data load (pilot started about 19:40 UTC; not to be interrupted); Redis sizing for drafts; review of the email-document gate port into RecordUpdateService.
+
+### Correction, 2026-12-23
+
+- The 2026-12-22 request was not acted on. It showed in uac-r2's transcript that day, but the app later reported it not accepted, and it is absent from uac-r2's saved transcript and notes. Treat it as lost.
+- DEV is on build 97 (edd015abb0) since 13:13Z. 7d1f79547d would regress it; do not deploy that SHA alone.
+- uac-r2 is collecting build 98 from work merged to master. Route: merge master here (141 behind; conflicts in CAPABILITY-INDEX.md and RequestMetadataScopeCallerGuardTests.cs), repeat the gates and publish size, open a PR, get the reviews, merge on the owner's go, then join a build. The build needs its own owner go.
