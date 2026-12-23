@@ -27,7 +27,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         SetLifecycle(IpStatusRules.ClosedLifecycle);
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode, IpRenewalPeriodStanding.Open));
         IpRenewalPeriodRules.RightClosedCode.Should().Be("ip_renewal.right_closed");
@@ -41,11 +41,11 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task AnOpenPeriod_ReSentWithNewDates_AfterTheRightClosed_IsRefused_AndNotUpdated()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         SetLifecycle(IpStatusRules.ClosedLifecycle);
         _transactions.Clear();
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
 
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
@@ -55,20 +55,20 @@ public sealed partial class IpRenewalPeriodWriterTests
     [Fact]
     public async Task AnUnchangedReSend_AfterTheRightClosed_IsRefused_NotAlreadyWritten()
     {
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
         SetLifecycle(IpStatusRules.ClosedLifecycle);
         _transactions.Clear();
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ARightThatClosesWhileACreateCollides_IsRefused_OnTheRightReadAgain()
+    public async Task ARightThatClosesWhileACreateCollides_IsChanged_AndTheNextDeliveryRefusesIt()
     {
-        // The create meets the application's own row (a concurrent delivery); in between the right was closed. The right is read again.
+        // The create meets the application's own row (a concurrent delivery); in between the right was closed. The next delivery reads the right.
         var period = IpRenewalSamples.Period(4);
         _beforeApply = _ =>
         {
@@ -77,7 +77,8 @@ public sealed partial class IpRenewalPeriodWriterTests
             SetLifecycle(IpStatusRules.ClosedLifecycle);
         };
 
-        var result = await Writer().WriteAsync(period, CancellationToken.None);
+        (await Writer().WriteFreshAsync(period, CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.ChangedCode);
+        var result = await Writer().WriteFreshAsync(period, CancellationToken.None);
 
         result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode, IpRenewalPeriodStanding.Open));
     }
@@ -88,7 +89,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         SetLifecycle(IpStatusRules.ClosedLifecycle);
         _rights[Right][IpRenewalPeriodWriter.RightStateColumn] = new OptionSetValue(1);
 
-        (await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.RightUnavailableCode);
+        (await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None)).Code.Should().Be(IpRenewalPeriodRules.RightUnavailableCode);
     }
 
     [Theory]
@@ -100,7 +101,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         SetLifecycle(lifecycle);
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Written);
         _renewals.Should().ContainKey(IdOf(4));
@@ -110,9 +111,9 @@ public sealed partial class IpRenewalPeriodWriterTests
     public async Task AnInForceRight_ReSentWithNewDates_IsUpdated()
     {
         SetLifecycle(LifecycleInForce);
-        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
 
         result.Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
     }
