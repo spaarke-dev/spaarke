@@ -142,7 +142,7 @@ export class IpRightApiError extends Error {
 // ---------------------------------------------------------------------------
 
 function joinUrl(bffBaseUrl: string, path: string): string {
-  return `${(bffBaseUrl ?? '').replace(/\/+$/, '')}${path}`;
+  return `${bffBaseUrl.replace(/\/+$/, '')}${path}`;
 }
 
 function reasonCodeOf(problem: Record<string, unknown> | null | undefined): string | undefined {
@@ -152,26 +152,20 @@ function reasonCodeOf(problem: Record<string, unknown> | null | undefined): stri
 
 /** A returned non-2xx as an {@link IpRightApiError}. */
 async function failureOf(response: Response, fallback: string): Promise<IpRightApiError> {
-  let detail: string | undefined;
-  let reasonCode: string | undefined;
-  try {
-    const text = await response.text();
-    if (text) {
-      try {
-        const problem = JSON.parse(text) as Record<string, unknown>;
-        detail =
-          (typeof problem['detail'] === 'string' && (problem['detail'] as string)) ||
-          (typeof problem['title'] === 'string' && (problem['title'] as string)) ||
-          undefined;
-        reasonCode = reasonCodeOf(problem);
-      } catch {
-        // Not JSON: say nothing of it (it could carry anything); the status alone.
-      }
-    }
-  } catch {
-    // An unreadable body: the status alone.
-  }
-  return new IpRightApiError(detail ?? `${fallback} (HTTP ${response.status}).`, response.status, reasonCode);
+  // An unreadable body, or one that is not JSON (it could carry anything): say nothing of it; the status alone.
+  const problem = await response
+    .text()
+    .then(raw => JSON.parse(raw) as Record<string, unknown> | null)
+    .catch(() => null);
+  const detail =
+    (typeof problem?.['detail'] === 'string' && problem['detail']) ||
+    (typeof problem?.['title'] === 'string' && problem['title']) ||
+    undefined;
+  return new IpRightApiError(
+    detail ?? `${fallback} (HTTP ${response.status}).`,
+    response.status,
+    reasonCodeOf(problem)
+  );
 }
 
 /** The error a throwing fetch gave, as an {@link IpRightApiError}; anything that is not an HTTP failure is rethrown as it is. */
@@ -357,16 +351,15 @@ export function isActiveIpLifecycle(lifecycle: number): boolean {
  * filing type's own code, not this one, and the server reads the same column the same way for its check. `null` when the row has
  * no value. A failed read rejects (the caller shows it and does not guess a date).
  */
-export async function fetchIpFilingTypeActionCode(dataService: IDataService, filingTypeId: string): Promise<string | null> {
+export async function fetchIpFilingTypeActionCode(
+  dataService: IDataService,
+  filingTypeId: string
+): Promise<string | null> {
   // An id that is not exactly one GUID sends nothing (it could carry a path into the read); the caller shows this and blocks Create.
   const id = bareGuidOrEmpty(filingTypeId);
   if (!id) throw new IpRightApiError('The filing type is not one the wizard can read.', 0);
-  const row = await dataService.retrieveRecord(
-    'sprk_ipfilingtype_ref',
-    id,
-    '?$select=sprk_creatingactioncode'
-  );
-  return text(row?.['sprk_creatingactioncode']) ?? null;
+  const row = await dataService.retrieveRecord('sprk_ipfilingtype_ref', id, '?$select=sprk_creatingactioncode');
+  return text(row['sprk_creatingactioncode']) ?? null;
 }
 
 /** The stage a new right starts in unless the user chooses another: the first one in order (Draft, a Planned stage). */
@@ -466,12 +459,11 @@ export async function readIpRightSummary(dataService: IDataService, rightId: str
     const summary: IIpRightSummary = { referenceNumber: text(right['sprk_referencenumber']) };
     const familyId = text(right['_sprk_familyid_value']);
     if (familyId) {
-      try {
-        const family = await dataService.retrieveRecord('sprk_ipfamily', cleanGuid(familyId), '?$select=sprk_referencenumber');
-        summary.familyReferenceNumber = text(family['sprk_referencenumber']);
-      } catch {
+      summary.familyReferenceNumber = await dataService
+        .retrieveRecord('sprk_ipfamily', cleanGuid(familyId), '?$select=sprk_referencenumber')
+        .then(family => text(family['sprk_referencenumber']))
         // The family number is a nicety on the success screen.
-      }
+        .catch(() => undefined);
     }
     return summary;
   } catch {

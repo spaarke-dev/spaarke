@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
@@ -256,7 +257,7 @@ public class OpenBlockHandOffTests
     }
 
     private static InteractiveRulesService Service(EvaluationRig rig, RecordingExecutor executor, bool rightKnown = true) =>
-        new(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance)
+        new(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, new RenewalInputsDouble(rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance)
         {
             RightSource = rightKnown ? (_, _, _) => Task.FromResult(ActionRightCheck.Matches) : InteractiveRulesService.NoActionRightSource,
         };

@@ -162,14 +162,14 @@ public class RightSourceWiringGuardTests
 internal static class RightSourceControlInteractiveInitializer
 {
     internal static InteractiveRulesService Build() =>
-        new(null!, null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
+        new(null!, null!, null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
 }
 
 /// <summary>MUST FIRE: the same inside a lambda (a DI factory).</summary>
 internal static class RightSourceControlInteractiveLambda
 {
     internal static Func<InteractiveRulesService> Factory() =>
-        () => new InteractiveRulesService(null!, null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
+        () => new InteractiveRulesService(null!, null!, null!, null!, null!, null!, null!, null!) { RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Matches) };
 }
 
 /// <summary>MUST FIRE: an object initializer on the real closure service.</summary>
@@ -189,7 +189,7 @@ internal static class RightSourceControlClosureLambda
 /// <summary>MUST FIRE: the source given as a method group.</summary>
 internal static class RightSourceControlMethodGroup
 {
-    internal static InteractiveRulesService Build() => new(null!, null!, null!, null!, null!, null!, null!) { RightSource = Source };
+    internal static InteractiveRulesService Build() => new(null!, null!, null!, null!, null!, null!, null!, null!) { RightSource = Source };
 
     private static Task<ActionRightCheck> Source(Guid actionId, Guid rightId, CancellationToken ct) => Task.FromResult(ActionRightCheck.Matches);
 }

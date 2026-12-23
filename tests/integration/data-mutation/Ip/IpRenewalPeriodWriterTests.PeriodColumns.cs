@@ -15,7 +15,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     public async Task W3WritesTheWriterOnlyPeriodColumns_OnCreateAndOnAnUpdateOfAnOpenRow()
     {
         var first = IpRenewalSamples.Period(4, through: 6);
-        (await Writer().WriteAsync(first, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
+        (await Writer().WriteFreshAsync(first, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Written);
 
         var row = _renewals[IdOf(4)];
         row.GetAttributeValue<DateTime>("sprk_duedate").Should().Be(first.DueDate.ToDateTime(TimeOnly.MinValue));
@@ -27,7 +27,7 @@ public sealed partial class IpRenewalPeriodWriterTests
         IpRenewalPeriodWriter.EngineColumns.Should().Contain("sprk_designitemid");
 
         var moved = IpRenewalSamples.Period(4, through: 5, due: new NodaTime.LocalDate(2026, 9, 1));
-        (await Writer().WriteAsync(moved, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
+        (await Writer().WriteFreshAsync(moved, CancellationToken.None)).Outcome.Should().Be(IpRenewalWriteOutcome.Updated);
 
         row = _renewals[IdOf(4)];
         row.GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 9, 1));

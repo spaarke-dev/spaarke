@@ -85,7 +85,7 @@ internal static class IpRenewalCompletionCodes
     /// <summary>IP has no renewal row of the period.</summary>
     internal const string RenewalMissing = "rules.ip_completion.renewal_missing";
 
-    /// <summary>IP's row of the period is not one this application created for this right and period.</summary>
+    /// <summary>IP's row of the period is not one this application created for this right and period, or its outcome is a value this version does not know.</summary>
     internal const string RenewalUntrusted = "rules.ip_completion.renewal_untrusted";
 
     /// <summary>IP's row of the period could not be read: raise it again.</summary>

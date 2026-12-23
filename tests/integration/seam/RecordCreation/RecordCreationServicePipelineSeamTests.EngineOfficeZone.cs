@@ -62,8 +62,8 @@ public sealed partial class RecordCreationServicePipelineSeamTests
             Intents = [OfficeZoneTask("auto", ContentGate.Auto), OfficeZoneTask("held", ContentGate.Confirm)],
             Diagnostics = [],
         };
-        var executor = new PlanExecutor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), Creator(TheSourceActionNames(ActionInternalContact)),
-            GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        var executor = Sprk.Bff.Api.Tests.Services.Rules.Execution.Core.RenewalGuards.Executor(
+            new OutcomeHandlerRegistry([new CreateTaskHandler()]), Creator(TheSourceActionNames(ActionInternalContact)));
         return await executor.ExecuteAsync(
             new PlanExecutionRequest(OfficeZoneRun, ParentEvent, Guid.Parse("a0130000-0000-4000-8000-0000000411b1"), null, "2027.Q1-full-draft",
                 "settings-1", FixedCorrelation, plan, OfficeZones: zones),

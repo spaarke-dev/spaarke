@@ -30,6 +30,9 @@ internal static class RulesReleaseFiles
 
     private static readonly Lazy<string> Root = new(FindRoot);
 
+    /// <summary>The folder of every committed release.</summary>
+    public static string ReleasesFolder => Path.GetDirectoryName(Root.Value)!;
+
     public static byte[] OnDiskBundle { get; } = File.ReadAllBytes(Path.Combine(Root.Value, "bundle.json"));
 
     public static byte[] Manifest { get; } = File.ReadAllBytes(Path.Combine(Root.Value, "manifest.json"));
@@ -116,10 +119,14 @@ internal static class RulesReleaseFiles
         WithRule(ruleKey, rule => rule["cycle"]!["paidOtherChannelBeforeServiceStart"] = true);
 
     /// <summary>The committed release with <paramref name="edit"/> applied to the named rule, under the same release id with its own manifest.</summary>
-    public static (byte[] Bundle, byte[] Manifest) WithRule(string ruleKey, Action<JsonObject> edit)
+    public static (byte[] Bundle, byte[] Manifest) WithRule(string ruleKey, Action<JsonObject> edit) => WithRules([ruleKey], edit);
+
+    /// <summary><see cref="WithRule"/> with the one <paramref name="edit"/> applied to each named rule.</summary>
+    public static (byte[] Bundle, byte[] Manifest) WithRules(IReadOnlyList<string> ruleKeys, Action<JsonObject> edit)
     {
         var artifacts = JsonNode.Parse(CanonicalBundle)!["artifacts"]!.AsArray();
-        edit(artifacts.Single(a => a!["kind"]!.GetValue<string>() == "rule" && a["content"]!["ruleKey"]!.GetValue<string>() == ruleKey)!["content"]!.AsObject());
+        foreach (var ruleKey in ruleKeys)
+            edit(artifacts.Single(a => a!["kind"]!.GetValue<string>() == "rule" && a["content"]!["ruleKey"]!.GetValue<string>() == ruleKey)!["content"]!.AsObject());
         return Release(artifacts.Select(a => (a!["kind"]!.GetValue<string>(), a["path"]!.GetValue<string>(), a["content"]!)).ToList());
     }
 

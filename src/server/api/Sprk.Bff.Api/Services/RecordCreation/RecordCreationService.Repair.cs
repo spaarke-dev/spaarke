@@ -285,6 +285,14 @@ internal sealed partial class RecordCreationService
                 : Outcome(RecordRepairStatus.Skipped, lockRefusal.RefusalCode);
         }
 
+        // "Last changed by" (ruling 1): Repair is no person's change. It fills empty columns only, so a watched column of a right in the patch
+        // is always a real change, and the name is cleared in the same write.
+        if (string.Equals(table, Sprk.Bff.Api.Services.Ip.IpFamilyInvariant.RightTable, StringComparison.OrdinalIgnoreCase)
+            && patch.Keys.Any(Sprk.Bff.Api.Services.Ip.IpKeyChangePerson.WatchedColumns.Contains))
+        {
+            Sprk.Bff.Api.Services.Ip.IpKeyChangePerson.Clear(patch);
+        }
+
         var ownerWritten = patch.ContainsKey(OwnerColumn);
         var plannedOwner = ownerWritten ? patch[OwnerColumn] as EntityReference : null;
         try

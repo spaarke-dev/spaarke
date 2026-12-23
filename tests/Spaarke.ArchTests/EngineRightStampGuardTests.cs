@@ -233,6 +233,7 @@ public class EngineRightStampGuardTests
         "Services/Rules/Execution/EngineEventColumns.cs",
         "Services/Rules/Execution/EngineEventCreator.cs",
         "Services/Rules/Execution/EngineRowSeal.cs", // task 405h: one of the values the seal covers; read to check the row, never written
+        "Services/Rules/Execution/Core/RenewalPeriodTaskGuard.cs", // task 405n: finds a period's Tasks by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
         "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
         "Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs",
@@ -464,7 +465,29 @@ public class EngineRightStampGuardTests
         typeof(EngineRenewalTaskConfirmation), typeof(IpRenewalCompletionIntake),
         typeof(Sprk.Bff.Api.Services.Rules.Evaluation.EngineOpenBlockReader),
         typeof(RecalculationService),
+        typeof(Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard), // task 405n: in the one method PeriodTaskLookUp names
     ];
+
+    /// <summary>
+    /// The one method of <c>RenewalPeriodTaskGuard</c> that reads a row's right (uac-r2 2026-12-22). Reason: before a renewal Task is created, a row counts as the
+    /// Task the period already has only when this application created it for nobody, it is verified and it is about this right. It reads, and answers ids only.
+    /// </summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig PeriodTaskLookUp = IpCloseWriterCallSiteGuardTests.Sig(
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindAsync",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "Spaarke.Rules.Plans.CreateTaskIntent", "System.Threading.CancellationToken");
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-22), 405h: the period Task look-up asks the shared check and reads the right in one method, pinned by its full signature")]
+    public void ThePeriodTaskLookUp_ReadsTheRightInOneMethod()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+        var references = IpCloseWriterCallSiteGuardTests.References(module).Where(r => r.Outer == PeriodTaskLookUp.Type).ToList();
+        List<string> Askers(Type target, params string[] names) =>
+            references.Where(r => r.TargetType == target.FullName && names.Contains(r.TargetName)).Select(r => r.Source).Distinct().ToList();
+
+        Assert.Equal([PeriodTaskLookUp.ToString()], Askers(typeof(EngineRowSeal), nameof(EngineRowSeal.Verify), nameof(EngineRowSeal.VerifyAndLog)));
+        Assert.Equal([PeriodTaskLookUp.ToString()], Askers(typeof(VerifiedEngineRow), "get_" + nameof(VerifiedEngineRow.RightId)));
+        Assert.Empty(Askers(typeof(EngineEventColumns), nameof(EngineEventColumns.StillNames), nameof(EngineEventColumns.ReadEngineRight)));
+    }
 
     [Fact(DisplayName = "405b, 408b B1, 405h: only the reviewed types read an engine row's right from the row (IL)")]
     public void OnlyTheReviewedTypes_ReadTheRowsRight()

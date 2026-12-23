@@ -10,7 +10,8 @@ namespace Spaarke.ArchTests;
 /// the caller. So a column the stage change sets (<see cref="IpStageChange.StageChangeColumns"/>) may be field-secured (<c>IsSecured</c> = 1) only while
 /// both writes exist behind the caller's record-rights check and take its result. That is read from the compiled code
 /// (<see cref="IpStageChangeAppWriteGuardTests.WritesRequireTheCallerRecordRightsCheck()"/>), never stated here. The column set itself is pinned (a
-/// column added to it is re-reviewed here). Verified in DEV 2026-12-09 (read-only metadata): all 8 are <c>IsSecured</c> false.
+/// column added to it is re-reviewed here). Verified in DEV 2026-12-09 (read-only metadata): the first 8 are <c>IsSecured</c> false;
+/// the ninth, <c>sprk_keychangebyid</c> (who made the change, <see cref="IpKeyChangePerson"/>), is set by the server from its own check.
 /// Enforced by: this guard (<c>Spaarke.ArchTests</c>, Stop hook and CI).
 /// </summary>
 /// <remarks>
@@ -25,7 +26,7 @@ public class IpStageChangeFieldSecurityGuardTests
     private static readonly string[] ExpectedColumns =
     [
         "sprk_stageid", "sprk_closedreasonid", "sprk_lifecycle", "sprk_st27state", "sprk_st27stage",
-        "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon",
+        "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon", "sprk_keychangebyid",
     ];
 
     /// <summary>The columns the live step secures in one run.</summary>
@@ -38,7 +39,7 @@ public class IpStageChangeFieldSecurityGuardTests
     private static string IpRightEntityXml =>
         Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", "sprk_ipright", "Entity.xml");
 
-    [Fact(DisplayName = "IP stage change: the column set is exactly the 8 reviewed columns (a change is re-reviewed for field security)")]
+    [Fact(DisplayName = "IP stage change: the column set is exactly the 9 reviewed columns (a change is re-reviewed for field security)")]
     public void TheStageChangeColumnSetIsPinned()
     {
         Assert.Equal(ExpectedColumns.OrderBy(c => c, StringComparer.Ordinal), IpStageChange.StageChangeColumns.OrderBy(c => c, StringComparer.Ordinal));
@@ -82,12 +83,12 @@ public class IpStageChangeFieldSecurityGuardTests
     [Fact(DisplayName = "IP stage change field security control (must fire): the scan fails when the right's source lacks a stage-change column, or points at a copy without it")]
     public void ScanFailsWhenAGuardedColumnIsMissing()
     {
-        // The real file defines all eight (the guard test above); a copy without sprk_stageid reports it.
+        // The real file defines all nine (the guard test above); a copy without sprk_stageid reports it.
         Assert.Empty(MissingColumns(File.ReadAllText(IpRightEntityXml), ExpectedColumns));
         var without = File.ReadAllText(IpRightEntityXml).Replace("sprk_stageid", "sprk_renamedstage", StringComparison.Ordinal);
         Assert.Equal(["sprk_stageid"], MissingColumns(without, ExpectedColumns));
 
-        // The same scan, pointed at a file that holds none of them (an empty entity), reports all eight; and an unsecured copy of the real file is clean.
+        // The same scan, pointed at a file that holds none of them (an empty entity), reports all nine; and an unsecured copy of the real file is clean.
         Assert.Equal(ExpectedColumns.OrderBy(c => c, StringComparer.Ordinal), MissingColumns(EntityXml(("sprk_applicationnumber", 0)), ExpectedColumns).OrderBy(c => c, StringComparer.Ordinal));
         Assert.Empty(SecuredColumns(File.ReadAllText(IpRightEntityXml), ExpectedColumns));
     }

@@ -61,7 +61,8 @@ public sealed class IpRenewalStandingRulesTests
         ["family monitor only"] = (Facts(right: PayAuto, familyScope: IpFactCodes.RenewalScopeMonitorOnly), null, null, IpRenewalDecisionRules.NoStandingDecisionCode),
         ["scope off"] = (Facts(right: PayAuto, rightScope: IpFactCodes.RenewalScopeOff), null, null, IpRenewalDecisionRules.ScopeOffCode),
         ["family scope off"] = (Facts(right: PayAuto, familyScope: IpFactCodes.RenewalScopeOff), null, null, IpRenewalDecisionRules.ScopeOffCode),
-        ["an unknown scope is Off"] = (Facts(right: PayAuto, rightScope: 7), null, null, IpRenewalDecisionRules.ScopeOffCode),
+        ["an unknown scope"] = (Facts(right: PayAuto, rightScope: 7), null, null, IpRenewalDecisionRules.ScopeUnknownCode),
+        ["an unknown family scope"] = (Facts(right: PayAuto, familyScope: 7), null, null, IpRenewalDecisionRules.ScopeUnknownCode),
         ["the right's scope beats the family's"] = (Facts(right: PayAuto, rightScope: IpFactCodes.RenewalScopeEngineManaged, familyScope: IpFactCodes.RenewalScopeOff), IpRenewalDecisionKey.PayAuto, "RIGHT", IpRenewalDecisionRules.WrittenCode),
     };
 

@@ -22,6 +22,7 @@
  */
 
 import * as React from "react";
+import { MessageBar, MessageBarBody } from "@fluentui/react-components";
 import { CertificateRegular } from "@fluentui/react-icons";
 import type {
   SectionRegistration,
@@ -46,16 +47,21 @@ export const IP_CREATE_WIZARD_NAME = "sprk_createiprightwizard";
  * "New": open the IP create wizard the way `WorkspaceGrid.openCreateWizard` opens the matter
  * wizard. `navigateToWebResourceSurfaceAsync` opens in-app when the Console's host supports the
  * wizard and falls back to a `navigateTo(webresource)` dialog otherwise.
+ *
+ * Never rejects. Resolves `false` when the wizard could not be opened (runtime config not initialised, no host to open
+ * it in, or a dialog failure) so the section can say so. A cancelled wizard, or one already open, is not a failure.
  */
-export async function openIpCreateWizard(): Promise<void> {
+export async function openIpCreateWizard(): Promise<boolean> {
   try {
-    await navigateToWebResourceSurfaceAsync({
+    const outcome = await navigateToWebResourceSurfaceAsync({
       webresourceName: IP_CREATE_WIZARD_NAME,
       data: `bffBaseUrl=${encodeURIComponent(getBffBaseUrl())}`,
       title: "Create New IP Right",
     });
-  } catch {
-    // getBffBaseUrl() throws before runtime config is initialised: nothing opens (as the matter wizard).
+    return outcome.failed !== true && (outcome.launched || outcome.busy === true);
+  } catch (err) {
+    console.error("[ip.registration] the IP create wizard could not be opened", err);
+    return false;
   }
 }
 
@@ -70,13 +76,33 @@ const IpSectionContent: React.FC<{
   availableViews?: string[];
 }> = ({ configId, pageSize, availableViews }) => {
   const [refreshSignal, setRefreshSignal] = React.useState(0);
+  const [openFailed, setOpenFailed] = React.useState(false);
   const onCreateNew = React.useCallback((): void => {
-    void openIpCreateWizard().then(() => setRefreshSignal(n => n + 1));
+    setOpenFailed(false);
+    void openIpCreateWizard().then(opened => {
+      setOpenFailed(!opened);
+      setRefreshSignal(n => n + 1);
+    });
   }, []);
-  return React.createElement(DataverseEntityViewWidget, {
-    data: { configId, pageSize, availableViews, onCreateNew, refreshSignal },
-    widgetType: "ip-list",
-  });
+  return React.createElement(
+    React.Fragment,
+    null,
+    openFailed
+      ? React.createElement(
+          MessageBar,
+          { intent: "error", layout: "multiline" },
+          React.createElement(
+            MessageBarBody,
+            null,
+            "The New IP Right form could not be opened. Reload the page and try again."
+          )
+        )
+      : null,
+    React.createElement(DataverseEntityViewWidget, {
+      data: { configId, pageSize, availableViews, onCreateNew, refreshSignal },
+      widgetType: "ip-list",
+    })
+  );
 };
 
 export const ipRegistration: SectionRegistration = {

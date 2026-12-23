@@ -147,7 +147,7 @@ public sealed class PlanExecutorOfficeZoneTests
     {
         var logger = new CapturingLogger();
         var store = new ClaimStore();
-        var executor = new PlanExecutor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), store, GateSettings.None, logger);
+        var executor = RenewalGuards.Executor(new OutcomeHandlerRegistry([new CreateTaskHandler()]), store, GateSettings.None, logger);
         var plan = Plan(["EPO 2027.1", "USPTO 2027.1"], Task("rolled", rolls: ["USPTO"]), Task("unrolled"));
 
         (await executor.ExecuteAsync(Request(plan, Zones), CancellationToken.None)).State.Should().Be(PlanExecutionState.Executed);

@@ -303,7 +303,7 @@ For a due or grace Task, switch on, after the caller's Write check and the origi
 |---|---|---|
 | unreadable | 503 `renewal_state_unavailable` | the same; Abandoned keeps `renewal_decision_required` |
 | absent | 409 `renewal_missing` | closes; IP is not told; the answer has `renewalRecordNeedsCorrection: true` |
-| there, but not the engine's own row of this right and period | 409 `renewal_untrusted` | as absent |
+| there, but not the engine's own row of this right and period, or its outcome is a value this version does not know | 409 `renewal_untrusted` | as absent |
 | unpaid | closes, and IP is told | closes; IP is not told |
 | paid | closes: no record, no W5 call; the Action is recorded once; the answer has `renewalAlreadyPaid: true` | 409 `renewal_already_paid` |
 
@@ -534,7 +534,7 @@ Dataverse itself.
 | contract major version 1 | `contract_unsupported` |
 | no design item | `design_item_unsupported` |
 | the renewal id is IP's own id of (right, period) | `renewal_mismatch` |
-| IP's own row of the period can be read, exists, and is this application's own row of this right and period | `renewal_unavailable` (Unavailable); `renewal_missing`; `renewal_untrusted` |
+| IP's own row of the period can be read, exists, and is this application's own row of this right and period | `renewal_unavailable` (Unavailable); `renewal_missing`; `renewal_untrusted` (also when its outcome is a value this version does not know) |
 | that row holds an outcome other than On hold | `period_not_recorded` |
 | Completed: the outcome is Paid or Paid by another channel | `period_not_paid` |
 | LapseInstructed and Lapsed: the outcome is Abandoned | `period_paid` when it is paid; `period_not_abandoned` for any other |
@@ -596,7 +596,7 @@ IP, nothing is recorded for it, and its own payment completes it. W3's answer st
 |---|---|
 | paid by another channel | the Completed Action is recorded |
 | any other outcome, or none | W3's answer; nothing recorded; `rules.renewal.not_paid_elsewhere` is logged |
-| missing; not this application's own row of the right and period | W3's answer; nothing recorded; `rules.renewal.row_missing` or `rules.renewal.row_untrusted` is logged |
+| missing; not this application's own row of the right and period, or its outcome is a value this version does not know | W3's answer; nothing recorded; `rules.renewal.row_missing` or `rules.renewal.row_untrusted` is logged |
 | cannot be read | retried, `rules.renewal.row_unavailable` |
 
 The recorder is the intent's id, so a redelivery resumes its own claim. A fault is retried; on the final delivery, a queue fault included, the effect is still owed (`OutcomeApplyResult.StillOwed`): the rest of the plan runs, the intent's claim is released, the run

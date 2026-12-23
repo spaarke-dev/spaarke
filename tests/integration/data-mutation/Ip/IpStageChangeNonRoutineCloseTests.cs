@@ -201,6 +201,8 @@ public sealed class IpStageChangeNonRoutineCloseTests
         update.Target.GetAttributeValue<OptionSetValue>("sprk_st27state").Value.Should().Be((int)NotActive, "the state of a Closed right comes from its reason");
         update.Target.Attributes.Keys.Should().BeEquivalentTo(IpStageChange.NonRoutineCloseColumns,
             "condition 3: the writer sets the fixed column set only, built server-side");
+        update.Target.GetAttributeValue<EntityReference>(IpKeyChangePerson.Column).Should().Be(new EntityReference("systemuser", ActingUser),
+            "the right's update names the checked caller, not the writer identity");
 
         var create = transaction.Requests.OfType<CreateRequest>().Should().ContainSingle().Subject;
         create.Target.LogicalName.Should().Be("sprk_decisionrecord");
@@ -227,15 +229,17 @@ public sealed class IpStageChangeNonRoutineCloseTests
     [Fact]
     public void TheCloseUpdate_SetsOnlyStageChangeColumns_AndNoOwnerStateOrAccessColumn()
     {
-        var update = IpStageChange.BuildCloseUpdate(RightId, "7", IpStageChange.StatusFields(
+        var fields = IpStageChange.StatusFields(
             new IpStatusRules.IpStage(ClosedStage, "CLOSED", Patent, Closed, Unspecified, 659490005),
             new IpStatusRules.IpClosedReason(Abandoned, "ABANDONED", true, NotActive, false),
-            new IpStatusRules.Derived(Closed, NotActive, null)));
+            new IpStatusRules.Derived(Closed, NotActive, null));
+        IpKeyChangePerson.Set(fields, ActingUser);
+        var update = IpStageChange.BuildCloseUpdate(RightId, "7", fields);
 
         IpStageChange.NonRoutineCloseColumns.Should().BeSubsetOf(IpStageChange.StageChangeColumns);
         IpStageChange.StageChangeColumns.Should().BeEquivalentTo(
             ["sprk_stageid", "sprk_closedreasonid", "sprk_lifecycle", "sprk_st27state", "sprk_st27stage",
-             "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon"]);
+             "sprk_approvedbyuserid", "sprk_approvedbycontactid", "sprk_approvedtofileon", "sprk_keychangebyid"]);
         update.Target.Attributes.Keys.Should().BeEquivalentTo(IpStageChange.NonRoutineCloseColumns);
         update.Target["sprk_st27stage"].Should().BeNull("a cleared column is a null attribute here (the SDK's clear), never a DBNull");
         foreach (var forbidden in new[] { "ownerid", "owninguser", "owningteam", "owningbusinessunit", "statecode", "statuscode", "sprk_issecure" })

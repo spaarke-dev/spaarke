@@ -455,7 +455,7 @@ public sealed class IpRenewalCompletionIntakeTests
     [InlineData(IpFactCodes.OutcomeAbandoned, "period_not_paid", null)]
     [InlineData(100000004L, "period_not_paid", "period_not_abandoned")] // Cancelled
     [InlineData(IpFactCodes.OutcomeOnHold, "period_not_recorded", "period_not_recorded")]
-    [InlineData(100000009L, "period_not_paid", "period_not_abandoned")] // a value this code does not know
+    [InlineData(100000009L, "renewal_untrusted", "renewal_untrusted")] // a value this code does not know
     public async Task EachKind_AcceptsItsOutcomes(long? outcome, string? completed, string? lapse)
     {
         foreach (var kind in Enum.GetValues<IpRenewalOutcomeKind>())
@@ -866,7 +866,7 @@ public sealed class IpRenewalCompletionIntakeTests
         (await RaiseAsync(Raise())).Code.Should().Be(IpRenewalCompletionCodes.RenewalUnavailable, "a time-out that is not the caller's is a fault");
     }
 
-    [Theory(DisplayName = "405b part 2: of IP's data a raise reads the period's own row, nine columns, and for Lapsed alone the right's lifecycle; nothing else")]
+    [Theory(DisplayName = "405b part 2: of IP's data a raise reads the period's own row, eleven columns, and for Lapsed alone the right's lifecycle; nothing else")]
     [InlineData(nameof(IpRenewalOutcomeKind.Completed))]
     [InlineData(nameof(IpRenewalOutcomeKind.LapseInstructed))]
     [InlineData(nameof(IpRenewalOutcomeKind.Lapsed))]
@@ -878,7 +878,7 @@ public sealed class IpRenewalCompletionIntakeTests
         await RaiseAsync(Raise(kind));
 
         var row = (IpRenewalPeriodWriter.Table, IpRenewalRowId.RowIdOf(Right, null, N),
-            "createdby,createdonbehalfby,sprk_decidedon,sprk_designitemid,sprk_duedate,sprk_officetimezone,sprk_outcome,sprk_paidon,sprk_rightid");
+            "createdby,createdonbehalfby,sprk_decidedon,sprk_designitemid,sprk_duedate,sprk_officetimezone,sprk_outcome,sprk_paidon,sprk_periodnumber,sprk_periodscovered,sprk_rightid");
         _ip.Reads.Should().Equal(kind == IpRenewalOutcomeKind.Lapsed ? [row, ("sprk_ipright", Right, "sprk_lifecycle")] : [row]);
     }
 

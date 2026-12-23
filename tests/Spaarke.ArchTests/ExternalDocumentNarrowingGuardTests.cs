@@ -1987,6 +1987,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Workspace.TodoRegardingBuilder::DecisionRecordRegardingLookupByEntity"] = new(
                 ["sprk_ipright"],
                 "Task 023 c4: the Decision Record's subject lookups name the IP right (server-written only); a regarding write map, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Ip.IpKeyChangePerson::WatchedColumns"] = new(
+                ["sprk_ipright"],
+                "Last changed by: the right's columns whose change names the person (its key columns are looked up by the right's table); a list of columns, not an external-visibility map."),
         };
 
     /// <summary>One exempt member: the exact Never tables it may name, and why it is not an external-visibility map.</summary>

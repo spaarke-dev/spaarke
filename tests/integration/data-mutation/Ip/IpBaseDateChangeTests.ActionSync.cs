@@ -127,7 +127,8 @@ public sealed partial class IpBaseDateChangeTests
         right.Target.Id.Should().Be(RightId);
         right.ConcurrencyBehavior.Should().Be(ConcurrencyBehavior.IfRowVersionMatches, "the right's write stays conditional on the version read");
         right.Target.RowVersion.Should().Be("7");
-        right.Target.Attributes.Keys.Should().BeEquivalentTo([column]);
+        right.Target.Attributes.Keys.Should().BeEquivalentTo([column, IpKeyChangePerson.Column]);
+        right.Target[IpKeyChangePerson.Column].Should().Be(new EntityReference("systemuser", ActingUser), "the right's own update names the checked caller");
         right.Target[column].Should().Be(expected);
 
         // uac-r2 constraints 1 and 2: the Action's base date is the value written to the right, and it is the ONLY column of the update.

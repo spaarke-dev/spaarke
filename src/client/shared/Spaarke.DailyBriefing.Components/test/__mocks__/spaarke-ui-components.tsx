@@ -232,7 +232,9 @@ export const navigateToWebResourceSurfaceAsync: (params: {
   webresourceName: string;
   data: string;
   title?: string;
-}) => Promise<{ launched: boolean }> = async () => ({ launched: false });
+}) => Promise<{ launched: boolean; cancelled?: boolean; failed?: boolean; busy?: boolean }> = async () => ({
+  launched: false,
+});
 // `openInvoiceReview` (ontology task 175): the Worklist's billing-item opener, passed through by `worklist.registration.ts`; inert here.
 export const openInvoiceReview: (...args: unknown[]) => Promise<void> = async () => undefined;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

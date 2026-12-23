@@ -107,22 +107,24 @@ public class IpFactSourceRowMappingTests
     }
 
     [Fact]
-    public async Task RenewalRows_MapTheirIdCreatorOnBehalfOfAndPeriodsCovered_IntoTheRenewalHistory()
+    public async Task RenewalRows_MapTheirIdCreatorOnBehalfOfDesignItemAndPeriodsCovered_IntoTheRenewalHistory()
     {
-        // Task 063 (uac-r2 pass 1 F2): the fact source selects the row id, createdby, createdonbehalfby and sprk_periodscovered, and the read
-        // model judges them as W3 does. A W3 row at the id of period 3 (stored number edited to 9) paid as a block of 2 records through 4; a
-        // row created on a person's behalf (period 20) and a row a person created (period 30) count for nothing. Each column, unmapped, moves
-        // a number below.
+        // Task 063 (uac-r2 pass 1 F2): the fact source selects the row id and the columns the history is judged by. A W3 row of period 3 paid as a
+        // block of 2 records through 4; a row a person created (period 30) and a design item's row (period 20) change nothing. Each column,
+        // unmapped, moves a number below or makes the history unreadable.
         var scenario = new IpFactsScenario();
         var w = scenario.World;
         var me = InMemoryEntityWorld.ApplicationIdentity;
         var person = Guid.Parse("a0630000-0000-4000-8000-0000000000d1");
         var right = InMemoryEntityWorld.Ref("sprk_ipright", IpFactsScenario.Open);
         w.Add("sprk_iprenewal", IpRenewalRowId.RowIdOf(IpFactsScenario.Open, null, 3), ("sprk_rightid", right),
-            ("sprk_periodnumber", 9), ("sprk_periodscovered", 2), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)),
+            ("sprk_periodnumber", 3), ("sprk_periodscovered", 2), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)),
             ("sprk_paidon", InMemoryEntityWorld.Day("2026-10-05")), ("createdby", InMemoryEntityWorld.Ref("systemuser", me)));
-        w.Add("sprk_iprenewal", Guid.NewGuid(), ("sprk_rightid", right), ("sprk_periodnumber", 20), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)),
-            ("createdby", InMemoryEntityWorld.Ref("systemuser", me)), ("createdonbehalfby", InMemoryEntityWorld.Ref("systemuser", person)));
+        var item = Guid.NewGuid();
+        w.Add("sprk_iprenewal", IpRenewalRowId.RowIdOf(IpFactsScenario.Open, item, 20), ("sprk_rightid", right), ("sprk_periodnumber", 20),
+            ("sprk_designitemid", InMemoryEntityWorld.Ref("sprk_ipdesignitem", item)), ("sprk_outcome", InMemoryEntityWorld.Opt(100000000)),
+            ("createdby", InMemoryEntityWorld.Ref("systemuser", me)));
+        w.Add("systemuser", person);
         w.Add("sprk_iprenewal", Guid.NewGuid(), ("sprk_rightid", right), ("sprk_periodnumber", 30),
             ("createdby", InMemoryEntityWorld.Ref("systemuser", person)));
         var source = new IpFactSource(w.Entities.Object, new CallerRecordAccessProbeDouble(),
@@ -132,10 +134,13 @@ public class IpFactSourceRowMappingTests
         var doc = (await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun())).Document!.Value;
 
         var renewal = doc.GetProperty("renewal");
-        renewal.GetProperty("lastRecordedPeriod").GetInt32().Should().Be(4, "period 3 from the row's id (not its stored 9), through sprk_periodscovered 2");
+        renewal.GetProperty("lastRecordedPeriod").GetInt32().Should().Be(4, "period 3, through sprk_periodscovered 2");
         renewal.GetProperty("lastPaidPeriod").GetInt32().Should().Be(4);
         renewal.GetProperty("openPeriodNumber").ValueKind.Should().Be(JsonValueKind.Null, "the person's row at period 30 is not an open period");
-        IpFactSource.RenewalColumns.Should().Contain(["sprk_periodscovered", "createdby", "createdonbehalfby"]);
+
+        // The same row on a person's behalf: createdonbehalfby is mapped too.
+        w.Row("sprk_iprenewal", IpRenewalRowId.RowIdOf(IpFactsScenario.Open, null, 3))["createdonbehalfby"] = InMemoryEntityWorld.Ref("systemuser", person);
+        (await source.ReadAsync(IpFactsScenario.Open, Now, FactCaller.ForBackgroundRun())).Document!.Value.TryGetProperty("renewal", out _).Should().BeFalse();
     }
 
     [Fact]

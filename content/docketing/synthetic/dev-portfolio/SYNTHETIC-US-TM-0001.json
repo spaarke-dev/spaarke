@@ -112,7 +112,8 @@
     "code": "ASK",
     "source": "DEFAULT",
     "fromPeriod": null,
-    "serviceStartDate": null
+    "serviceStartDate": null,
+    "belowFromPeriod": null
   },
   "renewalScope": {
     "code": "ENGINE_MANAGED",

@@ -71,6 +71,32 @@ public sealed class EngineEventWriterConcurrencyTests
         await act.Should().ThrowAsync<InvalidOperationException>("only a deleted row is NotFound; a denied or transient write is a fault");
     }
 
+    [Theory(DisplayName = "405n: an update that names the version it was decided on writes only to that version; another one is a conflict with nothing written and no second try; without one it is as before")]
+    [InlineData("41", false)]
+    [InlineData("42", true)]
+    [InlineData(null, true)]
+    public async Task AnExpectedVersion_DecidesTheWrite(string? expected, bool written)
+    {
+        var writes = new List<string>();
+        var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([EngineRow()]));
+        dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(EngineEventColumns.Table, Row, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid _, string version, Dictionary<string, object> _, CancellationToken _) =>
+            {
+                writes.Add(version);
+                return Task.CompletedTask;
+            });
+        var writer = new EngineEventWriter(dataverse.Object, FailClosedManualValueGuard.Instance, NullLogger<EngineEventWriter>.Instance);
+
+        var result = await writer.UpdateAsync(Route,
+            new EngineEventUpdate(Row, Stamp) { FinalDueDate = new DateOnly(2027, 6, 30), ExpectedRowVersion = expected }, CancellationToken.None);
+
+        writes.Should().Equal(written ? ["42"] : Array.Empty<string>());
+        (result.Outcome, result.ReasonCode).Should().Be(written
+            ? (EngineEventWriteOutcome.Written, null) : (EngineEventWriteOutcome.Conflict, EngineEventWriter.RowChangedCode));
+    }
+
     private static async Task<EngineEventWriteResult> WriteWhenTheUpdateThrows(Exception failure)
     {
         var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);

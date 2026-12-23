@@ -50,10 +50,11 @@ public class IpRenewalSettledColumnsFieldSecurityGuardTests
         [RowType + ".CreatedOnBehalfBy"] = ["sprk_iprenewal.createdonbehalfby"],
         [RowType + ".RightId"] = ["sprk_iprenewal.sprk_rightid"],
         [RowType + ".DesignItemId"] = ["sprk_iprenewal.sprk_designitemid"],
+        [RowType + ".PeriodNumber"] = ["sprk_iprenewal.sprk_periodnumber"],
         [RightType + ".Active"] = ["sprk_ipright.statecode"],
     };
 
-    private static readonly string[] LoadedButNotRead = ["sprk_iprenewal.sprk_periodnumber", "sprk_iprenewal.sprk_periodscovered"];
+    private static readonly string[] LoadedButNotRead = ["sprk_iprenewal.sprk_periodscovered"];
 
     private static string ExpectedListPath => Path.Combine(SourceScan.RepoRoot, "scripts", "common", "IpRenewalExpectedSecuredColumns.psd1");
 
