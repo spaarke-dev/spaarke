@@ -32,7 +32,7 @@ So the host needs its own owner, and its first user is AI work, not rules work.
 | Parallel AI steps then a join; durable timers; volume above the runner's cap | **This host** |
 | One heavy checkpointed batch, or a custom runtime | Container Apps Job |
 
-Rules engine builds and previews stay in their own job. They are not moved here.
+Rules engine builds and previews stay in their own job. **The rules engine is not a first user, and its volumes must not be used to justify this host** (rules-engine-r1, 2026-12-23).
 
 ## 4. Goal and non-goals
 
@@ -79,11 +79,23 @@ Build starts when one of these is true:
 
 | Project | Agreement needed |
 |---|---|
-| rules-engine-r1 | Gives up ownership of the host; stays a reviewer; says if a later need for timers or parallel work appears |
+| rules-engine-r1 | **Answered 2026-12-23:** no objection to the host moving out; no planned need for it; will review this design. Moving ownership is the owner's decision. A multi-step approval with escalation timers would change its need; none is planned in its R1 |
 | consolidation-r1 | Owns the contract; finishes 063 first, so both hosts are tested against the same contract |
 | mcp-r2 / r3 | No tool change: start, status and results stay as they are |
 | uac-r2 | Reviews identity and "on behalf of" for steps that return to the BFF |
 | provisioning-r1 | Adds the resource to customer environments when Phase 1 is approved |
+
+### 8.1 What the rules engine would need, if it ever moved here
+
+From its reply of 2026-12-23. Not a commitment, and the figures are provisional.
+- **Volume:** up to about 95,000 rights per preview (target 15 minutes) and 221,250 to 442,500 Tasks per docket build (target 8 hours).
+- **Identity:** its own per customer environment, read-only on named tables and columns; the BFF writes the Tasks.
+- **Data:** ids and codes only in history, queues, logs and dead letters; results in a private container, kept 30 days (previews) or 90 days (builds).
+- **Progress:** steps only. Counts or timings per part could reveal restricted records.
+- **Control:** started only through an administrator-checked BFF route; stops between chunks; resumes without duplicates; limits its write rate and pauses when throttled.
+- **Approval waits:** days, as stored state.
+
+The data and progress rules are good defaults for every workflow on this host.
 
 ## 9. Reuse check (CLAUDE.md §11)
 
