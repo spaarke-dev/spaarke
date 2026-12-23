@@ -31,6 +31,8 @@ namespace Sprk.Bff.Api.Tests.Domain.Ai;
 /// </remarks>
 public sealed class DeliverToIndexNodeExecutorIndexJobTests
 {
+    private const string ConfiguredIndex = "configured-files-index";
+
     private readonly Mock<JobSubmissionService> _jobSubmissionMock;
     private readonly DeliverToIndexNodeExecutor _executor;
 
@@ -52,6 +54,7 @@ public sealed class DeliverToIndexNodeExecutorIndexJobTests
         _executor = new DeliverToIndexNodeExecutor(
             Mock.Of<ITemplateEngine>(),
             _jobSubmissionMock.Object,
+            new SearchIndexNameResolver(Options.Create(new AiSearchOptions { KnowledgeIndexName = ConfiguredIndex })),
             Mock.Of<ILogger<DeliverToIndexNodeExecutor>>());
     }
 
@@ -121,6 +124,26 @@ public sealed class DeliverToIndexNodeExecutorIndexJobTests
         var payload = DeserializePayload(capturedJob);
         payload.DriveId.Should().Be("drive-playbook");
         payload.ItemId.Should().Be("item-playbook");
+    }
+
+    /// <summary>GitHub #2539: the file goes to the one configured index, so that is the index the node reports, whatever an
+    /// older node's config names, and a node that names none is valid.</summary>
+    [Theory]
+    [InlineData(@"{""indexName"":""knowledge""}")]
+    [InlineData(@"{""indexName"":""{{run.id}}""}")]
+    [InlineData("{}")]
+    public async Task ExecuteAsync_ReportsTheConfiguredIndex_NotTheOneTheNodeNames(string configJson)
+    {
+        _jobSubmissionMock
+            .Setup(s => s.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var result = await _executor.ExecuteAsync(CreateContext(configJson), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        result.TextContent.Should().Be($"RAG indexing queued for playbook-doc.pdf (index: {ConfiguredIndex})");
+        result.StructuredData!.Value.GetProperty("indexName").GetString().Should().Be(ConfiguredIndex);
+        _executor.GetConfigSchema().Fields.Single(f => f.Name == "indexName").Required.Should().BeFalse();
     }
 
     [Fact]
