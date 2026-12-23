@@ -12,8 +12,9 @@
     can never turn the gate off.
 
 .PARAMETER FailedTest
-    TRX test names that failed both passes. A [Theory] row carries its arguments,
-    e.g. "Ns.Class.Method(x: 1)"; an entry "Ns.Class.Method" covers every row.
+    Method names (Namespace.Class.Method, as unit-test-verdict.ps1 reads them from the TRX
+    TestDefinitions) that failed both passes. A name with theory arguments,
+    "Ns.Class.Method(x: 1)", is also matched by the entry "Ns.Class.Method".
 
 .OUTPUTS
     A hashtable: Blocking (string[]), Known (objects with Test and Issue).
@@ -32,9 +33,9 @@ if ($null -eq $list.PSObject.Properties['entries']) { throw "Known-failures list
 $entries = @($list.entries)
 foreach ($e in $entries) {
     $name = [string]$e.test
-    # A full method name: at least Namespace.Class.Method. A namespace or class alone would
-    # cover every test under it, so it is refused.
-    if ($name -notmatch '^[A-Za-z_][\w`]*(\.[A-Za-z_][\w`]*){2,}$') { throw "Known-failures entry needs a full test method name (Namespace.Class.Method): '$name'" }
+    # A full method name, at least three dotted parts (`+` for a nested class). An entry is
+    # matched as a whole method name, so a namespace or class name here would match nothing.
+    if ($name -notmatch '^[A-Za-z_][\w`+]*(\.[A-Za-z_][\w`+]*){2,}$') { throw "Known-failures entry needs a full test method name (Namespace.Class.Method): '$name'" }
     if (-not ($e.issue -is [int] -or $e.issue -is [long]) -or $e.issue -le 0) { throw "Known-failures entry '$name' needs a numeric 'issue'" }
     if ([string]::IsNullOrWhiteSpace([string]$e.reason)) { throw "Known-failures entry '$name' needs a 'reason'" }
 }

@@ -485,10 +485,11 @@ jobs:
       # ONE EXCEPTION (2026-12-23, owner decision; narrows FR-A03): the unit-test
       # verdict. `needs.tier2.outputs.unit-tests-result == 'fail'` fails this gate
       # in the "Unit-test verdict" step below. `fail` means a test failed twice in
-      # the same run and is not in tests/.known-unit-test-failures.json, or the
-      # tests could not be built or run. It is read from the verdict output, never
+      # both passes of the run and is not in tests/.known-unit-test-failures.json,
+      # the tests could not be built or run, or a verdict was lost. An empty value
+      # when tests were due is also a failure. It is read from the verdict output, never
       # from tier2's job result, so the cancellation problem above cannot return:
-      # `cancelled`, `no-verdict` (a shard cancelled or timed out) and an empty
+      # `cancelled`, `no-verdict` (a shard cancelled or timed out) and, when no tests were due, an empty
       # value (tests not run) do not fail the gate. Every other Tier 2 job stays advisory.
       # ----------------------------------------------------------------------
       - name: Build adjudication set (tier2 excluded — advisory per FR-A03)
@@ -519,15 +520,24 @@ jobs:
         shell: bash
         env:
           UNIT_TESTS: ${{ needs.tier2.outputs.unit-tests-result }}
+          TESTS_EXPECTED: ${{ needs.classify.outputs.dotnet_tests }}
+          TIER2_RESULT: ${{ needs.tier2.result }}
         run: |
           case "$UNIT_TESTS" in
             fail)
-              echo "::error::Full Unit Tests (Debug) verdict is fail: a test failed twice in this run and is not a known failure, or the tests did not build or run. See the 'Full Unit Tests (Debug) / <shard>' job logs. Fix the test or the code; delete the test if what it covers is gone."
+              echo "::error::Full Unit Tests (Debug) verdict is fail. A test failed in both passes of this run and is not a known failure, or the tests did not build or run, or a shard's verdict was lost. See the 'Full Unit Tests (Debug) / <shard>' logs ('Test verdict' step). Fix the test or the code, or delete the test if what it covers is gone, and push. If the cause was the runner (checkout, SDK setup, restore), re-run ALL jobs: 're-run failed jobs' re-runs only this check."
               exit 1 ;;
             no-verdict|cancelled)
               echo "::warning::Full Unit Tests (Debug): $UNIT_TESTS — a shard was cancelled or timed out. Not a pass: re-run the failed jobs before merge." ;;
             pass) echo "Full Unit Tests (Debug): pass" ;;
-            '') echo "Full Unit Tests (Debug): not run for this change" ;;
+            '')
+              # Tests were due (classify) and Tier 2 ran, yet no result came back: the
+              # aggregating job died before it reported. Not "not run".
+              if [ "$TESTS_EXPECTED" = "true" ] && [ "$TIER2_RESULT" != "skipped" ] && [ "$TIER2_RESULT" != "cancelled" ]; then
+                echo "::error::Full Unit Tests (Debug) were due for this change but reported no result (the 'Full Unit Tests (Debug)' job did not finish). Re-run all jobs."
+                exit 1
+              fi
+              echo "Full Unit Tests (Debug): not run for this change" ;;
             *)
               echo "::error::Unknown unit-test verdict '$UNIT_TESTS' — ci-tier2-advisory.yml and this step are out of sync"
               exit 1 ;;
