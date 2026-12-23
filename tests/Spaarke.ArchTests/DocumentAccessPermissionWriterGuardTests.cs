@@ -128,7 +128,8 @@ public class DocumentAccessPermissionWriterGuardTests
             "data-onboarding task 015 slice 4d-3 (uac-r2 ruling R1, 2026-12-23): the bulk load RAISES a stored row, never lowers one, " +
             "and only one that was filed under nothing, holds Standard or nothing, and has no access record it can see. The value " +
             "alone: with no record the reconcile job reads it as inherited and adds the plain record. RaisedAccessPermission gives " +
-            "the value only for the row version judged, so an unconditional update cannot send it. InheritedAccessPermissionTests " +
+            "the value only for the row version judged; the write is conditional only if the writer also sends that version with it, " +
+            "which the bulk writer's own tests hold. InheritedAccessPermissionTests " +
             "holds it equal to DecideDocument's own raise."),
     };
 

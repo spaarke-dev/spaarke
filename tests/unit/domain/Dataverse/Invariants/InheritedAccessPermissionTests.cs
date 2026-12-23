@@ -342,6 +342,48 @@ public class InheritedAccessPermissionTests
     }
 
     [Theory]
+    [MemberData(nameof(PairTables))]
+    public async Task ThePairsAnswer_IsNeverUsedForAnotherParent(string table)
+    {
+        // The pair's matter gives Standard. A derivation fills a project nothing was loaded for.
+        var world = new World().GivesPair(MatterType, MatterId, Standard);
+        var registry = new RecordInvariantRegistry(
+            World.RowSevenEntries().Append(new InvariantEntry(table, 1, new Fills(Project(table), Ref("sprk_project", ProjectId)))),
+            world.Loaders);
+
+        var decision = (await registry.EvaluateAsync(
+            table, [Create(table, (IdColumn, MatterId.ToString("D")), (TypeColumn, Type()))], Context)).Single();
+
+        world.Asked.Should().Equal(InheritedPermissionKey.OfPair(MatterType, MatterId));
+        (decision.Code, decision.Column).Should().Be((Undecided, Project(table)));
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AReferenceWithBothAnIdAndAKey_IsRefused(string table)
+    {
+        var world = new World().Gives("sprk_matter", MatterId, Standard);
+        var both = Ref("sprk_matter", MatterId);
+        both.KeyAttributes["sprk_matternumber"] = "MAT-000001";
+
+        foreach (var decide in new[] { world.DecideRowSeven, new Func<string, InvariantRow, Task<InvariantRowDecision>>(world.Decide) })
+        {
+            var decision = await decide(table, Create(table, (Matter(table), both)));
+            decision.Code.Should().EndWith(".undecided");
+            decision.Column.Should().Be(Matter(table));
+        }
+
+        if (table == Document)
+            return;
+        var type = Type();
+        type.KeyAttributes["sprk_recordlogicalname"] = "sprk_project";
+        var paired = await new World().GivesPair(MatterType, MatterId, Standard)
+            .Decide(table, Create(table, (IdColumn, MatterId.ToString("D")), (TypeColumn, type)));
+        paired.IsAccepted.Should().BeFalse();
+        paired.Column.Should().Be(TypeColumn);
+    }
+
+    [Theory]
     [MemberData(nameof(Tables))]
     public async Task ASourceLevelOrRecord_IsRefused_EvenWhenItIsTheInheritedOne(string table)
     {
@@ -472,6 +514,24 @@ public class InheritedAccessPermissionTests
 
     [Theory]
     [MemberData(nameof(Tables))]
+    public async Task ARowAlreadyUnderThisParent_WithTooLowALevel_IsToldToWaitForTheJob(string table)
+    {
+        var world = new World().Gives("sprk_matter", MatterId, Restricted).Gives("sprk_project", ProjectId, Standard);
+        (string, object?)[] payload = [(Matter(table), Ref("sprk_matter", MatterId))];
+        (string, object?)[] stored = [(Level, new OptionSetValue(Standard)), (Matter(table), Ref("sprk_matter", MatterId))];
+
+        var same = await world.DecideRowSeven(table, Update(table, payload, stored));
+        same.Code.Should().Be(Differs);
+        same.Reason.Should().Contain("already filed under").And.Contain("reconcile job").And.NotContain("filed under nothing");
+
+        var moved = await world.DecideRowSeven(
+            table, Update(table, [.. payload, (Project(table), Ref("sprk_project", ProjectId))], stored));
+        moved.Code.Should().Be(Differs);
+        moved.Reason.Should().Contain("filed under nothing").And.NotContain("already filed under");
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
     public async Task AStoredLimited_IsSomebodysOwn_AndIsNeverRaised(string table)
     {
         var world = new World().Gives("sprk_matter", MatterId, Restricted);
@@ -542,7 +602,7 @@ public class InheritedAccessPermissionTests
         (string, object?)[] payload = [(Matter(table), Ref("sprk_matter", MatterId))];
         var standard = (Level, (object?)new OptionSetValue(Standard));
 
-        (await world.DecideRowSeven(table, Update(table, payload, [standard], version: null))).Code.Should().Be(Differs);
+        (await world.DecideRowSeven(table, Update(table, payload, [standard], version: null))).Should().Match<InvariantRowDecision>(d => d.Code == Undecided && d.Reason!.Contains("version of the stored row was not read"));
         ((RaisedAccessPermission)(await world.DecideRowSeven(
                 table, Update(table, payload, [standard, ("versionnumber", 42L)], version: null))).DerivedValues[Level]!)
             .For("42").Value.Should().Be(Restricted);

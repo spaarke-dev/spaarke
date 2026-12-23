@@ -230,9 +230,9 @@ internal sealed class CoreAncestorStampJudgment
                 continue;
             }
 
-            if (value is not EntityReference reference || reference.Id == Guid.Empty)
+            if (value is not EntityReference reference || !RegardingPair.NamesById(reference))
             {
-                decided = Undecided(column, $"'{column}' is not a reference to a record by its id");
+                decided = Undecided(column, $"'{column}' is not a reference to a record by its id alone");
                 return null;
             }
 

@@ -19,6 +19,8 @@ public sealed record ColumnSuppliers(bool FromSource, FrozenSet<string> Derivati
 /// declares.</para>
 /// <para><b>Adds to rows 1 and 2, never loosens them.</b> A column either refuses is refused with that row's code first.
 /// <c>RecordColumnSupplyTests</c> holds the table to the schema and to those rows: a column they refuse is not the source's here.</para>
+/// <para><b>Known limit.</b> That test knows a governed column of the schema by its name. A new column that decides who sees a
+/// record, under a name of another pattern, is not found: whoever adds one lists it here.</para>
 /// </remarks>
 public static class RecordColumnSupply
 {
@@ -87,7 +89,7 @@ public static class RecordColumnSupply
     /// <summary>The document's links to an IP right and an IP family. No filing definition holds them yet, so what they give a
     /// document cannot be told and a load refuses them, as on an event and a communication. Adding them to
     /// <see cref="DocumentLinkFields"/> opens them.</summary>
-    private static IEnumerable<string> LinksWithNoFilingYet =>
+    internal static IEnumerable<string> LinksWithNoFilingYet =>
         new[] { "sprk_relatedipright", "sprk_relatedipfamily" }.Except(DocumentLinkFields.LogicalNames, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The communication columns only Spaarke sets, its thread among them (row 1 refuses them from a source).</summary>
@@ -177,6 +179,10 @@ public sealed class ColumnSupplyCheck : IRowCheck
         return refused is null
             ? CheckResult.Accept
             : CheckResult.Reject(NotFromSourceCode, refused,
-                $"Column '{refused}' of a {_table} is not taken from a source row; omit it.");
+                _table.Equals(RecordColumnSets.DocumentTable, StringComparison.OrdinalIgnoreCase)
+                && RecordColumnSupply.LinksWithNoFilingYet.Contains(refused, StringComparer.OrdinalIgnoreCase)
+                    ? $"Spaarke has no rule yet for what an IP right or an IP family gives the documents linked to it, so who may see "
+                      + $"this document could not be told. Load it without '{refused}'."
+                    : $"Column '{refused}' of a {_table} is not taken from a source row; omit it.");
     }
 }

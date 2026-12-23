@@ -38,10 +38,11 @@ public class R1TableColumnPoliciesTests
     private static readonly string[] InheritingTables = ["sprk_communication", "sprk_document", "sprk_event"];
 
     /// <summary>Rows 1 and 2 and the column supply on every R1 table, row 9 on four, row 10 on three, rows NEW-7 and NEW-8 on
-    /// three, row 4's two entries on two, the private message rule on the communication, and row 7's two entries on three.</summary>
+    /// three, row 4's two entries on two, the private message rule on the communication, row 7's two entries on three,
+    /// and the email document rule on the document.</summary>
     private static readonly int EntryCount =
         (3 * R1Tables.Length) + RowNineTables.Length + RowTenTables.Length + (2 * RegardingPairTables.Length)
-        + (2 * CoreAncestorTables.Length) + 1 + (2 * InheritingTables.Length);
+        + (2 * CoreAncestorTables.Length) + 1 + (2 * InheritingTables.Length) + 1;
 
     [Fact]
     public void ThePolicies_AreTheSixR1Tables_FrozenAndInAnyCase()
@@ -161,6 +162,9 @@ public class R1TableColumnPoliciesTests
                 expected.Add((table, InheritedAccessPermissionDerivation.Order, InheritedAccessPermissionCheck.InvariantName));
                 expected.Add((table, InheritedAccessPermissionCheck.Order, InheritedAccessPermissionCheck.InvariantName));
             }
+
+            if (table == "sprk_document")
+                expected.Add((table, EmailDocumentLinkCheck.Order, EmailDocumentLinkCheck.InvariantName));
         }
 
         entries.Select(e => (e.TableLogicalName, e.Order, e.Invariant.Name)).Should().Equal(expected);

@@ -53,7 +53,8 @@ public sealed record RaisedAccessPermission
             : null;
     }
 
-    /// <summary>The value the checks see on the working row. Never a value to send.</summary>
+    /// <summary>The value the checks see on the working row. Never a value to send: only the registry calls it
+    /// (<c>RaisedAccessPermissionGuardTests</c>).</summary>
     internal OptionSetValue ForChecks() => new(_level);
 
     /// <inheritdoc />

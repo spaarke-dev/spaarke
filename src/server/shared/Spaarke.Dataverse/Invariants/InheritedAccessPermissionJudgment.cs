@@ -148,7 +148,7 @@ internal sealed class InheritedAccessPermissionJudgment
 
     /// <summary>What the row must hold, given that its parents give it <paramref name="level"/>.</summary>
     private InheritedOutcome Settle(InvariantRow row, Filed filed, int level) =>
-        row.Operation.Kind == InvariantOperationKind.Create ? SettleCreate(row, filed, level) : SettleStored(row, level);
+        row.Operation.Kind == InvariantOperationKind.Create ? SettleCreate(row, filed, level) : SettleStored(row, filed, level);
 
     /// <summary>A new row holds the level its parents give and, where rows record their own narrowing, the record that says so.</summary>
     private InheritedOutcome SettleCreate(InvariantRow row, Filed filed, int level)
@@ -180,9 +180,10 @@ internal sealed class InheritedAccessPermissionJudgment
     }
 
     /// <summary>A stored row holds at least what its new parents give it; one never filed and never narrowed is raised to it.</summary>
-    private InheritedOutcome SettleStored(InvariantRow row, int level)
+    private InheritedOutcome SettleStored(InvariantRow row, Filed filed, int level)
     {
-        var raise = MayRaise(row.Operation) ? RaisedAccessPermission.Of(row.Operation, level) : null;
+        var mayRaise = MayRaise(row.Operation);
+        var raise = mayRaise ? RaisedAccessPermission.Of(row.Operation, level) : null;
         if (Supplies(row, RecordColumnSets.AccessPermissionColumn))
         {
             // The raise itself on the second reading. No source supplies one (ColumnSupplyCheck).
@@ -208,6 +209,19 @@ internal sealed class InheritedAccessPermissionJudgment
         if (rank >= AccessPermissionLevels.RankOf(level))
         {
             return InheritedOutcome.Accepted([]);
+        }
+
+        if (raise is null && mayRaise)
+        {
+            return InheritedOutcome.Of(Undecided(RecordColumnSets.AccessPermissionColumn,
+                "the version of the stored row was not read, and its level is raised only on the version that was judged"));
+        }
+
+        if (raise is null && filed.Parents.All(p => row.Operation.ReadStored(p.Column).Value is EntityReference held && held.Id == p.Id))
+        {
+            return InheritedOutcome.Of(CheckResult.Reject(InheritedAccessPermissionCheck.DiffersCode, RecordColumnSets.AccessPermissionColumn,
+                $"This {_table} is already filed under the records this load names, and its stored '{RecordColumnSets.AccessPermissionColumn}' "
+                + "is less strict than they give it. Spaarke's access reconcile job corrects that; load the row again after it has run."));
         }
 
         if (raise is null)
@@ -285,9 +299,9 @@ internal sealed class InheritedAccessPermissionJudgment
                 continue;
             }
 
-            if (value is not EntityReference reference || reference.Id == Guid.Empty)
+            if (value is not EntityReference reference || !RegardingPair.NamesById(reference))
             {
-                decided = Undecided(column, $"'{column}' is not a reference to a record by its id");
+                decided = Undecided(column, $"'{column}' is not a reference to a record by its id alone");
                 return null;
             }
 

@@ -78,6 +78,30 @@ public class RecordColumnSupplyTests
         }
     }
 
+    /// <summary>The access columns, literally: the expected answers never come from the table under test.</summary>
+    [Theory]
+    [InlineData("contact", "sprk_containerid", false)]
+    [InlineData("sprk_matter", "sprk_containerid", false)]
+    [InlineData("sprk_project", "sprk_containerid", false)]
+    [InlineData("sprk_event", "sprk_containerid", false)]
+    [InlineData("sprk_communication", "sprk_containerid", false)]
+    [InlineData("sprk_document", "sprk_containerid", false)]
+    [InlineData("sprk_event", "sprk_accesspermission", true)]
+    [InlineData("sprk_communication", "sprk_accesspermission", true)]
+    [InlineData("sprk_communication", "sprk_accessinheritance", true)]
+    [InlineData("sprk_document", "sprk_accesspermission", true)]
+    [InlineData("sprk_document", "sprk_accessinheritance", true)]
+    public void AnAccessColumn_IsNeverTheSources(string table, string column, bool inherited)
+    {
+        var suppliers = RecordColumnSupply.For(table, column)!;
+        suppliers.FromSource.Should().BeFalse();
+        suppliers.Derivations.Should().BeEquivalentTo(inherited ? ["InheritedAccessPermission"] : Array.Empty<string>());
+
+        var result = new ColumnSupplyCheck(table).Check(
+            new InvariantRow(new Entity(table) { [column] = "v" }, InvariantOperation.Create), Context, ReferenceSnapshot.Empty);
+        (result.Code, result.Column).Should().Be(("invariant.column_supply.not_from_source", column));
+    }
+
     [Fact]
     public void OnlyRegisteredDerivations_AreNamed_AndTheAccessPermissionIsNobodysOnAMatterOrAProject()
     {
@@ -121,6 +145,12 @@ public class RecordColumnSupplyTests
         foreach (var column in new[] { "sprk_relatedipright", "sprk_relatedipfamily" })
             RecordColumnSupply.For("sprk_document", column)!.FromSource.Should().Be(DocumentLinkFields.LogicalNames.Contains(column));
         RecordColumnSupply.For("sprk_document", "sprk_relatedservicerequest")!.FromSource.Should().BeTrue();
+
+        string Reason(string column) => new ColumnSupplyCheck("sprk_document").Check(
+            new InvariantRow(new Entity("sprk_document") { [column] = "v" }, InvariantOperation.Create), Context, ReferenceSnapshot.Empty).Reason!;
+        Reason("sprk_relatedipright").Should().Contain("no rule yet").And.Contain("sprk_relatedipright");
+        Reason("sprk_relatedipfamily").Should().Contain("no rule yet");
+        Reason("sprk_containerid").Should().NotContain("IP right").And.Contain("omit it");
     }
 
     [Theory]
@@ -153,7 +183,7 @@ public class RecordColumnSupplyTests
             (decision.Code, decision.Column).Should().Be((ColumnSupplyCheck.NotFromDerivationCode, column));
     }
 
-    private static IEnumerable<string> SchemaColumns(string table)
+    internal static IEnumerable<string> SchemaColumns(string table)
     {
         var root = AppContext.BaseDirectory;
         while (root is not null && !Directory.Exists(Path.Combine(root, "src", "dataverse")))
