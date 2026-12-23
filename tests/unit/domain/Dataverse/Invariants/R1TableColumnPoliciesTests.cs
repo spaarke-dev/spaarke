@@ -145,9 +145,9 @@ public class R1TableColumnPoliciesTests
             expected.Add((table, ServerOwnedColumnsCheck.Order, ServerOwnedColumnsCheck.InvariantName));
             if (OwnedByParentTables.Contains(table))
                 expected.Add((table, ParentByIdCheck.Order, ParentByIdCheck.InvariantName));
+            expected.Add((table, UnchangedSinceLoadCheck.Order, UnchangedSinceLoadCheck.InvariantName));
             if (table == "sprk_project")
                 expected.Add((table, ProjectPairCheck.Order, ProjectPairCheck.InvariantName));
-            expected.Add((table, UnchangedSinceLoadCheck.Order, UnchangedSinceLoadCheck.InvariantName));
             if (OwnedByParentTables.Contains(table))
                 expected.Add((table, FilingNotMovedCheck.Order, FilingNotMovedCheck.InvariantName));
             expected.Add((table, AccessColumnsCheck.Order, AccessColumnsCheck.InvariantName));
@@ -171,13 +171,13 @@ public class R1TableColumnPoliciesTests
             if (table == "sprk_communication")
                 expected.Add((table, PrivateMessageNeverFiledCheck.Order, PrivateMessageNeverFiledCheck.InvariantName));
 
+            expected.Add((table, SecureSinglePathCheck.Order, SecureSinglePathCheck.InvariantName));
             if (InheritingTables.Contains(table))
             {
                 expected.Add((table, InheritedAccessPermissionDerivation.Order, InheritedAccessPermissionCheck.InvariantName));
                 expected.Add((table, InheritedAccessPermissionCheck.Order, InheritedAccessPermissionCheck.InvariantName));
             }
 
-            expected.Add((table, SecureSinglePathCheck.Order, SecureSinglePathCheck.InvariantName));
             expected.Add((table, OwnerCheck.Order, OwnerCheck.InvariantName));
             expected.Add((table, OwnerScopeCheck.Order, OwnerScopeCheck.InvariantName));
         }
@@ -186,8 +186,8 @@ public class R1TableColumnPoliciesTests
         entries.Where(e => e.Kind == InvariantKind.Derivation).Select(e => (e.TableLogicalName, e.Invariant.GetType())).Should().BeEquivalentTo(
             CoreAncestorTables.Select(t => (t, typeof(CoreAncestorStampDerivation)))
                 .Concat(InheritingTables.Select(t => (t, typeof(InheritedAccessPermissionDerivation)))));
-        (ParentByIdCheck.Order, ProjectPairCheck.Order, UnchangedSinceLoadCheck.Order, FilingNotMovedCheck.Order).Should().Be((205, 206, 207, 209));
-        (SecureSinglePathCheck.Order, OwnerCheck.Order, OwnerScopeCheck.Order).Should().Be((290, 300, 310));
+        (ParentByIdCheck.Order, UnchangedSinceLoadCheck.Order, ProjectPairCheck.Order, FilingNotMovedCheck.Order).Should().Be((205, 207, 208, 209));
+        (SecureSinglePathCheck.Order, OwnerCheck.Order, OwnerScopeCheck.Order).Should().Be((275, 300, 310));
         OwnedByParentTables.Should().BeEquivalentTo(OwnershipLookups.ByTable.Where(t => t.Value.Count > 0).Select(t => t.Key));
         OwnershipLookups.ByTable.Keys.Should().BeEquivalentTo(R1Tables);
         InheritingTables.Should().BeEquivalentTo(RecordFilingLookups.ByTable.Keys);

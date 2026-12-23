@@ -8,9 +8,13 @@ namespace Spaarke.Dataverse.Invariants;
 /// comparison with its answer, and the rules about a row's filing all read it.
 /// </summary>
 /// <remarks>
-/// <para><b>What is in it.</b> The filing lookups (<see cref="RecordFilingLookups"/>), less the message's thread, whose table owns
-/// nothing; the service request of an event, a communication and a document, which is an ownership parent the Secure lineage does
-/// not list; and a contact's invoice, from which only the Secure decision is taken. A matter and a project have none.</para>
+/// <para><b>What is in it.</b> The filing lookups (<see cref="RecordFilingLookups"/>), less the message's thread; the service request
+/// of an event, a communication and a document, which is an ownership parent the Secure lineage does not list; and a contact's
+/// invoice. A matter and a project have none.</para>
+/// <para><b>The thread.</b> Its table owns nothing. A load never supplies one (contract row 2, <see cref="AccessColumnsCheck"/>),
+/// and the BFF reads the record thread of a stored message itself.</para>
+/// <para><b>Secure-only lookups</b> (<see cref="IsSecureOnly"/>): the row is Secure when the record is, but the record never decides
+/// whose the row is.</para>
 /// <para><b>Enforced by:</b> a BFF test, which reads the schema and <c>RecordOwnershipResolver</c>: a new lookup to an
 /// ownership-parent table fails it.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="RecordFilingLookups"/>, which this extends. Extension:
@@ -32,6 +36,19 @@ public static class OwnershipLookups
             ["sprk_communication"] = FilingAnd("sprk_communication", "sprk_regardingservicerequest"),
             [RecordColumnSets.DocumentTable] = FilingAnd(RecordColumnSets.DocumentTable, "sprk_relatedservicerequest"),
         }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The Secure-only lookups: a document's canonical document, and the invoice of a contact, which belongs to the
+    /// customer's own team.</summary>
+    private static readonly FrozenSet<(string Table, string Column)> SecureOnly =
+        new[] { (RecordColumnSets.DocumentTable, "sprk_canonicaldocument"), ("contact", "sprk_invoice") }.ToFrozenSet();
+
+    /// <summary>Whether only the Secure decision is taken from <paramref name="column"/> of <paramref name="table"/>, in any case.</summary>
+    public static bool IsSecureOnly(string table, string column)
+    {
+        ArgumentNullException.ThrowIfNull(table);
+        ArgumentNullException.ThrowIfNull(column);
+        return SecureOnly.Contains((table.ToLowerInvariant(), column.ToLowerInvariant()));
+    }
 
     private static (string Column, string Target)[] FilingAnd(string table, string serviceRequestColumn) =>
     [

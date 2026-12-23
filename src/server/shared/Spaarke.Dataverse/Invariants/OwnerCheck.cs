@@ -5,9 +5,9 @@ namespace Spaarke.Dataverse.Invariants;
 /// BFF answered for it (<see cref="OwnerAnswer"/>), and a stored row whose empty filing is filled already does.
 /// </summary>
 /// <remarks>
-/// <para><b>Create.</b> The bound <c>ownerid</c> is that team. A row filed under nothing belongs to the team of its mapped creator
-/// (<see cref="InvariantRow.MappedCreatorId"/>); with none it is refused. A contact needs no creator: it belongs to the customer's own
-/// team.</para>
+/// <para><b>Create.</b> The bound <c>ownerid</c> is that team. When no lookup of the row decides its owner, it belongs to the team of
+/// its mapped creator (<see cref="InvariantRow.MappedCreatorId"/>); a row that names nothing and has none is refused. A contact
+/// needs no creator: it belongs to the customer's own team.</para>
 /// <para><b>Update.</b> A load never changes an owner. Only one that fills an empty filing is compared, a lookup the stamp derivation
 /// fills included.</para>
 /// <para><b>The answer must be about this row:</b> decided over exactly the ownership parents of the derived row.</para>
@@ -18,7 +18,8 @@ public sealed class OwnerCheck : IRowCheck
     /// <summary>The invariant's name (contract row 5, I-6).</summary>
     public const string InvariantName = "OwnerAsAnswered";
 
-    /// <summary>Its position among a table's checks: after the Secure rule (<see cref="SecureSinglePathCheck.Order"/>).</summary>
+    /// <summary>Its position among a table's checks: after the inherited Access Permission
+    /// (<see cref="InheritedAccessPermissionCheck.Order"/>).</summary>
     public const int Order = 300;
 
     /// <summary>The bound owner is not the team the BFF answered.</summary>

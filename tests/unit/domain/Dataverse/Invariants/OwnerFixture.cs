@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
+using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
 
@@ -31,8 +32,7 @@ internal static class OwnerFixture
 
     public static EntityReference Team(Guid id) => new("team", id);
 
-    /// <summary>The two owner facts: <see cref="OwnerTeam"/> owns every row, and is in scope. The answer is decided over the parents the
-    /// row ends with: a pair's record and what an intermediate gives are filled first, as the route does.</summary>
+    /// <summary>The two owner facts: <see cref="Answer"/>, and <see cref="OwnerTeam"/> is in scope.</summary>
     /// <param name="types">Record type ids and the tables they name.</param>
     /// <param name="intermediates">The stamps the records a row is filed under give.</param>
     public static IReferenceFactLoader[] Loaders(
@@ -40,13 +40,31 @@ internal static class OwnerFixture
         IReadOnlyDictionary<IntermediateRowKey, CoreAncestorRowDerivation>? intermediates = null) =>
     [
         new FactLoader<OwnerQuestion, OwnerAnswer>(
-            OwnerAnswer.Fact, question => OwnerAnswer.Owned(OwnerTeam, ParentsAtTheEnd(question, types, intermediates))),
+            OwnerAnswer.Fact, question => Answer(question, types, intermediates)),
         new FactLoader<Guid, OwnerTeamScope>(
             OwnerScopeCheck.TeamScope, team => team == OwnerTeam ? OwnerTeamScope.InScope : OwnerTeamScope.Undetermined),
     ];
 
+    /// <summary>The answer the BFF gives when every record is ordinary: <see cref="OwnerTeam"/>, decided over the parents the row ends
+    /// with (a pair's record and what an intermediate gives are filled first), or a refusal when nothing says whose the row is: no
+    /// parent that decides it, no core record in the pair and no acting user. A contact is the customer's.</summary>
+    public static OwnerAnswer Answer(
+        OwnerQuestion question,
+        IReadOnlyDictionary<Guid, string>? types = null,
+        IReadOnlyDictionary<IntermediateRowKey, CoreAncestorRowDerivation>? intermediates = null)
+    {
+        var parents = ParentsAtTheEnd(question, types, intermediates);
+        var hasSource = question.Table == RecordOwnershipResolver.ContactEntity
+                        || question.ActingUserId is not null
+                        || question.Parents.Any(p => !RecordOwnershipResolver.IsSecureOnlyParent(question.Table, p.Column))
+                        || (question.PairTypeId is { } type && types is not null && types.TryGetValue(type, out var named)
+                            && CoreAncestorTaxonomy.IsCoreRecordEntity(named));
+        return hasSource ? OwnerAnswer.Owned(OwnerTeam, parents) : OwnerAnswer.Refused(RecordOwnerRefusal.NoOwnerSource, parents);
+    }
+
     /// <summary>The row's stored row as a load left it and the writer reads it back: changed last by <see cref="LoadingIdentity"/>,
-    /// owned by <see cref="OwnerTeam"/>, explicitly not Secure, its filing read. A Create is returned as it is.</summary>
+    /// owned by <see cref="OwnerTeam"/>, explicitly not Secure, its filing read, its creator mapped. A Create is returned as
+    /// it is.</summary>
     public static InvariantRow AsLoaded(InvariantRow row)
     {
         if (row.Operation.StoredRow is not { } held)
@@ -65,6 +83,7 @@ internal static class OwnerFixture
 
         return row with
         {
+            MappedCreatorId = Creator,
             Operation = row.Operation.Read is { } read
                 ? InvariantOperation.Update(stored, read)
                 : InvariantOperation.Update(stored),

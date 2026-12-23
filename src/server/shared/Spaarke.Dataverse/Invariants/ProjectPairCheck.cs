@@ -13,8 +13,9 @@ public sealed class ProjectPairCheck : IRowCheck
     /// <summary>The invariant's name.</summary>
     public const string InvariantName = "ProjectLoadedUnfiled";
 
-    /// <summary>Its position among the project's checks.</summary>
-    public const int Order = 206;
+    /// <summary>Its position among the project's checks: after <see cref="UnchangedSinceLoadCheck.Order"/>, so a project a person filed
+    /// is left as it is.</summary>
+    public const int Order = 208;
 
     /// <summary>The project names a regarding pair.</summary>
     public const string RefileCode = "invariant.I-2.project_refile";

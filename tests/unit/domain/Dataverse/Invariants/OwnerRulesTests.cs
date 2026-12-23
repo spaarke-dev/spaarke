@@ -112,7 +112,7 @@ public class OwnerRulesTests
         byKey.Code.Should().Be("invariant.I-6.parent_not_by_id");
     }
 
-    // ── 206: a project is loaded unfiled ──────────────────────────────────────────────────────────────────────────────
+    // ── 208: a project is loaded unfiled ──────────────────────────────────────────────────────────────────────────────
 
     [Fact]
     public async Task AProjectNamingARecord_WaitsForTheRefilePass()
@@ -134,6 +134,16 @@ public class OwnerRulesTests
 
         (await new World().Decide(ProjectTable, New(ProjectTable))).Code.Should().BeNull();
         (await new World().Decide(ProjectTable, Update(ProjectTable, [("sprk_description", "d")]))).Code.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AProjectAPersonFiledAfterTheLoad_IsLeftAsItIs()
+    {
+        (string, object?)[] payload = [("sprk_description", "d")], filed = Pair(MatterTable, MatterId);
+
+        (await new World().Decide(ProjectTable, Update(ProjectTable, payload, [.. filed, ("modifiedby", Ref("systemuser", OtherId))])))
+            .Code.Should().Be("invariant.update.changed_since_load");
+        (await new World().Decide(ProjectTable, Update(ProjectTable, payload, filed))).Code.Should().Be("invariant.I-2.project_refile");
     }
 
     [Theory]
@@ -243,7 +253,7 @@ public class OwnerRulesTests
         }
     }
 
-    // ── 290: a Secure row goes through Spaarke ────────────────────────────────────────────────────────────────────────
+    // ── 275: a Secure row goes through Spaarke ────────────────────────────────────────────────────────────────────────
 
     [Theory]
     [MemberData(nameof(PairTables))]
@@ -339,6 +349,19 @@ public class OwnerRulesTests
         (await new World().Decide(table, Update(table, [("sprk_description", "d")], unread: [Owner]))).Code.Should().Be(FilingNotMovedCheck.UndecidedCode);
     }
 
+    [Theory]
+    [MemberData(nameof(FiledTables))]
+    public async Task FilingUnderASecureAndRestrictedMatter_IsForTheSecurePass(string table)
+    {
+        var restricted = new OwnerFixture.FactLoader<InheritedPermissionKey, InheritedPermission>(
+            InheritedPermission.Fact,
+            _ => InheritedPermission.FromTops([AccessPermissionLevels.Restricted]) with { RowVersion = OwnerFixture.ParentVersion });
+        InvariantRow Row() => Update(table, [(Matter(table), Ref(MatterTable, MatterId))]);
+
+        ShouldBeSecure(await new World { Inherited = restricted, Answer = q => OwnerAnswer.Secure(End(q)) }.Decide(table, Row()));
+        (await new World { Inherited = restricted }.Decide(table, Row())).Code.Should().Be("invariant.I-16.restricted_refile", "it is not Secure");
+    }
+
     [Fact]
     public async Task ASecureAnswer_DecidedOverOtherParents_IsNotUsed()
     {
@@ -355,7 +378,8 @@ public class OwnerRulesTests
     {
         var world = new World();
         (await world.Decide(table, New(table))).Code.Should().BeNull();
-        world.Answers.Asked.Should().Equal(new OwnerQuestion(table, [], actingUserId: OwnerFixture.Creator));
+        // A contact belongs to the customer's own team, whoever created it, so its question holds no creator.
+        world.Answers.Asked.Should().Equal(new OwnerQuestion(table, [], actingUserId: table == Contact ? null : OwnerFixture.Creator));
 
         foreach (var owner in new object?[] { OwnerFixture.Team(OtherTeam), Ref("systemuser", OwnerFixture.OwnerTeam), new EntityReference("team", "name", "t") })
         {
@@ -385,6 +409,23 @@ public class OwnerRulesTests
         {
             decision.Code.Should().Be("invariant.I-6.owner_refused");
             decision.Reason.Should().Contain("sdap.owner.creator_disabled").And.Contain("Correct what that code names");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(FiledTables))]
+    public async Task ARefusedOwner_IsReported_WhateverParentsTheAnswerLists(string table)
+    {
+        (string, object?) matter = (Matter(table), Ref(MatterTable, MatterId));
+        foreach (var listed in new (string, Guid)[][] { [], [(MatterTable, OtherId)] })
+        {
+            var world = new World { Answer = _ => OwnerAnswer.Refused("sdap.x", listed) };
+            foreach (var row in new[] { New(table, matter), Update(table, [matter]), Update(table, [("sprk_description", "d")], [matter]) })
+            {
+                var decision = await world.Decide(table, row);
+                decision.Code.Should().Be("invariant.I-6.owner_refused");
+                decision.Reason.Should().Contain("sdap.x");
+            }
         }
     }
 
@@ -457,14 +498,76 @@ public class OwnerRulesTests
 
     [Theory]
     [MemberData(nameof(PairTables))]
-    public async Task APairNamingAParty_IsInTheQuestion_AndIsNoParent(string table)
+    public async Task APairNamingAParty_IsInTheQuestionWithTheCreator_AndIsNoParent(string table)
     {
         var person = table == Event ? "sprk_regardingcontact" : "sprk_regardingperson";
+        (string, object?)[] party = [.. Pair(Contact, PartyId), (person, Ref(Contact, PartyId))];
+        var type = Types.Single(t => t.Value == Contact).Key;
+
+        await NeedsItsCreator(
+            table,
+            [New(table, party), Update(table, [("sprk_description", "d")], party)],
+            creator => new OwnerQuestion(table, [], type, PartyId, creator));
+    }
+
+    [Fact]
+    public async Task ADocumentThatNamesOnlyItsCanonicalDocument_IsAskedAboutWithItsCreator()
+    {
+        (string, object?) canonical = ("sprk_canonicaldocument", Ref(Document, OtherId));
+
+        await NeedsItsCreator(
+            Document,
+            [New(Document, canonical), Update(Document, [("sprk_description", "d")], [canonical])],
+            creator => new OwnerQuestion(Document, [new("sprk_canonicaldocument", Document, OtherId)], actingUserId: creator));
+    }
+
+    /// <summary>Each row is accepted with its mapped creator and refused without one, and the BFF is asked either way.</summary>
+    private static async Task NeedsItsCreator(string table, InvariantRow[] rows, Func<Guid?, OwnerQuestion> question)
+    {
+        foreach (var row in rows)
+        {
+            var world = new World();
+            (await world.Decide(table, row)).Code.Should().BeNull();
+            world.Answers.Asked.Should().Equal(question(OwnerFixture.Creator));
+
+            foreach (var none in new Guid?[] { null, Guid.Empty })
+            {
+                var without = new World();
+                var refused = await without.Decide(table, row with { MappedCreatorId = none });
+                refused.Code.Should().Be("invariant.I-6.owner_refused");
+                refused.Reason.Should().Contain("record_owner_no_source");
+                without.Answers.Asked.Should().Equal(question(null));
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(FiledTables))]
+    public async Task ALookupThatDecidesTheOwner_LeavesTheCreatorOut_SoSiblingsShareOneQuestion(string table)
+    {
+        (string, object?)[] filed = [(Matter(table), Ref(MatterTable, MatterId)), .. table == Document
+            ? new (string, object?)[] { ("sprk_canonicaldocument", Ref(Document, OtherId)) }
+            : Pair(MatterTable, MatterId)];
+        var world = new World();
+        foreach (var creator in new Guid?[] { OwnerFixture.Creator, OtherId, null })
+        {
+            (await world.Decide(table, New(table, filed) with { MappedCreatorId = creator })).Code.Should().BeNull();
+            (await world.Decide(table, Update(table, [("sprk_description", "d")], filed) with { MappedCreatorId = creator })).Code.Should().BeNull();
+        }
+
+        world.Answers.Asked.Distinct().Should().ContainSingle().Which.ActingUserId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AContactsQuestion_NeverHoldsItsCreator()
+    {
+        (string, object?) invoice = ("sprk_invoice", Ref("sprk_invoice", InvoiceId));
         var world = new World();
 
-        (await world.Decide(table, New(table, [.. Pair(Contact, PartyId), (person, Ref(Contact, PartyId))]))).Code.Should().BeNull();
+        (await world.Decide(Contact, New(Contact, invoice))).Code.Should().BeNull();
+        (await world.Decide(Contact, Update(Contact, [("sprk_description", "d")], [invoice]))).Code.Should().BeNull();
 
-        world.Answers.Asked.Should().Equal(new OwnerQuestion(table, [], Types.Single(t => t.Value == Contact).Key, PartyId));
+        world.Answers.Asked.Should().HaveCount(2).And.OnlyContain(q => q.ActingUserId == null && q.Parents.Length == 1);
     }
 
     [Theory]
@@ -574,9 +677,13 @@ public class OwnerRulesTests
         }
 
         new OwnerQuestion(Document, [], actingUserId: OtherId).Should().NotBe(new OwnerQuestion(Document, [], actingUserId: MatterId));
+        var canonical = new OwnerQuestionParent("SPRK_CanonicalDocument", Document, ProjectId);
+        new OwnerQuestion(Document, [canonical], actingUserId: OtherId).Should().NotBe(new OwnerQuestion(Document, [canonical]));
+        new OwnerQuestion(Event, [], OtherId, MatterId, OtherId).Should().NotBe(new OwnerQuestion(Event, [], OtherId, MatterId));
         foreach (var build in new Action[]
                  {
-                     () => _ = new OwnerQuestion(Document, [matter], actingUserId: OtherId), () => _ = new OwnerQuestion(Event, [], OtherId, MatterId, OtherId),
+                     () => _ = new OwnerQuestion(Document, [matter], actingUserId: OtherId),
+                     () => _ = new OwnerQuestion(Document, [matter, canonical], actingUserId: OtherId),
                      () => _ = new OwnerQuestion(Event, [], OtherId), () => _ = new OwnerQuestion(Event, [], actingUserId: Guid.Empty),
                      () => _ = new OwnerQuestion(Event, [matter with { Id = Guid.Empty }]), () => _ = new OwnerQuestion(" ", []),
                  })
@@ -663,10 +770,10 @@ public class OwnerRulesTests
         var read = unread is null
             ? StoredColumns.All
             : StoredColumns.Of([.. RecordColumnSupplyTests.SchemaColumns(table).Append("versionnumber").Except(unread)]);
-        return new InvariantRow(row, InvariantOperation.Update(loaded, read));
+        return new InvariantRow(row, InvariantOperation.Update(loaded, read)) { MappedCreatorId = OwnerFixture.Creator };
     }
 
-    /// <summary>What a run loads: by default <see cref="OwnerFixture.OwnerTeam"/> owns every row and every team is in scope.</summary>
+    /// <summary>What a run loads: by default the owner <see cref="OwnerFixture.Answer"/> gives, and every team is in scope.</summary>
     private sealed class World
     {
         private OwnerFixture.FactLoader<OwnerQuestion, OwnerAnswer>? _answers;
@@ -687,12 +794,14 @@ public class OwnerRulesTests
 
         public OwnerFixture.FactLoader<OwnerQuestion, OwnerAnswer> Answers => _answers ??= new(
             OwnerAnswer.Fact,
-            q => Answer is { } answer ? answer(q) : OwnerAnswer.Owned(OwnerFixture.OwnerTeam, OwnerFixture.ParentsAtTheEnd(q, Types, Rows)));
+            q => Answer is { } answer ? answer(q) : OwnerFixture.Answer(q, Types, Rows));
+
+        public IReferenceFactLoader Inherited { get; init; } = RecordNumberFixture.EveryParentStandard;
 
         private IReferenceFactLoader[] Loaders =>
         [
             RecordNumberFixture.NoNumberTaken,
-            RecordNumberFixture.EveryParentStandard,
+            Inherited,
             new OwnerFixture.FactLoader<Guid, string>(RegardingRecordUrlCheck.RecordTypeTable, id => Types[id]),
             new OwnerFixture.FactLoader<IntermediateRowKey, CoreAncestorRowDerivation>(
                 CoreAncestorStampCheck.IntermediateRow,
@@ -725,7 +834,7 @@ public class OwnerRulesTests
             {
                 builder.AddLoaded(OwnerAnswer.Fact, questions, AnswersAreAbsent
                     ? new Dictionary<OwnerQuestion, OwnerAnswer>()
-                    : questions.Distinct().ToDictionary(q => q, q => Answer is { } answer ? answer(q) : OwnerAnswer.Owned(OwnerFixture.OwnerTeam, End(q))));
+                    : questions.Distinct().ToDictionary(q => q, q => Answer is { } answer ? answer(q) : OwnerFixture.Answer(q, Types, Rows)));
             }
 
             var teams = asked.Where(r => r.Kind == OwnerScopeCheck.TeamScope).Select(r => (Guid)r.Key).ToList();

@@ -17,8 +17,8 @@ namespace Spaarke.Dataverse.Invariants;
 /// registry never registers such a table.</para>
 /// <para><b>Closed until the rules are complete.</b> Having an entry is not proof that every §4 row a table needs is registered,
 /// so a table in <see cref="RecordInvariants.ClosedToLoads"/> answers <see cref="RecordTableAdmission.RulesIncomplete"/>, whatever
-/// entries this registry was built from. Slice 4e takes a table out of that set in the change that registers its last required
-/// row, the owner, with a test that names the rows.</para>
+/// entries this registry was built from. A table leaves that set in the change that registers its last required row,
+/// and none before slice 4d-4; a test names the rows each still needs.</para>
 /// <para><b>Order.</b> Derivations run first, by <see cref="InvariantEntry.Order"/>; then checks, by order (contract §2.3:
 /// the <c>RecordCreationService</c> order). A check sees the row with the derived values applied. A derivation may not change a
 /// column an earlier derivation set to a different value (<see cref="DerivationConflictCode"/>).</para>

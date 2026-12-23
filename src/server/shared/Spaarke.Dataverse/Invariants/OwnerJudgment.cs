@@ -82,9 +82,10 @@ internal sealed class OwnerJudgment
     }
 
     /// <summary>
-    /// The question about <paramref name="row"/>. Accepted with a null question when there is none to ask: an Update of a row filed
-    /// under nothing, or a new one filed under nothing with no mapped creator (a contact needs none: it belongs to the customer's own
-    /// team). Refused when what the row names cannot be told.
+    /// The question about <paramref name="row"/>. The mapped creator is in it when no lookup of the row decides its owner, so rows
+    /// filed alike share one question; a contact's never holds it, because a contact belongs to the customer's own team. Accepted with
+    /// a null question when there is none to ask: an Update of a row that names nothing, or a new one that names nothing and has no
+    /// mapped creator. Refused when what the row names cannot be told.
     /// </summary>
     internal CheckResult Ask(InvariantRow row, out OwnerQuestion? question)
     {
@@ -123,14 +124,12 @@ internal sealed class OwnerJudgment
         }
 
         var paired = pair.Shape == RegardingPairShape.Whole;
-        if (parents.Count > 0 || paired)
+        var needsCreator = Table != Contact && parents.All(p => OwnershipLookups.IsSecureOnly(Table, p.Column));
+        var creator = needsCreator && row.MappedCreatorId is { } given && given != Guid.Empty ? given : (Guid?)null;
+        if (parents.Count > 0 || paired
+            || (row.Operation.Kind == InvariantOperationKind.Create && (creator is not null || Table == Contact)))
         {
-            question = new OwnerQuestion(Table, parents, paired ? pair.TypeId : null, paired ? pair.RecordId : null);
-        }
-        else if (row.Operation.Kind == InvariantOperationKind.Create)
-        {
-            var creator = row.MappedCreatorId is { } given && given != Guid.Empty ? given : (Guid?)null;
-            question = creator is not null || Table == Contact ? new OwnerQuestion(Table, [], actingUserId: creator) : null;
+            question = new OwnerQuestion(Table, parents, paired ? pair.TypeId : null, paired ? pair.RecordId : null, creator);
         }
 
         return CheckResult.Accept;
@@ -141,8 +140,8 @@ internal sealed class OwnerJudgment
         Ask(row, out var question).IsAccepted && question is not null ? [OwnerAnswer.Fact.For(question)] : [];
 
     /// <summary>
-    /// The answer to <paramref name="question"/>, when it may be used for <paramref name="row"/>: loaded, decided, and decided over
-    /// exactly the ownership parents the row will hold. <see cref="OwnerAnswerState.Owned"/> or
+    /// The answer to <paramref name="question"/>, when it may be used for <paramref name="row"/>: loaded, decided, no refusal, and
+    /// decided over exactly the ownership parents the row will hold. <see cref="OwnerAnswerState.Owned"/> or
     /// <see cref="OwnerAnswerState.Secure"/> when accepted.
     /// </summary>
     internal CheckResult Use(InvariantRow row, OwnerQuestion question, IReferenceSnapshot refs, out OwnerAnswer answer)
@@ -150,6 +149,13 @@ internal sealed class OwnerJudgment
         if (!refs.Lookup(OwnerAnswer.Fact, question).TryGetValue(out answer) || answer.State == OwnerAnswerState.Undecided)
         {
             return Undecided(OwnerColumn, "Spaarke has not answered who owns it");
+        }
+
+        if (answer.State == OwnerAnswerState.Refused)
+        {
+            return CheckResult.Reject(OwnerCheck.RefusedCode, OwnerColumn,
+                $"Spaarke gives this {Table} no owner ({answer.RefusalCode}). Correct what that code names in the staged row and load the "
+                + "row again.");
         }
 
         if (ReadParents(row, out var parents) is { IsAccepted: false } fault)
@@ -162,14 +168,9 @@ internal sealed class OwnerJudgment
             return Undecided(OwnerColumn, "the owner was decided over other records than the row is filed under");
         }
 
-        return answer.State switch
-        {
-            OwnerAnswerState.Owned or OwnerAnswerState.Secure => CheckResult.Accept,
-            OwnerAnswerState.Refused => CheckResult.Reject(OwnerCheck.RefusedCode, OwnerColumn,
-                $"Spaarke gives this {Table} no owner ({answer.RefusalCode}). Correct what that code names in the staged row and load the "
-                + "row again."),
-            _ => Undecided(OwnerColumn, "Spaarke has not answered who owns it"),
-        };
+        return answer.State is OwnerAnswerState.Owned or OwnerAnswerState.Secure
+            ? CheckResult.Accept
+            : Undecided(OwnerColumn, "Spaarke has not answered who owns it");
     }
 
     /// <summary>The refusal of a row whose owner cannot be told.</summary>

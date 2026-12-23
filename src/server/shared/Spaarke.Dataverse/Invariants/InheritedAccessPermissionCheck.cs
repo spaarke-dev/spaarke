@@ -22,8 +22,8 @@ public sealed class InheritedAccessPermissionCheck : IRowCheck
     /// <summary>The invariant's name (contract row 7, I-16), shared with <see cref="InheritedAccessPermissionDerivation"/>.</summary>
     public const string InvariantName = "InheritedAccessPermission";
 
-    /// <summary>Its position among a table's checks: after the private message rule
-    /// (<see cref="PrivateMessageNeverFiledCheck.Order"/>).</summary>
+    /// <summary>Its position among a table's checks: after the Secure rule
+    /// (<see cref="SecureSinglePathCheck.Order"/>).</summary>
     public const int Order = 280;
 
     /// <summary>The row's level, or its access record, is not what the records it is filed under give it.</summary>

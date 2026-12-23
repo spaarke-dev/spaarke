@@ -10,12 +10,13 @@ public readonly record struct OwnerQuestionParent(string Column, string Table, G
 
 /// <summary>
 /// The question "who owns this row", which only the BFF answers (contract row 5; <see cref="OwnerAnswer"/>): the table, the records
-/// the row is filed under and, for a row filed under nothing, the person it is created for. Two rows with the same question have the
-/// same owner.
+/// the row is filed under and, when none of its lookups decides the owner, the person it is created for. Two rows with the same
+/// question have the same owner.
 /// </summary>
 /// <remarks>
 /// <para><b>Built from the row as supplied</b>, merged with the stored row: facts are asked before any derivation. A regarding pair
-/// whose lookup is empty is therefore in it as a pair, and whoever answers fills the lookup first.</para>
+/// whose lookup is empty is therefore in it as a pair, and whoever answers fills the lookup first. The pair may name a party, which
+/// owns nothing, so the acting user stands beside it.</para>
 /// <para><b>Value equality</b>, whatever order the parents are given in.</para>
 /// </remarks>
 public sealed class OwnerQuestion : IEquatable<OwnerQuestion>
@@ -25,8 +26,9 @@ public sealed class OwnerQuestion : IEquatable<OwnerQuestion>
     /// <param name="parents">The ownership parents the row names.</param>
     /// <param name="pairTypeId">The regarding pair's <c>sprk_recordtype_ref</c> id, when the row holds a pair.</param>
     /// <param name="pairRecordId">The regarding pair's record id, when the row holds a pair.</param>
-    /// <param name="actingUserId">The <c>systemuser</c> the row is created for: only for a row that names no parent and no pair.</param>
-    /// <exception cref="ArgumentException">Half a pair, an all-zero id, or an acting user beside a parent or a pair.</exception>
+    /// <param name="actingUserId">The <c>systemuser</c> the row is created for: only for a row that names no parent, or only
+    /// Secure-only ones (<see cref="OwnershipLookups.IsSecureOnly"/>).</param>
+    /// <exception cref="ArgumentException">Half a pair, an all-zero id, or an acting user beside a parent that decides the owner.</exception>
     public OwnerQuestion(
         string table,
         IEnumerable<OwnerQuestionParent> parents,
@@ -58,9 +60,9 @@ public sealed class OwnerQuestion : IEquatable<OwnerQuestion>
             throw new ArgumentException("An all-zero id names no record.");
         }
 
-        if (actingUserId.HasValue && (Parents.Length > 0 || pairTypeId.HasValue))
+        if (actingUserId.HasValue && Parents.Any(p => !OwnershipLookups.IsSecureOnly(Table, p.Column)))
         {
-            throw new ArgumentException("The acting user is asked for only when the row is filed under nothing.", nameof(actingUserId));
+            throw new ArgumentException("The acting user is given only when no parent decides the owner.", nameof(actingUserId));
         }
     }
 
@@ -76,7 +78,7 @@ public sealed class OwnerQuestion : IEquatable<OwnerQuestion>
     /// <summary>The regarding pair's record; null when the row holds no pair.</summary>
     public Guid? PairRecordId { get; }
 
-    /// <summary>The person a row filed under nothing is created for; otherwise null.</summary>
+    /// <summary>The person the row is created for; null when a parent decides the owner, or when none was mapped.</summary>
     public Guid? ActingUserId { get; }
 
     /// <inheritdoc />

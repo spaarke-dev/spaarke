@@ -32,6 +32,20 @@ public class OwnershipLookupsTests
         OwnershipLookups.ByTable[table].Should().BeEquivalentTo(expected);
     }
 
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public void TheSecureOnlyLookups_AreTheResolvers_AndEveryLookupOfAContact(string table)
+    {
+        // The resolver gives a contact the customer's team after the Secure decision, so none of its parents decides its owner.
+        var isContact = table == RecordOwnershipResolver.ContactEntity;
+        var resolvers = SchemaLookups(table).Where(l => RecordOwnershipResolver.IsSecureOnlyParent(table, l.Column)).ToList();
+
+        OwnershipLookups.ByTable[table].Where(l => OwnershipLookups.IsSecureOnly(table, l.Column))
+            .Should().BeEquivalentTo(isContact ? OwnershipLookups.ByTable[table] : resolvers);
+        SchemaLookups(table).Where(l => OwnershipLookups.IsSecureOnly(table, l.Column)).Should().HaveCount(isContact || table == "sprk_document" ? 1 : 0);
+        OwnershipLookups.IsSecureOnly("SPRK_Document", "sprk_CanonicalDocument").Should().BeTrue("in any case");
+    }
+
     [Fact]
     public void TheLookupsLeftOut_AreInTheSchema_AndRefusedByALoad()
     {

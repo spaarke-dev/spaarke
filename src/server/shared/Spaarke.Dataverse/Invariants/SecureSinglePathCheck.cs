@@ -17,9 +17,10 @@ public sealed class SecureSinglePathCheck : IRowCheck
     /// <summary>The invariant's name.</summary>
     public const string InvariantName = "SecureSinglePath";
 
-    /// <summary>Its position among a table's checks: after the inherited Access Permission
-    /// (<see cref="InheritedAccessPermissionCheck.Order"/>).</summary>
-    public const int Order = 290;
+    /// <summary>Its position among a table's checks: after the private message rule
+    /// (<see cref="PrivateMessageNeverFiledCheck.Order"/>) and before the inherited Access Permission
+    /// (<see cref="InheritedAccessPermissionCheck.Order"/>), so a Secure row goes to the Secure pass, not to the re-file pass.</summary>
+    public const int Order = 275;
 
     /// <summary>The row is Secure.</summary>
     public const string SecureCode = "invariant.I-2.secure_single_path";

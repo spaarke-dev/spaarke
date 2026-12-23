@@ -18,10 +18,10 @@ namespace Spaarke.Dataverse.Invariants;
 /// <see cref="RecordColumnSets.R1CoreAncestorColumns"/>, after row NEW-8, and the private message rule
 /// (<see cref="PrivateMessageNeverFiledCheck"/>) for the communication; slice 4d-3 registers the column-supply check
 /// (<see cref="ColumnSupplyCheck"/>) for every table, after row 2, and contract row 7 (<see cref="InheritedAccessPermissionDerivation"/>
-/// and <see cref="InheritedAccessPermissionCheck"/>) for the tables in <see cref="RecordFilingLookups"/>, last, and the email
+/// and <see cref="InheritedAccessPermissionCheck"/>) for the tables in <see cref="RecordFilingLookups"/>, after the private message rule, and the email
 /// document rule (<see cref="EmailDocumentLinkCheck"/>) for the document, before row 1; slice 4e registers the owner and Secure rules
-/// (contract rows 5, 6 and 15, and NEW-5 for the project): <see cref="ParentByIdCheck"/>, <see cref="ProjectPairCheck"/>,
-/// <see cref="UnchangedSinceLoadCheck"/>, <see cref="FilingNotMovedCheck"/>, <see cref="SecureSinglePathCheck"/>,
+/// (contract rows 5, 6 and 15, and NEW-5 for the project): <see cref="ParentByIdCheck"/>, <see cref="UnchangedSinceLoadCheck"/>,
+/// <see cref="ProjectPairCheck"/>, <see cref="FilingNotMovedCheck"/>, <see cref="SecureSinglePathCheck"/>,
 /// <see cref="OwnerCheck"/> and <see cref="OwnerScopeCheck"/>; later slices add their rows here.
 /// </summary>
 /// <remarks>
@@ -41,10 +41,10 @@ public static class RecordInvariants
         RecordColumnSets.R1TableColumnPolicies.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Every entry: per R1 table, in ordinal table order, the email document check (the document only), the row-1 check, the owner rules' first four checks (205, 206, 207, 209, where the table has them), the row-2 check, the column-supply check, then (where
+    /// Every entry: per R1 table, in ordinal table order, the email document check (the document only), the row-1 check, the owner rules' first four checks (205, 207, 208, 209, where the table has them), the row-2 check, the column-supply check, then (where
     /// the table has them) the row-9, row-10, row-NEW-7 and row-NEW-8 checks, the row-4 derivation and check, the private message
-    /// check, the row-7 derivation and check, and the Secure, owner and owner-scope checks, in their order (190, 200, 205, 206, 207, 209,
-    /// 210, 215, 220, 230, 240, 250, 260, 260, 270, 280, 280, 290, 300, 310). Immutable (uac-r2 condition iv):
+    /// check, the Secure check, the row-7 derivation and check, and the owner and owner-scope checks, in their order (190, 200, 205, 207,
+    /// 208, 209, 210, 215, 220, 230, 240, 250, 260, 260, 270, 275, 280, 280, 300, 310). Immutable (uac-r2 condition iv):
     /// an <see cref="ImmutableArray{T}"/>, so no caller can cast it back to a list and add, remove or replace an entry.
     /// </summary>
     public static IReadOnlyList<InvariantEntry> Entries { get; } =
@@ -71,12 +71,12 @@ public static class RecordInvariants
             yield return new InvariantEntry(table, ParentByIdCheck.Order, new ParentByIdCheck(table));
         }
 
+        yield return new InvariantEntry(table, UnchangedSinceLoadCheck.Order, new UnchangedSinceLoadCheck());
         if (string.Equals(table, ProjectPairCheck.TableName, StringComparison.OrdinalIgnoreCase))
         {
             yield return new InvariantEntry(table, ProjectPairCheck.Order, new ProjectPairCheck());
         }
 
-        yield return new InvariantEntry(table, UnchangedSinceLoadCheck.Order, new UnchangedSinceLoadCheck());
         if (isFiled)
         {
             yield return new InvariantEntry(table, FilingNotMovedCheck.Order, new FilingNotMovedCheck(table));
@@ -115,6 +115,7 @@ public static class RecordInvariants
             yield return new InvariantEntry(table, PrivateMessageNeverFiledCheck.Order, new PrivateMessageNeverFiledCheck());
         }
 
+        yield return new InvariantEntry(table, SecureSinglePathCheck.Order, new SecureSinglePathCheck(table));
         if (RecordFilingLookups.ByTable.ContainsKey(table))
         {
             yield return new InvariantEntry(
@@ -122,7 +123,6 @@ public static class RecordInvariants
             yield return new InvariantEntry(table, InheritedAccessPermissionCheck.Order, new InheritedAccessPermissionCheck(table));
         }
 
-        yield return new InvariantEntry(table, SecureSinglePathCheck.Order, new SecureSinglePathCheck(table));
         yield return new InvariantEntry(table, OwnerCheck.Order, new OwnerCheck(table));
         yield return new InvariantEntry(table, OwnerScopeCheck.Order, new OwnerScopeCheck(table));
     }

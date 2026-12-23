@@ -251,8 +251,9 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     public FrozenSet<string>? JudgedColumns { get; internal init; }
 
     /// <summary>
-    /// The <c>systemuser</c> the row's legacy creator was mapped to: the person a row filed under nothing is created for, whose
-    /// business unit's team owns it (<see cref="OwnerCheck"/>). It is never a column of the row. Null when there is none.
+    /// The <c>systemuser</c> the row's legacy creator was mapped to: the person the row is created for, whose business unit's team
+    /// owns it when no lookup of the row decides its owner (<see cref="OwnerCheck"/>). Given on an Update too. It is never a column of
+    /// the row. Null when there is none.
     /// </summary>
     public Guid? MappedCreatorId { get; init; }
 
