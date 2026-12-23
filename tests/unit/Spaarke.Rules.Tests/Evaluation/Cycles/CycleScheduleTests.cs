@@ -1379,6 +1379,90 @@ public sealed class CycleScheduleTests
         Assert.Equal(PlanJson.Canonical(PlanPeriod2(v1, v2)), PlanJson.Canonical(plan));
     }
 
+    /// <summary>
+    /// The ways the version in force on the cycle's due date cannot date its own cycle: the edit of v2 (or the whole of v2), the facts, and
+    /// what the plan must say.
+    /// </summary>
+    public static TheoryData<string> UndatedVersions() => new()
+    {
+        "missing fact", "granularity", "accumulated mode", "calendar not in the release", "instalment table", "open period not a term",
+        "fact of another kind", "no cycle",
+    };
+
+    private static (JsonObject V1, JsonObject V2, (string Name, FactValue Value)[] Facts, PlanDiagnosticKind Kind, string Says) Undated(string why)
+    {
+        var filingAsText = ("asset.dates.filing", FactValue.OfText("soon"));
+        var parent = ("asset.parent", FactValue.OfText("parent"));
+        (Action<JsonObject> Edit, (string, FactValue)[] Facts, PlanDiagnosticKind Kind, string Says) given = why switch
+        {
+            "missing fact" => (c => c["inheritPaidTermsFromParent"] = true, [parent], PlanDiagnosticKind.MissingFact, "asset.parent.lastPaidPeriod"),
+            "granularity" => (c => c["granularity"] = "class", [], PlanDiagnosticKind.ContentDefect, "one series per class"),
+            "accumulated mode" => (c => c["accumulatedAtGrant"] = new JsonObject { ["mode"] = "yearBeforeGrant", ["dueOffset"] = "P3M" }, [], PlanDiagnosticKind.ContentDefect, "accumulated-at-grant mode"),
+            "calendar not in the release" => (c => c["roll"]!["calendar"] = "NOT-THERE", [], PlanDiagnosticKind.ContentDefect, "NOT-THERE"),
+            "instalment table" => (c =>
+            {
+                c.Remove("period");
+                c["instalments"] = new JsonArray(
+                    new JsonObject { ["term"] = 3, ["offset"] = "P7Y6M" }, new JsonObject { ["term"] = 2, ["offset"] = "P11Y6M" });
+            }, [], PlanDiagnosticKind.ContentDefect, "instalment table"),
+            "open period not a term" => (c => c["until"]!["count"] = 1, [("asset.renewal.openPeriodNumber", Int(2))], PlanDiagnosticKind.ContentDefect, "is not a term of this series"),
+            "fact of another kind" => (c => c["base"]!["fact"] = "asset.dates.filing", [filingAsText], PlanDiagnosticKind.ContentDefect, "asset.dates.filing is not a date"),
+            _ => (_ => { }, [], PlanDiagnosticKind.ContentDefect, "carries its cycle"),
+        };
+        var (v1, v2) = TwoVersions(v2Cycle: given.Edit);
+        if (why == "no cycle")
+        {
+            v2 = Variant(ExampleRule("rule.valid.deadline-family.json"), "US-PAT-MAINTENANCE", rule =>
+            {
+                foreach (var name in new[] { "version", "effective", "governingDate", "scope", "match", "slot", "hitPolicy" })
+                {
+                    rule[name] = v2[name]!.DeepClone();
+                }
+            });
+        }
+
+        return (v1, v2, given.Facts, given.Kind, given.Says);
+    }
+
+    [Theory(DisplayName = "cycleDate must-fire: when a newer version cannot date its cycle and the older one is not in force on the date of the cycle it plans, nothing is planned and the plan says why; the older version is never used instead")]
+    [MemberData(nameof(UndatedVersions))]
+    public void CycleDate_AVersionWithoutADate_NeverFallsBackSilently(string why)
+    {
+        var (v1, v2, facts, kind, says) = Undated(why);
+
+        var plan = PlanPeriod2(v1, v2, facts);
+
+        Assert.Empty(plan.Intents);
+        var said = Assert.Single(plan.Diagnostics);
+        Assert.Equal(kind, said.Kind);
+        Assert.Equal("US-PAT-MAINTENANCE", said.RuleKey);
+        Assert.Contains(says, said.Message + string.Join(",", said.MissingFacts), StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "cycleDate must-not-fire: the older version still plans the cycles that fall in its own window, with nothing said, whatever is wrong with the newer one")]
+    [MemberData(nameof(UndatedVersions))]
+    public void CycleDate_AVersionWithoutADate_LeavesTheOtherVersionsOwnCycles(string why)
+    {
+        var (v1, v2, facts, _, _) = Undated(why);
+        v1["effective"]!["to"] = "2027-08-18"; // period 2's due date: the last day of v1's window
+        v2["effective"]!["from"] = "2027-08-19";
+
+        var plan = PlanPeriod2(v1, v2, facts);
+
+        Assert.Empty(plan.Diagnostics);
+        Assert.Equal(1, Raise(plan).Rule.Version);
+        Assert.Equal(["period:2", "period:2/due", "period:2/grace"], Members(plan));
+        Assert.Equal(Date("2020-02-18"), Raise(plan).Trace.EffectiveDate);
+    }
+
+    [Fact(DisplayName = "cycleDate must-not-fire: a right outside every version's scope and tests is told nothing about a version that cannot date its cycle")]
+    public void CycleDate_AVersionWithoutADate_OutOfScope_IsSilent()
+    {
+        var (v1, v2, facts, _, _) = Undated("missing fact");
+
+        Nothing(PlanPeriod2(v1, v2, [.. facts, ("asset.filingType.subtypeCode", FactValue.OfText("DESIGN"))]));
+    }
+
     [Fact(DisplayName = "R3b-3: when no version is in force on its own cycle date the rule is undecided and says so, never dropped silently")]
     public void CycleDate_NoVersionInForceOnItsOwnDate_IsReported()
     {
