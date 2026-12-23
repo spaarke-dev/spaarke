@@ -24,9 +24,8 @@ namespace Sprk.Bff.Api.Tests.Domain.Ai;
 /// <remarks>
 /// <para><b>Boundary double</b>: <see cref="JobSubmissionService"/> (the Service Bus wire, mocked at its
 /// own method boundary — the same class the pre-existing enqueuer test and 048's other new domain tests
-/// mock). <see cref="ITemplateEngine"/> is a loose mock never actually invoked by these cases: none of
-/// the config values used here contain a <c>{{}}</c> placeholder, so production's own
-/// <c>ResolveTemplate</c> short-circuits before calling it. <see cref="DeliverToIndexNodeExecutor"/>
+/// mock). <see cref="ITemplateEngine"/> is a loose mock never actually invoked by these cases: the only
+/// placeholder used here is in <c>indexName</c>, which production ignores (GitHub #2539). <see cref="DeliverToIndexNodeExecutor"/>
 /// itself is the REAL production class.</para>
 /// </remarks>
 public sealed class DeliverToIndexNodeExecutorIndexJobTests
