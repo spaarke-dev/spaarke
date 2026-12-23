@@ -606,6 +606,29 @@ public class RecalculationServiceTests
         world.Creator.Creates.Where(c => c.Route.Kind == EngineRunKind.Recalculation).Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "405h must-fire: apply and rollback of a Task that no longer matches its seal write nothing, raise no held change and claim nothing")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApplyOrRollback_OfATaskThatIsNotVerified_IsRefused(bool rollback)
+    {
+        var world = await DocketAsync();
+        var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
+        if (rollback)
+            await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var row = world.Rows[world.TaskOf("m1").Id];
+        row[EngineEventColumns.BlockId] = "another-block";
+        var (updates, creates, seal) = (world.Updates.Count, world.Creator.Creates.Count, row[EngineEventColumns.EngineSeal]);
+
+        var items = rollback
+            ? (await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None)).Items
+            : (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Items;
+
+        items.Should().NotBeEmpty().And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == ExecutorCodes.SealRefused);
+        world.Updates.Should().HaveCount(updates);
+        world.Creator.Creates.Should().HaveCount(creates);
+        row[EngineEventColumns.EngineSeal].Should().Be(seal);
+    }
+
     [Fact(DisplayName = "411c condition 6 must-fire: rollback of a Task with no engine right writes nothing and raises no held change")]
     public async Task Rollback_OfATaskWithNoEngineRight_IsRefused_AndNothingIsCreated()
     {

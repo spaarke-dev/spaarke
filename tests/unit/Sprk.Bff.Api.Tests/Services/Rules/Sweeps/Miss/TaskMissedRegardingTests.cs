@@ -160,6 +160,20 @@ public sealed class TaskMissedRegardingTests
 
     // ── Must fire: refusals ──
 
+    [Theory(DisplayName = "405h must-fire: an Action or a missed Task that does not match its seal gives no regarding")]
+    [InlineData(true, TaskMissedRegardingCodes.ActionUntrusted)]
+    [InlineData(false, TaskMissedRegardingCodes.TaskUntrusted)]
+    public async Task ARowThatIsNotVerified_GivesNoRegarding(bool theAction, string code)
+    {
+        var (task, action) = await MissedAsync();
+        (theAction ? action : task)[EngineEventColumns.ReleaseId] = "another-release";
+
+        var read = await ResolveAsync(action);
+
+        read.Code.Should().Be(code);
+        read.TaskEventId.Should().BeNull();
+    }
+
     [Theory(DisplayName = "411c-3 H-1 (must fire): an Action that fails K3, is about another right, or lacks its key, source or base date is refused")]
     [InlineData("person")]
     [InlineData("otherRight")]

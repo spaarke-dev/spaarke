@@ -345,7 +345,7 @@ public sealed class TaskMissedTests
     [InlineData("otherType")]
     [InlineData("otherParent")]
     [InlineData("otherRun")]
-    [InlineData("unsealed")] // task 405h: every column as the engine's own Action, and no seal
+    [InlineData("no seal")] // task 405h: every column as the engine's own Action, and no seal
     public async Task AForgedClaim_NeverPassesForTheAction_NorSuppressesIt(string forgery)
     {
         var logger = new CapturingLogger<CompletionActionEnqueuer>();
@@ -498,7 +498,7 @@ public sealed class TaskMissedTests
             ["createdby"] = new EntityReference("systemuser", forgery == "person" ? MissWorld.Person : MissWorld.App),
             ["modifiedby"] = new EntityReference("systemuser", forgery == "person" ? MissWorld.Person : MissWorld.App), // as Dataverse sets it on a create
         };
-        return forgery == "unsealed" ? row : row.Sealed(); // task 405h: every other forgery is refused by its own check
+        return forgery == "no seal" ? row : row.Sealed(); // task 405h: each other case is refused by its own check
     }
 
     /// <summary>The TaskMissed Actions the engine created for <paramref name="task"/>'s miss (the creator's rows; forged rows excluded).</summary>
@@ -706,6 +706,42 @@ public sealed class TaskMissedTests
 
         result.State.Should().Be(CompletionRecordState.Enqueued);
         _world.MissedActions.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "405h must-fire: a missed Task that does not match its seal is refused with the seal code; nothing is recorded")]
+    public async Task ATaskThatIsNotVerified_IsRefused()
+    {
+        var task = DeadlineTask();
+        task[EngineEventColumns.ReleaseId] = "another-release";
+
+        var result = await RecordAsync(task.Id);
+
+        (result.State, result.Code).Should().Be((CompletionRecordState.Refused, ExecutorCodes.SealRefused));
+        _world.Creator.Creates.Should().BeEmpty();
+        _world.Submitted.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405h must-fire: a holder of the miss's key that no longer matches its seal is not resumed as its Action")]
+    public async Task AHolderThatIsNotVerified_IsNotResumed()
+    {
+        var task = DeadlineTask();
+        var first = await RecordAsync(task.Id);
+        _world.Rows[first.ActionEventId!.Value][EngineEventColumns.ReleaseId] = "another-release";
+
+        var second = await RecordAsync(task.Id);
+
+        second.ActionEventId.Should().NotBe(first.ActionEventId!.Value);
+        _world.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().HaveCount(_world.Submitted.Count, "the changed row's evaluation is not enqueued again");
+    }
+
+    [Fact(DisplayName = "405h: an engine source Action that does not match its seal confirms no right, as one that fails K3")]
+    public async Task ASourceActionThatIsNotVerified_ConfirmsNoRight()
+    {
+        EngineSourceAction(MissWorld.Right);
+        _world.Rows[MissWorld.SourceAction][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+        var task = DeadlineTask();
+
+        (await RecordDeadlineMissAsync(task)).State.Should().Be(CompletionRecordState.Enqueued);
     }
 
     [Fact(DisplayName = "411c-3 K-1 (must not fire, ruling 3): an engine-claiming source Action that fails K3 confirms no right: still recorded")]

@@ -438,6 +438,19 @@ public sealed partial class UpdateFieldHandlerTests
         world.Value(EngineEventColumns.FinalDueDate).Should().Be(edited);
     }
 
+    [Fact(DisplayName = "405h must-fire: a held change that does not match its seal is not accepted; nothing is written")]
+    public async Task AcceptingAHeldChangeThatIsNotVerified_IsRefused()
+    {
+        var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human));
+        var held = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
+        world.Creator.Rows.Single(r => r.Id == held.HeldChangeId!.Value)[EngineEventColumns.ReleaseId] = "another-release";
+
+        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+
+        (result.Outcome, result.Code).Should().Be((FieldWriteOutcome.Refused, ExecutorCodes.SealRefused));
+        world.Updates.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task AcceptingAnOlderProposal_AfterANewerOneWasAccepted_IsRefusedAsStale()
     {

@@ -199,6 +199,7 @@ public class EngineOpenBlockReaderTests
     [InlineData("forperson")]
     [InlineData("noright")]
     [InlineData("notstamped")]
+    [InlineData("notverified")] // task 405h: one changed stamp
     public async Task UntrustedRows_AreLeftOutAndCounted(string forgery)
     {
         var store = new Store();
@@ -209,6 +210,7 @@ public class EngineOpenBlockReaderTests
         {
             case "onbehalf": forged[RunRecorder.CreatedOnBehalfByColumn] = new EntityReference("systemuser", Person); break;
             case "forperson": forged[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", Person); break;
+            case "notverified": forged[EngineEventColumns.ReleaseId] = "another-release"; break;
             case "notstamped": forged[EngineEventColumns.Source] = new OptionSetValue(0); break;
         }
 
@@ -226,7 +228,7 @@ public class EngineOpenBlockReaderTests
 
         read.Outcome.Should().Be(EngineOpenBlocksOutcome.Ok);
         read.Blocks.Should().BeEmpty("the only open member is untrusted, and an untrusted row never makes a block open");
-        read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.Untrusted] = 1 });
+        read.Excluded.Should().Equal(new Dictionary<string, int> { [forgery == "notverified" ? Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused : EngineOpenBlockCodes.Untrusted] = 1 });
     }
 
     [Fact(DisplayName = "411c S3: a trusted row whose engine right is not asked for (the store ignored the condition) is left out and counted")]
@@ -331,6 +333,7 @@ public class EngineOpenBlockReaderTests
     [InlineData("otherright")]
     [InlineData("personotherright")]
     [InlineData("personnoright")]
+    [InlineData("notverified")] // task 405h: the base date changed
     public async Task AnUntrustedCreatingAction_GivesNoBaseDate(string shape)
     {
         var store = new Store();
@@ -342,6 +345,12 @@ public class EngineOpenBlockReaderTests
             "personotherright" => PersonActionRow(creating, new DateTime(2027, 1, 15), OtherRight),
             _ => PersonActionRow(creating, new DateTime(2027, 1, 15), Guid.Empty),
         });
+        if (shape == "notverified")
+        {
+            store.Rows[0] = EngineAction(creating, new DateTime(2027, 1, 15));
+            store.Rows[0][EngineEventColumns.BaseDate] = new DateTime(2027, 2, 15);
+        }
+
         store.Rows.Add(Member(creating));
 
         var read = await store.ReadAsync();

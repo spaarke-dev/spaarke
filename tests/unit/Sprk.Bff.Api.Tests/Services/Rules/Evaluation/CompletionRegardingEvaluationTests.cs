@@ -298,6 +298,7 @@ public class CompletionRegardingEvaluationTests
     [InlineData("deleted", CompletionRegardingCodes.TaskNotFound)]
     [InlineData("person", CompletionRegardingCodes.TaskNotFound)]
     [InlineData("unstamped", CompletionRegardingCodes.TaskUntrusted)]
+    [InlineData("notVerified", CompletionRegardingCodes.TaskUntrusted)] // task 405h
     [InlineData("otherRight", CompletionRegardingCodes.OtherRight)]
     [InlineData("reopened", CompletionRegardingCodes.NotCompleted)]
     [InlineData("otherOutcome", CompletionRegardingCodes.NotCompleted)]
@@ -336,6 +337,9 @@ public class CompletionRegardingEvaluationTests
             case "unstamped":
                 completed.Attributes.Remove(EngineEventColumns.EngineRight);
                 completed.Sealed();
+                break;
+            case "notVerified":
+                completed[EngineEventColumns.ReleaseId] = "another-release";
                 break;
             case "reopened":
                 completed[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open);

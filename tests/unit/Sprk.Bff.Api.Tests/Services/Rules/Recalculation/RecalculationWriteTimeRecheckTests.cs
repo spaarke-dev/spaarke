@@ -486,6 +486,17 @@ public class RecalculationWriteTimeRecheckTests
         DatesOf(world, task).Run.Should().Be(EvaluationV1.ToString("D"));
     }
 
+    [Fact(DisplayName = "405h must-fire: a held change that does not match its seal is not listed as the run's")]
+    public async Task Rollback_AHeldChangeThatIsNotVerified_IsNotListed()
+    {
+        var (world, _, set, applied) = await AppliedAllHeldAsync();
+        world.Rows[applied.Items[0].HeldChangeId!.Value][EngineEventColumns.ReleaseId] = "another-release";
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.OpenHeldChangeIds.Should().Equal([applied.Items[1].HeldChangeId!.Value]);
+    }
+
     // ── uac-r2 pass 2 on 413a-3 ──
 
     [Fact]

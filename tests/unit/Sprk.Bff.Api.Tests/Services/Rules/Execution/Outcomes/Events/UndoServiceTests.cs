@@ -120,6 +120,7 @@ public sealed class UndoServiceTests
     [InlineData("not-engine")]
     [InlineData("no-modifiedby")]
     [InlineData("refiled")]
+    [InlineData("not-verified")] // task 405h
     public async Task AnyOtherSignOfATouch_RefusesTheWholeUndo(string touch)
     {
         var other = Guid.Parse("40300000-0000-4000-8000-000000000203");
@@ -137,6 +138,9 @@ public sealed class UndoServiceTests
                 break;
             case "not-engine":
                 row.Attributes.Remove(EngineEventColumns.RuleKey);
+                break;
+            case "not-verified":
+                row[EngineEventColumns.MemberKey] = "another-member";
                 break;
             case "refiled":
                 // Review F1: a re-file whose app-only restamp set modifiedby back to the engine identity is still a person's change.
@@ -167,6 +171,16 @@ public sealed class UndoServiceTests
 
         decision.Code.Should().Be(UndoCodes.NotEngineAction);
         decision.Rows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405h must-fire: a completion Action that does not match its seal is refused with the seal code, and names no row")]
+    public async Task ACompletionActionThatIsNotVerified_IsRefused()
+    {
+        _action[EngineEventColumns.MemberKey] = "another-member";
+        _created.Add(Untouched(NextRenewal));
+
+        (await Service().DecideAsync(Completion, Right, CancellationToken.None))
+            .Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [], Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused));
     }
 
     [Theory]
