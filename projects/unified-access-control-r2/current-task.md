@@ -18,12 +18,11 @@
 
 ## Agents running (2 of 2; don't duplicate)
 - Word-add-in 166 step 2, pass 2 of 2 (a390ca3ebc, copy `r166b2-p2`). Result to local_d857e298.
-- IP scope + zone + lease, one pass (f5f37046ba, copy `rlease2-p1`, `rlease2.diff`). Result to local_81160a7a; suites accepted.
+- Onboarding 4d-3 #4507, pass 2 of 2 (e0e7b00e7d, copy `r4507c-p2`). Result to local_88c89de6.
 
 ## Review queue, in order
 1. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
-2. Onboarding 4d-3 #4507, pass 2 of 2 (behaviour, tests, fix diff): on e0e7b00e7d (read; export `r4507c`, diff `r4507b.diff`). Result to local_88c89de6.
-3. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
+2. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
@@ -33,7 +32,7 @@
 - Rules 405n: rulings given; two passes on the pushed head.
 
 ## AGREED, waiting for their merge (owner's go in their session)
-rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405i/405t at aaaeea7b10; rules script id lines at 309a554240; CI job #4510 (complete); rules 405k at ae1db22408; rules 405b part 1 at 25c11b518a (lands on the IP branch); rules 405h slice 1 at 4efadb75a9 (its full ArchTests open; live step on the owner go here); rules 405f at a5cb698060 (complete); one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP row state at 023114ad53; intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405i/405t at aaaeea7b10; rules script id lines at 309a554240; CI job #4510 (complete); rules 405k at ae1db22408; rules 405b part 1 at 25c11b518a (lands on the IP branch); rules 405h slice 1 at 4efadb75a9 (its full ArchTests open; live step on the owner go here); rules 405f at a5cb698060 (complete); one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP row state at 023114ad53; IP scope, zone and lease at f5f37046ba (a small follow-up commit comes, diff only); intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Build 97
 Holds: onboarding 4d-1 8cfee13198, 4d-2 1ac46faa10; ebilling #4460 603949dc89, #4470 ca078b4984; rules #4487 c76d5cd3de, #4490 4e04483487 (live before the IP module), #4476 b52043428c; word-add-in #4488 1411adf3a6 (compare filing route times at the gate); Ontology asked for a BEFORE notice.
