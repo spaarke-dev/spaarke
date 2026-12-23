@@ -147,6 +147,18 @@ public sealed class ProjectedItem
     /// <summary>The closure group of a block member, for a Task.</summary>
     public string? ClosureGroup { get; init; }
 
+    /// <summary>
+    /// The outcome of a Task that is created already closed (<see cref="CreateTaskIntent.ClosedOutcome"/>, a renewal's do-not-pay record): not
+    /// work that will come due. Null for every other item.
+    /// </summary>
+    public ContentCompletionOutcome? ClosedOutcome { get; init; }
+
+    /// <summary>
+    /// The side of a Task of a period the client does not renew (<see cref="CreateTaskIntent.Alternative"/>): both sides are listed, and one
+    /// execution makes one of them real at most. Null for every other item.
+    /// </summary>
+    public PlanAlternative? Alternative { get; init; }
+
     /// <summary>The renewal period this item belongs to (a renewal period, and the Tasks of a cycle); null for any other Task.</summary>
     public int? PeriodNumber { get; init; }
 

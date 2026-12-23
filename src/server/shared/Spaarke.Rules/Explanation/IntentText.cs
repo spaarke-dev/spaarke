@@ -105,6 +105,16 @@ internal static class IntentText
             + (task.TaskClass is { } taskClass ? ", " + ExplanationFormat.TaskClass(taskClass) : string.Empty)
             + (task.ClosureGroup is null ? string.Empty : ", closure group " + task.ClosureGroup)
             + (task.BlockId is null ? string.Empty : ", block " + task.BlockId));
+        if (task.Alternative is { } alternative)
+        {
+            lines.Add(AlternativeLine(alternative), 1);
+        }
+
+        if (task.ClosedOutcome is { } closed)
+        {
+            lines.Add("Created already closed as " + ExplanationFormat.Outcome(closed) + ", to record the decision: nobody has to act on it", 1);
+        }
+
         if (task.CloseMode is { } closeMode)
         {
             lines.Add("Close mode: " + ExplanationFormat.CloseMode(closeMode, null), 1);
@@ -121,6 +131,23 @@ internal static class IntentText
             lines.Add("Reminders: " + task.Reminders, 1);
         }
     }
+
+    /// <summary>
+    /// Which of the period's two alternatives the Task is, and what one execution does with them (task 405c). It must be true in every state the
+    /// executor can meet, so it names the exceptions; the executor's own remarks are the table. The first line under the Task, so a cut
+    /// explanation keeps it: keep it short.
+    /// </summary>
+    private static string AlternativeLine(PlanAlternative alternative) => alternative switch
+    {
+        PlanAlternative.DoNotPayRecord =>
+            "One of two possibilities for this period. An execution creates this closed record only if the IP module confirms that the renewal is abandoned. Without that confirmation, or when renewals are not switched on in this environment, it creates the open Tasks. " + AlternativeExceptions,
+        PlanAlternative.OpenTasks =>
+            "One of two possibilities for this period. An execution creates the open Tasks if the IP module does not confirm that the renewal is abandoned, or when renewals are not switched on in this environment. With that confirmation it creates the closed do-not-pay record. " + AlternativeExceptions,
+        _ => throw new ExplanationException("The alternative is not one of DoNotPayRecord or OpenTasks."),
+    };
+
+    private const string AlternativeExceptions =
+        "Open Tasks of this plan that already exist are kept, and the record is then not created. If the period is already finished in the IP record, or the IP module refuses the period or cannot answer, neither is created. Where a setting holds Tasks for a person to confirm, the record is not created, and an open Task is created only when that person confirms it. A later execution may find another answer, so both can come to exist";
 
     /// <summary>
     /// The due date and, when the intent carries the roll data, the roll as a sentence: "Due Monday 1 Mar 2027. Computed 28 Feb 2027,
@@ -204,7 +231,8 @@ internal static class IntentText
             PlanDiagnosticKind.OutsideCalendarCoverage => "Outside calendar coverage",
             PlanDiagnosticKind.ContentDefect => "Content defect",
             PlanDiagnosticKind.NotStarted => "Not started (information only, not for review)",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect or NotStarted."),
+            PlanDiagnosticKind.ScopeOff => "Renewal planning is off (information only, not for review)",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted or ScopeOff."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")

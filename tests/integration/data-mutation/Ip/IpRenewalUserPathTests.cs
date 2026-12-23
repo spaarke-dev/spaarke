@@ -151,7 +151,9 @@ public sealed class IpRenewalUserPathTests
                 CancellationToken.None);
 
             // Task 064a (uac-r2 U5): the W5 columns are writer-only too, so the writer-only check answers first for them, with its own code.
+            // Task 064 (uac-r2): so do the due date, grace end and periods covered (W3's writer-only period columns).
             var expected = Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalDecisionRules.W5Columns.Contains(column)
+                           || Sprk.Bff.Api.Services.Ip.Renewals.IpRenewalPeriodWriter.WriterOnlyPeriodColumns.Contains(column)
                 ? RecordTableRules.RefuseWriterOnlyColumns(Table, [column])!.RefusalCode
                 : Code;
             (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which.RefusalCode.Should().Be(expected, column);

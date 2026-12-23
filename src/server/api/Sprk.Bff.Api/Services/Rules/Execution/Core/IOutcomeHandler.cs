@@ -1,5 +1,6 @@
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Core;
@@ -42,6 +43,12 @@ internal sealed record OutcomeApplyResult(bool Applied, string? Code = null)
 
     /// <summary>True only for <see cref="StillOwed"/>.</summary>
     public bool FailsRun { get; init; }
+
+    /// <summary>
+    /// Task 405c: how IP says the renewal period stands, from the RaiseRenewal handler's own W3 answer at this delivery; null from every other
+    /// handler. The executor chooses the period's Tasks from it, and takes null as not confirmed.
+    /// </summary>
+    public IpRenewalPeriodStanding? PeriodStanding { get; init; }
 }
 
 /// <summary>

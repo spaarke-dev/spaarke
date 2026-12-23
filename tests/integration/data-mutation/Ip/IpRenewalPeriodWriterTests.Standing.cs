@@ -35,7 +35,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, IdOf(4), IpRenewalPeriodRules.WrittenCode), "W3's result stands");
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, IdOf(4), IpRenewalPeriodRules.WrittenCode, IpRenewalPeriodStanding.Open), "W3's result stands");
         _transactions.Should().HaveCount(2);
         _transactions[0].Should().Contain(r => r is CreateRequest, "W3 commits its row first");
         _transactions[1].Should().ContainSingle().Which.Should().Match<OrganizationRequest>(r => IsW5Update(r), "then W5 decides it");
@@ -55,7 +55,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var first = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.StandingPendingCode),
+        first.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.StandingPendingCode, IpRenewalPeriodStanding.Open),
             "the engine must re-send: the period is written, its standing decision is not");
         _renewals.Should().ContainKey(IdOf(4));
         _renewals[IdOf(4)].Contains(IpRenewalDecisionRules.DecisionColumn).Should().BeFalse();

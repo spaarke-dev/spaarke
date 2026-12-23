@@ -60,7 +60,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         _entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
         _entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((QueryExpression q, CancellationToken _) => Query(q));
+            .ReturnsAsync((QueryExpression q, CancellationToken _) => Shared.Ip.QueriedColumns.Of(q, Query(q)));
         _entities.Setup(e => e.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
             .Returns((IReadOnlyList<OrganizationRequest> requests, CancellationToken _) =>
             {
@@ -88,7 +88,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, through: 5), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, IdOf(4), IpRenewalPeriodRules.WrittenCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Written, IdOf(4), IpRenewalPeriodRules.WrittenCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().ContainSingle().Which.Should().HaveCount(2);
         _transactions[0][0].Should().BeOfType<CreateRequest>();
 
@@ -131,7 +131,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var again = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        again.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, IdOf(4), IpRenewalPeriodRules.AlreadyWrittenCode));
+        again.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, IdOf(4), IpRenewalPeriodRules.AlreadyWrittenCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().ContainSingle();
     }
 
@@ -204,7 +204,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Updated, IdOf(4), IpRenewalPeriodRules.UpdatedCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Updated, IdOf(4), IpRenewalPeriodRules.UpdatedCode, IpRenewalPeriodStanding.Open));
         _rights[Right].GetAttributeValue<DateTime>(IpRenewalPeriodWriter.NextRenewalDateColumn).Should().Be(new DateTime(2026, 6, 1));
         var update = _transactions[^1].Should().ContainSingle("the row needs nothing: one right update").Subject.Should().BeOfType<UpdateRequest>().Subject;
         update.Target.LogicalName.Should().Be(IpRenewalPeriodWriter.RightTable);
@@ -297,7 +297,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.PeriodNotOpenCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.PeriodNotOpenCode, IpRenewalPeriodStanding.Open));
         _renewals.Should().NotContainKey(IdOf(4));
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.PeriodNotOpenCode));
     }
@@ -321,10 +321,37 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(5), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(5), IpRenewalPeriodRules.AfterAbandonCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(5), IpRenewalPeriodRules.AfterAbandonCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
         _renewals.Should().NotContainKey(IdOf(5));
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.AfterAbandonCode));
+    }
+
+    [Fact]
+    public async Task APeriodAfterAPeriodDecidedAbandon_IsRefusedAfterAbandon_WhateverItsOutcome()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _renewals[IdOf(4)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomePaid);
+        _renewals[IdOf(4)]["sprk_decision"] = new OptionSetValue((int)IpRenewalDecisionRules.DecisionAbandon);
+        _transactions.Clear();
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(5), CancellationToken.None);
+
+        result.Code.Should().Be(IpRenewalPeriodRules.AfterAbandonCode, "W3 reads the prior period's decision, not only its outcome");
+        _transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARowTheApplicationWroteOnSomeonesBehalf_AtThePeriodsId_IsRefused_NeverUpdated()
+    {
+        await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+        _renewals[IdOf(4)]["createdonbehalfby"] = new EntityReference("systemuser", Person);
+        _transactions.Clear();
+
+        var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
+
+        result.Code.Should().Be(IpRenewalPeriodRules.IdForeignCode);
+        _transactions.Should().BeEmpty();
     }
 
     [Fact]
@@ -355,7 +382,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new LocalDate(2026, 7, 1)), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.ChangedCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.ChangedCode, IpRenewalPeriodStanding.Open));
         _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 6, 1), "nothing was overwritten");
         _renewals[IdOf(4)].GetAttributeValue<OptionSetValue>("sprk_decision").Value.Should().Be(100000001, "W5's decision stands");
         _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(new DateTime(2026, 6, 1), "the transaction wrote nothing");
@@ -392,7 +419,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.IdForeignCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.IdForeignCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.IdForeignCode));
     }
@@ -425,7 +452,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.OwnerUnresolvedCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.OwnerUnresolvedCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
     }
 
@@ -459,7 +486,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(period, CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.IdForeignCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.IdForeignCode, IpRenewalPeriodStanding.Open));
         _renewals[IdOf(4)].GetAttributeValue<EntityReference>("createdby").Id.Should().Be(Person, "never adopted or overwritten");
     }
 
@@ -471,7 +498,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.BusyCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.BusyCode, IpRenewalPeriodStanding.Open));
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.BusyCode));
         _entities.Verify(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>()), Times.Never);
 
@@ -489,7 +516,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.UnavailableCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, IdOf(4), IpRenewalPeriodRules.UnavailableCode, IpRenewalPeriodStanding.Open));
         _renewals.Should().BeEmpty();
         _rights[Right].GetAttributeValue<DateTime>("sprk_nextrenewaldate").Should().Be(OldNextRenewal);
         _log.Entries.Should().NotContain(e => e.Message.Contains("transient fault"), "logs carry ids and codes only");
@@ -524,8 +551,14 @@ public sealed partial class IpRenewalPeriodWriterTests
         ["sprk_engineruleversion"] = IpRenewalPeriodRules.RuleVersionText(p.RuleVersion),
     }.Versioned("1");
 
+    private Exception? _recordSearchFault;
+
     private EntityCollection Query(QueryExpression q)
     {
+        // Task 064: the re-send's record search is the one query with several conditions.
+        if (q.EntityName == IpRenewalDecisionWriter.RecordTable && q.Criteria.Conditions.Count > 1)
+            return _recordSearchFault is { } fault ? throw fault : IpRenewalDecisionWriterTests.Matching(_records.Values.Select(Copy), q);
+
         var condition = q.Criteria.Conditions.Single();
         var value = (Guid)condition.Values.Single();
         IEnumerable<Entity> rows = q.EntityName switch

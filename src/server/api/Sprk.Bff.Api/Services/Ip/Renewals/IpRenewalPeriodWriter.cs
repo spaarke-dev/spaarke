@@ -33,8 +33,29 @@ internal enum IpRenewalWriteOutcome
     NotDecided,
 }
 
-/// <summary>The outcome, the period's row id and a stable code (ids and codes only, ADR-015).</summary>
-internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid RenewalId, string Code);
+/// <summary>
+/// Whether the renewal period stands abandoned now, under the client's do-not-renew instruction, read at this write
+/// (<c>projects/spaarke-rules-engine-r1/notes/renewal-period-standing.md</c>, uac-r2 2026-12-22). The rules engine decides the period's Tasks from it.
+/// </summary>
+internal enum IpRenewalPeriodStanding
+{
+    /// <summary>Not confirmed abandoned, and the answer whenever in doubt: the period keeps its ordinary open Tasks.</summary>
+    Open,
+
+    /// <summary>Confirmed: the period stands Abandoned now under W5's own intact standing record.</summary>
+    StandingAbandoned,
+
+    /// <summary>The period is finished another way (a person's own Abandon, paid, not payable, cancelled, lapsed): no Task is created for it.</summary>
+    Settled,
+}
+
+/// <summary>
+/// The outcome, the period's row id, a stable code (ids and codes only, ADR-015) and how the period stands. <paramref name="PeriodStanding"/> is
+/// required: every construction states it, never a default. W5's standing entry computes it under the right's lease
+/// (<see cref="IpRenewalDecisionRules.PeriodStandingOf"/>) and W3 passes it through; W5's other entries and every other answer of either writer
+/// state <see cref="IpRenewalPeriodStanding.Open"/>.
+/// </summary>
+internal sealed record IpRenewalWriteResult(IpRenewalWriteOutcome Outcome, Guid RenewalId, string Code, IpRenewalPeriodStanding PeriodStanding);
 
 /// <summary>
 /// spaarke-ip-module-r1 task 063 (slice 063a; contract §3.3, W3 <c>WriteIpRenewalPeriod</c>): THE writer of the rules engine's renewal period
@@ -118,6 +139,11 @@ internal sealed class IpRenewalPeriodWriter
     /// <summary>The columns written on create only, besides <see cref="EngineColumns"/> and the resolver's owner.</summary>
     internal static readonly IReadOnlyList<string> CreateOnlyColumns = [NameColumn, FamilyStampColumn, OriginalDueDateColumn, OutcomeColumn];
 
+    /// <summary>With the office zone (task 064h), the engine's period values no generic write may set or map (the registry's entry, task 064,
+    /// uac-r2): the due date, grace end and periods covered, and the period's identity (the right, design item and period number).</summary>
+    internal static readonly IReadOnlyList<string> WriterOnlyPeriodColumns =
+        [DueDateColumn, GraceEndColumn, PeriodsCoveredColumn, RightColumn, DesignItemColumn, PeriodColumn];
+
     /// <summary>How long the per-right lease lives (one write is a few reads and one transaction).</summary>
     internal static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
 
@@ -170,13 +196,14 @@ internal sealed class IpRenewalPeriodWriter
     /// Unavailable: then W3 answers Unavailable <see cref="IpRenewalPeriodRules.StandingPendingCode"/>, so the engine re-sends the period, this
     /// method runs again on the AlreadyWritten re-send, and W5 finds its keyed record and finishes the row (the resume trigger; a process crash
     /// in between is the same: the engine never got a result and re-sends). A standing refusal is final and stays W5's (logged there).
+    /// The one thing taken from W5's answer otherwise is <see cref="IpRenewalWriteResult.PeriodStanding"/> (task 064).
     /// </summary>
     private async Task<IpRenewalWriteResult> HandOffStandingAsync(IpRenewalPeriod period, IpRenewalWriteResult result, CancellationToken ct)
     {
         var standing = await _decisions.RecordStandingDecisionAsync(IpRenewalDecisionInput.ForStanding(result.RenewalId), ct).ConfigureAwait(false);
         return standing.Outcome == IpRenewalWriteOutcome.Unavailable
             ? Unavailable(period, result.RenewalId, IpRenewalPeriodRules.StandingPendingCode, null)
-            : result;
+            : result with { PeriodStanding = standing.PeriodStanding };
     }
 
     private async Task<IpRenewalWriteResult> WritePeriodAsync(IpRenewalPeriod period, CancellationToken ct)
@@ -459,20 +486,20 @@ internal sealed class IpRenewalPeriodWriter
     {
         _logger.LogInformation("[IP-RENEWAL] {Outcome} | RightId: {RightId} | RenewalId: {RenewalId} | RunId: {RunId} | Code: {Code}",
             outcome, period.RightId, id, period.RunId, code);
-        return new IpRenewalWriteResult(outcome, id, code);
+        return new IpRenewalWriteResult(outcome, id, code, IpRenewalPeriodStanding.Open);
     }
 
     private IpRenewalWriteResult Refused(IpRenewalPeriod period, Guid id, string code)
     {
         _logger.LogWarning("[IP-RENEWAL] refused | RightId: {RightId} | RenewalId: {RenewalId} | RunId: {RunId} | Code: {Code}",
             period.RightId, id, period.RunId, code);
-        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, id, code);
+        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, id, code, IpRenewalPeriodStanding.Open);
     }
 
     private IpRenewalWriteResult Unavailable(IpRenewalPeriod period, Guid id, string code, Exception? ex)
     {
         _logger.LogWarning("[IP-RENEWAL] unavailable | RightId: {RightId} | RenewalId: {RenewalId} | RunId: {RunId} | Code: {Code} | Exception: {ExceptionType}",
             period.RightId, id, period.RunId, code, ex?.GetType().Name);
-        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, id, code);
+        return new IpRenewalWriteResult(IpRenewalWriteOutcome.Unavailable, id, code, IpRenewalPeriodStanding.Open);
     }
 }

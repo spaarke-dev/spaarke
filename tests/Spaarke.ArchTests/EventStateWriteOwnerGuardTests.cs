@@ -119,7 +119,7 @@ public sealed class EventStateWriteOwnerGuardTests
             new Dictionary<string, (int, string)>(StringComparer.Ordinal)
             {
                 ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs"] =
-                    (6, Create + " (the engine's own create: a new engine row's intent, member, block and closure-group stamps and source Action, through RecordCreationService's typed EngineRoute; task 402/403)."),
+                    (8, Create + " (the engine's own create: a new engine row's intent, member, block and closure-group stamps and source Action, through RecordCreationService's typed EngineRoute; task 402/403; and the completion outcome and its provenance of a Task created closed in that one create, task 405c)."),
             }),
     ];
 

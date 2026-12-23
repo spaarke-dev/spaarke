@@ -517,6 +517,7 @@ Owner, in their words: "users can switch instructions any time up to confirm pai
   - On 410's user route, W5's Unavailable `ip_renewal.changed` maps to the final `ip_renewal.decision_stale`. The standing path retries instead.
   - IP's typed reinstatement route is the only allowed raiser of `ASSET.REINSTATEMENT.RECORDED` (IL-pinned). It raises only after the user's Write check on the right and after writing the Decision Record that names the caller.
   - **D5, owner 2026-12-21 ("Yes, history only"):** after a reinstatement, the lapsed period's decisions stay as history and can't be changed. The reinstatement starts a new plan.
+  - **Lapsed fee, owner 2026-12-23:** the reinstatement asks whether the lapsed fee is paid; an unpaid one never holds it back and is followed by a new Task. It is not a Task of the lapsed period, so D5 stands.
   - uac-r2 agreed the design note (#4414 at d8eee32061). For 064g:
     - Abandon → Hold restores the stage, like Abandon → Pay (IP confirmed).
     - The engine route checks the caller's Write on the right whenever a decision leaves Abandon.

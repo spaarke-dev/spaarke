@@ -32,7 +32,7 @@ public sealed partial class IpRenewalPeriodWriterTests
     {
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.ScopeOffCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.ScopeOffCode, IpRenewalPeriodStanding.Open));
         IpRenewalPeriodRules.ScopeOffCode.Should().Be("ip_renewal.scope_off", "W5's code, one spelling");
         _transactions.Should().BeEmpty("nothing is written");
         _renewals.Should().BeEmpty();
@@ -113,7 +113,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.ScopeOffCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.ScopeOffCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
         _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 6, 1));
     }

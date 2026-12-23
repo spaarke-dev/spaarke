@@ -629,14 +629,14 @@ IP changes the shared check; onboarding supplies the fact. Reviewed with onboard
 | 5 | The fact source and W3 read the same renewal history, design item included | new slice with 6 (IP takes it) |
 | 6 | A renewal row at a W3 id created by another application reads as "history can't be read" | with 5 |
 
-**Order question, with the owner:** the daily renewal check (engine 405k) comes before switch-on, and immediate re-planning (405g) after it. It also needs 064c's binding condition (064c-4 not live before 405g) re-ruled; asked of rules-engine-r1 and uac-r2.
+**Order, settled by the owner 2026-12-23 (both within this project, order left to us):** the daily renewal check (engine 405k) comes before switch-on, and immediate re-planning (405g) after it. It also needs 064c's binding condition (064c-4 not live before 405g) re-ruled; asked of rules-engine-r1 and uac-r2.
 
 **405k, 2026-12-22 (uac-r2: AGREE to build, with conditions; full text in the shared notes folder, last section).** For IP:
 
 - **Milestone Action (first fee):** a separate entry point on `IpCreatingActionWriter`, called only by the daily check and pinned by a test; its own map of the two milestone codes, not the base-date map; date, right and owner from the server's own read; active rights only. Needs requirement 3 above live first. Two review passes.
 - **A payment for a term past its grace date that never had a row:** shown and acknowledged with a reason. The import (onboarding 070) does not cover it: it is a migration load. A typed way to record it would be a new slice, reviewed by uac-r2.
-- **Reinstatement record** states whether the lapsed fee was paid; "no" or "unknown" is shown to a person. Asked of the owner.
-- **064c-4** may go live after 405k with guards G1 and G2, instead of after 405g, only once the owner accepts the wait (OQ-12, asked 2026-12-22).
+- **Reinstatement record** states whether the lapsed fee was paid; "not yet" opens a Task for the fee and never holds the reinstatement back (owner, 2026-12-23; decisions.md).
+- **064c-4** may go live after 405k with guards G1 and G2, instead of after 405g, the owner left the order to us (OQ-12, 2026-12-23): 405k first, 405g after the switch and within this project. **uac-r2, 2026-12-23: yes, 064c-4 may go live after 405k with G1 and G2,** if: 405g is live before the project closes and before a customer environment gets automatic renewals; until then a person who changes something that moves a renewal reads that the dates follow with the next daily check; 405k's comparison has the counted-facts fix of 405n; the live step has its own owner go.
 - **Batched reads (#4260):** IP, after requirements 5 and 6.
 
 **Renewal period key, 2026-12-22 (uac-r2: AGREE).** Remove `sprk_iprenewal_rightperiod`, then secure `sprk_rightid`, `sprk_designitemid` and `sprk_periodnumber` on `sprk_iprenewal`. The renewal switch stays off until all three are secured.
