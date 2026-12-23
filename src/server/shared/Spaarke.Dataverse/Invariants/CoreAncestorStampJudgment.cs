@@ -23,13 +23,16 @@ namespace Spaarke.Dataverse.Invariants;
 /// them must be for the table the type names. (2) A row holding an unsupported regarding lookup is refused. (3) A whole pair whose
 /// id no typed lookup holds is resolved from that table. A core table whose column is empty, on a row with no
 /// other core column, is filled from the pair's id (a private message is not: it holds no core ancestor). A held column is never
-/// overwritten. A table this child has a typed lookup for, and any other table, refuse. (4) The filled row is classified by
-/// <see cref="CoreAncestorTaxonomy.ClassifyStampSource"/>. (5) A row filed under an intermediate must hold exactly that
+/// overwritten. A table this child has a typed lookup for, and any other table, refuse. (4) An Update whose pair id is not the
+/// stored pair's (none stored included) is refused when it keeps a stored core column that names another record than the pair's,
+/// whatever the row is filed under. (5) The filled row is classified by
+/// <see cref="CoreAncestorTaxonomy.ClassifyStampSource"/>. (6) A row filed under an intermediate must hold exactly that
 /// intermediate's root (<see cref="CoreAncestorStampCheck.IntermediateRow"/>) in each core column the intermediate can carry; the
 /// other core columns are left alone.</para>
-/// <para><b>A pair that is not whole</b> is contract row NEW-7's (<see cref="TypeOnlyRegardingPairCheck"/>, which runs before
-/// this): nothing is derived from it. Except a pair bound by alternate key on a row filed under no intermediate, which is
-/// undecided here.</para>
+/// <para><b>A pair that is not whole</b> in the payload is contract row NEW-7's (<see cref="TypeOnlyRegardingPairCheck"/>, which
+/// runs before this): nothing is derived from it. NEW-7 reads the payload only, so on a judged Update whose payload does not
+/// supply both halves, a merged pair with a half missing or unusable is undecided here. So is a pair bound by alternate key on a
+/// row filed under no intermediate.</para>
 /// <para><b>Facts.</b> <see cref="FactsNeeded"/> and <see cref="Judge"/> share the reading, so every key read was asked. A row
 /// can need both facts: the type of its pair and the intermediate it is filed under. A refused row may leave one unread.</para>
 /// <para><b>No value leaves it.</b> A reason names columns, never an id, a record type's table or another row value.</para>
@@ -92,7 +95,7 @@ internal sealed class CoreAncestorStampJudgment
             .. _sources.Select(s => s.Column),
             .. _coreColumns,
             .. _parties.Select(p => p.Column),
-            .. _table == PrivateMessageNeverFiledCheck.TableName ? PrivateMessageNeverFiledCheck.ReferenceColumns : [],
+            .. _table == PrivateMessageNeverFiledCheck.TableName ? PrivateContextReference.All : [],
         ];
     }
 
@@ -159,6 +162,11 @@ internal sealed class CoreAncestorStampJudgment
         if (merged.ResolvesThePair && ResolvePair(row, merged, named, derived) is { } refused)
         {
             return StampOutcome.Of(refused);
+        }
+
+        if (LeftBehind(row, merged, derived) is { } left)
+        {
+            return StampOutcome.Of(left);
         }
 
         var decision = Classify(merged.Row);
@@ -243,6 +251,15 @@ internal sealed class CoreAncestorStampJudgment
         }
 
         var pair = RegardingPair.Of(values[TypeColumn], values[IdColumn]);
+        if (row.Operation.Kind == InvariantOperationKind.Update
+            && !(Supplies(row, TypeColumn) && Supplies(row, IdColumn))
+            && FaultOf(pair) is { } fault)
+        {
+            decided = Undecided(fault,
+                $"its regarding pair, with the stored values, is not a whole one; send both '{TypeColumn}' and '{IdColumn}'");
+            return null;
+        }
+
         string[] heldBy = pair.Shape == RegardingPairShape.Whole
             ? _typed.Where(l => Held(merged, l.Column)?.Id == pair.RecordId).Select(l => l.Target).ToArray()
             : [];
@@ -281,11 +298,16 @@ internal sealed class CoreAncestorStampJudgment
                         + $"send '{core}' with it.");
             }
 
-            if (_coreColumns.FirstOrDefault(column => Held(merged.Row, column) is not null) is { } other)
+            var others = _coreColumns.Where(column => Held(merged.Row, column) is not null).ToArray();
+            if (others.Length > 0)
             {
-                return Refuse(CoreAncestorStampCheck.StampMismatchCode, other,
-                    $"The regarding pair ('{IdColumn}') of a {_table} names a record '{core}' should hold, while '{other}' holds "
-                    + $"another; send '{core}' as well if both are meant.");
+                var stored = others.Where(column => !Supplies(row, column)).ToArray();
+                return Refuse(CoreAncestorStampCheck.StampMismatchCode, others[0],
+                    $"The regarding pair ('{IdColumn}') of a {_table} names a record '{core}' should hold, while '{others[0]}' "
+                    + "holds another; "
+                    + (stored.Length == 0
+                        ? $"send '{core}' as well if both are meant."
+                        : $"if both are meant, send '{core}' and send the stored {Quoted(stored)} again too."));
             }
 
             if (!merged.IsPrivate)
@@ -313,7 +335,39 @@ internal sealed class CoreAncestorStampJudgment
             : InconsistentPair();
     }
 
-    /// <summary>Step (5): each core column the intermediate can carry holds its root, or nothing.</summary>
+    /// <summary>
+    /// Step (4): an Update that moves the pair keeps no stored core column of another record. Returns the refusal, or null. A
+    /// column the payload supplies, one filled from the pair and one naming the pair's own record are not kept ones.
+    /// </summary>
+    private CheckResult? LeftBehind(InvariantRow row, Merged merged, IReadOnlyDictionary<string, object?> derived)
+    {
+        if (row.Operation.Kind != InvariantOperationKind.Update || merged.Pair.Shape != RegardingPairShape.Whole)
+        {
+            return null;
+        }
+
+        var left = _coreColumns.FirstOrDefault(column => !Supplies(row, column) && !derived.ContainsKey(column)
+            && Held(merged.Row, column) is { } held && held.Id != merged.Pair.RecordId);
+        if (left is null)
+        {
+            return null;
+        }
+
+        var stored = row.Operation.ReadStored(IdColumn);
+        if (stored.State == StoredValueState.Unread)
+        {
+            return Undecided(IdColumn, $"the stored value of '{IdColumn}' was not read");
+        }
+
+        return RegardingPair.TryReadId(stored.Value, out var previous) && previous == merged.Pair.RecordId
+            ? null
+            : Refuse(CoreAncestorStampCheck.StoredStampDiffersCode, left,
+                $"The stored '{left}' of a {_table} was stored for another regarding record than '{IdColumn}' now names; send "
+                + "that lookup again if it is meant, and otherwise correct the stored record outside the load, because a load "
+                + "never clears a value.");
+    }
+
+    /// <summary>Step (6): each core column the intermediate can carry holds its root, or nothing.</summary>
     private StampOutcome CompareWithSource(
         InvariantRow row,
         Merged merged,
@@ -387,8 +441,10 @@ internal sealed class CoreAncestorStampJudgment
             if (Supplies(row, column))
             {
                 return StampOutcome.Of(Refuse(CoreAncestorStampCheck.StampMismatchCode, column,
-                    $"'{column}' of a {_table} does not match the record it is filed under ('{source.Column}'); omit it and "
-                    + "Spaarke fills it."));
+                    $"'{column}' of a {_table} does not match the record it is filed under ('{source.Column}'); "
+                    + (want is null
+                        ? "that record gives it none, so omit it; a stored value is corrected in Spaarke, not by a load."
+                        : "omit it and Spaarke fills it.")));
             }
 
             return StampOutcome.Of(Refuse(CoreAncestorStampCheck.StoredStampDiffersCode, column,
@@ -405,6 +461,16 @@ internal sealed class CoreAncestorStampJudgment
         row.Row.Attributes.TryGetValue(column, out var value) && RowSupply.IsSupplied(value);
 
     private static EntityReference? Held(Entity merged, string column) => merged.GetAttributeValue<EntityReference>(column);
+
+    /// <summary>The column a pair that is not whole is faulted on (the missing half, or the one that names nothing); null for any
+    /// other pair.</summary>
+    private static string? FaultOf(RegardingPair pair) => pair.Shape switch
+    {
+        RegardingPairShape.TypeOnly => IdColumn,
+        RegardingPairShape.IdOnly => TypeColumn,
+        RegardingPairShape.Unusable => pair.FaultColumn,
+        _ => null,
+    };
 
     private static string Quoted(IEnumerable<string> columns) => string.Join(", ", columns.Select(c => $"'{c}'"));
 

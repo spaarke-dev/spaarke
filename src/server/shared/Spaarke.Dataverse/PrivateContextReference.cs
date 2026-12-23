@@ -8,7 +8,8 @@ namespace Spaarke.Dataverse;
 /// </summary>
 /// <remarks>
 /// <para><b>Moved from</b> the BFF's <c>PrivateContextColumns</c> (data-onboarding task 015 slice 4d-2), which keeps its members
-/// and calls this. <b>Who calls it.</b> <c>PrivateContextColumns</c> and <see cref="CoreAncestorTaxonomy.IsPrivateMessage"/>.</para>
+/// and calls this. <b>Who calls it.</b> <c>PrivateContextColumns</c>, <see cref="CoreAncestorTaxonomy.IsPrivateMessage"/> and the
+/// bulk path's <c>PrivateMessageNeverFiledCheck</c> and <c>CoreAncestorStampJudgment</c>.</para>
 /// <para>A reference is never a filing lookup: it decides where a private message is shown, never who reads it.
 /// <c>PrivateContextColumnGuardTests</c> lists the only files that may name these columns, this class included.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the same constants and predicate in the BFF's

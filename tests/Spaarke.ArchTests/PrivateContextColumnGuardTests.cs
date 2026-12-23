@@ -56,6 +56,10 @@ public class PrivateContextColumnGuardTests
         // is never filed" check reads the reference of a loaded row and its stored row; it only refuses and writes nothing.
         ("src/server/shared/Spaarke.Dataverse/Invariants/PrivateMessageNeverFiledCheck.cs", true,
             "the bulk path's never-filed refusal: reads the reference to refuse a filing, never writes it"),
+        // Data-onboarding task 015 slice 4d-2: the bulk path's core-ancestor rule reads the reference of a loaded row and its
+        // stored row to tell a private message, which holds no core ancestor; it writes no reference.
+        ("src/server/shared/Spaarke.Dataverse/Invariants/CoreAncestorStampJudgment.cs", true,
+            "the bulk path's stamp rule: reads the reference to stamp nothing on a private message, never writes it"),
         (Bff + "Services/Communication/Access/PrivateMessageSendGate.cs", false, "the send path's writer: sets the reference once, at create"),
         (Bff + "Services/Communication/CommunicationThreadReadService.cs", true, "the per-viewer reader: the impersonated about reads and privateContext"),
         // Data-onboarding task 015 step 3b: the BFF-owned communication column list moved from ParentLineage.cs (which now only reads

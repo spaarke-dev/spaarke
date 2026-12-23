@@ -567,8 +567,22 @@ public class CoreAncestorStampTests
         var pair = new (string, object?)[] { (IdColumn, Text(MatterA)), (TypeColumn, Type("sprk_matter")) };
         var project = (ProjectColumn, (object?)Ref("sprk_project", ProjectA));
 
-        await Refused(table, Create(table, [.. pair, project]), new World(), Mismatch, ProjectColumn);
-        await Refused(table, Update(table, pair, [project]), new World(), Mismatch, ProjectColumn);
+        var sent = await Refused(table, Create(table, [.. pair, project]), new World(), Mismatch, ProjectColumn);
+        sent.Reason.Should().Contain($"send '{MatterColumn}' as well if both are meant").And.NotContain("again");
+        var stored = await Refused(table, Update(table, pair, [project]), new World(), Mismatch, ProjectColumn);
+        stored.Reason.Should().Contain($"if both are meant, send '{MatterColumn}' and send the stored '{ProjectColumn}' again too");
+
+        // Following the advice passes.
+        var matter = (MatterColumn, (object?)Ref("sprk_matter", MatterA));
+        (await new World().Decide(table, Create(table, [.. pair, matter, project]))).Code.Should().BeNull();
+        (await new World().Decide(table, Update(table, [.. pair, matter, project], [project]))).Code.Should().BeNull();
+
+        // Every stored core lookup is named, so following the advice once is enough.
+        var assignment = (WorkAssignmentColumn, (object?)Ref("sprk_workassignment", WorkAssignmentA));
+        var two = await Refused(table, Update(table, pair, [project, assignment]), new World(), Mismatch, ProjectColumn);
+        two.Reason.Should().Contain($"send the stored '{ProjectColumn}', '{WorkAssignmentColumn}' again too");
+        (await new World().Decide(table, Update(table, [.. pair, matter, project, assignment], [project, assignment])))
+            .Code.Should().BeNull();
     }
 
     [Theory]
@@ -766,7 +780,8 @@ public class CoreAncestorStampTests
 
         decision.Code.Should().BeNull();
         decision.DerivedValues.Should().BeEmpty();
-        await Refused(table, Create(table, source, matter), world, Mismatch, MatterColumn);
+        var supplied = await Refused(table, Create(table, source, matter), world, Mismatch, MatterColumn);
+        supplied.Reason.Should().Contain("gives it none, so omit it").And.NotContain("fills").And.NotContain("clear");
         var stored = await Refused(table, Update(table, [source], [matter]), world, StoredDiffers, MatterColumn);
         stored.Reason.Should().Contain("cannot clear").And.NotContain("send");
     }
@@ -805,9 +820,13 @@ public class CoreAncestorStampTests
         equal.Code.Should().BeNull();
         equal.DerivedValues.Keys.Should().Equal(ProjectColumn);
 
-        await Refused(table, Create(table, source, (MatterColumn, Ref("sprk_matter", MatterB))), world, Mismatch, MatterColumn);
-        await Refused(table, Create(table, source, (ServiceRequestColumn, Ref("sprk_servicerequest", ServiceRequestA))),
+        var other = await Refused(
+            table, Create(table, source, (MatterColumn, Ref("sprk_matter", MatterB))), world, Mismatch, MatterColumn);
+        other.Reason.Should().Contain("omit it and Spaarke fills it").And.NotContain("gives it none");
+        var none = await Refused(table,
+            Create(table, source, (ServiceRequestColumn, Ref("sprk_servicerequest", ServiceRequestA))),
             world, Mismatch, ServiceRequestColumn);
+        none.Reason.Should().Contain("gives it none, so omit it").And.NotContain("fills");
         await Refused(table, Update(table, [source, (MatterColumn, Ref("sprk_matter", MatterB))], []), world, Mismatch, MatterColumn);
     }
 
@@ -912,6 +931,209 @@ public class CoreAncestorStampTests
         world.Rows[new("sprk_budget", OtherSourceId)] = Derived(("sprk_workassignment", WorkAssignmentA), ("sprk_project", ProjectA));
         var budget = Create(table, (BudgetSource, Ref("sprk_budget", OtherSourceId)));
         check.Check(budget, Context, world.Snapshot(check.FactsNeeded(budget, Context))).Code.Should().BeNull();
+    }
+
+    // ── An Update that moves the regarding pair ───────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AMovedPair_ThatLeavesAStoredCoreLookup_IsRefused_AndSendingItAgainPasses(string table)
+    {
+        var matter = (MatterColumn, (object?)Ref("sprk_matter", MatterA));
+        (string, object?)[] stored = [matter, .. Pair("sprk_matter", MatterA)];
+        (string, object?)[] toProject = [(ProjectColumn, Ref("sprk_project", ProjectA)), .. Pair("sprk_project", ProjectA)];
+        (string, object?)[] toContact = [(Contact(table), Ref("contact", PartyId)), .. Pair("contact", PartyId)];
+
+        foreach (var payload in new[] { toProject, toContact })
+        {
+            var refusal = await Refused(table, Update(table, payload, stored), new World(), StoredDiffers, MatterColumn);
+            refusal.Reason.Should().Contain($"'{MatterColumn}'").And.Contain($"'{IdColumn}'")
+                .And.Contain("another regarding record").And.Contain("send that lookup again")
+                .And.Contain("outside the load").And.Contain("a load never clears a value");
+            (await new World().Full().EvaluateAsync(table, [Update(table, payload, stored)], Context))
+                .Single().Code.Should().Be(StoredDiffers);
+
+            var again = await new World().Decide(table, Update(table, [.. payload, matter], stored));
+            again.Code.Should().BeNull();
+            again.DerivedValues.Should().BeEmpty();
+
+            // A null or blank value is not supplied: the writer drops it, so the stored lookup stays.
+            foreach (var empty in new object?[] { null, "  " })
+            {
+                await Refused(table, Update(table, [.. payload, (MatterColumn, empty)], stored),
+                    new World(), StoredDiffers, MatterColumn);
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AStoredCoreLookupWithNoStoredPair_IsRefused_WhenAPairIsSent(string table)
+    {
+        var invoice = (InvoiceSource, (object?)Ref("sprk_invoice", OtherSourceId));
+        (string, object?)[] payload = [invoice, .. Pair("sprk_invoice", OtherSourceId)];
+        foreach (var (column, target, id) in new[]
+                 {
+                     (WorkAssignmentColumn, "sprk_workassignment", WorkAssignmentA),
+                     (ServiceRequestColumn, "sprk_servicerequest", ServiceRequestA),
+                 })
+        {
+            var held = (column, (object?)Ref(target, id));
+            var world = new World();
+            // Even a stored lookup that is the new source's own root is sent again.
+            world.Rows[new("sprk_invoice", OtherSourceId)] = Derived((target, id));
+
+            await Refused(table, Update(table, payload, [held]), world, StoredDiffers, column);
+            (await world.Decide(table, Update(table, [.. payload, held], [held]))).Code.Should().BeNull();
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AMovedPair_ThatLeavesACoreCopyOfTheStoredSource_IsRefused(string table)
+    {
+        var source = (EventSource, (object?)Ref(Event, SourceId));
+        var oldMatter = (MatterColumn, (object?)Ref("sprk_matter", MatterB));
+        var project = (ProjectColumn, (object?)Ref("sprk_project", ProjectA));
+        (string, object?)[] payload = [(MatterColumn, Ref("sprk_matter", MatterA)), .. Pair("sprk_matter", MatterA)];
+
+        foreach (var stored in new (string, object?)[][]
+                 {
+                     [source, oldMatter, project],
+                     [source, oldMatter, project, .. Pair(Event, SourceId)],
+                 })
+        {
+            await Refused(table, Update(table, payload, stored), new World(), StoredDiffers, ProjectColumn);
+            (await new World().Decide(table, Update(table, [.. payload, project], stored))).Code.Should().BeNull();
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task TheFirstCoreColumnLeftBehind_IsReported(string table)
+    {
+        (string, object?)[] stored =
+        [
+            (MatterColumn, Ref("sprk_matter", MatterA)), (ProjectColumn, Ref("sprk_project", ProjectA)),
+            .. Pair("sprk_matter", MatterA),
+        ];
+
+        await Refused(table,
+            Update(table, [(Contact(table), Ref("contact", PartyId)), .. Pair("contact", PartyId)], stored),
+            new World(), StoredDiffers, ProjectColumn);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AMovedSourcePair_NeedsEveryStoredCoreLookupSentAgain_EvenOneTheNewSourceGives(string table)
+    {
+        var world = new World();
+        world.Rows[new(Event, OtherSourceId)] = Derived(("sprk_matter", MatterA));
+        var matter = (MatterColumn, (object?)Ref("sprk_matter", MatterA));
+        (string, object?)[] stored = [(EventSource, Ref(Event, SourceId)), matter, .. Pair(Event, SourceId)];
+        (string, object?)[] moved = [(EventSource, Ref(Event, OtherSourceId)), .. Pair(Event, OtherSourceId)];
+
+        await Refused(table, Update(table, moved, stored), world, StoredDiffers, MatterColumn);
+
+        var sent = await world.Decide(table, Update(table, [.. moved, matter], stored));
+        sent.Code.Should().BeNull();
+        sent.DerivedValues.Should().BeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task APairThatDoesNotMove_AndACreate_LeaveTheOtherCoreLookupsAlone(string table)
+    {
+        var matter = (MatterColumn, (object?)Ref("sprk_matter", MatterA));
+        var project = (ProjectColumn, (object?)Ref("sprk_project", ProjectA));
+        (string, object?)[] stored = [matter, project, .. Pair("sprk_matter", MatterA)];
+        var braced = "{" + MatterA.ToString("D").ToUpperInvariant() + "}";
+
+        foreach (var row in new[]
+                 {
+                     Update(table, [(Contact(table), Ref("contact", PartyId))], stored),
+                     Update(table, Pair("sprk_matter", MatterA), stored),
+                     Update(table, [(IdColumn, braced)], stored),
+                     Create(table, [matter, project, .. Pair("sprk_matter", MatterA)]),
+                     Create(table, Pair("sprk_matter", MatterA)),
+                 })
+        {
+            (await new World().Decide(table, row)).Code.Should().BeNull();
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AStoredPairIdThatIsNotAnId_IsAnotherRecord_AndOneThatWasNotRead_IsUndecided(string table)
+    {
+        var matter = (MatterColumn, (object?)Ref("sprk_matter", MatterA));
+        (string, object?)[] payload = [(ProjectColumn, Ref("sprk_project", ProjectA)), .. Pair("sprk_project", ProjectA)];
+        var read = FilingColumns().Select(x => (Table: (string)x[0], Column: (string)x[1]))
+            .Where(x => x.Table == table && x.Column != IdColumn).Select(x => x.Column).ToArray();
+
+        await Refused(table, Update(table, payload, [matter, (IdColumn, "not-an-id")]), new World(), StoredDiffers, MatterColumn);
+        await Refused(table, Update(table, payload, [matter], StoredColumns.Of(read)), new World(), Undecided, IdColumn);
+        (await new World().Decide(table, Update(table, payload, [], StoredColumns.Of(read)))).Code.Should().BeNull();
+    }
+
+    // ── A stored pair that is not whole ───────────────────────────────────────────────────────────────────────────────
+
+    public static TheoryData<string, string> StoredHalves()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var table in new[] { Event, Communication })
+        {
+            foreach (var shape in new[] { "id only", "type only", "not an id" })
+                data.Add(table, shape);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(StoredHalves))]
+    public async Task AJudgedUpdateOverAStoredPairThatIsNotWhole_IsUndecided_UnlessThePayloadCompletesIt(
+        string table, string shape)
+    {
+        var id = (IdColumn, (object?)Text(MatterA));
+        var type = (TypeColumn, (object?)Type("sprk_matter"));
+        (string, object?)[] stored = shape switch
+        {
+            "id only" => [id],
+            "type only" => [type],
+            _ => [(IdColumn, "not-an-id"), type],
+        };
+        var fault = shape == "id only" ? TypeColumn : IdColumn;
+        var world = new World();
+        world.Rows[new(Event, SourceId)] = Derived(("sprk_matter", MatterA));
+
+        foreach (var payload in new (string, object?)[][]
+                 {
+                     [(Contact(table), Ref("contact", PartyId))],
+                     [(EventSource, Ref(Event, SourceId))],
+                     [(MatterColumn, Ref("sprk_matter", MatterA))],
+                 })
+        {
+            var row = Update(table, payload, stored);
+
+            await Refused(table, row, world, Undecided, fault);
+            new CoreAncestorStampCheck(table).FactsNeeded(row, Context).Should().BeEmpty();
+            (await world.Full().EvaluateAsync(table, [row], Context)).Single().Code.Should().Be(Undecided);
+        }
+
+        // Completed by the payload, by both halves or by the one that is missing: judged as a whole pair.
+        (string, object?)[] half = shape == "id only" ? [type] : [id];
+        foreach (var payload in new[] { Pair("sprk_matter", MatterA), half })
+        {
+            var decision = await world.Decide(table, Update(table, payload, stored));
+
+            decision.Code.Should().BeNull();
+            decision.DerivedValues[MatterColumn].Should().Be(Ref("sprk_matter", MatterA));
+        }
+
+        // Not judged without a filing column; a Create's pair is row NEW-7's.
+        (await world.Decide(table, Update(table, [("sprk_name", "n")], stored))).Code.Should().BeNull();
+        world.Check(table, Create(table, stored)).Code.Should().BeNull();
     }
 
     // ── Facts ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1068,6 +1290,10 @@ public class CoreAncestorStampTests
     private static EntityReference Ref(string table, Guid id) => new(table, id);
 
     private static EntityReference Type(string table) => new("sprk_recordtype_ref", TypeIds[table]);
+
+    private static (string, object?)[] Pair(string target, Guid id) => [(IdColumn, Text(id)), (TypeColumn, Type(target))];
+
+    private static string Contact(string table) => table == Event ? "sprk_regardingcontact" : "sprk_regardingperson";
 
     private static string Text(Guid id) => id.ToString("D");
 

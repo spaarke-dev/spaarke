@@ -19,6 +19,11 @@ namespace Spaarke.Dataverse.Invariants;
 /// compare the two.</item>
 /// <item>A regarding lookup the rule does not support (<see cref="RecordColumnSets.R1UnsupportedRegardingLookups"/>): refused.
 /// The BFF ignores it.</item>
+/// <item>An Update that moves the regarding pair and keeps a stored core column of another record: the BFF clears or replaces the
+/// stale stamp; a load refuses it.</item>
+/// <item>A row is judged against its parent as stored before the chunk, so a parent and its child never belong in the same
+/// chunk.</item>
+/// <item>Re-filing a parent in a load does not restamp its children; the reconciliation job does that later.</item>
 /// </list>
 /// <para><b>Order.</b> <see cref="Order"/> 260: after the pair (240) and its URL (250), before the private message rule
 /// (270).</para>

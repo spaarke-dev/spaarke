@@ -13,7 +13,7 @@ namespace Spaarke.Dataverse;
 /// <see cref="ClassifyStampSource"/> with its types, <see cref="IsPrivateMessage"/>, and the pure half of the derivation
 /// (<see cref="DeriveStampsFromRow"/>). The resolver keeps the reads, the column probes, the logging and every refusal.</para>
 /// <para><b>Who calls it.</b> The BFF's <c>CoreAncestorResolver</c>, whose members of the same names are these instances (so
-/// its callers are unchanged); and, from a later slice, the onboarding bulk-import derivation.</para>
+/// its callers are unchanged); and the onboarding bulk import's <c>CoreAncestorStampJudgment</c>.</para>
 /// <para><b>Pins.</b> The TypeScript (<c>PolymorphicResolverService.ts</c>) and PowerShell
 /// (<c>Backfill-CoreAncestorStamps.ps1</c>) mirrors are pinned to these members by <c>CoreAncestorResolverTests</c>.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: the same members, inside the BFF's

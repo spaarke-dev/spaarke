@@ -75,7 +75,9 @@ internal readonly record struct RegardingPair(RegardingPairShape Shape, Guid Typ
 
     private static RegardingPair Unusable(string column) => new(RegardingPairShape.Unusable, Guid.Empty, Guid.Empty, column);
 
-    private static bool TryReadId(object? value, out Guid id)
+    /// <summary>The record id in <paramref name="value"/>, read as <see cref="Of"/> reads the id half; false when it names no
+    /// record.</summary>
+    internal static bool TryReadId(object? value, out Guid id)
     {
         id = value is Guid given ? given : Guid.Empty;
         if (value is string text && !Guid.TryParse(text.Trim(), out id))
