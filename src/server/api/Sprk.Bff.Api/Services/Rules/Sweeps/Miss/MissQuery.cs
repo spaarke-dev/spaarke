@@ -112,6 +112,13 @@ internal static class MissDecision
     /// <summary>A watch item (member key <c>watch</c>): not marked, nothing emitted, counted (owner decision W1: until Q-404-1).</summary>
     internal const string WatchPendingCode = "miss.watch_pending";
 
+    /// <summary>
+    /// Task 405c: a renewal period's do-not-pay record Task a person reopened (<see cref="EngineTaskRow.IsDoNotPayRecord"/>): the record of a
+    /// decision, never a live renewal deadline, so it never becomes a miss. Decided here and not in <see cref="MissQuery.Page"/>, because the query
+    /// cannot check that the intent key binds the member key; such rows are few, and the run's cursor passes them.
+    /// </summary>
+    internal const string DoNotPayRecordCode = "miss.do_not_pay_record";
+
     /// <summary>No due date (cleared since the query).</summary>
     internal const string NoDueDateCode = "miss.no_due_date";
 
@@ -131,6 +138,8 @@ internal static class MissDecision
             return new MissVerdict(false, NotOpenWorkCode);
         if (string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), EngineEventWriter.WatchMemberKey, StringComparison.Ordinal))
             return new MissVerdict(false, WatchPendingCode);
+        if (EngineTaskRow.IsDoNotPayRecord(row, row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id))
+            return new MissVerdict(false, DoNotPayRecordCode);
         if (row.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is not { } stored)
             return new MissVerdict(false, NoDueDateCode);
 

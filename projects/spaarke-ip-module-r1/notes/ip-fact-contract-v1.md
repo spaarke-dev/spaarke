@@ -1,6 +1,6 @@
-# IP fact contract — v1.5.0 (IP module ↔ rules engine)
+# IP fact contract — v1.6.0 (IP module ↔ rules engine)
 
-> **Contract version**: `1.5.0` · **Status**: 1.0.0–1.4.0 agreed by both sessions (2026-12-08; 1.4.0 requested by the rules engine for its task 203 drafts); 1.5.0 (provider scope, IP task 064h) pending the rules engine session · **Date**: 2026-12-21
+> **Contract version**: `1.6.0` · **Status**: 1.0.0–1.4.0 agreed by both sessions (2026-12-08; 1.4.0 requested by the rules engine for its task 203 drafts); 1.5.0 (provider scope, IP task 064h) pending the rules engine session; 1.6.0 (`renewalInstruction.belowFromPeriod`, IP task 064c-1) agreed in principle by the rules engine (2026-12-22, OQ-9 and OQ-10), its read lands with rules task 405f · **Date**: 2026-12-22
 > **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
 > **Consumer**: `spaarke-rules-engine-r1` (fact resolver, `CreateFamilyMembers`, `CycleSchedule`, executor)
 > **Sources**: IP design v0.4.2 §5, §8, §9.3, §11, §11.1 (v0.4.2 adds §5.3 identity, §5.5.5 stages and closed reasons, §8 run key, duplicate check and filing-plan facts); spec FR-21, FR-23; rules engine design v0.5.2 §5.3, §6.7, §8.6–§8.8, §14.1 (read, not edited)
@@ -37,7 +37,7 @@ One document per right, read **as of** a timestamp. The engine's fact resolver (
 
 | Fact | Type | Source | Basis |
 |---|---|---|---|
-| `contractVersion` | string (semver) | constant `1.5.0` | §7 |
+| `contractVersion` | string (semver) | constant `1.6.0` | §7 |
 | `asOf` | UTC timestamp | read time | Bitemporal evaluation (rules engine §7.1) |
 | `referenceRelease` | string | content version of the filing-type, stage, closed-reason and link-type reference rows used (NFR-08) | §11.1 "filing types are versioned"; static analysis tests rules against a release |
 | `rightId` | guid | `sprk_ipright.sprk_iprightid` | §11 |
@@ -218,9 +218,12 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
 |---|---|---|---|
 | `renewalInstruction.code` | code: `PAY_AUTO` · `ASK` · `DO_NOT_RENEW` · `PAID_OTHER_CHANNEL` | right → procedural parent → family → `ASK` *(proposed: `sprk_renewalinstruction`)* | §9.4 |
 | `renewalInstruction.source` | code: `RIGHT` · `PARENT` · `FAMILY` · `DEFAULT` | which level supplied it | §9.4 |
-| `renewalInstruction.fromPeriod` | int or null | `sprk_renewalinstructionfromperiod` *(proposed)* on the supplying level; earlier periods resolve from the next level up | §9.4 |
-| `renewalInstruction.serviceStartDate` | date or null | `sprk_renewalservicestartdate` *(proposed)*; periods due before it resolve to `PAID_OTHER_CHANNEL` | §9.4 |
+| `renewalInstruction.fromPeriod` | int or null | `sprk_renewalinstructionfromperiod` *(proposed)* on the supplying level; earlier periods resolve from the next level up (1.6.0: `belowFromPeriod`, below). A null from-period, or 1, means the level applies to every period | §9.4 |
+| `renewalInstruction.serviceStartDate` | date or null | `sprk_renewalservicestartdate` *(proposed)* of the level that supplied `code`, on every level of `belowFromPeriod` too (1.6.0); periods that level covers and that are due before it resolve to `PAID_OTHER_CHANNEL`; null when the level holds none | §9.4 |
+| `renewalInstruction.belowFromPeriod` | object or null (1.6.0) | What resolves for the periods **before** the supplying level's `fromPeriod`: `{ code, source, fromPeriod, serviceStartDate, belowFromPeriod }` of the next level up (right → procedural parent → family) that holds an instruction, built by the same rule, so it nests. `serviceStartDate` is that level's own. **Null** when `fromPeriod` is null or 1 (the level applies to every period), and when no level above holds an instruction; in that second case the periods before `fromPeriod` resolve `ASK` (`DEFAULT`) and the chain does not say so (the default is not a level). At most **3 levels deep**, counting the top (one per level that holds an instruction: right, parent, family) | §9.4; rules engine R7, OQ-9, OQ-10 |
 | `parent.lastPaidPeriod`, `parent.lastPaidOn` | int or null, date or null | the procedural parent's latest recorded renewal with outcome paid | §9.4: inherited paid terms are computed by `CycleSchedule` |
+
+**Reading `renewalInstruction` for period N (1.6.0; ONE rule, `IpFactCodes.InstructionFor`, also used by W5's standing derivation).** Start at the top. If its `fromPeriod` is null, or N is at least `fromPeriod`, the top is the answer (`code`, `source`). Otherwise descend into `belowFromPeriod` and repeat. If you run out of levels, the answer is `ASK` (`DEFAULT`). In 1.5.0 a period before the from-period was undecided on the IP side while this section already said "the next level up"; from 1.6.0 both sides resolve it the next level up. Example: right `PAY_AUTO` from 5, family `DO_NOT_RENEW` from 3: periods 1-2 `ASK`, 3-4 `DO_NOT_RENEW` (family), 5 and later `PAY_AUTO` (right). `serviceStartDate` belongs to the level that covers the period: it is on every level of the chain, and a reader uses the one on the level it stopped at, never the top's for a nested level.
 
 **Provider scope (1.5.0; IP task 064h, pulled forward from 064c; rules task 405).** Resolved by the BFF from `sprk_renewalscope` (global choice `sprk_iprenewalscope`: Engine-managed 659490000, Monitor only 659490001, Off 659490002) by ONE helper, `IpFactCodes.ResolveRenewalScope`, which W3 (§3.3) and W5 (§3.6) also use, so the document, the writes and the standing path never disagree.
 
@@ -251,7 +254,7 @@ What the engine does with it is the engine's (rules engine R6): `OFF` plans noth
 
 ```json
 {
-  "contractVersion": "1.5.0",
+  "contractVersion": "1.6.0",
   "asOf": "2027-03-01T09:00:00Z",
   "referenceRelease": "ip-ref-2027.1",
   "rightId": "5b1c2d3e-0000-4000-8000-000000000101",
@@ -274,6 +277,8 @@ What the engine does with it is the engine's (rules engine R6): `OFF` plans noth
   "numbers": { "applicationNormalised": "18123456", "publicationNormalised": null, "registrationNormalised": null, "internationalNormalised": "PCTUS2025012345",
                "identityNumber": "18123456", "identityDiscriminator": "BASE" },
   "planning": { "approvedByKind": "USER", "approvedById": "…", "approvedOn": "2026-11-02", "filingBatchId": "…", "targetFilingDate": "2026-11-30" },
+  "renewalInstruction": { "code": "PAY_AUTO", "source": "RIGHT", "fromPeriod": 5, "serviceStartDate": null,
+                          "belowFromPeriod": { "code": "DO_NOT_RENEW", "source": "FAMILY", "fromPeriod": 3, "serviceStartDate": null, "belowFromPeriod": null } },
   "renewalScope": { "code": "ENGINE_MANAGED", "source": "DEFAULT" }
 }
 ```
@@ -319,7 +324,7 @@ The raise happens **after the right's change set commits**, never inside it, so 
 
 | Field | Type | Meaning |
 |---|---|---|
-| `contractVersion` | string | `1.5.0` (the contract version; the payload is otherwise unchanged) |
+| `contractVersion` | string | `1.6.0` (the contract version; the payload is otherwise unchanged) |
 | `actionTypeCode` | code | The engine catalog's Action type code for this trigger. Who supplies it, and whether it varies by filing type or purpose: **OQ-4** |
 | `trigger` | code: `CREATED` · `CONFIRMED` | §2.1 |
 | `rightId` | guid | The new or confirmed right |
@@ -434,7 +439,7 @@ The chain that turns a recorded renewal into the next period. Every step is eith
 | Operation | `RecordIpRenewalDecision` *(logical name)*: the single path for a renewal's decision, outcome and pipeline fields from a decision closure |
 | Caller | The engine's `decision` closure on the renewal's instruction task (rules engine §8.7), after it has written the Decision Record entry |
 | Payload | `renewalId`; `decision` (`PAY` · `ABANDON` · `HOLD`); `decisionRecordId`; `actorKind` (`USER` · `STANDING_INSTRUCTION`); `actorId` (guid or null); `reason` (required for `ABANDON`); `occurredAt`; `idempotencyKey` = `{renewalId}:{decision}:{decisionRecordId}` |
-| BFF does | Sets the decision and pipeline fields (pay → instructed pay; abandon → abandoned), applies provider scope, and raises §2.4 when the outcome becomes terminal. It never changes engine dates (W3 owns those). **Provider scope (1.5.0):** the standing-instruction entry resolves the scope as W3 does (§3.3): Off is refused (`ip_renewal.scope_off`, final), Monitor only decides nothing (not an error); a person's decision through the closure entry is not a standing decision and is not held back by scope |
+| BFF does | Sets the decision and pipeline fields (pay → instructed pay; abandon → abandoned), applies provider scope, and raises §2.4 when the outcome becomes terminal. It never changes engine dates (W3 owns those). **Provider scope (1.5.0):** the standing-instruction entry resolves the scope as W3 does (§3.3): Off is refused (`ip_renewal.scope_off`, final), Monitor only decides nothing (not an error); a person's decision through the closure entry is not a standing decision and is not held back by scope. **Service start (1.6.0):** a standing pay is recorded only when the period's due date is on or after the service start date of the level that covers the period (§1.12). Due before it, or no due date on the row, decides nothing (not an error) and a person decides. A level with no service start date sets no limit; an instruction other than pay is unaffected |
 | No task (auto-pay, do not renew) | IP writes the Decision Record entry itself (actor = standing instruction) and runs the same operation internally |
 | Errors | `ip.renewal.notFound`, `ip.renewal.reasonRequired`, `ip.renewal.decisionClosed` (the row is already terminal), `ip_renewal.scope_off` (1.5.0; the standing entry only) |
 
@@ -483,6 +488,7 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 | 1.4.0 (PATCH clarification, B3) | 2026-12-19 | Wording only; no member, field or payload change, so the version number stays. §2.1 CONFIRMED is "a committed move from a not-active lifecycle (Planned, Closed or none) into an active one", so a Closed right reopened into an active stage needs its base date and raises CONFIRMED, as leaving Planned does; the BFF still writes at most one creating Action per right (a reopen of a right that has one reuses its id). Source: owner rule 2026-12-17 (an active right has its date), uac-r2 item 4 | ☐ rules engine session to acknowledge (no payload change; it may see a CONFIRMED for an Action id it already evaluated, which is a no-op there) |
 | 1.5.0 | 2026-12-21 | MINOR, IP task 064h (rules task 405 needs it). Optional fact `renewalScope { code: ENGINE_MANAGED · MONITOR_ONLY · OFF, source: RIGHT · FAMILY · DEFAULT }` (§1.12): the right's value, else the family's, else Engine-managed; an unknown value is `OFF`. W3 refuses a resolved scope of `OFF` with the final `ip_renewal.scope_off` (§3.3; Monitor only still writes); W5's standing entry uses the same helper (§3.6); §2.4 states what scope does to the raise. **Not in 1.5.0** (still to come in later 064 slices, listed in `task-064-notes.md`): the engine-side `StandingDecision` cross-check, `renewalInstruction.belowFromPeriod`, and the `IpRenewalCompletion` gateway changes | ☐ rules engine session to acknowledge (it must read `renewalScope`; a missing member means "plans nothing", R6) |
 | 1.5.0 (clarification) | 2026-12-23 | Wording only; no member, field or version change. §2.4 and §3.4: a period W3 creates as paid by another channel starts no raise, the engine records its completion from the row; `LAPSED` has its own trigger row | ☑ proposed by the rules engine session (its message 2026-12-23; the `LAPSED` row is the IP session's) |
+| 1.6.0 | 2026-12-22 | MINOR, IP task 064c-1 (OQ-9 and OQ-10 of `task-064c-shape.md`, agreed by the rules engine 2026-12-22). Optional member `renewalInstruction.belowFromPeriod { code, source, fromPeriod, serviceStartDate, belowFromPeriod }` or null (§1.12): what resolves before the supplying level's from-period, nested at most 3 levels deep; a null from-period applies to every period. The service start date belongs to the level that covers the period, on every level of the chain; W5's standing entry applies the covering level's date to a pay instruction (§3.6). Both sides' tests read the shared cases, `tests/fixtures/ip-renewal-instruction-levels/cases.json`. **Behaviour change on the IP side:** one resolver, `IpFactCodes.InstructionFor`, now serves the fact document and W5's standing derivation, and a period before a level's from-period resolves from the next level up (contract §1.12 always said so; the 1.5.0 code left it undecided). The top of `renewalInstruction` (`code`, `source`, `fromPeriod`, `serviceStartDate`) is unchanged. **Not in 1.6.0** (later 064c slices): the engine-side `StandingDecision` cross-check on the intent (064c-4, engine task 405f) | ☐ rules engine session to acknowledge and read it (405f: `CyclePlanner` reads `belowFromPeriod`) |
 
 **Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 

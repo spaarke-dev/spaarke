@@ -93,6 +93,52 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         h.Executor.Requests.Should().BeEmpty("a preview never reaches the executor");
     }
 
+    [Fact(DisplayName = "405c must-fire: preview and commit of a do-not-renew period show both possibilities: each side marked and explained, and the one not created answered NotChosen with its reason")]
+    public async Task DoNotRenew_PreviewAndCommit_ShowBothPossibilities()
+    {
+        var h = await CreateAsync(p => p.Intents.OfType<RaiseRenewalIntent>().Any() && p.Intents.OfType<CreateTaskIntent>().Any());
+        h.Facts.Answer = request =>
+        {
+            var snapshot = h.Rig.Facts.ResolveAsync(request).GetAwaiter().GetResult().Snapshot!;
+            return FactResolution.Found(new FactSnapshot
+            {
+                RightId = snapshot.RightId,
+                FamilyId = snapshot.FamilyId,
+                ContractVersion = snapshot.ContractVersion,
+                ReferenceRelease = snapshot.ReferenceRelease,
+                AsOf = snapshot.AsOf,
+                ActionId = snapshot.ActionId,
+                Source = snapshot.Source,
+                Facts = Spaarke.Rules.Evaluation.FactSnapshot.Create(
+                    snapshot.Facts.Names.Select(n => KeyValuePair.Create(n, n == "asset.renewalInstruction.code"
+                        ? Spaarke.Rules.Evaluation.FactValue.OfText("DO_NOT_RENEW")
+                        : snapshot.Facts.TryGet(n, out var value) ? value : Spaarke.Rules.Evaluation.FactValue.Null)),
+                    snapshot.Facts.Links),
+                NullFacts = snapshot.NullFacts,
+            });
+        };
+
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+
+        var record = preview.Intents.Should().ContainSingle(i => i.Alternative == "DoNotPayRecord").Subject;
+        record.MemberKey.Should().EndWith("/do-not-pay");
+        record.Explanation.Should().Contain("An execution creates this closed record only if the IP module confirms that the renewal is abandoned");
+        var open = preview.Intents.Where(i => i.Alternative == "OpenTasks").ToList();
+        open.Should().NotBeEmpty().And.OnlyContain(i => i.Explanation.Contains("An execution creates the open Tasks if the IP module does not confirm that the renewal is abandoned"));
+        preview.Intents.Where(i => i.Kind != "CreateTask").Should().OnlyContain(i => i.Alternative == null);
+
+        // No RaiseRenewal handler answers here (the switch off): the commit creates the open side and says why the record was not created.
+        var claims = new InMemoryClaims();
+        var executor = new PlanExecutor(
+            new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims, GateSettings.None, NullLogger<PlanExecutor>.Instance);
+        var commit = (await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Value!;
+
+        commit.Intents.Should().HaveCount(preview.Intents.Count);
+        commit.Intents.Single(i => i.IntentId == record.IntentId).Should().Match<InteractiveCommittedIntent>(i =>
+            i.State == "NotChosen" && i.Code == ExecutorCodes.PeriodHeldBySwitch && i.EventId == null);
+        commit.Intents.Where(i => open.Any(o => o.IntentId == i.IntentId)).Should().HaveCount(open.Count).And.OnlyContain(i => i.State == "Applied" && i.EventId != null);
+    }
+
     [Fact(DisplayName = "408: the same inputs preview to the same hash (the commit key is reproducible)")]
     public async Task Preview_IsDeterministic()
     {

@@ -21,7 +21,7 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// path asks before it reads or writes (ArchTest <c>CoreRecordPairUpdateCheckGuardTests</c>): the chat update tool, the Update Record node and
 /// the action seam, a playbook's output mapping, the field-mapping push and the child-record update core. So every refused renewal column,
 /// <c>sprk_rightid</c> (fixed after create) included, is refused on those paths. It usually answers with this code; on the Update Record node,
-/// RefuseAppOnlyWrite and RefuseWriterOnlyColumns answer first for the landing columns and <c>sprk_decidedbyid</c>. Shape only: it reads nothing, so it answers the
+/// RefuseAppOnlyWrite and RefuseWriterOnlyColumns answer first for the registry's writer-only columns. Shape only: it reads nothing, so it answers the
 /// same for an unknown renewal and one the caller may not read.</para>
 /// <para><b>The invoice citation (<c>sprk_invoiceid</c>) is refused here too, set or cleared.</b> uac-r2's invoice condition (Read and
 /// AppendTo on the invoice as the caller; a secure, Restricted or walled invoice refused generically; clearing needs only Write) needs a

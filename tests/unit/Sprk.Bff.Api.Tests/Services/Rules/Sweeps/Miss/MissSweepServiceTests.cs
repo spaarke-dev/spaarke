@@ -94,6 +94,36 @@ public sealed class MissSweepServiceTests
         _world.Writes.Should().ContainSingle();
     }
 
+    [Fact(DisplayName = "405c must-not-fire (uac-r2): a do-not-pay record Task is never a miss: closed it is not read; reopened by a person it is counted by its own code and nothing is written")]
+    public async Task ADoNotPayRecord_IsNeverMissed()
+    {
+        var closed = _world.AddTask(Yesterday, member: "period:4/do-not-pay", status: EventStatusCode.Closed);
+        var reopened = _world.AddTask(Yesterday, member: "period:5/do-not-pay");
+        reopened["modifiedby"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", MissWorld.Person);
+
+        var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
+
+        run.Read.Should().Be(1, "a closed record is not open work");
+        run.Marked.Should().Be(0);
+        run.Counts.Should().Contain(MissDecision.DoNotPayRecordCode, 1);
+        _world.Writes.Should().BeEmpty();
+        _world.MissedActions.Should().BeEmpty();
+        _world.Status(closed.Id).Should().Be(EventStatusCode.Closed);
+        _world.Status(reopened.Id).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "405c must-fire: a live /due Task given the record's member key natively is still missed (the intent key does not bind that member)")]
+    public async Task ADueTaskRelabelledAsTheRecord_IsStillMissed()
+    {
+        var due = _world.AddTask(Yesterday, member: "period:4/due");
+        due[EngineEventColumns.MemberKey] = "period:4/do-not-pay";
+
+        var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
+
+        run.Marked.Should().Be(1);
+        _world.Status(due.Id).Should().Be(EventStatusCode.Closed);
+    }
+
     public static TheoryData<string, string> ZoneSkips() => new()
     {
         { "missing", EngineEventColumns.OfficeZoneMissingCode },

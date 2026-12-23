@@ -121,6 +121,10 @@
     "fromPeriod": null,
     "serviceStartDate": null
   },
+  "renewalScope": {
+    "code": "ENGINE_MANAGED",
+    "source": "DEFAULT"
+  },
   "renewal": {
     "lastRecordedPeriod": null,
     "lastPaidPeriod": null,

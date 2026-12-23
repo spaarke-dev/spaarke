@@ -29,7 +29,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode, IpRenewalPeriodStanding.Open));
         IpRenewalPeriodRules.RightClosedCode.Should().Be("ip_renewal.right_closed");
         _transactions.Should().BeEmpty("nothing is written");
         _renewals.Should().BeEmpty();
@@ -47,7 +47,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4, due: new NodaTime.LocalDate(2026, 7, 1)), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
         _renewals[IdOf(4)].GetAttributeValue<DateTime>("sprk_duedate").Should().Be(new DateTime(2026, 6, 1));
     }
@@ -61,7 +61,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(IpRenewalSamples.Period(4), CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode, IpRenewalPeriodStanding.Open));
         _transactions.Should().BeEmpty();
     }
 
@@ -79,7 +79,7 @@ public sealed partial class IpRenewalPeriodWriterTests
 
         var result = await Writer().WriteAsync(period, CancellationToken.None);
 
-        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode));
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.Refused, IdOf(4), IpRenewalPeriodRules.RightClosedCode, IpRenewalPeriodStanding.Open));
     }
 
     [Fact]

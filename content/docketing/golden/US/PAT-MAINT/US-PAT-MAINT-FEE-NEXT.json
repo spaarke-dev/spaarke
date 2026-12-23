@@ -3,6 +3,11 @@
   "ruleKey": "US-PAT-MAINT-FEE-NEXT",
   "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates computed from the cited authority, not from the engine.",
   "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "facts": {
+    "asset.renewalScope.code": "ENGINE_MANAGED",
+    "asset.renewalInstruction.code": "ASK",
+    "asset.renewalInstruction.fromPeriod": null
+  },
   "cases": [
     {
       "key": "p2-after-p1-paid-due-roll",

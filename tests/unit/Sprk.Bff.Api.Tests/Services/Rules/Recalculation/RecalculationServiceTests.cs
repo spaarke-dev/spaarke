@@ -96,6 +96,47 @@ public class RecalculationServiceTests
         set.UnchangedCount.Should().Be(1, "m5 keeps its dates and its version: its own key is the plan's intent id");
     }
 
+    [Theory(DisplayName = "405c must-not-fire (uac-r2): a do-not-pay record a person reopened is never moved, and never superseded when the plan no longer has it; an open /due Task beside it is")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AReopenedDoNotPayRecord_IsNeverMovedOrSuperseded(bool planned)
+    {
+        const string record = "period:4/do-not-pay", due = "period:3/due";
+        var world = await DocketAsync(record, due);
+        world.Rows[world.TaskOf(record).Id][EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open); // reopened
+
+        var plan = planned
+            ? W.Plan(W.Release1, W.TaskIntent(record, 1, NewDue, NewFinal), W.TaskIntent(due, 1, NewDue, NewFinal))
+            : W.Plan(W.Release1);
+        var set = await world.ComputeAsync(RecalcRun, plan, W.Release1);
+
+        set.Problem().Should().BeNull();
+        set.Items.Should().NotContain(i => i.TaskId == world.TaskOf(record).Id);
+        set.Items.Should().NotBeEmpty().And.OnlyContain(i => i.TaskId == world.TaskOf(due).Id
+            && i.Kind == (planned ? ChangeSetItemKind.Changed : ChangeSetItemKind.Superseded));
+    }
+
+    /// <summary>Task 405c: a do-not-renew period plans two alternatives. The one that did not happen is no missing Task; with neither, both are possible.</summary>
+    [Theory(DisplayName = "405c: recalculation lists a period's other alternative as created only while neither side exists")]
+    [InlineData("", "period:4/do-not-pay,period:4/due,period:4/grace")]
+    [InlineData("period:4/do-not-pay", "")]
+    [InlineData("period:4/due", "period:4/grace")]
+    [InlineData("period:4/due,period:4/grace", "")]
+    [InlineData("period:3/due", "period:4/do-not-pay,period:4/due,period:4/grace")]
+    public async Task TheOtherAlternative_IsNotListedAsCreated(string existing, string created)
+    {
+        var world = existing.Length == 0 ? new W() : await DocketAsync(existing.Split(','));
+        var plan = W.Plan(W.Release1,
+            W.TaskIntent("period:4/do-not-pay", 1, Due, Final) with { ClosedOutcome = Spaarke.Rules.Model.ContentCompletionOutcome.Abandoned, Alternative = PlanAlternative.DoNotPayRecord },
+            W.TaskIntent("period:4/due", 1, Due, Final) with { Alternative = PlanAlternative.OpenTasks },
+            W.TaskIntent("period:4/grace", 1, Due, Final) with { Alternative = PlanAlternative.OpenTasks });
+
+        var set = await world.ComputeAsync(RecalcRun, plan, W.Release1);
+
+        set.Problem().Should().BeNull();
+        string.Join(',', set.Items.Where(i => i.Kind == ChangeSetItemKind.Created).Select(i => i.Key.MemberKey).Order(StringComparer.Ordinal)).Should().Be(created);
+    }
+
     // ── Acceptance 2 and decision 1 / D7: apply updates the Tasks and writes the new-version claim ──
 
     [Fact]
