@@ -35,6 +35,17 @@ public static class RulesRunContract
     };
 }
 
+/// <summary>The payload of a request message: ids and a hash only.</summary>
+public sealed record RulesRunRequestPayload
+{
+    public required Guid RunId { get; init; }
+
+    public required string Kind { get; init; }
+
+    /// <summary>Lowercase hex SHA-256 of the staged manifest's bytes.</summary>
+    public required string ManifestSha256 { get; init; }
+}
+
 /// <summary>The blobs of one run. Paths are always derived from the run, never taken from a message.</summary>
 public sealed class RulesRunPaths
 {

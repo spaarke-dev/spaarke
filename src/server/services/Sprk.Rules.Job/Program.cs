@@ -10,7 +10,11 @@ namespace Sprk.Rules.Job;
 /// </summary>
 internal static class Program
 {
-    private static readonly TimeSpan ReceiveWait = TimeSpan.FromSeconds(30);
+    /// <summary>
+    /// Longer than the message lock. After a failed run its message is still counted by the scaler but locked, so an execution starts at once;
+    /// it waits here for the lock to lapse instead of ending and being started again every 30 seconds.
+    /// </summary>
+    private static readonly TimeSpan ReceiveWait = TimeSpan.FromSeconds(330);
 
     private static async Task<int> Main()
     {
@@ -43,14 +47,15 @@ internal static class Program
                 new BlobRunStore(new BlobContainerClient(settings.ContainerUri, credential)),
                 new ServiceBusCompletionSender(sender, TimeProvider.System),
                 (_, _) => Task.CompletedTask,
-                KeepAlive.Default,
+                KeepAlive.Lease,
+                KeepAlive.MessageLock,
                 TimeProvider.System);
             return await processor.ProcessAsync(new ServiceBusRunMessage(receiver, received), CancellationToken.None).ConfigureAwait(false) ? 0 : 1;
         }
         catch (Exception ex)
         {
             // Not settled: the lock lapses and the broker delivers the message again.
-            JsonLog.Write("error", "ExecutionFailed", new() { ["exceptionType"] = ex.GetType().Name });
+            JsonLog.Write("error", "ExecutionFailed", JsonLog.Describe(ex));
             return 1;
         }
     }

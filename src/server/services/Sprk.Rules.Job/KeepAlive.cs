@@ -1,13 +1,16 @@
 namespace Sprk.Rules.Job;
 
 /// <summary>
-/// Keeps the message lock and the run's lease alive while work runs, and cancels the work before either can lapse. Without that, a run that
+/// Keeps one hold (the message lock, or the run's lease) alive while work runs, and cancels the work before the hold can lapse. Without that, a run that
 /// lost its lock would go on beside the execution that took over.
 /// </summary>
 internal sealed record KeepAlive(TimeSpan Interval, TimeSpan CallTimeout, TimeSpan Limit)
 {
     /// <summary>For a 60-second lease: the work is cancelled at most 55 seconds after the last good renewal.</summary>
-    public static readonly KeepAlive Default = new(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(55));
+    public static readonly KeepAlive Lease = new(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(55));
+
+    /// <summary>For the 5-minute message lock (<c>rules-job.bicep</c>). Separate, so a short Service Bus fault does not stop a long run.</summary>
+    public static readonly KeepAlive MessageLock = new(TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(285));
 
     public async Task RunAsync(Func<CancellationToken, Task> renew, Func<CancellationToken, Task> work, TimeProvider time, CancellationToken ct)
     {
@@ -44,7 +47,9 @@ internal sealed record KeepAlive(TimeSpan Interval, TimeSpan CallTimeout, TimeSp
             {
                 using var timeout = new CancellationTokenSource(CallTimeout, time);
                 using var call = CancellationTokenSource.CreateLinkedTokenSource(stop, timeout.Token);
-                await renew(call.Token).ConfigureAwait(false);
+
+                // WaitAsync, because the Service Bus lock renewal ignores the token while a try is running.
+                await renew(call.Token).WaitAsync(call.Token).ConfigureAwait(false);
                 lastGood = startedAt;
             }
             catch (Exception) when (stop.IsCancellationRequested)
@@ -53,7 +58,7 @@ internal sealed record KeepAlive(TimeSpan Interval, TimeSpan CallTimeout, TimeSp
             }
             catch (Exception ex)
             {
-                JsonLog.Write("warning", "RenewFailed", new() { ["exceptionType"] = ex.GetType().Name });
+                JsonLog.Write("warning", "RenewFailed", JsonLog.Describe(ex));
 
                 // Stop now if one more try could end after the limit.
                 if (time.GetElapsedTime(lastGood) + Interval + CallTimeout > Limit)

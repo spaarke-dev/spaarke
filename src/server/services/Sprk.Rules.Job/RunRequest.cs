@@ -59,7 +59,8 @@ internal sealed partial record RunRequest(Guid JobId, Guid RunId, string Kind, s
             CorrelationId,
             IdempotencyKey = CompletionId,
             Attempt = 1,
-            MaxAttempts = 1,
+            // 1 would make the BFF treat the first delivery as the last (JobContract.IsFinalDelivery).
+            MaxAttempts = RunProcessor.MaxDeliveryCount,
             Payload = new { RunId, Kind, Outcome = outcome },
             CreatedAt = now,
         },
@@ -83,17 +84,10 @@ internal sealed partial record RunRequest(Guid JobId, Guid RunId, string Kind, s
         public required string IdempotencyKey { get; init; }
         public int Attempt { get; init; }
         public int MaxAttempts { get; init; }
-        public required RequestPayload Payload { get; init; }
+        public required RulesRunRequestPayload Payload { get; init; }
         public DateTimeOffset CreatedAt { get; init; }
 
         // The BFF's JobContract writes this computed property too.
         public bool IsAtMaxAttempts { get; init; }
-    }
-
-    private sealed record RequestPayload
-    {
-        public required Guid RunId { get; init; }
-        public required string Kind { get; init; }
-        public required string ManifestSha256 { get; init; }
     }
 }

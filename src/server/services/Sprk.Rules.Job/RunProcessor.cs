@@ -13,7 +13,7 @@ namespace Sprk.Rules.Job;
 ///   when the process is killed. So the job needs no send right on its own request queue. The fifth failure is dead-lettered.</item>
 /// </list>
 /// </summary>
-internal sealed class RunProcessor(IRunStore store, ICompletionSender completions, Func<RunRequest, CancellationToken, Task> evaluate, KeepAlive keepAlive, TimeProvider time)
+internal sealed class RunProcessor(IRunStore store, ICompletionSender completions, Func<RunRequest, CancellationToken, Task> evaluate, KeepAlive leaseKeepAlive, KeepAlive lockKeepAlive, TimeProvider time)
 {
     /// <summary>The queue's maxDeliveryCount (<c>rules-job.bicep</c>) and the BFF's <c>JobContract.MaxDeliveryCount</c>.</summary>
     public const int MaxDeliveryCount = 5;
@@ -41,20 +41,22 @@ internal sealed class RunProcessor(IRunStore store, ICompletionSender completion
             if (lease is not null)
             {
                 var outcome = "completed";
-                await keepAlive.RunAsync(
-                    token => Task.WhenAll(message.RenewLockAsync(token), lease.RenewAsync(token)),
-                    async token =>
+                async Task WorkAsync(CancellationToken token)
+                {
+                    if (await store.ExistsAsync(request.Paths.Completed, token).ConfigureAwait(false))
                     {
-                        if (await store.ExistsAsync(request.Paths.Completed, token).ConfigureAwait(false))
-                        {
-                            outcome = "duplicate";
-                            return;
-                        }
+                        outcome = "duplicate";
+                        return;
+                    }
 
-                        await evaluate(request, token).ConfigureAwait(false);
-                        await completions.SendAsync(request, "completed", token).ConfigureAwait(false);
-                        await store.CreateIfAbsentAsync(request.Paths.Completed, "{}"u8.ToArray(), token).ConfigureAwait(false);
-                    },
+                    await evaluate(request, token).ConfigureAwait(false);
+                    await completions.SendAsync(request, "completed", token).ConfigureAwait(false);
+                    await store.CreateIfAbsentAsync(request.Paths.Completed, "{}"u8.ToArray(), token).ConfigureAwait(false);
+                }
+
+                await leaseKeepAlive.RunAsync(
+                    lease.RenewAsync,
+                    held => lockKeepAlive.RunAsync(message.RenewLockAsync, WorkAsync, time, held),
                     time,
                     ct).ConfigureAwait(false);
                 await message.CompleteAsync(ct).ConfigureAwait(false);
@@ -67,7 +69,7 @@ internal sealed class RunProcessor(IRunStore store, ICompletionSender completion
         catch (Exception ex)
         {
             code = "processing_error";
-            JsonLog.Write("error", "ProcessingError", new() { ["exceptionType"] = ex.GetType().Name });
+            JsonLog.Write("error", "ProcessingError", JsonLog.Describe(ex));
         }
         finally
         {
@@ -123,7 +125,7 @@ internal sealed class RunProcessor(IRunStore store, ICompletionSender completion
         catch (Exception ex)
         {
             // It lapses by itself within a minute.
-            JsonLog.Write("warning", "LeaseReleaseFailed", new() { ["exceptionType"] = ex.GetType().Name });
+            JsonLog.Write("warning", "LeaseReleaseFailed", JsonLog.Describe(ex));
         }
     }
 }

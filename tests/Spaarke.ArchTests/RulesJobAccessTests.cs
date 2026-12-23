@@ -1,6 +1,9 @@
 using System.Reflection;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Spaarke.Rules.Runs;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Rules.Job;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -57,10 +60,40 @@ public sealed class RulesJobAccessTests
         Assert.Contains("{ name: 'dockets', days: docketRetentionDays - softDeleteDays }", storage);
         Assert.Equal("previews", RulesRunContract.FolderOf(RulesRunContract.NoopKind));
 
+        Assert.Single(Regex.Matches(storage, @"^\s*enabled: true\n\s*type: 'Lifecycle'$", RegexOptions.Multiline));
+        Assert.Single(Regex.Matches(storage, @"delete: \{\n\s*daysAfterCreationGreaterThan: folder\.days\n"));
+
         // The one place the stamp sets the days: no override of the owner's numbers.
         var stamp = File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "infrastructure", "bicep", "customer.bicep"));
         Assert.DoesNotContain("previewRetentionDays", stamp);
         Assert.DoesNotContain("docketRetentionDays", stamp);
+        Assert.Contains("var rulesStorageSoftDeleteDays = 7", stamp);
+        Assert.Contains("blobSoftDeleteRetentionDays: rulesStorageSoftDeleteDays", stamp);
+        Assert.Contains("softDeleteDays: rulesStorageSoftDeleteDays", stamp);
+    }
+
+    [Fact(DisplayName = "414b: the job reads a request exactly as the BFF's JobSubmissionService writes a JobContract")]
+    public void TheJobReadsTheBffsEnvelope()
+    {
+        var runId = Guid.NewGuid();
+        var contract = new JobContract
+        {
+            JobType = RulesRunContract.RequestJobType,
+            SubjectId = runId.ToString("D"),
+            CorrelationId = "corr-1",
+            IdempotencyKey = RulesRunContract.IdempotencyKey(runId),
+            MaxAttempts = JobContract.MaxDeliveryCount,
+            Payload = JsonSerializer.SerializeToDocument(
+                new RulesRunRequestPayload { RunId = runId, Kind = RulesRunContract.NoopKind, ManifestSha256 = new string('a', 64) }),
+        };
+
+        // JobSubmissionService's options. The job refuses unknown fields, so a new JobContract property must be added to its envelope too.
+        var body = JsonSerializer.SerializeToUtf8Bytes(contract, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        var request = RunRequest.TryParse(body, out var refusal);
+
+        Assert.Equal(string.Empty, refusal);
+        Assert.Equal(runId, request!.RunId);
+        Assert.Equal(JobContract.MaxDeliveryCount, RunProcessor.MaxDeliveryCount);
     }
 
     private static string Module(string name) =>

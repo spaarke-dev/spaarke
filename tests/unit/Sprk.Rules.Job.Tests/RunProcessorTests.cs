@@ -181,8 +181,51 @@ public sealed class RunProcessorTests
     }
 
     [Fact]
-    public void TheDefaultTimes_StopTheWorkBeforeTheLeaseLapses() =>
-        KeepAlive.Default.Limit.Should().BeLessThan(TimeSpan.FromSeconds(60)).And.BeGreaterThan(KeepAlive.Default.Interval + KeepAlive.Default.CallTimeout);
+    public void TheTimes_StopTheWorkBeforeTheLeaseOrTheLockLapses()
+    {
+        KeepAlive.Lease.Limit.Should().BeLessThan(BlobRunStore.LeaseDuration).And.BeGreaterThan(KeepAlive.Lease.Interval + KeepAlive.Lease.CallTimeout);
+        KeepAlive.MessageLock.Limit.Should().BeLessThan(TimeSpan.FromMinutes(5)).And.BeGreaterThan(KeepAlive.MessageLock.Interval + KeepAlive.MessageLock.CallTimeout);
+    }
+
+    [Fact]
+    public async Task ARenewalThatHangsAndIgnoresItsToken_StillStopsTheWork()
+    {
+        var fast = new KeepAlive(TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(60));
+
+        var run = fast.RunAsync(
+            _ => new TaskCompletionSource().Task,
+            ct => Task.Delay(Timeout.Infinite, ct),
+            TimeProvider.System,
+            CancellationToken.None);
+
+        await FluentActions.Awaiting(() => run.WaitAsync(TimeSpan.FromSeconds(20))).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task ALongRun_RenewsBothTheLockAndTheLease()
+    {
+        _store.Blobs[Paths.Manifest] = Manifest;
+        var message = new FakeMessage(Request());
+        var often = new KeepAlive(TimeSpan.FromMilliseconds(5), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60));
+
+        (await ProcessAsync(
+            message,
+            (_, ct) => Task.WhenAll(message.Renewed.Task, _store.Renewed.Task).WaitAsync(TimeSpan.FromSeconds(20), ct),
+            often)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AFailureAfterTheCompletionWasSent_RepeatsTheCompletion_NeverLosesIt()
+    {
+        _store.Blobs[Paths.Manifest] = Manifest;
+        _store.CreateFails = true;
+        (await ProcessAsync(new FakeMessage(Request()))).Should().BeFalse();
+
+        _store.CreateFails = false;
+        (await ProcessAsync(new FakeMessage(Request()) { DeliveryCount = 2 })).Should().BeTrue();
+
+        _completions.Sent.Select(r => r.CompletionId).Should().HaveCount(2).And.OnlyContain(id => id == $"rules-run-{RunId:D}-completed");
+    }
 
     [Theory]
     [InlineData("jobType", "ProcessDocument", "wrong_job_type")]
@@ -230,6 +273,7 @@ public sealed class RunProcessorTests
         json.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
             "jobId", "jobType", "subjectId", "correlationId", "idempotencyKey", "attempt", "maxAttempts", "payload", "createdAt");
         json.GetProperty("jobType").GetString().Should().Be("RulesRunCompleted");
+        json.GetProperty("maxAttempts").GetInt32().Should().Be(5, "with 1 the BFF would treat the first delivery as the last");
         json.GetProperty("payload").GetRawText().Should().Be($$"""{"runId":"{{RunId}}","kind":"noop","outcome":"completed"}""");
     }
 
@@ -258,7 +302,8 @@ public sealed class RunProcessorTests
             _store,
             _completions,
             evaluate ?? ((_, _) => { _evaluations++; return Task.CompletedTask; }),
-            keepAlive ?? KeepAlive.Default,
+            keepAlive ?? KeepAlive.Lease,
+            keepAlive ?? KeepAlive.MessageLock,
             TimeProvider.System).ProcessAsync(message, CancellationToken.None);
 
     private void ExpectNothingDone(int blobs)
@@ -289,7 +334,14 @@ public sealed class RunProcessorTests
         public int DeliveryCount { get; init; } = 1;
         public string? Settlement { get; private set; }
 
-        public Task RenewLockAsync(CancellationToken ct) => Task.CompletedTask;
+        public TaskCompletionSource Renewed { get; } = new();
+
+        public Task RenewLockAsync(CancellationToken ct)
+        {
+            Renewed.TrySetResult();
+            return Task.CompletedTask;
+        }
+
         public Task CompleteAsync(CancellationToken ct) => Settle("completed");
         public Task DeadLetterAsync(string reason, string code, CancellationToken ct) => Settle($"dead-letter {reason} {code}");
 
@@ -325,12 +377,19 @@ public sealed class RunProcessorTests
         public Dictionary<string, byte[]> Blobs { get; } = [];
         public HashSet<string> Leased { get; } = [];
         public bool RenewFails { get; set; }
+        public bool CreateFails { get; set; }
+        public TaskCompletionSource Renewed { get; } = new();
 
         public Task<byte[]?> ReadAsync(string path, CancellationToken ct) => Task.FromResult(Blobs.GetValueOrDefault(path));
         public Task<bool> ExistsAsync(string path, CancellationToken ct) => Task.FromResult(Blobs.ContainsKey(path));
 
         public Task CreateIfAbsentAsync(string path, byte[] content, CancellationToken ct)
         {
+            if (CreateFails)
+            {
+                throw new InvalidOperationException("x");
+            }
+
             Blobs.TryAdd(path, content);
             return Task.CompletedTask;
         }
@@ -340,7 +399,11 @@ public sealed class RunProcessorTests
 
         private sealed class Lease(FakeStore store, string path) : IRunLease
         {
-            public Task RenewAsync(CancellationToken ct) => store.RenewFails ? throw new InvalidOperationException("x") : Task.CompletedTask;
+            public Task RenewAsync(CancellationToken ct)
+            {
+                store.Renewed.TrySetResult();
+                return store.RenewFails ? throw new InvalidOperationException("x") : Task.CompletedTask;
+            }
 
             public Task ReleaseAsync(CancellationToken ct)
             {

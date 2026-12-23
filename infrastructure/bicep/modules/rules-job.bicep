@@ -47,14 +47,14 @@ param bffPrincipalId string
 @description('Login server of the platform registry that holds the image.')
 param registryLoginServer string = ''
 
-@description('Image pinned by digest. Empty = everything except the job: creating a job pulls its image, so the identity needs AcrPull first, and it exists only after this deployment.')
+@description('Image pinned by digest. This or registryLoginServer empty = everything except the job: creating a job pulls its image, so the identity needs AcrPull first, and it exists only after this deployment.')
 param image string = ''
 
 @description('Address of the runs container (rules-run-storage.bicep).')
 param runsContainerUrl string
 
-@description('Hard stop of one execution, in seconds. To be set from the measurement of piece 414c.')
-@minValue(300)
+@description('Hard stop of one execution, in seconds. Must stay well above the 330 seconds the job may wait for its message. To be set from the measurement of piece 414c.')
+@minValue(900)
 @maxValue(86400)
 param replicaTimeoutSeconds int = 3600
 
@@ -64,7 +64,7 @@ param memory string = '2Gi'
 
 param tags object = {}
 
-var deployJob = !empty(image)
+var deployJob = !empty(image) && !empty(registryLoginServer)
 // https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/integration
 var serviceBusDataSenderRoleId = '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
 var serviceBusDataReceiverRoleId = '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'

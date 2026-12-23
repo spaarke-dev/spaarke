@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "11678893205958928201"
+      "templateHash": "2740800279043148631"
     }
   },
   "parameters": {
@@ -5710,7 +5710,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "16043618496836912643"
+              "templateHash": "14252286496400067560"
             }
           },
           "parameters": {
@@ -5809,7 +5809,8 @@
                         "definition": {
                           "filters": {
                             "blobTypes": [
-                              "blockBlob"
+                              "blockBlob",
+                              "appendBlob"
                             ],
                             "prefixMatch": [
                               "[format('{0}/{1}/', parameters('containerName'), variables('folders')[copyIndex('rules')].name)]"
@@ -5947,7 +5948,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "8005709764807061290"
+              "templateHash": "11610472395702045376"
             }
           },
           "parameters": {
@@ -6020,7 +6021,7 @@
               "type": "string",
               "defaultValue": "",
               "metadata": {
-                "description": "Image pinned by digest. Empty = everything except the job: creating a job pulls its image, so the identity needs AcrPull first, and it exists only after this deployment."
+                "description": "Image pinned by digest. This or registryLoginServer empty = everything except the job: creating a job pulls its image, so the identity needs AcrPull first, and it exists only after this deployment."
               }
             },
             "runsContainerUrl": {
@@ -6032,10 +6033,10 @@
             "replicaTimeoutSeconds": {
               "type": "int",
               "defaultValue": 3600,
-              "minValue": 300,
+              "minValue": 900,
               "maxValue": 86400,
               "metadata": {
-                "description": "Hard stop of one execution, in seconds. To be set from the measurement of piece 414c."
+                "description": "Hard stop of one execution, in seconds. Must stay well above the 330 seconds the job may wait for its message. To be set from the measurement of piece 414c."
               }
             },
             "cpu": {
@@ -6052,7 +6053,7 @@
             }
           },
           "variables": {
-            "deployJob": "[not(empty(parameters('image')))]",
+            "deployJob": "[and(not(empty(parameters('image'))), not(empty(parameters('registryLoginServer'))))]",
             "serviceBusDataSenderRoleId": "69a216fc-b8fb-44d8-bc22-1f3c2cd27a39",
             "serviceBusDataReceiverRoleId": "4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0"
           },

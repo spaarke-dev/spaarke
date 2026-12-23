@@ -92,11 +92,11 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 | 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. Built, not deployed. **Built 2026-12-23**, choices in §7 | 414a. One uac-r2 pass |
 | 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. Measure it | 414b; a live IP fact source on master. Two passes |
 | 414d | Impact preview: evaluate old and new, compare, write files, resume after a kill | 414c |
-| 414e | BFF routes: start, stop, status, and the per-reader report | 414d. Two passes |
+| 414e | BFF routes: start, stop, status, and the per-reader report. A run that sends no completion (its message was dead-lettered) must end by a time limit, as intake's does; the correlation id must be set and match the job's `SafeId` rule | 414d. Two passes |
 | 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code | 414e. Before go-live. Two passes |
 | 415 | Docket build, evaluation half, as a second run type | 414c; onboarding 040, 056 and 063 on master. Two passes |
 | 416 | Reconciliation, approval and the capped apply in the BFF | 415, 417; 405n on master; onboarding 014, 015 and 016 on master; ADR-002 WP-7 amendment; #4471. Two passes |
-| New deploy task | Deploy the job to DEV. Task 707 covers only the BFF | 414e; owner's go through uac-r2 |
+| New deploy task | Deploy the job to DEV, with alerts on both dead-letter queues (ADR-004 A2 asks for a monitored one; 414b has none). Task 707 covers only the BFF | 414e; owner's go through uac-r2 |
 
 **Live IP facts are a blocker for real data.** Master has only `UnavailableIpFactSource`. IP task 061 (the fact read model) is done on the IP project's branch but not on master. 414a and 414b can go ahead without it.
 

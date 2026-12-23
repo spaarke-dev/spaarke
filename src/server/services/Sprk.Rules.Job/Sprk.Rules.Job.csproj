@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Sprk.Rules.Job.Tests" />
+    <InternalsVisibleTo Include="Spaarke.ArchTests" />
   </ItemGroup>
 
   <ItemGroup>

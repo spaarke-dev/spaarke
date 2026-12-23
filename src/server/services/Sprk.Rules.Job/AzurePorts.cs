@@ -34,7 +34,7 @@ internal sealed class ServiceBusCompletionSender(ServiceBusSender sender, TimePr
 
 internal sealed class BlobRunStore(BlobContainerClient container) : IRunStore
 {
-    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(60);
+    internal static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(60);
 
     public async Task<byte[]?> ReadAsync(string path, CancellationToken ct)
     {

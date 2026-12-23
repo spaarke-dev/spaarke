@@ -75,7 +75,7 @@ resource lifecyclePolicy 'Microsoft.Storage/storageAccounts/managementPolicies@2
         type: 'Lifecycle'
         definition: {
           filters: {
-            blobTypes: ['blockBlob']
+            blobTypes: ['blockBlob', 'appendBlob']
             prefixMatch: ['${containerName}/${folder.name}/']
           }
           actions: {
