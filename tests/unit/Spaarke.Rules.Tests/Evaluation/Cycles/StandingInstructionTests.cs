@@ -341,12 +341,7 @@ public sealed class StandingInstructionTests
     [Fact(DisplayName = "405f: the trace names the levels down to the covering one, and its service start date only where that date was compared")]
     public void TheTrace_NamesWhatDecided()
     {
-        List<string> Traced(JsonObject levels, bool asks = true, string scope = "ENGINE_MANAGED")
-        {
-            var rule = InstructionLevelCases.Rule(Fourth);
-            return Raise(Plan(levels, scope, asks ? rule : AsksNobody(rule))).Trace.Facts.Where(f => f.Name.StartsWith("asset.renewalInstruction", StringComparison.Ordinal))
-                .Select(f => f.Name["asset.renewalInstruction.".Length..] + "=" + (f.Value ?? "null")).ToList();
-        }
+        static List<string> Traced(JsonObject levels, bool asks = true, string scope = "ENGINE_MANAGED") => TracedOf(Plan(levels, scope, RuleOf(asks)));
 
         Assert.Equal(["code=PAY_AUTO", "fromPeriod=null"], Traced(Level("PAY_AUTO")));
         Assert.Equal(["code=PAY_AUTO", "fromPeriod=null", "serviceStartDate=2099-01-01"], Traced(Level("PAY_AUTO", null, "2099-01-01")));
@@ -356,10 +351,153 @@ public sealed class StandingInstructionTests
             ["code=ASK", "fromPeriod=5", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=2", "belowFromPeriod.serviceStartDate=2020-01-01"],
             Traced(Level("ASK", 5, "2099-01-01", Level("PAY_AUTO", 2, "2020-01-01"))));
 
-        // A rule that asks nobody: only Do not renew changed its plan.
-        Assert.Empty(Traced(Level("PAY_AUTO", 5, null, Level("PAY_AUTO", null, "2099-01-01")), asks: false));
+        // A rule that asks nobody says the same for every instruction that is not NONE.
+        Assert.Equal(
+            ["code=PAY_AUTO", "fromPeriod=5", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=null", "belowFromPeriod.serviceStartDate=2099-01-01"],
+            Traced(Level("PAY_AUTO", 5, null, Level("PAY_AUTO", null, "2099-01-01")), asks: false));
         Assert.Equal(["code=PAY_AUTO", "fromPeriod=5", "belowFromPeriod.code=DO_NOT_RENEW", "belowFromPeriod.fromPeriod=null"], Traced(Level("PAY_AUTO", 5, null, Level("DO_NOT_RENEW", null, "2099-01-01")), asks: false));
         Assert.Empty(Traced(Level("DO_NOT_RENEW"), scope: "MONITOR_ONLY"));
+    }
+
+    [Theory(DisplayName = "405f: a plan with an instruction that is not NONE names the level it rests on, whether or not the rule asks somebody; its Tasks and dates do not depend on that level")]
+    [InlineData("PAY_AUTO", true)]
+    [InlineData("PAY_AUTO", false)]
+    [InlineData("PAID_OTHER_CHANNEL", true)]
+    [InlineData("PAID_OTHER_CHANNEL", false)]
+    [InlineData("DO_NOT_RENEW", true)]
+    [InlineData("DO_NOT_RENEW", false)]
+    public void TheLevelItRestsOn_IsNamed(string code, bool asks)
+    {
+        var own = Plan(Level(code), rule: RuleOf(asks));
+        var family = Plan(Level("ASK", 5, null, Level(code)), rule: RuleOf(asks));
+
+        Assert.Equal(["code=" + code, "fromPeriod=null"], TracedOf(own));
+        Assert.Equal(["code=ASK", "fromPeriod=5", "belowFromPeriod.code=" + code, "belowFromPeriod.fromPeriod=null"], TracedOf(family));
+        Assert.NotEqual(PlanJson.Hash(own), PlanJson.Hash(family));
+        Assert.Equal(WithoutInstructionFacts(own), WithoutInstructionFacts(family));
+        Assert.Equal((code, code), (Raise(own).StandingDecision, Raise(family).StandingDecision));
+    }
+
+    [Theory(DisplayName = "405f must-not-fire: a rule that asks nobody names no level when the instruction is NONE")]
+    [InlineData("ASK", null, "ENGINE_MANAGED")]
+    [InlineData("ASK", "2099-01-01", "ENGINE_MANAGED")]
+    [InlineData("ASK_LATER", "2099-01-01", "ENGINE_MANAGED")] // a code the engine does not know: named by its diagnostic
+    [InlineData("PAY_AUTO", "2099-01-01", "MONITOR_ONLY")]
+    public void None_NamesNoLevel(string code, string? serviceStart, string scope)
+    {
+        var plan = Plan(Level(code, null, serviceStart), scope, RuleOf(asks: false));
+
+        Assert.Equal("NONE", Raise(plan).StandingDecision);
+        Assert.Empty(TracedOf(plan));
+        Assert.Contains("\n  No standing instruction decides this period\n", Explained(plan), StringComparison.Ordinal);
+        Assert.DoesNotContain("service start", Explained(plan), StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "405f: Pay automatically names the service start it was compared with, and the text says it when the period is due before it, as rolled; the date itself is in service")]
+    [InlineData("2026-06-02", "2026-06-03", "3 Jun 2026")]
+    [InlineData("2026-06-02", "2099-01-01", "1 Jan 2099")]
+    [InlineData("2026-06-02", "2026-06-02", null)]
+    [InlineData("2026-06-02", "2026-06-01", null)]
+    [InlineData("2026-06-02", null, null)]
+    [InlineData("2026-06-08", "2026-06-09", "9 Jun 2026")] // due Saturday 6 June, rolled to Monday 8 June
+    [InlineData("2026-06-08", "2026-06-08", null)]
+    [InlineData("2026-06-08", "2026-06-07", null)] // between the computed and the rolled date
+    public void PayAuto_SaysItsServiceStart(string due, string? serviceStart, string? said)
+    {
+        var period = Fourth with { DueDate = due };
+        foreach (var asks in new[] { true, false })
+        {
+            var rule = InstructionLevelCases.Rule(period);
+            var context = InstructionLevelCases.Context(
+                asks ? rule : AsksNobody(rule), InstructionLevelCases.Facts(Element(Level("ASK", 5, "2020-01-01", Level("PAY_AUTO", null, serviceStart))), period), period);
+            var plan = Evaluator.Evaluate(context);
+
+            string[] start = serviceStart is null ? [] : ["belowFromPeriod.serviceStartDate=" + serviceStart];
+            Assert.Equal(["code=ASK", "fromPeriod=5", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=null", .. start], TracedOf(plan));
+
+            var line = "\n  Standing instruction for this period: pay automatically" + (said is null ? string.Empty : ", from service start " + said) + "\n";
+            Assert.Contains(line, Explained(plan), StringComparison.Ordinal);
+            Assert.Equal(asks && said is not null, plan.Intents.Any(i => i.MemberKey == "period:4/instruction")); // the text and the Tasks agree
+        }
+    }
+
+    [Fact(DisplayName = "405f: only Pay automatically says a service start; an instruction that is not known says none, whatever the trace holds")]
+    public void OnlyPayAuto_SaysAServiceStart()
+    {
+        var raise = Raise(Plan(Level("PAY_AUTO", null, "2099-01-01")));
+        Assert.Contains(raise.Trace.Facts, f => f.Name.EndsWith(".serviceStartDate", StringComparison.Ordinal));
+        string Text(string? decision) => RuleExplainer.ExplainIntent(raise with { StandingDecision = decision }, ContentAssurance.AuthoredDraft, null);
+
+        Assert.Contains("from service start 1 Jan 2099", Text("PAY_AUTO"), StringComparison.Ordinal);
+        Assert.All(new[] { "DO_NOT_RENEW", "PAID_OTHER_CHANNEL", "NONE", null }, decision => Assert.DoesNotContain("from service start", Text(decision), StringComparison.Ordinal));
+        Assert.Contains("Standing instruction for this period: not known", Text(null), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "405f: the plan hash tells the levels and the service starts of Pay automatically apart, also for a rule that asks nobody")]
+    public void TheHashTellsThemApart()
+    {
+        JsonObject[] levels = [Level("PAY_AUTO"), Level("ASK", 5, null, Level("PAY_AUTO")), Level("PAY_AUTO", null, "2099-01-01"), Level("PAY_AUTO", null, "2020-01-01")];
+
+        Assert.Equal(4, levels.Select(l => PlanJson.Hash(Plan(l, rule: RuleOf(asks: false)))).Distinct().Count());
+    }
+
+    [Fact(DisplayName = "405f: a stored plan that names a lower level and its service start is read with its own bytes and hash, and says both")]
+    public void AStoredPlanWithALowerLevel_IsRead()
+    {
+        string Stored(string extension) => File.ReadAllText(RepoPath("tests", "fixtures", "rules-plans", "405f-pay-auto-lower-level" + extension));
+
+        var plan = PlanJson.Parse(Stored(".json"));
+
+        Assert.Equal(Stored(".json"), Json(plan));
+        Assert.Equal(Stored(".hash").Trim(), PlanJson.Hash(plan));
+        Assert.Equal(
+            ["code=ASK", "fromPeriod=5", "belowFromPeriod.code=PAY_AUTO", "belowFromPeriod.fromPeriod=2", "belowFromPeriod.serviceStartDate=2099-01-01"],
+            TracedOf(plan));
+        Assert.Contains("pay automatically, from service start 1 Jan 2099", Explained(plan), StringComparison.Ordinal);
+    }
+
+    // ── a period that pays several terms; a diagnostic of something else ────────────────────────────────────────────
+
+    [Fact(DisplayName = "405f: a period that pays several terms has the instruction of its first term")]
+    public void ABlock_HasTheInstructionOfItsFirstTerm()
+    {
+        foreach (var from in new[] { 4, 5, 6, 7 })
+        {
+            var rule = InstructionLevelCases.Rule(Fourth);
+            rule["cycle"]!["termsPerBlock"] = 3; // terms 1-3, 4-6, ...
+            var context = ContextOf(Level("DO_NOT_RENEW", from, null, Level("PAY_AUTO")), rule: rule);
+            var raise = Raise(Evaluator.Evaluate(context));
+
+            Assert.Equal((4, 6), (raise.PeriodNumber, raise.ThroughPeriodNumber));
+            Assert.Equal(from == 4 ? "DO_NOT_RENEW" : "PAY_AUTO", raise.StandingDecision);
+            Assert.Equal(raise.StandingDecision, Assert.Single(ExpectedRenewal.For(InstructionLevelCases.CheckContext(context))).StandingDecision);
+        }
+    }
+
+    [Fact(DisplayName = "405f must-not-fire: a diagnostic of another rule, or of another member, is not beside this period: not in the daily check's Review, and in the text a reason nothing was decided")]
+    public void ADiagnosticOfSomethingElse_IsNotOfThisPeriod()
+    {
+        var plan = Plan(Level("PAY_ATUO"));
+        var own = Assert.Single(plan.Diagnostics);
+        PlanDiagnostic[] others =
+        [
+            own with { RuleKey = "ANOTHER-RULE", Message = "of another rule" },
+            own with { MemberKey = "period:5", Message = "of another member" },
+            own with { MemberKey = null, Message = "of the rule" },
+            own with { RuleKey = null, Message = "of no rule" },
+        ];
+
+        Assert.Equal([own], PlannerProbe.ExpectedOf(plan with { Diagnostics = [own] }).Review);
+        foreach (var other in others)
+        {
+            var both = plan with { Diagnostics = [other, own] };
+            Assert.Equal([own], PlannerProbe.ExpectedOf(both).Review);
+
+            var text = RuleExplainer.ExplainPlan(both, _ => ContentAssurance.AuthoredDraft);
+            var (nothing, review) = (text.IndexOf("Reasons nothing was decided (1):", StringComparison.Ordinal), text.IndexOf("Planned, and for review (1):", StringComparison.Ordinal));
+            Assert.InRange(text.IndexOf(other.Message + " No outcome is created for it.", StringComparison.Ordinal), nothing, review);
+            Assert.True(text.IndexOf("'PAY_ATUO'", review, StringComparison.Ordinal) > review);
+        }
     }
 
     // ── parameter 14b, behind its refusal ───────────────────────────────────────────────────────────────────────────
@@ -425,6 +563,24 @@ public sealed class StandingInstructionTests
 
         return rule;
     }
+
+    /// <summary>The rule of period 4, with its instruction Task or without one.</summary>
+    private static JsonObject RuleOf(bool asks) => asks ? InstructionLevelCases.Rule(Fourth) : AsksNobody(InstructionLevelCases.Rule(Fourth));
+
+    /// <summary>The facts of the standing instruction the renewal's trace names, without their common prefix.</summary>
+    private static List<string> TracedOf(OutcomePlan plan) => Raise(plan).Trace.Facts.Where(f => f.Name.StartsWith("asset.renewalInstruction", StringComparison.Ordinal))
+        .Select(f => f.Name["asset.renewalInstruction.".Length..] + "=" + (f.Value ?? "null")).ToList();
+
+    /// <summary>The canonical plan with the facts of the standing instruction taken out of every trace.</summary>
+    private static string WithoutInstructionFacts(OutcomePlan plan) => Json(plan with
+    {
+        Intents = plan.Intents
+            .Select(i => i with { Trace = i.Trace with { Facts = i.Trace.Facts.Where(f => !f.Name.StartsWith("asset.renewalInstruction", StringComparison.Ordinal)).ToList() } })
+            .ToList(),
+    });
+
+    /// <summary>The explanation of the plan's renewal.</summary>
+    private static string Explained(OutcomePlan plan) => RuleExplainer.ExplainIntent(Raise(plan), ContentAssurance.AuthoredDraft, plan.Release).ReplaceLineEndings("\n");
 
     private static JsonObject Innermost(JsonObject level) => level["belowFromPeriod"] is JsonObject below ? Innermost(below) : level;
 

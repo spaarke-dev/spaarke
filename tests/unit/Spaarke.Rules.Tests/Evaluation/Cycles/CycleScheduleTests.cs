@@ -1161,7 +1161,7 @@ public sealed class CycleScheduleTests
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(json)));
     }
 
-    [Fact(DisplayName = "405c must-not-fire: a rule with no instruction Task type and ASK or PAY_AUTO plans exactly what it did before (the pinned plan), and says which instruction it was")]
+    [Fact(DisplayName = "405c must-not-fire: a rule with no instruction Task type and ASK or PAY_AUTO plans exactly what it did before (the pinned plan), and says which instruction it was, with the level for PAY_AUTO")]
     public void Ask_PlansTheSameBytes()
     {
         foreach (var instruction in new[] { "ASK", "PAY_AUTO" })
@@ -1170,7 +1170,10 @@ public sealed class CycleScheduleTests
             var decision = "\"standingDecision\":\"" + (instruction == "ASK" ? "NONE" : instruction) + "\",";
             var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
             Assert.Contains(decision, json, StringComparison.Ordinal);
-            Assert.Equal(EligiblePlanHashBefore405f, HashOf(json.Replace(decision, string.Empty, StringComparison.Ordinal)));
+            const string level = "{\"name\":\"asset.renewalInstruction.code\",\"value\":\"PAY_AUTO\"},{\"name\":\"asset.renewalInstruction.fromPeriod\"},";
+            Assert.Equal(instruction == "ASK" ? 0 : plan.Intents.Count, json.Split(level).Length - 1);
+            var before = json.Replace(decision, string.Empty, StringComparison.Ordinal).Replace(level, string.Empty, StringComparison.Ordinal);
+            Assert.Equal(EligiblePlanHashBefore405f, HashOf(before));
             Assert.DoesNotContain("closedOutcome", System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan)), StringComparison.Ordinal);
             Assert.DoesNotContain("alternative", System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan)), StringComparison.OrdinalIgnoreCase);
         }

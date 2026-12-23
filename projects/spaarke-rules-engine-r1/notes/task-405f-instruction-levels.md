@@ -46,7 +46,7 @@ The code follows the rule for a renewal scope code (`ScopeOff`): it is in the pl
 
 Nothing decides on it in this branch. `RaiseRenewalIntent.StandingDecision` is copied to `ExpectedRenewalResult.StandingDecision` (null stays null), checked in `OutcomePlan.Validate`, printed, and compared by the rule golden. The RaiseRenewal handler does not pass it to W3. The first consumer (405n's guard, and what is handed to W3) must pin with a test that null neither sets nor clears a standing on the period.
 
-The explanation of the renewal says the instruction in plain words (`IntentText.StandingInstruction`): null is "not known", never the text of `NONE`, and the text of `NONE` names no cause.
+The explanation of the renewal says the instruction in plain words (`IntentText.StandingInstruction`): null is "not known", never the text of `NONE`, and the text of `NONE` names no cause. `PAY_AUTO` for a period due before the service start says "pay automatically, from service start {date}": the instruction decides nothing yet, and the reader is told from when it does. The date is the one the renewal's own trace names for the covering level, compared with the due date on the renewal (the rolled one). A period due on the date is in service, as in W5 (`IpFactCodes.IsBeforeServiceStart`: `due < start`), and the text names no date.
 
 ## A held item confirmed after this change
 
@@ -63,19 +63,21 @@ Pinned by `ClosureConfirmerTests.APlanStoredBeforeTheMember_IsJudgedByItsOwnRun`
 
 - **When a level is read.** The first level's code and from-period are needed for every engine-managed cycle, as before. A lower level is asked for only after the period is selected, so a right with nothing to plan never needs one.
 - **What is missing.** An absent level is named by its holder (`asset.renewalInstruction.belowFromPeriod`, or the same once more). A null holder means there is no further level. An absent service start date is missing only where it decides: `PAY_AUTO`, or a rule with parameter 14b.
-- **The trace** names the levels asked, down to the covering one, under Do not renew and in a rule that declares an instruction Task. The service start date is named only where it was compared. The level is named by its place in the document, not by `source`: the fingerprint does not count `source`, so a plan must not depend on it.
+- **The trace** names the levels asked, down to the covering one, whenever `standingDecision` is not `NONE`, whether or not the rule declares an instruction Task; and for every code, `NONE` included, in a rule that declares one, because the answer decided whether somebody is asked. The service start date is named where it was compared: for `PAY_AUTO`, with or without an instruction Task, and for parameter 14b. A level with no service start date has none to name. Monitor only names nothing. The level is named by its place in the document, not by `source`: the fingerprint does not count `source`, so a plan must not depend on it.
 - **Parameter 14b** stays refused (RV069). Its code uses the covering level's date and the rolled due date, and Do not renew goes first. The tests reach it by calling the planner's private `PlanAccepted` through reflection (`PlannerProbe`); the same test asserts that the ordinary call and the evaluator still refuse the rule.
 
 ## Which plans change
 
 - **A stored plan** keeps its bytes, hash and intent ids.
 - **A new plan of an unchanged right** has the new member on its `RaiseRenewal` intent, so its hash differs from the hash of the plan stored before. Its intent ids are the same. Plans without a renewal are byte for byte the same. The fingerprint of the inputs is the same.
+- **The trace facts of the standing instruction** are the only other difference, and only in a plan of a rule with no instruction Task type whose decision is `PAY_AUTO` or `PAID_OTHER_CHANNEL`: its trace names the levels, and for `PAY_AUTO` the service start date. Dates, Tasks, `standingDecision` and the other members of `RaiseRenewal` do not depend on it. So two plans that rest on different levels, or on different service start dates, have different hashes. The trace of `DO_NOT_RENEW`, of `NONE` and of every rule that declares an instruction Task is as described under Choices and adds nothing here.
+- **The reader.** The trace facts are the existing `name` and `value` members, so no kind, value or member is new, and a reader that knows `standingDecision` reads them. `tests/fixtures/rules-plans/405f-pay-auto-lower-level` is such a plan, with a lower level and its service start date: `StandingInstructionTests.AStoredPlanWithALowerLevel_IsRead`, and `StoredPlanFixtureTests` for the whole folder. It was written by the evaluator of the commit that adds it: `US-PAT-MAINTENANCE` of `InstructionLevelCases.Rule` without its instruction Task, period 4 due 2026-06-02, ASK from period 5, below it `PAY_AUTO` from period 2 with service start 2099-01-01.
 - A preview whose plan hash was taken on the earlier build does not match a commit on the new one; the preview is taken again.
 - **In substance** three kinds of period are planned differently, as the brief asks: one before a level's from-period, `PAY_AUTO` due before the service start of its level, and `PAID_OTHER_CHANNEL`. The last two now get the instruction Task when the rule declares one.
 
 ## Golden plans
 
-All 1050 plans that `golden content/docketing` evaluates were written in canonical form before and after. 924 are identical. 126, all with a renewal, differ only by `standingDecision`: 124 `NONE`, 2 `DO_NOT_RENEW`.
+All 1050 plans that `golden content/docketing` evaluates were written in canonical form before and after. 924 are identical. 126, all with a renewal, differ only by `standingDecision`: 124 `NONE`, 2 `DO_NOT_RENEW`. Naming the level for every decision that is not `NONE` changes none of them.
 
 Two golden cases of `US-PAT-MAINT-FEE.json` were edited: `do-not-renew` expects its decision, and `do-not-renew-from-a-later-period` states that no lower level exists (`belowFromPeriod` null), which a 1.6.0 document always says. Its expected Tasks and dates are unchanged.
 
@@ -110,6 +112,12 @@ Each was put in the file, the suite run, and the file restored.
 | ASK is reported too | 51 tests in all | `NothingToReport` |
 | The daily check reads the reported period as could not plan, or drops the diagnostic | 0 | `AnUnknownCode_IsReported` |
 | An absent member is filled in with `NONE` on reading | 0 | `APlanStoredBeforeTheMember_IsJudgedByItsOwnRun` |
+| Takes the instruction of a block's last term | 0 | `ABlock_HasTheInstructionOfItsFirstTerm` |
+| The daily check's `Review` takes a diagnostic of another rule, or of another member | 0 | `ADiagnosticOfSomethingElse_IsNotOfThisPeriod` |
+| The explanation takes a diagnostic of another rule, or of another member, for the period's | 0 | `ADiagnosticOfSomethingElse_IsNotOfThisPeriod` |
+| The text reads a due date on the service start as before it, names the date always, or takes the first level's | 0 | `PayAuto_SaysItsServiceStart` |
+| The trace leaves out the level of `PAID_OTHER_CHANNEL`, or names one for `NONE` | 0 | `TheLevelItRestsOn_IsNamed`; `None_NamesNoLevel` |
+| The trace names the service start only in a rule that asks somebody | 0 | `PayAuto_SaysItsServiceStart` |
 
 ## For the tasks that build on this
 

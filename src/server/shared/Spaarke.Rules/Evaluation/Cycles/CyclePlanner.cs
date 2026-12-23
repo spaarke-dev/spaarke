@@ -1,4 +1,6 @@
+using System.Globalization;
 using NodaTime;
+using NodaTime.Text;
 using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Dates;
 using Spaarke.Rules.Model;
@@ -196,8 +198,9 @@ internal sealed class CyclePlan
 /// first term: a level with no from-period, or one at or below the term, covers it; otherwise the next level (<c>belowFromPeriod</c>) is asked,
 /// at most three; with none left the answer is ASK. The code and the service start date are the covering level's. Pay automatically decides a period
 /// due on or after that date, as rolled; before it, and for paid by another channel, somebody is asked. Do not renew decides either way. A level
-/// the period needs and the facts do not hold is a missing fact; a level it does not need is not read. The scope, and the instruction of a rule
-/// with no instruction Task type, go into the derivation trace only where they changed the plan; the service start date only where it decided.</para>
+/// the period needs and the facts do not hold is a missing fact; a level it does not need is not read. The derivation trace names the scope only
+/// where it changed the plan, and the levels down to the covering one whenever the instruction is not NONE, also for a rule with no instruction
+/// Task type; the service start date only where it was compared.</para>
 /// <para><b>Which period.</b> The right's own renewal state (IP fact contract 1.3.0, <c>asset.renewal.*</c>) decides:</para>
 /// <list type="number">
 /// <item>Never after an abandon: when the Action is about an abandoned outcome (the LAPSE_INSTRUCTED completion), or the latest
@@ -538,13 +541,15 @@ internal static class CyclePlanner
     }
 
     /// <summary>
-    /// Names the standing instruction in the trace where it decided the plan: under Do not renew, where it decided whether somebody is asked (a rule
-    /// with an instruction Task type), and in a period paid by another channel. The service start date only when it was compared.
+    /// Names in the trace the level the standing instruction rests on: whenever <see cref="CyclePlan.StandingDecision"/> is not NONE, where the
+    /// instruction decided whether somebody is asked (a rule with an instruction Task type), and in a period paid by another channel. The service
+    /// start date only when it was compared: for Pay automatically, whether or not the rule asks somebody, and for parameter 14b.
     /// </summary>
     private static void TraceInstruction(CyclePlan plan, StandingInstruction? standing, ParametersCycleSchedule cycle, FactReader facts)
     {
         var decidesTask = plan.Standing is not null && cycle.InstructionTaskType is not null;
-        if (standing is null || !(plan.DoNotRenew || decidesTask || plan.PaidOtherChannel))
+        var stands = plan.StandingDecision != RenewalStandingDecision.None;
+        if (standing is null || !(stands || decidesTask || plan.PaidOtherChannel))
         {
             return;
         }
@@ -555,10 +560,23 @@ internal static class CyclePlanner
         }
 
         if (standing is { Level: { } level, ServiceStart: not null }
-            && (plan.PaidOtherChannel || (decidesTask && standing.Decision == RenewalStandingDecision.PayAuto)))
+            && (plan.PaidOtherChannel || plan.StandingDecision == RenewalStandingDecision.PayAuto))
         {
             facts.TryRead(level.ServiceStart, out _);
         }
+    }
+
+    /// <summary>
+    /// The service start date of the level that covers the period, as the renewal's own trace names it (<see cref="TraceInstruction"/>); null when the
+    /// trace names none. The level is found as the planner finds it, so a fact the trace holds for another reason is not taken for it.
+    /// </summary>
+    internal static LocalDate? TracedServiceStart(RaiseRenewalIntent renewal)
+    {
+        ArgumentNullException.ThrowIfNull(renewal);
+        string? Traced(string name) => renewal.Trace.Facts.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.Ordinal))?.Value;
+        var covering = InstructionLevels.FirstOrDefault(level => Traced(level.Code) is not null
+            && !(long.TryParse(Traced(level.FromPeriod), NumberStyles.None, CultureInfo.InvariantCulture, out var from) && from > renewal.PeriodNumber));
+        return covering is not null && Traced(covering.ServiceStart) is { } text && LocalDatePattern.Iso.Parse(text) is { Success: true } date ? date.Value : null;
     }
 
     /// <summary>With no renewal history: the first period whose final day (grace end, else due date), rolled, is not before the as-of date.</summary>

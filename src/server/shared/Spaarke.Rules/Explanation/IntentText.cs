@@ -1,4 +1,5 @@
 using NodaTime;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 
@@ -194,7 +195,7 @@ internal static class IntentText
         lines.Add("Counted from " + ExplanationFormat.Date(renewal.BasisDate)
             + (renewal.BasisDateKind is null ? string.Empty : " (" + renewal.BasisDateKind + ")")
             + ", due " + ExplanationFormat.Date(renewal.DueDate), 1);
-        lines.Add(StandingInstruction(renewal.StandingDecision), 1);
+        lines.Add(StandingInstruction(renewal), 1);
         if (renewal.PaidOtherChannel == true)
         {
             lines.Add("Recorded as paid by another channel: due before the renewal service start date", 1);
@@ -218,11 +219,13 @@ internal static class IntentText
 
     /// <summary>
     /// The standing instruction of the period, in plain words. <c>NONE</c> has several causes, so the text names none of them.
-    /// Null is a plan stored before the plan carried the decision: not known, never the text of <c>NONE</c>.
+    /// Null is a plan stored before the plan carried the decision: not known, never the text of <c>NONE</c>. Pay automatically decides nothing for a
+    /// period due before the service start, so the text then says from when it does; a period due on that date is in service.
     /// </summary>
-    private static string StandingInstruction(string? decision) => decision switch
+    private static string StandingInstruction(RaiseRenewalIntent renewal) => renewal.StandingDecision switch
     {
-        RenewalStandingDecision.PayAuto => "Standing instruction for this period: pay automatically",
+        RenewalStandingDecision.PayAuto => "Standing instruction for this period: pay automatically"
+            + (CyclePlanner.TracedServiceStart(renewal) is { } start && start > renewal.DueDate ? ", from service start " + ExplanationFormat.Date(start) : string.Empty),
         RenewalStandingDecision.DoNotRenew => "Standing instruction for this period: do not renew",
         RenewalStandingDecision.PaidOtherChannel => "Standing instruction for this period: paid by another channel",
         RenewalStandingDecision.None => "No standing instruction decides this period",

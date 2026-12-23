@@ -1,7 +1,9 @@
 using System.Reflection;
 using NodaTime;
 using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Evaluation.Cycles;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
 
 namespace Spaarke.Rules.Tests.Evaluation.Cycles;
 
@@ -40,6 +42,10 @@ internal sealed class PlannerProbe
         return new PlannerProbe(Method("PlanAccepted").Invoke(null, [context, cycle, facts, NewReader(context), monitorOnly, new List<string>()])!, facts);
     }
 
+    /// <summary>What the daily check says of a planned period. Asked directly: no rule set gives its rule a diagnostic about another member.</summary>
+    internal static ExpectedRenewalResult ExpectedOf(OutcomePlan plan) =>
+        (ExpectedRenewalResult)typeof(ExpectedRenewal).GetMethod("Planned", Members)!.Invoke(null, ["slot", plan.Intents.OfType<RaiseRenewalIntent>().Single(), plan])!;
+
     internal string Kind => Get(_plan, "Kind")!.ToString()!;
 
     internal IReadOnlyList<string> Missing => (IReadOnlyList<string>)Get(_plan, "Missing")!;
@@ -53,7 +59,7 @@ internal sealed class PlannerProbe
     internal bool InstructionTask => (bool)Get(_plan, "InstructionTask")!;
 
     /// <summary>The names of the facts the plan's trace gets from the planner.</summary>
-    internal IReadOnlyList<string> Traced => ((IEnumerable<Spaarke.Rules.Plans.TraceFact>)Get(_facts, "Read")!).Select(fact => fact.Name).ToList();
+    internal IReadOnlyList<string> Traced => ((IEnumerable<TraceFact>)Get(_facts, "Read")!).Select(fact => fact.Name).ToList();
 
     /// <summary>The covering level's code, as the facts give it.</summary>
     internal string Code => (string)Get(Standing, "Code")!;
