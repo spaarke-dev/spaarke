@@ -195,7 +195,11 @@ Copilot is the conversation layer and the specialists run on the server, so user
 - This replaces "one agent per practice area" (2026-11-23, and D-A12 of 2026-12-05). It also fits a platform limit: a package can hold only one declarative agent.
 - The agent's instructions stay short (the limit is 8,000 characters). They say how to choose a function and how to report results, never how to do the legal work.
 - **A second agent needs the owner's decision and one of these reasons:** measured routing misses its target because of the number of functions, and grouping tools did not fix it; or a separately sold product must be installed without the rest of Spaarke.
-- Still to prove: routing was measured with three functions (NDA, agreement, legal hold), not with contracts and patents together. The patents project measures it before release.
+- **Limits stay with their function.** For example, "never draft contract text" applies to contract review only, not to the whole agent, because patents need drafting. Rules for every function, such as showing the server's review id and route code, are stated once.
+- **Instruction space is shared.** The contracts instructions alone use 4,888 of the 8,000 characters, so they are shortened before other functions are added. Detail moves into tool descriptions and the server.
+- **Not yet proven: routing.** The only measurement (G5, 2026-12-05) covered three functions (NDA, agreement, legal hold) on an earlier test agent. It called the right tool in 26 of 36 prompts (72%, against a 95% target); every miss was a skipped call, never a wrong tool. Two measurements are required:
+  1. before contracts-r2's agent becomes the general "Spaarke" agent: the contracts functions again, with the briefing, task, email and decision functions present;
+  2. before patents is released: contracts and patents functions together.
 - *Stated* knowledge (positions the person writes down) comes first. *Learned* knowledge (inferred from their edits) comes later, behind the person's approval, on the memory layer.
 
 ## 7. Decisions in force (2026-12-04)
