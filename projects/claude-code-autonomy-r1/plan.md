@@ -15,7 +15,7 @@ Measure: turns that end with a question, per project, split into "on the §6 lis
 | 1 | Baseline | Done (inventory §1, §9). Two built-in audits still to run | Owner runs the audits |
 | 2 | Prune stop instructions | Group 1 merged (#4498); group 2 in review; groups 3–4 open | Session; owner merges |
 | 3 | Permissions and stopping | Open; steps in `owner-steps.md` §1 | Owner applies user settings |
-| 4 | Merge gate | 4c in review (#4499); 4a is the next priority | Session; owner decides 4a and 4b |
+| 4 | Merge gate | 4c in review (#4499); 4a is the in review (#4518) | Session; owner decides 4a and 4b |
 | 5 | Shared dev environment | Open | Session; owner decides policy |
 | 6 | Projects coordinator pilot | Open; depends on 2–4 | Owner starts it |
 

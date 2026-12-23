@@ -326,8 +326,8 @@ STEP A.3 — Create the PR:
 
 STEP A.4 — Enable auto-merge (merge commit, not squash or rebase: it keeps branch history), only when:
   - `gh pr checks {pr-number}` shows zero fail and zero pending;
-  - the unit-test verdict is pass: `Full Unit Tests (Debug)` shows green even when tests fail, so read its
-    "Report result" step log; any `verdict-*` line that is not `: pass` stops the merge;
+  - the unit-test verdict in the Tier 2 PR comment is pass. fail: fix or delete the test in this PR (root §6).
+    no verdict / cancelled: `gh run rerun {run-id} --failed` once, wait; still none → 🔔 report, do not merge;
   - a review another project owns for the touched paths (root §6) is done at this head commit.
   gh pr merge {pr-number} --auto --merge
 
