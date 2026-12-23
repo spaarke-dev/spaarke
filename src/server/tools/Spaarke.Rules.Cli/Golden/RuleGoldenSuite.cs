@@ -276,7 +276,10 @@ internal static class RuleGoldenSuite
             problems.Add("scopeOff expected, but the plan has no ScopeOff diagnostic of the rule");
         }
 
-        foreach (var diagnostic in diagnostics.Where(d => d.Kind != PlanDiagnosticKind.MissingFact
+        // The informational kinds of task 405k say why a renewal rule planned nothing. The case already states that nothing is planned (its
+        // tasks and renewals are compared above), so they are not findings; any other kind the case does not expect is.
+        foreach (var diagnostic in diagnostics.Where(d => d.Kind is not (PlanDiagnosticKind.MissingFact or PlanDiagnosticKind.Abandoned
+                or PlanDiagnosticKind.SeriesComplete or PlanDiagnosticKind.OutsideRuleRange or PlanDiagnosticKind.RuleNotMatched)
             && !(expectNotStarted && d.Kind == PlanDiagnosticKind.NotStarted) && !(expectScopeOff && d.Kind == PlanDiagnosticKind.ScopeOff)))
         {
             problems.Add("unexpected " + diagnostic.Kind + " diagnostic: " + diagnostic.Message);

@@ -102,20 +102,16 @@ public sealed class GoldenFactsRunnerTests
             }
             else if (inScope)
             {
-                // Nothing planned: either a match test the right does not meet (silent, by design), or the plan says why (R3b-10: an
-                // empty diagnostic list must not pass for an in-scope rule whose tests hold). Fixtures of contract 1.2.0 carry no
-                // renewal state, so what is reported is the missing facts.
-                if (!FailsAMatchTest(rule.Document, facts))
-                {
-                    Assert.NotEmpty(reported);
-                }
-
-                Assert.All(reported, d => Assert.Equal(PlanDiagnosticKind.MissingFact, d.Kind));
+                // Nothing planned: the plan says why (R3b-10, task 405k): a match test the right does not meet, or the missing facts (fixtures
+                // of contract 1.2.0 carry no renewal state).
+                var reason = FailsAMatchTest(rule.Document, facts) ? PlanDiagnosticKind.RuleNotMatched : PlanDiagnosticKind.MissingFact;
+                Assert.NotEmpty(reported);
+                Assert.All(reported, d => Assert.Equal(reason, d.Kind));
             }
             else
             {
                 Assert.Empty(mine);
-                Assert.Empty(reported);
+                Assert.Equal(PlanDiagnosticKind.RuleNotMatched, Assert.Single(reported).Kind);
             }
         }
     }

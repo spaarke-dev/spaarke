@@ -232,7 +232,11 @@ internal static class IntentText
             PlanDiagnosticKind.ContentDefect => "Content defect",
             PlanDiagnosticKind.NotStarted => "Not started (information only, not for review)",
             PlanDiagnosticKind.ScopeOff => "Renewal planning is off (information only, not for review)",
-            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted or ScopeOff."),
+            PlanDiagnosticKind.Abandoned => "Renewals ended by an abandoned period (information only, not for review)",
+            PlanDiagnosticKind.SeriesComplete => "Renewal series complete (information only, not for review)",
+            PlanDiagnosticKind.OutsideRuleRange => "Outside the dates of the rule (information only, not for review)",
+            PlanDiagnosticKind.RuleNotMatched => "Rule does not apply (information only, not for review)",
+            _ => throw new ExplanationException("The plan diagnostic kind is not one of MissingFact, HitPolicyConflict, OutsideCalendarCoverage, ContentDefect, NotStarted, ScopeOff, Abandoned, SeriesComplete, OutsideRuleRange or RuleNotMatched."),
         };
         var text = head
             + (diagnostic.RuleKey is null ? string.Empty : " (rule " + diagnostic.RuleKey + (diagnostic.MemberKey is null ? string.Empty : ", member " + diagnostic.MemberKey) + ")")

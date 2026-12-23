@@ -32,6 +32,9 @@ internal sealed class RuleDecision
     /// <summary>Why the rule is undecided; empty otherwise.</summary>
     internal IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; } = [];
 
+    /// <summary>Why the rule does not apply (NotHit); null otherwise.</summary>
+    internal string? NotHitReason { get; init; }
+
     internal string RuleKey => Rule.Document.RuleKey;
 
     internal string Slot => Rule.Document.Slot;
@@ -135,7 +138,7 @@ internal static class RuleMatcher
 
         if (inForce.Count == 0)
         {
-            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = latest };
+            return NotHit(latest, "no version is in force on " + Diagnostics.Iso(date));
         }
 
         if (inForce.Count > 1)
@@ -150,7 +153,7 @@ internal static class RuleMatcher
         var chosen = inForce[0];
         if (!Triggers(chosen.Document, ctx.Action.TypeCode))
         {
-            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = chosen };
+            return NotHit(chosen, "the version in force on " + Diagnostics.Iso(date) + " has another trigger");
         }
 
         var run = new RuleRun(ctx, chosen, date, facts);
@@ -163,7 +166,7 @@ internal static class RuleMatcher
 
         if (check.False)
         {
-            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = chosen, Run = run };
+            return NotHit(chosen, check.FalseReason!, run);
         }
 
         var diagnostics = check.Defects.Select(message => Diagnostics.Defect(message, key, null)).ToList();
@@ -181,6 +184,7 @@ internal static class RuleMatcher
     {
         var latest = versions[^1];
         var applies = false;
+        string? reason = null;
         foreach (var version in versions.Where(v => Triggers(v.Document, ctx.Action.TypeCode)))
         {
             var check = new Check();
@@ -192,11 +196,12 @@ internal static class RuleMatcher
             }
 
             applies |= !check.False;
+            reason = check.FalseReason ?? reason;
         }
 
         if (!applies)
         {
-            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = latest };
+            return NotHit(latest, reason ?? "no version with this trigger covers it");
         }
 
         var dates = versions.Select(v =>
@@ -216,6 +221,38 @@ internal static class RuleMatcher
     private static RuleDecision Undecided(CompiledRule rule, PlanDiagnostic diagnostic) =>
         new() { Kind = DecisionKind.Undecided, Rule = rule, Diagnostics = [diagnostic] };
 
+    private static RuleDecision NotHit(CompiledRule rule, string reason, RuleRun? run = null) =>
+        new() { Kind = DecisionKind.NotHit, Rule = rule, Run = run, NotHitReason = reason };
+
+    /// <summary>
+    /// True when neither the scope nor a test of <paramref name="rule"/> rules the right out, whatever its effective window says (a missing fact
+    /// rules nothing out). For a caller that must know why a rule in no window plans nothing (<see cref="Cycles.ExpectedRenewal"/>).
+    /// </summary>
+    internal static bool MayApply(EvaluationContext ctx, CompiledRule rule)
+    {
+        var check = new Check();
+        var run = new RuleRun(ctx, rule, ctx.Action.BaseDate, new FactReader(ctx));
+        Scope(run, check);
+        foreach (var test in rule.Document.Match.Tests)
+        {
+            Test(run, test, check);
+        }
+
+        return !check.False;
+    }
+
+    /// <summary>
+    /// Whether the scope of <paramref name="rule"/> covers the right's office and IP type: false when it does not, true when it does or when
+    /// <paramref name="missing"/> names the facts that would tell. Its tests are not read.
+    /// </summary>
+    internal static bool ScopeCovers(EvaluationContext ctx, CompiledRule rule, out IReadOnlyList<string> missing)
+    {
+        var check = new Check();
+        Scope(new RuleRun(ctx, rule, ctx.Action.BaseDate, new FactReader(ctx)), check);
+        missing = check.False ? [] : check.Missing;
+        return !check.False;
+    }
+
     private static void Scope(RuleRun run, Check check)
     {
         var scope = run.Document.Scope;
@@ -231,7 +268,7 @@ internal static class RuleMatcher
             }
             else if (!scope.Offices.Contains(code, StringComparer.Ordinal))
             {
-                check.False = true;
+                check.Fail("its scope does not cover the right's office");
             }
         }
 
@@ -245,7 +282,7 @@ internal static class RuleMatcher
         }
         else if (!ContentEnumNames.TryParse<ContentIpType>(text, out var parsed) || !scope.IpTypes.Contains(parsed))
         {
-            check.False = true;
+            check.Fail("its scope does not cover the right's IP type");
         }
     }
 
@@ -264,7 +301,7 @@ internal static class RuleMatcher
         }
         else if (!result.Value)
         {
-            check.False = true;
+            check.Fail("its test on " + test.Attr + " is not met");
         }
     }
 
@@ -358,7 +395,12 @@ internal static class RuleMatcher
 
     private sealed class Check
     {
-        internal bool False { get; set; }
+        internal bool False => FalseReason is not null;
+
+        /// <summary>The first condition that ruled the right out; null while none did.</summary>
+        internal string? FalseReason { get; private set; }
+
+        internal void Fail(string reason) => FalseReason ??= reason;
 
         internal List<string> Missing { get; } = [];
 

@@ -11,8 +11,14 @@ internal enum CyclePlanKind
     /// <summary>One period is planned.</summary>
     Planned,
 
-    /// <summary>Decided: nothing to plan (abandoned, series complete, the period is outside this rule's cycle-date range).</summary>
-    Nothing,
+    /// <summary>Decided: nothing is planned after an abandoned period. Reported for information (task 405k).</summary>
+    Abandoned,
+
+    /// <summary>Decided: every period of the series is recorded or past. Reported for information (task 405k).</summary>
+    SeriesComplete,
+
+    /// <summary>Decided: the period is outside this rule's cycle-date range. Reported for information (task 405k).</summary>
+    OutsideRuleRange,
 
     /// <summary>Decided: the series does not start, the right is not at a start stage (parameter 10). Reported for information (R4c-7).</summary>
     NotStarted,
@@ -282,7 +288,7 @@ internal static class CyclePlanner
         if (ctx.Action.Regarding?.Outcome == ContentCompletionOutcome.Abandoned
             || (lastRecorded is { } recorded && (lastPaid is not { } paid || paid < recorded)))
         {
-            return Nothing();
+            return new CyclePlan { Kind = CyclePlanKind.Abandoned };
         }
 
         var baseTrace = new List<DateTraceStep> { new(DateTraceStep.AnchorOperator, baseFact, null, baseDate) };
@@ -317,13 +323,13 @@ internal static class CyclePlanner
 
         if (selected is null)
         {
-            return Nothing(); // the series is complete
+            return new CyclePlan { Kind = CyclePlanKind.SeriesComplete };
         }
 
         if (cycle.AppliesWhenCycleDate is { } range
             && ((range.From is { } from && selected.Due < from) || (range.To is { } to && selected.Due > to)))
         {
-            return Nothing(); // another rule (regime) covers this cycle date (legacy G8)
+            return new CyclePlan { Kind = CyclePlanKind.OutsideRuleRange }; // another rule (regime) covers this cycle date (legacy G8)
         }
 
         if (selected.FirstTerm < 1)
@@ -635,8 +641,6 @@ internal static class CyclePlanner
             _ => throw Stop.With(Defect("The fact " + fact + " is not an integer.")),
         };
     }
-
-    private static CyclePlan Nothing() => new() { Kind = CyclePlanKind.Nothing };
 
     private static CyclePlan Defect(string message) => new() { Kind = CyclePlanKind.Defect, Defect = message };
 

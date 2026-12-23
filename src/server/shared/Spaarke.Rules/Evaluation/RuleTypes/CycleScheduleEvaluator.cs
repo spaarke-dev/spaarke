@@ -30,7 +30,8 @@ namespace Spaarke.Rules.Evaluation.RuleTypes;
 /// The plan is whole or nothing: a missing fact, a content defect or a roll outside coverage plans no intent and says why. A start
 /// Action that arrives while the right is outside the start stages plans no intent and says so with an informational
 /// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7). A right whose renewal scope is off plans no intent and says so with an
-/// informational <see cref="PlanDiagnosticKind.ScopeOff"/> (task 405c).</para>
+/// informational <see cref="PlanDiagnosticKind.ScopeOff"/> (task 405c). An abandoned period, a complete series and a cycle date outside the
+/// rule's range each plan no intent and say so with their own informational kind (task 405k): an empty plan always has its reason.</para>
 /// </remarks>
 internal static class CycleScheduleEvaluator
 {
@@ -78,8 +79,17 @@ internal static class CycleScheduleEvaluator
                 plan.Add(Diagnostics.ScopeOff(rule.RuleKey, result.Scope!));
                 return;
 
-            case CyclePlanKind.Nothing:
-                return; // decided: abandoned, complete, or another regime's cycle date
+            case CyclePlanKind.Abandoned:
+                plan.Add(Diagnostics.Abandoned(rule.RuleKey));
+                return;
+
+            case CyclePlanKind.SeriesComplete:
+                plan.Add(Diagnostics.SeriesComplete(rule.RuleKey));
+                return;
+
+            case CyclePlanKind.OutsideRuleRange:
+                plan.Add(Diagnostics.OutsideRuleRange(rule.RuleKey));
+                return;
         }
 
         var period = result.Period!;

@@ -235,6 +235,30 @@ internal static class Diagnostics
         MissingFacts = [],
     };
 
+    /// <summary>No next period after an abandoned one (task 405k): information only.</summary>
+    internal static PlanDiagnostic Abandoned(string ruleKey) => Decided(
+        PlanDiagnosticKind.Abandoned, ruleKey, "The latest renewal period of the right was abandoned, so no later period is planned; information only.");
+
+    /// <summary>No period left (task 405k): information only.</summary>
+    internal static PlanDiagnostic SeriesComplete(string ruleKey) => Decided(
+        PlanDiagnosticKind.SeriesComplete, ruleKey, "The series is complete: every period is recorded or past. Nothing is planned for it; information only.");
+
+    /// <summary>The cycle date is another rule's (task 405k): information only.</summary>
+    internal static PlanDiagnostic OutsideRuleRange(string ruleKey) => Decided(
+        PlanDiagnosticKind.OutsideRuleRange, ruleKey, "The period's date is outside the dates this rule covers. The rule plans nothing for it; information only.");
+
+    /// <summary>The rule does not apply to the right, and why (task 405k): information only.</summary>
+    internal static PlanDiagnostic RuleNotMatched(string ruleKey, string reason) => Decided(
+        PlanDiagnosticKind.RuleNotMatched, ruleKey, "The rule does not apply to the right: " + reason + ". The rule plans nothing for it; information only.");
+
+    private static PlanDiagnostic Decided(PlanDiagnosticKind kind, string ruleKey, string message) => new()
+    {
+        Kind = kind,
+        Message = message,
+        RuleKey = ruleKey,
+        MissingFacts = [],
+    };
+
     internal static string Iso(LocalDate date) => LocalDatePattern.Iso.Format(date);
 
     internal static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);

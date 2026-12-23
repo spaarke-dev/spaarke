@@ -1,0 +1,513 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using NodaTime;
+using NodaTime.Text;
+using Spaarke.Rules.Canonical;
+
+namespace Spaarke.Rules.Evaluation.Cycles;
+
+/// <summary>
+/// The recorded outcome of a renewal row, for the fingerprint, as the reader worked it out. "No row" and "an open row with no outcome" are one
+/// value: a run writes the open row itself. The two outcomes a run can cause on its own period have values of their own, because the outcome
+/// column alone does not say who decided.
+/// </summary>
+public enum RenewalPeriodOutcome
+{
+    /// <summary>There is no row at the id, or a row with no outcome.</summary>
+    NoOutcome,
+
+    /// <summary>Paid.</summary>
+    Paid,
+
+    /// <summary>Paid by another channel, recorded by a person.</summary>
+    PaidOtherChannel,
+
+    /// <summary>Paid by another channel, set by the period's writer when it created the row: a run's own effect.</summary>
+    PaidOtherChannelAtCreation,
+
+    /// <summary>Not payable.</summary>
+    NotPayable,
+
+    /// <summary>Abandoned by a person's own decision, and the value whenever the reader cannot confirm <see cref="StandingAbandoned"/>.</summary>
+    Abandoned,
+
+    /// <summary>
+    /// Abandoned under the client's do-not-renew instruction, by the intact standing record the period's writer causes, while that instruction
+    /// stands: a run's own effect.
+    /// </summary>
+    StandingAbandoned,
+
+    /// <summary>Lapsed.</summary>
+    Lapsed,
+
+    /// <summary>Cancelled.</summary>
+    Cancelled,
+
+    /// <summary>On hold.</summary>
+    OnHold,
+}
+
+/// <summary>One trusted renewal row of the right. A class: no culture-sensitive PrintMembers.</summary>
+/// <param name="period">The period the row's own id encodes.</param>
+/// <param name="lastPeriodCovered">The last period it covers (a block payment covers several); the period itself otherwise.</param>
+/// <param name="outcome">Its outcome; null when it has a value the caller does not know.</param>
+public sealed class RenewalHistoryEntry(int period, int lastPeriodCovered, RenewalPeriodOutcome? outcome)
+{
+    /// <summary>The period.</summary>
+    public int Period { get; } = period;
+
+    /// <summary>The last period it covers.</summary>
+    public int LastPeriodCovered { get; } = lastPeriodCovered;
+
+    /// <summary>The outcome.</summary>
+    public RenewalPeriodOutcome? Outcome { get; } = outcome;
+}
+
+/// <summary>
+/// A right's renewal history as the reader states it: its trusted rows (none of them is "no history"), or that it cannot be relied on. A class: no
+/// culture-sensitive PrintMembers.
+/// </summary>
+public sealed class RenewalHistory
+{
+    private RenewalHistory(IReadOnlyList<RenewalHistoryEntry>? rows) => Rows = rows;
+
+    /// <summary>
+    /// The source says the history cannot be relied on (the fact document leaves <c>renewal</c> out and names it in <c>unavailableFacts</c>). A
+    /// known state with a fingerprint of its own, not a read that failed.
+    /// </summary>
+    public static RenewalHistory Unreadable { get; } = new(null);
+
+    /// <summary>The trusted rows; null when the history is <see cref="Unreadable"/>.</summary>
+    public IReadOnlyList<RenewalHistoryEntry>? Rows { get; }
+
+    /// <summary>The history with these trusted rows, open ones included; empty when the right has none.</summary>
+    public static RenewalHistory Of(IReadOnlyList<RenewalHistoryEntry> rows) => new(rows ?? throw new ArgumentNullException(nameof(rows)));
+}
+
+/// <summary>What the caller hands to <see cref="RenewalInputsFingerprint.Compute"/>: plain values it has already read. A class: no culture-sensitive PrintMembers.</summary>
+public sealed class RenewalFingerprintInput
+{
+    /// <summary>The renewal slot.</summary>
+    public required string Slot { get; init; }
+
+    /// <summary>The content hash of the release the plan is made from (<see cref="ContentHash"/>: <c>sha256:</c> and 64 digits).</summary>
+    public required string ReleaseContentHash { get; init; }
+
+    /// <summary>
+    /// The period the fingerprint is for: the period the plan was made for, also when today's plan is about another one. Null when no period is
+    /// expected; <see cref="PeriodOutcome"/> is then not read, nor when the history is <see cref="RenewalHistory.Unreadable"/>.
+    /// </summary>
+    public required int? Period { get; init; }
+
+    /// <summary>
+    /// The right's facts, all of them, as the resolver reads them now. The function picks the ones that count
+    /// (<see cref="RenewalInputsFingerprint.Facts"/>).
+    /// </summary>
+    public required FactSnapshot Facts { get; init; }
+
+    /// <summary>
+    /// The date the evaluated Action records on the right, with the fact it records (<c>asset.dates.grant</c>): it replaces the stored one, as the
+    /// evaluator's milestone overlay does. Null when the caller evaluates no such Action (the check reads the stored date).
+    /// </summary>
+    public required RenewalMilestoneDate? RecordedDate { get; init; }
+
+    /// <summary>The outcome of the row at <see cref="Period"/>'s own id; null when it could not be read or has a value the caller does not know.</summary>
+    public required RenewalPeriodOutcome? PeriodOutcome { get; init; }
+
+    /// <summary>
+    /// Every trusted row of the right, or <see cref="RenewalHistory.Unreadable"/>; null when the read failed. The function leaves
+    /// <see cref="Period"/>'s own row out, so what a run did to its own period does not count twice.
+    /// </summary>
+    public required RenewalHistory? History { get; init; }
+
+    /// <summary>
+    /// True when the source says the parent's payment history cannot be relied on (the document names <c>parent.lastPaidPeriod</c> in
+    /// <c>unavailableFacts</c>): it then counts as "unreadable", not as a fact that could not be read.
+    /// </summary>
+    public required bool ParentHistoryUnreadable { get; init; }
+}
+
+/// <summary>A date a milestone Action records on the right. A class: no culture-sensitive PrintMembers.</summary>
+/// <param name="fact">The fact it records (<c>asset.dates.grant</c>).</param>
+/// <param name="date">The Action's base date.</param>
+public sealed class RenewalMilestoneDate(string fact, LocalDate date)
+{
+    /// <summary>The fact it records.</summary>
+    public string Fact { get; } = fact ?? throw new ArgumentNullException(nameof(fact));
+
+    /// <summary>The date.</summary>
+    public LocalDate Date { get; } = date;
+}
+
+/// <summary>A fingerprint, or the input that kept it from being computed. Never both, never neither.</summary>
+public sealed class RenewalFingerprint
+{
+    private RenewalFingerprint(string? value, string? notReadable)
+    {
+        Value = value;
+        NotReadable = notReadable;
+    }
+
+    /// <summary>32 lower-case hexadecimal digits; null when it was not computed.</summary>
+    public string? Value { get; }
+
+    /// <summary>
+    /// The input that is missing or cannot be read (a fact name, <c>slot</c>, <c>releaseContentHash</c>, <c>period</c>, <c>periodOutcome</c> or <c>history</c>); null when the
+    /// fingerprint was computed. A caller treats it as a fault to retry, never as "the same" or as "changed".
+    /// </summary>
+    public string? NotReadable { get; }
+
+    internal static RenewalFingerprint Of(string value) => new(value, null);
+
+    internal static RenewalFingerprint NotComputed(string input) => new(null, input);
+}
+
+/// <summary>Whether a fact counts in the fingerprint, and why not when it does not.</summary>
+public sealed class RenewalFactDecision
+{
+    private RenewalFactDecision(FactKind? kind, string? notAnInputBecause, bool plannerMayRead)
+    {
+        Kind = kind;
+        NotAnInputBecause = notAnInputBecause;
+        PlannerMayRead = plannerMayRead;
+    }
+
+    /// <summary>True when the fact counts.</summary>
+    public bool IsInput => Kind is not null;
+
+    /// <summary>The kind of value the fact holds when it is not null; null when the fact does not count.</summary>
+    public FactKind? Kind { get; }
+
+    /// <summary>Why the fact does not count; null when it does.</summary>
+    public string? NotAnInputBecause { get; }
+
+    /// <summary>True for the few facts the planner itself reads although they do not count. No rule may read one.</summary>
+    public bool PlannerMayRead { get; }
+
+    internal static RenewalFactDecision Input(FactKind kind) => new(kind, null, false);
+
+    internal static RenewalFactDecision NotAnInput(string because, bool plannerMayRead = false) => new(null, because, plannerMayRead);
+}
+
+/// <summary>
+/// A fingerprint of everything that can change the renewal plan of one slot of a right (task 405k; uac-r2 ruling 2026-12-22). Two equal
+/// fingerprints mean the plan would be the same, so a stored plan may be used again and an evaluation that settled nothing is not repeated.
+/// </summary>
+/// <remarks>
+/// <para><b>What counts.</b> <see cref="Facts"/> decides it for every fact of the IP fact contract: an input, or not an input and why. Besides the
+/// facts: the slot, the release content hash, the period, the outcome of the row at the period's own id (a row corrected to not payable or
+/// cancelled changes the plan and no history fact shows it), and the trusted rows of the OTHER periods: their last recorded, last paid and lowest open
+/// period (the planner plans an open period before any later one).</para>
+/// <para><b>What never counts.</b> Today's date, and a run's own effects. Raising a period opens its row, so "no row" equals "an open row with no
+/// outcome", and <c>asset.renewal.openPeriodNumber</c>, which would name that row, is replaced by the lowest open period of the other rows. The writer may record that period as paid by another channel, or as abandoned
+/// under the standing instruction, so both equal "no outcome", and the two history facts, which would include that row, are replaced by the
+/// history of the other periods. It also sets the right's next renewal date, so <c>asset.dates.nextRenewal</c> is left out; that holds only
+/// while nothing plans from it.</para>
+/// <para><b>Not the Action.</b> The Action a plan was made from (its type, base date and right) is not an input: a right with no Action has a
+/// fingerprint too, and all Actions of one right give the same one. A caller that must know compares the Action beside it.</para>
+/// <para><b>Enforced by</b> <c>RenewalInputsFingerprintTests</c>: a fact in the contract, read by a renewal rule or read by the planner, with no
+/// decision here fails the test; so does a rule that reads a fact decided "not an input", <c>asset.dates.nextRenewal</c> among them.</para>
+/// <para><b>History that cannot be relied on.</b> The reader states it (<see cref="RenewalHistory.Unreadable"/>, and
+/// <see cref="RenewalFingerprintInput.ParentHistoryUnreadable"/> for the parent's). It is a value of its own: not "no history", and not "not
+/// computed".</para>
+/// <para><b>Not computed.</b> A missing or unreadable input gives no value and names the input. The value is never made from part of the
+/// inputs.</para>
+/// </remarks>
+public static class RenewalInputsFingerprint
+{
+    /// <summary>The number of hexadecimal digits of a fingerprint.</summary>
+    public const int Length = 32;
+
+    // Changing the canonical text changes every stored fingerprint: raise the number when the text changes on purpose.
+    private const string Format = "renewal-inputs/1";
+
+    private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
+    private const string Below = "asset.renewalInstruction.belowFromPeriod";
+    private const string BelowTwice = Below + ".belowFromPeriod";
+    private static readonly FactValue Unreadable = FactValue.OfText("UNREADABLE");
+
+    private const string NotRead = "no renewal rule reads it";
+    private const string OwnHistory = "it includes the period's own row, which a run may write; the history of the other periods counts instead";
+    private const string Holder = "an object that may be null: its members are decided one by one";
+
+    /// <summary>The decision for every fact of the IP fact contract, by engine fact name.</summary>
+    public static IReadOnlyDictionary<string, RenewalFactDecision> Facts { get; } = Decisions();
+
+    /// <summary>The fingerprint of <paramref name="input"/>, or the input that could not be read.</summary>
+    public static RenewalFingerprint Compute(RenewalFingerprintInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (string.IsNullOrWhiteSpace(input.Slot))
+        {
+            return RenewalFingerprint.NotComputed("slot");
+        }
+
+        if (!ContentHash.IsWellFormed(input.ReleaseContentHash))
+        {
+            return RenewalFingerprint.NotComputed("releaseContentHash");
+        }
+
+        if (input.Period < 1)
+        {
+            return RenewalFingerprint.NotComputed("period");
+        }
+
+        if (input.History is not { } history)
+        {
+            return RenewalFingerprint.NotComputed("history");
+        }
+
+        var readsPeriod = input.Period is not null && history.Rows is not null;
+        if (readsPeriod && !(input.PeriodOutcome is { } outcome && Enum.IsDefined(outcome)))
+        {
+            return RenewalFingerprint.NotComputed("periodOutcome");
+        }
+
+        if (history.Rows is { } rows
+            && rows.Any(row => row.Period < 1 || row.LastPeriodCovered < row.Period || !(row.Outcome is { } known && Enum.IsDefined(known))))
+        {
+            return RenewalFingerprint.NotComputed("history");
+        }
+
+        if (input.RecordedDate is { } recorded && !(Facts.TryGetValue(recorded.Fact, out var decided) && decided.Kind == FactKind.Date))
+        {
+            // It records a date nobody decided on: the plan may have changed in a way this text would not show.
+            return RenewalFingerprint.NotComputed(recorded.Fact);
+        }
+
+        var text = new StringBuilder(Format).Append('\n');
+        Line(text, "slot", FactValue.OfText(input.Slot));
+        Line(text, "releaseContentHash", FactValue.OfText(input.ReleaseContentHash));
+        var others = history.Rows?.Where(row => row.Period != input.Period).ToList();
+        Line(text, "period", Number(input.Period));
+        Line(text, "periodOutcome", !readsPeriod ? FactValue.Null : FactValue.OfText(WithoutOwnEffect(input.PeriodOutcome!.Value).ToString()));
+        Line(text, "history.lastRecordedPeriod", others is null ? Unreadable : Number(Last(others, IsRecorded)));
+        Line(text, "history.lastPaidPeriod", others is null ? Unreadable : Number(Last(others, IsPaid)));
+        if (others?.Where(row => IsOpen(row.Outcome!.Value)).Min(row => (int?)row.Period) is { } open)
+        {
+            // Written only when there is one, so the value of a right without one does not depend on this line.
+            Line(text, "history.lowestOpenPeriod", Number(open));
+        }
+
+        foreach (var (name, decision) in Facts)
+        {
+            if (decision.Kind is not { } kind)
+            {
+                continue;
+            }
+
+            if (input.ParentHistoryUnreadable && name == ParentPaidFact)
+            {
+                Line(text, name, Unreadable);
+                continue;
+            }
+
+            var value = input.RecordedDate is { } overlay && string.Equals(overlay.Fact, name, StringComparison.Ordinal)
+                ? FactValue.OfDate(overlay.Date)
+                : Read(input.Facts, name);
+            if (value is null || (value.Kind != FactKind.Null && value.Kind != kind))
+            {
+                return RenewalFingerprint.NotComputed(name);
+            }
+
+            Line(text, name, value);
+        }
+
+        return RenewalFingerprint.Of(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..Length]);
+    }
+
+    /// <summary>What the period's writer itself can record on the period it raises is no outcome; every other outcome is a value of its own.</summary>
+    private static RenewalPeriodOutcome WithoutOwnEffect(RenewalPeriodOutcome outcome) =>
+        outcome is RenewalPeriodOutcome.PaidOtherChannelAtCreation or RenewalPeriodOutcome.StandingAbandoned ? RenewalPeriodOutcome.NoOutcome : outcome;
+
+    private static bool IsPaid(RenewalPeriodOutcome outcome) =>
+        outcome is RenewalPeriodOutcome.Paid or RenewalPeriodOutcome.PaidOtherChannel or RenewalPeriodOutcome.PaidOtherChannelAtCreation;
+
+    // As the fact read model counts it: paid, or abandoned in any way. Not payable and cancelled periods are dead, not recorded.
+    private static bool IsRecorded(RenewalPeriodOutcome outcome) =>
+        IsPaid(outcome) || outcome is RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed;
+
+    // As the fact read model counts it (asset.renewal.openPeriodNumber): no outcome yet, or on hold.
+    private static bool IsOpen(RenewalPeriodOutcome outcome) => outcome is RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold;
+
+    private static int? Last(IEnumerable<RenewalHistoryEntry> rows, Func<RenewalPeriodOutcome, bool> counts) =>
+        rows.Where(row => counts(row.Outcome!.Value)).Select(row => (int?)row.LastPeriodCovered).Max();
+
+    private static FactValue Number(int? value) => value is { } number ? FactValue.OfInteger(number) : FactValue.Null;
+
+    /// <summary>The fact, null when the snapshot does not hold it. A member of an object the contract gives as null is null, not missing.</summary>
+    private static FactValue? Read(FactSnapshot facts, string name)
+    {
+        if (facts.TryGet(name, out var value))
+        {
+            return value;
+        }
+
+        for (var dot = name.LastIndexOf('.'); dot > 0; dot = name.LastIndexOf('.', dot - 1))
+        {
+            if (facts.TryGet(name[..dot], out var holder))
+            {
+                return holder.Kind == FactKind.Null ? FactValue.Null : null;
+            }
+        }
+
+        return null;
+    }
+
+    // One line per input: name, kind, length and value, so no two different inputs can give one text.
+    private static void Line(StringBuilder text, string name, FactValue value)
+    {
+        text.Append(name).Append('=');
+        var plain = value.Kind switch
+        {
+            FactKind.Null => null,
+            FactKind.Text => value.Text,
+            FactKind.Integer => value.Integer!.Value.ToString(CultureInfo.InvariantCulture),
+            FactKind.Boolean => value.Boolean!.Value ? "true" : "false",
+            FactKind.Date => LocalDatePattern.Iso.Format(value.Date!.Value),
+            _ => string.Join('\u001f', value.Codes!),
+        };
+        if (plain is null)
+        {
+            text.Append("null\n");
+            return;
+        }
+
+        text.Append(value.Kind.ToString()).Append(':').Append(plain.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(plain).Append('\n');
+    }
+
+    private static SortedDictionary<string, RenewalFactDecision> Decisions()
+    {
+        var facts = new SortedDictionary<string, RenewalFactDecision>(StringComparer.Ordinal)
+        {
+            // What the rules match on.
+            ["asset.office.st3Code"] = RenewalFactDecision.Input(FactKind.Text),
+            ["asset.ipType"] = RenewalFactDecision.Input(FactKind.Text),
+            ["asset.filingType.code"] = RenewalFactDecision.Input(FactKind.Text),
+            ["asset.entitySize"] = RenewalFactDecision.Input(FactKind.Text),
+
+            // Where the right is: the start stages, and whether it is open at all.
+            ["asset.status.lifecycle"] = RenewalFactDecision.Input(FactKind.Text),
+            ["asset.status.stageCode"] = RenewalFactDecision.Input(FactKind.Text),
+
+            // The dates a cycle counts from.
+            ["asset.dates.grant"] = RenewalFactDecision.Input(FactKind.Date),
+            ["asset.dates.registration"] = RenewalFactDecision.Input(FactKind.Date),
+
+            // The parent, where a rule reads it (reissues count from the original patent and its paid fees).
+            ["asset.parent.dates.grant"] = RenewalFactDecision.Input(FactKind.Date),
+            ["asset.parent.filingTypeCode"] = RenewalFactDecision.Input(FactKind.Text),
+            [ParentPaidFact] = RenewalFactDecision.Input(FactKind.Integer),
+
+            // The client's scope and standing instruction.
+            ["asset.renewalScope.code"] = RenewalFactDecision.Input(FactKind.Text),
+            ["asset.renewalInstruction.code"] = RenewalFactDecision.Input(FactKind.Text),
+            ["asset.renewalInstruction.fromPeriod"] = RenewalFactDecision.Input(FactKind.Integer),
+            ["asset.renewalInstruction.serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),
+
+            // The next levels up, for the periods before a level's own from-period (contract 1.6.0): right, parent, family, so two below the first.
+            // IP decides a period by them, so they count before the planner reads them (task 405f).
+            [Below] = RenewalFactDecision.NotAnInput(Holder),
+            [Below + ".code"] = RenewalFactDecision.Input(FactKind.Text),
+            [Below + ".fromPeriod"] = RenewalFactDecision.Input(FactKind.Integer),
+            [Below + ".serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),
+            [BelowTwice] = RenewalFactDecision.NotAnInput(Holder),
+            [BelowTwice + ".code"] = RenewalFactDecision.Input(FactKind.Text),
+            [BelowTwice + ".fromPeriod"] = RenewalFactDecision.Input(FactKind.Integer),
+            [BelowTwice + ".serviceStartDate"] = RenewalFactDecision.Input(FactKind.Date),
+            [BelowTwice + ".belowFromPeriod"] = RenewalFactDecision.NotAnInput("the contract has three levels, so it is always null"),
+
+            // The trusted recorded history counts, but not from these two facts.
+            ["asset.renewal.lastRecordedPeriod"] = RenewalFactDecision.NotAnInput(OwnHistory, plannerMayRead: true),
+            ["asset.renewal.lastPaidPeriod"] = RenewalFactDecision.NotAnInput(OwnHistory, plannerMayRead: true),
+
+            // A run's own effects.
+            ["asset.renewal.openPeriodNumber"] = RenewalFactDecision.NotAnInput("raising a period opens its row, so it is a run's own effect; the lowest open period of the other rows counts instead", plannerMayRead: true),
+            ["asset.dates.nextRenewal"] = RenewalFactDecision.NotAnInput("raising a period sets it, so it is a run's own effect; this holds only while nothing plans from it"),
+
+            // It names what the document leaves out: the reader states an unreadable history from it, and any other missing input is not computed.
+            ["asset.unavailableFacts"] = RenewalFactDecision.NotAnInput("a counted fact it names is missing, or its history is stated unreadable by the reader"),
+
+            // The planner asks whether these objects are null.
+            ["asset.parent"] = RenewalFactDecision.NotAnInput(Holder, plannerMayRead: true),
+            ["asset.renewal"] = RenewalFactDecision.NotAnInput(Holder, plannerMayRead: true),
+            ["asset.family"] = RenewalFactDecision.NotAnInput(Holder),
+            ["asset.filingType"] = RenewalFactDecision.NotAnInput(Holder),
+            ["asset.office"] = RenewalFactDecision.NotAnInput(Holder),
+        };
+
+        // Facts of the contract no renewal rule reads. A rule that starts to read one fails the pinning test until its line moves up.
+        foreach (var name in new[]
+        {
+            "asset.claimsCount",
+            "asset.classes",
+            "asset.dates.allowance",
+            "asset.dates.designation",
+            "asset.dates.earliestPriority",
+            "asset.dates.expiry",
+            "asset.dates.filing",
+            "asset.dates.nationalPhaseEntry",
+            "asset.dates.publication",
+            "asset.designItems",
+            "asset.designations",
+            "asset.family.clientId",
+            "asset.family.earliestPriorityDate",
+            "asset.family.firstFilingRightId",
+            "asset.family.id",
+            "asset.filingType.filingKindCode",
+            "asset.filingType.id",
+            "asset.filingType.routeCode",
+            "asset.filingType.subtypeCode",
+            "asset.kindOfMark",
+            "asset.language",
+            "asset.links",
+            "asset.linksPending",
+            "asset.markForm",
+            "asset.numbers.applicationNormalised",
+            "asset.numbers.identityDiscriminator",
+            "asset.numbers.identityNumber",
+            "asset.numbers.internationalNormalised",
+            "asset.numbers.publicationNormalised",
+            "asset.numbers.registrationNormalised",
+            "asset.office.id",
+            "asset.office.kind",
+            "asset.office.maxClassesPerApplication",
+            "asset.office.oneClassPerApplication",
+            "asset.office.oneDesignPerApplication",
+            "asset.office.treaties",
+            "asset.parent.dates.earliestPriority",
+            "asset.parent.dates.filing",
+            "asset.parent.dates.publication",
+            "asset.parent.dates.registration",
+            "asset.parent.lastPaidOn",
+            "asset.parent.lifecycle",
+            "asset.parent.officeSt3Code",
+            "asset.parent.rightId",
+            "asset.parent.routeCode",
+            "asset.parent.stageCode",
+            "asset.parentChain",
+            "asset.parentChain.earliestFilingDate",
+            "asset.parties.annuityProviderId",
+            "asset.parties.currentOwnership",
+            "asset.planning.approvedById",
+            "asset.planning.approvedByKind",
+            "asset.planning.approvedOn",
+            "asset.planning.filingBatchId",
+            "asset.planning.targetFilingDate",
+            "asset.renewal.lastPaidOn",
+            "asset.renewalInstruction.source",
+            Below + ".source",
+            BelowTwice + ".source",
+            "asset.renewalScope.source",
+            "asset.status.closedReasonCode",
+            "asset.status.closedReasonContinued",
+            "asset.status.st27State",
+        })
+        {
+            facts.Add(name, RenewalFactDecision.NotAnInput(NotRead));
+        }
+
+        return facts;
+    }
+}

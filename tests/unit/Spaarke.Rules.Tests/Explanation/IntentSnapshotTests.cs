@@ -94,6 +94,13 @@ public class IntentSnapshotTests
         var off = PlanSamples.Plan([], [new PlanDiagnostic { Kind = PlanDiagnosticKind.ScopeOff, Message = "Renewal planning is off for the right.", RuleKey = "US-TM-RENEWAL", MissingFacts = [] }]);
         Assert.Contains("Renewal planning is off (information only, not for review) (rule US-TM-RENEWAL)", RuleExplainer.ExplainPlan(off, _ => null), StringComparison.Ordinal);
 
+        // Task 405k: the other reasons a renewal rule plans nothing.
+        foreach (var kind in new[] { PlanDiagnosticKind.Abandoned, PlanDiagnosticKind.SeriesComplete, PlanDiagnosticKind.OutsideRuleRange, PlanDiagnosticKind.RuleNotMatched })
+        {
+            var nothing = PlanSamples.Plan([], [new PlanDiagnostic { Kind = kind, Message = "Why.", RuleKey = "US-TM-RENEWAL", MissingFacts = [] }]);
+            Assert.Contains("(information only, not for review) (rule US-TM-RENEWAL): Why.", RuleExplainer.ExplainPlan(nothing, _ => null), StringComparison.Ordinal);
+        }
+
         var task = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with { Reminders = null };
         const string Line = "Created already closed as Abandoned, to record the decision: nobody has to act on it";
         var tier = Spaarke.Rules.Model.ContentAssurance.AuthoredDraft;

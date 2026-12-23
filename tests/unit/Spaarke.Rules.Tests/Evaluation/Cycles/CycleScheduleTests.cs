@@ -108,10 +108,15 @@ public sealed class CycleScheduleTests
 
     private static Dictionary<string, CreateTaskIntent> Tasks(OutcomePlan plan) => plan.Intents.OfType<CreateTaskIntent>().ToDictionary(t => t.MemberKey, StringComparer.Ordinal);
 
-    private static void Nothing(OutcomePlan plan)
+    /// <summary>The plan is empty and gives exactly the reason named, naming a rule and no missing fact (task 405k).</summary>
+    private static void Nothing(PlanDiagnosticKind reason, OutcomePlan plan)
     {
         Assert.Empty(plan.Intents);
-        Assert.Empty(plan.Diagnostics);
+        Assert.Empty(plan.CalendarVersions);
+        var diagnostic = Assert.Single(plan.Diagnostics);
+        Assert.Equal(reason, diagnostic.Kind);
+        Assert.False(string.IsNullOrEmpty(diagnostic.RuleKey));
+        Assert.Empty(diagnostic.MissingFacts);
     }
 
     private static string? TraceFact(PlanIntent intent, string name) => intent.Trace.Facts.FirstOrDefault(f => f.Name == name)?.Value;
@@ -161,7 +166,7 @@ public sealed class CycleScheduleTests
     }
 
     [Fact(DisplayName = "AC-1: after the third fee the series is complete and nothing is planned")]
-    public void UsUtility_SeriesComplete() => Nothing(Run(Maintenance(), Patent(Date("2016-02-16"), 3, 3), baseDate: Date("2016-02-16")));
+    public void UsUtility_SeriesComplete() => Nothing(PlanDiagnosticKind.SeriesComplete, Run(Maintenance(), Patent(Date("2016-02-16"), 3, 3), baseDate: Date("2016-02-16")));
 
     // ── acceptance: the US trademark cycle ──────────────────────────────────────────────────────────────────────────
 
@@ -480,7 +485,7 @@ public sealed class CycleScheduleTests
         var rule = Maintenance(c => c["until"] = new JsonObject { ["kind"] = "assetDate", ["fact"] = "asset.dates.expiry" });
 
         // Period 2 (2031-02-15) is after the expiry: the series ends after period 1.
-        Nothing(Run(rule, Patent(Date("2023-08-15"), 1, 1, extra: [("asset.dates.expiry", FactValue.OfDate(Date("2030-01-01")))])));
+        Nothing(PlanDiagnosticKind.SeriesComplete, Run(rule, Patent(Date("2023-08-15"), 1, 1, extra: [("asset.dates.expiry", FactValue.OfDate(Date("2030-01-01")))])));
         Assert.Equal(2, Raise(Run(rule, Patent(Date("2023-08-15"), 1, 1, extra: [("asset.dates.expiry", FactValue.OfDate(Date("2043-08-15")))]))).PeriodNumber);
 
         var missing = Assert.Single(Run(rule, Patent(Date("2023-08-15"), 1, 1, extra: [("asset.dates.expiry", FactValue.Null)])).Diagnostics);
@@ -756,11 +761,39 @@ public sealed class CycleScheduleTests
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(json)));
     }
 
-    [Fact(DisplayName = "R4c-7: the other reasons a cycle plans nothing (abandoned, complete, another regime) stay silent")]
-    public void R4c7_OtherNothing_StaysSilent()
+    [Fact(DisplayName = "405k: a cycle that plans nothing gives its own reason: abandoned, complete, outside the rule's range, no matching test, no version in force")]
+    public void EveryEmptyPlan_GivesItsReason()
     {
-        Nothing(Run(Maintenance(), Patent(Date("2016-02-16"), 3, 3), baseDate: Date("2016-02-16"))); // complete
-        Nothing(Run(Maintenance(), Patent(Date("2020-02-18"), 2, 1), baseDate: Date("2020-02-18"))); // abandoned period 2
+        Nothing(PlanDiagnosticKind.SeriesComplete, Run(Maintenance(), Patent(Date("2016-02-16"), 3, 3), baseDate: Date("2016-02-16")));
+        Nothing(PlanDiagnosticKind.SeriesComplete, Run(Maintenance(), Patent(Date("2013-04-01")), baseDate: Date("2013-04-01"))); // every period past, none recorded
+        Nothing(PlanDiagnosticKind.Abandoned, Run(Maintenance(), Patent(Date("2020-02-18"), 2, 1), baseDate: Date("2020-02-18")));
+        Nothing(PlanDiagnosticKind.OutsideRuleRange, Run(Maintenance(c => c["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2026-12-31" }), Patent(Date("2023-08-15"))));
+
+        var design = Run(Maintenance(), Patent(Date("2023-08-15"), extra: [("asset.filingType.subtypeCode", FactValue.OfText("DESIGN"))]));
+        Nothing(PlanDiagnosticKind.RuleNotMatched, design);
+        Assert.Contains("its test on asset.filingType.subtypeCode is not met", design.Diagnostics[0].Message, StringComparison.Ordinal);
+
+        var later = Maintenance();
+        later["governingDate"] = new JsonObject { ["kind"] = "actionBaseDate" };
+        later["effective"] = new JsonObject { ["from"] = "2024-01-01" };
+        var early = Run(later, Patent(Date("2023-08-15")));
+        Nothing(PlanDiagnosticKind.RuleNotMatched, early);
+        Assert.Contains("no version is in force on 2023-08-15", early.Diagnostics[0].Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "405k: a cycle rule that does not match is not mentioned while another cycle rule the Action triggers applies, nor is a rule of another type")]
+    public void RuleNotMatched_OnlyWhenNoCycleApplies()
+    {
+        var other = Variant(Maintenance(), "US-PAT-MAINTENANCE-DESIGN", rule =>
+        {
+            rule["slot"] = "US-PAT-DESIGN-FEE";
+            rule["match"]!["tests"] = new JsonArray(new JsonObject { ["test"] = "in", ["attr"] = "asset.filingType.subtypeCode", ["values"] = new JsonArray("DESIGN") });
+        });
+        Assert.Empty(Evaluator.Evaluate(Ctx([Maintenance(), other], Patent(Date("2023-08-15")), Granted, Date("2023-08-15"))).Diagnostics);
+
+        // A deadline rule out of scope for the right says nothing, as before.
+        var ep = Facts([("asset.office.st3Code", FactValue.OfText("EP")), ("asset.ipType", FactValue.OfText("PATENT"))]);
+        Assert.Empty(Evaluator.Evaluate(Ctx([NonFinal()], ep, NonFinalAction, Mailed)).Diagnostics);
     }
 
     [Fact(DisplayName = "R4c-7: an eligible start plans exactly as before: no diagnostic, the same plan bytes")]
@@ -883,7 +916,7 @@ public sealed class CycleScheduleTests
     [Fact(DisplayName = "Legacy G8: a rule plans only the cycles whose unrolled due date is in its range")]
     public void AppliesWhenCycleDate()
     {
-        Nothing(Run(Maintenance(c => c["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2026-12-31" }), Patent(Date("2023-08-15"))));
+        Nothing(PlanDiagnosticKind.OutsideRuleRange, Run(Maintenance(c => c["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2026-12-31" }), Patent(Date("2023-08-15"))));
         Assert.Single(Run(Maintenance(c => c["appliesWhenCycleDate"] = new JsonObject { ["from"] = "2027-01-01" }), Patent(Date("2023-08-15"))).Intents.OfType<RaiseRenewalIntent>());
     }
 
@@ -894,17 +927,17 @@ public sealed class CycleScheduleTests
     {
         // Period 1 recorded as abandoned (recorded 1, paid none); IP keeps the right IN_FORCE until the office confirms the lapse.
         var facts = Patent(Date("2020-02-18"), 1, null, extra: [("asset.status.lifecycle", FactValue.OfText("IN_FORCE"))]);
-        Nothing(Run(Maintenance(), facts, baseDate: Date("2020-02-18")));
+        Nothing(PlanDiagnosticKind.Abandoned, Run(Maintenance(), facts, baseDate: Date("2020-02-18")));
 
         // An earlier period paid, the latest abandoned: still nothing.
-        Nothing(Run(Maintenance(), Patent(Date("2016-02-16"), 2, 1), baseDate: Date("2016-02-16")));
+        Nothing(PlanDiagnosticKind.Abandoned, Run(Maintenance(), Patent(Date("2016-02-16"), 2, 1), baseDate: Date("2016-02-16")));
     }
 
     [Fact(DisplayName = "Contract 1.3.0: an Action about an abandoned outcome (LAPSE_INSTRUCTED) raises no next period")]
     public void LapseInstructedAction_RaisesNothing()
     {
         var regarding = new ActionRegarding { BlockId = "renewal-1", MemberKey = "period:1/due", Outcome = ContentCompletionOutcome.Abandoned };
-        Nothing(Run(Maintenance(), Patent(Date("2020-02-18"), 0, 0), baseDate: Date("2020-02-18"), regarding: regarding));
+        Nothing(PlanDiagnosticKind.Abandoned, Run(Maintenance(), Patent(Date("2020-02-18"), 0, 0), baseDate: Date("2020-02-18"), regarding: regarding));
     }
 
     [Fact(DisplayName = "Contract 1.3.0: an open period is planned again (a recalculation), never N+1")]
@@ -1135,7 +1168,7 @@ public sealed class CycleScheduleTests
         var first = Plan(2, 2, 3);
         Assert.Equal(["period:3", "period:3/due"], Members(first));
 
-        Nothing(Plan(3, 2, null)); // abandoned: recorded, not paid
+        Nothing(PlanDiagnosticKind.Abandoned, Plan(3, 2, null)); // abandoned: recorded, not paid
 
         // Reversed: IP opens the row again, and the period is planned again with the same ids (the claims find the same rows).
         var reversed = Plan(2, 2, 3);
@@ -1147,7 +1180,7 @@ public sealed class CycleScheduleTests
         Assert.Equal(["period:3", "period:3/due"], Members(Plan(2, 2, 3)));
 
         // A do-not-renew period that IP recorded as abandoned plans nothing more: the record Task is not planned twice.
-        Nothing(Run(Annuity(), Patent(Date("2024-09-18"), 3, 2, extra: [(InstructionCode, FactValue.OfText("DO_NOT_RENEW"))]), baseDate: Date("2024-09-18")));
+        Nothing(PlanDiagnosticKind.Abandoned, Run(Annuity(), Patent(Date("2024-09-18"), 3, 2, extra: [(InstructionCode, FactValue.OfText("DO_NOT_RENEW"))]), baseDate: Date("2024-09-18")));
     }
 
     // ── re-entry through the completion Action (task 108) ───────────────────────────────────────────────────────────
@@ -1210,8 +1243,7 @@ public sealed class CycleScheduleTests
     {
         // The fixture's lifecycle stays IN_FORCE: the abandon is read from the renewal state (recorded 1, paid none), never the lifecycle.
         var plan = Reenter(ContentCompletionOutcome.Abandoned, CycleOn("US.TM.RENEWAL.LAPSE.INSTRUCTED"), 1, null);
-        Assert.Empty(plan.Intents);
-        Assert.Empty(plan.Diagnostics);
+        Nothing(PlanDiagnosticKind.Abandoned, plan);
     }
 
     // ── negative cases ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -1323,8 +1355,8 @@ public sealed class CycleScheduleTests
         Assert.Contains("version 2: 2025-11-01", diagnostic.Message, StringComparison.Ordinal);
     }
 
-    [Fact(DisplayName = "R3b-3 negative: a cycle rule out of scope for the right is still not applied and reports nothing")]
-    public void CycleDate_NoVersionInForce_OutOfScope_IsSilent()
+    [Fact(DisplayName = "R3b-3 negative: a cycle rule out of scope for the right is still not applied, and says only that it does not apply")]
+    public void CycleDate_NoVersionInForce_OutOfScope_IsNotADefect()
     {
         var v1 = Annuity();
         v1["effective"] = new JsonObject { ["from"] = "2013-03-19", ["to"] = "2025-12-31" };
@@ -1333,6 +1365,6 @@ public sealed class CycleScheduleTests
         v2["effective"] = new JsonObject { ["from"] = "2026-01-01" };
         var facts = Patent(Date("2025-06-02"), extra: [("asset.dates.filing", FactValue.OfDate(Date("2024-11-01"))), ("asset.filingType.subtypeCode", FactValue.OfText("DESIGN"))]);
 
-        Nothing(Evaluator.Evaluate(Ctx([v1, v2], facts, Granted, Date("2025-06-02"), asOf: Date("2026-01-10"))));
+        Nothing(PlanDiagnosticKind.RuleNotMatched, Evaluator.Evaluate(Ctx([v1, v2], facts, Granted, Date("2025-06-02"), asOf: Date("2026-01-10"))));
     }
 }
