@@ -324,7 +324,7 @@ public class ReconciledEmailFilingTests
         """{"version":2,"direction":"Incoming","decision":{"status":"Unresolved"},"rungsFired":[],"candidates":[],"signals":[]}""";
 
     private const string LabelledTrail =
-        """{"version":2,"direction":"Incoming","decision":{"status":"Unresolved"},"rungsFired":["AiClassification"],"candidates":[],"signals":[{"category":"court-notice","confidence":0.6,"provenance":"ai-classify:category=court-notice:urgency=urgent:types=[]:actions=[]:Deadline.","obligations":["deadline-response"],"triageCategory":"Court / Filing"},{"category":"structural","confidence":0.5,"provenance":"structural:ai-classify:x","obligations":[]}],"overrideReason":"Client asked","overriddenField":"sprk_regardingmatter","overriddenAt":"2026-12-23T10:00:00Z"}""";
+        """{"version":2,"direction":"Incoming","decision":{"status":"Unresolved","overrideReason":"Client asked","overriddenField":"sprk_regardingmatter","overriddenAt":"2026-12-23T10:00:00Z"},"rungsFired":["AiClassification"],"candidates":[],"signals":[{"category":"court-notice","confidence":0.6,"provenance":"ai-classify:category=court-notice:urgency=urgent:types=[]:actions=[]:Deadline.","obligations":["deadline-response"],"triageCategory":"Court / Filing"},{"category":"structural","confidence":0.5,"provenance":"structural:ai-classify:x","obligations":[]}]}""";
 
     private static JsonElement[] SignalsOf(World world) =>
         JsonDocument.Parse(world.StoredTrail!).RootElement.GetProperty("signals").EnumerateArray().ToArray();
@@ -345,9 +345,11 @@ public class ReconciledEmailFilingTests
         label.GetProperty("obligations")[0].GetString().Should().Be("deadline-response");
         var trail = JsonDocument.Parse(world.StoredTrail!).RootElement;
         trail.GetProperty("rungsFired").EnumerateArray().Select(r => r.GetString()).Should().Equal("AiClassification", "ExplicitReference");
-        trail.GetProperty("overrideReason").GetString().Should().Be("Client asked");
-        trail.GetProperty("overriddenField").GetString().Should().Be("sprk_regardingmatter");
-        trail.GetProperty("overriddenAt").GetString().Should().Be("2026-12-23T10:00:00Z");
+        var decision = trail.GetProperty("decision");
+        decision.GetProperty("status").GetString().Should().Be("Resolved", "the decision itself is the filing's");
+        decision.GetProperty("overrideReason").GetString().Should().Be("Client asked");
+        decision.GetProperty("overriddenField").GetString().Should().Be("sprk_regardingmatter");
+        decision.GetProperty("overriddenAt").GetString().Should().Be("2026-12-23T10:00:00Z");
         trail.GetProperty("candidates").GetArrayLength().Should().Be(1, "the filing's own candidates are written");
     }
 

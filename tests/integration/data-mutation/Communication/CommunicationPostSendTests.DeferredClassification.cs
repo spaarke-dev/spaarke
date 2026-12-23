@@ -146,18 +146,35 @@ public partial class CommunicationPostSendTests
         h.EnrichCalls.Should().Be(1);
     }
 
+    [Fact]
+    public async Task SavedEmail_TheQueueFails_TheFallbackInTheSaveStoresTheLabelsToo()
+    {
+        var h = BuildClassifying();
+        var create = CaptureOver(h, _ =>
+        {
+            h.Rows.Values.Single(r => r.LogicalName == "sprk_communication")["versionnumber"] = 1L;
+            throw new InvalidOperationException("Service Bus is down");
+        });
+
+        var id = await create.Capture.CaptureAsync(SavedEmail(), "user-1", CancellationToken.None);
+
+        StoredLabels(h, id!.Value)!.Category.Should().Be("court-notice");
+        h.EnrichCalls.Should().Be(1);
+    }
+
     [Theory]
     [InlineData("ai")]
     [InlineData("write")]
+    [InlineData("conflict")]
     public async Task SavedEmail_TheLabelsCannotBeMadeOrStored_OneWarning_AndTheOtherStepsRun(string fault)
     {
         var h = BuildClassifying(fault == "ai" ? _ => throw new InvalidOperationException("the model is down") : null);
-        if (fault == "write")
+        if (fault != "ai")
         {
             h.Entities
                 .Setup(e => e.UpdateIfRowVersionMatchesAsync(
                     It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new InvalidOperationException("Dataverse is down"));
+                .ThrowsAsync(fault == "write" ? new InvalidOperationException("Dataverse is down") : new System.Data.DBConcurrencyException("the row changed"));
         }
         var (id, job) = await SaveAsync(h);
 

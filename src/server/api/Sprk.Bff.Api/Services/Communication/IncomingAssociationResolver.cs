@@ -294,8 +294,10 @@ public sealed class IncomingAssociationResolver
             _logger.LogInformation(
                 "Deferred classification of communication {CommunicationId}: the row no longer exists.", communicationId);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex)
         {
+            // By the token, not the exception type: the Dataverse client wraps a cancelled write in another exception.
+            ct.ThrowIfCancellationRequested();
             _logger.LogWarning(
                 ex, "Deferred classification of communication {CommunicationId} failed (non-fatal); no labels were stored.", communicationId);
         }
@@ -336,8 +338,9 @@ public sealed class IncomingAssociationResolver
             _logger.LogWarning(
                 "Filing communication {CommunicationId}: its stored association trail is not readable JSON and is replaced.", communicationId);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception ex)
         {
+            ct.ThrowIfCancellationRequested();
             _logger.LogWarning(
                 ex, "Filing communication {CommunicationId}: its stored association trail could not be read and is replaced.", communicationId);
         }

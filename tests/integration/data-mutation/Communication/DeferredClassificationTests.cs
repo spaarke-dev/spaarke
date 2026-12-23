@@ -165,9 +165,7 @@ public sealed class DeferredClassificationTests
     {
         var world = new World(await DeferredTrailAsync());
         var filed = Parse(await DeferredTrailAsync(new Rung(RungKind.ExplicitReference, Match(RungKind.ExplicitReference, MatterA, 0.99))));
-        filed["overrideReason"] = "Client asked for it";
-        filed["overriddenField"] = "sprk_regardingmatter";
-        filed["overriddenAt"] = "2026-12-23T10:00:00Z";
+        filed["decision"]!["overrideReason"] = "Client asked for it"; // where the review panel writes it
         world.Meanwhile = () =>
         {
             world.Meanwhile = null;
@@ -179,9 +177,7 @@ public sealed class DeferredClassificationTests
 
         world.Classifier.Invocations.Should().ContainSingle("a changed row is read again, not classified again");
         var stored = Parse(world.Trail);
-        ((string)stored["overrideReason"]!).Should().Be("Client asked for it");
-        ((string)stored["overriddenField"]!).Should().Be("sprk_regardingmatter");
-        ((string)stored["overriddenAt"]!).Should().Be("2026-12-23T10:00:00Z");
+        ((string)stored["decision"]!["overrideReason"]!).Should().Be("Client asked for it");
         JsonNode.DeepEquals(stored["candidates"], filed["candidates"]).Should().BeTrue();
         JsonNode.DeepEquals(stored["decision"], filed["decision"]).Should().BeTrue();
         Categories(world.Trail).Should().Equal("court-notice", "privilege-flag");
@@ -232,6 +228,43 @@ public sealed class DeferredClassificationTests
 
         world.Dataverse.Invocations.Should().ContainSingle();
         world.Classifier.Invocations.Should().BeEmpty();
+        world.Warnings.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AddDeferred_TheRowIsDeletedBeforeTheWrite_StopsWithoutARetryOrAWarning()
+    {
+        var world = new World(await DeferredTrailAsync());
+        var writes = 0;
+        world.Meanwhile = () =>
+        {
+            writes++;
+            throw DataverseServiceClientImpl.MapConditionalUpdateFailure("sprk_communication", CommunicationId, "41",
+                new FaultException<OrganizationServiceFault>(
+                    new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, new FaultReason("Does Not Exist")));
+        };
+
+        await world.AddAsync();
+
+        writes.Should().Be(1);
+        world.Warnings.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AddDeferred_TheHostStopsDuringTheWrite_TheCancellationPropagates()
+    {
+        var world = new World(await DeferredTrailAsync());
+        using var host = new CancellationTokenSource();
+        world.Meanwhile = () =>
+        {
+            host.Cancel();
+            throw DataverseServiceClientImpl.MapConditionalUpdateFailure(
+                "sprk_communication", CommunicationId, "41", new OperationCanceledException(host.Token)); // as the Dataverse client reports it
+        };
+
+        var stopped = () => world.AddAsync(host.Token);
+
+        await stopped.Should().ThrowAsync<OperationCanceledException>("the job must be redelivered, not marked done without labels");
         world.Warnings.Should().Be(0);
     }
 

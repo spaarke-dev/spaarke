@@ -9,7 +9,8 @@ namespace Sprk.Bff.Api.Services.Communication.Engine;
 /// communication is filed.
 /// </summary>
 /// <remarks>Works on the JSON, not on <see cref="AssociationProvenance"/>: the review panel adds <c>overrideReason</c>,
-/// <c>overriddenField</c> and <c>overriddenAt</c> to the stored document, which the typed record does not know and would drop.</remarks>
+/// <c>overriddenField</c> and <c>overriddenAt</c> to the stored <c>decision</c> (<c>ConnectionsWriteHandler.ts</c>), which the typed
+/// record does not know and would drop.</remarks>
 internal static class AssociationProvenanceJson
 {
     /// <summary>What every signal of <see cref="Rungs.AiClassificationRung"/> starts its provenance with. The category is the
@@ -18,8 +19,9 @@ internal static class AssociationProvenanceJson
 
     private const string SignalsProperty = "signals";
     private const string RungsFiredProperty = "rungsFired";
+    private const string DecisionProperty = "decision";
 
-    /// <summary>What the review panel adds when a person overrides the engine's choice.</summary>
+    /// <summary>What the review panel adds to <c>decision</c> when a person overrides the engine's choice.</summary>
     private static readonly string[] OverrideProperties = ["overrideReason", "overriddenField", "overriddenAt"];
 
     /// <summary>The stored trail as an editable object, or <c>null</c> when it is not a JSON object with readable lists.</summary>
@@ -94,14 +96,17 @@ internal static class AssociationProvenanceJson
         if (TryParse(newJson) is not { } trail)
             return newJson;
 
-        foreach (var property in OverrideProperties)
+        if (stored[DecisionProperty] is JsonObject storedDecision && trail[DecisionProperty] is JsonObject decision)
         {
-            if (stored[property] is not { } value || trail[property] is not null)
-                continue;
+            foreach (var property in OverrideProperties)
+            {
+                if (storedDecision[property] is not { } value)
+                    continue;
 
-            trail[property] = value.DeepClone();
-            if (trail.ToJsonString(options).Length > maxLength)
-                trail.Remove(property);
+                decision[property] = value.DeepClone();
+                if (trail.ToJsonString(options).Length > maxLength)
+                    decision.Remove(property);
+            }
         }
 
         if (!HasClassification(trail))
