@@ -41,7 +41,7 @@ Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; it
 
 ## Queue
 
-Empty: no session has sent a deploy request here yet.
+1. **#4534 (intake, signals reader rule), pages first.** Told intake on 2026-12-23 to merge when CI on head `40b66fbb23` is clean, without waiting for a next-build commit (uac-r2 agreed that head, per intake). When intake sends the merge SHA: (a) check that `deploy-spaarke-ai.yml` succeeded for it and read back `sprk_spaarkeai`; (b) deploy `sprk_recorddecisions` from that master commit (`scripts/Deploy-WizardCodePages.ps1 -Name`) and read it back; (c) tell intake and uac-r2 both pages are live. **Until (c), no BFF build that contains #4534 goes to dev**: the old decision wizard fails on an answer the new BFF can give. Checked: the Console page on dev is a master build (one type-only file differs from the live branch build), so the merge workflow takes nothing else off dev.
 
 ## Next actions
 
