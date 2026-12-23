@@ -386,7 +386,8 @@ internal sealed class RecordUpdateService
             if (concurrency.Mode == RecordUpdateConcurrencyMode.CopilotVersioned)
             {
                 // FR-12/FR-13: If-Match on the version the caller read (W/"v"); a 412 is a concurrent change: nothing written, and
-                // none of the after-write steps below runs. Any other failure is the caller's own error, as on the chat path.
+                // none of the after-write steps below runs. A failure that does not say whether Dataverse kept the write is outcome unknown;
+                // any other failure is the caller's own error, as on the chat path.
                 var versioned = await _dataverse.PatchAsync(
                         $"{entitySetName}({recordId:D})", mapped.Item!.JsonBody, concurrency.ExpectedVersion!.Value, cancellationToken)
                     .ConfigureAwait(false);
@@ -398,6 +399,14 @@ internal sealed class RecordUpdateService
                             "[record.update] versioned update of {Entity} {RecordId} not written: the row changed ({ReasonCode}) correlationId={CorrelationId}",
                             tablename, recordId, RecordChangedReasonCode, correlation);
                         return RecordUpdateOutcome.Refused(RecordChangedMessage, RecordChangedReasonCode);
+                    }
+
+                    if (MayHaveLanded(versioned))
+                    {
+                        _logger.LogWarning(
+                            "[record.update] versioned update of {Entity} {RecordId} has an unknown outcome (status {StatusCode}) correlationId={CorrelationId}",
+                            tablename, recordId, versioned.StatusCode, correlation);
+                        return ClientError(versioned) with { OutcomeUnknown = true };
                     }
 
                     return ClientError(versioned);
@@ -1024,6 +1033,15 @@ internal sealed class RecordUpdateService
     private static RecordUpdateOutcome ClientError(DataverseUserResponse response) =>
         RecordUpdateOutcome.Refused(response.ErrorMessage ?? "Dataverse request failed.", response.ErrorCode);
 
+    /// <summary>
+    /// Whether a failed PATCH may still have been committed: the connection failed after the send (status 0), the request timed out (408), a
+    /// server or gateway fault (5xx), or a success whose body could not be read. A sign-in failure also carries status 0 but its own error
+    /// code, and every other 4xx is Dataverse's definite refusal.
+    /// </summary>
+    private static bool MayHaveLanded(DataverseUserResponse failed) =>
+        string.Equals(failed.ErrorCode, DataverseUserClientErrorCodes.ServiceError, StringComparison.Ordinal)
+        && failed.StatusCode is 0 or StatusCodes.Status408RequestTimeout or (>= 200 and < 300) or >= 500;
+
     /// <summary>The words of <see cref="RecordTableRules.RefuseFixedAfterCreateColumns"/>, before the confirm dialog and after it.</summary>
     private static string FixedAfterCreateMessage(RecordOwnerResolution refusal) =>
         $"The update was NOT written: {refusal.Reason} ({refusal.RefusalCode}).";
@@ -1116,6 +1134,12 @@ internal sealed record RecordUpdateOutcome(
     /// flag to know the write landed. False for every other outcome.
     /// </summary>
     internal bool Wrote { get; init; }
+
+    /// <summary>
+    /// Versioned mode only: the PATCH failed in a way that does not say whether Dataverse kept it (a lost connection, a gateway fault). The
+    /// caller must not say that nothing was written, nor write again. The chat path does not set it.
+    /// </summary>
+    internal bool OutcomeUnknown { get; init; }
 
     /// <summary>A refusal whose update was written (<see cref="Wrote"/>); the words are the caller's as before.</summary>
     internal static RecordUpdateOutcome RefusedAfterWrite(string message, string? reasonCode) =>

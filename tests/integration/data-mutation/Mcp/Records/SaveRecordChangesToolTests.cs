@@ -559,6 +559,49 @@ public sealed class SaveRecordChangesToolTests
         (await rig.ReadDraftAsync(draftId)).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(0)] // the connection was lost after the send
+    [InlineData(408)]
+    [InlineData(502)]
+    [InlineData(504)]
+    [InlineData(200)] // written, but the answer could not be read
+    public async Task Save_TheWritesAnswerIsLost_IsOutcomeUnknown_AndARetryNeverWritesAgain(int status)
+    {
+        await using var rig = await StartAsync();
+        var draftId = await rig.StageAsync([Change("Title", "Acme v. Globex (renamed)")]);
+        rig.User.PatchResponse = DataverseUserResponse.Fail(status, DataverseUserClientErrorCodes.ServiceError, "no usable answer");
+
+        var first = JsonOf(await rig.SaveAsync(draftId, ["title"]));
+        rig.User.PatchResponse = DataverseUserResponse.Ok(204, body: null);
+        var retry = JsonOf(await rig.SaveAsync(draftId, ["title"], "press-2"));
+
+        Code(first).Should().Be(SaveRecordChangesTool.OutcomeUnknownReasonCode);
+        Text(first).Should().NotContain("nothing was saved", "the write may have landed");
+        Code(retry).Should().Be(SaveRecordChangesTool.OutcomeUnknownReasonCode);
+        rig.User.Patches.Should().ContainSingle("the write may have happened, so the key never writes again");
+        (await rig.ReadDraftAsync(draftId)).Should().NotBeNull("an unknown outcome keeps the proposal");
+    }
+
+    [Theory]
+    [InlineData(0, DataverseUserClientErrorCodes.UserContextRequired)] // no sign-in: the PATCH was never sent
+    [InlineData(403, DataverseUserClientErrorCodes.AccessDenied)]
+    [InlineData(429, DataverseUserClientErrorCodes.RateLimited)]
+    [InlineData(409, DataverseUserClientErrorCodes.ServiceError)] // Dataverse's definite refusal
+    public async Task Save_ADefiniteRefusal_WroteNothing_AndSaveCanBePressedAgain(int status, string code)
+    {
+        await using var rig = await StartAsync();
+        var draftId = await rig.StageAsync([Change("Title", "Acme v. Globex (renamed)")]);
+        rig.User.PatchResponse = DataverseUserResponse.Fail(status, code, "refused");
+
+        var refused = JsonOf(await rig.SaveAsync(draftId, ["title"]));
+        rig.User.PatchResponse = DataverseUserResponse.Ok(204, body: null);
+        var again = JsonOf(await rig.SaveAsync(draftId, ["title"], "press-2"));
+
+        Code(refused).Should().Be(code);
+        IsError(again).Should().BeFalse(again.GetRawText());
+        rig.User.Patches.Should().HaveCount(2);
+    }
+
     [Fact]
     public async Task Save_APendingEntryLeftByAWriterThatDied_IsOutcomeUnknown_AndWritesNothing()
     {

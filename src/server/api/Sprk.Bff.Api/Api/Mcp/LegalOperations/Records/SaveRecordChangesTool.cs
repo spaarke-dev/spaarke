@@ -491,12 +491,16 @@ internal sealed class SaveRecordChangesTool : McpToolDefinition
             }
 
             RecordUpdateOutcome outcome;
+            var updateCorrelationId = Guid.NewGuid();
+            context.Logger.LogInformation(
+                "MCP tool {ToolName}: the {RecordType} save starts as update {UpdateCorrelationId}. CorrelationId={CorrelationId}",
+                ToolName, set.RecordType, updateCorrelationId, http.TraceIdentifier);
             try
             {
                 // ADR-002 / FR-13: the one owner of the update rules, in versioned mode. The table comes only from RecordFieldSets.
                 outcome = await context.Updates.ApplyAsync(
                     new RecordUpdateRequest(
-                        set.Table, recordId, UpdateRecordTool.ItemOf(set, selected.Changes, selected.Choices), context.Owner.Oid, Guid.NewGuid()),
+                        set.Table, recordId, UpdateRecordTool.ItemOf(set, selected.Changes, selected.Choices), context.Owner.Oid, updateCorrelationId),
                     RecordUpdateConcurrency.CopilotVersioned(version),
                     deadline);
             }
@@ -506,6 +510,15 @@ internal sealed class SaveRecordChangesTool : McpToolDefinition
                 context.Logger.LogError(
                     "MCP tool {ToolName}: the {RecordType} save faulted ({ExceptionType}, deadline passed: {DeadlinePassed}); outcome unknown. CorrelationId={CorrelationId}",
                     ToolName, set.RecordType, ex.GetType().Name, deadline.IsCancellationRequested, http.TraceIdentifier);
+                return (DocumentToolSupport.Failure(OutcomeUnknownError(set.RecordType), http), RetryEntry.UnknownOf(fingerprint, set.RecordType));
+            }
+
+            if (outcome.OutcomeUnknown)
+            {
+                // The PATCH's answer was lost: it may have landed. As a throw: kept under the key, never written again; the proposal is kept.
+                context.Logger.LogError(
+                    "MCP tool {ToolName}: the {RecordType} save got no usable answer ({ReasonCode}); outcome unknown. CorrelationId={CorrelationId}",
+                    ToolName, set.RecordType, outcome.ReasonCode, http.TraceIdentifier);
                 return (DocumentToolSupport.Failure(OutcomeUnknownError(set.RecordType), http), RetryEntry.UnknownOf(fingerprint, set.RecordType));
             }
 
