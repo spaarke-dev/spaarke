@@ -31,7 +31,7 @@
 - **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Logs read and clean: #4463, #4480, #4443, #4437; only #4460 fails.
 
 ## Waiting for a peer (I check only the fix diff)
-- **Onboarding 4d-2 #4486: AGREE at 8edd451dda** once its job logs are clean and field-mapping agrees; their owner approved the merge; build 97.
+- Onboarding 4d-2 #4486 MERGED 1ac46faa10 (build 97).
 - **ebilling #4460: AGREE at 95efdac473** once its server test job logs show no "Failed!" (they send a line); merge on the owner go in their session; build 97.
 - **IP DEF-40 (c): AGREE at 2a809ac574** once its full unit run, ArchTests and size are in. Securing `sprk_stageid` only after a build with it runs on dev, on the owner go here. DEF-48 (read time-outs) before the first customer.
 - **Word-add-in 166 step 1:** AGREE at 3b43d6dbfd; PR, then merge on the owner go in their session (build 97; compare the filing route times at that gate). Step 2 (two passes) and the task 165 guard line to come.
