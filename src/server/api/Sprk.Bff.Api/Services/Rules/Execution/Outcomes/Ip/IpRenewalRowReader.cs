@@ -1,4 +1,5 @@
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
@@ -56,10 +57,8 @@ internal static class IpRenewalRowReader
     internal const string NoApplicationIdentity = "NoApplicationIdentity";
 
     /// <summary>What the callers use of a trusted row; the columns that judge it come with <see cref="IpRenewalHistorySource.ReadRowAsync"/>.</summary>
-    private static readonly IReadOnlyList<string> ValueColumns =
-    [
-        IpRenewalDecisionRules.PaidOnColumn, IpRenewalDecisionRules.DecidedOnColumn, IpRenewalPeriodWriter.DueDateColumn, IpRenewalPeriodWriter.OfficeZoneColumn,
-    ];
+    private static readonly IReadOnlyList<string> ValueColumns = new ColumnSet(
+        IpRenewalDecisionRules.PaidOnColumn, IpRenewalDecisionRules.DecidedOnColumn, IpRenewalPeriodWriter.DueDateColumn, IpRenewalPeriodWriter.OfficeZoneColumn).Columns;
 
     /// <summary>Reads the row. Only the caller's own cancellation is thrown; any other fault is <see cref="IpRenewalRowState.Unreadable"/>.</summary>
     internal static async Task<IpRenewalRowRead> ReadAsync(IGenericEntityService dataverse, Guid rightId, int period, Guid app, CancellationToken ct)
