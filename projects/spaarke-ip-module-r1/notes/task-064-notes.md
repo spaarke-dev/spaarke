@@ -604,6 +604,7 @@ Relayed by rules-engine-r1. Both are built from 2b74fa1f7b and edit no IP files,
   - the field security (064c §6.1 plus the DEF-40 list) applied live;
   - engine 405e, 405f and 405g.
 - **Binding for module → master:** the IP branch does not merge to master until 405b's switch commit is on it (405a at 2b74fa1f7b carries a caller with no switch).
+- **Binding for 064b/064f (2026-12-22):** the base date comes from the row (fact contract §2.4). The payment route needs a paid date and writes `sprk_paidon` with Paid; the lapse sweep leaves `sprk_outcome` and `sprk_decidedon` as they are. Test both. The re-raise sweep (DEF-37) leaves out imported rows.
 - **Binding for 064b/064f:** a completion raise answered Unavailable while the switch is off stays retryable. IP's retry cap must not drop it as final.
 - **Known effect:** periods planned while the switch is off never reach sprk_iprenewal on their own. Turn-on needs a re-plan of the affected rights (405g).
 

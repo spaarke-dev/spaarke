@@ -355,6 +355,16 @@ Payload `IpRenewalCompletion`: `contractVersion`; `renewalId`; `rightId`; `desig
 
 Raised after the change set commits, like §2.1. No-engine behaviour is §2.3.
 
+**The completion Action's base date (clarification 2026-12-22, agreed with the rules engine; no member or version change).** The engine takes it from IP's own row of the period, never from the payload, and never uses the current date:
+
+| Raise | Row outcome | Base date |
+|---|---|---|
+| `COMPLETED` | Paid | `sprk_paidon` |
+| `COMPLETED` | Paid by another channel | the period's due date, as W3 stored it (`sprk_duedate`) |
+| `LAPSE_INSTRUCTED`, `LAPSED` | Abandoned | the calendar date of `sprk_decidedon` in the office time zone of the rule's calendar |
+
+A lapse whose row has no `sprk_decidedon`, or a Paid row without `sprk_paidon`, is refused with a stable code and nothing is written. So IP writes `sprk_decidedon` with every Abandoned and `sprk_paidon` with every Paid. `LAPSED` keeps the decision date, not the day the right was closed or the grace end, because both lapse raises end in the same Action. The lapse sweep only takes a period already recorded as Abandoned; it writes neither the outcome nor `sprk_decidedon`. An imported row starts no raise.
+
 **Provider scope (1.5.0, task 064h).** A right whose resolved `renewalScope` is `OFF` has no period written (W3 refuses it, §3.3), and the standing path decides nothing for it (W5 refuses `ip_renewal.scope_off`, §3.6), so no §2.4 raise starts from it. `MONITOR_ONLY` still writes and records periods (a user's decision, a payment or the service-start rule can make a row terminal and raise §2.4 as usual); only the standing path stays silent.
 
 **Counting (1.4.0 clarification, task 063, owner 2026-12-17).** A recorded row covers its period through its last period covered (period + `sprk_periodscovered` − 1; a block payment of several periods, W3's `throughPeriodNumber`), so `lastRecordedPeriod` and `lastPaidPeriod` count through it and the next period is the one after the block. Only rows the application wrote at a W3 id count (§1.12): a row a person created natively, or an application row at no W3 id, is never evidence that a period was recorded. The raise itself moves to IP task 064 (W5).
