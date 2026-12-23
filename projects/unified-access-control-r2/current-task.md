@@ -10,10 +10,10 @@
 
 | Field | Value |
 |---|---|
-| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
+| **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Each session merges its own PRs (owner 2026-12-23); I don't merge theirs. |
 | **Owner go, given 2026-12-23 in this session** | "Yes merge #4511 and deploy build 97 and add new events column" (update permissions and build 96 were done before). #4511 MERGED dd3849aa92. |
 | **NEXT ACTION** | Build 97 DEPLOY RUNS since the time in S/t0-97.txt (log S/deploy97.log; `edd015abb0c1fac77d3c6f6c417f3f0976f97261`, `C:/wtdep97`; BEFORE notices sent). Then: health and "Application started" after t0, LIVE notices, then the event column from `C:/wt405h` (run sheet steps 2 to 4: -Apply, -Apply, -Verify), then the 30-minute gate, GATE notices, record. Afterwards ask for the ebilling rate card role step. |
-| **Owner questions OPEN (repeat both in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
+| **Owner answers 2026-12-23 in this session** | (1) "Delete should come with the permissions assigned to user": the Delete right in the roles decides; roles stay as they are; the shared grid must offer Delete only to holders (MINE to design next, with "delete an Action with its Tasks"). (2) All project sessions merge without asking when checks are green, test logs are read and my AGREE stands; a relevant failing test is fixed in the same merge, an irrelevant one deleted. Sent to all sessions. NO open owner questions. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
 ## Agents running (1 of 2; don't duplicate)
