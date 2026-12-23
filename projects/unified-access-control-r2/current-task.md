@@ -41,11 +41,11 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 - **Rules 405c with IP PeriodStanding** (37fcbddfa0): both passes done, CHANGES (tests, a guard, two texts; production right); one new head coming, check only the diff. Branches on top merge it in.
 - **Rules 405b part 1** (b5a10e2ea5): both passes done, combined list of 13 and three rulings sent; one new head coming.
 - **Rules 412 #4480** (2a12e73c7d): both passes done, CHANGES (combined list sent to local_52bf83b9); new head: I check the diff, closely the snooze fallback and the reassigned Task.
-- **ebilling #4470: AGREE at 87172339e7** once its test job logs are clean (they send a line); owner go in their session; build 97. Rate card role step after build 97 is live.
+- **ebilling #4470 MERGED** ca078b4984 (= approved head, logs clean). Rate card role step after build 97 is live, on the owner go here.
 - **IP DEF-40 (c): AGREE at 2a809ac574, all conditions met**; merge on the owner go in the IP session. Securing `sprk_stageid` only after a build with it runs on dev, on the owner go here.
 - **IP test fix b87c2d4af2**: AGREE; to be merged into the 405c fix head.
 - **Word-add-in 166:** step 1 merged (below; compare the filing route times at the build 97 gate; untested hand-ons #4485). Step 2 (two passes) and the task 165 guard line to come.
-- **MERGED for build 97:** onboarding 4d-1 8cfee13198 and 4d-2 1ac46faa10 (#4486); ebilling #4460 603949dc89; rules readers #4487 c76d5cd3de and #4490 4e04483487 (live before the IP module); word-add-in 166 step 1 #4488 1411adf3a6. Build 97 = deploy/build96 + master from 1411adf3a6: read the master job logs first, cut it when a review slot is free, full suites.
+- **MERGED for build 97:** onboarding 4d-1 8cfee13198 and 4d-2 1ac46faa10 (#4486); ebilling #4460 603949dc89; rules readers #4487 c76d5cd3de and #4490 4e04483487 (live before the IP module); word-add-in 166 step 1 #4488 1411adf3a6; ebilling #4470 ca078b4984. Build 97 = deploy/build96 + master from ca078b4984: read the master job logs first, cut it when a review slot is free, full suites.
 
 ## AGREED, waiting for their merge (owner's go in their session)
 intake #4463 at 5d6fabbd80 (PR text edited first; send the SHA); rules #4476 at 19008bed15; IP history slice 1 at 6c132b846e; IP base-date check 50fc70db1b; IP import batch links 347c180f01; IP 064c-1 at 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
