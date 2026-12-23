@@ -27,13 +27,12 @@
 
 ## Waiting for a peer (I check only the fix diff)
 - Word-add-in 166 step 2: both passes done on a390ca3ebc; read the fix diff of the next head (withheld rows are not faults; listing test), then AGREE with full suites.
-- Onboarding #4507: pass 2 on e0e7b00e7d gave CHANGES (two small, email rule); read the one commit after it, then AGREE; suites on that head.
 - Rules: `RuleMatcher.cs` as resolved in the merge of 405i/405t with 405k.
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
 - Rules 405n: rulings given; two passes on the pushed head.
 
 ## AGREED, waiting for their merge (owner's go in their session)
-rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405i/405t at aaaeea7b10; rules script id lines at 309a554240; CI job #4510 (complete); rules 405k at d5108920de; rules 405b part 1 at 25c11b518a (lands on the IP branch); rules 405h slice 1 as #4513 at 353b617e96 (identical patches; I run the dry run and the live step on the owner go here); rules 405f at a5cb698060 (complete); one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP row state at 023114ad53; IP scope, zone and lease at bce6068888 (follow-up read); intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
+rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405i/405t at aaaeea7b10; rules script id lines at 309a554240; CI job #4510 (complete); rules 405k at d5108920de; rules 405b part 1 at 25c11b518a (lands on the IP branch); rules 405h slice 1 as #4513 at 353b617e96 (identical patches; I run the dry run and the live step on the owner go here); rules 405f at a5cb698060 (complete); one merge of master on the IP branch as its own commit (11 conflicts, I read each); onboarding #4507 at 0e7586cd33 (full suites, ArchTests and size open); IP row state at 023114ad53; IP scope, zone and lease at bce6068888 (follow-up read); intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Build 97
 Holds: onboarding 4d-1 8cfee13198, 4d-2 1ac46faa10; ebilling #4460 603949dc89, #4470 ca078b4984; rules #4487 c76d5cd3de, #4490 4e04483487 (live before the IP module), #4476 b52043428c; word-add-in #4488 1411adf3a6 (compare filing route times at the gate); Ontology asked for a BEFORE notice.
