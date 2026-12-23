@@ -387,13 +387,14 @@ public sealed class TimelineProjectionTests
         Assert.Empty(projection.Diagnostics);
     }
 
-    [Fact(DisplayName = "405k: a complete series, an abandoned period and a rule that does not match project nothing and report no defect, as before")]
+    [Fact(DisplayName = "405k: a complete series, an abandoned period, a period outside the rule's range and a rule that does not match project nothing and report no defect, as before")]
     public void DecidedNothing_ProjectsNothing()
     {
         foreach (var (grant, recorded, paid, rule) in new[]
         {
             ("2016-02-16", 3, 3, Maintenance()),
             ("2020-02-18", 2, 1, Maintenance()),
+            ("2020-02-18", 1, 1, Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", r => r["cycle"]!["appliesWhenCycleDate"] = new System.Text.Json.Nodes.JsonObject { ["to"] = "2026-12-31" }))),
             ("2020-02-18", 1, 1, Fixtures.Compile(Fixtures.Variant(MaintenanceJson(), "US-PAT-MAINTENANCE", r => r["scope"]!["offices"] = new System.Text.Json.Nodes.JsonArray("EP")))),
         })
         {

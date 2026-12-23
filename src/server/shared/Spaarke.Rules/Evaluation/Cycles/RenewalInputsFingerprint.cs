@@ -197,9 +197,10 @@ public sealed class RenewalFactDecision
 /// <remarks>
 /// <para><b>What counts.</b> <see cref="Facts"/> decides it for every fact of the IP fact contract: an input, or not an input and why. Besides the
 /// facts: the slot, the release content hash, the period, the outcome of the row at the period's own id (a row corrected to not payable or
-/// cancelled changes the plan and no history fact shows it), and the last recorded and last paid period of the trusted rows of the OTHER periods.</para>
+/// cancelled changes the plan and no history fact shows it), and the trusted rows of the OTHER periods: their last recorded, last paid and lowest open
+/// period (the planner plans an open period before any later one).</para>
 /// <para><b>What never counts.</b> Today's date, and a run's own effects. Raising a period opens its row, so "no row" equals "an open row with no
-/// outcome" and <c>asset.renewal.openPeriodNumber</c> is left out. The writer may record that period as paid by another channel, or as abandoned
+/// outcome", and <c>asset.renewal.openPeriodNumber</c>, which would name that row, is replaced by the lowest open period of the other rows. The writer may record that period as paid by another channel, or as abandoned
 /// under the standing instruction, so both equal "no outcome", and the two history facts, which would include that row, are replaced by the
 /// history of the other periods. It also sets the right's next renewal date, so <c>asset.dates.nextRenewal</c> is left out; that holds only
 /// while nothing plans from it.</para>
@@ -283,6 +284,12 @@ public static class RenewalInputsFingerprint
         Line(text, "periodOutcome", !readsPeriod ? FactValue.Null : FactValue.OfText(WithoutOwnEffect(input.PeriodOutcome!.Value).ToString()));
         Line(text, "history.lastRecordedPeriod", others is null ? Unreadable : Number(Last(others, IsRecorded)));
         Line(text, "history.lastPaidPeriod", others is null ? Unreadable : Number(Last(others, IsPaid)));
+        if (others?.Where(row => IsOpen(row.Outcome!.Value)).Min(row => (int?)row.Period) is { } open)
+        {
+            // Written only when there is one, so the value of a right without one does not depend on this line.
+            Line(text, "history.lowestOpenPeriod", Number(open));
+        }
+
         foreach (var (name, decision) in Facts)
         {
             if (decision.Kind is not { } kind)
@@ -320,6 +327,9 @@ public static class RenewalInputsFingerprint
     // As the fact read model counts it: paid, or abandoned in any way. Not payable and cancelled periods are dead, not recorded.
     private static bool IsRecorded(RenewalPeriodOutcome outcome) =>
         IsPaid(outcome) || outcome is RenewalPeriodOutcome.Abandoned or RenewalPeriodOutcome.StandingAbandoned or RenewalPeriodOutcome.Lapsed;
+
+    // As the fact read model counts it (asset.renewal.openPeriodNumber): no outcome yet, or on hold.
+    private static bool IsOpen(RenewalPeriodOutcome outcome) => outcome is RenewalPeriodOutcome.NoOutcome or RenewalPeriodOutcome.OnHold;
 
     private static int? Last(IEnumerable<RenewalHistoryEntry> rows, Func<RenewalPeriodOutcome, bool> counts) =>
         rows.Where(row => counts(row.Outcome!.Value)).Select(row => (int?)row.LastPeriodCovered).Max();
@@ -413,7 +423,7 @@ public static class RenewalInputsFingerprint
             ["asset.renewal.lastPaidPeriod"] = RenewalFactDecision.NotAnInput(OwnHistory, plannerMayRead: true),
 
             // A run's own effects.
-            ["asset.renewal.openPeriodNumber"] = RenewalFactDecision.NotAnInput("raising a period opens its row, so it is a run's own effect", plannerMayRead: true),
+            ["asset.renewal.openPeriodNumber"] = RenewalFactDecision.NotAnInput("raising a period opens its row, so it is a run's own effect; the lowest open period of the other rows counts instead", plannerMayRead: true),
             ["asset.dates.nextRenewal"] = RenewalFactDecision.NotAnInput("raising a period sets it, so it is a run's own effect; this holds only while nothing plans from it"),
 
             // It names what the document leaves out: the reader states an unreadable history from it, and any other missing input is not computed.

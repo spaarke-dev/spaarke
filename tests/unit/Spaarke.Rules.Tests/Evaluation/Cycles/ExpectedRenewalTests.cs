@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Xunit;
 using static Spaarke.Rules.Tests.Evaluation.Fixtures.EvaluationFixtures;
@@ -74,6 +75,33 @@ public sealed class ExpectedRenewalTests
         Assert.Equal((2, Date("2020-02-18"), Date("2027-08-18")), (fee.Period, fee.BaseDate, fee.DueDate));
     }
 
+    [Fact(DisplayName = "A planned period names its rule, its kind, the last term it covers and the client's deadline; one due before the service start is paid elsewhere and has no Task")]
+    public void PlannedPeriod_SaysAllOfItself()
+    {
+        var rule = Variant(ContentRule("US-PAT-MAINT-FEE"), "US-PAT-MAINT-FEE-EDITED", r =>
+        {
+            r["cycle"]!["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+            r["cycle"]!["instructionLead"] = "P1M";
+            r["cycle"]!["instructionCloseMode"] = "confirm";
+            r["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
+        });
+        var fee = Of(Patent("2023-08-15"), PatentSlot, [rule]);
+        Assert.Equal(("US-PAT-MAINT-FEE-EDITED", ParametersCyclePeriodKind.Maintenance, Date("2027-01-15")), (fee.RuleKey, fee.PeriodKind!.Value, fee.InstructionDeadline!.Value));
+        Assert.False(fee.PaidOtherChannel);
+        Assert.Null(fee.ThroughPeriod); // one term
+        Assert.All(fee.Tasks, task => Assert.Null(task.Alternative));
+
+        var elsewhere = Of(Patent("2023-08-15").With("asset.renewalInstruction.serviceStartDate", Day("2027-03-01")), PatentSlot, [rule]);
+        Assert.Equal((ExpectedRenewalStatus.Planned, 1, true), (elsewhere.Status, elsewhere.Period, elsewhere.PaidOtherChannel));
+        Assert.Empty(elsewhere.Tasks);
+        Assert.Null(elsewhere.InstructionDeadline);
+
+        // Two terms paid in one block.
+        var block = Variant(ContentRule("US-TM-RENEWAL"), "US-TM-RENEWAL-BLOCK", r => r["cycle"]!["termsPerBlock"] = 2);
+        var renewal = Of(Trademark("2017-03-01"), TrademarkSlot, [block]);
+        Assert.Equal((1, 2), (renewal.Period, renewal.ThroughPeriod));
+    }
+
     [Fact(DisplayName = "Do not renew gives both sides of the period, each Task marked with its side")]
     public void DoNotRenew_BothSides()
     {
@@ -120,6 +148,42 @@ public sealed class ExpectedRenewalTests
         };
 
         Reason(ExpectedRenewalStatus.NothingDue, code, Of(facts, PatentSlot));
+    }
+
+    [Theory(DisplayName = "With the scope off nothing is due, whatever else is missing or does not match: the scope is read first, as the planner reads it")]
+    [InlineData("asset.dates.grant", false)]
+    [InlineData("asset.dates.grant", true)]
+    [InlineData("asset.renewal.lastPaidPeriod", false)]
+    [InlineData("asset.renewalInstruction.code", false)]
+    [InlineData("asset.filingType.code", false)]
+    [InlineData("asset.office.st3Code", false)]
+    [InlineData("asset.ipType", true)]
+    public void ScopeOff_BeforeAMissingFact(string fact, bool isNull)
+    {
+        var facts = isNull ? Patent("2023-08-15").With(fact, FactValue.Null) : Patent("2023-08-15").Without(fact);
+        Assert.Contains(ExpectedRenewal.For(Right(facts)), answer => answer.Code == ExpectedRenewalCodes.MissingFact);
+        Assert.All(ExpectedRenewal.For(Right(facts.With("asset.renewalScope.code", "OFF"))), answer => Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.ScopeOff, answer));
+    }
+
+    [Theory(DisplayName = "Could not plan: a scope that is none of the three the engine knows is said, never taken as off, also where no rule covers the right or a fact is missing")]
+    [InlineData("UNKNOWN")]
+    [InlineData("off")]
+    [InlineData("")]
+    public void UnknownScope_IsNotOff(string scope)
+    {
+        var right = Patent("2023-08-15").With("asset.renewalScope.code", scope);
+        foreach (var facts in new[] { right, right.With("asset.dates.grant", FactValue.Null), right.Without("asset.office.st3Code"), right.With("asset.office.st3Code", "EP"), right.With("asset.status.stageCode", "LAPSED") })
+        {
+            Assert.All(ExpectedRenewal.For(Right(facts)), answer => Reason(ExpectedRenewalStatus.CouldNotPlan, "scope_not_known", answer));
+        }
+
+        // Must not fire: the codes it knows, and a scope that is not there, which is a missing fact.
+        Assert.Equal(1, Of(right.With("asset.renewalScope.code", "ENGINE_MANAGED"), PatentSlot).Period);
+        Assert.Equal(1, Of(right.With("asset.renewalScope.code", "MONITOR_ONLY"), PatentSlot).Period);
+        foreach (var none in new[] { right.Without("asset.renewalScope.code"), right.With("asset.renewalScope.code", FactValue.Null) })
+        {
+            Assert.Equal(["asset.renewalScope.code"], Of(none, PatentSlot).MissingFacts);
+        }
     }
 
     [Fact(DisplayName = "Nothing is due: a period outside the rule's range has its own code")]
@@ -212,6 +276,33 @@ public sealed class ExpectedRenewalTests
         Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.Abandoned, Of(old.Recorded(3, 2), TrademarkSlot));
         Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.ScopeOff, Of(old.With("asset.renewalScope.code", "OFF"), TrademarkSlot));
         Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.NotStarted, Of(old.With("asset.status.stageCode", "FILED"), TrademarkSlot));
+    }
+
+    [Fact(DisplayName = "Could not plan goes before nothing due: between two rules of one slot, and between the two milestones that start one slot")]
+    public void CouldNotPlan_BeforeNothingDue()
+    {
+        // The first rule decides that the period is not its own; the second cannot be evaluated.
+        var decided = Variant(ContentRule("US-PAT-MAINT-FEE"), "A-DECIDED", r => r["cycle"]!["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2026-12-31" });
+        var defect = Variant(ContentRule("US-PAT-MAINT-FEE"), "B-DEFECT", r => r["cycle"]!["granularity"] = "class");
+        foreach (var rule in new[] { decided, defect })
+        {
+            rule["hitPolicy"] = "Collect";
+        }
+
+        Reason(ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.ContentDefect, Of(Patent("2023-08-15"), PatentSlot, [decided, defect]));
+        Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.OutsideRuleRange, Of(Patent("2023-08-15"), PatentSlot, [decided]));
+
+        // One slot started by the registration, whose series is over, and by the grant, whose date the right in force lacks.
+        var byRegistration = Variant(ContentRule("US-PAT-MAINT-FEE"), "BY-REGISTRATION", r =>
+        {
+            r["match"]!["trigger"] = "ASSET.REGISTRATION.RECORDED";
+            r["cycle"]!["base"]!["fact"] = "asset.dates.registration";
+        });
+        var right = Patent(null).With("asset.dates.registration", Day("2005-02-15"));
+        Reason(ExpectedRenewalStatus.NothingDue, ExpectedRenewalCodes.SeriesComplete, Of(right, PatentSlot, [byRegistration]));
+        var both = Of(right, PatentSlot, [byRegistration, ContentRule("US-PAT-MAINT-FEE")]);
+        Reason(ExpectedRenewalStatus.CouldNotPlan, ExpectedRenewalCodes.MissingFact, both);
+        Assert.Equal(["asset.dates.grant"], both.MissingFacts);
     }
 
     [Fact(DisplayName = "Could not plan: two matching rules, content that cannot be evaluated and a date outside the calendar each have their own code")]

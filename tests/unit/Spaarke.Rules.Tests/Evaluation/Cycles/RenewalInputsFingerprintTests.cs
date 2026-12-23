@@ -148,7 +148,7 @@ public sealed class RenewalInputsFingerprintTests
         Assert.NotEqual(first, Value(Compute(Right1, ReissueSlot, outcome: RenewalPeriodOutcome.Cancelled)));
     }
 
-    [Fact(DisplayName = "The trusted history of the other periods counts: recorded or paid, through the last period covered; an open, not payable or cancelled row records nothing")]
+    [Fact(DisplayName = "The trusted history of the other periods counts: recorded or paid, through the last period covered, and the lowest open period; a not payable or cancelled row counts for nothing")]
     public void HistoryOfOtherPeriods_Counts()
     {
         string With(params RenewalHistoryEntry[] history) => Value(Compute(Right1, ReissueSlot, history: history));
@@ -161,12 +161,24 @@ public sealed class RenewalInputsFingerprintTests
         // On another period it does not matter who decided it.
         Assert.Equal(abandoned, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.StandingAbandoned)));
         Assert.Equal(paid, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.PaidOtherChannelAtCreation)));
-        foreach (var outcome in new[] { RenewalPeriodOutcome.NoOutcome, RenewalPeriodOutcome.OnHold, RenewalPeriodOutcome.NotPayable, RenewalPeriodOutcome.Cancelled })
+        foreach (var outcome in new[] { RenewalPeriodOutcome.NotPayable, RenewalPeriodOutcome.Cancelled })
         {
             Assert.Equal(none, With(new RenewalHistoryEntry(1, 1, outcome)));
         }
 
-        // The period's own row is left out, whatever it covers.
+        // An earlier period that is open is planned before this one, so it counts, on hold the same; once it is cancelled the first value is back.
+        var open = With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.NoOutcome));
+        Assert.DoesNotContain(open, new[] { none, paid, abandoned, block });
+        Assert.Equal(open, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.OnHold)));
+
+        // The lowest open one counts, in any order, and a higher one beside it changes nothing.
+        var third = new RenewalHistoryEntry(3, 3, RenewalPeriodOutcome.NoOutcome);
+        Assert.DoesNotContain(With(third), new[] { none, open });
+        Assert.Equal(open, With(third, new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.NoOutcome)));
+        Assert.Equal(open, With(new RenewalHistoryEntry(1, 1, RenewalPeriodOutcome.NoOutcome), third));
+
+        // The period's own row is left out, whatever it covers, and open too: a run writes it.
+        Assert.Equal(none, With(new RenewalHistoryEntry(2, 2, RenewalPeriodOutcome.NoOutcome)));
         Assert.Equal(none, With(new RenewalHistoryEntry(2, 3, RenewalPeriodOutcome.Paid)));
         Assert.NotEqual(none, Value(Compute(Right1, ReissueSlot, period: 3, history: new RenewalHistoryEntry(2, 3, RenewalPeriodOutcome.Paid))));
     }
