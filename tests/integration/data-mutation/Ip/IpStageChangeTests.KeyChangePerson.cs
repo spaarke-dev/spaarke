@@ -29,6 +29,8 @@ public partial class IpStageChangeTests
         StoredApproval(user: approver, on: approvedOn);
     }
 
+    private static readonly Guid ThirdUser = Guid.Parse("a0230000-0000-4000-8000-0000000000b3");
+
     private static void ShouldNameTheCaller(Entity written) =>
         written.Attributes.Should().Contain(IpKeyChangePerson.Column, Ref("systemuser", ActingUser), "the change and who made it are one write");
 
@@ -63,6 +65,7 @@ public partial class IpStageChangeTests
 
     [Theory(DisplayName = "Key change person: a re-send of the stage that changes the approver, the date or a derived column names the caller")]
     [InlineData("approver")]
+    [InlineData("another approver")]
     [InlineData("date")]
     [InlineData("derived")]
     public async Task KeyChangePerson_AReSendThatChangesOneWatchedColumn_NamesTheCaller(string changed)
@@ -72,11 +75,34 @@ public partial class IpStageChangeTests
         (await Change(changed switch
         {
             "approver" => ToApprovedToFile(("sprk_approvedbyuserid", null)),
+            "another approver" => ToApprovedToFile(("sprk_approvedbyuserid", ThirdUser.ToString("D")), ("sprk_approvedtofileon", "2026-12-01")),
             "date" => ToApprovedToFile(("sprk_approvedtofileon", "2026-12-02")),
             _ => ToApprovedToFile(),
         })).Should().BeOfType<NoContent>();
 
         ShouldNameTheCaller(Written());
+    }
+
+    [Fact(DisplayName = "Key change person: the first read of the right selects every column the write compares, so a re-send is judged on stored values")]
+    public async Task KeyChangePerson_TheFirstReadSelectsEveryComparedColumn()
+    {
+        StoredStatus(ApprovedToFile, Planned, Unspecified, 659490006, approver: OtherUser, approvedOn: "2026-12-01");
+
+        (await Change(ToApprovedToFile())).Should().BeOfType<NoContent>();
+
+        var read = _caller.Reads.First(r => r.StartsWith(RightPath + "?", StringComparison.Ordinal));
+        var selected = Uri.UnescapeDataString(read[(read.IndexOf("$select=", StringComparison.Ordinal) + "$select=".Length)..]).Split('&')[0].Split(',');
+        IpStageChange.StageChangeColumns.Except([IpKeyChangePerson.Column])
+            .Where(c => !selected.Contains(c) && !selected.Contains($"_{c}_value")).Should().BeEmpty("a column that is not read counts as changed");
+    }
+
+    [Fact(DisplayName = "Key change person: a watched column that was not read counts as changed; one that was read and is restated does not")]
+    public void KeyChangePerson_AColumnThatWasNotRead_CountsAsChanged()
+    {
+        var fields = new Dictionary<string, object> { ["sprk_approvedtofileon"] = new DateTime(2026, 12, 1) };
+
+        IpKeyChangePerson.Changes(JsonSerializer.SerializeToElement(new { sprk_title = "x" }), fields).Should().BeTrue();
+        IpKeyChangePerson.Changes(JsonSerializer.SerializeToElement(new { sprk_approvedtofileon = "2026-12-01" }), fields).Should().BeFalse();
     }
 
     [Theory(DisplayName = "Key change person: a request body that names the column is refused, before any read")]

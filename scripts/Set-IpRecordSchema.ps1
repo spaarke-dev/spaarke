@@ -56,11 +56,11 @@
     Unmanaged solution the components are added to. Default SpaarkeMaster.
 
 .PARAMETER Apply
-    Create what is missing, wait for the key indexes, publish, then run the checks.
+    Create what is missing, turn on the audit of the lookups in $AuditedRightColumns, wait for the key indexes, publish, then run the checks.
 
 .PARAMETER Verify
     Read-only check of every column, relationship, key, the negative checks and solution membership. It also reports the audit settings of the
-    organisation, sprk_ipright and the columns of $AuditedRightColumns (INFO lines; it changes none of them).
+    organisation, sprk_ipright and the columns of $AuditedRightColumns (INFO lines; -Verify changes none of them).
 
 .PARAMETER Probe
     Writes test rows to the (empty) tables, proves the identity key (BASE and UP both written, an equal discriminator refused,
@@ -290,8 +290,10 @@ Write-Host ''
 Write-Host "Set-IpRecordSchema  -  $ModeText" -ForegroundColor White
 Write-Host "Environment: $EnvironmentUrl   Tables: $Family, $Right   Solution: $SolutionUniqueName"
 
-# The right's columns whose audit history says who changed its status and its filing approval, with the person the application names.
-$AuditedRightColumns = @('sprk_keychangebyid', 'sprk_stageid', 'sprk_closedreasonid', 'sprk_approvedbyuserid', 'sprk_approvedbycontactid')
+# The right's lookups whose audit history says who changed its status, its filing approval and its key fields, with the person the application
+# names. A new lookup is not audited, so -Apply turns each one on (Set-LookupAudit); the other followed columns are audited as created.
+$AuditedRightColumns = @('sprk_keychangebyid', 'sprk_stageid', 'sprk_closedreasonid', 'sprk_approvedbyuserid', 'sprk_approvedbycontactid',
+    'sprk_familyid', 'sprk_filingtypeid', 'sprk_officeid', 'sprk_parentrightid')
 
 $State = Initialize-EbillingSchema -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName $SolutionUniqueName -DryRun:$DryRun -UnqualifiedTallies
 $script:Gaps = [System.Collections.Generic.List[string]]::new()
@@ -338,6 +340,25 @@ function Set-TableAudit([string]$Table) {
         $State.Deferred.Add("$Table audit (could not enable: $($_.Exception.Message))")
         Write-Host "  WARNING: could not enable audit on $Table ($($_.Exception.Message)); reported as deferred" -ForegroundColor DarkYellow
     }
+}
+
+# Turns the audit of one lookup on: a read-modify-PUT of the attribute, read back (as Set-LookupAudit in ebilling/Deploy-EbillingStoredFileSchema.ps1).
+function Set-LookupAudit([string]$Table, [string]$Column) {
+    $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.LookupAttributeMetadata"
+    $a = Get-DvOrNull $path -Retries 4
+    if (-not $a -and -not $DryRun) { throw "$Table.$Column was not found (lookup)." }
+    if ($a -and $a.IsAuditEnabled.Value -eq $true) { $State.Skipped.Add("$Table.$Column audit"); Write-Host "  skipped  audit on $Column (already enabled)" -ForegroundColor Yellow; return }
+    if ($DryRun) { $State.Changed.Add("$Table.$Column audit"); Write-Host "  WOULD ENABLE audit on $Column" -ForegroundColor Cyan; return }
+    $a.IsAuditEnabled.Value = $true
+    Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $a -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
+    $now = $null
+    for ($t = 0; $t -lt 12; $t++) {
+        $now = Get-Attr $Table $Column 'LogicalName,IsAuditEnabled'
+        if ($now -and $now.IsAuditEnabled.Value -eq $true) { break }
+        Start-Sleep -Seconds 5
+    }
+    if (-not $now -or $now.IsAuditEnabled.Value -ne $true) { throw "$Table.$Column audit is still off after the update." }
+    $State.Changed.Add("$Table.$Column audit"); Write-Host "  CHANGED  audit enabled on $Column" -ForegroundColor Green
 }
 
 function Add-HierarchicalSelfLookup([string]$Table, [string]$Column, [string]$SchemaName, [string]$RelSchema, [string]$Display, [string]$Description) {
@@ -663,6 +684,7 @@ try {
                 Add-HierarchicalSelfLookup -Table $Right -Column 'sprk_parentrightid' -SchemaName 'sprk_ParentRightId' -RelSchema 'sprk_ipright_parentright' `
                     -Display 'Parent Right' -Description 'The procedural parent: the one hierarchical self-relationship (PCT to national phase, EP to validation). Every other relation goes in sprk_iprightlink.'
                 Set-LookupRequiredLevel -Table $Right -Column 'sprk_familyid' -Level 'SystemRequired'
+                foreach ($c in $AuditedRightColumns) { Set-LookupAudit $Right $c }
             }
             if ($t.Name -eq $Family -or $t.Name -eq $Right) {
                 if (Test-TableKnown $ImportBatchTable) {

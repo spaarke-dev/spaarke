@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Mono.Cecil;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -27,7 +28,8 @@ namespace Spaarke.ArchTests;
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with controls for a write that sets, one that clears and one with neither.
 /// </summary>
 /// <remarks>
-/// <para><b>Limits.</b> Those of <see cref="IpStageChangeAppWriteGuardTests"/>' column scan. A call of the helper counts wherever it stands in the
+/// <para><b>Limits.</b> Those of <see cref="IpStageChangeAppWriteGuardTests"/>' column scan: it does not see columns built in another type, raw Web API
+/// JSON, a table name passed as a parameter, or a new write inside a reviewed type that uses only its listed columns. A call of the helper counts wherever it stands in the
 /// method before the write, inside an <c>if</c> too: the condition (does the write change anything) is the behaviour tests' to prove. A write as the user
 /// is not asked for the name: its audit row names them.</para>
 /// <para><b>Maintenance.</b> A new writer that fires: call <see cref="IpKeyChangePerson.Set"/> or <see cref="IpKeyChangePerson.Clear"/> on the update's
@@ -156,6 +158,61 @@ public class IpKeyChangePersonGuardTests
 
         var open = IpKeyChangePerson.WatchedColumns.Where(c => !rule.WriterOnlyColumns.Contains(c) && !rule.FixedAfterCreateColumns.Contains(c));
         Assert.Equal(OpenToGenericWrites, open.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>The compared columns that may be field-secured: the stage change compares them with the application's own read first.</summary>
+    private static readonly string[] ComparedWithTheApplicationsRead = ["sprk_closedreasonid", "sprk_lifecycle", "sprk_stageid"];
+
+    /// <summary>
+    /// The columns that <see cref="IpKeyChangePerson.Changes"/> judges on the caller's read and that <paramref name="entityXml"/> marks as secured. A
+    /// secured column comes back empty to a caller without its profile, so clearing it would look like no change.
+    /// </summary>
+    internal static List<string> SecuredAndComparedOnTheCallersRead(string entityXml) =>
+        IpStageChangeFieldSecurityGuardTests.SecuredColumns(entityXml, IpStageChange.StageChangeColumns.Concat(IpBaseDateRule.BaseDateColumns)
+            .Except([IpKeyChangePerson.Column, .. ComparedWithTheApplicationsRead], StringComparer.OrdinalIgnoreCase));
+
+    /// <summary>The watched columns that <paramref name="entityXml"/> does not mark as audited.</summary>
+    internal static List<string> NotAudited(string entityXml)
+    {
+        var audited = XDocument.Parse(entityXml).Descendants("attribute").Where(a => (string?)a.Element("IsAuditEnabled") == "1")
+            .Select(a => (string?)a.Element("LogicalName") ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return IpKeyChangePerson.WatchedColumns.Append(IpKeyChangePerson.Column).Where(c => !audited.Contains(c)).Order(StringComparer.Ordinal).ToList();
+    }
+
+    private static string RightXml() => File.ReadAllText(
+        Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions", "SpaarkeMaster", "Entities", "sprk_ipright", "Entity.xml"));
+
+    /// <summary>The real source with one element of one column changed.</summary>
+    private static string With(string column, string element, string value)
+    {
+        var document = XDocument.Parse(RightXml());
+        document.Descendants("attribute").Single(a => (string?)a.Element("LogicalName") == column).Element(element)!.Value = value;
+        return document.ToString();
+    }
+
+    // Limit: it reads the solution source, so it does not see a column secured by hand in an environment. The field-security script's -Verify reports that.
+    [Fact(DisplayName = "IP key change person: a column compared on the caller's read is not field-secured in the solution source; only stage, lifecycle and closed reason may be")]
+    public void NoColumnComparedOnTheCallersReadIsSecured()
+    {
+        var secured = SecuredAndComparedOnTheCallersRead(RightXml());
+        Assert.True(secured.Count == 0,
+            "Field-secured, but IpKeyChangePerson.Changes judges it on the caller's own read. Compare it with the application's read first, as the stage change does "
+            + "for stage, lifecycle and closed reason, then add it to ComparedWithTheApplicationsRead:\n  " + string.Join("\n  ", secured));
+
+        Assert.Equal(["sprk_approvedbyuserid"], SecuredAndComparedOnTheCallersRead(With("sprk_approvedbyuserid", "IsSecured", "1")));
+        Assert.Equal(["sprk_st27state"], SecuredAndComparedOnTheCallersRead(With("sprk_st27state", "IsSecured", "1")));
+        Assert.Equal(["sprk_filingdate"], SecuredAndComparedOnTheCallersRead(With("sprk_filingdate", "IsSecured", "1")));
+        Assert.All((string[])[.. ComparedWithTheApplicationsRead, "sprk_applicationnumber"],
+            c => Assert.Empty(SecuredAndComparedOnTheCallersRead(With(c, "IsSecured", "1"))));
+    }
+
+    [Fact(DisplayName = "IP key change person: every watched column, and the name, is audited in the solution source")]
+    public void EveryWatchedColumnIsAudited()
+    {
+        var missing = NotAudited(RightXml());
+        Assert.True(missing.Count == 0, "The audit history says who changed these columns, so each needs IsAuditEnabled 1 (a lookup also joins $AuditedRightColumns in "
+                                        + "scripts/Set-IpRecordSchema.ps1):\n  " + string.Join("\n  ", missing));
+        Assert.Equal(["sprk_officeid"], NotAudited(With("sprk_officeid", "IsAuditEnabled", "0")));
     }
 
     [Fact(DisplayName = "IP key change person controls: a write that sets, one that clears and one behind a checked result pass; one with neither, one before the name and a second write in another method fire")]

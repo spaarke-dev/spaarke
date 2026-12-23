@@ -115,7 +115,7 @@ public partial class IpStageChangeTests
         _caller.Rows[$"sprk_countryregion_refs({Office:D})"] = IpKeyFieldChangeTests.OfficeRow("TT");
         _caller.Rows["sprk_iprightlinks"] = new Dictionary<string, object?> { ["value"] = Array.Empty<object>() };
         _caller.Rows["WhoAmI()"] = new Dictionary<string, object?> { ["UserId"] = ActingUser.ToString("D") };
-        foreach (var user in new[] { ActingUser, OtherUser })
+        foreach (var user in new[] { ActingUser, OtherUser, ThirdUser })
             _caller.Rows[$"systemusers({user:D})"] = new Dictionary<string, object?> { ["_businessunitid_value"] = IpKeyFieldChangeTests.ScriptedCaller.RootBusinessUnit.ToString("D") };
 
         Stage(Draft, "DRAFT", Planned, Unspecified, 659490006);

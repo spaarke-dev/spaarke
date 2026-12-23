@@ -35,12 +35,14 @@ The generic paths can reach only the three approval columns: every other watched
 
 ## Enforced by
 
-`tests/Spaarke.ArchTests/IpKeyChangePersonGuardTests.cs`: every application writer of a watched column, with controls for a write that sets, one that clears and one with neither; the later writers named with a reason, stale entries fail.
+`tests/Spaarke.ArchTests/IpKeyChangePersonGuardTests.cs`: every application writer of a watched column, with controls for a write that sets, one that clears and one with neither; the later writers named with a reason, stale entries fail. It also requires every watched column to be audited in the solution source, and refuses field security on a column compared on the caller's read (all but stage, lifecycle and closed reason).
+
+**Known limits.** The writer scan does not see columns built in another type, raw Web API JSON, a table name passed as a parameter, or a new write inside a reviewed type that uses only its listed columns. The field-security check reads the solution source, not an environment: the field-security script's `-Verify` reports that. A caller without Write whose identity can't be read either gets 500, not 403.
 
 ## Order of the live steps (each on the owner's go)
 
-1. **The column first, then the BFF.** A stage change, a base-date change and a create of a right all write the column, so the environment must have it before a BFF with this change is deployed there. `scripts/Set-IpRecordSchema.ps1 -Apply` creates it; the solution source carries it for the next SpaarkeMaster release (version not bumped here).
-2. Audit: `-Verify` reports the organisation, table and column settings and changes none. A setting counts as on only after the live check: two changes by one person, then an automatic one.
+1. **The column first, then the BFF.** A stage change, a base-date change and a create of a right all write the column, so the environment must have it before a BFF with this change is deployed there. `scripts/Set-IpRecordSchema.ps1 -Apply` creates it; the solution source carries it for the next SpaarkeMaster release (version not bumped here). Check in the same step that the BFF's own identity and the Ontology writer can write it.
+2. Audit: a new lookup is not audited, so the same `-Apply` turns on the audit of the lookups in `$AuditedRightColumns` (the name, stage, closed reason, both approvers, family, filing type, office and parent; the dry run names each one that is off). `-Verify` reports the organisation, table and column settings and changes none. A setting counts as on only after the live check: two changes by one person, then an automatic one.
 3. Column security: a later slice. Only the writer profile creates or updates the column; everyone who reads the right reads it; `-Verify` proves both halves. Both identities that write it need the profile: the BFF and the Ontology writer.
 4. The runbook states the audit retention period of the customer's organisation.
 
