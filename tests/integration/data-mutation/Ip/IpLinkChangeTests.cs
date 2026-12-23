@@ -90,6 +90,22 @@ public class IpLinkChangeTests
         _caller.Links.Should().ContainKey(OtherLink, "only the named link is removed");
     }
 
+    /// <summary>DEF-40 (c): a stage the caller may not read is null in their read. The rule takes a right with no readable stage as not Planned, so
+    /// the required link stays, whether the stored stage is Planned or not; a link nothing requires is still deleted.</summary>
+    [Theory]
+    [InlineData(Pending)]
+    [InlineData(Planned)]
+    public async Task DeleteAsync_WithAStageTheCallerCannotRead_KeepsTheRequiredLink_WhateverIsStored(long lifecycle)
+    {
+        _caller.Rows[$"sprk_ipstage_refs({Stage:D})"]["sprk_lifecycle"] = lifecycle;
+        _caller.Right!["_sprk_stageid_value"] = null;
+
+        IsProblem(await Delete(RequiredLink), StatusCodes.Status400BadRequest, IpErrorCodes.RequiredLinkMissing);
+        _caller.Deletes.Should().BeEmpty();
+
+        (await Delete(OtherLink)).Should().BeOfType<NoContent>();
+    }
+
     [Fact]
     public async Task DeleteAsync_ASecondLinkOfTheRequiredType_KeepsTheRightValid_SoTheDeleteIsAllowed()
     {
@@ -208,8 +224,11 @@ public class IpLinkChangeTests
                 var table = relativePath["EntityDefinitions(LogicalName='".Length..relativePath.IndexOf('\'', "EntityDefinitions(LogicalName='".Length)];
                 var sets = new Dictionary<string, string>
                 {
-                    ["sprk_ipfilingtype_ref"] = "sprk_ipfilingtype_refs", ["sprk_countryregion_ref"] = "sprk_countryregion_refs",
-                    ["sprk_ipstage_ref"] = "sprk_ipstage_refs", ["sprk_ipright"] = "sprk_iprights", ["sprk_iprightlink"] = "sprk_iprightlinks",
+                    ["sprk_ipfilingtype_ref"] = "sprk_ipfilingtype_refs",
+                    ["sprk_countryregion_ref"] = "sprk_countryregion_refs",
+                    ["sprk_ipstage_ref"] = "sprk_ipstage_refs",
+                    ["sprk_ipright"] = "sprk_iprights",
+                    ["sprk_iprightlink"] = "sprk_iprightlinks",
                 };
                 return Task.FromResult(DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new { EntitySetName = sets[table] })));
             }

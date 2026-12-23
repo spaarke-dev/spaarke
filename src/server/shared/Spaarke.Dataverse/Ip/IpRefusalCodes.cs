@@ -229,10 +229,6 @@ public static class IpRefusalCodes
     /// <summary>The record does not exist or the caller cannot see it (one uniform answer). 404.</summary>
     public const string RecordNotFound = "ip_record_not_found";
 
-    /// <summary>Task 023 criterion 4 (uac-r2 condition 1): the caller's rights for a non-routine close (Write and Append on the right,
-    /// AppendTo on the stage and the closed reason) could not be established, so nothing was written. Never treated as allowed. 403.</summary>
-    public const string CloseAccessUnverified = "ip_close_access_unverified";
-
     /// <summary>Task 062 (owner decision 2026-12-17): a routine move out of Planned, or a create straight into an active stage (owner decision
     /// 2026-12-17, dateless active create), for a right without the base date its filing type's creating Action code names. The date is the base
     /// date the rules engine runs deadlines from. Nothing was written. 400.</summary>

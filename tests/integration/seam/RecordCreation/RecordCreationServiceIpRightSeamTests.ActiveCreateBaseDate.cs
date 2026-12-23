@@ -285,21 +285,15 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
     [Theory]
     [InlineData("planned")]
-    [InlineData("closed")]
     [InlineData("no_stage")]
-    public async Task APlannedClosedOrStagelessCreate_WithNoDate_IsCreatedAsBefore_EvenWithNoFilingType_OrABrokenCode(string start)
+    public async Task APlannedOrStagelessCreate_WithNoDate_IsCreatedAsBefore_EvenWithNoFilingType_OrABrokenCode(string start)
     {
         // A code the rule would refuse, and no filing type at all: neither is asked for outside an active stage.
         ActiveCreateWorld(filingCode: null);
-        var (stage, reason) = start switch
-        {
-            "planned" => ((Guid?)IpStageDraftPlanned, (Guid?)null),
-            "closed" => (IpStageClosed, IpReasonExpired),
-            _ => ((Guid?)null, (Guid?)null),
-        };
+        Guid? stage = start == "planned" ? IpStageDraftPlanned : null; // a closed create is refused (DEF-40 (c): the closed reason is writer-only)
 
-        var withType = await Service().CreateAsync(ActiveRightRequest(stage, IpFilingType, IpExistingFamily, reason), AsCaller(), CancellationToken.None);
-        var withoutType = await Service().CreateAsync(ActiveRightRequest(stage, null, IpExistingFamily, reason), AsCaller(), CancellationToken.None);
+        var withType = await Service().CreateAsync(ActiveRightRequest(stage, IpFilingType, IpExistingFamily), AsCaller(), CancellationToken.None);
+        var withoutType = await Service().CreateAsync(ActiveRightRequest(stage, null, IpExistingFamily), AsCaller(), CancellationToken.None);
 
         withType.Succeeded.Should().BeTrue(withType.Refusal?.Detail);
         withoutType.Succeeded.Should().BeTrue(withoutType.Refusal?.Detail);

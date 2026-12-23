@@ -9,10 +9,20 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
@@ -25,12 +35,49 @@ namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 /// </summary>
 /// <remarks><see cref="CustomWebAppFactory"/>'s fake handler authenticates on any <c>Authorization</c> header and answers 401
 /// without one, so the unauthenticated cases need no other fixture.</remarks>
-public class IpEndpointsContractTests : IClassFixture<CustomWebAppFactory>
+public class IpEndpointsContractTests
+    : SharedHostTest<IpEndpointsContractTests.IpHostFixture>, IClassFixture<IpEndpointsContractTests.IpHostFixture>
 {
     private static readonly Guid Right = Guid.Parse("a0210000-0000-4000-8000-0000000000c1");
-    private readonly CustomWebAppFactory _factory;
+    private readonly IpHostFixture _factory;
 
-    public IpEndpointsContractTests(CustomWebAppFactory factory) => _factory = factory;
+    public IpEndpointsContractTests(IpHostFixture factory) : base(factory) => _factory = factory;
+
+    /// <summary>One BFF host for the class. The caller's client and the application's Dataverse are slots a test sets (a call to one that is not set
+    /// throws, so a test that sets neither also shows that nothing was read); the access probe is the host's own unless a test sets one.</summary>
+    public sealed class IpHostFixture : CustomWebAppFactory, ISharedHostFixture
+    {
+        public IpHostFixture()
+        {
+            SharedHost = new SharedHostFixture(GetType());
+            CallerSlot = SharedHost.CreateSlot<IDataverseUserClient>();
+            ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
+            AppSlot = SharedHost.CreateSlot<IGenericEntityService>();
+        }
+
+        public SharedHostFixture SharedHost { get; }
+
+        public Slot<IDataverseUserClient> CallerSlot { get; }
+
+        public Slot<CallerRecordAccessProbe> ProbeSlot { get; }
+
+        public Slot<IGenericEntityService> AppSlot { get; }
+
+        protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                var defaultProbe = RegisteredDefault.Of<CallerRecordAccessProbe>(services);
+                services.RemoveAll<CallerRecordAccessProbe>();
+                services.AddTransient(sp => ProbeSlot.IsSet ? ProbeSlot.Current : defaultProbe(sp));
+                services.RemoveAll<IDataverseUserClient>();
+                services.AddScoped(_ => CallerSlot.Proxy);
+                services.RemoveAll<IGenericEntityService>();
+                services.AddSingleton(AppSlot.Proxy);
+            });
+        }
+    }
 
     [Fact]
     public async Task CreateIpRight_WithoutAuthentication_Returns401()
@@ -135,6 +182,82 @@ public class IpEndpointsContractTests : IClassFixture<CustomWebAppFactory>
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         body.RootElement.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.KeyChangeInvalid);
+    }
+
+    /// <summary>
+    /// DEF-40 (c) (uac-r2 OQ-3): a caller whose Write and Append on the right are denied, unknown or could not be asked, or who may not append to the
+    /// stage or the closed reason, gets ONE answer over HTTP: the same status, code and body, on a routine move and on a non-routine close.
+    /// </summary>
+    [Fact]
+    public async Task ChangeIpStage_DeniedUnknownAndFaulted_AreOneAnswer_OnBothBranches()
+    {
+        Guid stage = Guid.NewGuid(), closed = Guid.NewGuid(), abandoned = Guid.NewGuid(), office = Guid.NewGuid(), type = Guid.NewGuid(), me = Guid.NewGuid();
+        const long patent = 100000000, pending = 659490001, closedLifecycle = 659490003;
+        AccessRights? answer = null;
+        var faults = false;
+
+        var caller = new IpKeyFieldChangeTests.ScriptedCaller();
+        caller.OnPatch = () => throw new InvalidOperationException("never written as the user");
+        caller.Rows[$"sprk_iprights({Right:D})"] = new()
+        {
+            ["_sprk_officeid_value"] = office.ToString("D"),
+            ["sprk_iptype"] = patent,
+            ["_sprk_filingtypeid_value"] = type.ToString("D"),
+            ["_sprk_stageid_value"] = Guid.NewGuid().ToString("D"),
+            ["sprk_lifecycle"] = pending,
+            ["versionnumber"] = 7L,
+        };
+        caller.Rows["WhoAmI()"] = new() { ["UserId"] = me.ToString("D") };
+        caller.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        caller.Rows[$"sprk_ipfilingtype_refs({type:D})"] = IpKeyFieldChangeTests.FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
+        caller.Rows[$"sprk_countryregion_refs({office:D})"] = IpKeyFieldChangeTests.OfficeRow("TT");
+        caller.Rows[$"sprk_ipstage_refs({stage:D})"] = new() { ["sprk_code"] = "FILED", ["sprk_iptype"] = patent, ["sprk_lifecycle"] = pending };
+        caller.Rows[$"sprk_ipstage_refs({closed:D})"] = new() { ["sprk_code"] = "CLOSED", ["sprk_iptype"] = patent, ["sprk_lifecycle"] = closedLifecycle };
+        caller.Rows[$"sprk_ipclosedreason_refs({abandoned:D})"] = new() { ["sprk_code"] = "ABANDONED", ["sprk_nonroutine"] = true, ["sprk_st27state"] = 659490001 };
+
+        var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
+            NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+            .Returns(() => faults ? throw new HttpRequestException("transport") : Task.FromResult<IReadOnlyList<AccessRights?>>([answer]));
+        var application = new Mock<IGenericEntityService>(MockBehavior.Loose);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+
+        _factory.CallerSlot.Set(caller);
+        _factory.ProbeSlot.Set(probe.Object);
+        _factory.AppSlot.Set(application.Object);
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        async Task<string> Answer(object body)
+        {
+            var response = await client.PatchAsJsonAsync($"/api/ip/rights/{Right:D}/stage", body);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            // Everything the caller sees but the request's own trace id.
+            var shown = json.RootElement.EnumerateObject().Where(p => p.Name is not ("traceId" or "correlationId")).OrderBy(p => p.Name, StringComparer.Ordinal)
+                .Select(p => $"{p.Name}={p.Value}");
+            return $"{(int)response.StatusCode} {response.Content.Headers.ContentType?.MediaType} {string.Join(" | ", shown)}";
+        }
+
+        var answers = new List<string>();
+        foreach (var body in new object[] { new { sprk_stageid = stage }, new { sprk_stageid = closed, sprk_closedreasonid = abandoned } })
+        {
+            (faults, answer) = (false, AccessRights.Read);
+            answers.Add(await Answer(body)); // denied
+            answer = null;
+            answers.Add(await Answer(body)); // unknown
+            faults = true;
+            answers.Add(await Answer(body)); // faulted
+            (faults, answer) = (false, AccessRights.Read | AccessRights.Write | AccessRights.Append);
+            caller.NoAppendToPrivilege.Add("sprk_ipstage_ref");
+            answers.Add(await Answer(body)); // no AppendTo on the stage
+            caller.NoAppendToPrivilege.Clear();
+        }
+
+        answers.Distinct().Should().ContainSingle("nothing in the answer says which it was").Which.Should()
+            .StartWith("403 application/problem+json").And.Contain($"errorCode={RecordCreationRefusal.DeniedCode}")
+            .And.Contain("detail=Your permission to make this change could not be confirmed, so nothing was changed.");
+        application.Verify(e => e.UpdateIfRowVersionMatchesAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(),
+            It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]

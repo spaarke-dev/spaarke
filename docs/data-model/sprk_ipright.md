@@ -100,8 +100,8 @@ Printed as the office prints them, and normalised (`IpNumberNormalizer`, one sha
 | Display name | Logical name | Type | Written by | Notes |
 |---|---|---|---|---|
 | Lifecycle | `sprk_lifecycle` | Choice (global `sprk_iplifecycle`) | **BFF only** | Derived from the stage, never written directly (FR-14) |
-| Stage | `sprk_stageid` | Lookup to `sprk_ipstage_ref` | User / BFF | Delete restricted |
-| Closed Reason | `sprk_closedreasonid` | Lookup to `sprk_ipclosedreason_ref` | User / BFF | Needed to close; a non-routine close is a Decision |
+| Stage | `sprk_stageid` | Lookup to `sprk_ipstage_ref` | User at create, then the stage change (BFF) | Delete restricted. Always set together with the lifecycle: a right with one and not the other is refused by every IP change |
+| Closed Reason | `sprk_closedreasonid` | Lookup to `sprk_ipclosedreason_ref` | **BFF only** (the stage change) | Needed to close; a non-routine close is a Decision. A create or a field mapping cannot set it |
 | Office Status Code | `sprk_officestatuscode` | Text (100) | Import / feed | The office's own code |
 | Office Status Text | `sprk_officestatustext` | Text (500) | Import / feed | |
 | Office Status Date | `sprk_officestatusdate` | Date | Import / feed | |

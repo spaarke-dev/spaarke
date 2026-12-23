@@ -1992,9 +1992,10 @@ internal static class OwnedChildWrite
     /// fields, <see cref="InvoiceFamilyResolverFields.ToFields"/>): each column the item already writes, binds or clears is
     /// replaced. A text value is written as is; a choice number (a <see cref="long"/>, task 023) as its option number; the pair type (an <see cref="Microsoft.Xrm.Sdk.EntityReference"/> to its catalog
     /// row) is bound on the table's own navigation property (<see cref="RegardingRecordTypeNavigationPropertyOf"/>, pinned
-    /// against the solution) and listed as a lookup, as the mapper lists one. Pure: no read.
+    /// against the solution) and listed as a lookup, as the mapper lists one; so is the approving user a new IP right carries
+    /// (<see cref="Sprk.Bff.Api.Services.Ip.IpCreateApprovalRule"/>). Pure: no read.
     /// </summary>
-    /// <exception cref="ArgumentException">A lookup other than the pair type, or a value that is neither text nor a reference.</exception>
+    /// <exception cref="ArgumentException">A lookup other than those two, or a value that is neither text nor a reference.</exception>
     internal static DataverseWriteItemMapper.MappedItem WithColumnsSet(
         string table, DataverseWriteItemMapper.MappedItem item, IReadOnlyDictionary<string, object?> columns)
     {
@@ -2021,6 +2022,11 @@ internal static class OwnedChildWrite
                         JsonSerializer.SerializeToElement($"/{RecordTypeEntitySet}({type.Id:D})");
                     lookups.Add(new DataverseWriteItemMapper.MappedLookup(column, RecordTypeTable, RecordTypeEntitySet, type.Id));
                     break;
+                case Microsoft.Xrm.Sdk.EntityReference approver when Sprk.Bff.Api.Services.Ip.IpCreateApprovalRule.ApproverLookup(table, column, approver) is { } lookup:
+                    body[$"{Sprk.Bff.Api.Services.Ip.IpCreateApprovalRule.UserApproverNavigationProperty}@odata.bind"] =
+                        JsonSerializer.SerializeToElement($"/{lookup.RelatedEntitySet}({lookup.RecordId:D})");
+                    lookups.Add(lookup);
+                    break;
                 case string text:
                     body[column] = JsonSerializer.SerializeToElement(text);
                     break;
@@ -2036,7 +2042,7 @@ internal static class OwnedChildWrite
                     body[column] = JsonSerializer.SerializeToElement<string?>(null); // a clear (option (b): a blank name or number)
                     break;
                 default:
-                    throw new ArgumentException($"'{column}' cannot be set here: only text, a choice number and the pair type are.", nameof(columns));
+                    throw new ArgumentException($"'{column}' cannot be set here: only text, a choice number, the pair type and a new right's approving user are.", nameof(columns));
             }
         }
 

@@ -1,3 +1,4 @@
+using System.Data;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -56,7 +57,7 @@ public partial class IpStageChangeTests
         entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Entity row, CancellationToken _) =>
             {
-                _raiseSteps.Add($"action after {_caller.Patches.Count} patch(es)");
+                _raiseSteps.Add($"action after {_writes.Count} write(s)");
                 if (_raiseActions.Any(a => a.Id == row.Id))
                     throw new InvalidOperationException("Duplicate key.");
                 row["createdby"] = new EntityReference("systemuser", me);
@@ -89,7 +90,7 @@ public partial class IpStageChangeTests
     }
 
     private Task<IResult> ChangeAndRaise(object body, IpCreatingActionRaiser raiser) =>
-        IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, NullLogger.Instance,
+        IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, Access, NullLogger.Instance,
             "trace-062", CancellationToken.None, new FixedClock(Now), confirmed: new IpStageChange.ConfirmedRaise(() => raiser, RaiseToken));
 
     private void StoredAt(Guid stage, long lifecycle)
@@ -104,8 +105,8 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
-        _raiseSteps.Should().ContainSingle().Which.Should().Be("action after 1 patch(es)", "the Action is written after the commit, never before");
+        _writes.Should().ContainSingle();
+        _raiseSteps.Should().ContainSingle().Which.Should().Be("action after 1 write(s)", "the Action is written after the commit, never before");
         _raiseEngine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(
             IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed), RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
     }
@@ -120,7 +121,7 @@ public partial class IpStageChangeTests
         var again = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, raiser);
 
         again.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().HaveCount(2);
+        _writes.Should().HaveCount(2);
         _raiseActions.Should().ContainSingle("the Action's id is the right's and the trigger's");
         // The existing Action is handed to the engine again (idempotent there): same id both times.
         var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
@@ -138,7 +139,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
     }
@@ -164,7 +165,7 @@ public partial class IpStageChangeTests
         (await ChangeAndRaise(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") }, raiser))
             .Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().HaveCount(2);
+        _writes.Should().HaveCount(2);
         _raiseActions.Should().BeEmpty("a close of a Planned right is not a confirmation");
         _raiseEngine.Calls.Should().BeEmpty();
     }
@@ -177,7 +178,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle("the move itself is the caller's and stands");
+        _writes.Should().ContainSingle("the move itself is committed and stands");
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
     }
@@ -190,7 +191,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         _raiseActions.Should().ContainSingle("the Action stands; only the engine call failed");
     }
 
@@ -203,7 +204,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         _raiseEngine.Calls.Should().ContainSingle();
         _raiseActions.Should().ContainSingle("the Action stands");
     }
@@ -224,7 +225,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, raiser);
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         _raiseEngine.Calls.Should().BeEmpty();
     }
 
@@ -254,7 +255,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
-        _caller.Patches.Should().BeEmpty("the first move into an active stage is a move out of Planned: it needs the base date");
+        _writes.Should().BeEmpty("the first move into an active stage is a move out of Planned: it needs the base date");
         _raiseActions.Should().BeEmpty();
     }
 
@@ -266,7 +267,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
         _raiseActions.Should().ContainSingle().Which.Id.Should().Be(id);
         _raiseEngine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(id, RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
@@ -284,7 +285,7 @@ public partial class IpStageChangeTests
         (await ChangeAndRaise(new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = NotFiled.ToString("D") }, raiser))
             .Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().HaveCount(2);
+        _writes.Should().HaveCount(2);
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
     }
@@ -294,11 +295,11 @@ public partial class IpStageChangeTests
     {
         // uac-r2 pass 1 F3: the raiser is resolved inside the hook's try, so a construction fault never 500s the stage move.
         var result = await IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(new { sprk_stageid = Filed.ToString("D") }),
-            _caller, _appOnly.Object, NullLogger.Instance, "trace-062", CancellationToken.None, new FixedClock(Now),
+            _caller, _appOnly.Object, Access, NullLogger.Instance, "trace-062", CancellationToken.None, new FixedClock(Now),
             confirmed: new IpStageChange.ConfirmedRaise(() => throw new InvalidOperationException("container broke"), RaiseToken));
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle("the move is the caller's own committed write");
+        _writes.Should().ContainSingle("the move is committed before the raise is attempted");
         _raiseEngine.Calls.Should().BeEmpty();
     }
 
@@ -322,7 +323,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
         Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.StageIpTypeMismatch);
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
     }
@@ -330,7 +331,7 @@ public partial class IpStageChangeTests
     [Fact]
     public async Task Raise_AFailedWrite_RaisesNothing()
     {
-        _caller.PatchStatus = StatusCodes.Status412PreconditionFailed;
+        _writeFault = new DBConcurrencyException("the row version moved");
 
         var result = await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage());
 
@@ -385,7 +386,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Granted.ToString("D") }, RaiserForStage());
 
         result.Should().BeOfType<NoContent>();
-        _caller.Patches.Should().ContainSingle();
+        _writes.Should().ContainSingle();
         var id = IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed);
         _raiseActions.Should().ContainSingle().Which.Id.Should().Be(id);
         _raiseEngine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(id, RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
@@ -404,7 +405,7 @@ public partial class IpStageChangeTests
         (await ChangeAndRaise(new { sprk_stageid = Granted.ToString("D") }, raiser)).Should().BeOfType<NoContent>();
         (await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, raiser)).Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().HaveCount(3);
+        _writes.Should().HaveCount(3);
         _raiseActions.Should().ContainSingle("the writer adds at most one Action per right: a reopen meets the existing one (AlreadyRaised)");
         _raiseEngine.Calls.Should().HaveCount(3, "AlreadyRaised still hands the existing Action to the engine (idempotent there)")
             .And.OnlyContain(c => c.ActionEventId == id && c.Trigger == IpCreatingTrigger.Confirmed);
@@ -420,7 +421,7 @@ public partial class IpStageChangeTests
         var result = await ChangeAndRaise(new { sprk_stageid = Granted.ToString("D") }, RaiserForStage());
 
         Problem(result, StatusCodes.Status400BadRequest, IpErrorCodes.BaseDateRequired);
-        _caller.Patches.Should().BeEmpty();
+        _writes.Should().BeEmpty();
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
     }
@@ -434,7 +435,7 @@ public partial class IpStageChangeTests
         StoredAt(Granted, InForce);
         (await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage())).Should().BeOfType<NoContent>();
 
-        _caller.Patches.Should().HaveCount(2);
+        _writes.Should().HaveCount(2);
         _raiseActions.Should().BeEmpty();
         _raiseEngine.Calls.Should().BeEmpty();
     }

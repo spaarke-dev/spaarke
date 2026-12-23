@@ -3005,14 +3005,17 @@ public partial class RouteAuthorizationGuardTests
             + "(CloseOpenSignalsAsync, :361): a refused write returns before the closure (:351-358)."),
         new HandlerDecision("PATCH /api/ip/{table}/{id:guid}/key-fields", "ChangeKeyFieldsAsync", "IDataverseUserClient",
             new[] { "IpKeyFieldChange.ApplyAsync" },
-            "spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1): the shape is refused before any I/O (IpKeyFieldChange.cs:119 ParseChange, a closed set of key "
-            + "fields per table); the stored row is read AS THE CALLER through IDataverseUserClient (:154; a 403 or 404 is the one 404); the IP "
-            + "checks read the records the change names as the caller (:175, OwnedChildWrite.CallerDisplayRecords); the one write is the "
-            + "caller's own PATCH through IDataverseUserClient (:234), conditional on the version read, so Dataverse decides Write, Append "
+            "spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1): the shape is refused before any I/O (IpKeyFieldChange.cs:123 ParseChange, a closed set of key "
+            + "fields per table); the stored row is read AS THE CALLER through IDataverseUserClient (:207; a 403 or 404 is the one 404); for a right, "
+            + "before any rule, Write (and Append when a lookup is pointed at another record) is asked AS THE CALLER (:218 CallerWriteRefusalAsync, WhoAmI and RetrievePrincipalAccess "
+            + "under their token; denied, unknown and faulted are one 403), then the stored stage, lifecycle and closed reason are compared with the application's read of them "
+            + "(DEF-40 (c), :220 StoredStatusRefusalAsync, app-only read by primary key that reaches no rule and no answer; a difference is 500, a moved version 409, nothing written); the IP "
+            + "checks read the records the change names as the caller (:238, OwnedChildWrite.CallerDisplayRecords); the one write is the "
+            + "caller's own PATCH through IDataverseUserClient (:390), conditional on the version read, so Dataverse decides Write, Append "
             + "and AppendTo on the row and on every record it binds. Task 030: a right's FAMILY MOVE first asks AppendTo on the new "
             + "family AS THE CALLER (MoveFamilyAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync; a denial is the one 404) "
             + "before the ONE reparent (IRecordOwnershipResolver.ReparentAsync) decides the owner app-only and runs that same PATCH. B4: a new filing type on "
-            + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (IpKeyFieldChange.cs:280-286; "
+            + "a right in an active stage reads the new type's creating-action code AS THE CALLER and needs the base date it names (IpKeyFieldChange.cs:297-301; "
             + "400 ip_base_date_required, nothing written)."),
         new HandlerDecision("DELETE /api/ip/iprightlinks/{id:guid}", "DeleteLinkAsync", "IDataverseUserClient",
             new[] { "IpLinkChange.DeleteAsync" },
@@ -3024,35 +3027,39 @@ public partial class RouteAuthorizationGuardTests
             + "generic delete refuses the table (RecordTableRule.GenericDeleteOnlyRefused), so this is the only BFF path."),
         new HandlerDecision("PATCH /api/ip/rights/{id:guid}/stage", "ChangeStageAsync", "IDataverseUserClient",
             new[] { "IpStageChange.ApplyAsync" },
-            "spaarke-ip-module-r1 task 023 (FR-14; owner E1 typed change): the shape is refused before any I/O (IpStageChange.cs:161 ParseChange: the stage, "
-            + "the closed reason and the approval columns only; the lifecycle is refused by name); the stored right is read AS THE CALLER through "
-            + "IDataverseUserClient (IpStageChange.cs:173, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); the classification and status checks read the "
-            + "stage, closed-reason and linked records as the caller (IpStageChange.cs:187, OwnedChildWrite.CallerDisplayRecords); every move out of Planned (or from no stage into an active one) reads the filing type's creating-action code as the caller and needs the base date that code names (task 062, owner 2026-12-17; a failed read refuses); the acting user for the approval stamp is "
-            + "WhoAmI as the caller (IpStageChange.cs:247); the routine write is the caller's own PATCH through IDataverseUserClient (IpStageChange.cs:277), conditional on the version read, so Dataverse "
-            + "decides Write and Append on the right and on every record it binds. Task 023 criterion 4 slice B (owner option a; uac-r2 conditions): a NON-ROUTINE close "
-            + "(IpStageChange.cs:235, after every check above) is checked AS THE CALLER through CallerRecordAccessProbe (OBO RetrievePrincipalAccess, IpStageChange.cs:572: "
-            + "Write and Append on the right, AppendTo on the stage and closed reason; a denial is 403, an unknown answer 403 ip_close_access_unverified, nothing written), "
-            + "approval columns in its body are refused (:478), the acting person is WhoAmI as the caller (:500), and only then the writer identity (Spaarke Ontology "
-            + "Service, DecisionRecordWriter.CommitIpCloseAsync :522) sends the right's version-conditional update (the fixed NonRoutineCloseColumns, built server-side, "
-            + "BuildCloseUpdate :634) and the Decision Record's create in ONE ExecuteTransaction. Known limit: rights checked before the write can change in between. "
+            "spaarke-ip-module-r1 task 023 (FR-14; owner E1 typed change), as changed by DEF-40 (c) (uac-r2 rulings 2026-12-22): the shape is refused before any I/O "
+            + "(IpStageChange.cs:172 ParseChange: the stage, the closed reason and the approval columns only; the lifecycle is refused by name); the stored right is read AS THE CALLER "
+            + "through IDataverseUserClient (:183, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404; a stage with no readable lifecycle is 500, nothing written). Before any rule, "
+            + "Write and Append on the right are asked AS THE CALLER (:190 CallerOnRight.CheckRightAsync: WhoAmI under their token, then CallerRecordAccessProbe, OBO RetrievePrincipalAccess); "
+            + "once they are held, the same check compares the stored stage, lifecycle and closed reason with the application's read of them (IpKeyFieldChange.StoredStatusRefusalAsync, app-only read by "
+            + "primary key that reaches no rule and no answer; a difference is 500, a moved version 409, nothing written). "
+            + "The classification and status checks read the stage, closed-reason and linked records as the caller (:204, OwnedChildWrite.CallerDisplayRecords); every move out of Planned (or from no "
+            + "stage into an active one) reads the filing type's creating-action code as the caller and needs the base date that code names (task 062, owner 2026-12-17; a failed read refuses). "
+            + "Then AppendTo on every row the write names (stage, closed reason, approver) is asked AS THE CALLER (:277 CheckedWrite.CheckLookupsAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync). "
+            + "Denied, unknown and faulted are one 403 record_creation.denied, told apart in the log by code and ids; an approver the caller cannot name is a 404 that says so. Only then the "
+            + "APPLICATION writes, once: the fixed StageChangeColumns (IGenericEntityService.UpdateIfRowVersionMatchesAsync, :465 WriteStageAsync), conditional on the version read first. The write "
+            + "takes a CheckedWrite, which only the check can construct (IpStageChangeAppWriteGuardTests). A NON-ROUTINE close (:282) passes the same check and takes the same result; approval columns "
+            + "in its body are refused, and the writer identity (Spaarke Ontology Service, DecisionRecordWriter.CommitIpCloseAsync, :733) sends the right's version-conditional update (the fixed "
+            + "NonRoutineCloseColumns, built server-side, BuildCloseUpdate :798) and the Decision Record's create in ONE ExecuteTransaction. Known limit: rights checked before the write can change in between. "
             + "Task 062: after the committed move out of Planned, the creating Action (CONFIRMED) is written app-only as an sprk_event (a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser) and handed to the rules engine; a failure never changes this answer."),
         new HandlerDecision("PATCH /api/ip/rights/{id:guid}/base-date", "ChangeBaseDateAsync", "IDataverseUserClient",
             new[] { "IpBaseDateChange.ApplyAsync" },
-            "spaarke-ip-module-r1 B4 (owner rule 2026-12-17; uac-r2 option (b)): the shape is refused before any I/O (IpBaseDateChange.cs:84 ParseChange: sprk_filingdate "
+            "spaarke-ip-module-r1 B4 (owner rule 2026-12-17; uac-r2 option (b)): the shape is refused before any I/O (IpBaseDateChange.cs:85 ParseChange: sprk_filingdate "
             + "and sprk_nationalphaseentrydate only, each yyyy-MM-dd or null); the stored right is read AS THE CALLER through IDataverseUserClient "
-            + "(IpBaseDateChange.cs:137, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write on the right is asked AS THE CALLER through CallerRecordAccessProbe (OBO "
-            + "RetrievePrincipalAccess, IpBaseDateChange.cs:143 and :352, as the stage change's non-routine close asks it: a denial is 403, an unknown "
-            + "answer 500 ip_check_failed, nothing written); a clear of an active right's date reads its filing type's creating-action code AS THE CALLER "
-            + "(IpBaseDateChange.cs:150, IpStageChange.CallerBaseDateVerdictAsync) and refuses clearing the date the code needs (400 ip_base_date_required). "
-            + "B4 engine base-date sync (IpBaseDateChange.cs:172 ActionsToSyncAsync): when the change SETS the date the right's filing-type code names (the code read AS THE CALLER, "
-            + "IpStageChange.CallerCreatingActionCodeAsync) and the right has a creating Action, the Action is found only at 062's deterministic ids (:250 "
-            + "IpCreatingActionWriter.ActionIdOf, read app-only by primary key) and must pass 062's trust check (:305 IsAppWrittenActionOf: created by the application, not on a "
+            + "(IpBaseDateChange.cs:138, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write on the right is asked AS THE CALLER through CallerRecordAccessProbe (OBO "
+            + "RetrievePrincipalAccess, IpBaseDateChange.cs:144 and :357, as the stage change asks it: a denial is 403, an unknown "
+            + "answer 500 ip_check_failed, nothing written); the stored stage, lifecycle and closed reason are then compared with the application's read of them (DEF-40 (c), :148 "
+            + "IpKeyFieldChange.StoredStatusRefusalAsync; a difference is 500, a moved version 409, nothing written); a clear of an active right's date reads its filing type's creating-action code AS THE CALLER "
+            + "(IpBaseDateChange.cs:155, IpStageChange.CallerBaseDateVerdictAsync) and refuses clearing the date the code needs (400 ip_base_date_required). "
+            + "B4 engine base-date sync (IpBaseDateChange.cs:177 ActionsToSyncAsync): when the change SETS the date the right's filing-type code names (the code read AS THE CALLER, "
+            + "IpStageChange.CallerCreatingActionCodeAsync) and the right has a creating Action, the Action is found only at 062's deterministic ids (:255 "
+            + "IpCreatingActionWriter.ActionIdOf, read app-only by primary key) and must pass 062's trust check (:310 IsAppWrittenActionOf: created by the application, not on a "
             + "user's behalf, regarding this right), else 500 ip_check_failed with nothing written (a foreign row beside the real Action is skipped, with a Warning); no filing type is 400 ip_filing_type_required. Only then the application writes: the two date columns alone "
-            + "(IpBaseDateChange.cs:183, IGenericEntityService.UpdateIfRowVersionMatchesAsync), or, with an Action to keep in step, the right's version-conditional update and the "
-            + "Action's sprk_basedate alone (IpCreatingActionWriter.BaseDateUpdate, the same value, conditional on the Action's version read with the trust check) in ONE ExecuteTransaction (:190); either way conditional on the version read in this "
+            + "(IpBaseDateChange.cs:188, IGenericEntityService.UpdateIfRowVersionMatchesAsync), or, with an Action to keep in step, the right's version-conditional update and the "
+            + "Action's sprk_basedate alone (IpCreatingActionWriter.BaseDateUpdate, the same value, conditional on the Action's version read with the trust check) in ONE ExecuteTransaction (:195); either way conditional on the version read in this "
             + "request, so a stage change committed in between is a 409 with nothing written. The dates are not field-secured (IpBaseDateChangeFieldSecurityGuardTests); the "
             + "Action update's one caller is pinned (IpCreatingActionWriterGuardTests). Known limits: rights checked before the write can change in between; the rules engine is "
-            + "not told of a synced Action (Warning ip_base_date.engine_not_told, :213)."),
+            + "not told of a synced Action (Warning ip_base_date.engine_not_told, :218)."),
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (allowed-parents is credited by its record filter, so it has no entry) ----
         new HandlerDecision("GET /api/ip/lookups/offices", "OfficesAsync", "IDataverseUserClient", Array.Empty<string>(),
             "spaarke-ip-module-r1 task 028 (FR-19 step 3): the shape is refused before any I/O (IpLookupEndpoints.cs:188 ipType, filingType); the filing types and "
