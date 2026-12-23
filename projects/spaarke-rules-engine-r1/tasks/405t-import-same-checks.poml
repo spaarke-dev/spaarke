@@ -4,7 +4,7 @@
     <title>A release import asks the same validator as save and publish</title>
     <phase>1 Phase 1 execution (workstream D)</phase>
     <gate>405i in the base branch. A change of its own, one uac-r2 pass.</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>bff-api: decides which rules a release may bring in.</rigor-reason>
     <model-tier>opus</model-tier>

@@ -305,6 +305,10 @@ function Write-RulesImportResult {
     Write-Host "BundleFileId    : $($r.bundleFileId)"
     Write-Host "AppliedOn       : $($r.appliedOn)"
     Write-Host "HandlerFailures : $($r.handlerFailures)"
+    foreach ($f in @($r.findings | Where-Object { $_ })) {
+        # A server that sends no findings prints none. RuleKeys holds the first 20.
+        Write-Host "Finding         : $($f.code) x$($f.count) - $($f.summary) Rules: $(@($f.ruleKeys) -join ', ')" -ForegroundColor Yellow
+    }
     if ($r.status -eq 'pendingScan') {
         Write-Host 'The release is stored but not applied: the malware scan is still running. Post the same files again (-Import) to finish.' -ForegroundColor Yellow
         return 2

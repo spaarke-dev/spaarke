@@ -46,3 +46,7 @@ The validator's case table (`ValidatorCases`, `ReleaseCases`) is linked into Spr
 
 - `CheckRelease`: (1) the CLI's rule loop; (2) moved into the shared library, not copied; (3) publish and import must ask one method, or the two lists of checks drift.
 - `findings` on the import response: (1) the import response; (2) one field added to it; (3) an administrator must be told when a release holds uncited drafts.
+
+`scripts/rules/Import-RulesRelease.ps1` prints each finding that does not refuse the release.
+
+rework: none task 405t
