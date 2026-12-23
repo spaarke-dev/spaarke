@@ -22,11 +22,11 @@
 ## Review queue, in order
 1. **Rules 405b part 1**, b5a10e2ea5 (export `r405b`, `r405b.diff`): pass 1 running, then pass 2; 408b waits for it.
 2. **Rules 405c with IP PeriodStanding**, 37fcbddfa0 (contains IP 52ed27911a; export `r405cc`, `r405c-rules.diff`, `r405c-ip.diff`): two passes on this one head; start with DoNotRenewExecutionTests.RealStanding.cs.
-3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes; read the job logs first. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
+3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes (job logs read, clean). Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
 5. **Rules 405k**, 37fcbddfa0..c4406fc40d (`r405k.diff`, export still to make): one pass after 405c. Look at: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the two lower instruction levels in the fingerprint.
 - **Reader-first PR (rules, from master, coming):** one pass, goes ahead of the long reviews. It must be LIVE one build before the IP module (405c/f/k writers); afterwards rollback goes no further back than that build.
-- **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Checking #4463, #4480, #4443, #4437 (output of the background check).
+- **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Logs read and clean: #4463, #4480, #4443, #4437; only #4460 fails.
 
 ## Waiting for a peer (I check only the fix diff)
 - **ebilling #4460** (b304dcc364): both passes done, CHANGES: golden file not regenerated (test fails in CI too), the "same reads" test proves nothing, `Faulted` in the finance filter; check the diff only.

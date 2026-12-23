@@ -2882,3 +2882,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-22 onboarding 4d-2 (#4486) ready at c498025e5c with both rules; one pass, next free slot.
 - 2026-12-22 CI: the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests; a CI claim now needs the job log read. This corrects the green entry for #4460 at b304dcc364.
 - 2026-12-22 ebilling #4460 pass 2: CHANGES (golden file, one test, one older answer in the finance filter). Check the diff only.
+- 2026-12-22 CI job logs read for #4463, #4480, #4443 and #4437: no failing test. Build 96 was tested in full locally and does not depend on this.
