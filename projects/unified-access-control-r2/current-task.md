@@ -12,18 +12,16 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy and dev BFF setting change. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go (design decisions may be relayed). At most 2 agents; Opus; two passes for auth. Don't merge other sessions' PRs. |
 | **Owner go, given 2026-12-23** | "1. yes update permissions 2. yes deploy build 96 when ready". Both DONE. |
-| **NEXT ACTION** | Build 97: worktree `C:/wtdep97`, branch deploy/build97 = 677b7e8079 + master b52043428c; compile running in the background (`S/b97-unit.log`, `S/b97-arch.log`). Then ArchTests and the full unit suite in parts (the branch carries contracts-r2 work that is not on master, so master CI does not cover it), push the branch, ask the owner for the go with the exact SHA, BEFORE notices. |
+| **NEXT ACTION** | Build 97: worktree `C:/wtdep97`, branch deploy/build97 = 677b7e8079 + master b52043428c; one conflict resolved (FeatureRolePrivilegeGuardTests, both entries kept); compile and ArchTests in the background (`S/b97-*.log`). Then ArchTests and the full unit suite in parts (the branch carries contracts-r2 work that is not on master, so master CI does not cover it), push the branch, ask the owner for the go with the exact SHA, BEFORE notices. |
 | **Owner questions OPEN (repeat both in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
 ## Agents running (2 of 2; don't duplicate)
-- IP renewal history slice 2, pass 2 of 2 (92e7dceba8, copy `rhist2-p2`). Pass 1: CHANGES, two findings, already sent; send pass 2's list to local_81160a7a, then ONE new head, fix diff only.
-- Rules 405f, one pass (54c519af22, copy `r405f-p1`). Result to local_4d54f7e0.
+- Rules 405h slice 1, one pass (050baccce7, copy `r405h-p1`). Result to local_4d54f7e0.
+- Word-add-in 166 step 2, pass 1 of 2 (e35269b9a9, copy `r166b-p1`). Result to local_d857e298; then pass 2 (behaviour, tests).
 
 ## Review queue, in order
-2a. Word-add-in 166 step 2 (e35269b9a9, frozen, local branch, `r166b.diff` from master b52043428c, export to make): two passes. Look at: removals never wait; "nothing under it" versus "read nothing"; the metadata memo side effect; a process stop between the two points.
 3. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
-4. Rules 405h slice 1 (schema script; 55111128bc..050baccce7): one pass. Look at the single request without retry and the eight start conditions.
 5. IP unknown scope + office zone + lease renewal, head f5f37046ba (from c7362e2698; `rzone-lease.diff` from d40cc98243): one pass, waits for full suites and size on that head.
 6. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
 
@@ -32,6 +30,8 @@
 ## Waiting for a peer (I check only the fix diff)
 - Rules 405k (f179d53b73): fix round read, ten points met; one small commit to come (native completion under a decided row; open Tasks of a closed right or scope OFF), then AGREE.
 - Rules 405i + 405t (c487939c0b): 405t AGREE, 405i CHANGES (one finding), list sent; one new head.
+- IP history slice 2 (92e7dceba8): both passes done (pass 1 two findings, pass 2 AGREE), full list sent; one new head, fix diff only, then full suites and size.
+- Rules 405f (54c519af22): CHANGES, one finding (the plan must name the level and service start of a standing instruction); one new head.
 - Rules 405b part 1 (b5a10e2ea5): CHANGES sent, new head coming.
 - Rules 405n: rulings given; two passes on the pushed head.
 - IP: full unit run on the four merges (4894fb7cd5, pushed on their branch, not on master).
