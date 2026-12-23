@@ -7,6 +7,14 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-23 - PCF: one build and deploy procedure
+
+Root `CLAUDE.md` unchanged (0 bytes). Owner, 2026-12-23: "we need THE canonical approach".
+
+- **`pcf-deploy` is the only PCF procedure.** Three documents each held a full procedure and disagreed in nine places (bundle size, version locations, import command, `pac pcf push`, schema names, copy paths).
+- **`dataverse-deploy`** holds no PCF steps any more (795 to 294 lines; removed from the skill-length baseline). **`docs/guides/PCF-DEPLOYMENT-GUIDE.md`** is reference material only; its rules and nine-step workflow are gone, and the platform-library section moved there.
+- **Corrected against the 19 controls:** expected bundle size is the control's committed bundle (13 KB to 1.2 MB in the repo, not "400-600 KB"); the Solution copy of `ControlManifest.xml` is never hand-edited; a table gives each control's manifest location and solution name; Custom Page differences, orphaned-control and empty-solution fixes are in the skill.
+- Guides that told readers to run `pac pcf push` or carried their own steps now point to the skill. Enforced by: the `pac pcf push` permission rule (PR 4537); prose for the rest. Not verified by a real deploy.
 ###### 2026-12-23 - Release coordinator; master check at push, PR and merge
 
 Root `CLAUDE.md` +385 bytes (§6: the last sentence now names the release coordinator).
