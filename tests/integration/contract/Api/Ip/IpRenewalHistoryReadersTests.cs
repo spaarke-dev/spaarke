@@ -47,7 +47,7 @@ public sealed class IpRenewalHistoryReadersTests
     {
         var read = await Source(scenario).ReadAsync(right ?? Right, Now, FactCaller.ForBackgroundRun());
         read.Status.Should().Be(IpFactReadStatus.Found);
-        IpFactDocument.Read(read.Document!.Value).ContractVersion.Should().Be("1.7.0", "the engine's reader reads it");
+        IpFactDocument.Read(read.Document!.Value).ContractVersion.Should().Be("1.8.0", "the engine's reader reads it");
         return read.Document!.Value;
     }
 

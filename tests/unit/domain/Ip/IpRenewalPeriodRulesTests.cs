@@ -174,20 +174,22 @@ public class IpRenewalPeriodRulesTests
     // =====================================================================================
 
     [Theory]
-    [InlineData(null, null, false)]
-    [InlineData(IpFactCodes.RenewalScopeEngineManaged, null, false)]
-    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, null, false)]
-    [InlineData(IpFactCodes.RenewalScopeOff, null, true)]
-    [InlineData(null, IpFactCodes.RenewalScopeOff, true)]
-    [InlineData(IpFactCodes.RenewalScopeEngineManaged, IpFactCodes.RenewalScopeOff, false)] // the right wins over the family
-    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, IpFactCodes.RenewalScopeOff, false)]
-    [InlineData(IpFactCodes.RenewalScopeOff, IpFactCodes.RenewalScopeEngineManaged, true)]
-    [InlineData(123456789L, null, true)] // an unknown value is Off
-    [InlineData(null, 123456789L, true)]
-    [InlineData(IpFactCodes.RenewalScopeEngineManaged, 123456789L, false)]
-    public void TheScope_IsResolvedRightThenFamily_AndOnlyOffRefuses(long? right, long? family, bool refused)
+    [InlineData(null, null, null)]
+    [InlineData(IpFactCodes.RenewalScopeEngineManaged, null, null)]
+    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, null, null)]
+    [InlineData(IpFactCodes.RenewalScopeOff, null, "ip_renewal.scope_off")]
+    [InlineData(null, IpFactCodes.RenewalScopeOff, "ip_renewal.scope_off")]
+    [InlineData(IpFactCodes.RenewalScopeEngineManaged, IpFactCodes.RenewalScopeOff, null)] // the right wins over the family
+    [InlineData(IpFactCodes.RenewalScopeMonitorOnly, IpFactCodes.RenewalScopeOff, null)]
+    [InlineData(IpFactCodes.RenewalScopeOff, IpFactCodes.RenewalScopeEngineManaged, "ip_renewal.scope_off")]
+    [InlineData(123456789L, null, "ip_renewal.scope_unknown")]
+    [InlineData(123456789L, IpFactCodes.RenewalScopeEngineManaged, "ip_renewal.scope_unknown")] // it never falls through
+    [InlineData(null, 123456789L, "ip_renewal.scope_unknown")]
+    [InlineData(IpFactCodes.RenewalScopeEngineManaged, 123456789L, null)]
+    [InlineData(IpFactCodes.RenewalScopeUnknown, null, "ip_renewal.scope_unknown")]
+    public void TheScope_IsResolvedRightThenFamily_AndOffAndUnknownRefuse_EachWithItsOwnCode(long? right, long? family, string? code)
     {
-        IpRenewalPeriodRules.ScopeProblem(right, family).Should().Be(refused ? "ip_renewal.scope_off" : null);
+        IpRenewalPeriodRules.ScopeProblem(right, family).Should().Be(code);
     }
 
     // =====================================================================================

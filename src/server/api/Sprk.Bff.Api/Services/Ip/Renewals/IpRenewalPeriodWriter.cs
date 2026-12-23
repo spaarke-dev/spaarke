@@ -147,7 +147,8 @@ internal abstract record IpRenewalWouldCreate
 /// is never rewritten for a zone (<see cref="IpRenewalPeriodRules.OfficeZoneMatches"/>). W5 reads it (<c>IpRenewalDecisionRow.OfficeZoneId</c>).</para>
 /// <para><b>Provider scope (task 064h).</b> Under the lease, after the right is reloaded, a resolved provider scope of Off (the right's own, else its
 /// family's, else Engine-managed: <see cref="IpFactCodes.ResolveRenewalScope"/>, read through W5's <see cref="IpRenewalDecisionWriter.StandingFactsAsync"/>)
-/// is refused, final, <see cref="IpRenewalPeriodRules.ScopeOffCode"/>: nothing is written, on every path. Engine-managed and Monitor only write.</para>
+/// is refused, final, <see cref="IpRenewalPeriodRules.ScopeOffCode"/>, and a value this code does not know is, with
+/// <see cref="IpRenewalPeriodRules.ScopeUnknownCode"/>: nothing is written, on every path. Engine-managed and Monitor only write.</para>
 /// <para><b>Closed right (task 064h).</b> A right whose lifecycle is Closed (<c>sprk_lifecycle</c>, <see cref="IpStatusRules.ClosedLifecycle"/>) takes no
 /// period: refused, final, <see cref="IpRenewalPeriodRules.RightClosedCode"/>, on every path (a new period, an update, a re-send). The
 /// judgement is on the lifecycle only; an inactive right is still <see cref="IpRenewalPeriodRules.RightUnavailableCode"/>.</para>
@@ -465,7 +466,7 @@ internal sealed class IpRenewalPeriodWriter
         if (RightProblem(right) is { } rightProblem)
             return Judgement.Refuse(rightProblem);
 
-        // Task 064h: provider scope Off (the right's own, else its family's) writes nothing: final. Read as the application, from W5's one read.
+        // Task 064h: provider scope Off or unknown (the right's own, else its family's) writes nothing: final. Read as the application, from W5's one read.
         var scopes = await _decisions.StandingFactsAsync(period.RightId, ct).ConfigureAwait(false);
         if (IpRenewalPeriodRules.ScopeProblem(scopes.RightScope, scopes.FamilyScope) is { } scopeProblem)
             return Judgement.Refuse(scopeProblem);

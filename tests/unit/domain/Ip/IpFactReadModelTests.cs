@@ -36,7 +36,7 @@ public class IpFactReadModelTests
     {
         var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20");
 
-        doc["contractVersion"]!.GetValue<string>().Should().Be("1.7.0");
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.8.0");
         doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
         doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
         At(doc, "filingType.code").Should().Be("US-PAT-NS");
@@ -227,7 +227,7 @@ public class IpFactReadModelTests
             "family", "numbers", "planning", "renewalInstruction", "renewalScope", "renewal", "linksPending");
         var element = JsonSerializer.SerializeToElement(doc);
         var read = IpFactDocument.Read(element);
-        read.ContractVersion.Should().Be("1.7.0");
+        read.ContractVersion.Should().Be("1.8.0");
         read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
         read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
         read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
@@ -566,7 +566,7 @@ public class IpFactReadModelTests
 
         var read = IpFactDocument.Read(JsonSerializer.SerializeToElement(doc));
 
-        read.ContractVersion.Should().Be("1.7.0");
+        read.ContractVersion.Should().Be("1.8.0");
         string Text(string name) => read.Facts.TryGet(name, out var v) ? v.Text ?? "<null>" : "<missing>";
         Text("asset.renewalInstruction.code").Should().Be("PAY_AUTO");
         Text("asset.renewalInstruction.belowFromPeriod.code").Should().Be("DO_NOT_RENEW");
@@ -584,26 +584,28 @@ public class IpFactReadModelTests
 
     private const long EngineManaged = IpFactCodes.RenewalScopeEngineManaged, MonitorOnly = IpFactCodes.RenewalScopeMonitorOnly, Off = IpFactCodes.RenewalScopeOff;
 
-    [Theory]
-    [InlineData(null, null, "ENGINE_MANAGED", "DEFAULT")]
-    [InlineData(EngineManaged, null, "ENGINE_MANAGED", "RIGHT")]
-    [InlineData(MonitorOnly, null, "MONITOR_ONLY", "RIGHT")]
-    [InlineData(Off, null, "OFF", "RIGHT")]
-    [InlineData(null, EngineManaged, "ENGINE_MANAGED", "FAMILY")]
-    [InlineData(null, MonitorOnly, "MONITOR_ONLY", "FAMILY")]
-    [InlineData(null, Off, "OFF", "FAMILY")]
-    [InlineData(EngineManaged, Off, "ENGINE_MANAGED", "RIGHT")] // the right wins over the family
-    [InlineData(MonitorOnly, Off, "MONITOR_ONLY", "RIGHT")]
-    [InlineData(Off, EngineManaged, "OFF", "RIGHT")]
-    [InlineData(123456789L, null, "OFF", "RIGHT")] // an unknown value fails closed, and says where it came from
-    [InlineData(null, 123456789L, "OFF", "FAMILY")]
-    [InlineData(EngineManaged, 123456789L, "ENGINE_MANAGED", "RIGHT")]
-    public void RenewalScope_ResolvesRight_ThenFamily_ThenEngineManaged_AndAnUnknownValueIsOff(long? right, long? family, string code, string source)
-    {
-        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightScope: right, familyScope: family);
+    public static TheoryData<string> ScopeCases => new(Shared.Ip.IpRenewalScopeCases.All.Select(c => c.Id));
 
-        (At(doc, "renewalScope.code"), At(doc, "renewalScope.source")).Should().Be((code, source));
+    /// <summary>The shared cases (<c>tests/fixtures/ip-renewal-scope/cases.json</c>), which the rules engine reads too.</summary>
+    [Theory]
+    [MemberData(nameof(ScopeCases))]
+    public void RenewalScope_IsTheSharedCasesAnswer(string id)
+    {
+        var c = Shared.Ip.IpRenewalScopeCases.All.Single(x => x.Id == id);
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightScope: c.StoredRight, familyScope: c.StoredFamily);
+
+        (At(doc, "renewalScope.code"), At(doc, "renewalScope.source")).Should().Be((c.Code, c.Source));
         doc["renewalScope"]!.AsObject().Select(p => p.Key).Should().Equal("code", "source");
+    }
+
+    [Fact]
+    public void TheSharedScopeCases_HoldAnUnknownValueThatDecides_AndOneThatDoesNot()
+    {
+        var cases = Shared.Ip.IpRenewalScopeCases.All;
+
+        cases.Select(c => c.Id).Should().OnlyHaveUniqueItems();
+        cases.Where(c => c.Code == "UNKNOWN").Select(c => c.Source).Distinct().Should().BeEquivalentTo("RIGHT", "FAMILY");
+        cases.Should().Contain(c => c.Family == "UNKNOWN" && c.Code != "UNKNOWN");
     }
 
     [Fact]
@@ -616,7 +618,12 @@ public class IpFactReadModelTests
                 var doc = Fixtures.Build("patent-family.json", "pat-ep-up", rightScope: right, familyScope: family);
 
                 At(doc, "renewalScope.code").Should().Be(IpFactCodes.RenewalScopeCode(IpFactCodes.ResolveRenewalScope(right, family)), $"{right}/{family}");
-                (At(doc, "renewalScope.code") == "OFF").Should().Be(IpRenewalPeriodRules.ScopeProblem(right, family) is not null, "W3 refuses exactly the Off the document names");
+                IpRenewalPeriodRules.ScopeProblem(right, family).Should().Be(At(doc, "renewalScope.code") switch
+                {
+                    "OFF" => "ip_renewal.scope_off",
+                    "UNKNOWN" => "ip_renewal.scope_unknown",
+                    _ => null,
+                }, "W3 and W5 refuse exactly what the document names");
             }
         }
     }

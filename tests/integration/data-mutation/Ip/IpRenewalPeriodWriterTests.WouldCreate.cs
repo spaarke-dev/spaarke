@@ -51,6 +51,7 @@ public sealed partial class IpRenewalPeriodWriterTests
             t.SetScope(IpFactCodes.RenewalScopeOff, null);
         }),
         ["scope off"] = new(IpRenewalPeriodRules.ScopeOffCode, IpRenewalSamples.Period(4), t => t.SetScope(null, IpFactCodes.RenewalScopeOff)),
+        ["scope unknown"] = new(IpRenewalPeriodRules.ScopeUnknownCode, IpRenewalSamples.Period(4), t => t.SetScope(ScopeUnknown, null)),
         ["scope off, before a foreign row"] = new(IpRenewalPeriodRules.ScopeOffCode, IpRenewalSamples.Period(4), t =>
         {
             t.SetScope(IpFactCodes.RenewalScopeOff, null);

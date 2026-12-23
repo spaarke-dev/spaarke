@@ -106,6 +106,10 @@ internal static class IpRenewalPeriodRules
     /// (<see cref="IpRenewalDecisionRules.ScopeOffCode"/>).</summary>
     internal const string ScopeOffCode = IpRenewalDecisionRules.ScopeOffCode;
 
+    /// <summary>Final (contract 1.8.0): the right's provider scope is a value this code does not know, so no period is written. W5's code, one
+    /// spelling (<see cref="IpRenewalDecisionRules.ScopeUnknownCode"/>).</summary>
+    internal const string ScopeUnknownCode = IpRenewalDecisionRules.ScopeUnknownCode;
+
     /// <summary>The right does not exist, is not active, or is not an IP right (one generic answer).</summary>
     internal const string RightUnavailableCode = "ip_renewal.right_unavailable";
 
@@ -184,13 +188,13 @@ internal static class IpRenewalPeriodRules
         code is null ? null : BasisKinds.TryGetValue(code, out var value) ? value : throw new ArgumentOutOfRangeException(nameof(code));
 
     /// <summary>
-    /// Task 064h: <see cref="ScopeOffCode"/> when the right's provider scope resolves to Off, else null. The scope is resolved by THE one helper,
-    /// as W5 does (<see cref="IpFactCodes.ResolveRenewalScope"/>): the right's own value, else its family's, else Engine-managed; an unknown
-    /// value counts as Off (fail closed). Engine-managed and Monitor only both write: Monitor only still records the period, it only decides
+    /// Task 064h: <see cref="ScopeOffCode"/> when the right's provider scope resolves to Off, <see cref="ScopeUnknownCode"/> when it is a value
+    /// this code does not know, else null: W5's one answer (<see cref="IpRenewalDecisionRules.ScopeProblem"/>), over the right's own value, else
+    /// its family's, else Engine-managed. Engine-managed and Monitor only both write: Monitor only still records the period, it only decides
     /// nothing (W5) and plans no instruction Task (the engine).
     /// </summary>
     internal static string? ScopeProblem(long? rightScope, long? familyScope) =>
-        IpFactCodes.ResolveRenewalScope(rightScope, familyScope) == IpFactCodes.RenewalScopeOff ? ScopeOffCode : null;
+        IpRenewalDecisionRules.ScopeProblem(rightScope, familyScope);
 
     /// <summary>The refusal code for a payload W3 cannot write, or null.</summary>
     internal static string? ShapeProblem(IpRenewalPeriod period)

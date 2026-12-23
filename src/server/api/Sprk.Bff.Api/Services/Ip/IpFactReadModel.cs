@@ -7,7 +7,7 @@ using Sprk.Bff.Api.Services.Ip.Renewals;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.7.0): the IP fact read model. Builds the
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.8.0): the IP fact read model. Builds the
 /// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
 /// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
 /// </summary>
@@ -40,7 +40,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal static class IpFactReadModel
 {
     /// <summary>The contract version this builder emits.</summary>
-    internal const string ContractVersion = "1.7.0";
+    internal const string ContractVersion = "1.8.0";
 
     private const int MaxChainDepth = 25;
 
@@ -171,7 +171,7 @@ internal static class IpFactReadModel
                 ["targetFilingDate"] = Date(right.TargetFilingDate),
             },
             ["renewalInstruction"] = InstructionNode(InstructionChainOf(world)),
-            ["renewalScope"] = RenewalScope(right, family),
+            ["renewalScope"] = RenewalScopeNode(world),
         };
 
         var unavailable = new JsonArray();
@@ -429,14 +429,24 @@ internal static class IpFactReadModel
 
     /// <summary>
     /// Task 064h (contract 1.5.0, 1.12): the resolved provider scope, <c>{ code, source }</c>, from THE one helper W3 and W5 use
-    /// (<see cref="IpFactCodes.ResolveRenewalScope"/>): the right's own value, else its family's, else Engine-managed (<c>DEFAULT</c>). An unknown
-    /// option value is <c>OFF</c> (fail closed), with the source that supplied it.
+    /// (<see cref="IpFactCodes.ResolveRenewalScope"/>): the right's own value, else its family's, else Engine-managed (<c>DEFAULT</c>). An option
+    /// value this code does not know is <c>UNKNOWN</c> (contract 1.8.0), with the level that holds it.
     /// </summary>
-    private static JsonObject RenewalScope(IpFactRight right, IpFactFamily? family) => new()
+    private static JsonObject RenewalScopeNode(IpFactWorld world)
     {
-        ["code"] = IpFactCodes.RenewalScopeCode(IpFactCodes.ResolveRenewalScope(right.RenewalScope, family?.RenewalScope)),
-        ["source"] = right.RenewalScope is not null ? "RIGHT" : family?.RenewalScope is not null ? "FAMILY" : "DEFAULT",
-    };
+        var (code, source) = RenewalScopeOf(world);
+        return new JsonObject { ["code"] = code, ["source"] = source };
+    }
+
+    /// <summary>The provider scope of the document's right as resolved: what the document gives, and what its reader logs about it.</summary>
+    internal static (string Code, string Source) RenewalScopeOf(IpFactWorld world)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        var right = world.Subject.RenewalScope;
+        var family = world.Subject.FamilyId is { } familyId ? world.Families.GetValueOrDefault(familyId)?.RenewalScope : null;
+        return (IpFactCodes.RenewalScopeCode(IpFactCodes.ResolveRenewalScope(right, family)),
+            right is not null ? "RIGHT" : family is not null ? "FAMILY" : "DEFAULT");
+    }
 
     /// <summary>The right's own renewal state (contract 1.3.0), of the series that renews the right as a whole: a design item's rows change nothing
     /// here. Null when no row of it counts.</summary>
@@ -876,25 +886,34 @@ internal static class IpFactCodes
     internal const long RenewalScopeMonitorOnly = 659490001;
     internal const long RenewalScopeOff = 659490002;
 
+    /// <summary>What <see cref="ResolveRenewalScope"/> answers for an option value this code does not know. Never a stored value.</summary>
+    internal const long RenewalScopeUnknown = -1;
+
+    /// <summary>The contract code of <see cref="RenewalScopeUnknown"/> (1.8.0): the engine plans nothing and tells a person.</summary>
+    internal const string RenewalScopeUnknownCode = "UNKNOWN";
+
     /// <summary>
     /// Task 064a (uac-r2 U8(b): ONE resolved value from one helper; owner O4): the renewal scope of a right, its own value over its family's,
     /// then Engine-managed. W5's standing path reads it now (owner O5); task 064c's fact document and W3's Off refusal are to read it here too.
-    /// An unknown option value is treated as Off (fail closed: nothing is decided on a value this code does not know).
+    /// An option value this code does not know, at the level that decides, is <see cref="RenewalScopeUnknown"/>: it never falls through to the
+    /// family, and nothing is written or decided on it.
     /// </summary>
     internal static long ResolveRenewalScope(long? right, long? family) => (right ?? family) switch
     {
         null => RenewalScopeEngineManaged,
         RenewalScopeEngineManaged => RenewalScopeEngineManaged,
         RenewalScopeMonitorOnly => RenewalScopeMonitorOnly,
-        _ => RenewalScopeOff,
+        RenewalScopeOff => RenewalScopeOff,
+        _ => RenewalScopeUnknown,
     };
 
-    /// <summary>Task 064h: the contract code of a resolved renewal scope (<see cref="ResolveRenewalScope"/> returns one of the three known values).</summary>
+    /// <summary>Task 064h: the contract code of a resolved renewal scope (<see cref="ResolveRenewalScope"/> returns one of the three known values, or unknown).</summary>
     internal static string RenewalScopeCode(long resolved) => resolved switch
     {
         RenewalScopeEngineManaged => "ENGINE_MANAGED",
         RenewalScopeMonitorOnly => "MONITOR_ONLY",
-        _ => "OFF",
+        RenewalScopeOff => "OFF",
+        _ => RenewalScopeUnknownCode,
     };
 
     // Renewal outcome (sprk_iprenewal.sprk_outcome, local choice): Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold.

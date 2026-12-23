@@ -431,7 +431,15 @@ internal sealed class IpFactSource : IIpFactSource
             "IP facts read | RightId: {RightId} | Caller: {CallerKind} | Links: {Links} | Classes: {Classes} | DesignItems: {DesignItems} | LinksPending: {LinksPending}",
             rightId, userSystemUserId is null ? "background" : "user", links.Count, classes.Count, designItems.Count, linksPending);
         LogUnknownInstruction(rightId, IpFactReadModel.InstructionChainOf(world));
+        LogUnknownScope(rightId, IpFactReadModel.RenewalScopeOf(world));
         return IpFactReadResult.Found(IpFactReadModel.ToElement(IpFactReadModel.Build(world, asOf)));
+    }
+
+    /// <summary>One warning for a document that gives a provider scope this code does not know; ids and codes only.</summary>
+    private void LogUnknownScope(Guid rightId, (string Code, string Source) scope)
+    {
+        if (scope.Code == IpFactCodes.RenewalScopeUnknownCode)
+            _logger.LogWarning("IP facts: renewal scope | RightId: {RightId} | Code: {Code} | Source: {Source}", rightId, scope.Code, scope.Source);
     }
 
     /// <summary>One warning for a document that gives an instruction this code does not know, naming every level that holds one; ids and codes only.</summary>

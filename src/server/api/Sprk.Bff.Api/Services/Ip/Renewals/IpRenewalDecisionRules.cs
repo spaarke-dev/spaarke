@@ -239,6 +239,10 @@ internal static class IpRenewalDecisionRules
     /// <summary>Final (standing path): the right's resolved renewal scope is Off, so nothing is decided for it.</summary>
     internal const string ScopeOffCode = "ip_renewal.scope_off";
 
+    /// <summary>Final (contract 1.8.0; W3 and the standing path): the level that decides the right's renewal scope holds an option value this
+    /// code does not know, so nothing is written or decided. Not Off, which a person chose: a person has to be told.</summary>
+    internal const string ScopeUnknownCode = "ip_renewal.scope_unknown";
+
     /// <summary>
     /// The coded, counted Warning (uac-r2 condition 3) when the standing path wrote its Decision Record and the row was then refused or could not
     /// be written: the record stays (append-only) and is ignored, because every consumer (064f's sweep) requires the row and the record together;
@@ -424,8 +428,20 @@ internal static class IpRenewalDecisionRules
     }
 
     /// <summary>
+    /// The code a right's resolved provider scope refuses with (<see cref="IpFactCodes.ResolveRenewalScope"/>): <see cref="ScopeOffCode"/>,
+    /// <see cref="ScopeUnknownCode"/>, or null for Engine-managed and Monitor only. W3 and the standing path ask it.
+    /// </summary>
+    internal static string? ScopeProblem(long? rightScope, long? familyScope) =>
+        IpFactCodes.ResolveRenewalScope(rightScope, familyScope) switch
+        {
+            IpFactCodes.RenewalScopeEngineManaged or IpFactCodes.RenewalScopeMonitorOnly => null,
+            IpFactCodes.RenewalScopeOff => ScopeOffCode,
+            _ => ScopeUnknownCode,
+        };
+
+    /// <summary>
     /// What the right's stored data decides for <paramref name="period"/> (task-064-notes.md §1; owner O1, O2, O5; uac-r2 condition 3): the scope
-    /// first (<see cref="IpFactCodes.ResolveRenewalScope"/>: Off refuses, Monitor only decides nothing), then the instruction resolved right,
+    /// first (<see cref="IpFactCodes.ResolveRenewalScope"/>: Off and an unknown value refuse, each with its own code; Monitor only decides nothing), then the instruction resolved right,
     /// procedural parent, family, by <see cref="IpFactCodes.InstructionFor"/> (task 064c-1: the one resolver the fact document uses): the first
     /// level whose instruction applies to the period. Before a level's from-period the period is the next level up's (contract 1.6.0, §1.12),
     /// and ASK when no level above holds an instruction. Only PAY_AUTO and DO_NOT_RENEW decide; ASK, PAID_OTHER_CHANNEL (owner O2)
@@ -436,10 +452,9 @@ internal static class IpRenewalDecisionRules
     internal static IpRenewalStandingDerivation StandingDecisionOf(IpRenewalStandingFacts facts, int period, DateOnly? dueDate)
     {
         ArgumentNullException.ThrowIfNull(facts);
-        var scope = IpFactCodes.ResolveRenewalScope(facts.RightScope, facts.FamilyScope);
-        if (scope == IpFactCodes.RenewalScopeOff)
-            return new(null, null, ScopeOffCode);
-        if (scope == IpFactCodes.RenewalScopeMonitorOnly)
+        if (ScopeProblem(facts.RightScope, facts.FamilyScope) is { } scopeProblem)
+            return new(null, null, scopeProblem);
+        if (IpFactCodes.ResolveRenewalScope(facts.RightScope, facts.FamilyScope) == IpFactCodes.RenewalScopeMonitorOnly)
             return new(null, null, NoStandingDecisionCode);
 
         var resolved = IpFactCodes.InstructionFor(facts.InstructionLevels, period);
