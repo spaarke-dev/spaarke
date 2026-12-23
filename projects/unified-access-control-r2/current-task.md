@@ -16,8 +16,9 @@
 | **Owner questions OPEN (repeat both in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (0 of 2; don't duplicate)
-- None. Rules 405n part 1: both passes done, CHANGES sent (b673e8e57a); one fix commit comes, I read only its diff, then AGREE with full ArchTests, size and Linux hashes.
+## Agents running (1 of 2; don't duplicate)
+- Ebilling PR #4506 (ISS-083) at 15fdecd24c, one pass (export `pr4506`, copy `pr4506-p1`); result to local_30cf05b5.
+- Not an agent: rules 405n part 1: both passes done, CHANGES sent (b673e8e57a); one fix commit comes, I read only its diff, then AGREE with full ArchTests, size and Linux hashes.
 
 ## Review queue, in order
 1. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
