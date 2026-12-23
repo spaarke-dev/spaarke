@@ -10,6 +10,22 @@ Owner, 2026-12-22: "yes fix slow save/Change"; "yes remove save again" (emails o
 
 The calls run one after another. Over 24 h the fastest 5% of Dataverse calls took 78 ms and the median about 87 ms.
 
+## Measured on build 97 (2026-12-23, owner's go; one test email, three Changes, one document)
+Server times. Client times are about 0.4 s more. Build 97 holds task 165 and task 166 step 1, not step 2.
+
+| Request | Operation id | Time | Dataverse calls |
+|---|---|---|---|
+| POST /api/office/save (new capture) | bb38c95d4a59d2505109f620ca1d37d8 | 16.5 s (was 21.8) | 64 (was 129) |
+| PATCH filing, move 1 | a04eafb58994914c97613fc5984b37a5 | 22.4 s (was 28.2) | 239 (was 264) |
+| PATCH filing, move 2 | 0ab708f9a33e805a270d1587a8302b7f | 19.2 s | 238 |
+| PATCH filing, move 3 | 240e248ce5fe5e992d680718760a0730 | 19.8 s | 238 |
+| PATCH filing, confirm after a move | ba2e456de9583c804cf76372fe396689 | 1.4 s | 15 |
+
+- Enrichment left the request as designed. The save includes one GrantAccess call of 3.1 s; its median that day was 0.14 s, so a usual save is about 13.6 s (estimate, one sample).
+- The largest part left in the save is the AI classification in the association ladder: 3.0 s, plus 0.45 s to prepare it, run although the user had picked the matter. The rest is about 60 Dataverse calls one after another.
+- The two emails differ in size and content, so the save comparison is indicative only.
+- Left on dev: the test email (subject "TEST word-add-in timing 2026-12-23"), its document, its thread and one unassigned review item, all on MAT-000122.
+
 ## Causes
 1. **Distance (both).** The BFF runs in West US 2. Dataverse resolves to `bn1--namcrmlivesg711`, which reads as a Virginia datacentre (inferred from the name, not confirmed). The 78 ms floor fits that. OpenAI and Service Bus are in East US; Search, Redis and Document Intelligence are in West US 2. Moving the BFF is an owner/infrastructure decision, not part of 165 or 166.
 2. **Save waits for enrichment.** `EmailUploadCaptureService` awaits `EnrichAsync` before the file is stored: 14:53:27.6 to 14:53:38.0 = **10.4 s of 21.8 s** (two of the three gpt-4o-mini calls, proposals, task, notifications). The rest: association ladder 4.1 s (needed: it decides C's status, which decides the filing), C + thread 3.5 s, store and record 3.2 s.

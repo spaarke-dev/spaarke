@@ -8,10 +8,10 @@
 |-------|-------|
 | **Tasks** | 164 (remove email "Save again"), 165 (save enrichment to a background job), 166 (fewer Dataverse calls on Change) |
 | **Status** | All merged. 164 live on the dev add-in site (#4467). 165 (#4462) live on dev since build 96. 166 step 1 (#4488) live on dev in build 97 (edd015abb0, 2026-12-23T13:13:26Z, gate PASSED per uac-r2). 166 step 2 merged 2026-12-23 (#4515, merge commit 27419ebfea), not deployed: goes into build 98 |
-| **Next Action** | Wait for the owner: may I save one test email on dev, signed in, and change its matter three times on build 97 (and again on 98)? "Yes both merges" (2026-12-23) covered merging only. If yes: compare with 21.8 s (save) and 28.2 s / 264 calls (Change), send uac-r2 the email id and counts. After build 98 is LIVE (uac-r2 tells us; owner's go there), time Change again |
+| **Next Action** | Build 97 timed 2026-12-23: save 16.5 s (was 21.8), Change 19.2-22.4 s (was 28.2); table in `notes/164-166-slow-save-and-change.md`. Wait for build 98 (166 step 2), then time Change again with a new go. Owner to pick: skip or defer the 3 s AI classification when the user already picked the record; Change finishing part of its work after "done" |
 
 ## Lanes
-- **165** — merged (4bddecfae8), live on dev. Owed: time a new email save (was 21.8 s), with the owner's go.
+- **165** — merged, live on dev, timed (16.5 s, was 21.8 s).
 - **164** — merged (6cca022eba), confirmed live on the dev site 2026-12-22. Owed: the owner's Outlook check.
 - **166 step 1** — merged (#4488), live on dev in build 97. Five rare hand-ons untested: #4485 (ISS-055). Pinned read counts: if they change after the IP module lands, check the extra reads are the new lookups before updating them.
 - **166 step 2** — merged (#4515, 27419ebfea) for build 98. Trial merge with master df2e6583fb: 4,301 closest BFF tests and 3,638 ArchTests passed. Rulings, inventory, results: `word-add-in-166-call-inventory.md` in the session group's shared notes folder (kept out of the public repo).

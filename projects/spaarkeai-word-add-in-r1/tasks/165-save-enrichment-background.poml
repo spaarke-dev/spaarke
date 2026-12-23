@@ -44,7 +44,7 @@
   </acceptance-criteria>
   <escalation><trigger>The envelope cannot be rebuilt from stored data with the same content, or the payload would have to carry email content.</trigger></escalation>
   <notes>
-    Merged 2026-12-22 (PR #4462, 4bddecfae8) on the owner's go. Not deployed; the time saved is not measured yet.
+    Merged 2026-12-22 (PR #4462, 4bddecfae8) on the owner's go. Live on dev since build 96; timed on build 97: 16.5 s (was 21.8 s).
     Built by extending CommunicationPostSendJobHandler with a CapturedIncoming payload flag; enrichment of a saved email starts at most once (marker :enrich-started, Warning event 50427).
     Known limits: host death during enrichment leaves later steps undone (Warning only); a lost cache marker with no review row can repeat a task and its notifications.
     Filed: #4448 (HTML body missing on rebuild), #4451 (customer staging slot takes queue jobs; check before a stamp takes this build).
