@@ -107,6 +107,24 @@ public sealed partial class DecisionCommitServiceTests
         facts["followOns"]!.ToJsonString().Should().Be("[{}]");
     }
 
+    [Theory(DisplayName = "4478: a recorded decision with no next step still names only what the narrowed caller wrote")]
+    [MemberData(nameof(NarrowedOnBothSurfaces))]
+    public async Task Answer_RecordedWithNoNextStep_ANarrowedCaller_IsGivenOnlyItsOwnWrites(string caller, string surface)
+    {
+        // No follow-on and no text: the step's written records are all there is to narrow.
+        var rig = new Rig { Reader = new(caller) };
+
+        var body = (await AnswerAsync(surface, rig, PathBReview(inquiry: false, todo: false))).Body;
+
+        rig.Records.Should().ContainSingle();
+        AssertNarrowed(body);
+        var facts = Facts(surface, body);
+        facts["decisionRecordId"]!.GetValue<Guid>().Should().Be(RecordId);
+        facts["followOns"]!.AsArray().Should().BeEmpty();
+        facts["steps"]!.AsArray().Should().ContainSingle()
+            .Which!["written"]!.ToJsonString().Should().Be($$"""[{},{"entity":"sprk_budget","id":"{{Budget:D}}"}]""");
+    }
+
     [Theory(DisplayName = "4478 must-not-fire: an internal caller is given every record, and no writer mark")]
     [InlineData("rest")]
     [InlineData("mcp")]
@@ -371,6 +389,53 @@ public sealed partial class DecisionCommitServiceTests
 
         answered.Detail.Should().Be(DecisionCommitAnswer.WithheldDetail);
         answered.Warnings.Should().Equal("share_sync_failed", DecisionCommitAnswer.WithheldWarning);
+    }
+
+    [Theory(DisplayName = "4478: a result with only one member to narrow is narrowed, whichever member it is")]
+    [InlineData("Detail")]
+    [InlineData("Landed")]
+    [InlineData("PossiblyLanded")]
+    [InlineData("FollowOns")]
+    [InlineData("Steps.Detail")]
+    [InlineData("Steps.Written")]
+    [InlineData("Steps.PossiblyWritten")]
+    [InlineData("Steps.Warning")]
+    [InlineData("Signals.Warning")]
+    [InlineData("Warnings")]
+    public async Task Answer_WithOnlyOneMemberToNarrow_IsNarrowed(string member)
+    {
+        DecisionCommitRef[] named = [new("sprk_todo", TodoId) { Writer = DecisionRefWriter.Application }];
+        DecisionCommitRef[] withheld = [DecisionCommitRef.Withheld];
+        var text = $"{AnswerMarker} text";
+        var asked = 0;
+
+        var answered = await DecisionCommitAnswer.ForCallerAsync(
+            With(named, text, text), new(() => { asked++; return Task.FromResult(true); }));
+
+        asked.Should().Be(1);
+        answered.Should().BeEquivalentTo(
+            With(withheld, DecisionCommitAnswer.WithheldDetail, DecisionCommitAnswer.WithheldWarning), o => o.WithStrictOrdering());
+
+        // The same result twice: as the commit built it, and as a narrowed caller reads it. Only the named member is set.
+        DecisionCommitResult With(DecisionCommitRef[] refs, string detail, string warning)
+        {
+            var bare = new DecisionCommitResult { Status = DecisionCommitStatus.Failed };
+            var step = new DecisionCommitStep("action:add-todo", "add-todo", 3, "Failed", [], [], null, null);
+            return member switch
+            {
+                "Detail" => bare with { Detail = detail },
+                "Landed" => bare with { Landed = refs },
+                "PossiblyLanded" => bare with { PossiblyLanded = refs },
+                "FollowOns" => bare with { FollowOns = refs },
+                "Steps.Detail" => bare with { Steps = [step with { Detail = detail }] },
+                "Steps.Written" => bare with { Steps = [step with { Written = refs }] },
+                "Steps.PossiblyWritten" => bare with { Steps = [step with { PossiblyWritten = refs }] },
+                "Steps.Warning" => bare with { Steps = [step with { Warning = warning }] },
+                "Signals.Warning" => bare with { Signals = [new(Primary, "Unchanged", warning)] },
+                "Warnings" => bare with { Warnings = [warning] },
+                _ => throw new ArgumentOutOfRangeException(nameof(member), member, null),
+            };
+        }
     }
 
     private static async Task<JsonNode> StoredAsync(Rig rig, DecisionReview review) =>

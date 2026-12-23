@@ -2337,6 +2337,31 @@ public class DecisionActionExecutorsTests
         revise.PossiblyWritten.Should().Equal(new DecisionRecordRef("sprk_budget", BudgetId) { Writer = DecisionRefWriter.Caller });
     }
 
+    /// <summary>An executor whose author did not state who writes its subject.</summary>
+    private sealed class UndeclaredWriterExecutor(bool faults) : DecisionExecutorBase
+    {
+        public override string Code => "undeclared-writer";
+
+        public override Task<DecisionActionOutcome?> PreflightAsync(DecisionActionRequest request, CancellationToken ct) =>
+            Task.FromResult<DecisionActionOutcome?>(null);
+
+        protected override Task<DecisionActionOutcome> WriteAsync(DecisionActionRequest request, CancellationToken ct) =>
+            faults ? throw new TimeoutException("no answer") : Task.FromResult(DecisionActionOutcome.Done(Code, WrittenSubject(request)));
+    }
+
+    [Theory(DisplayName = "4478: an executor that does not state its subject's writer yields a ref whose writer is unknown")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SubjectWriter_NotStated_IsUnknown_WrittenOrPossiblyWritten(bool faults)
+    {
+        var outcome = await new UndeclaredWriterExecutor(faults).ExecuteAsync(Request([], EventItem), CancellationToken.None);
+
+        outcome.Status.Should().Be(faults ? DecisionActionStatus.Failed : DecisionActionStatus.Done);
+        var subject = (faults ? outcome.PossiblyWritten : outcome.Written).Should().ContainSingle().Which;
+        (subject.Entity, subject.Id).Should().Be((EventItem.Entity, EventItem.Id));
+        subject.Writer.Should().Be(DecisionRefWriter.Unknown);
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // Round 3: confirmed vs possible writes; a timeout after the revision exists
     // ---------------------------------------------------------------------------------------------------------------
