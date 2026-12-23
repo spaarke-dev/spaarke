@@ -3052,3 +3052,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 IP last changed by, slice 1: the Opus pass on ff27cade44 is running.
 - 2026-12-23 rules 405i/405t merge: AGREE at bd93282b88 (three files differ from a clean merge, RuleMatcher.cs read as resolved), subject to ArchTests, size and the full suites; one comment to correct. Lands after 405k.
 - 2026-12-23 rules 405f merge: AGREE at 820c620fc5 (one comment differs from a clean merge); 405i/405t AGREE moves to ffd88405dc (comment only). If 405k, 405i and 405f land together, one complete run on 820c620fc5 covers all three.
+- 2026-12-23 deploy condition for 408b B1 made exact: 405n part 1 landed, with a test over close, completion and evaluation (renewals switch off, no second Task for any member). Part 2 is not needed. Old renewal Tasks without the stamp: a check on the switch-on list.

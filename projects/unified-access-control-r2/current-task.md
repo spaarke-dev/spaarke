@@ -21,7 +21,7 @@
 
 ## Review queue, in order
 - Messaging #4501: gap closed locally at 4ac97f8781; one Opus pass when the pushed head comes (local_200a8a1d).
-- Rules #4523 (408b B1): server side agreed; F1 client fix and two tests come with the 405c merge head; compare from ad7b695975, then AGREE (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n's guard against a second Task for the same period, tested with the renewals switch off.
+- Rules #4523 (408b B1): server side agreed; F1 client fix and two tests come with the 405c merge head; compare from ad7b695975, then AGREE (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed plus its test (switch off, due Task completed, no second Task).
 - Ebilling #4506: CHANGES sent at 15fdecd24c (F1 import order, F2 conflict text, tests); one scoped pass if the import's order of writes changes (local_30cf05b5).
 - Intake #4478: two passes when the head comes (local_2df7a54d).
 - Rules: 405n part 1 AGREED 20b3557fe7, its merge head after 405f (PlannerNumber 2); then part 2 (two).
