@@ -1,7 +1,7 @@
 # Task 405b: renewal completion and the IP writes switch
 
-> State (2026-12-22): only the **default-OFF switch** is built. Part 1 (the ClosureService close) and part 2 (the IP completion intake, close by Action,
-> paid by another channel) are **not started**; fresh agents will build them. uac-r2 has ruled on the three decisions in section 4: the POML's ruling constraints
+> State (2026-12-22): the **default-OFF switch** and **part 1** (the ClosureService close) are built (sections 10 and 11). Part 2 (the IP completion intake,
+> close by Action, paid by another channel) is **not started**. uac-r2 has ruled on the three decisions in section 4: the POML's ruling constraints
 > (commit `4356d0cc93`) are binding and win over anything recommended here.
 > Brief: `tasks/405b-renewal-completion-intake.poml`. Paths are under `src/server/api/Sprk.Bff.Api/` unless they start elsewhere. Line numbers are as of
 > `eb19a32316`.
@@ -43,12 +43,12 @@ Inject `IOptions<IpRenewalsOptions>`; no second flag. When it is OFF:
 
 | Path | OFF |
 |---|---|
-| `ClosureService`, a renewal due or grace Task | no W5 call, no Abandoned refusal, the completion Action recorded as today |
+| `ClosureService`, a renewal due or grace Task | no W5 call, no Abandoned refusal, no completion date asked; the completion Action recorded as today, under the period's key |
 | `IpRenewalCompletion` intake | nothing written; Unavailable (retryable) with its own code, never Refused |
 | `EngineRenewalTaskConfirmation` | NotKnown |
 | `RaiseRenewalHandler`, a period paid by another channel | nothing to add: the handler never runs when it is off |
 
-**The period in the completion Action's key (recommended, not built): on in both states.** With one key in both states, a Task closed while the switch is off and
+**The period in the completion Action's key: on in both states (built; ruled by uac-r2, 2026-12-22).** With one key in both states, a Task closed while the switch is off and
 an IP raise for the same period after it is on meet the same key, so there is one completion Action. If OFF kept today's per-Task key, the later raise would
 file a second Action for the period. The cost is the same as for held intents: that one Action was evaluated while no period was recorded at IP, and an
 Action is evaluated once per run id, so the next period still needs the re-plan above.
@@ -155,3 +155,335 @@ Seeded checks (each file restored and compared byte for byte):
 | `appsettings.template.json` turns it on | `NoAppSettingsFileTurnsItOn` (1 of 15) |
 
 Known limits: the guard cannot see a setting made by hand on an App Service, or one assembled at run time.
+
+## 10. Part 1 as built
+
+> Section 12 changed parts of this after review. Where they differ, section 12 is right.
+
+### The close
+
+`Services/Rules/Closures/ClosureService.Renewal.cs` holds the renewal steps; `ClosureService.cs` calls them in four places. For a due or grace Task
+(`period:{n}/due`, `period:{n}/grace`), after the caller's Write check and the origin, right and release checks:
+
+1. Abandoned is refused, 400 `rules.closure.renewal_decision_required`.
+2. The Task's engine right must be the close's right (422 `stamp_mismatch`). IP's facts are read, app-only, for one question: is period N already paid? Facts that
+   cannot be read, or are not in the contract's shape, are 503 `rules.closure.renewal_state_unavailable`.
+3. The closure record is opened: Task, member key, outcome, date and closer, under a key made from (Task, outcome).
+4. The close is written.
+5. The record is completed. Only a written close gets here.
+6. W5's outcome entry, dated by the record. Skipped when IP already shows the period paid.
+7. The completion Action, keyed on the period.
+
+A fault in 5 or 6 keeps the close, records no Action and answers 503 `renewal_not_recorded`; IP's final refusal is 422 `renewal_refused`. The same close again resumes there.
+
+| A repeat finds | Answer |
+|---|---|
+| An open record with the same closer, date and member key | It is completed, and the close goes on |
+| An open record with another closer or date | 409 `rules.closure.record_mismatch`; the record stays open and unchanged |
+| A Completed record | It goes on for anyone who may write the Task, on the record's date |
+| No record | 409 `rules.closure.record_missing`, unless IP shows the period paid |
+| A record a person created or changed | 422 `rules.closure.record_untrusted` |
+
+Switch off: steps 1, 2, 3, 5 and 6 do not run, and the confirmation is NotKnown. The Action's key carries the period either way.
+
+### Each engine write to IP refuses by itself when the switch is off (uac-r2, 2026-12-22)
+
+There is one reader: `IOptions<IpRenewalsOptions>`, whose value is set once, in `RulesModule.IpIntegration.cs`, by `IpRenewalsOptions.IsOn`. The two tests per path are "held or refused, IP's writer
+never called" and "called directly, refused".
+
+| Path | Checks the switch in | Held or refused when off | Called directly when off |
+|---|---|---|---|
+| W3, `RaiseRenewalHandler.ApplyAsync` | the registry (`IsEnabled`) and `ApplyAsync` | `RaiseRenewalHandlerTests.SwitchedOff_IsExactlyAsWithNoHandler` | `RaiseRenewalHandlerTests.SwitchedOff_ApplyItselfRefuses` |
+| W5 outcome, `ClosureService.RecordRenewalPaidAsync` (part 1's only write to IP) | `CheckRenewalAsync` and the write itself | `RenewalClosureTests.SwitchOff_ClosesAsBefore_WithThePeriodKey`; turned off during a close: `SwitchedOffDuringAClose_HoldsTheClose` | `RenewalClosureTests.SwitchOff_TheOutcomeWriteItselfRefuses` |
+| The Task confirmation, `EngineRenewalTaskConfirmation.VerifyAsync` (an answer, not a write; W5 writes nothing without it) | `VerifyAsync` | `EngineRenewalTaskConfirmationTests.W5_CalledDirectly_NeedsTheSwitch`: W5 itself refuses and writes nothing | `EngineRenewalTaskConfirmationTests.AnotherQuestion_IsNotKnown("switch")` |
+| Completion intake; paid by another channel | part 2, not built | part 2 | part 2 |
+
+**The W5 write answers Unavailable, not Refused, with `rules.exec.ip_renewals_off`.** The person's close is already written at that step, so a final refusal would strand it. Unavailable keeps the
+close and answers 503; the same close again records its completion Action. In production the options are read once per process, so this happens only if a new path calls the write
+without the check.
+
+**No refusal loses a person's close, but IP is not told of one made while the switch is off:** known limit 2.
+
+### The refusal outside the closure route
+
+`Services/Rules/Execution/RenewalTaskCloseGuard.cs`, not behind the switch. A due or grace Task set to Completed is 409 `rules.close.use_closure_route`; a failed check is 503
+`rules.close.use_closure_route.check_unavailable`. It covers the complete route and the MCP tool (`EventsCapability`), the External PATCH, `DataverseUpdateHandler`,
+`UpdateRecordActionCore`, `OwnedChildWrite.RefileAsync` (the Assistant's update tool and the browser's child routes) and the field-mapping push.
+
+- The first three ask after their own access check. A writer that leaves access to Dataverse reads the row as the person first: a row they cannot read is passed on, so Dataverse answers it as before.
+- **Not covered, because they cannot complete an existing Task:** `RecordCreationService.Repair` (fill-only, and a status is never blank), `WorkProductRecordPersister` (text into a
+  configured field), `CommunicationCreateTaskApplyService` (only the Task it just created).
+
+### Merge with 409c
+
+- `Period` is passed to `RecordedTaskOutcome` by name. `RecordCompletionAsync` takes `int? period` as its last parameter; the other parameters keep their order.
+- `RecordCompletionAsync` is still the only caller of `CompletionActionEnqueuer.RecordAsync` here, so there is no second path without `ExpectedSourceAction`. It has two call sites, as before:
+  the first close and the repeat. Both must pass the checked Action.
+- The renewal steps run after the origin, right and release checks, so 409c's source-Action check comes before all of them.
+- `RecordRenewalPaidAsync` is internal, for its direct-call test. It reaches W5 only, never the enqueuer, and `IpRenewalDecisionWriterCallerGuardTests` pins it by signature: rename it there too.
+
+### Component justification (CLAUDE.md section 11)
+
+| New | Overlaps with | Why not extended | Without it |
+|---|---|---|---|
+| `RunRecorder.Closure.cs` | 409b's `RunRecorder.Confirmation.cs` | It is an extension: another record kind on the same class and row, with no schema change | Nothing a person cannot set shows that a Task was closed here |
+| `EngineRenewalTaskConfirmation` | IP's NoEngine stub, `EngineRunConfirmation` | The first always answers NotKnown; the second confirms a run, not a Task | W5 refuses every close |
+| `RenewalTaskCloseGuard` | `EngineEventRegardingLock` | The lock sees column names, not values, so it would refuse every status change | #4428: a renewal Task shown Completed whose next period is never planned |
+| `RenewalTaskMember` | The planner's member keys | Pure parser shared by the two above and the close | Three copies of the same parse |
+
+**Placement:** the BFF, inside existing services. No endpoint, package, background work or schema. One registration replaces the stub, in `RulesModule.IpIntegration.cs`.
+**Publish-size delta:** measured by the coordinator at landing.
+
+### Known limits
+
+1. **Resolved in section 12 (ruled 2026-12-22).** *As first built:* an open record can block a Task that is still open. The record is opened before the close, under (Task, outcome) alone. If the close is then not written (for example the row
+   changed), only the same person with the same date can finish it. The default date is today, so even the same person is refused the next day unless they send the earlier date. The BFF has no way to clear the
+   record. The same applies to a Task reopened and closed again on another date. This follows ruling 1 as written.
+2. **Ruled 2026-12-22: such a Task needs confirming, and says so (section 12).** *As first built:* IP never learns from the Task of a close made while the switch was off. The close and its completion Action are kept, but there is no closure record. After turn-on a
+   repeat close is 409 `rules.closure.record_missing` unless IP shows the period paid, so the payment must reach IP another way (IP's own record of it, or the turn-on plan in section 1). This follows
+   the switch ruling as written ("OFF: no W5 call, no closure record").
+3. A renewal Task can still be set to other statuses (Cancelled, On Hold) by the generic writers and the External PATCH: #4428.
+4. A bulk close's per-Task result carries the closure code, not IP's own code.
+5. Completing any event through these paths now needs one app-only read of its stamps, so if that read fails, an ordinary event's completion is 503 too.
+6. Dataverse itself still lets a person complete a renewal Task natively. Nothing then counts it as paid.
+7. `IpRenewalDecisionWriter.cs:21-22` (IP's file, not edited) still says the outcome pin is empty.
+
+### Results
+
+See section 11.
+
+## 11. Part 1 results (2026-12-22)
+
+| Check | Result |
+|---|---|
+| `-warnaserror` builds (BFF, unit tests, ArchTests) | 0 errors; the only warnings are NU1903 (YamlDotNet, fixed on master) |
+| Rules, Ip, Events, FieldMapping, UpdateRecord, RecordOwnership, DataverseUpdate tests (seam, auth, contract and data-mutation included) | 12,176 passed, 0 failed |
+| ExternalAccess and Mcp tests | 8,636 passed, 0 failed, 5 skipped. Run before the switch check in `RecordRenewalPaidAsync` was added; nothing they cover changed after |
+| `Spaarke.Rules.Tests` | 2,662 passed, 0 failed |
+| ArchTests, the 12 classes that cover this area | 131 passed, 0 failed. The full suite is the coordinator's |
+| `dotnet format whitespace` on the changed files | clean (one test file reformatted) |
+| `dotnet list package --vulnerable --include-transitive` (BFF) | no vulnerable packages |
+| Publish-size delta | the coordinator's; no package added |
+
+`ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut_FailsLoudlyAndLogsTheContainerId` passes alone (11 s) and in the ExternalAccess run. It fails only when the
+machine is overloaded, as in the first wide run (stopped partway), where 23 other tests that start a host also failed on HTTP client timeouts. All of them passed in the rerun with fewer threads.
+
+Seeded defects, one at a time; each file was restored and compared byte for byte before the next. The count is of failing tests.
+
+| Seed | Failed |
+|---|---|
+| (a) `ResumeRenewalAsync` accepts any open record of the Task | 2: another person, another date |
+| (b) The confirmation ignores the closure record | 8: every untrusted record, and the natively completed Task |
+| (c) Unreadable facts count as not paid | 8 |
+| (d) Abandoned is not refused | 4 |
+| (e) `Period: null` in `RecordCompletionAsync` | 8 |
+| (f) IP told before `CompleteClosureAsync` | 31 |
+| (g) `RenewalTaskCloseGuard` never refuses | 19, on every path that asks it |
+| (h) `RecordRenewalPaidAsync` does not read the switch itself (added for uac-r2's rule) | 2 |
+
+The (h) run was cut off once during its build, before its restore step. The file was restored by hand, its hash matched the one from before the seed, and (h) was run again in full.
+
+**Left to part 2:** the IP raise itself (`IpRenewalCompletion`), so "Task close, then IP raise" is shown here only from the Task's side: the grace Task's close stands in for the second recorder, and a row
+already on the period's key stands in for the raise. "One set of N+1 Tasks" is shown as one Action and one evaluation, not as planned Tasks.
+
+## 12. Changes after review (uac-r2 rulings of 2026-12-22)
+
+### The close now
+
+For a due or grace Task, switch on, after the caller's Write check and the origin, right and release checks:
+
+1. IP's own renewal row of exactly this right and period is read, app-only, at the id the engine's write gave it. It counts only when W5's own trust check accepts it
+   (`IpRenewalDecisionRules.TrustedPeriod`). IP's facts are no longer read.
+2. The closure record is opened, or the Task's existing one is read. A record's key is the Task alone, so a Task has one record whatever it is closed as.
+3. **The Task, its siblings and the record are written in one Dataverse transaction**, the record Completed with this close's closer, date and outcome.
+4. W5's outcome entry, then the completion Action.
+
+| Before the write, IP's row is | Completed | Another outcome |
+|---|---|---|
+| unreadable | 503 `renewal_state_unavailable` | the same; Abandoned keeps `renewal_decision_required` |
+| absent | 409 `renewal_missing` | closes; IP is not told; the answer has `renewalRecordNeedsCorrection: true` |
+| there, but not the engine's own row of this right and period | 409 `renewal_untrusted` | as absent |
+| unpaid | closes, and IP is told | closes; IP is not told |
+| paid | closes: no record, no W5 call; the Action is recorded once; the answer has `renewalAlreadyPaid: true` | 409 `renewal_already_paid` |
+
+| The Task | Its record | A close |
+|---|---|---|
+| open | open | may replace the closer, date and outcome, in step 3; both people's ids are logged |
+| open | Completed | 409 `closed_task_reopened`, unless IP shows the period paid |
+| Completed | open | finished only by the same outcome, date and closer (409 `record_mismatch`) |
+| Completed | none | 409 `closed_without_renewal_record` or `record_missing` (below), unless IP shows the period paid |
+
+**The one transaction.** `EngineEventWriter.CloseAsync` takes the record's update (`RunRecorder.ClosureCompletion`) as an optional last request beside the row updates and sends all of them with
+`IGenericEntityService.ExecuteTransactionAsync`. Every request carries the row version its caller read, so a record another close has replaced since fails the whole transaction: 409 `row_changed`, nothing
+written. A close with no record keeps the bulk write it had. Completing the record is therefore part of the close, not a step after it; only a repeat that finds an open record completes one separately.
+
+**Closed without a record.** Every close on this route stamps its own run id (`ClosureRunId.For(task, outcome)`) with the status, and its record is in the same write unless the switch was off or IP showed the
+period paid. So that run id with no record means one of those two: `closed_without_renewal_record`. Any other Task without a record is `record_missing`. The run id only chooses between two refusals; nothing is
+granted on it.
+
+**Cancellation.** From the write on, the close uses a token of its own (`ClosureService.AfterWriteLimit`, 60 seconds), never the request's. A step the limit stops is answered as not done, and the same close
+again finishes it. A bulk close checks the request only before each Task, and each Task runs on its own token.
+
+**The completion guard follows the switch.** `RenewalTaskCloseGuard` takes `IOptions<IpRenewalsOptions>` from each caller. Off: no read, no refusal. A caller that has no options checks as if it were on.
+`IpRenewalsOptions` is public now, because two public constructors take it.
+
+**Guards.** `ClosureService.cs`, `ClosureService.Renewal.cs` and `EngineRenewalTaskConfirmation.cs` no longer name the engine right column; they ask `EngineEventColumns.IsTrustedRowAbout`. That helper and its
+read set have a caller pin (`EngineRightStampGuardTests`, 2c); `NamingFiles` is unchanged. `RulesBackgroundFactCallerTests.NamedCallers` is empty again. `IpRenewalW5ColumnGuardTests` has one new entry:
+`ClosureService.Renewal.cs` may name `sprk_outcome`, which it reads and never writes. Section 13 holds it to reading.
+
+**Client.** Every new code has a sentence in `docketClosingService.ts`.
+
+### Results
+
+| Suite | Result |
+|---|---|
+| BFF: Rules (with the closure auth tests), IP, Events, field mapping, update paths, record ownership, task tools | 12,839 passed |
+| BFF: external to-do scope, external access, MCP (before the shape check moved to `RunRecorder`) | 8,793 passed, 5 skipped, 1 timed out (`ProvisionProjectIdempotencyTests`), which passes alone |
+| `Spaarke.Rules.Tests` | 2,662 passed |
+| `Spaarke.ArchTests`, the area's classes | 362 passed on the final code; the wider set of 691 ran once before it, with 2 census failures fixed since |
+| Jest, DocketClosing | 90 passed, 2 failed; with the old service file 73 passed, 19 failed |
+
+The two Jest failures are the keyboard tests of `BulkQuickClose` and `QuickCloseButton`. They fail with the old service file too; section 13 has the cause.
+
+One seeded defect each, in the closure, guard and 405b tests (625), every file restored byte for byte:
+
+| Item | Seed | Tests that fail |
+|---|---|---|
+| 2 | the record is written in a second transaction | 9 |
+| 3 | any row at the renewal id counts as paid | 4 |
+| 4 | the guard ignores the switch | 12 |
+| 5 | a Task closed while off is `record_missing` | 1 |
+| 6 | a missing renewal row does not stop the close | 6 |
+| 7 | the steps after the write, and a bulk item, use the request's token | 3 |
+
+## 13. With task 409c merged, and the second set of rulings (2026-12-22)
+
+### With 409c
+
+- The order in `ClosureService.CloseCoreAsync`: the caller's Read and Write on the source Action, then the engine-origin check, then everything about the renewal. It holds for every outcome, on a first close and on a
+  repeat (`SourceActionNotWritable_ComesBeforeEveryRenewalStep`).
+- `RecordedTaskOutcome.ExpectedSourceAction` is the checked Action on a first close and on a repeat (`MovedAfterTheCheck_RecordsNoAction`). The close's one transaction carries the same expectation, so a Task that
+  was moved to another Action is 409 `row_changed`, and its closure record keeps its content and its version (`MovedBeforeTheWrite_LeavesTheRecordUntouched`).
+- The close's own 60-second token covers 409c's steps too, on a first close and on a repeat (`CancelledAfterTheWrite_IsFinished`, `RepeatCancelledAtIp_IsFinished`).
+
+### The rulings
+
+- **IP's row is missing or not trusted.** Completed: 409, one code for each case, both saying that the renewal record needs correcting before this can be recorded as paid; nothing is written. Another outcome
+  closes: the answer (and a repeat's) has `renewalRecordNeedsCorrection: true`, the client says that the record needs correcting and the period is still open, and the log has the stable code. Such a close opens no
+  closure record: where none exists, the log line and the answer are what records the row's state (ruled 2026-12-22). When it replaces an open one, that record gets `RunClosure.RenewalRowProblem`, the same code. A
+  repeat whose read of the row fails is not refused; it only leaves the note out.
+- **The period is paid.** Another outcome is told that the fee for this period is already recorded as paid, so this Task can only be closed as Completed.
+- **Closed without a record.** The code and the sentence are true for both ways of getting there, and the way back they name works
+  (`ClosedWithoutARecord_ReopenedAndClosedAgain`): a person with Write on the event sets the status to Open in the event side pane, which writes the status pair as that person
+  (`src/solutions/EventDetailSidePane/src/App.tsx`, `services/eventService.ts`). The next close on this route is then a first close: it reads IP's row, opens a record, writes both, tells IP, and meets the
+  period's Action under the same key.
+- **The W5 column guard.** `ClosureService.Renewal.cs` may name `sprk_outcome` only inside a `ColumnSet` or a `GetAttributeValue`. A write in any form, the name kept in a variable, or a second column fails the build.
+
+### A close that stops after its write
+
+The Task and its record are written together. The limit running out, or the host stopping, leaves one of the states below. The same close again finishes each of them exactly once: one payment on the
+first close's date, one record, one Action, one evaluation key (`StoppedAfterTheWrite_IsFinishedOnce`).
+
+| State | What the next close does |
+|---|---|
+| the write landed, its answer did not arrive | goes on from the completed record |
+| record Completed, IP not told | tells IP on the record's date, then records the Action |
+| IP told, no Action | finds the period paid, does not tell IP again, records the Action |
+| Action recorded, evaluation not asked for | finds its own claim and asks under the same key |
+
+**By whom.** Anyone who may write the Task and may read and write its source Action, not only the first closer. The record keeps the first closer and date. Only an *open* record of a Task that is already Completed
+needs the same person, outcome and date.
+
+**Who sees them.** The person who closed gets a 503 or 422 that names the step. **Required of the daily check:** it shows every one of these states, from a Completed record whose period has no outcome to a paid
+period with no Action or an Action whose evaluation was not asked for.
+
+### The identity of the steps after the write
+
+Every check as the person comes before the write: the route's Write on the Task, Read and Write on the source Action, and Write on each sibling. After the write, W5, the closure record, the claim, the Action and the
+queue all run as the application; the person is only a value (`ClosedBy`). Nothing had to move (`NoCheckAsThePersonAfterTheWrite`).
+
+### The two keyboard tests
+
+`QuickCloseButton.test.tsx:125` and `BulkQuickClose.test.tsx:167` press Tab and expect the Close button to have focus. They fail with master's own files too. Fluent's focus library (Tabster) counts an element as visible
+only when it has an `offsetParent` and the body has a size. jsdom does no layout, so Tabster finds no next element and moves focus to its own end marker. With those two values supplied, the single-Task flow moves
+to the Close button. The controls are not the cause, and nothing was changed.
+
+### Results
+
+| Check | Result |
+|---|---|
+| `-warnaserror` builds (BFF, unit tests, ArchTests) | 0 warnings, 0 errors |
+| BFF: Rules (with the closure auth tests), IP, Events, field mapping, update and create paths, record ownership | 13,804 passed |
+| BFF: external access and MCP | 8,637 passed, 5 skipped, 1 timed out (`ProvisionProjectIdempotencyTests`), which passes alone |
+| `Spaarke.Rules.Tests` | 2,662 passed |
+| `Spaarke.ArchTests`, the area's classes | 445 passed |
+| Jest, DocketClosing | 98 passed, 2 failed (the keyboard tests above) |
+| TypeScript, shared UI package | 10 errors, none in DocketClosing, the same list as with master's files |
+
+| Seed | Tests that fail |
+|---|---|
+| the caller's check on the source Action comes after the origin check | 12 |
+| the completion is not told which Action was checked | 2 |
+| the write does not expect the checked Action | 1 |
+| a repeat records the Action with the request's token | 1 |
+| the close logic from before the rulings | 17 (client: 8) |
+| a check as the person after the write | 2 |
+| a repeat does not tell IP | 8 |
+| the column guard does not hold the file to reading | 6 |
+
+## 14. After the review of part 1 (2026-12-22)
+
+### What the close does
+
+- **Two people close the period's due and grace Tasks at the same moment.** When W5 refuses the outcome, the close reads IP's row again. A paid row counts as already paid: the close goes on, says so, and the period
+  has one payment and one Action, whichever dates they gave. A row that cannot be read is 503 `renewal_not_recorded`, so the same close again finishes it. Any other row is 422 `renewal_refused`.
+- **Someone else changed the Task or its record in between.** A record that turns out Completed makes the close read the Task again; a Task that is no longer open is 409 `row_changed`. `closed_task_reopened` is only for a
+  Task that is open now.
+- **The date IP gets is the record's.** When this call is not the one that completed the record, the record is read again and its date is used; a record of another outcome or member key is 409 `row_changed`.
+- **IP's row has ended without a payment** (abandoned, not payable or cancelled): closing the Task as Completed is 409 `rules.closure.renewal_ended`, before anything is written. Another outcome closes. On hold is still open.
+- **A repeat reads the Completed record first.** The Task's own completion date can be edited or cleared by a person; it does not block the repeat, and IP and the Action get the record's date. A date in the request must be
+  the record's.
+
+### Rulings
+
+- **The completion Action is keyed on the period in both switch states.** "Exactly as before" for the switch off is amended by this one point: a per-Task key would give the period a second Action once the switch is on
+  (`AnotherOutcomesAction_KeepsThePerTaskKey` holds the key of the other outcomes).
+- **The completion date is the person's.** With the switch on, a first close of a renewal due or grace Task as Completed without a date is 400 `rules.closure.completed_date_required`; nothing is written. The server does not
+  use today, because the date becomes IP's paid date. A repeat needs no date: the record has it. While the switch is off no date reaches IP, so today is used as for every Task.
+- **The state of IP's row on a close as another outcome** is in the log line and the answer. A closure record carries it only when the close replaces an open record.
+
+### Records that were deleted (uac-r2, 2026-12-23)
+
+- **The next period is planned also when the source Action was deleted.** The evaluation of a completion Action asks for a renewal period's key before it requires a source Action. The source Action only says where the
+  completed Task is looked for, and a period key regards no Task. The trust comes from the engine's stamp and creator (K3), the Action's own right, the key itself (it binds the right, the type code and a period IP can
+  hold) and the base date. Every other key still needs its source Action (`completion_action_untrusted`).
+- **A claim whose holder is gone is a claim fault.** When a create answers that the claim is held and no row is found when the holder is read, the completion Action and the TaskMissed Action both answer
+  `rules.exec.claim_fault` and are retried: the close as 503 `completion_not_enqueued`, a missed Task on the next sweep. Only a holder that is there is `AlreadyRecorded`.
+
+### The client
+
+`BulkQuickClose` says one of three things about each Task: Closed; Closed, not finished; Not closed. Each has its own count. Retry sends the unfinished Tasks that a retry can finish (`renewal_not_recorded`,
+`completion_not_enqueued`), with the outcome and the date they were sent with. The renewal Tasks that need a date get one date field and are sent again with that date. `QuickCloseButton` shows its date field on the same answer.
+
+### Required before the switch is turned on: Spaarke's own clients
+
+These clients set an event to Completed with the person's own Dataverse update and then report success. Each must send a renewal due or grace Task to the close route (or leave it to the docket task list and say so)
+before the switch is turned on.
+
+| Client | Where |
+|---|---|
+| The event ribbon's bulk complete commands | `src/solutions/EventCommands/sprk_event_ribbon_commands.js:1052,1110`, and the same file in `src/dataverse/solutions/SpaarkeMaster/WebResources/` |
+| The Events page's bulk commands | `src/solutions/EventsPage/src/registerEventHandlers.ts:96,188,197` |
+| The event side pane | `src/solutions/EventDetailSidePane/src/services/eventService.ts:194,374` |
+
+**The slice:** one client task, "renewal Tasks close on the close route", placed before the switch-on row. The plan has no such task yet; the coordinator adds it. The daily check stays the net for a completion made in
+Dataverse itself.
+
+### Guards and test doubles
+
+- `RenewalTaskCloseGuardCensusTests` (ArchTests): every method that sets an event's status through `UpdateEventStatusAsync` or `EventStateColumns`, or writes columns through `UpdateRecordFieldsAsync` or
+  `UpdateExistingRecordFieldsAsync`, asks `RenewalTaskCloseGuard` before the write or is listed with its reason.
+- The test doubles of the close, of IP's row, of the closure record and of the guard's stamp read answer only the columns that were asked for (`ColumnProjection`), as Dataverse does. A column missing from a read set now
+  fails a test.
+- `PATCH /api/v1/child-records/{table}/{id}` does not take `sprk_event`; events reach that core through the filing route (which takes no status) and the decision executors. The test of the switch goes through the
+  executors' own call.

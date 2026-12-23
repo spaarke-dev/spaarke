@@ -100,7 +100,7 @@ describe('SaveFlow — attachments the stored email does not hold (task 138)', (
     expect(await screen.findByText(/^Adding 1 attachment to the saved email\./)).toBeInTheDocument();
     expect(
       await screen.findByText(
-        'This attachment could not be added because it was not saved with the email: Exhibit B.pdf. To include it, choose "Save again as a new document", which saves a second copy of the email.'
+        "This attachment could not be stored with this email and can't be added from here: Exhibit B.pdf."
       )
     ).toBeInTheDocument();
   });
@@ -112,7 +112,7 @@ describe('SaveFlow — attachments the stored email does not hold (task 138)', (
 
     expect(
       await screen.findByText(
-        /These attachments could not be added because they were not saved with the email: Exhibit A\.pdf, Exhibit B\.pdf\./
+        /These attachments could not be stored with this email and can't be added from here: Exhibit A\.pdf, Exhibit B\.pdf\./
       )
     ).toBeInTheDocument();
   });

@@ -4,7 +4,7 @@
     <title>Office time zone column on sprk_event (sprk_officetimezone): schema, writer-only, engine stamp, fail-closed reader</title>
     <phase>1 Phase 1 execution (workstream D, before 411)</phase>
     <gate>owner approved 2026-12-14 as its own task before 411</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Dataverse schema, a writer-only column on the engine table and the engine create path in the BFF.</rigor-reason>
     <model-tier>sonnet</model-tier>

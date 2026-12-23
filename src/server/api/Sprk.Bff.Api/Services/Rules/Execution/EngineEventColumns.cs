@@ -227,6 +227,19 @@ internal static class EngineEventColumns
         [Source, .. RequiredStamps, EngineRight, .. EngineTaskRow.CreatorColumns];
 
     /// <summary>
+    /// Task 405b: whether <paramref name="row"/>, read with <see cref="OwnerCheckColumns"/>, is a trusted engine row about
+    /// <paramref name="rightId"/> (<see cref="ReadEngineRight"/>). For a caller that only asks this and never needs the stamp itself. Fails closed.
+    /// </summary>
+    internal static bool IsTrustedRowAbout(Entity row, Guid app, Guid rightId) =>
+        rightId != Guid.Empty && ReadEngineRight(row, app).RightId == rightId;
+
+    /// <summary>
+    /// The columns <see cref="IsTrustedRowAbout"/> reads. A property, so its readers can be pinned (ArchTest <c>EngineRightStampGuardTests</c>, 2c): select
+    /// it, never write from it.
+    /// </summary>
+    internal static IReadOnlyList<string> OwnerCheckColumns => EngineRightReadColumns;
+
+    /// <summary>
     /// Task 411-pre: the ONE check of an office zone id, asked by the engine before it writes <see cref="OfficeTimeZone"/>
     /// (<c>EngineEventWriter.CreateStampColumns</c>, <c>PlanExecutor.OfficeZoneOf</c>) and by <see cref="ReadOfficeTimeZone"/> when it reads one:
     /// <see langword="null"/> for an exact id of the pinned TZDB (canonical or alias), else <see cref="OfficeZoneInvalidCode"/> (empty, too long,

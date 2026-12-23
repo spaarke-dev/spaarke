@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="405m" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Daily renewal check 3: finding Tasks a person sees, and the "has not finished" Task</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>405l merged. Accepted only after the Daily Briefing proof (test plus one DEV check). The DEV check and the outside alert are LIVE STEPS on the owner's go, never done by the builder. Required before the renewal switch.</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>bff-api; app-only creation of an ordinary event about a right that may be secure. FR-04, FR-17.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Ownership, access and life-cycle rules of a Task that tells a person about a deadline.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Edits the RenewalCheck area and the miss sweep. Can run beside 405n.</parallel-reason>
+    <deps>405l</deps>
+    <tags>bff-api</tags>
+  </metadata>
+
+  <prompt>Show the check's findings to people. In Raise mode, create one ordinary Task per right that lists its differences, assign it, bring it back when it should come back, and close it when the difference is gone. Add one read to the miss sweep so a check that has not finished is shown too. Prove that the Daily Briefing shows these Tasks to the paralegal.</prompt>
+  <role>SPAARKE platform developer. Expert in .NET 10, Dataverse write paths and the rules engine. Follow the ADRs strictly.</role>
+  <goal>Every finding ready to show reaches one person as an open Task on the right, clears itself, and is readable only by people who can read the right; a check that has not completed for 26 hours is itself shown.</goal>
+
+  <context>
+    <background>The finding Task is a general-type sprk_event, not an engine row, so the miss sweep's engine filter (MissQuery.cs:64) skips it and it is never counted as a renewal Task. DailyBriefingCollector.QueryEventsAsync (:1000) selects open events of that type (:1015-1016) for the people on them, read as that person. Line numbers are those of the 405c branch at c7977310b1. Code written by 405b is cited by symbol only. Check each before editing.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalFindingTasks.cs (create and close of the check's own Tasks: the only writer)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalFindingText.cs (fixed plain sentences per finding code)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/RenewalCheck/RenewalCheckService.cs, RenewalCheckStore.cs, RenewalCheckOptions.cs (named person, rules administrator)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Miss/MissSweepService.cs (RunAsync :163: one extra read, before its own switch decides about misses)</file>
+      <file role="modify">tests/Spaarke.ArchTests/EventStateWriteOwnerGuardTests.cs and CreateOwnerResolutionGuardTests.cs (reviewed entries for the new writer)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Sweeps/RenewalCheck/RenewalFindingTasksTests.cs; an auth test beside tests/integration/auth/Rules/ClosureAuthTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Sweeps/Miss/MissSweepServiceTests.cs; tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Narrators/DailyBriefingCollectorTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ip/Engine/IpCreatingActionWriter.cs (WriteAsync: fixed body, app-only, deterministic id, owner from IRecordOwnershipResolver); src/server/api/Sprk.Bff.Api/Services/Rules/Sweeps/Miss/MissNotifier.cs (NotifyRecipients.ResolveAsync and the access question); src/server/api/Sprk.Bff.Api/Services/Ai/Nodes/ActionCore/TaskActionCore.cs (:213, an open general Task); src/server/api/Sprk.Bff.Api/Services/Ai/Membership/PeopleTargetedSet.cs; src/server/shared/Spaarke.Dataverse/Models.cs (EventTypeRef.TaskId :1779, EventStatusCode :1663)</file>
+    </relevant-files>
+    <dependencies>405l. 405h is not needed to build this (405l's seam). Findings that need 405o or 405p (start, confirm payment) are shown here with their text; the actions come there.</dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="mode">Tasks are created and closed only in Raise with Rules:IpRenewals:Enabled on. ReportOnly still writes only the table.</constraint>
+    <constraint source="one Task per right">One open finding Task per right, general type, due today, listing all its differences. A finding of the "reopened" and "not paid" kinds is due on the renewal's own date instead. If both kinds are present, the earlier date is used. Its id is deterministic over (right, finding generation), so a repeat creates nothing twice.</constraint>
+    <constraint source="owner">The owner comes from IRecordOwnershipResolver as a child of the right (RecordOwnershipContext.ForChild). No owner: nothing is created, counted, retried on the next pass.</constraint>
+    <constraint source="assignee">The right's Assigned Paralegal 1, after the same access question the miss notice asks about that person. No, unknown or nobody: unassigned, and counted. Never widen access to make an assignment work.</constraint>
+    <constraint source="text">Fixed sentences per code, with period and dates. User wording never says "Missed" (use "Date passed"). No client name in a log.</constraint>
+    <constraint source="Task changed outside the system (405h hands this over)">Fixed texts, one per code. Mismatch: "This task was changed outside the system." Made before the seal: "This task was made before the system began sealing its tasks, so it can't be checked. The rules engine leaves it alone." Has no seal: "This task has no seal. The rules engine leaves it alone until this is looked into." The first text is never used for the other two. Each is listed on the finding of the right 405l took from the trusted run record, never a right named by the row. Without such a record: one finding Task per Task, under no right, for the rules administrator (setting: a systemuser id; unset: unassigned and counted), owned through IRecordOwnershipResolver, with the Task id only. It is built now against 405l's seam and is quiet until 405h connects. The check never repairs, reseals or closes the Task itself.</constraint>
+    <constraint source="many rows without a seal">When 405l's pass is above Rules:RenewalCheck:MissingSealAlertThreshold, there is ONE Task for the rules administrator, "Many tasks have no seal", and one log entry with a stable event id. Its text gives both counts, the number of affected periods due within 30 days, the earliest due date, and the number of Tasks whose period is not known. It names no right. If the pass was incomplete it says "This check was not completed, so there may be more." The alert does not hide a deadline: a period due within 30 days keeps its own line on its right's finding, above the threshold too, until its Task is verified or the period has an outcome. Only the other lines of these two codes are folded: those already open are taken off, and a finding with nothing else left closes. A period that comes within 30 days while the alert is open gets its line back. A later pass above the threshold updates the same Task's numbers, earliest date and text; never a second Task. Only a COMPLETE pass at or below the threshold closes it, and the folded lines then return. An incomplete one at or below it leaves the alert as it is.</constraint>
+    <constraint source="the application's own identity (uac-r2)">When 405l's identity question answers "changed", there is ONE Task for the environment, for the rules administrator: "The rules engine doesn't recognise its own records." Its text: "The account the system runs under has changed, so the daily renewal check has stopped. No renewals are being checked or started. An administrator needs to look at this." No right is named and no right gets a finding; open findings are left as they are. Its id is computed from the alert, the current identity and the generation, so a repeat creates nothing twice, and it comes back when completed while the answer is still "changed". The miss sweep's "has not finished" read asks the same question first and adds no second Task. It closes only when this same identity gets the answer "not changed". If the former identity is put back, the Task belongs to the other one and a person closes it.</constraint>
+    <constraint source="renewal history that cannot be read">The right's finding gets the line "Renewal history can't be read." followed by the ids of the rows it concerns, from the facts of the same pass. It has no confirm or start action. The line goes when the history can be read again.</constraint>
+    <constraint source="native completions">Listed as "Completed outside the closing screen", with the period and dates, until the period has an outcome. A due or grace Task also gets the confirm-payment text that 405p uses. Both this and the changed-Task finding must be live before the renewal switch.</constraint>
+    <constraint source="closing">When the difference is gone the check closes its own Task as Completed, which stays an active row, and changes only its status, through EventStateColumns, version-conditional. It never archives a Task, cancels it or sets it inactive. Reads take active and inactive rows alike, and the Task's own status value decides whether it is open; an inactive finding Task is not a deleted one. While a finding or the missing-seal alert is open, the check may update that Task's own text and due date when its lines or numbers change. It never updates or closes any other Task, whatever its state. A Task is its own only when the id is the one it computes and the application created it.</constraint>
+    <constraint source="coming back">Completed but still different: a new Task on the next pass (next generation). Cancelled: quiet until the inputs fingerprint changes, except when the due date is within 30 days. DELETED: counts as not shown and comes back.</constraint>
+    <constraint source="leftover open Tasks">Open Tasks of a settled period, and open Tasks that remain after IP confirms an abandonment, are listed in the finding for a person to deal with. The check never closes them.</constraint>
+    <constraint source="three reopened cases">(1) A paid, paid elsewhere, not payable or cancelled result was corrected. (2) A do-not-renew instruction was withdrawn. (3) A right closed by mistake was reopened. Where closed Tasks of the period exist the check creates no new ones: it shows the case, due on the renewal's own date, and the finding stays open until the period has an outcome. Completing or cancelling it does not end it before that.</constraint>
+    <constraint source="closed or turned-off right">Shown once when a period was remembered; not repeated on later passes.</constraint>
+    <constraint source="the check has not finished">MissSweep gets one extra read: with the renewal switch on and no pass completed for 26 hours, create one Task "The daily renewal check has not finished" for the named person (setting: a systemuser id). It covers failed, partial, never started and left switched off. It is closed when a pass completes. An unreadable or untrusted run-state row counts as "not completed". If no named person is set, the Task is created unassigned and counted. The miss sweep being on is part of the switch-on list.</constraint>
+    <constraint source="outside alert">Each completed pass writes one log entry with a stable event id. "No completed pass logged for 26 hours" is the alert rule: a condition for customer environments, not DEV. Write its query in the notes; creating it is a live step on the owner's go.</constraint>
+    <constraint source="Briefing proof (uac-r2)">A test must run the REAL people matching (the membership resolver and PeopleTargetedSet), not a stub that names the event, and show the paralegal gets the Task and another person does not. Then one DEV check as a paralegal, by the coordinator on the owner's go. If either fails, stop: another screen has to be chosen.</constraint>
+    <constraint source="public repository">This repository is public. Code comments, notes, test names and the PR say what is required and what was built. They never describe a gap in a live environment. Settle any access question in the uac-r2 review, not here.</constraint>
+    <constraint source="ADR-015">Logs carry ids, counts and stable codes only: no names, titles, dates of a client's right or free text.</constraint>
+    <constraint source="component rules (bff-extensions.md, ADR-010, project CLAUDE.md)">Placement: the BFF, because this is the rules engine's Dataverse and job code. Register only in the area's own RulesModule.{Area}.cs, concrete types, no new package. New surface beyond this brief needs its own three justification answers in the notes.</constraint>
+    <constraint source="tests (ADR-038)">Write each test first and see it fail for the reason it names. Assert outcomes, not calls. A must-fire test has a must-not-fire partner. No DI-registration or constructor-null tests.</constraint>
+    <constraint source="checks to run">Build with -warnaserror -p:NuGetAudit=false (this lineage). Then Spaarke.Rules.Tests, BFF unit tests filtered to Services.Rules and Services.Ip, the Rules seam and auth tests, and the full Spaarke.ArchTests. Run one heavy suite at a time. Then dotnet format whitespace . --folder --include with the changed files, dotnet list package --vulnerable, and the publish-size delta against a fresh base build (+5 MB needs a reason; 60 MB is a stop).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern>.claude/patterns/api/scheduled-jobs.md</pattern>
+      <pattern>.claude/patterns/CAPABILITY-INDEX.md</pattern>
+      <pattern>src/server/api/Sprk.Bff.Api/Services/Ip/Engine/IpCreatingActionWriter.cs</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Trace how the Briefing chooses events and people; write the real-matching test first.</step>
+    <step order="2">RenewalFindingTasks: create, find own, close; then the life-cycle table.</step>
+    <step order="3">Texts and the reopened cases.</step>
+    <step order="4">The miss sweep read and its Task.</step>
+    <step order="5">Auth test for a secure right; guard entries.</step>
+    <step order="6">Checks; notes with the DEV check and alert steps for the coordinator.</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">Identity changed: one Task for the environment with its text, none per right, and no second Task from a repeat or from the miss sweep. Not changed: no such Task, and findings and the "has not finished" Task work as usual. Completed while still changed: it comes back.</criterion>
+    <criterion testable="true">A right whose history can't be read: one line with that text and the row ids on the right's finding, and nothing is started. Readable again: the line goes, and a finding with nothing else left closes.</criterion>
+    <criterion testable="true">A right with three differences gets one Task that lists three; a second pass creates no other.</criterion>
+    <criterion testable="true">The difference goes away: the check's Task is closed, with only its status changed.</criterion>
+    <criterion testable="true">Must not fire: the check never writes to a renewal Task, a person's Task, or a general Task with a look-alike title. A source-scan or caller test pins RenewalFindingTasks as the area's only event writer.</criterion>
+    <criterion testable="true">Completed and still different comes back. Cancelled stays quiet with the same facts, returns when they change, and returns when due within 30 days. Deleted comes back.</criterion>
+    <criterion testable="true">Each of the three reopened cases gives a finding due on the renewal's date that is still open after a person completes it, and closes once the period has an outcome. No renewal Task is created.</criterion>
+    <criterion testable="true">Open Tasks left on a settled period are shown and stay open. Open Tasks left after a confirmed abandonment are shown and stay open.</criterion>
+    <criterion testable="true">A closed right with a remembered period is shown once over three passes.</criterion>
+    <criterion testable="true">A finding on a secure right cannot be read by a person outside it, and is not assigned to a paralegal who cannot read the right.</criterion>
+    <criterion testable="true">With a test double for the seam: a changed Task is shown on the right of its trusted run, not on the right the row names, and people of the row's right cannot read it. Without a run record the administrator gets one Task with the Task id and no right. The changed Task itself is not written.</criterion>
+    <criterion testable="true">Each of the three seal codes shows its own text and never another's.</criterion>
+    <criterion testable="true">Threshold, both sides: at it, findings on the rights and no alert; one row above it, exactly one alert Task for the administrator, with both counts, the number due within 30 days and the earliest due date.</criterion>
+    <criterion testable="true">Above the threshold a period due within 30 days keeps its own line, and one due later has none. The line goes when the Task is verified or the period has an outcome, and not before. A period that comes within 30 days gets its line.</criterion>
+    <criterion testable="true">A second pass above the threshold with other numbers updates the same alert Task and adds none.</criterion>
+    <criterion testable="true">An incomplete pass above the threshold raises the alert and says it was incomplete; one below it raises its lines. With an alert open, an incomplete pass at or below the threshold does not close it; a complete one does, and the folded lines return.</criterion>
+    <criterion testable="true">A native completion is shown, stays until the period has an outcome, and then clears.</criterion>
+    <criterion testable="true">No paralegal, or an access answer that faulted: the Task is unassigned and counted.</criterion>
+    <criterion testable="true">Real matching: the Briefing returns the finding for the assigned paralegal and not for someone else.</criterion>
+    <criterion testable="true">Not finished: failed, partial, never started and mode Off each give one Task after 26 hours; none at 25 hours; none with the renewal switch off; a second sweep creates no second one; it closes when a pass completes.</criterion>
+    <criterion testable="true">ReportOnly creates and closes nothing.</criterion>
+    <criterion testable="true">Test scope: every test added protects one criterion above or one constraint; the notes list them by criterion.</criterion>
+    <criterion testable="true">Build 0/0 and every suite under "checks to run" green; vulnerable-package scan and publish-size delta recorded in the notes.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>The Briefing does not match the paralegal through the real resolver: stop and report which screen could show the finding.</trigger>
+    <trigger>Creating the Task needs a new application-identity caller of the shared record creation service: stop; use the fixed-body pattern or ask uac-r2.</trigger>
+    <trigger>The access question cannot be asked without a user's token.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Engine Tasks, the held-item review queue and the notice delivery were considered as places to show a finding.</existing>
+    <extension>Engine rows need a source Action that a right may not have, and carry their own event types, which the Briefing does not select; a notice alone cannot stay open. An ordinary Task reuses the existing event table, Briefing and access rules.</extension>
+    <cost-of-doing-nothing>The check would find a missing deadline and nobody would see it.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">build, test, format</tool>
+  </tools>
+
+  <outputs>
+    <output>Finding Tasks and their life cycle; the miss sweep's extra read</output>
+    <output>Written steps for the DEV Briefing check and the outside alert (not executed)</output>
+    <output>projects/spaarke-rules-engine-r1/notes/task-405m-renewal-check-findings.md (results, consumer list, known limits)</output>
+  </outputs>
+
+  <notes>Review: one uac-r2 pass. Open owner questions this brief does not answer: who the named person and the rules administrator are, and who gets a finding when the right has no paralegal (built as unassigned and counted).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+  </execution>
+</task>

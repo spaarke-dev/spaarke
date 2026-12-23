@@ -82,13 +82,15 @@ public class RestrictedContentOwnerRoleGuardTests
     }
 
     /// <remarks>spaarke-rules-engine-r1 413a-2b (D6): the team also owns every rules change set row (<c>sprk_rulesimulation</c>, which is
-    /// not a hard-deny table), so its role lists <see cref="RecordOwnershipResolver.RulesChangeSetTables"/> too.</remarks>
+    /// not a hard-deny table), so its role lists <see cref="RecordOwnershipResolver.RulesChangeSetTables"/> too. ebilling-r1 ISS-080: and every Procedure and
+    /// Procedure Version row (<see cref="RecordOwnershipResolver.ProcedureTables"/>, not hard-deny tables either).</remarks>
     internal static readonly DeclaredRole RestrictedContent = new(
         "restricted-content-owner-role.json",
         RestrictedContentOwnerTeam.DefaultOwnerTeamName,
         "the BFF's default",
-        RecordOwnershipResolver.RestrictedContentTables.Union(RecordOwnershipResolver.RulesChangeSetTables, StringComparer.OrdinalIgnoreCase).ToArray(),
-        "a hard-deny table (RecordOwnershipResolver.RestrictedContentTables) or a rules change set table (RecordOwnershipResolver.RulesChangeSetTables)",
+        RecordOwnershipResolver.RestrictedContentTables.Union(RecordOwnershipResolver.RulesChangeSetTables, StringComparer.OrdinalIgnoreCase)
+            .Union(RecordOwnershipResolver.ProcedureTables, StringComparer.OrdinalIgnoreCase).ToArray(),
+        "a hard-deny table (RecordOwnershipResolver.RestrictedContentTables), a rules change set table (RecordOwnershipResolver.RulesChangeSetTables) or a Procedure table (RecordOwnershipResolver.ProcedureTables)",
         _ => null,
         RestrictedContentRoleName);
 

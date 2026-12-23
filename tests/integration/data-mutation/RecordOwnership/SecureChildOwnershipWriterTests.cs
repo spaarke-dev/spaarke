@@ -826,7 +826,7 @@ public class SecureChildOwnershipWriterTests
 
         var association = Association(ancestors, new ExplicitReferenceRung(dv.Object));
         var capture = new EmailUploadCaptureService(
-            dv.Object, association, Mock.Of<ICommunicationEnrichmentService>(), ownership,
+            dv.Object, association, EmailCaptureEnrichmentQueue.Accepting(), EmailCaptureEnrichmentQueue.NoScope, ownership,
             NullLogger<EmailUploadCaptureService>.Instance);
         return (capture, created);
     }

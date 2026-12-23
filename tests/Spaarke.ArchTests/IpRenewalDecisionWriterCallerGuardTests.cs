@@ -14,8 +14,9 @@ namespace Spaarke.ArchTests;
 /// <item><b>Closure</b> (<c>RecordClosureDecisionAsync</c>, <c>IpRenewalDecisionInput.ForClosure</c>): EMPTY. Rules task 410's engine decision
 /// route adds itself under uac-r2 review. That route makes the ONE caller check (Write on the renewal as the caller; the record's confirmed-by
 /// equal to that caller); W5 makes none.</item>
-/// <item><b>Outcome</b> (<c>RecordOutcomeAsync</c>, <c>IpRenewalDecisionInput.ForOutcome</c>): EMPTY. The engine's close path adds itself, with
-/// its confirmation seam, under uac-r2 review.</item>
+/// <item><b>Outcome</b> (<c>RecordOutcomeAsync</c>, <c>IpRenewalDecisionInput.ForOutcome</c>): the engine's close path ONLY
+/// (<c>ClosureService.RecordRenewalPaidAsync</c>, rules-engine task 405b under uac-r2's rulings of 2026-12-22), with the engine's Task confirmation
+/// (<c>EngineRenewalTaskConfirmation</c>).</item>
 /// <item><b>Standing</b> (<c>RecordStandingDecisionAsync</c>, <c>IpRenewalDecisionInput.ForStanding</c>): W3's post-commit hand-off ONLY
 /// (<c>IpRenewalPeriodWriter.HandOffStandingAsync</c>; uac-r2 ruling on the 064a stop point, condition 2).</item>
 /// <item><b>The standing record</b> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>): only <c>IpModule.AddIpModule</c>'s W5 factory,
@@ -47,8 +48,12 @@ public class IpRenewalDecisionWriterCallerGuardTests
     /// <summary>Rules task 410's engine decision route adds itself here under uac-r2 review; nothing else.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedClosureCallers = new HashSet<MemberSig>();
 
-    /// <summary>The engine's close path (with its confirmation seam) adds itself here under uac-r2 review; nothing else.</summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedOutcomeCallers = new HashSet<MemberSig>();
+    /// <summary>The engine's close path (rules-engine task 405b), after the closure record is completed, and nothing else.</summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedOutcomeCallers = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Services.Rules.Closures.ClosureService", "RecordRenewalPaidAsync",
+            "Sprk.Bff.Api.Services.Rules.Closures.ClosureService/RenewalClose", Ct),
+    };
 
     /// <summary>The standing entry and its factory: W3's post-commit hand-off, and nothing else (condition 2).</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedStandingCallers = new HashSet<MemberSig> { IpRenewalPeriodWriterCallerGuardTests.HandOffStanding };
@@ -123,9 +128,9 @@ public class IpRenewalDecisionWriterCallerGuardTests
         problems.AddRange(DeclarationProblems(module, target, "pinned target"));
 
         Assert.True(problems.Count == 0, $"uac-r2 U1: W5's {pin} is app-only and takes no principal; a caller is added only under uac-r2 review "
-                                         + "(rules task 410's route / the engine's close path; never InteractiveRulesService.CommitAsync):\n  "
+                                         + "(rules task 410's route; never InteractiveRulesService.CommitAsync):\n  "
                                          + string.Join("\n  ", problems));
-        if (pin.StartsWith("closure", StringComparison.Ordinal) || pin.StartsWith("outcome", StringComparison.Ordinal))
+        if (pin.StartsWith("closure", StringComparison.Ordinal))
             Assert.Empty(allowed);
         else
             Assert.Single(allowed);

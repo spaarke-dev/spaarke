@@ -847,6 +847,40 @@ public class RecordTableRulesTests
     public void RefuseFixedAfterCreateColumns_AnotherColumn_OrAnotherTable_IsNotRefused(string? table, string key) =>
         RecordTableRules.RefuseFixedAfterCreateColumns(table, [key]).Should().BeNull();
 
+    /// <summary>
+    /// The record number (<see cref="RecordTableRule.AutonumberColumn"/>), filled by the platform at create, is fixed after create
+    /// on every generic update path, in any key form (must fire). MUTATION: dropping the AutonumberColumn arm lets each through.
+    /// </summary>
+    [Theory]
+    [InlineData("sprk_matter", "sprk_matternumber")]
+    [InlineData("sprk_project", "SPRK_ProjectNumber")]
+    [InlineData("sprk_event", " sprk_eventnumber ")]
+    [InlineData("sprk_budget", "sprk_budgetnumber")]
+    [InlineData(" SPRK_Matter ", "_sprk_matternumber_value")]
+    public void RefuseFixedAfterCreateColumns_TheRecordNumber_IsRefused(string table, string key)
+    {
+        var refusal = RecordTableRules.RefuseFixedAfterCreateColumns(table, ["sprk_description", key]);
+
+        refusal.Should().NotBeNull();
+        refusal!.RefusalCode.Should().Be(RecordTableRules.FixedAfterCreateReasonCode);
+        refusal.Reason.Should().EndWith("cannot be changed");
+    }
+
+    /// <summary>Every table with a record number refuses it after create: the set is the registry's, not a list here.</summary>
+    [Fact]
+    public void RefuseFixedAfterCreateColumns_EveryAutonumberColumn_IsRefused() =>
+        RecordTableRules.All.Where(r => r.AutonumberColumn is not null)
+            .Where(r => RecordTableRules.RefuseFixedAfterCreateColumns(r.Table, [r.AutonumberColumn!]) is null)
+            .Select(r => r.Table).Should().BeEmpty();
+
+    /// <summary>Must not fire: another table's number column, and the number's own table with other columns only.</summary>
+    [Theory]
+    [InlineData("sprk_todo", "sprk_matternumber")]
+    [InlineData("sprk_matter", "sprk_projectnumber")]
+    [InlineData("sprk_matter", "sprk_mattername")]
+    public void RefuseFixedAfterCreateColumns_NotTheTablesNumber_IsNotRefused(string table, string key) =>
+        RecordTableRules.RefuseFixedAfterCreateColumns(table, [key]).Should().BeNull();
+
     [Fact]
     public void FixedAfterCreateColumns_NoOtherTable_DeclaresAny() =>
         RecordTableRules.All.Where(r => r.FixedAfterCreateColumns.Count > 0).Select(r => r.Table)

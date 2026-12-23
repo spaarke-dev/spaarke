@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using System.ServiceModel;
 using Moq;
@@ -24,6 +25,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
 
@@ -31,6 +33,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
 /// spaarke-rules-engine-r1 task 409a: an in-memory <c>sprk_event</c> table behind the REAL <see cref="EngineEventWriter"/> (its all-or-nothing
 /// conditional write modelled with row versions), the REAL <see cref="CompletionActionEnqueuer"/> over an in-memory alternate-key claim store, and
 /// a small release (the task 403 test catalog and one block rule). "Nothing written" is a count of conditional writes and of changed rows.
+/// Every read answers with the columns it asked for and no others, as Dataverse does (<see cref="ColumnProjection"/>).
 /// </summary>
 internal sealed class ClosureTestRig
 {
@@ -92,7 +95,11 @@ internal sealed class ClosureTestRig
         PlanMembers.AddRange([(MemberA, Group), (MemberB, Group), (MemberC, Group), (MemberD, "other"), (HeldMember, HeldGroup)]);
 
         Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
-            .Returns<QueryExpression, CancellationToken>((query, _) => Task.FromResult(Query(query)));
+            .Returns<QueryExpression, CancellationToken>((query, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(Query(query));
+            });
         Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Engine);
         // The source Action as the assignee decision reads it (task 404): the responsible internal contact it names, when it names one.
         Dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -115,21 +122,26 @@ internal sealed class ClosureTestRig
                 }
 
                 return Rows.TryGetValue(id, out var row)
-                    ? Task.FromResult(Clone(row))
+                    ? Task.FromResult(row.To(columns))
                     : Task.FromException<Entity>(new FaultException<OrganizationServiceFault>(
                         new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, "Does Not Exist"));
             });
         Dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>((_, id, version, fields, _) =>
+            .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>(async (_, id, version, fields, _) =>
             {
+                if (BeforeRunUpdate is { } between)
+                {
+                    BeforeRunUpdate = null;
+                    await between();
+                }
+
                 if (RunUpdateFault is { } fault)
-                    return Task.FromException(fault);
+                    throw fault;
                 if (!ConfirmRuns.TryGetValue(id, out var row) || row.RowVersion != version)
-                    return Task.FromException(new DBConcurrencyException("the run row changed"));
+                    throw new DBConcurrencyException("the run row changed");
                 foreach (var (column, value) in fields)
                     row[column] = value is DBNull ? null : value;
                 row.RowVersion = (long.Parse(version) + 1).ToString();
-                return Task.CompletedTask;
             });
         Dataverse.Setup(d => d.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
             .Returns<Entity, CancellationToken>((entity, _) =>
@@ -146,17 +158,20 @@ internal sealed class ClosureTestRig
                 return Task.FromResult(entity.Id);
             });
         Dataverse.Setup(d => d.RetrieveAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) =>
+            .Returns<string, Guid, string[], CancellationToken>((_, id, columns, _) =>
             {
                 RunReads++;
                 return id == Run && RunRow() is { } row
-                    ? Task.FromResult(row)
-                    : ConfirmRuns.TryGetValue(id, out var confirmation) ? Task.FromResult(Clone(confirmation))
+                    ? Task.FromResult(row.To(columns))
+                    : ConfirmRuns.TryGetValue(id, out var confirmation) ? Task.FromResult(confirmation.To(columns))
                     : Task.FromException<Entity>(new FaultException<OrganizationServiceFault>(
                         new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, "Does Not Exist"));
             });
         Dataverse.Setup(d => d.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))
-            .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, _) => BulkWrite(updates));
+            .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, ct) => BulkWrite(updates, ct));
+        // Task 405b: the renewal close's one transaction, the Task's rows and its closure record.
+        Dataverse.Setup(d => d.ExecuteTransactionAsync(It.IsAny<IReadOnlyList<OrganizationRequest>>(), It.IsAny<CancellationToken>()))
+            .Returns<IReadOnlyList<OrganizationRequest>, CancellationToken>((requests, ct) => TransactionWrite(requests, ct));
 
         var options = new Mock<IOptions<ServiceBusOptions>>();
         options.Setup(o => o.Value).Returns(new ServiceBusOptions
@@ -167,12 +182,14 @@ internal sealed class ClosureTestRig
         });
         Jobs = new Mock<JobSubmissionService>(MockBehavior.Strict, options.Object, Mock.Of<ILogger<JobSubmissionService>>(), new Mock<ServiceBusClient>().Object);
         Jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
-            .Returns<JobContract, CancellationToken>((job, _) =>
+            .Returns<JobContract, CancellationToken>(async (job, ct) =>
             {
+                ct.ThrowIfCancellationRequested();
+                if (HangJobs)
+                    await Task.Delay(Timeout.Infinite, ct);
                 if (FailJobs)
-                    return Task.FromException(new ServiceBusException("queue down", ServiceBusFailureReason.ServiceCommunicationProblem));
+                    throw new ServiceBusException("queue down", ServiceBusFailureReason.ServiceCommunicationProblem);
                 Submitted.Add(job);
-                return Task.CompletedTask;
             });
     }
 
@@ -205,7 +222,37 @@ internal sealed class ClosureTestRig
     /// <summary>When set, the next bulk write finds this row changed (the row version moved) and throws as Dataverse does.</summary>
     public Guid? ChangeBeforeWrite { get; set; }
 
+    /// <summary>
+    /// Task 409c (review F1): after the close's write, a person natively re-points this Task to another Action, with that Action's intent key,
+    /// between the caller's check and the completion record.
+    /// </summary>
+    public (Guid Task, Guid Action, string Member)? RepointAfterWrite { get; set; }
+
     public bool FailJobs { get; set; }
+
+    /// <summary>While set, a job submission never answers; it ends only with its token.</summary>
+    public bool HangJobs { get; set; }
+
+    /// <summary>Runs once, after a close has built its transaction and before Dataverse applies it: another close in between.</summary>
+    public Func<Task>? BeforeTransaction { get; set; }
+
+    /// <summary>Runs once, after a run row was read and before its conditional update applies: another close of the same Task in between.</summary>
+    public Func<Task>? BeforeRunUpdate { get; set; }
+
+    /// <summary>Runs as the close's write reaches Dataverse, before the write looks at its own token.</summary>
+    public Action? OnWriting { get; set; }
+
+    /// <summary>Runs each time a close has been written (the request going away right then, for example).</summary>
+    public Action? OnWritten { get; set; }
+
+    /// <summary>How many closes were written with a closure record in the same transaction.</summary>
+    public int Transactions { get; private set; }
+
+    /// <summary>The answer for a table that is not the rig's own (task 405b: IP's renewal row). None by default: no row.</summary>
+    public Func<QueryExpression, EntityCollection>? OtherTables { get; set; }
+
+    /// <summary>The close's limit on its write and what follows (<see cref="ClosureService.AfterWriteLimit"/>).</summary>
+    public TimeSpan AfterWriteLimit { get; set; } = ClosureService.DefaultAfterWriteLimit;
 
     /// <summary>Whether the source Action names a responsible internal contact (the assignee a confirmed Task gets, task 404).</summary>
     public bool ActionNamesResponsible { get; set; } = true;
@@ -239,8 +286,6 @@ internal sealed class ClosureTestRig
     /// <summary>While set, the active-contact query times out.</summary>
     public bool FailContactQueries { get; set; }
 
-    /// <summary>When set, a by-id read of the held item returns only the columns it asks for, as Dataverse does.</summary>
-    public bool ProjectHeldItemReads { get; set; }
 
     /// <summary>The logger the engine writer is built with (a test swaps in a capturing one).</summary>
     public ILogger<EngineEventWriter> WriterLogger { get; set; } = NullLogger<EngineEventWriter>.Instance;
@@ -293,11 +338,18 @@ internal sealed class ClosureTestRig
 
     public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, WriterLogger);
 
+    /// <summary>More services the closure service resolves (task 405b: the renewals switch, IP's facts and W5). None by default.</summary>
+    public Action<IServiceCollection>? Register { get; set; }
+
+    /// <summary>When set, the release's catalog (task 405b: a Task type that declares Abandoned).</summary>
+    public CatalogSet? CatalogOverride { get; set; }
+
     private IServiceProvider Services()
     {
         var services = new ServiceCollection();
         if (SettingsLoader is { } loader)
             services.AddSingleton(loader);
+        Register?.Invoke(services);
         return services.BuildServiceProvider();
     }
 
@@ -338,7 +390,7 @@ internal sealed class ClosureTestRig
     private int _heldReadsWithDates;
 
     public ClosureRelease Release() =>
-        new(EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null,
+        new(CatalogOverride ?? EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null,
             MembershipOverride ?? Membership, (key, version, member) => LoneRules.TryGetValue((key, version, member), out var lone) ? lone : null);
 
     /// <summary>The release's definition as <see cref="ClosureRelease.From"/> applies it: a member of any held version, else the rule at that version.</summary>
@@ -368,6 +420,7 @@ internal sealed class ClosureTestRig
         {
             RightSource = rightSource ?? KnownRight,
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
+            AfterWriteLimit = AfterWriteLimit,
         };
 
     /// <summary>The service as production builds it: no right source (decision B2), so every close is refused before any write.</summary>
@@ -463,7 +516,7 @@ internal sealed class ClosureTestRig
 
     public static readonly ActionRightSource KnownRight = (_, _, _) => Task.FromResult(ActionRightCheck.Matches);
 
-    public ClosureCaller Caller() => new(Person, Today, (id, _) =>
+    public ClosureCaller Caller(Guid? person = null) => new(person ?? Person, Today, (id, _) =>
     {
         WriteChecks.Add(id);
         if (FaultingWriteChecks.Contains(id))
@@ -535,7 +588,7 @@ internal sealed class ClosureTestRig
         if (query.EntityName == RunRecorder.RunEntity)
         {
             var name = query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == RunRecorder.NameColumn)?.Values.Single();
-            return new EntityCollection(ConfirmRuns.Values.Where(r => Equals(r.GetAttributeValue<string>(RunRecorder.NameColumn), name)).Select(Clone).ToList());
+            return new EntityCollection(ConfirmRuns.Values.Where(r => Equals(r.GetAttributeValue<string>(RunRecorder.NameColumn), name)).Select(r => r.To(query.ColumnSet)).ToList());
         }
 
         if (query.EntityName == "contact")
@@ -555,7 +608,7 @@ internal sealed class ClosureTestRig
         }
 
         if (query.EntityName != EngineEventColumns.Table)
-            return new EntityCollection();
+            return OtherTables?.Invoke(query) ?? new EntityCollection();
 
         if (query.Criteria.Conditions.Any(c => c.AttributeName == EngineEventColumns.BlockId))
         {
@@ -583,20 +636,60 @@ internal sealed class ClosureTestRig
                     : Equals(r.GetAttributeValue<object>(condition.AttributeName), value));
         }
 
-        var rows = found.Select(Clone).ToList();
-        if (ProjectHeldItemReads && !query.ColumnSet.AllColumns)
-        {
-            foreach (var row in rows.Where(r => r.Id == HeldItem))
-            {
-                foreach (var column in row.Attributes.Keys.Where(k => !query.ColumnSet.Columns.Contains(k)).ToList())
-                    row.Attributes.Remove(column);
-            }
-        }
+        var rows = found.Select(r => r.To(query.ColumnSet)).ToList();
 
         return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
     }
 
-    private Task BulkWrite(List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates)
+    /// <summary>
+    /// One <c>ExecuteTransaction</c> over event rows and closure records: every request is a version-conditional update, and one that does not apply rolls
+    /// all of them back, with the fault <c>ExecuteTransactionAsync</c> throws for it.
+    /// </summary>
+    private async Task TransactionWrite(IReadOnlyList<OrganizationRequest> requests, CancellationToken ct)
+    {
+        OnWriting?.Invoke();
+        ct.ThrowIfCancellationRequested();
+        if (BeforeTransaction is { } between)
+        {
+            BeforeTransaction = null;
+            await between();
+        }
+
+        ChangesBeforeTheWrite();
+        var targets = requests.Cast<UpdateRequest>().Select(u => u.ConcurrencyBehavior == ConcurrencyBehavior.IfRowVersionMatches
+            ? u.Target
+            : throw new InvalidOperationException("the rig takes conditional updates only")).ToList();
+        for (var i = 0; i < targets.Count; i++)
+        {
+            var target = targets[i];
+            var stored = target.LogicalName == RunRecorder.RunEntity ? ConfirmRuns.GetValueOrDefault(target.Id) : Rows.GetValueOrDefault(target.Id);
+            if (stored is null)
+                throw Failed(i, unchecked((int)0x80040217), $"{target.LogicalName} With Id = {target.Id:D} Does Not Exist");
+            if (stored.RowVersion != target.RowVersion)
+                throw Failed(i, DataverseServiceClientImpl.ConcurrencyVersionMismatch, "ConcurrencyVersionMismatch");
+        }
+
+        Transactions++;
+        Writes.Add(targets.Where(t => t.LogicalName == EngineEventColumns.Table).Select(t => (t.Id, t.Attributes.ToDictionary(a => a.Key, a => a.Value))).ToList());
+        foreach (var target in targets)
+        {
+            var isRun = target.LogicalName == RunRecorder.RunEntity;
+            var stored = isRun ? ConfirmRuns[target.Id] : Rows[target.Id];
+            foreach (var (column, value) in target.Attributes)
+                stored[column] = value;
+            if (isRun)
+                stored.RowVersion = (long.Parse(stored.RowVersion) + 1).ToString();
+            else
+                Bump(stored);
+        }
+
+        AfterTheWrite();
+
+        static DataverseTransactionException Failed(int index, int code, string message) => new(message, index, outcomeUnknown: false,
+            new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = code, Message = message }, message));
+    }
+
+    private void ChangesBeforeTheWrite()
     {
         if (ChangeBeforeWrite is { } moved)
         {
@@ -609,6 +702,13 @@ internal sealed class ClosureTestRig
             DeleteBeforeWrite = null;
             Rows.TryRemove(deleted, out _);
         }
+    }
+
+    private Task BulkWrite(List<(Guid id, Dictionary<string, object> fields, long rowVersion)> updates, CancellationToken ct)
+    {
+        OnWriting?.Invoke();
+        ct.ThrowIfCancellationRequested();
+        ChangesBeforeTheWrite();
 
         // A row that is gone fails the whole transaction as Dataverse does (the by-id "does not exist" fault, 0x80040217 in text).
         if (updates.FirstOrDefault(u => !Rows.ContainsKey(u.id)) is { id: var missing } && missing != Guid.Empty)
@@ -626,7 +726,41 @@ internal sealed class ClosureTestRig
             Bump(Rows[id]);
         }
 
+        AfterTheWrite();
         return Task.CompletedTask;
+    }
+
+    private void AfterTheWrite()
+    {
+        if (RepointAfterWrite is { } repoint)
+        {
+            RepointAfterWrite = null;
+            Repoint(repoint.Task, repoint.Action, repoint.Member);
+        }
+
+        OnWritten?.Invoke();
+    }
+
+    /// <summary>Task 409c: another engine Action, which exists and which the caller may change unless a test takes it away.</summary>
+    public Guid AddOtherAction()
+    {
+        var other = Guid.Parse("40900000-0000-4000-8000-0000000001a2");
+        Rows[other] = EventOutcomeTestData.EngineRow(other,
+            (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+            (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
+        return other;
+    }
+
+    /// <summary>
+    /// Task 409c: natively re-points a Task to <paramref name="action"/>, with that Action's own intent key and, for a block member, its block id.
+    /// </summary>
+    public void Repoint(Guid task, Guid action, string member)
+    {
+        Rows[task][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, action);
+        Rows[task][EngineEventColumns.IntentKey] = IntentKeyOf(member, action);
+        if (Rows[task].Contains(EngineEventColumns.BlockId))
+            Rows[task][EngineEventColumns.BlockId] = BlockKeys.BlockId(action.ToString("D"), EventOutcomeTestData.RuleKey, 3);
+        Bump(Rows[task]);
     }
 
     private static void Bump(Entity row)
@@ -652,11 +786,16 @@ internal sealed class ClosureTestRig
         /// <summary>While set, the create answers Unavailable before any claim (an outage before the completion Action exists).</summary>
         public bool FailCreates { get; set; }
 
+        /// <summary>While set, the create is refused with this code before any claim (task 409c).</summary>
+        public string? RefuseCreatesWith { get; set; }
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
             EngineEventCreator.BodyOf(route, create);
             if (FailCreates)
                 return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Unavailable, null));
+            if (RefuseCreatesWith is { } code)
+                return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Refused, null, code));
             var id = Guid.NewGuid();
             return Task.FromResult(Rows.TryAdd(create.IntentKey, (id, route.RunId, create))
                 ? new EngineEventCreateResult(EngineEventCreateOutcome.Created, id)

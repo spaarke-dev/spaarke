@@ -427,6 +427,25 @@ internal sealed class UpdateRecordActionCore
             }
         }
 
+        // rules-engine task 405b (#4428, uac-r2 ruling 2026-12-22): a renewal due or grace Task is completed on the closure route only. On a person's
+        // run a row they cannot read is not refused here: Dataverse answers the write, as before. A write that completes no event reads nothing.
+        if (Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.SetsCompleted(input.EntityLogicalName, updatePayload))
+        {
+            using var renewalScope = _scopeFactory.CreateScope();
+            var renewalEntities = renewalScope.ServiceProvider.GetService<IGenericEntityService>();
+            if (await Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.RefuseUpdateAsync(
+                    renewalEntities,
+                    renewalScope.ServiceProvider.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                    input.EntityLogicalName, input.RecordId, updatePayload,
+                    Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.AsPerson(
+                        renewalScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.IImpersonatedCommunicationQuery>(),
+                        renewalEntities, input.ImpersonateSystemUserId, input.EntityLogicalName, input.RecordId),
+                    _logger, cancellationToken).ConfigureAwait(false) is { } renewalRefusal)
+            {
+                throw Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UpdateRefused(input.EntityLogicalName, renewalRefusal);
+            }
+        }
+
         // #2091: a write that may re-file the row (the ONE predicate, RecordReparent.MayRefile) runs the ONE step after a
         // re-file (SecureChildReconciler.AfterRefileAsync), as every other re-file writer does. Whether the row was isolated
         // is read BEFORE the write (once more after a fault — a timeout included — then handed to the step as a fault): a move

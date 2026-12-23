@@ -254,7 +254,9 @@ public partial class RunRecorder
         seed.Status = RulesRunStatus.InProgress;
         var row = new Entity(RunEntity, runId)
         {
-            [NameColumn] = seed.Confirmation is { } confirmation ? ConfirmationNamePrefix + confirmation.IntentId : $"Rules evaluation {runId:N}",
+            [NameColumn] = seed.Confirmation is { } confirmation ? ConfirmationNamePrefix + confirmation.IntentId
+                : seed.Closure is { } closure ? $"{ClosureNamePrefix}{closure.TaskId:N}"
+                : $"Rules evaluation {runId:N}",
             [JobTypeColumn] = new OptionSetValue((int)ProcessingJobType.RulesEvaluation),
             [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.InProgress),
             [StartedColumn] = now,

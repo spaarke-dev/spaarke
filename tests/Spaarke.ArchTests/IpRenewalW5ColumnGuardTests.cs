@@ -20,9 +20,11 @@ namespace Spaarke.ArchTests;
 /// <item><c>IpRenewalRules</c>: classification (refused on every generic update).</item>
 /// <item><c>IpFactSource</c>: reads.</item>
 /// <item><c>RecordTableRules.Ip.cs</c>: the writer-only and mapping-protected sets.</item>
+/// <item><c>ClosureService.Renewal.cs</c> (rules-engine task 405b): reads <c>sprk_outcome</c> of one period's own row, never writes it. Held to that
+/// (<see cref="ReadOnlyFiles"/>): the column may stand only in a <c>ColumnSet</c> or a <c>GetAttributeValue</c>.</item>
 /// </list>
 /// Enforced by: this guard (ArchTests, Stop hook and CI), with must-fire controls (a new file naming a column, in each form; W3 naming a second
-/// W5 column) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
+/// W5 column; the closure naming a second column, or its one column in anything but a read) and must-not-fire controls (a file that names the columns of another table; a comment; the real tree). Also pinned: all eight
 /// are in the renewal's <c>WriterOnlyColumns</c> and <c>MappingProtectedColumns</c> (uac-r2 U5).
 /// </remarks>
 public sealed class IpRenewalW5ColumnGuardTests
@@ -40,7 +42,19 @@ public sealed class IpRenewalW5ColumnGuardTests
         ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalRules.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/Ip/IpFactSource.cs"] = All(),
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.Ip.cs"] = All(),
+        // Rules-engine task 405b (uac-r2 rulings of 2026-12-22, items 3 and 6): before a renewal Task is closed, whether IP's own row of that right and
+        // period exists and is paid. A read of this one column; the write stays W5's (IpRenewalDecisionWriterCallerGuardTests).
+        ["src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs"] = new HashSet<string>(StringComparer.Ordinal) { "sprk_outcome" },
     };
+
+    /// <summary>The allowed files that only read: each may name its column in a <see cref="ReadForm"/> and nowhere else (uac-r2, 2026-12-22).</summary>
+    internal static readonly IReadOnlySet<string> ReadOnlyFiles = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs",
+    };
+
+    /// <summary>The two forms a read takes: a column asked for, and its value taken from a row.</summary>
+    private static readonly Regex ReadForm = new(@"new ColumnSet\([^()]*\)|\.GetAttributeValue<[^()>]*>\([^()]*\)", RegexOptions.CultureInvariant);
 
     private static IReadOnlySet<string> All() => new HashSet<string>(StringComparer.Ordinal) { AllColumns };
 
@@ -80,18 +94,26 @@ public sealed class IpRenewalW5ColumnGuardTests
                 continue;
 
             var allowed = Allowed.FirstOrDefault(a => relative.EndsWith(a.Key, StringComparison.Ordinal)).Value ?? new HashSet<string>();
-            var named = Literal.Matches(text).Select(m => m.Groups["c"].Value)
-                .Concat(Constant.Matches(text).Select(m => ColumnOfConstant[m.Groups["n"].Value]))
-                .Distinct(StringComparer.Ordinal);
-            foreach (var column in named)
+            foreach (var column in ColumnsNamed(text))
             {
                 if (!allowed.Contains(AllColumns) && !allowed.Contains(column))
                     problems.Add($"{relative} names the W5-only column {column}");
+            }
+
+            if (ReadOnlyFiles.Any(f => relative.EndsWith(f, StringComparison.Ordinal)))
+            {
+                problems.AddRange(ColumnsNamed(ReadForm.Replace(text, string.Empty)).Where(allowed.Contains)
+                    .Select(column => $"{relative} may only read the W5-only column {column}"));
             }
         }
 
         return problems;
     }
+
+    private static IEnumerable<string> ColumnsNamed(string text) =>
+        Literal.Matches(text).Select(m => m.Groups["c"].Value)
+            .Concat(Constant.Matches(text).Select(m => ColumnOfConstant[m.Groups["n"].Value]))
+            .Distinct(StringComparer.Ordinal);
 
     [Fact(DisplayName = "IP renewal W5 (uac-r2 U5): the W5-only columns are named only by W5, W3 (outcome at create), the rules, the fact source and the registry")]
     public void TheW5ColumnsAreNamedOnlyWhereAllowed()
@@ -103,6 +125,7 @@ public sealed class IpRenewalW5ColumnGuardTests
         Assert.True(problems.Count == 0, "Only W5 writes a renewal's decision, outcome, pipeline and paid-on (contract §3.6):\n  " + string.Join("\n  ", problems));
 
         // No stale allow entry: each allowed file exists.
+        Assert.Empty(ReadOnlyFiles.Except(Allowed.Keys, StringComparer.Ordinal));
         foreach (var file in Allowed.Keys)
             Assert.True(File.Exists(Path.Combine(SourceScan.RepoRoot, file)), $"{file} is allowed but does not exist (renamed? update Allowed)");
     }
@@ -116,6 +139,8 @@ public sealed class IpRenewalW5ColumnGuardTests
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Other.cs"] = "var t = \"sprk_iprenewal\"; body[\"sprk_decidedbyid@odata.bind\"] = x; var v = \"_sprk_decidedbyid_value\";",
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Third.cs"] = "var t = IpRenewalPeriodWriter.Table; row[IpRenewalDecisionRules.PipelineColumn] = p;",
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs"] = "row[\"sprk_outcome\"] = o; row[\"sprk_paidon\"] = d;",
+            ["src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs"] =
+                "var t = IpRenewalPeriodWriter.Table; q = new ColumnSet(IpRenewalDecisionRules.OutcomeColumn, IpRenewalDecisionRules.PaidOnColumn);",
             // Must not fire: another table's columns of the same name (no renewal in the file); W3's own outcome.
             ["src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs"] = "e[\"sprk_decidedon\"] = now; e[\"sprk_outcome\"] = 1;",
         });
@@ -124,13 +149,32 @@ public sealed class IpRenewalW5ColumnGuardTests
         Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Other.cs names the W5-only column sprk_decidedbyid", problems);
         Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Third.cs names the W5-only column sprk_pipeline", problems);
         Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/IpRenewalPeriodWriter.cs names the W5-only column sprk_paidon", problems);
-        Assert.Equal(4, problems.Count);
+        Assert.Contains("src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs names the W5-only column sprk_paidon", problems);
+        Assert.Equal(5, problems.Count);
 
         // A comment is not code (SourceScan.CodeText strips it).
         Assert.Empty(Violations(new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["src/server/api/Sprk.Bff.Api/Services/Ip/Renewals/Doc.cs"] = SourceScan.CodeText(["// row[\"sprk_decision\"] is W5's"]),
         }));
+    }
+
+    [Theory(DisplayName = "IP renewal W5 guard controls, the closure's one column (uac-r2, 2026-12-22): a write in any form, or a name kept for later, fires; the two read forms do not")]
+    [InlineData("row[IpRenewalDecisionRules.OutcomeColumn] = paid;", true)]
+    [InlineData("row[\"sprk_outcome\"] = paid;", true)]
+    [InlineData("row.Attributes.Add(IpRenewalDecisionRules.OutcomeColumn, paid);", true)]
+    [InlineData("row.SetAttributeValue(\"sprk_outcome\", paid);", true)]
+    [InlineData("var column = IpRenewalDecisionRules.OutcomeColumn;", true)]
+    [InlineData("var set = new ColumnSet(IpRenewalDecisionRules.OutcomeColumn); row[IpRenewalDecisionRules.OutcomeColumn] = paid;", true)]
+    [InlineData("var set = new ColumnSet(\n    IpRenewalPeriodWriter.RightColumn, IpRenewalDecisionRules.OutcomeColumn);", false)]
+    [InlineData("var paid = row.GetAttributeValue<OptionSetValue>(IpRenewalDecisionRules.OutcomeColumn)?.Value;", false)]
+    public void TheClosureOnlyReadsItsColumn(string code, bool fires)
+    {
+        const string Closure = "src/server/api/Sprk.Bff.Api/Services/Rules/Closures/ClosureService.Renewal.cs";
+
+        var problems = Violations(new Dictionary<string, string>(StringComparer.Ordinal) { [Closure] = "var t = IpRenewalPeriodWriter.Table; " + code });
+
+        Assert.Equal(fires ? [$"{Closure} may only read the W5-only column sprk_outcome"] : [], problems);
     }
 
     [Fact(DisplayName = "IP renewal W5 (uac-r2 U5): all eight W5 columns are writer-only and mapping-protected on sprk_iprenewal")]

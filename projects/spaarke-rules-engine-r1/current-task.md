@@ -2,32 +2,37 @@
 
 > State, not history. Checkpoint 2026-12-19. Work runs in per-task worktrees cut from origin/master (the old main worktree `spaarke-wt-spaarke-rules-engine-r1`, branch `work/spaarke-rules-engine-r1`, is far behind master: do not build there). Owner direction: finish the project, run tasks in parallel where possible.
 
-## Active task (2026-12-22)
+## Active task (2026-12-22, evening)
+
+**The repository is PUBLIC.** Notes in git say what is required, nothing else. Detail goes in the shared session notes folder (`side-session-notes/local_b9a9f678-...`). **Never push** t405, t405c, t405j, t405j-land or t405k as they are.
 
 | Task | State |
 |---|---|
-| 405a | Done. Fast-forwarded onto IP's branch `work/spaarke-ip-module-r1` at 2b74fa1f7b (owner go 2026-12-22). |
-| 405b, renewal completion | Worktree `spaarke-wt-rre-t405`, branch `work/spaarke-rules-engine-r1-t405b`. Builder agent a7facee4110379170 (Opus). It STOPPED parts 1 and 2 before any code: nothing trusted links a close to its Task. Three rulings asked of uac-r2 on 2026-12-22 (below). Meanwhile it builds the default-off switch as its own commit. |
-| 405c, planner scope and do-not-renew | Worktree `spaarke-wt-rre-t405c`, branch `work/spaarke-rules-engine-r1-t405c`. Builder agent a15e7d30b4739b016 (Opus), running. |
-| 405e, 405f, 405g, 405d, 410 | Indexed. POMLs for 405e, 405f and 405g are not written. Order: 405b + 405c, then 405e and 405f, then 405g; 405d and 410 follow 405e. 405f lands in one window with IP 064c-4. 405g needs a design note to uac-r2 first. |
-| 601 | PR #4424, head 36eb39c7b0, uac-r2 AGREE; auto-merge is on (owner told the 601 session). |
+| 409c, PR #4437 | **Merged to master 16f9b560a2 on the owner's go; the Console deploy to DEV succeeded.** The server part still needs a BFF deploy (uac-r2). When master is merged into the 405b branch: set 409c to completed in its POML and its index row (both arrive with master). Check the next nightly client-tests run for DocketClosing. |
+| 405b part 1 | Reviewed once (Opus). Fixes with uac-r2's four rulings being built: agent acb2b428722fea97a, worktree `spaarke-wt-rre-t405` (uncommitted code there is its own). Then full ArchTests, size, uac-r2 for two passes, merge into IP's branch. Merge notes: `405b-merge-with-409c.md` (shared folder). |
+| 405b part 2 | Not started: completion intake and paid elsewhere; a fresh Opus implementer. |
+| 405c | Final fix built (code head e0da9beed5, docs after it), read and accepted by me. **Review held:** uac-r2 wants IP's 064c-1 fix in first. IP sends one merged sha of `ip-r1/period-standing-final`; then merge it once into 405c (three small conflicts: IpRenewalPeriodWriter.cs, IpRenewalDecisionWriterTests.Standing.cs, RaiseRenewalHandlerTests.cs), run full ArchTests, unit and seam tests and size, and send that version to uac-r2 for two passes. It touches the MCP preview text: tell mcp-r2 before it merges. No Failed renewal run is re-driven on DEV before 405n and 405o. |
+| 405h, seal | Shape AGREED by uac-r2. POML rewritten in seven slices. Starts after 405b and 405c land. |
+| 405j | Accepted. Local `t405j-land` (9f4797404c), lands with 405c. |
+| 405k to 405q, daily renewal check | Shape AGREED; briefs committed with all of uac-r2's rulings of 2026-12-22. **405k is being built:** agent a13cea2faaab5b128, worktree `spaarke-wt-rre-arch`, branch t405k. 405n waits for 405c, 405k and IP's W3 row state (`IpRenewalRowState`), and is built in two parts that land together. 405f waits for IP's shared test table (`tests/fixtures/ip-renewal-instruction-levels/cases.json`) and goes live with IP 064c-1. |
+| 405r, checked date correction | New; required before the switch; waits for the owner's answer, then a short shape to uac-r2. |
+| 408b part B1 (rre-408b) | Brief ready. Starts from IP's branch once #4437 and 405b are on it: **send rre-408b that sha.** Its two index rows are in its own notes folder (`local_4d54f7e0-.../408b-index-rows.md`); apply them together with the B1/B2 POMLs. |
+| 405d, 405e, 405f, 405g, 405i, 410 | Not started. 405g moves after the switch only if the owner agrees (IP asks, OQ-12). |
 
-**Rulings asked for 405b (uac-r2):**
-1. A closure record: an app-only run row, opened before the close and completed after it, is the trusted link for W5's Task confirmation. May a repeat close complete an open record after a crash?
-2. ClosureService reads IP's trusted facts first, and skips W5 when the period is already paid.
-3. A named background fact-read allowance for the completion intake and ClosureService (RulesBackgroundFactCallerTests).
+**Switch-on list:** `notes/renewal-period-standing.md` on the 405c branch (requirements only).
 
-**The switch:** `Rules:IpRenewals:Enabled`, default OFF, covers every engine renewal call into IP. uac-r2 turns it on, on the owner's go, only after IP 064c-1 to 064c-4 are reviewed, DEF-40 field security is live, and 405e, 405f and 405g have landed. IP was asked not to merge its branch to master before the switch commit is on it.
+**Next actions, in order:**
+1. When 405b reports: full ArchTests with `$TEMP/archshards3.sh <worktree> <label>` (8 parts; the parts must add up to the listed count), size with `/c/tmp/pubsize/measure.sh <label> <sha>`, adr-check, then uac-r2.
+2. When 405c reports: the same, then uac-r2 with IP's shas; tell mcp-r2.
+3. When 405k reports: full ArchTests, size, one uac-r2 pass; then 405n and 405l.
+4. The owner's answers below; then 405r's shape, 405b part 2, 405e, 405f, 405h, 405i.
+5. 405h before hand-out: add its hand-off to 405l and 405m (the check verifies the seal and lists native completions); B1's comparison is not yet in its brief.
 
-**Landing rule (owner 2026-12-22):** engine tasks merge into IP's branch after an internal Opus review and uac-r2's two Opus passes. Pull IP's branch first (it has a notes commit 5dc4b9741c) and message IP before each landing.
+**Owner answers waiting:** (1) correct wrong engine dates through a checked step, not on the form (recommended; changes FR-17, record it there); (2) who is told when the daily check fails, and when a right has no paralegal (suggested: the rules administrator; also who that is). In 412's session: may a person with only Read on a Task snooze their own reminder (recommended yes). **Answered in 412's session:** the digest is the Daily Briefing's due-soon list; a snooze is per person. 414's DEV load test was approved there and has run. In other sessions: OQ-12 and the reinstatement record (IP); build 96's DEV deploy (uac-r2).
 
-**Next action:** apply uac-r2's rulings, then start fresh Opus implementers for 405b part 1 (ClosureService, closure record, confirmation) and part 2 (intake), one after the other. Review 405c when it reports. Run one adversarial-reviewer (Opus) per task before uac-r2.
+**Issues filed today:** #4454 to #4459, #4468 (a plan near the size limit), #4469 (release after a rollback; task 413e, before 413b).
 
-**Told to the owner, no objection so far:** until 410 exists, closing a renewal due or grace Task as Abandoned is refused.
-
-**Owner decisions waiting:** 412 low-urgency reminder route (recommended: the Daily Briefing's due-soon list); 414 storage of preview results; 408b part B design question (with uac-r2).
-
-**Open items:** correct 401's note (done in #4420). Event complete route closes a renewal Task with no completion Action (found by the 405b builder; file it). Shared inputs: `rules-engine-405-410-inputs.md` in the shared notes folder.
+**Test tips:** `-p:NuGetAudit=false` on this lineage. The PC times out tests when several suites run at once; rerun timeouts alone. At most four agents run at once.
 
 ## Quick recovery
 

@@ -251,7 +251,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             NullLogger<IncomingAssociationResolver>.Instance);
         return new EmailUploadCaptureService(
-            dv.Object, associations, Mock.Of<ICommunicationEnrichmentService>(),
+            dv.Object, associations, Sprk.Bff.Api.Tests.TestInfrastructure.EmailCaptureEnrichmentQueue.Accepting(),
+            Sprk.Bff.Api.Tests.TestInfrastructure.EmailCaptureEnrichmentQueue.NoScope,
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             NullLogger<EmailUploadCaptureService>.Instance,
             JoiningResolver(scopes), directThreadAccess: null, genericEntityService: null);

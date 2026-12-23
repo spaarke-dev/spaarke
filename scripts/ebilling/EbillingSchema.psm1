@@ -757,11 +757,12 @@ $script:RequiredRank = @{ None = 0; Recommended = 1; ApplicationRequired = 2; Sy
 # Sets a column's required level with a read-back. Never LOWERS a level (a column already SystemRequired stays so when an
 # older call asks for ApplicationRequired). Raising to SystemRequired needs every existing row to hold a value: the null
 # rows are counted first and, when there are any, nothing is changed (a WARNING says so and the column is added to the
-# Deferred list for the script to report). -Kind is the attribute cast: String, Lookup, Picklist or Integer.
+# Deferred list for the script to report). -Kind is the attribute cast: String, Lookup, Picklist, Integer or DateTime
+# (DateTime added by rules-engine task 306 for a date-only key column).
 function Set-ColumnRequiredLevel {
     param(
         [string]$Table, [string]$Column, [string]$Level,
-        [ValidateSet('String', 'Lookup', 'Picklist', 'Integer')][string]$Kind,
+        [ValidateSet('String', 'Lookup', 'Picklist', 'Integer', 'DateTime')][string]$Kind,
         [string]$Tag = 'required', [string]$SkipText
     )
     $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.${Kind}AttributeMetadata"

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
 using Sprk.Bff.Api.Api.ExternalAccess.Dtos;
@@ -818,6 +819,88 @@ public sealed class ExternalEventFormsContractTests : IClassFixture<ExternalTodo
         var payload = _fixture.Data.EventUpdates.Single().Payload;
         payload["statuscode"].Should().Be(status);
         payload["statecode"].Should().Be(EventStatusCode.GetStateCode(status));
+    }
+
+    [Theory(DisplayName = "405b (#4428): the external PATCH cannot complete a renewal due or grace Task (409) and writes nothing; another status, and another engine Task's completion, is written")]
+    [InlineData("period:3/due", EventStatusCode.Completed, HttpStatusCode.Conflict)]
+    [InlineData("period:3/grace", EventStatusCode.Completed, HttpStatusCode.Conflict)]
+    [InlineData("period:3/due", EventStatusCode.OnHold, HttpStatusCode.NoContent)]
+    [InlineData("period:3/instruction", EventStatusCode.Completed, HttpStatusCode.NoContent)]
+    [InlineData("response", EventStatusCode.Completed, HttpStatusCode.NoContent)]
+    public async Task Patch_ARenewalTask_IsNotCompletedHere(string member, int status, HttpStatusCode expected)
+    {
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.RenewalStamps.MemberKeys[Event] = member;
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await Patch(client, Event, new { sprk_status = status });
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.NoContent)
+        {
+            _fixture.Data.EventUpdates.Should().ContainSingle();
+            return;
+        }
+
+        (await Code(response, "errorCode")).Should().Be("rules.close.use_closure_route");
+        _fixture.Data.EventUpdates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b: the external PATCH declares the statuses it answers a renewal Task with")]
+    public void Patch_DeclaresItsRenewalAnswers()
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        var patch = _fixture.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+            .Single(e => e.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName == "UpdateExternalEvent");
+
+        patch.Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Http.Metadata.IProducesResponseTypeMetadata>().Select(m => m.StatusCode)
+            .Should().Contain([409, 503]);
+    }
+
+    [Fact(DisplayName = "405b switch off: the external PATCH completes a renewal Task as before, and its stamps are never read")]
+    public async Task Patch_ARenewalTask_WhileRenewalsAreOff_IsCompleted()
+    {
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.RenewalStamps.MemberKeys[Event] = "period:3/due";
+        _fixture.RenewalStamps.RenewalsOn = false;
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await Patch(client, Event, new { sprk_status = EventStatusCode.Completed });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+        _fixture.Data.EventUpdates.Should().ContainSingle();
+        _fixture.RenewalStamps.Asked.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b fail closed: the external PATCH to Completed whose stamp read faults is 503 and writes nothing")]
+    public async Task Patch_Completed_WhenTheStampsCannotBeRead_Is503()
+    {
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.Collaborate));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.RenewalStamps.Fault = new TimeoutException("down");
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await Patch(client, Event, new { sprk_status = EventStatusCode.Completed });
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        _fixture.Data.EventUpdates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405b access first: a view-only reader's PATCH of a renewal Task to Completed is the same 403 as any event's, and its stamps are never read")]
+    public async Task Patch_ARenewalTask_ByAViewOnlyReader_IsTheUsual403()
+    {
+        _fixture.Principal = Contact((Matter, ExternalAccessLevel.ViewOnly));
+        EventFiledUnder(EventTypeRef.Task, EventStatusCode.Open, Matter);
+        _fixture.RenewalStamps.MemberKeys[Event] = "period:3/due";
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var response = await Patch(client, Event, new { sprk_status = EventStatusCode.Completed });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Code(response, "reasonCode")).Should().Be("sdap.access.deny.event_update");
+        _fixture.RenewalStamps.Asked.Should().BeEmpty();
     }
 
     [Fact]
