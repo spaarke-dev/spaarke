@@ -287,6 +287,38 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         applied.GetProperty("appliedBy").GetGuid().Should().Be(RulesStoreRig.ActingUser);
     }
 
+    [Fact(DisplayName = "Import (task 405t): the response names each finding that does not refuse the release: code, summary, count and the first rule keys")]
+    public async Task Import_ReturnsTheFindingsThatDoNotRefuse()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+        var (bundle, manifest) = RulesReleaseFiles.WithRule("US-TM-S8-SIXTH-YEAR", rule => rule["sources"] = new System.Text.Json.Nodes.JsonArray());
+
+        var response = await client.PostAsync(ImportUrl, Form(bundle, manifest));
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var finding = JsonDocument.Parse(body).RootElement.GetProperty("findings").EnumerateArray().Should().ContainSingle().Subject;
+        finding.GetProperty("code").GetString().Should().Be("RV026");
+        finding.GetProperty("summary").GetString().Should().Contain("citation");
+        finding.GetProperty("count").GetInt32().Should().Be(1);
+        finding.GetProperty("ruleKeys").EnumerateArray().Select(k => k.GetString()).Should().Equal("US-TM-S8-SIXTH-YEAR");
+    }
+
+    [Fact(DisplayName = "Import (task 405t): a rule the validator refuses is 422 content_invalid with the code, rule key and version; nothing is written")]
+    public async Task ARefusedRule_Is422()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+        var (bundle, manifest) = RulesReleaseFiles.WithRule("US-TM-RENEWAL", rule => rule["cycle"]!["dueTaskType"] = "TM.NO.SUCH.TASK");
+
+        var response = await client.PostAsync(ImportUrl, Form(bundle, manifest));
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("RV051 rule US-TM-RENEWAL v1 ");
+        (await ErrorCodeOf(response)).Should().Be("rules.release.content_invalid");
+        _fixture.Rig.RuleSets.Writes.Should().Be(0);
+        _fixture.Rig.Files.Gateway.Names.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "Import (AC 2): posting the same release again answers 200 alreadyApplied and writes nothing")]
     public async Task ImportTwice_IsIdempotent()
     {

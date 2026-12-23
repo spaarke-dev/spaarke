@@ -334,6 +334,35 @@ public sealed class RuleStoreTests
         plan.Intents.Select(i => i.IntentId).Should().Equal(before.Intents.Where(i => i.Rule.RuleKey != "US-TM-RENEWAL").Select(i => i.IntentId)).And.NotBeEmpty();
     }
 
+    [Theory(DisplayName = "405t: only a new import is judged: a stored release with a rule the import refuses still loads, and its rules plan as before")]
+    [InlineData("RV003", "slot", "US TM RENEWAL")]
+    [InlineData("RV026", "sources", "[]")]
+    public async Task StoredReleaseTheImportRefuses_StillLoadsAndPlans(string code, string property, string value)
+    {
+        var release = RulesReleaseFiles.WithRule("US-TM-RENEWAL", rule =>
+        {
+            rule["assurance"] = "authored-draft";
+            rule.Remove("migratedFrom");
+            rule[property] = value == "[]" ? new System.Text.Json.Nodes.JsonArray() : value;
+        });
+        var refused = await new RulesStoreRig().ImportAsync(release.Bundle, release.Manifest);
+        refused.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
+        refused.Detail.Should().StartWith(code + " rule US-TM-RENEWAL v1 ", "the control: a new import of it is refused");
+
+        var rig = await ImportedAsync();
+        var before = Evaluate((await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None)).Index!.Content);
+        Replace(rig, release);
+
+        var load = await rig.Store.LoadCurrentAsync(Tenant, Settings, CancellationToken.None);
+
+        load.State.Should().Be(RuleStoreLoadState.Loaded, load.Reason);
+        var plan = Evaluate(load.Index!.Content);
+        plan.Diagnostics.Should().BeEmpty();
+        plan.Intents.Select(i => i.Rule.RuleKey).Distinct().Should().BeEquivalentTo(["US-TM-RENEWAL", "US-TM-S8-SIXTH-YEAR"]);
+        plan.Intents.Where(i => i.Rule.RuleKey != "US-TM-RENEWAL").Select(i => i.IntentId)
+            .Should().Equal(before.Intents.Where(i => i.Rule.RuleKey != "US-TM-RENEWAL").Select(i => i.IntentId)).And.NotBeEmpty();
+    }
+
     /// <summary>The plan of a US trademark registration recorded on 2026-11-03 (golden case <c>US-TM-RENEWAL/p1-new-registration</c>) over the release's rules.</summary>
     private static OutcomePlan Evaluate(ReleaseBundleContent content) => Evaluator.Evaluate(new EvaluationContext
     {

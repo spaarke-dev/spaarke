@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
@@ -9,6 +10,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Canonical;
+using Spaarke.Rules.Tests.Validation;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -107,24 +109,62 @@ internal static class RulesReleaseFiles
     }
 
     /// <summary>
-    /// The committed release with the service-start flag set on the cycle of the named rule (task 405i), under the same release id with its own
-    /// manifest: a release the engine loads and the import refuses.
+    /// The committed release with the service-start flag set on the cycle of the named rule (task 405i): a release the engine loads and the
+    /// import refuses.
     /// </summary>
-    public static (byte[] Bundle, byte[] Manifest) WithServiceStartFlag(string ruleKey)
+    public static (byte[] Bundle, byte[] Manifest) WithServiceStartFlag(string ruleKey) =>
+        WithRule(ruleKey, rule => rule["cycle"]!["paidOtherChannelBeforeServiceStart"] = true);
+
+    /// <summary>The committed release with <paramref name="edit"/> applied to the named rule, under the same release id with its own manifest.</summary>
+    public static (byte[] Bundle, byte[] Manifest) WithRule(string ruleKey, Action<JsonObject> edit)
     {
-        string path = "", hash = "";
-        var bundle = Edited(root =>
+        var artifacts = JsonNode.Parse(CanonicalBundle)!["artifacts"]!.AsArray();
+        edit(artifacts.Single(a => a!["kind"]!.GetValue<string>() == "rule" && a["content"]!["ruleKey"]!.GetValue<string>() == ruleKey)!["content"]!.AsObject());
+        return Release(artifacts.Select(a => (a!["kind"]!.GetValue<string>(), a["path"]!.GetValue<string>(), a["content"]!)).ToList());
+    }
+
+    /// <summary>A release of the given content files, under the committed release's id with its own manifest (task 405t).</summary>
+    public static (byte[] Bundle, byte[] Manifest) Of(IEnumerable<ReleaseFile> files) =>
+        Release(files.Select((file, i) => (file.Kind, file.Kind + "/" + i.ToString("D3", System.Globalization.CultureInfo.InvariantCulture) + ".json", JsonNode.Parse(file.Json)!)).ToList());
+
+    /// <summary>A committed release, exactly as on disk.</summary>
+    public static (byte[] Bundle, byte[] Manifest) Committed(string versionLabel)
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(Root.Value)!, versionLabel);
+        return (File.ReadAllBytes(Path.Combine(folder, "bundle.json")), File.ReadAllBytes(Path.Combine(folder, "manifest.json")));
+    }
+
+    /// <summary>The version label (folder name) of every committed release.</summary>
+    public static IReadOnlyList<string> CommittedVersionLabels() =>
+        Directory.EnumerateFiles(Path.GetDirectoryName(Root.Value)!, "bundle.json", SearchOption.AllDirectories).Select(file => Path.GetFileName(Path.GetDirectoryName(file))!).ToList();
+
+    private static (byte[] Bundle, byte[] Manifest) Release(List<(string Kind, string Path, JsonNode Content)> files)
+    {
+        var artifacts = files.OrderBy(f => f.Path, StringComparer.Ordinal)
+            .Select(f => (f.Kind, f.Path, f.Content, Bytes: CanonicalJson.Canonicalize(Encoding.UTF8.GetBytes(f.Content.ToJsonString()))))
+            .ToList();
+        var bundle = Edited(root => root["artifacts"] = new JsonArray(artifacts.Select(a => (JsonNode)new JsonObject
         {
-            var artifact = root["artifacts"]!.AsArray().Select(a => a!.AsObject())
-                .Single(a => a["kind"]!.GetValue<string>() == "rule" && a["content"]!["ruleKey"]!.GetValue<string>() == ruleKey);
-            artifact["content"]!["cycle"]!["paidOtherChannelBeforeServiceStart"] = true;
-            hash = ContentHash.OfCanonicalBytes(CanonicalJson.Canonicalize(Encoding.UTF8.GetBytes(artifact["content"]!.ToJsonString())));
-            artifact["hash"] = hash;
-            path = artifact["path"]!.GetValue<string>();
-        });
+            ["kind"] = a.Kind,
+            ["path"] = a.Path,
+            ["hash"] = ContentHash.OfCanonicalBytes(a.Bytes),
+            ["content"] = a.Content.DeepClone(),
+        }).ToArray()));
         var manifest = EditedManifest(root =>
         {
-            root["artifacts"]!.AsArray().Select(a => a!.AsObject()).Single(a => a["path"]!.GetValue<string>() == path)["hash"] = hash;
+            root["artifacts"] = new JsonArray(artifacts.Select(a => (JsonNode)new JsonObject
+            {
+                ["kind"] = a.Kind,
+                ["path"] = a.Path,
+                ["hash"] = ContentHash.OfCanonicalBytes(a.Bytes),
+                ["bytes"] = a.Bytes.Length,
+                ["assurance"] = a.Content["assurance"]!.DeepClone(),
+            }).ToArray());
+            foreach (var tier in new[] { "migrated-draft", "helios-draft", "authored-draft" })
+            {
+                root["assuranceCounts"]![tier] = artifacts.Count(a => a.Content["assurance"]!.GetValue<string>() == tier);
+            }
+
             root["bundleHash"] = ContentHash.OfCanonicalBytes(bundle);
             root["bundleBytes"] = bundle.Length;
         });
@@ -342,6 +382,19 @@ internal sealed class RecordingReleaseHandler : IReleaseImportedHandler
     }
 }
 
+/// <summary>A logger that keeps each formatted line.</summary>
+internal sealed class ListLogger<T> : ILogger<T>
+{
+    public ConcurrentQueue<string> Lines { get; } = new();
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Lines.Enqueue(logLevel + " " + formatter(state, exception));
+}
+
 /// <summary>The importer and the store over the real <see cref="StoredFileService"/> (in-memory blobs and file rows) and an in-memory rule set table.</summary>
 internal sealed class RulesStoreRig
 {
@@ -356,8 +409,11 @@ internal sealed class RulesStoreRig
         Cache = new CompiledIndexCache();
         Handlers = handlers.ToList();
         Store = new RuleStore(RuleSets.Service, Files.Service, Cache, NullLogger<RuleStore>.Instance);
-        Importer = new ReleaseImporter(RuleSets.Service, Store, Files.Service, Files.Owners.Object, Handlers, Time, NullLogger<ReleaseImporter>.Instance);
+        Importer = new ReleaseImporter(RuleSets.Service, Store, Files.Service, Files.Owners.Object, Handlers, Time, ImportLog);
     }
+
+    /// <summary>Every line the importer logged, formatted.</summary>
+    public ListLogger<ReleaseImporter> ImportLog { get; } = new();
 
     public StoredFileRig Files { get; }
 

@@ -38,7 +38,7 @@ public static partial class RulesEndpoints
             .WithMetadata(new RequestSizeLimitAttribute(ReleaseImporter.MaxBundleBytes + ReleaseImporter.MaxManifestBytes + EnvelopeBytes))
             .WithName("ImportRulesRelease")
             .WithSummary("Import a rules release (bundle.json and manifest.json) and apply it")
-            .WithDescription("Multipart fields: bundle (file), manifest (file), effectiveFrom (optional, uuuu-MM-dd). Verifies the bundle against its manifest (RFC 8785 content hash), stores both files, writes the release row and marks the release applied. Idempotent: the same release again writes nothing.")
+            .WithDescription("Multipart fields: bundle (file), manifest (file), effectiveFrom (optional, uuuu-MM-dd). Verifies the bundle against its manifest (RFC 8785 content hash), validates every rule as publish does (an error refuses the whole release with 422 rules.release.content_invalid; findings that do not refuse are returned), stores both files, writes the release row and marks the release applied. Idempotent: the same release again writes nothing.")
             .Produces<ReleaseImportResponse>(StatusCodes.Status200OK)
             .Produces<ReleaseImportResponse>(StatusCodes.Status202Accepted)
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -282,7 +282,7 @@ public static partial class RulesEndpoints
     }
 
     private static ReleaseImportResponse ResponseOf(string status, ReleaseImportResult result) => new(
-        status, result.ReleaseId, result.VersionLabel, result.ContentHash, result.RuleSetId, result.BundleFileId, result.AppliedOn, result.HandlerFailures);
+        status, result.ReleaseId, result.VersionLabel, result.ContentHash, result.RuleSetId, result.BundleFileId, result.AppliedOn, result.HandlerFailures, result.Findings);
 
     private static async Task<byte[]> ReadAllAsync(IFormFile file, CancellationToken ct)
     {
