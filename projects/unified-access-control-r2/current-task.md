@@ -21,7 +21,7 @@
 ## Review queue, in order
 - Rules #4535 (414a): AGREED 976cd36609; they merge when CI is clean (local_40bb426b), then the build 98 list.
 - Messaging #4501: AGREED fd232c9c19; compare their master merge head (full suites, ArchTests), then their PR (local_200a8a1d).
-- IP last changed by, slice 1: AGREED 938fbb05d3; compare its landing merge; DEV step needs the owner's go and the full dry run first (local_81160a7a). Next from IP: the renewal landing head.
+- IP renewal landing (with last changed by): AGREED 34f916883f; IP fast-forwards the branch, sends the sha to rules (local_81160a7a). The DEV column step needs the owner's go and the full dry run first.
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1) LANDED on the IP branch 307d38130c. DEPLOY CONDITION: no BFF build carries it without 405n part 1; 405n brings the test through the real close route.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
@@ -29,7 +29,7 @@
 - Rules: 405n part 1 AGREED 4a787d0e35, its merge head after 405f (PlannerNumber 2); then part 2 (two).
 
 ## Merge heads AGREED, to land on the IP branch in this order
-LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Next: IP's renewal slices, then 405n part 1. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
+LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Next: the renewal landing 34f916883f (AGREED), then 405n part 1. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
 **Build 98 = master plus contracts-r2's branch** (#4397, AGREED c74cfd9167; dev has carried it since 89; from master alone once it is merged). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs), #4540 (7b0c8f9add); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
