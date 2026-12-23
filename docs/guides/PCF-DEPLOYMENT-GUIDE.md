@@ -539,11 +539,10 @@ Move React/Fluent to `devDependencies` (type-checking only):
 }
 ```
 
-> **Note**: Use React 16 types to match the platform runtime. See [ADR-022](../../adr/ADR-022-pcf-platform-libraries.md).
+> **Note**: Use React 16 types to match the platform runtime. See [ADR-022](../../.claude/adr/ADR-022-pcf-platform-libraries.md).
 
 **Remove** from `dependencies`: any `react`, `react-dom`, or `@fluentui/react-*` packages (keep in devDependencies only).
 
-> **Full details**: See [`docs/guides/PCF-DEPLOYMENT-GUIDE.md`](../../../docs/guides/PCF-DEPLOYMENT-GUIDE.md)
 
 
 ---
