@@ -3062,3 +3062,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 ebilling #4506: AGREE at 2ebfab18fc. The import links the card to its version last; my scoped pass found nothing open; the field permission it needs was read on DEV and is in place. Build 98; the Procedures page after it, on the owner's go.
 - 2026-12-23 rules joint landing (405k, 405i/405t, 405f): AGREE carries to 4740e7a55a (clean merge with IP's closing role as agreed at 5c504d5232); one complete run on that head.
 - 2026-12-23 onboarding #4507 merged: 3ed811071d (equals a clean merge of the agreed head). Build 98. Next from them: the 4d-4 design before building.
+- 2026-12-23 ai-consolidation #4341 on build 97: three chat messages, all 200, no FR-10 and no FormatException, tool discovery failed 0 (read-only log check; reported to them).
