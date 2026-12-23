@@ -294,23 +294,22 @@ public sealed class IntakeRunnerBehaviourPinTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task CreateAndSendAsync_RowAtTheRunIdIsNotThisRequestsIntakeRun_LeavesItAndSendsNothingButAnswersAcceptedAndMakesItCurrent(
+    public async Task CreateAndSendAsync_RowAtTheRunIdIsNotThisRequestsIntakeRun_IsUnavailableAndWritesAndSendsNothing(
         bool otherRequest)
     {
-        // As the code is: the create throws, the starter's fault path sees a run that does not await a first send, counts it as
-        // accounted for, answers Accepted and points the request at it. The row itself is neither claimed nor written.
+        // #4546: the create refuses the row, and the fault path must not count it as this submit's run.
         var (bed, runId) = await ForeignRowAtTheRunIdAsync(otherRequest);
         var before = RowValues(bed, runId);
+        var writes = bed.Dataverse.Writes.Count;
 
         var result = await Starter(bed).CreateAndSendAsync(
             FrontDoorPass, IntakeRunTestBed.RequestId, [IntakeRunTestBed.DocumentId], new IntakeRunSeed([IntakeRunTestBed.DocumentId]),
             initiatedBy: null, _ => true, IntakeRunTestBed.CorrelationId, CancellationToken.None);
 
-        result.Should().Be(IntakeRunStartResult.Accepted(runId));
+        result.Should().Be(IntakeRunStartResult.Unavailable(runId));
         RowValues(bed, runId).Should().Equal(before);
+        bed.Dataverse.Writes.Count.Should().Be(writes, "the request's current run is not changed either");
         bed.Enqueued.Should().BeEmpty();
-        bed.Dataverse.Get(IntakeRunStore.RequestEntity, IntakeRunTestBed.RequestId)
-            .GetAttributeValue<EntityReference>(IntakeRunStore.RequestCurrentRun).Id.Should().Be(runId);
     }
 
     // ── 6. The state column's size ──────────────────────────────────────────────────────────────────

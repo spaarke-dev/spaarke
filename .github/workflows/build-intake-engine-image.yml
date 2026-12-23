@@ -41,17 +41,13 @@
 # (ignore-unfixed: true, exit-code: 1). Same posture as the sidecar workflow
 # (amended there 2026-08-27): a gate that can go red with no action open to
 # anyone gets routed around. Findings with no patch yet are NOT hidden: a
-# separate reporting scan (ignore-unfixed: false, exit-code 0) feeds the SARIF
-# upload, which runs `if: always()`, so they reach the Security tab even when
-# the gate fails the job. (The sidecar workflow uploads the output of its single
-# ignore-unfixed scan, so unfixed findings are in fact filtered from its SARIF.)
-# The SARIF is ALSO kept as a run artifact, and the Security-tab upload is
-# continue-on-error with a warning (the ci-standalone-checks.yml trivy-fs
-# pattern). Since the repo went private (2026-12-08) code-scanning uploads are
-# refused ("Resource not accessible by integration") unless GitHub Advanced
-# Security is on; a hard-failing upload then skipped every later step, so
-# master stopped publishing the image. The Trivy GATE above is unchanged: a
-# fixable HIGH/CRITICAL still fails the job before any push.
+# separate reporting scan (ignore-unfixed: false, exit-code 0) writes a SARIF
+# report that is listed in the job summary and kept as a run artifact, both
+# `if: always()`, so they are visible even when the gate fails the job. (The
+# sidecar workflow reports the output of its single ignore-unfixed scan, so
+# unfixed findings are in fact filtered from its report.) Nothing is sent to the
+# Security tab: code scanning is not available to a private repository on a
+# personal account (ci-self-hosting-r1 FR-10).
 #
 # Publish path: master push / workflow_dispatch only, via OIDC federated login
 # (ADR-028: no client secret, no ACR admin credentials, no stored ACR password).
@@ -108,7 +104,6 @@ on:
 permissions:
   contents: read
   id-token: write        # OIDC federated credential for azure/login -- no stored ACR password/secret
-  security-events: write # Upload Trivy SARIF to the GitHub Security tab
 
 concurrency:
   group: build-intake-engine-image-${{ github.ref }}
@@ -268,7 +263,7 @@ jobs:
 
       # Reporting scan: every HIGH/CRITICAL finding, fixed or not, into SARIF. It never
       # fails the job (exit-code 0); the gate is the next step. Both findings classes
-      # reach the Security tab via the always() upload below.
+      # reach the job summary and the run artifact via the always() steps below.
       - name: Run Trivy vulnerability scanner (image, report incl. unfixed)
         # Pinned, not @master (see build-provisioning-sidecar.yml: tracking master let an
         # upstream input-validation change break a hard gate).
@@ -298,7 +293,14 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'   # FAIL the build on any FIXABLE HIGH/CRITICAL -- hard gate, not advisory
 
-      # The report always survives as a run artifact, whether or not the Security tab accepts it.
+      # Reporting only: a table that cannot be built warns and does not change the job's result.
+      - name: Write Trivy findings table to the job summary
+        if: always() && hashFiles('trivy-intake-engine-results.sarif') != ''
+        shell: bash
+        run: |
+          python3 scripts/ci/trivy-sarif-summary.py trivy-intake-engine-results.sarif >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not build the Trivy findings table; the report is in the run artifact."
+
+      # The report always survives as a run artifact, also when the gate above fails the job.
       - name: Keep Trivy SARIF as a run artifact
         uses: actions/upload-artifact@v6
         if: always() && hashFiles('trivy-intake-engine-results.sarif') != ''
@@ -306,23 +308,6 @@ jobs:
           name: trivy-intake-engine-results
           path: trivy-intake-engine-results.sarif
           retention-days: 30
-
-      - name: Upload Trivy scan results to GitHub Security tab
-        id: upload-sarif
-        uses: github/codeql-action/upload-sarif@v4
-        # Only when the scan ran: an earlier failed step leaves no SARIF, and the upload's own
-        # "Path does not exist" error would hide that step's real failure.
-        if: always() && hashFiles('trivy-intake-engine-results.sarif') != ''
-        # The upload is reporting, not the gate: on a private repo without GitHub Advanced Security
-        # (and on fork/Dependabot PRs) it is refused, and that must not stop the size check and push.
-        continue-on-error: true
-        with:
-          sarif_file: 'trivy-intake-engine-results.sarif'
-          category: 'trivy-intake-engine-image'
-
-      - name: Warn when the Security-tab upload failed
-        if: always() && steps.upload-sarif.outcome == 'failure'
-        run: echo "::warning::Trivy SARIF upload to the Security tab was refused (private repo without GitHub Advanced Security, or a fork/Dependabot PR). The scan and the gate ran; the report is in the run artifact 'trivy-intake-engine-results'."
 
       - name: Verify compressed size ceiling
         shell: bash
