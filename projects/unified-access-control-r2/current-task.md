@@ -16,13 +16,13 @@
 | **Owner questions OPEN (repeat both in every closing message)** | (1) Who may delete records: its own role given to chosen people (recommended) / everyone with Core User, as today. (2) May all project sessions merge without asking (master #4498): yes, once #4500 is merged, and failed unit tests block a merge (recommended) / yes, right away / no, keep asking. Until answered: don't merge master into this branch for it, don't pass it on. |
 | **Closed** | Repository stays PUBLIC; Cancelled stays inactive; permitted users may delete; deleting an Action deletes its Tasks after a warning ("Delete both"). |
 
-## Agents running (1 of 2; don't duplicate)
+## Agents running (2 of 2; don't duplicate)
 - Onboarding 4d-3 #4507, pass 1 of 2 (6eec8fe881, copy `r4507-p1`). Result to local_88c89de6; then pass 2.
+- IP scope + zone + lease, one pass (f5f37046ba, copy `rlease2-p1`, `rlease2.diff`). Result to local_81160a7a; their 11 time-out classes must be rerun alone.
 
 ## Review queue, in order
 1. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
-2. IP unknown scope + office zone + lease renewal, head f5f37046ba (from c7362e2698; `rzone-lease.diff` from d40cc98243): one pass, waits for full suites and size on that head.
-3. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
+2. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
 
@@ -30,7 +30,7 @@
 - Word-add-in 166 step 2 (e35269b9a9): pass 1 CHANGES (capped shared walk; two test gaps); one new head, then pass 2 (behaviour, tests) on it, with the fix diff.
 - Rules 405k (f179d53b73): fix round read, ten points met; one small commit to come (native completion under a decided row; open Tasks of a closed right or scope OFF), then AGREE.
 - Rules 405i + 405t (c487939c0b): 405t AGREE, 405i CHANGES (one finding), list sent; one new head.
-- IP history slice 2 (92e7dceba8): both passes done (pass 1 two findings, pass 2 AGREE), full list sent; one new head, fix diff only, then full suites and size.
+- IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
 - Rules 405b part 1 (b5a10e2ea5): CHANGES sent, new head coming.
 - Rules 405n: rulings given; two passes on the pushed head.
 - IP: full unit run on the four merges (4894fb7cd5, pushed on their branch, not on master).
