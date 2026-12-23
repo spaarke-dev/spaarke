@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="090" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Project wrap-up</title>
+    <phase>7 Wrap-up</phase>
+    <gate>blocked until every other task is done, cancelled or deferred by the owner</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Final quality gates over all project code; depends on 3+ tasks</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Project-wide review and close-out judgment</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ and project state — main-session-only</parallel-reason>
+    <deps>002, 010, 011, 012, 013, 014, 015, 020, 021, 022, 023, 024, 025, 026, 030, 031, 032, 033, 034, 040, 041, 042, 043, 044, 050, 051</deps>
+    <tags>devops, testing, ci-cd</tags>
+  </metadata>
+
+  <prompt>Close the project: final quality gates on everything it changed, the graduation criteria checked with evidence, cleanup, lessons, and archive.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Project closer. You verify with evidence and fix what the gates find.</role>
+  <goal>Every graduation criterion in README.md is ticked with a link to its evidence or recorded as not met with the owner's decision; no fix-now finding is open; the project is archived on the board.</goal>
+
+  <context>
+    <background>Mandatory last task (task-create Step 3.7). The first full month's cost criterion may fall after the other work is done; the task stays open until that number exists or the owner accepts closing without it.</background>
+    <relevant-files>
+      <file role="modify">projects/ci-self-hosting-r1/README.md</file>
+      <file role="modify">projects/ci-self-hosting-r1/plan.md</file>
+      <file role="modify">projects/ci-self-hosting-r1/notes/lessons-learned.md</file>
+      <file role="modify">projects/ci-self-hosting-r1/tasks/TASK-INDEX.md</file>
+      <file role="modify">projects/INDEX.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="002" status="pending">Runner-minutes script and baseline</dependency>
+      <dependency task="010" status="pending">Move scheduled workflows out of the peak (C5)</dependency>
+      <dependency task="011" status="pending">Start delay from one place, 90 seconds (C4)</dependency>
+      <dependency task="012" status="pending">Seam namespaces run once per PR run (C2)</dependency>
+      <dependency task="013" status="pending">Office namespaces run once per commit (C3)</dependency>
+      <dependency task="014" status="pending">Build once per run (C1)</dependency>
+      <dependency task="015" status="pending">Reuse the verdict for an identical tree on master (C6, conditional)</dependency>
+      <dependency task="020" status="pending">Private-readiness inventory and history scan</dependency>
+      <dependency task="021" status="pending">Secret scanning with gitleaks in three layers</dependency>
+      <dependency task="022" status="pending">Trivy without SARIF upload; artifact retention</dependency>
+      <dependency task="023" status="pending">No deploy secret reaches a CI job</dependency>
+      <dependency task="024" status="pending">Runner expression in the router tiers and the runner policy guard</dependency>
+      <dependency task="025" status="pending">Pin actions by commit SHA in CI workflows</dependency>
+      <dependency task="026" status="pending">Production deploy window</dependency>
+      <dependency task="030" status="pending">Runner Bicep module, stack and deploy script</dependency>
+      <dependency task="031" status="pending">Runner bootstrap, slot users, job hooks and cleanup</dependency>
+      <dependency task="032" status="pending">Benchmark one VM and recommend a size</dependency>
+      <dependency task="033" status="pending">Burst VM scaler (conditional on sizing option B)</dependency>
+      <dependency task="034" status="pending">Runner health check, canary workflow, alerts and budget</dependency>
+      <dependency task="040" status="pending">Cutover day: Pro, private, verify, register, canary</dependency>
+      <dependency task="041" status="pending">Wave 1: router and both tiers on self-hosted runners</dependency>
+      <dependency task="042" status="pending">Wave 2: remaining PR workflows, local build hand-off, rollback drill</dependency>
+      <dependency task="043" status="pending">Wave 3: scheduled workflows; reservation recommendation</dependency>
+      <dependency task="044" status="pending">Port Windows CI jobs to Linux where nothing binds them</dependency>
+      <dependency task="050" status="pending">Coordinator runbook section and CI documentation</dependency>
+      <dependency task="051" status="pending">Weekly capacity report and tool-drift check</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">A graduation criterion is ticked only with evidence: a run link, a report section or a command output recorded in the README or a note.</constraint>
+    <constraint source="ADR-038">The project-close /test-diet gate runs on every test this project added or changed; a guard test kept as MAINTAIN names the invariant it protects.</constraint>
+    <constraint source="project">The project folder is not renamed or moved.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/skills/code-review/SKILL.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/repo-cleanup/SKILL.md</file>
+      <file>.claude/skills/test-diet/SKILL.md</file>
+      <file>.claude/skills/devops-project-archive/SKILL.md</file>
+      <file>.claude/skills/doc-drift-audit/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Run /code-review and /adr-check on all project code (workflows, scripts, Bicep, tests). Classify findings per task-execute Step 9.5 and fix every F-class finding.</step>
+    <step order="2">Run /test-diet for the project's tests.</step>
+    <step order="3">Check each graduation criterion in README.md against evidence; for the monthly cost, read Cost Management for the runner resource group and the GitHub billing page (the owner reads the billing page if this session cannot).</step>
+    <step order="4">Run /repo-cleanup projects/ci-self-hosting-r1; review the report; remove notes/debug, notes/spikes, notes/drafts content with approval; archive handoffs.</step>
+    <step order="5">Update README.md (Status Complete, dates, Progress 100%, criteria, changelog) and plan.md (Status Complete).</step>
+    <step order="6">Append lessons to notes/lessons-learned.md, one per entry; run doc-drift-audit; promote durable lessons to .claude/FAILURE-MODES.md or the runner guide.</step>
+    <step order="7">Verify every task is done, cancelled or deferred in TASK-INDEX.md and run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">Update the project's row in projects/INDEX.md.</step>
+    <step order="9">Run /devops-project-archive.</step>
+    <step order="10">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before closing the project with any graduation criterion not met, because accepting a missed outcome is the owner's decision (root CLAUDE.md §6).</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/ci-self-hosting-r1/README.md</output>
+    <output type="docs">projects/ci-self-hosting-r1/plan.md</output>
+    <output type="docs">projects/ci-self-hosting-r1/notes/lessons-learned.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each of the ten graduation criteria is ticked with evidence, or recorded as not met with the owner's dated decision.</criterion>
+    <criterion testable="true">No F-class finding from /code-review or /adr-check is open.</criterion>
+    <criterion testable="true">/test-diet has classified every test the project added or changed.</criterion>
+    <criterion testable="true">TASK-INDEX.md and the POML status fields agree (check-task-status-drift passes).</criterion>
+    <criterion testable="true">Negative: no task is marked done whose acceptance criteria were not met; cancelled and deferred tasks carry the reason.</criterion>
+    <criterion testable="true">The Project Issue is closed and projects/ci-self-hosting-r1/.archived exists.</criterion>
+  </acceptance-criteria>
+
+  <notes>Tasks 015 and 033 are conditional and may be cancelled; that is a valid end state.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

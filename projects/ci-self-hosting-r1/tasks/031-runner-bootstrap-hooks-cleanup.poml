@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="031" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Runner bootstrap, slot users, job hooks and cleanup</title>
+    <phase>4 Runner infrastructure</phase>
+    <gate>blocked until 030 is complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New scripts that enforce job isolation; 6+ steps</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified shell scripting with explicit contracts and tests</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>030</deps>
+    <tags>infrastructure, devops, testing</tags>
+  </metadata>
+
+  <prompt>Write the cloud-init and bootstrap scripts that turn a fresh Ubuntu 24.04 VM into a CI runner host: toolchain from the repo pins, one Unix user and work directory per runner slot, job-started and job-completed hooks that guarantee a clean slot, a cleanup script, a redeploy script, and a registration script that takes the token from standard input.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Linux system administration, cloud-init, systemd and the GitHub Actions runner application.</role>
+  <goal>Running the bootstrap on a fresh VM yields N heavy and M light runner slots ready to register, with the toolchain the workflows need; hooks and cleanup are covered by tests that run in CI in a container.</goal>
+
+  <context>
+    <background>Persistent runners are acceptable only with mechanical hygiene: per-slot users, hooks that kill leftovers and wipe the workspace, no build servers that outlive a job, and a weekly rebuild. Spec FR-13, FR-14; design sections 2.3 to 2.5.</background>
+    <relevant-files>
+      <file role="modify">scripts/ci-runners/cloud-init.yaml</file>
+      <file role="new">scripts/ci-runners/bootstrap.sh</file>
+      <file role="new">scripts/ci-runners/register-runners.sh</file>
+      <file role="new">scripts/ci-runners/hooks/job-started.sh</file>
+      <file role="new">scripts/ci-runners/hooks/job-completed.sh</file>
+      <file role="new">scripts/ci-runners/cleanup-slot.sh</file>
+      <file role="new">scripts/ci-runners/Redeploy-CiRunner.ps1</file>
+      <file role="new">scripts/ci-runners/tests/test_hooks.sh</file>
+      <file role="new">scripts/ci-runners/README.md</file>
+      <file role="modify">.github/workflows/ci-standalone-checks.yml</file>
+      <file role="canonical-reference">global.json</file>
+      <file role="canonical-reference">.nvmrc</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/design.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="030" status="pending">Runner Bicep module, stack and deploy script</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Tool versions are read from the repo at bootstrap time, not written into the script: .NET SDK from global.json, Node from .nvmrc plus Node 22, Pester versions from the `Install-Module Pester` lines in .github/workflows. The script fails if a pin file is missing.</constraint>
+    <constraint source="project">Each slot is a separate Unix user (ci-heavy-1..N, ci-light-1..M) with no sudo rights and no membership of the docker group unless the slot is flagged for Docker; its runner work directory, temp directory and npm cache are on the local NVMe under /mnt/ci/&lt;user&gt;/; the NuGet global packages folder /mnt/ci/nuget is shared and group-writable.</constraint>
+    <constraint source="project">Machine-wide environment for runner services: MSBUILDDISABLENODEREUSE=1, DOTNET_CLI_USE_MSBUILD_SERVER=0, UseSharedCompilation=false, DOTNET_NOLOGO=1, DOTNET_INSTALL_DIR and RUNNER_TOOL_CACHE pointing at a shared read-only tool directory, NUGET_PACKAGES=/mnt/ci/nuget, ACTIONS_RUNNER_HOOK_JOB_STARTED and ACTIONS_RUNNER_HOOK_JOB_COMPLETED pointing at the hooks.</constraint>
+    <constraint source="project">job-started.sh: kills every process of the slot user except the runner itself and its listener; deletes the slot's workspace and temp directory; deletes /mnt/ci-build/* older than 6 hours; exits non-zero with a one-line message when free space on /mnt is under 15%. job-completed.sh repeats the process kill and workspace delete. Neither hook touches another slot's files.</constraint>
+    <constraint source="project">register-runners.sh reads the registration token from standard input, never from an argument, a file or an environment variable that outlives the command, and never echoes it. Labels: `spaarke-ci` or `spaarke-ci-light` plus the defaults. It registers at repository level and installs each runner as a systemd service running as the slot user.</constraint>
+    <constraint source="project">An iptables rule drops traffic from the slot users to 169.254.169.254 (instance metadata).</constraint>
+    <constraint source="project">Redeploy-CiRunner.ps1 backs up each runner's `.runner`, `.credentials` and `.credentials_rsaparams` to the OS disk before redeploying the VM and restores them afterwards, so a rebuilt VM keeps its registration. These files never leave the VM.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/skills/script-aware/SKILL.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+    </files>
+    <patterns>
+      <pattern name="script tests in CI" location=".github/workflows/ci-standalone-checks.yml">The verdict-script-tests job: how a script test suite is added to CI</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write bootstrap.sh: packages (git, curl, jq, zstd, unzip, build-essential, docker), PowerShell 7, Python 3, the .NET SDK and Node versions from the pins, Pester versions; unattended-upgrades for security updates; the slot users, directories, environment file and the iptables rule. Idempotent: a second run changes nothing.</step>
+    <step order="2">Fill cloud-init.yaml to fetch nothing from the network except packages and to run bootstrap.sh from the copy cloud-init writes; slot counts come from two cloud-init variables with defaults 6 and 8.</step>
+    <step order="3">Write the two hooks and cleanup-slot.sh (cleanup also clears the slot's npm cache and, with --all, the shared NuGet folder).</step>
+    <step order="4">Write register-runners.sh and Redeploy-CiRunner.ps1.</step>
+    <step order="5">Write tests/test_hooks.sh, run in an ubuntu:24.04 container: create two slot users; start a background process and write a 100 MB file as slot 1; run job-started as slot 1; assert the process is gone, the file is gone, slot 2's file is untouched; fill a tmpfs past 85% and assert the hook exits non-zero with the message; assert bootstrap.sh fails when global.json is absent.</step>
+    <step order="6">Add a job step to ci-standalone-checks.yml that runs the container test when scripts/ci-runners/** changes.</step>
+    <step order="7">Write scripts/ci-runners/README.md: what each script does, in what order, and which need the owner.</step>
+    <step order="8">Run shellcheck on the scripts and the container test and verify all pass.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before running register-runners.sh against the repository or requesting a registration token, because registering a runner is an owner step and is forbidden while the repository is public (root CLAUDE.md §6; project CLAUDE.md section 2). The container test registers nothing.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 3: global.json:3 and .nvmrc:1 hold the pins; no cloud-init, devcontainer or CI toolchain script exists; src/server/services/Sprk.Provisioning.ControlPlane.Sidecar/Dockerfile:76 is an application image. CAPABILITY-INDEX: no row.</existing>
+    <extension>No. There is nothing to extend: the only toolchain definition today is spread across `setup-*` steps in the workflows. The script reads the existing pins instead of adding a second source.</extension>
+    <cost-of-doing-nothing>Without the hooks a job can inherit processes, files and a full disk from the previous job on the same slot, and tests fail for reasons unrelated to the commit (FR-14); without the bootstrap the VM cannot be rebuilt identically (FR-13).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">scripts/ci-runners/bootstrap.sh</output>
+    <output type="code">scripts/ci-runners/cloud-init.yaml</output>
+    <output type="code">scripts/ci-runners/register-runners.sh</output>
+    <output type="code">scripts/ci-runners/hooks/job-started.sh</output>
+    <output type="code">scripts/ci-runners/hooks/job-completed.sh</output>
+    <output type="code">scripts/ci-runners/cleanup-slot.sh</output>
+    <output type="code">scripts/ci-runners/Redeploy-CiRunner.ps1</output>
+    <output type="test">scripts/ci-runners/tests/test_hooks.sh</output>
+    <output type="docs">scripts/ci-runners/README.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a job that left a background process and a 100 MB file, when job-started runs for that slot, then neither exists and another slot's files are untouched (container test).</criterion>
+    <criterion testable="true">Given free space under 15%, job-started exits non-zero with a message naming the mount and the percentage.</criterion>
+    <criterion testable="true">bootstrap.sh run twice in the container reports no change on the second run.</criterion>
+    <criterion testable="true">Negative: bootstrap.sh without global.json or .nvmrc exits non-zero naming the missing file.</criterion>
+    <criterion testable="true">Negative: register-runners.sh with the token passed as an argument refuses it; no script writes the token to disk or prints it (checked by grepping the container's filesystem and output for a marker token after a dry run with --dry-run).</criterion>
+    <criterion testable="true">Negative: a slot user cannot run sudo and cannot read another slot's work directory (container test).</criterion>
+    <criterion testable="true">shellcheck reports no error; the container test runs in ci-standalone-checks.yml when scripts/ci-runners/** changes and passes. Test scope: the hook contract, isolation between slots, idempotence and the negative cases above.</criterion>
+    <criterion testable="true">No runner was registered and no Azure resource was created by this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>The runner application supports job hooks through the two environment variables since v2.300. Runner auto-update stays on. Docker group membership equals root on the host: only slots that run image builds get it, and the design keeps those builds hosted in r1, so default to none.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

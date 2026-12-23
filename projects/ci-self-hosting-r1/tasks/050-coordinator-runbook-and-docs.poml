@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="050" project="ci-self-hosting-r1">
+  <metadata>
+    <title>Coordinator runbook section and CI documentation</title>
+    <phase>6 Operate and hand over</phase>
+    <gate>blocked until 041 is complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Documentation with binding operational rules; touches .claude/</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Operational rules other sessions will follow literally; touches skill and root directives</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>034, 041</deps>
+    <tags>devops, ci-cd, config</tags>
+  </metadata>
+
+  <prompt>Hand the runners over to the release coordinator in writing: add the runner section of design section 6 to the coordinator's runbook, write the runner guide, and bring the ci-cd skill, the CI procedure, the OIDC guide and root CLAUDE.md into line with how CI now runs.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Technical writer for operations runbooks in this repository; follows the docs-procedures and docs-guide skills.</role>
+  <goal>A coordinator session that reads only its runbook and the runner guide can check runner health, run the stuck-runner procedure, flip the fallback variable and know what it must ask the owner for; every other session knows from root CLAUDE.md and the ci-cd skill that it does none of that.</goal>
+
+  <context>
+    <background>The owner created one persistent coordinator session as the sole authority for build, deploy and merge coordination, overseeing CI. Once CI runs on machines the owner pays for, someone must own them. Spec FR-20, design section 6.</background>
+    <relevant-files>
+      <file role="modify">docs/procedures/release-coordination.md</file>
+      <file role="new">docs/guides/CI-SELF-HOSTED-RUNNERS.md</file>
+      <file role="modify">docs/procedures/ci-cd-workflow.md</file>
+      <file role="modify">docs/procedures/workflow-incident-response.md</file>
+      <file role="modify">docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md</file>
+      <file role="modify">.claude/skills/ci-cd/SKILL.md</file>
+      <file role="modify">CLAUDE.md</file>
+      <file role="modify">docs/INDEX.md</file>
+      <file role="modify">projects/release-coordinator/CLAUDE.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/design.md</file>
+      <file role="canonical-reference">scripts/ci-runners/README.md</file>
+      <file role="canonical-reference">projects/ci-self-hosting-r1/notes/wave-1-report.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="034" status="pending">Runner health check, canary workflow, alerts and budget</dependency>
+      <dependency task="041" status="pending">Wave 1: router and both tiers on self-hosted runners</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">docs/procedures/release-coordination.md and projects/release-coordinator/CLAUDE.md belong to claude-code-autonomy-r1. If either is not on master, do not create it: write the section to notes/coordinator-section.md and send it to that project's session as a patch request; this task then completes when that project merges it.</constraint>
+    <constraint source="project">Every runbook action names the exact script or command and who may run it (coordinator without asking, coordinator after the owner's approval, owner only), taken from design section 6.1 and 6.3 and corrected against what tasks 030 to 041 actually built.</constraint>
+    <constraint source="project">Root CLAUDE.md changes are limited to: one row in section 17 ("Add or change a CI job, a `runs-on`, or anything on a runner VM" → the runner guide, with the lock: deploy jobs never on a CI runner; only the coordinator touches runners) and one sentence in section 16 naming WorkflowRunnerPolicyGuardTests. Read the maintainer notes at the top of the file's source first.</constraint>
+    <constraint source="project">The documents describe what is true on the day, checked against the code and the live settings (root CLAUDE.md section 2). Rows for the burst VM are included only if task 033 was built.</constraint>
+    <constraint source="project">No document contains a token, a secret value or the registration procedure's token.</constraint>
+    <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/ci-self-hosting-r1/CLAUDE.md</file>
+      <file>projects/ci-self-hosting-r1/spec.md</file>
+      <file>projects/ci-self-hosting-r1/design.md</file>
+      <file>.claude/skills/docs-procedures/SKILL.md</file>
+      <file>.claude/skills/docs-guide/SKILL.md</file>
+      <file>.claude/skills/ai-procedure-maintenance/SKILL.md</file>
+      <file>.claude/skills/ci-cd/SKILL.md</file>
+      <file>docs/procedures/ci-cd-workflow.md</file>
+      <file>docs/procedures/workflow-incident-response.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read design section 6, scripts/ci-runners/README.md, the wave reports and the cutover log; list every place the design differs from what was built.</step>
+    <step order="2">Write docs/guides/CI-SELF-HOSTED-RUNNERS.md: the machines, labels, slots, hooks, the variable, the build hand-off, how to add a job, how to change a tool version, cost and where it is watched.</step>
+    <step order="3">Add the section "Self-hosted CI runners" to docs/procedures/release-coordination.md: ownership table, deploy separation, the stuck-or-dirty-runner table, who may do what, image changes, the monitoring table with thresholds.</step>
+    <step order="4">Add the standing rules to projects/release-coordinator/CLAUDE.md (what needs the owner; never a credential on a CI machine; first action if the repository is public with a runner registered).</step>
+    <step order="5">Update docs/procedures/ci-cd-workflow.md (runner selection, secret scanning, pinned actions, schedules), workflow-incident-response.md (runner-caused failures), the OIDC guide (trusted subjects after cutover, the window).</step>
+    <step order="6">Update .claude/skills/ci-cd/SKILL.md and root CLAUDE.md per the constraint; add the guide to docs/INDEX.md. Follow ai-procedure-maintenance for the skill edit.</step>
+    <step order="7">Ask the coordinator session to walk the read-only runbook actions (list runners, read health, read queue time) and report any step it could not follow; fix the text.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">If any deviations from plan, document in projects/ci-self-hosting-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>Ask for the owner's approval before writing into the runbook that the coordinator may flip CI_SELF_HOSTED, restart or re-image runners without asking, because that grants standing authority over CI machines (root CLAUDE.md §6). Design section 6 recommends it; the owner confirms it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>docs/procedures/ci-cd-workflow.md (workflow structure), docs/procedures/workflow-incident-response.md (incident steps), docs/procedures/release-coordination.md (coordinator authority; draft). Grep `self-hosted` under docs/ and .claude/: no hit. CAPABILITY-INDEX: no row.</existing>
+    <extension>Partly. The procedures and the runbook are extended. The machine description is a new guide because a procedure states steps and the runbook states authority; neither is the place for how the hosts are built, and both need one thing to link to.</extension>
+    <cost-of-doing-nothing>Without it the coordinator's runbook actions point at nothing, and a session facing a stuck runner has no instruction except to improvise on a machine it should not touch (spec FR-20).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="gh">GitHub CLI: read runs, jobs and settings; open PRs</tool>
+    <tool name="dotnet">Build and run ArchTests and unit tests</tool>
+    <tool name="terminal">pwsh, bash, az, actionlint</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">docs/guides/CI-SELF-HOSTED-RUNNERS.md</output>
+    <output type="docs">docs/procedures/release-coordination.md</output>
+    <output type="docs">docs/procedures/ci-cd-workflow.md</output>
+    <output type="docs">.claude/skills/ci-cd/SKILL.md</output>
+    <output type="docs">CLAUDE.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The runbook section has: the ownership table, the deploy-separation rules, the stuck-or-dirty-runner table with a named script per action, the who-may-do-what paragraph, and the monitoring table with thresholds.</criterion>
+    <criterion testable="true">Every script or command named in the runbook and the guide exists at that path on master.</criterion>
+    <criterion testable="true">The coordinator session confirmed it could run each read-only action from the text alone (its reply quoted in task notes).</criterion>
+    <criterion testable="true">Root CLAUDE.md gained exactly one section 17 row and one section 16 sentence.</criterion>
+    <criterion testable="true">Negative: no document states that a session other than the coordinator may restart, re-image, register or re-label a runner, or edit `runs-on` to avoid one.</criterion>
+    <criterion testable="true">Negative: no document contains a secret or token value (gitleaks on the changed files).</criterion>
+    <criterion testable="true">doc-drift-audit on the changed files reports no stale reference.</criterion>
+  </acceptance-criteria>
+
+  <notes>The draft runbook on 2026-12-23 lived uncommitted in the autonomy worktree, with the coordinator folder named projects/release-coordinator/ and the session named release-coordinator.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
