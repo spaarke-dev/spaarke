@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
+using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Spaarke.Rules.Model;
@@ -400,6 +401,21 @@ public sealed class RenewalClosureTests
 
         (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should().Be((503, ClosureCodes.RenewalStateUnavailable, null));
         refusal.Detail.Should().NotContain("secret-77");
+        NothingWritten();
+        _r.Rig.ConfirmRuns.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b: a close asked without the application's own id is refused by the check of the Task's origin, before IP's row: 422 with nothing read at IP and nothing written")]
+    [InlineData("Completed")]
+    [InlineData("NotApplicable")]
+    public async Task NoApplicationIdentity_Refuses(string outcome)
+    {
+        _r.Rig.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Guid.Empty);
+
+        var refusal = (await _r.CloseAsync(DueTask, outcome)).Refusal!;
+
+        (refusal.Status, refusal.ErrorCode).Should().Be((422, ClosureCodes.StampMismatch));
+        _r.StateReads.Should().BeEmpty();
         NothingWritten();
         _r.Rig.ConfirmRuns.Should().BeEmpty();
     }

@@ -103,9 +103,8 @@ internal static class RenewalIntakeControlNameOnly
 
 /// <summary>A subclass of the intake that only passes its constructor through (MUST NOT FIRE by itself).</summary>
 internal class RenewalIntakeControlSubclass(
-    IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions, IOptions<IpRenewalsOptions> options,
-    TimeProvider time, ILogger<IpRenewalCompletionIntake> logger)
-    : IpRenewalCompletionIntake(dataverse, writer, actions, options, time, logger);
+    IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions, IOptions<IpRenewalsOptions> options, ILogger<IpRenewalCompletionIntake> logger)
+    : IpRenewalCompletionIntake(dataverse, writer, actions, options, logger);
 
 /// <summary>MUST FIRE: a call through a subclass-typed receiver.</summary>
 internal static class RenewalIntakeControlSubclassReceiver
@@ -121,9 +120,8 @@ internal interface IRenewalIntakeControlRaise
 
 /// <summary>MUST FIRE: a subclass bridging an interface to the intake (the type a call through an interface needs).</summary>
 internal sealed class RenewalIntakeControlInterfaceBridge(
-    IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions, IOptions<IpRenewalsOptions> options,
-    TimeProvider time, ILogger<IpRenewalCompletionIntake> logger)
-    : RenewalIntakeControlSubclass(dataverse, writer, actions, options, time, logger), IRenewalIntakeControlRaise
+    IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer actions, IOptions<IpRenewalsOptions> options, ILogger<IpRenewalCompletionIntake> logger)
+    : RenewalIntakeControlSubclass(dataverse, writer, actions, options, logger), IRenewalIntakeControlRaise
 {
     Task<IpRenewalCompletionResult> IRenewalIntakeControlRaise.Raise(IpRenewalCompletion raise, CancellationToken ct) => RaiseAsync(raise, "c", ct);
 }

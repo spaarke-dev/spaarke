@@ -20,6 +20,7 @@ using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -644,6 +645,49 @@ public sealed class RaiseRenewalHandlerTests
         payload.RightId.Should().Be(Right);
     }
 
+    [Theory(DisplayName = "405b part 2: a period paid by another channel gets one Action with one date, its due date, from the handler's own record and from IP's raise, whichever comes first")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PaidByAnotherChannel_TheHandlerAndARaise_GiveTheSameDate(bool handlerFirst)
+    {
+        var intent = Intent(2, paidOtherChannel: true) with { DueDate = new LocalDate(2026, 6, 3) };
+        var world = new Sweeps.Miss.MissWorld { ReleaseRead = _ => handlerFirst ? RenewalReleaseTestData.Holding("EP-PAT-ANNUITY", 3) : new ReleaseContentRead(ReleaseContentState.Pending) };
+        var options = Microsoft.Extensions.Options.Options.Create(new IpRenewalsOptions { Enabled = true });
+        var handler = new RaiseRenewalHandler(_dataverse.Writer(), world.Actions(), options, NullLogger<RaiseRenewalHandler>.Instance);
+        world.Dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == IpRenewalPeriodWriter.Table), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression query, CancellationToken ct) => _dataverse.Entities.Object.RetrieveMultipleAsync(query, ct));
+        world.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Me);
+        var claim = EventOutcomeTestData.EngineRow(Guid.NewGuid(),
+            (EngineEventColumns.RuleKey, Rule().RuleKey), (EngineEventColumns.RuleVersion, "3"), (EngineEventColumns.MemberKey, intent.MemberKey), (EngineEventColumns.IntentKey, intent.IntentId),
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, Action)),
+            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)),
+            ("createdby", new EntityReference("systemuser", Me)), ("createdon", new DateTime(2026, 5, 1)), ("versionnumber", 1L));
+        world.Rows[claim.Id] = claim;
+        var raise = new IpRenewalCompletion("1.6.0", IpRenewalRowId.RowIdOf(Right, null, 2), Right, null, 2, IpRenewalOutcomeKind.Completed, "PAID_OTHER_CHANNEL",
+            new LocalDate(2026, 9, 9), "ENGINE", null, Instant.FromUtc(2026, 9, 9, 0, 0));
+        async Task<IpRenewalCompletionState> RaiseAsync() =>
+            (await new IpRenewalCompletionIntake(world.Dataverse.Object, world.Writer(), world.Actions(), options, NullLogger<IpRenewalCompletionIntake>.Instance)
+                .RaiseAsync(raise, "corr", CancellationToken.None)).State;
+        Task<OutcomeApplyResult> ApplyAsync() => handler.ApplyAsync(Context(intent), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        if (handlerFirst)
+        {
+            (await ApplyAsync()).Should().Be(OutcomeApplyResult.Done);
+            (await RaiseAsync()).Should().Be(IpRenewalCompletionState.AlreadyRecorded);
+        }
+        else
+        {
+            // The handler wrote the row and could not record yet; IP's raise comes before its retry.
+            await FluentActions.Awaiting(ApplyAsync).Should().ThrowAsync<RaiseRenewalUnavailableException>();
+            world.ReleaseRead = _ => RenewalReleaseTestData.Holding("EP-PAT-ANNUITY", 3);
+            (await RaiseAsync()).Should().Be(IpRenewalCompletionState.Enqueued);
+            (await ApplyAsync()).Should().Be(OutcomeApplyResult.Done);
+        }
+
+        world.Rows[world.Creator.Created.Should().ContainSingle().Subject].GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2026-06-03");
+        world.Submitted.Should().ContainSingle();
+    }
+
     [Theory(DisplayName = "405b part 2 must-not-fire: a period that is not paid by another channel, one W3 refuses, and any period with the switch off record no completion Action")]
     [InlineData(null, null, true)]
     [InlineData(false, null, true)]
@@ -700,6 +744,28 @@ public sealed class RaiseRenewalHandlerTests
 
         Completions().Should().BeEmpty();
         _submitted.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): a completion claim that is held and whose holder is gone when it is read fails the run for a retry, which records the Action once; on the final delivery it is refused claim_fault, never done")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PaidByAnotherChannel_AClaimHolderThatIsGone(bool final)
+    {
+        var intent = Intent(2, paidOtherChannel: true);
+        var context = new OutcomeContext(Request(Plan(intent), finalDelivery: final), intent, ContentGate.Auto, new EngineRunRoute(EngineRunKind.Evaluation, Run));
+        Task<OutcomeApplyResult> ApplyAsync() => Handler().ApplyAsync(context, OutcomeApplyMode.Apply, CancellationToken.None);
+        _claims.HeldByAGoneRow = true;
+
+        if (final)
+            (await ApplyAsync()).Should().Be(OutcomeApplyResult.Refused(ExecutorCodes.ClaimFault));
+        else
+            (await Assert.ThrowsAsync<RaiseRenewalUnavailableException>(ApplyAsync)).Code.Should().Be(ExecutorCodes.ClaimFault);
+        _submitted.Should().BeEmpty();
+
+        _claims.HeldByAGoneRow = false;
+        (await ApplyAsync()).Should().Be(OutcomeApplyResult.Done);
+        Completions().Should().ContainSingle();
+        _submitted.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "405b part 2 (FR-17): a chain of periods paid by another channel ends: one evaluation per period, none for a period already recorded, and none above IP's last period (200)")]
@@ -1026,9 +1092,14 @@ public sealed class RaiseRenewalHandlerTests
         /// <summary>Intent keys whose verified holder a person has changed since (not resumable).</summary>
         public HashSet<string> Changed { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>While set, a create answers that the claim is held and stores nothing, so no holder is found (a row deleted since).</summary>
+        public bool HeldByAGoneRow { get; set; }
+
         public Task<EngineEventCreateResult> CreateAsync(EngineRunRoute route, EngineEventCreate create, string? correlationId, CancellationToken ct)
         {
             _ = EngineEventCreator.BodyOf(route, create);
+            if (HeldByAGoneRow)
+                return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.ClaimHeld, Guid.NewGuid()));
             var id = Guid.NewGuid();
             return Task.FromResult(Rows.TryAdd(create.IntentKey, (id, route.RunId, create))
                 ? new EngineEventCreateResult(EngineEventCreateOutcome.Created, id)

@@ -3,7 +3,6 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -14,6 +13,7 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -35,7 +35,6 @@ public sealed class IpRenewalCompletionIntakeTests
     private static readonly Guid Right = MissWorld.Right;
     private static readonly Guid Claim = Guid.Parse("40520000-0000-4000-8000-0000000000c1");
     private static readonly DateOnly Due = new(2027, 3, 1);
-    private static readonly DateTimeOffset Now = new(2027, 1, 20, 12, 0, 0, TimeSpan.Zero);
 
     private readonly MissWorld _world = new() { ReleaseRead = _ => RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 3) };
     private readonly IpRows _ip = new(Right, MissWorld.App);
@@ -78,7 +77,7 @@ public sealed class IpRenewalCompletionIntakeTests
         (payload.ActionEventId, payload.RightId).Should().Be((action.Id, Right));
     }
 
-    [Theory(DisplayName = "405b part 2 must-fire: both lapse outcomes close the period's Tasks as Abandoned and record the lapse Action on the engine's current date")]
+    [Theory(DisplayName = "405b part 2 must-fire: both lapse outcomes close the period's Tasks as Abandoned and record the lapse Action on the date of the decision, some days back")]
     [InlineData(nameof(IpRenewalOutcomeKind.LapseInstructed))]
     [InlineData(nameof(IpRenewalOutcomeKind.Lapsed))]
     public async Task ALapse_IsAbandoned(string outcomeKind)
@@ -94,7 +93,8 @@ public sealed class IpRenewalCompletionIntakeTests
         _world.Rows[task].Contains(EventStateColumns.CompletedDate).Should().BeFalse("it was not completed");
         var action = _world.Rows[result.ActionEventId!.Value];
         action.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn).Should().Be(RenewalReleaseTestData.LapseAction);
-        action.GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2027-01-20");
+        action.GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2027-01-11");
+        _log.Text.Should().NotContain("2027-01-11", "no stored value leaves the intake");
     }
 
     [Theory(DisplayName = "405b part 2 must-not-fire: another period, another right, a person's Task, a Task its key does not bind, a held item, another rule member and a closed Task are left exactly as they are; the untrusted and held ones are counted by code")]
@@ -193,12 +193,10 @@ public sealed class IpRenewalCompletionIntakeTests
 
     // ── The base date ──
 
-    [Theory(DisplayName = "405b part 2: the base date is the paid date of the period's own row, whatever a later period's row says, else the engine's current date; the payload's own date, actor, code and decision change nothing")]
+    [Theory(DisplayName = "405b part 2: the base date is the paid date of the period's own row, whatever a later period's row says; the payload's own date, actor, code and decision change nothing")]
     [InlineData("2027-01-15", false, "2027-01-15")]
     [InlineData("2027-01-15", true, "2027-01-15")] // a later period is paid too, on another date
-    [InlineData(null, false, "2027-01-20")]
-    [InlineData(null, true, "2027-01-20")] // the later period's date is never borrowed
-    public async Task TheBaseDate_IsThePeriodsOwn(string? paidOn, bool laterPaid, string expected)
+    public async Task TheBaseDate_IsThePeriodsOwn(string paidOn, bool laterPaid, string expected)
     {
         _ip.Paid(N, paidOn);
         if (laterPaid)
@@ -236,14 +234,111 @@ public sealed class IpRenewalCompletionIntakeTests
             .Should().Equal(new DateTime(2027, 1, 12), new DateTime(2027, 1, 15));
     }
 
-    [Fact(DisplayName = "405b part 2: a period paid by another channel has no paid date at IP, so its Completed raise is dated by the engine's clock")]
-    public async Task PaidByAnotherChannel_IsPaid()
+    [Fact(DisplayName = "405b part 2: a period paid by another channel is dated by the due date stored on its row, never by a paid or a decision date")]
+    public async Task PaidByAnotherChannel_IsDatedByItsDueDate()
     {
-        _ip.Row(N, IpFactCodes.OutcomePaidOtherChannel);
+        _ip.Row(N, IpFactCodes.OutcomePaidOtherChannel, "2027-01-15", "2027-01-11T14:30:00Z");
 
         var result = await RaiseAsync(Raise());
 
-        _world.Rows[result.ActionEventId!.Value].GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2027-01-20");
+        BaseDateOf(result).Should().Be("2027-01-31");
+    }
+
+    [Theory(DisplayName = "405b part 2: a lapse is dated by the calendar date of the row's decision in the period's office zone: close to midnight, on both daylight-saving days, east of UTC and whatever the value's DateTimeKind")]
+    [InlineData("2027-01-11T14:30:00Z", "America/New_York", "2027-01-11")]
+    [InlineData("2027-01-15T04:30:00Z", "America/New_York", "2027-01-14")] // 23:30 at the office, the next day in UTC
+    [InlineData("2027-01-15T05:10:00Z", "America/New_York", "2027-01-15")] // 00:10
+    [InlineData("2027-03-14T04:30:00Z", "America/New_York", "2027-03-13")] // 23:30 standard time, the night the clocks go forward
+    [InlineData("2027-03-15T04:30:00Z", "America/New_York", "2027-03-15")] // 00:30 daylight time, the night after
+    [InlineData("2027-11-07T04:30:00Z", "America/New_York", "2027-11-07")] // 00:30 daylight time, the night the clocks go back
+    [InlineData("2027-11-08T04:30:00Z", "America/New_York", "2027-11-07")] // 23:30 standard time, the same day
+    [InlineData("2027-01-14T23:30:00Z", "Europe/Berlin", "2027-01-15")] // 00:30 at the office, the day before in UTC
+    public async Task ALapse_IsDatedByItsDecision_AtTheOffice(string decidedOn, string zone, string expected)
+    {
+        foreach (var kind in Lapses)
+            foreach (var valueKind in Enum.GetValues<DateTimeKind>())
+            {
+                var test = new IpRenewalCompletionIntakeTests();
+                test._ip.Abandoned(N, decidedOn, valueKind).Closed(kind == IpRenewalOutcomeKind.Lapsed);
+                test._ip[N]["sprk_officetimezone"] = zone;
+
+                var result = await test.RaiseAsync(Raise(kind) with { BaseDate = new LocalDate(1999, 1, 1) });
+
+                test.BaseDateOf(result).Should().Be(expected, $"{kind}, {valueKind}");
+                test._log.Text.Should().NotContain(expected).And.NotContain(zone);
+            }
+    }
+
+    [Theory(DisplayName = "405b part 2: a raise three days late gives the Action the date a raise at once gives it, for every outcome")]
+    [InlineData(nameof(IpRenewalOutcomeKind.Completed), IpFactCodes.OutcomePaid, "2027-01-15")]
+    [InlineData(nameof(IpRenewalOutcomeKind.Completed), IpFactCodes.OutcomePaidOtherChannel, "2027-01-31")]
+    [InlineData(nameof(IpRenewalOutcomeKind.LapseInstructed), IpFactCodes.OutcomeAbandoned, "2027-01-11")]
+    [InlineData(nameof(IpRenewalOutcomeKind.Lapsed), IpFactCodes.OutcomeAbandoned, "2027-01-11")]
+    public async Task ALateRaise_NeverMovesTheDate(string outcomeKind, long outcome, string expected)
+    {
+        var kind = Enum.Parse<IpRenewalOutcomeKind>(outcomeKind);
+        foreach (var days in new[] { 0, 3 })
+        {
+            var test = new IpRenewalCompletionIntakeTests();
+            test._ip.Row(N, outcome, "2027-01-15", "2027-01-11T14:30:00Z").Closed(true);
+            var at = Instant.FromUtc(2027, 1, 16, 12, 0) + Duration.FromDays(days);
+
+            var result = await test.RaiseAsync(Raise(kind) with { OccurredAt = at, BaseDate = at.InUtc().Date });
+
+            test.BaseDateOf(result).Should().Be(expected, $"{days} days late");
+        }
+
+        typeof(IpRenewalCompletionIntake).GetConstructors().Single().GetParameters().Should().NotContain(p => p.ParameterType == typeof(TimeProvider), "it has no clock to date with");
+    }
+
+    [Theory(DisplayName = "405b part 2: an Action already recorded keeps its date when the period is decided again (Abandon, Pay, Abandon) and raised again, as the same kind or as the other")]
+    [InlineData(nameof(IpRenewalOutcomeKind.LapseInstructed), nameof(IpRenewalCompletionState.Enqueued))] // the same raise resumes its own Action
+    [InlineData(nameof(IpRenewalOutcomeKind.Lapsed), nameof(IpRenewalCompletionState.AlreadyRecorded))]
+    public async Task ALaterDecision_DoesNotMoveARecordedDate(string secondKind, string state)
+    {
+        _ip.Abandoned(N, "2027-01-11T14:30:00Z").Closed(true);
+        var recorded = await RaiseAsync(Raise(IpRenewalOutcomeKind.LapseInstructed));
+        _ip.Abandoned(N, "2027-01-18T14:30:00Z");
+
+        var again = await RaiseAsync(Late(Raise(Enum.Parse<IpRenewalOutcomeKind>(secondKind)), 7));
+
+        again.Should().Be(new IpRenewalCompletionResult(Enum.Parse<IpRenewalCompletionState>(state), null, recorded.ActionEventId, 0));
+        _world.Creator.Created.Should().ContainSingle();
+        _world.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("one evaluation");
+        BaseDateOf(recorded).Should().Be("2027-01-11");
+    }
+
+    [Theory(DisplayName = "405b part 2: a lapse has one Action with one date: whichever kind arrives first, after an Unavailable answer, a repeat and the other kind")]
+    [InlineData(nameof(IpRenewalOutcomeKind.LapseInstructed), nameof(IpRenewalOutcomeKind.Lapsed))]
+    [InlineData(nameof(IpRenewalOutcomeKind.Lapsed), nameof(IpRenewalOutcomeKind.LapseInstructed))]
+    public async Task BothLapseKinds_GiveTheSameDate(string first, string second)
+    {
+        var (one, other) = (Enum.Parse<IpRenewalOutcomeKind>(first), Enum.Parse<IpRenewalOutcomeKind>(second));
+        _ip.Abandoned(N).Closed(true);
+        _ip.RowFault = new TimeoutException();
+        (await RaiseAsync(Raise(one))).State.Should().Be(IpRenewalCompletionState.Unavailable);
+        _ip.RowFault = null;
+
+        var recorded = await RaiseAsync(Late(Raise(one), 3));
+        var repeat = await RaiseAsync(Late(Raise(one), 6));
+        var otherKind = await RaiseAsync(Late(Raise(other), 9));
+
+        recorded.State.Should().Be(IpRenewalCompletionState.Enqueued);
+        (repeat.State, repeat.ActionEventId).Should().Be((IpRenewalCompletionState.Enqueued, recorded.ActionEventId), "the same raise resumes its own Action");
+        (otherKind.State, otherKind.ActionEventId).Should().Be((IpRenewalCompletionState.AlreadyRecorded, recorded.ActionEventId));
+        _world.Creator.Created.Should().ContainSingle();
+        _world.Submitted.Select(j => j.IdempotencyKey).Distinct().Should().ContainSingle("one evaluation");
+        BaseDateOf(recorded).Should().Be("2027-01-11");
+    }
+
+    [Fact(DisplayName = "405b part 2 must-not-fire: a paid period is dated by its paid date, whatever the decision to pay, the due date and the office zone say")]
+    public async Task Completed_UsesThePaidDateOnly()
+    {
+        _ip.Row(N, IpFactCodes.OutcomePaid, "2027-01-15", "2027-01-11T14:30:00Z");
+        _ip[N].Attributes.Remove("sprk_officetimezone");
+        _ip[N].Attributes.Remove("sprk_duedate");
+
+        BaseDateOf(await RaiseAsync(Raise())).Should().Be("2027-01-15");
     }
 
     // ── The period's own outcome, never a later period's ──
@@ -288,7 +383,7 @@ public sealed class IpRenewalCompletionIntakeTests
         {
             var test = new IpRenewalCompletionIntakeTests();
             var task = test._world.AddTask(Due, member: $"period:{N}/due").Id;
-            test._ip.Row(N, outcome).Closed(kind == IpRenewalOutcomeKind.Lapsed);
+            test._ip.Row(N, outcome, "2027-01-15", "2027-01-11T14:30:00Z").Closed(kind == IpRenewalOutcomeKind.Lapsed);
             var code = kind == IpRenewalOutcomeKind.Completed ? completed : lapse;
 
             var result = await test.RaiseAsync(Raise(kind));
@@ -323,6 +418,13 @@ public sealed class IpRenewalCompletionIntakeTests
         ["an outcome kind that is not defined"] = (_ => { }, r => r with { OutcomeKind = (IpRenewalOutcomeKind)9 }, IpRenewalCompletionCodes.InvalidRequest),
         ["another contract version"] = (_ => { }, r => r with { ContractVersion = "2.0.0" }, IpRenewalCompletionCodes.ContractUnsupported),
         ["Lapsed, the right does not exist"] = (t => t._ip.Abandoned(N).NoRight(), r => r with { OutcomeKind = IpRenewalOutcomeKind.Lapsed }, IpRenewalCompletionCodes.RightNotClosed),
+        ["Paid, no paid date"] = (t => t._ip[N].Attributes.Remove("sprk_paidon"), r => r, IpRenewalCompletionCodes.PaidDateMissing),
+        ["Paid by another channel, no due date"] = (t => t._ip.Row(N, IpFactCodes.OutcomePaidOtherChannel, "2027-01-15")[N]["sprk_duedate"] = null, r => r, IpRenewalCompletionCodes.DueDateMissing),
+        ["LapseInstructed, no decision date"] = (t => t._ip.Abandoned(N)[N].Attributes.Remove("sprk_decidedon"), r => r with { OutcomeKind = IpRenewalOutcomeKind.LapseInstructed }, IpRenewalCompletionCodes.DecisionDateMissing),
+        ["Lapsed, no decision date"] = (t => t._ip.Abandoned(N).Closed(true)[N].Attributes.Remove("sprk_decidedon"), r => r with { OutcomeKind = IpRenewalOutcomeKind.Lapsed }, IpRenewalCompletionCodes.DecisionDateMissing),
+        ["LapseInstructed, no office zone"] = (t => t._ip.Abandoned(N)[N].Attributes.Remove("sprk_officetimezone"), r => r with { OutcomeKind = IpRenewalOutcomeKind.LapseInstructed }, IpRenewalCompletionCodes.OfficeZoneUnresolved),
+        ["Lapsed, an office zone the engine does not know"] = (t => t._ip.Abandoned(N).Closed(true)[N]["sprk_officetimezone"] = "Mars/Olympus", r => r with { OutcomeKind = IpRenewalOutcomeKind.Lapsed }, IpRenewalCompletionCodes.OfficeZoneUnresolved),
+        ["LapseInstructed, a fixed offset for a zone"] = (t => t._ip.Abandoned(N)[N]["sprk_officetimezone"] = "UTC+01", r => r with { OutcomeKind = IpRenewalOutcomeKind.LapseInstructed }, IpRenewalCompletionCodes.OfficeZoneUnresolved),
         ["IP has no row of the period"] = (t => t._ip.NoRow(N), r => r, IpRenewalCompletionCodes.RenewalMissing),
         ["a row a person created"] = (t => t._ip[N]["createdby"] = new EntityReference("systemuser", MissWorld.Person), r => r, IpRenewalCompletionCodes.RenewalUntrusted),
         ["a row created on a person's behalf"] = (t => t._ip[N]["createdonbehalfby"] = new EntityReference("systemuser", MissWorld.Person), r => r, IpRenewalCompletionCodes.RenewalUntrusted),
@@ -335,6 +437,7 @@ public sealed class IpRenewalCompletionIntakeTests
         ["a claim made for a person"] = (t => With(t.OnlyClaim(), RecordCreatorPersonColumn.LogicalName, new EntityReference("systemuser", MissWorld.Person)), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
         ["a claim whose member key was changed"] = (t => With(t.OnlyClaim(period: N + 1), EngineEventColumns.MemberKey, $"period:{N}"), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
         ["a claim moved to another Action"] = (t => With(t.OnlyClaim(), EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, Guid.NewGuid())), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
+        ["a claim whose source Action was deleted"] = (t => With(t.OnlyClaim(), EngineEventColumns.SourceAction, null), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
         ["a claim with a Task's key"] = (t => With(t.OnlyClaim(), EngineEventColumns.IntentKey,
             IntentId.Compute(MissWorld.SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.CreateTask, $"period:{N}")), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
         ["the release does not hold the claim's rule"] = (t => t._world.ReleaseRead = _ => RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 2), r => r, RenewalPeriodCodes.ActionUnresolved),
@@ -355,7 +458,65 @@ public sealed class IpRenewalCompletionIntakeTests
 
         result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Refused, code));
         NothingWritten(task);
-        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning);
+        _log.Entries.Should().ContainSingle().Which.Level.Should().Be(
+            code is IpRenewalCompletionCodes.PeriodNotRecorded or IpRenewalCompletionCodes.NoPeriodClaim ? LogLevel.Error : LogLevel.Warning);
+    }
+
+    [Theory(DisplayName = "405b part 2: a raise that comes before IP's record is refused and logged once as an error, with ids and the code; no stored value and nothing of the payload's own")]
+    [InlineData(null)]
+    [InlineData(IpFactCodes.OutcomeOnHold)]
+    public async Task ARaiseBeforeTheRecord_IsLoggedAsAnError(long? outcome)
+    {
+        _ip.Row(N, outcome, null, "2027-01-11T09:30:00Z");
+        var raise = Raise() with { OutcomeCode = "secret-405", ActorKind = "secret-405", BaseDate = new LocalDate(1999, 1, 1) };
+
+        var result = await RaiseAsync(raise);
+
+        result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Refused, IpRenewalCompletionCodes.PeriodNotRecorded));
+        var entry = _log.Entries.Should().ContainSingle().Subject;
+        entry.Level.Should().Be(LogLevel.Error);
+        entry.Values.Where(v => v.Key != "{OriginalFormat}").Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            ["RaiseKey"] = raise.RaiseKey,
+            ["State"] = result.State,
+            ["Code"] = result.Code,
+            ["RightId"] = Right,
+            ["Period"] = N,
+            ["ActionEventId"] = null,
+            ["TasksClosed"] = 0,
+        });
+        entry.Text.Should().NotContain("secret-405").And.NotContain("2027-01-11").And.NotContain("1999").And.NotContain("10000000");
+    }
+
+    [Theory(DisplayName = "405b part 2 (a person who holds the Delete permission may delete a Task, 2026-12-23): a period whose claim row was deleted answers no_period_claim for every kind, and it is logged once as an error with the right and the period, ids and the code only")]
+    [InlineData(nameof(IpRenewalOutcomeKind.Completed))]
+    [InlineData(nameof(IpRenewalOutcomeKind.LapseInstructed))]
+    [InlineData(nameof(IpRenewalOutcomeKind.Lapsed))]
+    public async Task ADeletedClaimRow_IsLoggedAsAnError(string kindName)
+    {
+        var kind = Enum.Parse<IpRenewalOutcomeKind>(kindName);
+        var task = _world.AddTask(Due, member: $"period:{N}/due").Id;
+        _ = kind == IpRenewalOutcomeKind.Completed ? _ip.Paid(N, "2027-01-15") : _ip.Abandoned(N).Closed(true);
+        _world.Rows.TryRemove(Claim, out _).Should().BeTrue();
+        var raise = Raise(kind) with { OutcomeCode = "secret-405", ActorKind = "secret-405", BaseDate = new LocalDate(1999, 1, 1) };
+
+        var result = await RaiseAsync(raise);
+
+        result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Refused, "rules.ip_completion.no_period_claim"));
+        NothingWritten(task);
+        var entry = _log.Entries.Should().ContainSingle().Subject;
+        entry.Level.Should().Be(LogLevel.Error);
+        entry.Values.Where(v => v.Key != "{OriginalFormat}").Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            ["RaiseKey"] = raise.RaiseKey,
+            ["State"] = result.State,
+            ["Code"] = result.Code,
+            ["RightId"] = Right,
+            ["Period"] = N,
+            ["ActionEventId"] = null,
+            ["TasksClosed"] = 0,
+        });
+        entry.Text.Should().NotContain("secret-405").And.NotContain("2027-01-1").And.NotContain("1999");
     }
 
     [Fact(DisplayName = "405b part 2 control: the raise those cases start from is accepted as it is")]
@@ -421,6 +582,25 @@ public sealed class IpRenewalCompletionIntakeTests
         result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Unavailable, FaultCases[name].Code));
         NothingWritten(task);
         _log.Text.Should().NotContain("secret-405");
+    }
+
+    [Fact(DisplayName = "405b part 2 must-fire (uac-r2, 2026-12-23): a completion claim that is held and whose holder is gone when it is read is Unavailable claim_fault, never already recorded; the same raise again records the Action once")]
+    public async Task AClaimHolderThatIsGone_IsUnavailable_AndTheRepeatRecords()
+    {
+        var task = _world.AddTask(Due, member: $"period:{N}/due").Id;
+        _ip.Paid(N, "2027-01-15");
+        _world.Creator.Answer = EngineEventCreateOutcome.ClaimHeld; // held, and no row answers its key
+
+        var held = await RaiseAsync(Raise());
+
+        held.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Unavailable, ExecutorCodes.ClaimFault, null, TasksClosed: 1));
+        _world.Status(task).Should().Be(EventStatusCode.Completed);
+        _world.Submitted.Should().BeEmpty();
+
+        _world.Creator.Answer = null;
+        (await RaiseAsync(Raise())).State.Should().Be(IpRenewalCompletionState.Enqueued);
+        _world.Creator.Created.Should().ContainSingle();
+        _world.Submitted.Should().ContainSingle();
     }
 
     [Fact(DisplayName = "405b part 2: a raise sent twice leaves one Action and one evaluation run")]
@@ -503,19 +683,19 @@ public sealed class IpRenewalCompletionIntakeTests
         (await RaiseAsync(Raise())).Code.Should().Be(IpRenewalCompletionCodes.RenewalUnavailable, "a time-out that is not the caller's is a fault");
     }
 
-    [Theory(DisplayName = "405b part 2: of IP's data a raise reads the period's own row, six columns, and for Lapsed alone the right's lifecycle; nothing else")]
+    [Theory(DisplayName = "405b part 2: of IP's data a raise reads the period's own row, nine columns, and for Lapsed alone the right's lifecycle; nothing else")]
     [InlineData(nameof(IpRenewalOutcomeKind.Completed))]
     [InlineData(nameof(IpRenewalOutcomeKind.LapseInstructed))]
     [InlineData(nameof(IpRenewalOutcomeKind.Lapsed))]
     public async Task WhatIsReadOfIp_IsThePeriodsOwnRow(string outcomeKind)
     {
         var kind = Enum.Parse<IpRenewalOutcomeKind>(outcomeKind);
-        _ip.Row(N, kind == IpRenewalOutcomeKind.Completed ? IpFactCodes.OutcomePaid : IpFactCodes.OutcomeAbandoned).Paid(N + 1, "2027-01-18").Closed(true);
+        _ip.Row(N, kind == IpRenewalOutcomeKind.Completed ? IpFactCodes.OutcomePaid : IpFactCodes.OutcomeAbandoned, "2027-01-15", "2027-01-11T14:30:00Z").Paid(N + 1, "2027-01-18").Closed(true);
 
         await RaiseAsync(Raise(kind));
 
         var row = (IpRenewalPeriodWriter.Table, IpRenewalRowId.RowIdOf(Right, null, N),
-            "createdby,createdonbehalfby,sprk_designitemid,sprk_outcome,sprk_paidon,sprk_rightid");
+            "createdby,createdonbehalfby,sprk_decidedon,sprk_designitemid,sprk_duedate,sprk_officetimezone,sprk_outcome,sprk_paidon,sprk_rightid");
         _ip.Reads.Should().Equal(kind == IpRenewalOutcomeKind.Lapsed ? [row, ("sprk_ipright", Right, "sprk_lifecycle")] : [row]);
     }
 
@@ -526,6 +706,21 @@ public sealed class IpRenewalCompletionIntakeTests
         IpRenewalCompletionCodes.All.Should().HaveCount(typeof(IpRenewalCompletionCodes)
             .GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).Count(f => f.IsLiteral));
         Raise(IpRenewalOutcomeKind.LapseInstructed).RaiseKey.Should().Be(IpRenewalRowId.RowIdOf(Right, null, N).ToString("D") + ":LapseInstructed");
+    }
+
+    [Fact(DisplayName = "405b part 2: a raise asked without the application's own id is Unavailable, never refused: nothing is read at IP and nothing is written")]
+    public async Task NoApplicationIdentity_IsUnavailable()
+    {
+        var task = _world.AddTask(Due, member: $"period:{N}/due").Id;
+        _ip.Paid(N, "2027-01-15");
+        _world.Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Guid.Empty);
+
+        var result = await RaiseAsync(Raise());
+
+        result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Unavailable, IpRenewalCompletionCodes.RenewalUnavailable));
+        _ip.Reads.Should().BeEmpty();
+        _log.ValuesOf("ExceptionType").Should().Equal(IpRenewalRowReader.NoApplicationIdentity);
+        NothingWritten(task);
     }
 
     // ── With a real Task close, both orders ──
@@ -566,8 +761,14 @@ public sealed class IpRenewalCompletionIntakeTests
 
     // ── Helpers ──
 
+    private static readonly IpRenewalOutcomeKind[] Lapses = [IpRenewalOutcomeKind.LapseInstructed, IpRenewalOutcomeKind.Lapsed];
+
+    private string BaseDateOf(IpRenewalCompletionResult result) => _world.Rows[result.ActionEventId!.Value].GetAttributeValue<string>(EngineEventColumns.BaseDate);
+
+    private static IpRenewalCompletion Late(IpRenewalCompletion raise, int days) => raise with { OccurredAt = raise.OccurredAt + Duration.FromDays(days) };
+
     private IpRenewalCompletionIntake Intake() => new(
-        _world.Dataverse.Object, _world.Writer(), _world.Actions(), Options.Create(new IpRenewalsOptions { Enabled = _enabled }), new FakeTimeProvider(Now), _log);
+        _world.Dataverse.Object, _world.Writer(), _world.Actions(), Options.Create(new IpRenewalsOptions { Enabled = _enabled }), _log);
 
     private Task<IpRenewalCompletionResult> RaiseAsync(IpRenewalCompletion raise) => Intake().RaiseAsync(raise, "corr-405b2", CancellationToken.None);
 
@@ -580,7 +781,7 @@ public sealed class IpRenewalCompletionIntakeTests
             ReleaseSource = (_, _) => Task.FromResult(
                 RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 3, rig.Rig.CatalogOverride, EventOutcomeTestData.RenewalTaskType)),
         },
-        rig.Switch, rig.Clock, NullLogger<IpRenewalCompletionIntake>.Instance);
+        rig.Switch, NullLogger<IpRenewalCompletionIntake>.Instance);
 
     private static IpRenewalCompletion Raise(IpRenewalOutcomeKind kind = IpRenewalOutcomeKind.Completed, int period = N) => new(
         "1.6.0", IpRenewalRowId.RowIdOf(Right, null, period), Right, null, period, kind, kind == IpRenewalOutcomeKind.Completed ? "PAID" : "ABANDONED",
@@ -671,25 +872,34 @@ public sealed class IpRenewalCompletionIntakeTests
         /// <summary>The stored row of a period.</summary>
         public Entity this[int period] => _rows[IdOf(period)];
 
-        public IpRows Row(int period, long? outcome, string? paidOn = null)
+        public IpRows Row(int period, long? outcome, string? paidOn = null, string? decidedOn = null, DateTimeKind decidedKind = DateTimeKind.Utc)
         {
             var row = new Entity(IpRenewalPeriodWriter.Table, IdOf(period))
             {
                 ["createdby"] = new EntityReference("systemuser", app),
                 ["sprk_rightid"] = new EntityReference("sprk_ipright", right),
                 ["sprk_periodnumber"] = period,
+                ["sprk_duedate"] = new DateTime(2027, 1, 31),
+                ["sprk_officetimezone"] = "America/New_York",
             };
             if (outcome is { } value)
                 row["sprk_outcome"] = new OptionSetValue((int)value);
             if (paidOn is not null)
                 row["sprk_paidon"] = DateTime.Parse(paidOn, System.Globalization.CultureInfo.InvariantCulture);
+            if (decidedOn is not null)
+            {
+                var utc = DateTimeOffset.Parse(decidedOn, System.Globalization.CultureInfo.InvariantCulture).UtcDateTime;
+                row["sprk_decidedon"] = decidedKind == DateTimeKind.Local ? utc.ToLocalTime() : DateTime.SpecifyKind(utc, decidedKind);
+            }
+
             _rows[row.Id] = row;
             return this;
         }
 
         public IpRows Paid(int period, string? paidOn) => Row(period, IpFactCodes.OutcomePaid, paidOn);
 
-        public IpRows Abandoned(int period) => Row(period, IpFactCodes.OutcomeAbandoned);
+        public IpRows Abandoned(int period, string decidedOn = "2027-01-11T14:30:00Z", DateTimeKind decidedKind = DateTimeKind.Utc) =>
+            Row(period, IpFactCodes.OutcomeAbandoned, null, decidedOn, decidedKind);
 
         public IpRows Open(int period) => Row(period, null);
 
