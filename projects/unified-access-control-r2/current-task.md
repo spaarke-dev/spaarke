@@ -28,7 +28,7 @@
 - Rules: 405n part 1 AGREED 4a787d0e35, its merge head after 405f (PlannerNumber 2); then part 2 (two).
 
 ## Merge heads AGREED, to land on the IP branch in this order
-405c LANDED f61650477c; 405k 57fb0ffe1e; 405i/405t ffd88405dc; 405f 820c620fc5; joint head 4740e7a55a. All subject to ArchTests, size and clean full suites (one run on 4740e7a55a is enough if they land together). Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
+405c and 408b B1 LANDED; joint head of 405k, 405i/405t, 405f: 9ecd3e7697, subject to one clean complete run on it; then IP's renewal slices; then 405n part 1. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
 
 **Build 98 = master plus contracts-r2's branch** (#4397, AGREED 5a3cf7733d; dev has carried it since 89; from master alone once it is merged). **On master for build 98:** #4511, #4513, #4510, #4499, #4480, #4463, #4450, #4515 (27419ebfea), #4507 (3ed811071d), #4517 (4d712c2711, docs); #4521 has no server code. Provisioning #4519 MERGED 4f5ee86141.
 
