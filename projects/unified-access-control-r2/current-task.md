@@ -19,7 +19,7 @@
 - Messaging #4501 at 01ef302b72: one Opus pass (export `pr4501`, copy `pr4501-p1`); result to local_200a8a1d.
 
 ## Review queue, in order
-- IP last changed by, slice 1: CHANGES sent at ff27cade44 (F1 audit flags of four lookups, F2/F3 tests); read only the fix diff (local_81160a7a).
+- IP last changed by, slice 1: AGREED 938fbb05d3; compare its landing merge; DEV step needs the owner's go and the full dry run first (local_81160a7a). Next from IP: the renewal landing head.
 - Rules #4525 (reminder routes): AGREED 528f621c4e; they merge when CI is clean (local_52bf83b9), then on the build 98 list.
 - Rules #4523 (408b B1) at ed61ce8528: compared, AGREE once their complete ArchTests are clean (local_864c1c8b). DEPLOY CONDITION: no BFF build carries B1 without 405n part 1 landed (its switch-off test exists) plus the same case through the real close route.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
