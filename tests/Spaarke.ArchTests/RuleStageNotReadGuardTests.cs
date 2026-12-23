@@ -13,9 +13,9 @@ namespace Spaarke.ArchTests;
 /// <remarks>
 /// <para><b>How.</b> The compiled IL of every type (nested ones, closures and state machines included) of the evaluator and planner, read through
 /// <see cref="IlCallScan"/>: no call of <c>RuleDocument.Stage</c> (get or set) and no reference to <see cref="RuleStage"/> or
-/// <see cref="RuleStageNames"/>. The scope is the pure core's <c>Spaarke.Rules.Evaluation</c> and <c>Spaarke.Rules.Plans</c> namespaces (the matcher, the
-/// per-rule-type evaluators, the cycle planner, the plan types) and the BFF's <c>Sprk.Bff.Api.Services.Rules.Evaluation</c> namespace plus
-/// <c>CompiledRuleIndex</c> (the trigger index the evaluation job reads). The rules browser (<c>ReleaseRulesReader</c>) reads it, by design, and is out of scope.</para>
+/// <see cref="RuleStageNames"/>. The scope is the pure core's <c>Spaarke.Rules.Evaluation</c>, <c>Spaarke.Rules.Plans</c> and <c>Spaarke.Rules.Bundles</c> namespaces (the matcher, the
+/// per-rule-type evaluators, the cycle planner, the plan types, <c>CompiledRuleIndex</c>) and the BFF's <c>Sprk.Bff.Api.Services.Rules.Evaluation</c> namespace.
+/// The rules browser (<c>ReleaseRulesReader</c>) reads it, by design, and is out of scope.</para>
 /// <para><b>Enforced by this test.</b> A MUST-FIRE control (a fixture that reads <c>RuleDocument.Stage</c>, one that names <see cref="RuleStage"/>, and one that
 /// sets it) and a MUST-NOT-FIRE control (a fixture that reads other fields of the rule), read by the same function; and a floor on the scan so it cannot pass
 /// by reading nothing.</para>
@@ -25,9 +25,9 @@ namespace Spaarke.ArchTests;
 public sealed class RuleStageNotReadGuardTests
 {
     private static readonly Assembly CoreAssembly = typeof(Spaarke.Rules.PinnedTimeZoneData).Assembly;
-    private static readonly Assembly BffAssembly = typeof(Sprk.Bff.Api.Services.Rules.Store.CompiledRuleIndex).Assembly;
+    private static readonly Assembly BffAssembly = typeof(Sprk.Bff.Api.Services.Rules.Store.CompiledIndexCache).Assembly;
 
-    private static readonly string[] CoreNamespaces = ["Spaarke.Rules.Evaluation", "Spaarke.Rules.Plans"];
+    private static readonly string[] CoreNamespaces = ["Spaarke.Rules.Evaluation", "Spaarke.Rules.Plans", "Spaarke.Rules.Bundles"];
     private const string BffEvaluationNamespace = "Sprk.Bff.Api.Services.Rules.Evaluation";
 
     private static bool InNamespace(Type type, string root) =>
@@ -35,7 +35,7 @@ public sealed class RuleStageNotReadGuardTests
 
     private static List<Type> EvaluationTypes() =>
         CoreAssembly.GetTypes().Where(t => CoreNamespaces.Any(n => InNamespace(t, n)))
-            .Concat(BffAssembly.GetTypes().Where(t => InNamespace(t, BffEvaluationNamespace) || t.FullName == typeof(Sprk.Bff.Api.Services.Rules.Store.CompiledRuleIndex).FullName))
+            .Concat(BffAssembly.GetTypes().Where(t => InNamespace(t, BffEvaluationNamespace)))
             .Select(IlCallScan.Outermost)
             .Distinct()
             .SelectMany(IlCallScan.WithNested)

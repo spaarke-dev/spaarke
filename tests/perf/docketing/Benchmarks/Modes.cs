@@ -3,8 +3,8 @@ using System.Globalization;
 using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Text;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Model;
-using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Docketing.Benchmarks;
 
@@ -64,7 +64,7 @@ internal static class Modes
 
         var entries = rules.Where(r => r.Document.Match.Trigger is ActionTypeTrigger).Sum(r => (long)r.Document.Scope.Offices.Count * r.Document.Scope.IpTypes.Count);
         sb.AppendLine("| Index entries = sum over action-triggered rules of offices x IP types (the 'expanded instances' of this content) | " + entries.ToString("N0", Inv) + " |");
-        sb.AppendLine("| Rules the index does not cover (trigger is not an Action type code) | " + real.Index.UnindexedRules + " |");
+        sb.AppendLine("| Rules the index does not cover (trigger is not an Action type code) | " + real.Content.Rules.Count(r => r.Document.Match.Trigger is not ActionTypeTrigger) + " |");
         sb.AppendLine("| Distinct trigger codes | " + rules.Select(r => r.Document.Match.Trigger).OfType<ActionTypeTrigger>().Select(t => t.Code).Distinct().Count() + " |");
         sb.AppendLine("| Rules scoped to office ANY | " + rules.Count(r => r.Document.Scope.Offices.Contains("ANY")) + " |");
         sb.AppendLine("| Bundle size (bytes) | " + PerfData.Bytes.Length.ToString("N0", Inv) + " |");
@@ -177,10 +177,12 @@ internal static class Modes
         var prod71720 = new OpCatalog(s71720, s71720.Scenario(PerfData.Busiest.Office, PerfData.Busiest.IpType));
         return
         [
-            ("Production path, all release rules, one Action (busiest key)", busiest.ProductionAllRules),
-            ($"Production path, all release rules, one Action, scaled release of {s5000.Content.Rules.Count:N0} rules", prod5000.ProductionAllRules),
-            ($"Production path, all release rules, one Action, scaled release of {s71720.Content.Rules.Count:N0} rules (71,720 index entries)", prod71720.ProductionAllRules),
+            ("All release rules, one Action (busiest key)", busiest.ProductionAllRules),
+            ($"All release rules, one Action, scaled release of {s5000.Content.Rules.Count:N0} rules", prod5000.ProductionAllRules),
+            ($"All release rules, one Action, scaled release of {s71720.Content.Rules.Count:N0} rules (71,720 index entries)", prod71720.ProductionAllRules),
             ("Index path, one Action (busiest key)", busiest.IndexOneAction),
+            ($"Index path, one Action, scaled release of {s5000.Content.Rules.Count:N0} rules", prod5000.IndexOneAction),
+            ($"Index path, one Action, scaled release of {s71720.Content.Rules.Count:N0} rules", prod71720.IndexOneAction),
             ("Busiest key (real max), one Action vs candidate set", busiest.CandidatesOneAction),
             ("Mean-size key (real), one Action vs candidate set", mean.CandidatesOneAction),
             ("573-candidate key (scaled), one Action vs candidate set", max573.CandidatesOneAction),

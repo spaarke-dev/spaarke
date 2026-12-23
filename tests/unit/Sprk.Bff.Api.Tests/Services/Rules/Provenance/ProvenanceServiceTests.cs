@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Explanation;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
