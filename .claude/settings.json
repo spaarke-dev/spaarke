@@ -82,6 +82,11 @@
             "type": "command",
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/context-checkpoint.py\" warn",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/master-currency.py\"",
+            "timeout": 10
           }
         ]
       }
@@ -134,6 +139,11 @@
           {
             "type": "command",
             "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/runaway-processes.py\" banner",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PROJECT_DIR}/scripts/quality/master-currency.py\"",
             "timeout": 10
           }
         ]
@@ -220,7 +230,9 @@
       "PowerShell(pac *spaarke-prod*)",
       "PowerShell(gh workflow run deploy-bff-api*)",
       "PowerShell(gh workflow run *deploy-promote*)",
-      "PowerShell(gh workflow run *production*)"
+      "PowerShell(gh workflow run *production*)",
+      "Bash(pac pcf push*)",
+      "PowerShell(pac pcf push*)"
     ],
     "allow": [
       "Read(**)",
