@@ -18,19 +18,19 @@
 ## Agents running (2 of 2; don't duplicate)
 - Rules 412 #4480: pass 1 DONE, CHANGES, held in scratchpad `412-pass1-findings.md`; pass 2 (tests, guards, script) RUNNING (copy `r4480-p2`). Then both together to local_52bf83b9.
 
-- ebilling #4470 one pass: RUNNING (copy `r4470-p1`). Result to local_30cf05b5.
+- Next to start: rules 405k (export `r405k`, being made with `r405t`), then 405i with 405t (one agent, `r405t`).
 
 When a slot is free: next queue item below.
 
 ## Review queue, in order
 1. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`; CI logs clean): see agents above. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
-2. **ebilling #4470**, d61a28b55f: running, see above.
-3. **Rules 405k** (37fcbddfa0..c4406fc40d, `r405k.diff`) with **405i** (37fcbddfa0..4ac972c75b, `r405i.diff`): one pass together, export to make. 405k: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the lower instruction levels in the fingerprint; the 405k fixtures of #4487 against c4406fc40d. 405i: source read, no objection.
+2. ebilling #4470: pass done, see below.
+3. **Rules 405k** (37fcbddfa0..c4406fc40d, `r405k.diff`): one pass, export `r405k`. 405k: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the lower instruction levels in the fingerprint; the 405k fixtures of #4487 against c4406fc40d.
 4. **IP W3 row state** (37fcbddfa0..11370648dc, `rrowstate.diff`, branch ip-r1/renewal-row-state): one pass; source read, no objection; full suites clean, size +0.004 MB.
 5. **Rules 405f** (0d43e5b195..54c519af22, `r405f.diff`): one pass after 405k and 405i.
 6. **IP renewal history slice 2** (c9e480adf9..ef5f016c61, `rhist2.diff`, branch ip-r1/renewal-history): two passes, after 405c and the row state. W3 order; W5 judging only its own row (nothing from an unreadable row); the one Or query.
 7. **Rules 405b part 2**: two passes, only on the NEW head on top of the corrected part 1 (ignore f6fcbe6037). Also: `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule (decisions.md).
-8. **Rules 405t** (import checks, 4ac972c75b..efb5c245d8 plus a coming fix: a repair post of identical content is reported, not refused): one pass after item 3.
+8. **Rules 405i + 405t** together (37fcbddfa0..4ac972c75b..c487939c0b, `r405i.diff`, `r405t.diff`, export `r405t`): one pass after 405k. 405t: repair post of an applied release reports, everything else is judged.
 9. **Rules 405h slice 1** (schema script, no C#; branch work/spaarke-rules-engine-r1-t405h, 55111128bc..050baccce7): one pass. Read by me, no objection; look at the single request without retry and the eight start conditions.
 Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 
@@ -39,6 +39,7 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 ## Waiting for a peer (I check only the fix diff)
 - **Rules 405c with IP PeriodStanding** (37fcbddfa0): both passes done, CHANGES (tests, a guard, two texts; production right); one new head coming, check only the diff. Branches on top merge it in.
 - **Rules 405b part 1** (b5a10e2ea5): both passes done, combined list of 13 and three rulings sent; one new head coming.
+- **ebilling #4470** (d61a28b55f): pass done, CHANGES. Ruled: rights on a version = Read on the version plus Write on its Procedure, as the caller. New head: I review the permission part myself (own PR: two passes). The live role step waits until import works.
 - **ebilling #4460: AGREE at 95efdac473** once its server test job logs show no "Failed!" (they send a line); owner go in their session; build 97.
 - **Rules reader builds: AGREE #4487 at 7f1789af87, then #4490 at 7893315c85** (all conditions met); owner go in their session; both in build 97; they send the SHAs.
 - **IP DEF-40 (c): AGREE at 2a809ac574, all conditions met**; merge on the owner go in the IP session. Securing `sprk_stageid` only after a build with it runs on dev, on the owner go here.
