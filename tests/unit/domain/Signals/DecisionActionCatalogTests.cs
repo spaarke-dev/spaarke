@@ -12,8 +12,8 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Signals;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Membership;
-using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Ai.Membership.Models;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ontology;
 using Sprk.Bff.Api.Services.Signals;
@@ -971,7 +971,7 @@ public class DecisionActionCatalogTests
         var plans = new DecisionPlanService(entities, NullLogger<DecisionPlanService>.Instance);
         var describer = new RuleBodyDescriber(Validator(), entities, NullLogger<RuleBodyDescriber>.Instance);
 
-        var result = await DecisionPlanEndpoints.GetDecisionPlanAsync(SignalId, DecisionCapabilityFixtures.SignedIn(), DecisionCapabilityFixtures.Capability(access, plans, describer), CancellationToken.None);
+        var result = await DecisionPlanEndpoints.GetDecisionPlanAsync(SignalId, DecisionCapabilityFixtures.SignedIn(), DecisionCapabilityFixtures.Capability(access, plans, describer, signalRead: DecisionCapabilityFixtures.SignalReadFor(new CallerDouble())), CancellationToken.None);
 
         var body = result.Should().BeOfType<Ok<DecisionPlanResponse>>().Subject.Value!;
         body.RuleDescription.Should().BeNull();
@@ -1274,7 +1274,7 @@ public class DecisionActionCatalogTests
             new Mock<Microsoft.Extensions.Options.IOptionsMonitor<Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalAccessOptions>>().Object,
             NullLogger<DecisionParameterSources>.Instance)
         { CallBase = false };
-        sources.Setup(s => s.ForPlanAsync(It.IsAny<HttpContext>(), It.IsAny<ResolvedDecisionPlan>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>())).ReturnsAsync(facts);
+        sources.Setup(s => s.ForPlanAsync(It.IsAny<HttpContext>(), It.IsAny<ResolvedDecisionPlan>(), It.IsAny<Guid?>(), It.IsAny<Lazy<Task<bool>>>(), It.IsAny<CancellationToken>())).ReturnsAsync(facts);
         return sources;
     }
 
@@ -1409,7 +1409,7 @@ public class DecisionActionCatalogTests
         currency.DefaultValue.Should().Be(euro.ToString("D"));
         create.Parameters.Single(p => p.Code == "endDate").NotBefore.Should().Be("startDate");
         sources.Verify(s => s.ForPlanAsync(It.IsAny<HttpContext>(),
-            It.Is<ResolvedDecisionPlan>(p => p.Actions.Any(a => a.Code == "create-budget")), CoreId, It.IsAny<CancellationToken>()), Times.Once,
+            It.Is<ResolvedDecisionPlan>(p => p.Actions.Any(a => a.Code == "create-budget")), CoreId, It.IsAny<Lazy<Task<bool>>>(), It.IsAny<CancellationToken>()), Times.Once,
             "the options and the default are read for the plan the caller will see, for the core matter");
         body.Actions.Where(a => a.Code != "create-budget").SelectMany(a => a.Parameters)
             .Should().OnlyContain(p => p.DefaultValue == null && p.NotBefore == null, "must-not-fire: every other action's parameters are unchanged");

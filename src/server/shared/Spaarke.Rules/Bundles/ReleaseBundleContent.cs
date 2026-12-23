@@ -4,7 +4,7 @@ using Spaarke.Rules.Calendars;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 
-namespace Sprk.Bff.Api.Services.Rules.Store;
+namespace Spaarke.Rules.Bundles;
 
 /// <summary>
 /// The loadable content of one rules release bundle (spaarke-rules-engine-r1 task 210, FR-13): every artifact the bundle carries, parsed
@@ -63,8 +63,8 @@ public sealed class ReleaseBundleLoad
 /// </summary>
 /// <remarks>
 /// Component justification (CLAUDE.md section 11). (1) Existing: the loaders in <c>Spaarke.Rules</c>; none opens a bundle file as a
-/// whole. (2) Extension: the bundle's shape is a BFF import concern (task 201 fixed it; the core stays free of any file layout), so
-/// this stays beside the importer and the store, which are its only callers. (3) Cost of doing nothing: an unloadable release would be
+/// whole. (2) Extension: it lives in the core since piece 414a, because the rules engine's job loads the same bundles as the BFF's importer
+/// and store and must not reference the BFF (D-DK-19); one reader, never two. (3) Cost of doing nothing: an unloadable release would be
 /// applied and every evaluation would fail at run time instead of the import being refused.
 /// </remarks>
 public static class ReleaseBundleReader

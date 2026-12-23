@@ -7,6 +7,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;

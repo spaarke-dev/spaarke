@@ -46,6 +46,44 @@ export function resolveMessageTarget(
   return { mode: 'unsupported' };
 }
 
+/** The parts of a send result {@link describeSendOutcome} reads (the shared `SendMessageResult`). */
+export interface ISendOutcome {
+  attachmentsNotAttached?: ReadonlyArray<{ fileName: string }>;
+  recipientsNotReached?: ReadonlyArray<{ address: string; detail: string }>;
+}
+
+/**
+ * What to tell the sender after a send that returned (#4502). A message can be saved without reaching everyone it was addressed
+ * to, or without every file: both are a warning that names them, never a plain "sent".
+ */
+export function describeSendOutcome(
+  mode: MessageActionsMode,
+  result: ISendOutcome
+): { kind: 'success' | 'warning'; message: string } {
+  const notReached = result.recipientsNotReached ?? [];
+  const notAttached = result.attachmentsNotAttached ?? [];
+  if (notReached.length === 0 && notAttached.length === 0) {
+    return { kind: 'success', message: mode === 'respond' ? 'Reply sent.' : 'Message sent.' };
+  }
+
+  const parts: string[] = [];
+  if (notReached.length > 0) {
+    // One reason usually covers every recipient, so each distinct reason is said once.
+    const details = Array.from(new Set(notReached.map(r => r.detail).filter(Boolean)));
+    parts.push(
+      [`The message was saved, but it did not reach ${notReached.map(r => r.address).join(', ')}.`, ...details].join(
+        ' '
+      )
+    );
+  }
+  if (notAttached.length > 0) {
+    parts.push(
+      `${notReached.length > 0 ? 'Not' : 'Sent, but not'} attached: ${notAttached.map(a => a.fileName || 'A file').join(', ')}.`
+    );
+  }
+  return { kind: 'warning', message: parts.join(' ') };
+}
+
 export interface IInternalOnlySeed {
   /** The target thread is KNOWN Private: the compose box shows "Internal Only" on and disabled. */
   threadIsPrivate: boolean;

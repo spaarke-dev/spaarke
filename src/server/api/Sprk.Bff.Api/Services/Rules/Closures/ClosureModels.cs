@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using System.Text;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Store;
 

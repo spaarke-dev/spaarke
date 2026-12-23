@@ -6,7 +6,7 @@ using BenchmarkDotNet.Exporters.Csv;
 using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
-using Sprk.Bff.Api.Services.Rules.Store;
+using Spaarke.Rules.Bundles;
 
 namespace Docketing.Benchmarks;
 
@@ -86,7 +86,7 @@ public class EvaluationBenchmarks
     public int Production_AllRules_OneAction() => _busiest.ProductionAllRules(_i++);
 
     // ── the index path ───────────────────────────────────────────────────────────────────────────────────────────────
-    [Benchmark(Description = "Index path: one Action, RulesFor(trigger, office, ip) (busiest key)")]
+    [Benchmark(Description = "Index path: one Action, RulesForAction(trigger) (busiest key)")]
     public int Index_OneAction_BusiestKey() => _busiest.IndexOneAction(_i++);
 
     // ── candidate set of a key, one Action ───────────────────────────────────────────────────────────────────────────
@@ -114,7 +114,7 @@ public class EvaluationBenchmarks
 [Config(typeof(EvalConfig))]
 public class IndexBuildBenchmarks
 {
-    private Sprk.Bff.Api.Services.Rules.Store.ReleaseBundleContent _content = null!;
+    private ReleaseBundleContent _content = null!;
 
     [Params("Real", "Rules5000", "Entries71720")]
     public string Dataset { get; set; } = "Real";

@@ -38,6 +38,7 @@ internal sealed class ProjectionRun
     private readonly ProjectionSettings _settings;
     private readonly LocalDate _horizonEnd;
     private readonly List<CompiledRule> _rules;
+    private readonly ActionRuleLookup _lookup;
     private readonly List<ProjectedItem> _items = [];
     private readonly List<ProjectionDiagnostic> _diagnostics = [];
     private readonly SortedSet<string> _calendars = new(StringComparer.Ordinal);
@@ -54,6 +55,7 @@ internal sealed class ProjectionRun
             .OrderBy(r => r.Document.RuleKey, StringComparer.Ordinal)
             .ThenBy(r => r.Document.Version)
             .ToList();
+        _lookup = ActionRuleLookup.Build(_rules);
     }
 
     internal TimelineProjection Run()
@@ -121,7 +123,7 @@ internal sealed class ProjectionRun
         var starts = new List<Start>();
 
         // Recorded Actions that start a cycle. Everything else they triggered already exists as real Tasks.
-        var cycleRules = _rules.Where(r => r.Document.RuleType is RuleType.CycleSchedule or RuleType.FieldDerivation).ToList();
+        var cycleRules = _rules.Where(IsCycleRule).ToList();
         var openPeriod = OpenPeriod();
         foreach (var action in _context.RecordedActions
             .Where(a => cycleRules.Any(r => r.Document.RuleType == RuleType.CycleSchedule && RuleMatcher.Triggers(r.Document, a.TypeCode)))
@@ -134,7 +136,7 @@ internal sealed class ProjectionRun
                 Origin = ProjectedTriggerOrigin.RecordedAction,
                 Action = action,
                 Facts = _context.Facts,
-                Rules = cycleRules,
+                Rules = _lookup.For(action.TypeCode, []).Where(IsCycleRule).ToList(),
                 Basis = ProjectedDateBasis.Computed,
                 OpenPeriod = openPeriod,
             });
@@ -155,6 +157,8 @@ internal sealed class ProjectionRun
             .ThenBy(s => s.Action.TypeCode, StringComparer.Ordinal));
         return starts;
     }
+
+    private static bool IsCycleRule(CompiledRule rule) => rule.Document.RuleType is RuleType.CycleSchedule or RuleType.FieldDerivation;
 
     private Start? Expected(ExpectedActionSpec spec)
     {
@@ -259,7 +263,7 @@ internal sealed class ProjectionRun
             Origin = ProjectedTriggerOrigin.ExpectedAction,
             Action = new EvaluationAction { ActionId = "projected:" + spec.ActionTypeCode, TypeCode = spec.ActionTypeCode, BaseDate = date },
             Facts = Overlay(_context.Facts, codes),
-            Rules = _rules,
+            Rules = _lookup.For(spec.ActionTypeCode, []),
             Basis = basis,
             OpenPeriod = openPeriod,
         };
@@ -535,7 +539,7 @@ internal sealed class ProjectionRun
             all.Add(new Series(
                 start,
                 slot,
-                _rules.Where(r => r.Document.RuleType == RuleType.FieldDerivation
+                start.Rules.Where(r => r.Document.RuleType == RuleType.FieldDerivation
                     || (r.Document.RuleType == RuleType.CycleSchedule && string.Equals(r.Document.Slot, slot, StringComparison.Ordinal))).ToList())
             {
                 LastThrough = through,
@@ -657,6 +661,7 @@ internal sealed class ProjectionRun
 
         internal required FactSnapshot Facts { get; init; }
 
+        /// <summary>The rules this Action can reach (<see cref="ActionRuleLookup"/>); every period of its cycle is evaluated with them.</summary>
         internal required IReadOnlyList<CompiledRule> Rules { get; init; }
 
         internal required ProjectedDateBasis Basis { get; init; }

@@ -9,6 +9,7 @@ import { Body1, Caption1, Text, makeStyles, tokens } from '@fluentui/react-compo
 import { FollowOnGrid } from '../../WizardFollowOns/FollowOnGrid';
 import type { FollowOnCardConfig } from '../../WizardFollowOns/followOnTypes';
 import type { IWizardShellHandle } from '../../Wizard/wizardShellTypes';
+import { nextStepsNotShown } from '../decisionDisplay';
 import { withNextSelected } from '../decisionDraft';
 import { useDecisionItem } from '../decisionItemContext';
 import { LockedNote } from './ParameterFields';
@@ -38,7 +39,9 @@ export const NextStepsStep: React.FC<NextStepsStepProps> = ({ handle, cards, can
           Next steps
         </Text>
         {made.length === 0 ? (
-          <Caption1 className={styles.meta}>No Next steps were added to this decision.</Caption1>
+          <Caption1 className={styles.meta}>
+            {nextStepsNotShown(resolution, plan) ?? 'No Next steps were added to this decision.'}
+          </Caption1>
         ) : (
           <ul className={styles.list} data-testid="created-next-steps">
             {made.map((f, i) => (

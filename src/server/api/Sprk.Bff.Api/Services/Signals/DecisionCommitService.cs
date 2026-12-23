@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
@@ -12,10 +13,12 @@ using Sprk.Bff.Api.Infrastructure.Cache;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.ExternalAccess;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Signals.Actions;
 using Sprk.Bff.Api.Services.Signals.Billing;
 using Sprk.Bff.Api.Telemetry;
@@ -136,7 +139,22 @@ public enum DecisionCommitStatus
 }
 
 /// <summary>A record a step wrote.</summary>
-public sealed record DecisionCommitRef(string Entity, Guid Id);
+/// <remarks>Every ref the service builds or stores names a record. Only an answer to a narrowed caller holds <see cref="Withheld"/>, which
+/// serializes as an empty object: the list still says that a write landed, not where.</remarks>
+public sealed record DecisionCommitRef(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] string Entity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] Guid Id)
+{
+    /// <summary>A record that is not named (#4478).</summary>
+    internal static readonly DecisionCommitRef Withheld = new(null!, Guid.Empty);
+
+    /// <summary>Who wrote it (#4478): stored with the outcome, so a repeat is answered as the first attempt was; an entry stored without one
+    /// reads as <see cref="DecisionRefWriter.Unknown"/>. Never in an answer (<see cref="DecisionCommitAnswer"/> clears it).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public DecisionRefWriter Writer { get; init; }
+
+    internal static DecisionCommitRef Of(DecisionRecordRef written) => new(written.Entity, written.Id) { Writer = written.Writer };
+}
 
 /// <summary>One executed step.</summary>
 /// <param name="Key">Stable within the review (<c>action:revise-budget</c>, <c>next-step:add-todo#0</c>), used to resume.</param>
@@ -175,6 +193,10 @@ public sealed record DecisionCommitResult
     public string? ReasonCode { get; init; }
 
     public string? Detail { get; init; }
+
+    /// <summary>#4478: what a narrowed caller reads in place of <see cref="Detail"/>, stated where the result is built; null is the fixed
+    /// text (<see cref="DecisionCommitAnswer.WithheldDetail"/>). Not serialized, so only a result that is never stored may state one.</summary>
+    internal string? NarrowedDetail { get; init; }
 
     /// <summary>The action the refusal or failure is about.</summary>
     public string? ActionCode { get; init; }
@@ -379,10 +401,19 @@ public sealed class DecisionCommitService
     private readonly SecureChildShareSynchronizer _shares;
     private readonly WorkItemPrivilege _privilege;
     private readonly IDataverseUserClient _caller;
+    private readonly ICallerSystemUserResolver _callerResolver;
+    private readonly ISystemUserIdentityResolver _systemUsers;
     private readonly TimeProvider _clock;
     private readonly IConfiguration _configuration;
     private readonly ILogger<DecisionCommitService> _logger;
 
+    /// <summary>Builds the service.</summary>
+    /// <remarks><paramref name="callerResolver"/> and <paramref name="systemUsers"/> (#4478): who the caller is, for
+    /// <see cref="NarrowedCaller"/>. Component justification (CLAUDE.md section 11). Existing: both are registered unconditionally and are
+    /// what <see cref="SignalReadService"/> asks the same question with; nothing new is registered. Extension: taking the answer from
+    /// <see cref="SignalReadService"/> would bind the commit to the whole worklist reader, and <see cref="IDataverseUserClient"/> does not
+    /// know the external flag. Cost of doing nothing: the privilege flag stored on a Decision Record and the one the worklist shows the
+    /// same caller follow different rules.</remarks>
     public DecisionCommitService(
         SignalCoreRecordAccess access,
         DecisionPlanService plans,
@@ -400,6 +431,8 @@ public sealed class DecisionCommitService
         SecureChildShareSynchronizer shares,
         WorkItemPrivilege privilege,
         IDataverseUserClient caller,
+        ICallerSystemUserResolver callerResolver,
+        ISystemUserIdentityResolver systemUsers,
         TimeProvider clock,
         IConfiguration configuration,
         ILogger<DecisionCommitService> logger)
@@ -420,6 +453,8 @@ public sealed class DecisionCommitService
         _shares = shares ?? throw new ArgumentNullException(nameof(shares));
         _privilege = privilege ?? throw new ArgumentNullException(nameof(privilege));
         _caller = caller ?? throw new ArgumentNullException(nameof(caller));
+        _callerResolver = callerResolver ?? throw new ArgumentNullException(nameof(callerResolver));
+        _systemUsers = systemUsers ?? throw new ArgumentNullException(nameof(systemUsers));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -524,9 +559,20 @@ public sealed class DecisionCommitService
     }
 
     /// <summary>Commits one review on <paramref name="signalId"/>. Never throws for a failed write: every outcome is a result.</summary>
+    /// <remarks>#4478: every outcome leaves here through <see cref="DecisionCommitAnswer.ForCallerAsync"/>. What is stored (the ledger, an
+    /// unfinished review) is the full outcome, so a repeat is answered by the same rule as the first attempt.</remarks>
     public async Task<DecisionCommitResult> CommitAsync(Guid signalId, DecisionReview review, HttpContext http, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
+        var reader = new NarrowedCaller(_callerResolver, _systemUsers, http.User, _logger, ct);
+        var result = await CommitUnansweredAsync(signalId, review, http, reader, ct).ConfigureAwait(false);
+        return await DecisionCommitAnswer.ForCallerAsync(result, reader.Narrowed).ConfigureAwait(false);
+    }
+
+    /// <summary>The commit itself; its full result is only ever returned through <see cref="CommitAsync"/>.</summary>
+    private async Task<DecisionCommitResult> CommitUnansweredAsync(
+        Guid signalId, DecisionReview review, HttpContext http, NarrowedCaller reader, CancellationToken ct)
+    {
         var now = _clock.GetUtcNow();
 
         // ---- Who is asking (no I/O) -----------------------------------------------------------------------------------
@@ -618,7 +664,7 @@ public sealed class DecisionCommitService
                 ct.ThrowIfCancellationRequested();
             }
 
-            return await CommitLeasedAsync(signalId, review, http, now, tenantId, callerObjectId, ids, lanes, hash, ledgerKey, mineConfirmed, ct).ConfigureAwait(false);
+            return await CommitLeasedAsync(signalId, review, http, reader, now, tenantId, callerObjectId, ids, lanes, hash, ledgerKey, mineConfirmed, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -709,7 +755,7 @@ public sealed class DecisionCommitService
         };
 
     private async Task<DecisionCommitResult> CommitLeasedAsync(
-        Guid signalId, DecisionReview review, HttpContext http, DateTimeOffset now, string tenantId, string callerObjectId,
+        Guid signalId, DecisionReview review, HttpContext http, NarrowedCaller reader, DateTimeOffset now, string tenantId, string callerObjectId,
         IReadOnlyList<Guid> ids, IReadOnlyDictionary<Guid, SignalAccessDecision> lanes, string hash, string ledgerKey, bool mineConfirmed,
         CancellationToken ct)
     {
@@ -827,7 +873,7 @@ public sealed class DecisionCommitService
         var progress = new CommitProgress();
         try
         {
-            result = await CommitCoreAsync(ids, lanes, review, http, now, reviewStart, clearedSince, hash, resume, progress, ct).ConfigureAwait(false);
+            result = await CommitCoreAsync(ids, lanes, review, http, reader, now, reviewStart, clearedSince, hash, resume, progress, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -1103,11 +1149,18 @@ public sealed class DecisionCommitService
     /// so reopening the item resumes it instead of starting a new review that would run its landed writes again. Null when there is none,
     /// when it is another person's (their commit is refused while it stands, <see cref="DecisionCommitReasons.ReviewUnfinished"/>), or
     /// when the cache cannot be read (logged; never fails the plan read: the commit
-    /// route's own check then fails closed).
+    /// route's own check then fails closed). Its failure is answered as the commit answered it (<see cref="DecisionCommitAnswer"/>, #4478).
     /// </summary>
-    public async Task<UnfinishedDecision?> ReadUnfinishedAsync(HttpContext http, Guid signalId, CancellationToken ct)
+    public Task<UnfinishedDecision?> ReadUnfinishedAsync(HttpContext http, Guid signalId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(http);
+        return ReadUnfinishedAsync(http, signalId, new NarrowedCaller(_callerResolver, _systemUsers, http.User, _logger, ct), ct);
+    }
+
+    /// <summary><see cref="ReadUnfinishedAsync(HttpContext, Guid, CancellationToken)"/> for an operation that already has its
+    /// <paramref name="reader"/> (the plan read), so who the caller is is asked once.</summary>
+    internal async Task<UnfinishedDecision?> ReadUnfinishedAsync(HttpContext http, Guid signalId, NarrowedCaller reader, CancellationToken ct)
+    {
         var tenantId = DecisionPlanReadStamp.TenantId(http);
         var callerObjectId = CallerResolution.ResolveObjectId(http.User);
         if (string.IsNullOrWhiteSpace(tenantId) || string.IsNullOrWhiteSpace(callerObjectId))
@@ -1127,7 +1180,8 @@ public sealed class DecisionCommitService
         // Fix round 2: returned for EVERY Signal the review covers (an "also resolve" item is held too), naming the primary Signal
         // the review is posted to.
         return entry is { } e && string.Equals(e.CallerObjectId, callerObjectId, StringComparison.Ordinal)
-            ? new UnfinishedDecision(e.ReviewId, e.SignalId, e.Review, e.Failure with { Replayed = true })
+            ? new UnfinishedDecision(e.ReviewId, e.SignalId, e.Review,
+                await DecisionCommitAnswer.ForCallerAsync(e.Failure with { Replayed = true }, reader.Narrowed).ConfigureAwait(false))
             : null;
     }
 
@@ -1156,14 +1210,15 @@ public sealed class DecisionCommitService
             var mine = string.Equals(entry.CallerObjectId, callerObjectId, StringComparison.Ordinal);
             if (mine && entry.ReviewId == reviewId)
                 continue;
+            const string mineDetail = "An earlier decision on this item is unfinished. Close this and open the item again to finish it. Nothing was done.";
             return new DecisionCommitResult
             {
                 Status = DecisionCommitStatus.Conflict,
                 ReviewId = reviewId,
                 ReasonCode = DecisionCommitReasons.ReviewUnfinished,
-                Detail = mine
-                    ? "An earlier decision on this item is unfinished. Close this and open the item again to finish it. Nothing was done."
-                    : HeldByAnotherDetail(entry),
+                Detail = mine ? mineDetail : HeldByAnotherDetail(entry),
+                // #4478: a narrowed caller is told that another user holds the item, never who or since when.
+                NarrowedDetail = mine ? mineDetail : HeldByAnotherDetail(entry with { StartedBy = null, StartedOn = null }),
             };
         }
 
@@ -1248,7 +1303,7 @@ public sealed class DecisionCommitService
 
     private async Task<DecisionCommitResult> CommitCoreAsync(
         IReadOnlyList<Guid> ids, IReadOnlyDictionary<Guid, SignalAccessDecision> lanes, DecisionReview review, HttpContext http,
-        DateTimeOffset now, DateTimeOffset reviewStart, DateTimeOffset? clearedSince, string hash, DecisionCommitResult? resume, CommitProgress progress, CancellationToken ct)
+        NarrowedCaller reader, DateTimeOffset now, DateTimeOffset reviewStart, DateTimeOffset? clearedSince, string hash, DecisionCommitResult? resume, CommitProgress progress, CancellationToken ct)
     {
         var reviewId = review.ReviewId;
 
@@ -1352,7 +1407,7 @@ public sealed class DecisionCommitService
                 ReviewId = reviewId,
                 DecisionRecordId = existingRecord.Id,
                 Replayed = true,
-                Detail = "This decision was already recorded.",
+                Detail = DecisionCommitAnswer.AlreadyRecordedDetail,
                 Signals = closedNow,
                 Warnings = finishWarnings,
             };
@@ -1417,7 +1472,7 @@ public sealed class DecisionCommitService
         // about (each Signal's subject and its stored evidence), read AS THE CALLER and failing closed, through the one shared rule
         // (WorkItemPrivilege, mcp-bff task 018). Never the Signal's own sprk_privilegeflagged (DI-64: nothing writes it). Record accuracy
         // only (ADR-015): nothing below branches on it. Read before the first write; a review whose record already exists writes none.
-        var privilegeFlagged = existingRecord is null && await PrivilegeFlaggedAsync(p.Resolved, ct).ConfigureAwait(false);
+        var privilegeFlagged = existingRecord is null && await PrivilegeFlaggedAsync(p.Resolved, reader, ct).ConfigureAwait(false);
 
         // ---- (1e) The record writer's own no-I/O preflight on the projected record ----------------------------------------
         try
@@ -1624,7 +1679,7 @@ public sealed class DecisionCommitService
             RecordClass = recordClass,
             GateTier = p.GateTier,
             Steps = executed,
-            FollowOns = followOns.Select(f => new DecisionCommitRef(f.Entity, f.Id)).ToList(),
+            FollowOns = FollowOnRefs(executed).ToList(),
             Signals = signals,
             Warnings = warnings,
         };
@@ -1635,12 +1690,17 @@ public sealed class DecisionCommitService
     /// is a communication) or any of its stored evidence communications is Privileged or Potentially Privileged, through the one shared
     /// rule (<see cref="WorkItemPrivilege.SourcesOf"/>, <see cref="WorkItemPrivilege.FlaggedAsync{TKey}"/>), read with the deciding
     /// caller's client. Fails closed: undetermined sources, an unreadable communication or a read fault flag the record.
+    /// #4478: the sources are the caller's (<see cref="WorkItemPrivilege.SourcesForCallerAsync"/>, as the worklist's), so a narrowed
+    /// caller's decision about any communication is flagged; who the caller is is asked only when a covered Signal names one.
     /// </summary>
-    private async Task<bool> PrivilegeFlaggedAsync(IReadOnlyList<SignalRow> resolved, CancellationToken ct)
+    private async Task<bool> PrivilegeFlaggedAsync(IReadOnlyList<SignalRow> resolved, NarrowedCaller reader, CancellationToken ct)
     {
-        var sources = resolved
-            .DistinctBy(r => r.Id)
-            .ToDictionary(r => r.Id, r => WorkItemPrivilege.SourcesOf(r.SubjectEntity, r.SubjectId, r.EvidenceRefs));
+        var sources = new Dictionary<Guid, WorkItemPrivilegeSources>();
+        foreach (var r in resolved.DistinctBy(r => r.Id))
+        {
+            sources[r.Id] = await WorkItemPrivilege.SourcesForCallerAsync(r.SubjectEntity, r.SubjectId, r.EvidenceRefs, reader.Narrowed).ConfigureAwait(false);
+        }
+
         try
         {
             return (await _privilege.FlaggedAsync(_caller, sources, ct).ConfigureAwait(false)).Count > 0;
@@ -2513,7 +2573,7 @@ public sealed class DecisionCommitService
 
     private static IReadOnlyList<DecisionRecordRef>? LandedFor(ExecStep step, DecisionCommitStep? landedInquiry) =>
         landedInquiry is not null && step.Key == landedInquiry.Key
-            ? landedInquiry.Written.Select(w => new DecisionRecordRef(w.Entity, w.Id)).ToList()
+            ? landedInquiry.Written.Select(w => new DecisionRecordRef(w.Entity, w.Id) { Writer = w.Writer }).ToList()
             : null;
 
     private static DecisionCommitStep ToStep(ExecStep step, DecisionActionOutcome outcome) =>
@@ -2521,8 +2581,8 @@ public sealed class DecisionCommitService
             step.Def.Code,
             step.Phase,
             outcome.Status.ToString(),
-            outcome.Written.Select(w => new DecisionCommitRef(w.Entity, w.Id)).ToList(),
-            outcome.PossiblyWritten.Select(w => new DecisionCommitRef(w.Entity, w.Id)).ToList(),
+            outcome.Written.Select(DecisionCommitRef.Of).ToList(),
+            outcome.PossiblyWritten.Select(DecisionCommitRef.Of).ToList(),
             outcome.ReasonCode,
             outcome.Detail,
             outcome.Warning)
@@ -2551,9 +2611,16 @@ public sealed class DecisionCommitService
     /// <summary>Each Next step's created row. A step that created none it can name (a send whose core tracked no id) is listed
     /// as an unnamed Next step in the steps envelope instead (see <see cref="RecordRequest"/>).</summary>
     private static IReadOnlyList<DecisionRecordFollowOn> RecordFollowOns(Prepared p, IReadOnlyList<DecisionCommitStep> executed) =>
-        executed.Where(e => e.Key.StartsWith("next-step:", StringComparison.Ordinal))
+        FollowOnSteps(executed)
             .SelectMany(e => e.Written.Take(1).Select(w => new DecisionRecordFollowOn(e.Code, w.Entity, w.Id)))
             .ToList();
+
+    /// <summary>The same rows as <see cref="RecordFollowOns"/>, in the same order, as the commit's answer names them: with their writer.</summary>
+    private static IEnumerable<DecisionCommitRef> FollowOnRefs(IReadOnlyList<DecisionCommitStep> executed) =>
+        FollowOnSteps(executed).SelectMany(e => e.Written.Take(1));
+
+    private static IEnumerable<DecisionCommitStep> FollowOnSteps(IReadOnlyList<DecisionCommitStep> executed) =>
+        executed.Where(e => e.Key.StartsWith("next-step:", StringComparison.Ordinal));
 
     private static Dictionary<string, object?> AsObjects(IReadOnlyDictionary<string, string?> values) =>
         values.ToDictionary(v => v.Key, v => (object?)v.Value, StringComparer.Ordinal);
@@ -2626,7 +2693,7 @@ public sealed class DecisionCommitService
     private DecisionCommitResult Failure(Guid reviewId, ExecStep step, DecisionActionOutcome outcome, IReadOnlyList<DecisionCommitStep> executed, Prepared p)
     {
         var landed = executed.SelectMany(e => e.Written).ToList();
-        var possibly = outcome.PossiblyWritten.Select(w => new DecisionCommitRef(w.Entity, w.Id)).ToList();
+        var possibly = outcome.PossiblyWritten.Select(DecisionCommitRef.Of).ToList();
 
         // Only a step that was REFUSED (by contract: nothing written) can resume. A Failed step may have landed (a create that
         // timed out after committing, a message that went out, a revision whose amount was then refused), so running it again
