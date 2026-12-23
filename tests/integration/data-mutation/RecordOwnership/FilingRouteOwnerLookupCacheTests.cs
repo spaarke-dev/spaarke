@@ -465,12 +465,9 @@ public sealed class FilingRouteOwnerLookupCacheTests
     {
         var second = Guid.Parse("16616616-0000-4000-8000-000000000071");
         var filing = new Filing(OldMatter) { LogFault = "[CHILD-RECORD] updated" };
-        filing.World.Document(second,
-            ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
-            ("sprk_sourcetype", new OptionSetValue(659490004)),
-            ("sprk_matter", new EntityReference("sprk_matter", OldMatter)));
+        filing.WithAttachments(second);
         filing.OnShareRead = () => filing.World.Stamps.FailingQueriesOf("sprk_event");
-        filing.OnLogFault = () => filing.SharesThatCannotBeRead = second;
+        filing.OnLogFault = () => filing.SharesThatCannotBeRead.Add(second);
 
         (await FluentActions.Awaiting(() => filing.ChangeToAsync(NewMatter, asTheRoute: true))
             .Should().ThrowAsync<TimeoutException>()).Which.Message.Should().Be(FaultingLogger.Fault, "the first failure is the caller's");
@@ -479,6 +476,97 @@ public sealed class FilingRouteOwnerLookupCacheTests
         filing.Writes.Should().NotContain(w => w.StartsWith($"GrantAccessAsync sprk_documents {second}", StringComparison.Ordinal));
         filing.ReconcilerLog.Should().Contain(l => l.Contains(second.ToString(), StringComparison.Ordinal) && l.Contains("Incomplete", StringComparison.Ordinal));
         filing.ReconcilerLog.Should().NotContain(l => l.Contains(SharesFault, StringComparison.Ordinal), "never the fault's own text");
+    }
+
+    private static readonly Guid[] Attachments =
+    [
+        Guid.Parse("16616616-0000-4000-8000-000000000071"), Guid.Parse("16616616-0000-4000-8000-000000000072"),
+        Guid.Parse("16616616-0000-4000-8000-000000000073"),
+    ];
+
+    /// <summary>Every waiting document faults (a fault of the service, not of one row): after the shared walk two are tried on their
+    /// own, and the rest are the share job's, named by number in the log.</summary>
+    [Fact]
+    public async Task WhenEveryDocumentFaults_TheWalkStopsAtTheSecond()
+    {
+        var filing = new Filing(OldMatter) { LogFault = "[CHILD-RECORD] updated" }.WithAttachments(Attachments);
+        var before = 0;
+        filing.OnShareRead = () => filing.World.Stamps.FailingQueriesOf("sprk_event");
+        filing.OnLogFault = () =>
+        {
+            before = filing.ShareReads.Count;
+            filing.SharesThatCannotBeRead.UnionWith([Eml, .. Attachments]);
+        };
+
+        await FluentActions.Awaiting(() => filing.ChangeToAsync(NewMatter, asTheRoute: true)).Should().ThrowAsync<TimeoutException>();
+
+        filing.ShareReads.Skip(before).Should().HaveCount(3, "the four together, then two on their own");
+        filing.ReconcilerLog.Should().ContainSingle(l => l.Contains("2 document(s) were not walked on their own", StringComparison.Ordinal));
+    }
+
+    /// <summary>The external team's unit cannot be read: no document's own fault, so none is walked again.</summary>
+    [Fact]
+    public async Task WhenAPrerequisiteCannotBeRead_NoDocumentIsWalkedOnItsOwn()
+    {
+        var filing = new Filing(OldMatter) { LogFault = "[CHILD-RECORD] updated" }.WithAttachments(Attachments);
+        var before = 0;
+        filing.OnShareRead = () => filing.World.Stamps.FailingQueriesOf("sprk_event");
+        filing.OnLogFault = () =>
+        {
+            before = filing.Reads.Count(Filing.IsExternalTeamPreparation);
+            filing.World.Shares.FailingQueriesOf("businessunit");
+        };
+
+        await FluentActions.Awaiting(() => filing.ChangeToAsync(NewMatter, asTheRoute: true)).Should().ThrowAsync<TimeoutException>();
+
+        (filing.Reads.Count(Filing.IsExternalTeamPreparation) - before).Should().Be(1, "one walk asked, and none followed");
+        filing.Writes.Should().NotContain(w => w.StartsWith("GrantAccessAsync sprk_documents", StringComparison.Ordinal));
+        filing.ReconcilerLog.Should().ContainSingle(l => l.Contains("4 document(s) were not walked on their own", StringComparison.Ordinal));
+    }
+
+    /// <summary>The shared walk granted one document and failed to grant the other: the walks after it grant only the other.</summary>
+    [Fact]
+    public async Task AfterAWalkThatWroteSomeRows_OnlyTheMissingGrantIsMade()
+    {
+        var second = Attachments[0];
+        var filing = new Filing(OldMatter) { LogFault = "[CHILD-RECORD] updated" }.WithAttachments(second);
+        filing.OnShareRead = () => filing.World.Stamps.FailingQueriesOf("sprk_event");
+        filing.FailsOnce = $"GrantAccessAsync sprk_documents {second}";
+
+        await FluentActions.Awaiting(() => filing.ChangeToAsync(NewMatter, asTheRoute: true)).Should().ThrowAsync<TimeoutException>();
+
+        filing.Writes.Should().ContainSingle(w => Filing.IsExternalGrantOnTheDocument(w), "it was granted by the first walk");
+        filing.Writes.Count(w => w.StartsWith($"GrantAccessAsync sprk_documents {second}", StringComparison.Ordinal))
+            .Should().Be(2, "the one that failed, and the one that made it");
+        filing.Writes.Should().NotContain(w => w.StartsWith("RevokeAccessAsync sprk_documents", StringComparison.Ordinal)
+            || w.StartsWith("ModifyAccessAsync sprk_documents", StringComparison.Ordinal));
+    }
+
+    /// <summary>The email holds a share to remove, and the first document that waited for its walk cannot be read. The email's
+    /// removal is made, and the walk of the email, which that document faults too, does not use up the documents' bound.</summary>
+    [Fact]
+    public async Task AFaultingDocument_NeitherHoldsBackTheEmailsRemoval_NorTheOtherDocuments()
+    {
+        var filing = new Filing(OldMatter).WithAttachments(Attachments[0], Attachments[1]);
+        Guid[] documents = [Eml, Attachments[0], Attachments[1]];
+        filing.HiddenFromTheExternalTeam.Add(CommunicationId);
+        filing.World.ShareTable.Seed(
+            "sprk_communication", CommunicationId, DataversePrincipalRef.Team(Filing.ExternalTeam), Filing.ReadAndAppendTo);
+        filing.OnShareRead = () =>
+        {
+            // Each document's own share read, which let it wait, is done: from here the first of them cannot be read.
+            var asked = documents.Select(d => filing.ShareReads.FindIndex(r => r.Contains(d.ToString(), StringComparison.Ordinal))).ToArray();
+            if (filing.SharesThatCannotBeRead.Count == 0 && asked.All(at => at >= 0))
+                filing.SharesThatCannotBeRead.Add(documents[Array.IndexOf(asked, asked.Min())]);
+        };
+
+        await filing.ChangeToAsync(NewMatter, asTheRoute: true);
+
+        filing.Writes.Should().ContainSingle(w => w.StartsWith($"RevokeAccessAsync sprk_communications {CommunicationId}", StringComparison.Ordinal)
+            && w.Contains(Filing.ExternalTeam.ToString(), StringComparison.Ordinal));
+        var unread = filing.SharesThatCannotBeRead.Should().ContainSingle().Subject;
+        documents.Where(d => filing.Writes.Any(w => w.StartsWith($"GrantAccessAsync sprk_documents {d}", StringComparison.Ordinal)))
+            .Should().BeEquivalentTo(documents.Where(d => d != unread));
     }
 
     private const string SharesFault = "Test: this document's shares could not be read.";
@@ -715,8 +803,14 @@ public sealed class FilingRouteOwnerLookupCacheTests
         /// <summary>The request's own token.</summary>
         public CancellationToken Aborted { get; init; }
 
-        /// <summary>A share question that includes this record faults.</summary>
-        public Guid? SharesThatCannotBeRead { get; set; }
+        /// <summary>A share question that includes one of these records faults.</summary>
+        public HashSet<Guid> SharesThatCannotBeRead { get; } = new();
+
+        /// <summary>The first share write that starts with this faults, once.</summary>
+        public string? FailsOnce { get; set; }
+
+        /// <summary>Rows the external visibility decision hides, wherever they are filed.</summary>
+        public HashSet<Guid> HiddenFromTheExternalTeam { get; } = new();
 
         /// <summary>What the reconciler logged, without the exceptions it attached.</summary>
         public List<string> ReconcilerLog { get; } = new();
@@ -1032,6 +1126,20 @@ public sealed class FilingRouteOwnerLookupCacheTests
             return this;
         }
 
+        /// <summary>More documents of the email, attachments of it, filed where it is.</summary>
+        public Filing WithAttachments(params Guid[] documents)
+        {
+            foreach (var document in documents)
+            {
+                World.Document(document,
+                    ("sprk_relatedcommunication", new EntityReference("sprk_communication", CommunicationId)),
+                    ("sprk_sourcetype", new OptionSetValue(659490004)),
+                    ("sprk_matter", new EntityReference("sprk_matter", OldMatter)));
+            }
+
+            return this;
+        }
+
         public Filing WithoutAThread()
         {
             World.Directory.Row("sprk_communication", CommunicationId).Attributes.Remove(ThreadResolver.ThreadLookupOnCommunication);
@@ -1176,7 +1284,7 @@ public sealed class FilingRouteOwnerLookupCacheTests
                     : (World.Shares.ValueOf<EntityReference>(table, id, "sprk_regardingmatter")
                         ?? World.Shares.ValueOf<EntityReference>(table, id, "sprk_matter"))?.Id ?? Guid.Empty;
                 var node = new ExternalVisibility.Node(table, id);
-                decided[node] = SecureMatters.Contains(matter)
+                decided[node] = SecureMatters.Contains(matter) || HiddenFromTheExternalTeam.Contains(id)
                     ? new ExternalVisibilityDecision(ExternalVisibilityVerdict.Hidden, ExternalVisibilityReason.RootRestricted, table, id)
                     : new ExternalVisibilityDecision(ExternalVisibilityVerdict.Visible, ExternalVisibilityReason.Visible, table, id);
                 reached[node] = [new ExternalVisibility.Node("sprk_matter", matter)];
@@ -1206,8 +1314,14 @@ public sealed class FilingRouteOwnerLookupCacheTests
             // As the real client: a call made with a cancelled token does nothing.
             foreach (var token in arguments.OfType<CancellationToken>())
                 token.ThrowIfCancellationRequested();
-            if (SharesThatCannotBeRead is { } unread && arguments.OfType<IReadOnlyCollection<Guid>>().Any(ids => ids.Contains(unread)))
+            if (arguments.OfType<IReadOnlyCollection<Guid>>().Any(ids => ids.Any(SharesThatCannotBeRead.Contains)))
                 throw new InvalidOperationException(SharesFault);
+            if (FailsOnce is { } write && Writes.Count > 0 && Writes[^1].StartsWith(write, StringComparison.Ordinal)
+                && !method.Name.StartsWith("Get", StringComparison.Ordinal))
+            {
+                FailsOnce = null;
+                throw new InvalidOperationException("Test: this share write failed.");
+            }
         }
 
         /// <summary>A query as the question it asks: the table and its conditions.</summary>

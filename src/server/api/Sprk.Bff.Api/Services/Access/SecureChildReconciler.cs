@@ -613,30 +613,75 @@ public sealed class SecureChildReconciler
     private Task SyncExternalTeamFamilyAsync(
         string table, Guid id, string trigger, CancellationToken ct, RecordOwnerLookupCache? ownerLookups = null,
         bool parallelFamilyProbes = false) =>
-        SyncExternalTeamFamiliesAsync([(table, id)], trigger, ct, ownerLookups, parallelFamilyProbes);
+        SyncInOneWalkAsync([(table, id)], trigger, ct, ownerLookups, parallelFamilyProbes);
 
-    /// <summary><see cref="SyncExternalTeamFamilyAsync"/> from several rows in one walk (task 166). One walk reads several rows in
-    /// one question, so a row that faults takes the others with it: when it ends with a fault, each row is walked on its own.</summary>
-    private async Task SyncExternalTeamFamiliesAsync(
-        IReadOnlyCollection<(string Table, Guid Id)> rows, string trigger, CancellationToken ct, RecordOwnerLookupCache? ownerLookups,
-        bool parallelFamilyProbes)
+    /// <summary>
+    /// Task 166: <see cref="SyncExternalTeamFamilyAsync"/> for a re-filed communication (<paramref name="moved"/>; null: the walk in
+    /// the handler's <c>finally</c>) and the documents that waited for it, in one walk. One walk reads several rows of a table in one
+    /// question, so a row that faults takes the others with it: after such a fault each row is walked on its own, up to a bound.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>The bound</b> (uac-r2): no further walk after a prerequisite could not be read, which is no single row's fault; else
+    /// none after the second waiting document that faults. The two-minute share job takes the rest. It rests on what may wait: a
+    /// document joins only when the strict share read showed it shared with nobody and nothing is filed under it
+    /// (<see cref="DeferredFamilyWalks"/>), so what the job is left is a grant, never a removal.</para>
+    /// <para><b>The communication is not bounded by its documents.</b> It can hold shares to remove, so it comes first, and its own
+    /// fault does not count: its walk reads the same documents, so one bad document faults both.</para>
+    /// </remarks>
+    private async Task SyncWithWaitingDocumentsAsync(
+        (string Table, Guid Id)? moved, IReadOnlyList<(string Table, Guid Id)> waiting, string trigger, CancellationToken ct,
+        RecordOwnerLookupCache? ownerLookups, bool parallelFamilyProbes)
     {
-        if (await SyncInOneWalkAsync(rows, trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false) || rows.Count == 1)
+        (string Table, Guid Id)[] all = moved is { } first ? [first, .. waiting] : [.. waiting];
+        if (all.Length == 0)
             return;
-        foreach (var row in rows)
-            await SyncInOneWalkAsync([row], trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+
+        var outcome = await SyncInOneWalkAsync(all, trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+        if (outcome == FamilyWalk.Done || all.Length == 1)
+            return;
+        if (outcome == FamilyWalk.RowFaulted && moved is { } row)
+            outcome = await SyncInOneWalkAsync([row], trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+
+        var walked = 0;
+        for (var faults = 0; outcome != FamilyWalk.PrerequisiteUnread && faults < MaxFaultingWaitingDocuments && walked < waiting.Count; walked++)
+        {
+            outcome = await SyncInOneWalkAsync([waiting[walked]], trigger, ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+            if (outcome != FamilyWalk.Done)
+                faults++;
+        }
+
+        if (walked < waiting.Count)
+        {
+            _logger.LogWarning("[SECURE-CHILD-RECONCILE] ({Trigger}): {Count} document(s) were not walked on their own after {Outcome}; " +
+                "the two-minute share job grants what they are due.", trigger, waiting.Count - walked, outcome);
+        }
     }
 
-    /// <summary>One walk from <paramref name="rows"/>; the first names it in the log. <c>false</c> when a fault left a row undone
-    /// (not when the walk only stopped at its row cap). Never throws.</summary>
-    private async Task<bool> SyncInOneWalkAsync(
+    /// <summary>The waiting documents that may fault on their own before the rest are left to the two-minute share job.</summary>
+    private const int MaxFaultingWaitingDocuments = 2;
+
+    /// <summary>How one walk ended, for <see cref="SyncWithWaitingDocumentsAsync"/>.</summary>
+    private enum FamilyWalk
+    {
+        /// <summary>No fault (a walk that only stopped at its row cap is not one).</summary>
+        Done,
+
+        /// <summary>A read or write of some row faulted.</summary>
+        RowFaulted,
+
+        /// <summary>A team every row's decision needs could not be read, so nothing was decided.</summary>
+        PrerequisiteUnread,
+    }
+
+    /// <summary>One walk from <paramref name="rows"/> (never empty); the first names it in the log. Never throws.</summary>
+    private async Task<FamilyWalk> SyncInOneWalkAsync(
         IReadOnlyCollection<(string Table, Guid Id)> rows, string trigger, CancellationToken ct, RecordOwnerLookupCache? ownerLookups,
         bool parallelFamilyProbes)
     {
         var (table, id) = rows.First();
         var engine = _shares.ExternalTeam;
         if (engine is null || !engine.WritesEnabled)
-            return true;
+            return FamilyWalk.Done;
 
         try
         {
@@ -649,13 +694,15 @@ public sealed class SecureChildReconciler
                     "{Status} ({Detail}); the two-minute share job finishes them.", table, id, trigger, result.Status, result.Detail);
             }
 
-            return result.Status != ExternalTeamShareStatus.Failed && result.Failures == 0;
+            return result.Status == ExternalTeamShareStatus.Failed ? FamilyWalk.PrerequisiteUnread
+                : result.Failures > 0 ? FamilyWalk.RowFaulted
+                : FamilyWalk.Done;
         }
         catch (Exception ex) // never throws, not even for cancellation: the caller's next step (the gate) must run (F4)
         {
             _logger.LogWarning(ex, "[SECURE-CHILD-RECONCILE] {Table} {Id} ({Trigger}): the External Collaborators team's shares could " +
                 "not be updated; the two-minute share job finishes them.", table, id, trigger);
-            return false;
+            return FamilyWalk.RowFaulted;
         }
     }
 
@@ -666,10 +713,10 @@ public sealed class SecureChildReconciler
     internal async Task WalkDeferredFamiliesAsync(
         DeferredFamilyWalks? deferred, RecordOwnerLookupCache? ownerLookups, bool parallelFamilyProbes)
     {
-        if (deferred?.TakeAll() is { Count: > 0 } rows)
+        if (deferred is not null)
         {
-            await SyncExternalTeamFamiliesAsync(rows, "refile", CancellationToken.None, ownerLookups, parallelFamilyProbes)
-                .ConfigureAwait(false);
+            await SyncWithWaitingDocumentsAsync(
+                moved: null, deferred.TakeAll(), "refile", CancellationToken.None, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
         }
     }
 
@@ -1480,8 +1527,8 @@ public sealed class SecureChildReconciler
         }
         else
         {
-            var joined = deferredWalks is not null && row.Table == CommunicationTable ? deferredWalks.TakeAll() : [];
-            await SyncExternalTeamFamiliesAsync([row, .. joined], "refile", ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
+            IReadOnlyList<(string Table, Guid Id)> joined = deferredWalks is not null && row.Table == CommunicationTable ? deferredWalks.TakeAll() : [];
+            await SyncWithWaitingDocumentsAsync(row, joined, "refile", ct, ownerLookups, parallelFamilyProbes).ConfigureAwait(false);
         }
 
         if (string.Equals(childLogicalName.Trim(), CommunicationTable, StringComparison.OrdinalIgnoreCase))
