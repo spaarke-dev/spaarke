@@ -3028,3 +3028,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 provisioning #4519: points 2 and 3 agreed as built (evidence names both slots, and says when an explicit false was replaced); one pass running at ee02173398.
 - 2026-12-23 ebilling rate card role step: dry run from edd015abb0 shows exactly the three expected Creates; owner asked; apply = the same command without -WhatIf, after the gate of build 97, then -Verify.
 - 2026-12-23 rules 405c merge: AGREE at 5fa54496b1 (compared with a clean merge of 838ad402c7 and 4a5ded5736; recorded answers: none lost or changed). Lands on the IP branch when their full runs are clean.
+- 2026-12-23 405c merge: the AGREE carries over to a landed head that differs from 5fa54496b1 only under projects/spaarke-ip-module-r1/ (the fact contract file excepted: diff first).
+- 2026-12-23 intake #4478 shape agreed (points 1 to 5): narrowed record built from what is kept, app-read or evidence prefill withheld, one rule on every way out, no refusal of the caller; one PR, two passes.
