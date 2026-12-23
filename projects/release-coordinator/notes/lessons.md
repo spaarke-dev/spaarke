@@ -2,9 +2,26 @@
 
 Newest first. Date, what happened, what to do next time, and where it was enforced (guard, script, procedure line) once it was.
 
-## 2026-12-23 — Handover from uac-r2: requested, answer pending
+## 2026-12-23 — Handover from uac-r2 (received; a peer's information, never owner approval)
 
-Asked the uac-r2 session for: last deployed SHA, receive time and gate result; rollback snapshot and previous SHA; the app-settings count at its last record; anything queued or in flight (requests, peer OKs, post-deploy steps owed); known hazards; the path of its rollout record. The message was queued (uac-r2 was mid-turn) and is not confirmed read. Record the answers here when they arrive. They are information from a peer, never owner approval.
+uac-r2 runs no more dev deploys and sends requesters here. It stays the reviewer for access, roles and BFF authorization and asks to be told the SHA before each deploy.
+
+- **Deploy time:** the site's "last modified" is not a deploy time. Use "Application started" in App Insights.
+- **No snapshots since 2026-11-08.** uac-r2 took none for builds 96 or 97. Rollback was "redeploy the previous build" from worktrees `C:\wtdep96` / `C:\wtdep97`, which still hold their publish output; `-SkipBuild` from them is untried. Take a snapshot (`scripts/Save-BffDevRollbackSnapshot.ps1`) before the first deploy from here. uac-r2 keeps `C:\wtdep94`–`97` until told they are not needed.
+- **Dev has not been pure master since build 89**: it carries PR 4397 (contracts-r2). Merge 4397 first, or agree the removal with that session. uac-r2 agreed 4397 at `c74cfd9167`; that session waits for the owner's go to merge.
+- **uac-r2's agreements cover PR heads, not a deploy SHA.** No peer OK exists for a next-build SHA.
+- **Order for #4534 (intake):** merge, then both pages (`sprk_spaarkeai`, which deploys itself on merge, and `sprk_recorddecisions`), then the BFF build. Intake was told to merge only after the commit for the next build is fixed: tell intake and uac-r2 when it is.
+- **Owed after the next build (peers run these themselves):** ebilling's Procedures page and its rates import/publish/delete check; word-add-in's timing comparison (at 97: filing change 19–22 s, about 238 calls; new email save 16.5 s, 64 calls); uac-r2's look at the logged code of a refused share write (#4530).
+- **IP module:** no build carries its branch before 405n part 1 has landed.
+- **Must stay off without the owner's own go; check by name at every gate:** `Rules:IpRenewals:Enabled` (absent now), `ContractAgents__EngineOperations__Enabled`, and the Miss sweep.
+- Schema, role, field-security and setting steps are not deploys: they need the owner's go.
+- `deploy-bff-api.yml` was never used for dev; only `scripts/Deploy-BffApi.ps1`.
+- Old and new process overlap for about 20 s at a restart.
+- **Normal gate noise:** 24–48 SECURE-CENSUS warnings per 30 minutes; a Redis timeout at start-up; an occasional 15 s HttpClient timeout; about 20 `sprk_externalrecordaccesses` 400s a day; `RetrievePrincipalAccess` 404s; 401s from robots and an old incoming webhook.
+- **The gate log can name identities and roles: never copy its lines into the repo.**
+- Test time-outs on this busy machine count as load only when the class passes alone.
+- Never read a secret from a production vault for a dev check.
+- **uac-r2's records** (branch `work/unified-access-control-r2`, worktree `C:\code_files\spaarke-wt-unified-access-control-r2`): `projects/unified-access-control-r2/current-task.md` (procedure, gate noise, notice list), `notes/decisions.md` (search "build 9"), `notes/gate-bff-dev.ps1` (read-only gate query, `-Start <ISO>`). Not read yet; copy the gate query here before the first deploy.
 
 ## 2026-12-23 — The live dev BFF is not a master commit
 
@@ -13,7 +30,7 @@ Next time: after every BFF read-back, run the ancestor check against `origin/mas
 
 ## 2026-12-23 — Gate 6 settings count in the procedure is stale
 
-`dev-bff-deploy-coordination.md` gate 6 says 225 (2026-11-03). Live count is 245. Confirm the expected number with uac-r2, then correct the procedure.
+`dev-bff-deploy-coordination.md` gate 6 said 225 (2026-11-03). Live count is 245; uac-r2 counted the same and has no newer record, so 245 is the baseline. Procedure corrected the same day. Its peer list (2026-11) is also out of date: use `projects/INDEX.md` and uac-r2's notice list.
 
 ## 2026-12-23 — How to read back dev (all read-only)
 

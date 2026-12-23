@@ -5,13 +5,13 @@
 ## Status (2026-12-23, first session)
 
 Took the role. Nothing deployed. Read-backs done at about 19:00Z; master was `d58574d0ec` (#4542).
-Waiting on: uac-r2's handover answer (request sent, queued, not confirmed read) and the owner's answer to question 1 below. **No BFF deploy until question 1 is answered.**
+uac-r2's handover is received and recorded (`notes/lessons.md`, `notes/deploy-log.md`). Waiting on the owner's answer to question 1 below. **No BFF deploy until question 1 is answered.**
 
 ## Live on dev (read back 2026-12-23 ~19:00Z, not inferred)
 
 | Surface | Commit / version | Deployed | Rollback target |
 |---|---|---|---|
-| BFF (`spaarke-bff-dev`) | `edd015abb0` = branch `deploy/build97` ("build 97"): master `b52043428c` (#4476) plus unmerged `specialist-legal-agents-contracts-r2` work (PR 4397). **Not on `origin/master`.** healthz 200, healthz/dataverse 200, anonymous /api/me 401, runtime `DOTNETCORE\|10.0`, 245 app settings, the four gate-6 switches at their expected values, three `Finance__FileStore__*` names present | Commit made 2026-12-23 06:59Z; receive time unknown (asked uac-r2) | Unknown (asked uac-r2). Newest snapshot seen in the uac-r2 worktree is 2026-11-08, so the usable target is probably "redeploy the previous build's SHA" |
+| BFF (`spaarke-bff-dev`) | `edd015abb0` = branch `deploy/build97` ("build 97"): master `b52043428c` (#4476) plus unmerged `specialist-legal-agents-contracts-r2` work (PR 4397). **Not on `origin/master`.** healthz 200, healthz/dataverse 200, anonymous /api/me 401, runtime `DOTNETCORE\|10.0`, 245 app settings, the four gate-6 switches at their expected values, three `Finance__FileStore__*` names present | Started 2026-12-23 13:13:26Z by uac-r2; its 30-minute gate passed | Build 96, `677b7e8079`, redeployed from `C:\wtdep96` (kept by uac-r2). No snapshot exists: take one before the first deploy |
 | Code pages and web resources (`spaarkedev1`) | No single commit. 301 Spaarke web resources: 77 match master, 19 match an older master version, 169 match only the solution snapshot, 33 are built artefacts that cannot be attributed, **3 are branch-only** (`sprk_wizard_commands`, `sprk_ipadministration`, `sprk_ipright_form.js`, written 2026-12-10; probably the IP module, not confirmed). `sprk_agentprofile` (2026-12-14) has no source on master (PR 4397) | Newest write: `sprk_spaarkeai` 2026-12-22 19:50Z | The exact live bytes of all 301 were saved by `check-dev-drift.py`, but only in this session's scratchpad (not durable). Take a fresh restore point before any write |
 | PCF controls | 24 controls, per-control versions. Newest: CommunicationConversationPanel 1.18.17 (2026-12-22 15:32Z), RecordSection 1.0.4 (12-13), VisualHost 1.4.46 (12-11); 15 controls imported in one batch 2026-12-10 ~14:00Z. Import jobs for these show 100% | See left | Previous solution version per control (none recorded yet) |
 
@@ -28,11 +28,14 @@ Merged to master after `b52043428c` (the master base of the live BFF build) and 
 | #4515 change filing, one walk | BFF | spaarkeai-word-add-in-r1 |
 | #4463, #4450 signals fixes | BFF | intake-pipeline-r1 session (signals) |
 | #4480 reminder sweep | BFF | spaarke-rules-engine-r1 |
+| #4499 deploy workflow dev option | `deploy-bff-api.yml` (no server code) | claude-code-autonomy-r1 |
 | #4513 task 405h | BFF + Dataverse solution files | spaarke-rules-engine-r1 |
 | #4521 405h solution | Dataverse solution / web resources | spaarke-rules-engine-r1 |
 | #4519 document pointer settings | Provisioning control plane service (not the BFF) | customer-provisioning-orchestration-r1 |
 
 No PCF source changed on master in that range.
+
+uac-r2 has agreed these open PR heads (PR heads, not a deploy SHA): #4397 at `c74cfd9167`, #4506 at `2ebfab18fc`, #4525 at `528f621c4e`, #4535 at `976cd36609`; #4534's new head is not yet read by it. #4534 order: merge, then `sprk_spaarkeai` and `sprk_recorddecisions`, then the BFF build. No peer OK exists for any next-build SHA.
 
 Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; its code is already live on dev through build 97; conflicts with master), #4535 and #4525 (rules engine, BFF), #4534 (signals, BFF), #4506 (ebilling, BFF), #4547 (consolidation, tests only), #4214 (spa-r4 grid, PCF or shared lib), #4196 and #4118 (older BFF/auth fixes). #4543 (one PCF procedure, docs) changes my PCF runbook when it merges.
 
@@ -42,7 +45,7 @@ Empty: no session has sent a deploy request here yet.
 
 ## Next actions
 
-1. Read uac-r2's answer; copy what is still true into `notes/lessons.md` and `notes/deploy-log.md`; fix the settings count in `dev-bff-deploy-coordination.md` gate 6 (225 is stale; 245 live) once uac-r2 confirms 245 is expected.
+1. Before the first BFF deploy: read uac-r2's records (paths in `notes/lessons.md`), copy its gate query, take a snapshot of build 97, and check the three must-stay-off switches by name. Tell uac-r2 and intake the SHA once the commit for the next build is fixed; uac-r2 reviews access-touching content at that SHA.
 2. Act on the owner's answer to question 1.
 3. Tell the active project sessions (`projects/INDEX.md`) that deploy requests and CI questions come here (first action 4, not done yet).
 4. Find the owner of the 3 branch-only web resources before any `master-deploy`.
@@ -50,7 +53,7 @@ Empty: no session has sent a deploy request here yet.
 
 ## Open questions for the owner
 
-1. **Dev BFF runs a branch build, not master.** Directive 2 says deploy only a commit on `origin/master`. A master deploy today would remove the specialist-legal-agents work from dev (about 150 server files differ, plus the Agent Profile page and Copilot plugin files) while delivering the 7 waiting BFF PRs. Options: (a) hold BFF deploys until PR 4397 merges, then deploy master (recommended; 4397 currently conflicts with master); (b) keep building "master + 4397" candidates as an exception to directive 2 until it merges; (c) deploy master now and accept the regression on dev.
+1. **Dev BFF runs a branch build, not master.** Directive 2 says deploy only a commit on `origin/master`. A master deploy today would remove the specialist-legal-agents work from dev (about 150 server files differ, plus the Agent Profile page and Copilot plugin files) while delivering the 7 waiting BFF PRs. Options: (a) hold BFF deploys until PR 4397 merges, then deploy master (recommended; 4397 currently conflicts with master and its session waits for the owner's go to merge); (b) keep building "master + 4397" candidates as an exception to directive 2 until it merges; (c) deploy master now and accept the regression on dev.
 2. May the coordinator keep its web-resource restore points somewhere durable outside the repo (they contain live bytes, so not in git)?
 
 ## Owned after CI moves to self-hosted runners (ci-self-hosting-r1 design §6, draft PR 4545)
