@@ -43,7 +43,7 @@ Open PRs that will need a deploy once merged: #4397 (specialist-legal-agents; it
 
 ## Queue
 
-1. **#4534 (intake): done 2026-12-23.** Merged as `28fa3ef6a6`; both pages are live and read back (`notes/deploy-log.md`), so a BFF build containing it may go to dev. Intake's #4550 (BFF-only fix, open) can ride any later BFF build.
+1. **#4534 (intake): done 2026-12-23.** Merged as `28fa3ef6a6`; both pages are live and read back (`notes/deploy-log.md`), so a BFF build containing it may go to dev. Intake's #4550 (BFF-only fix, open) can ride any later BFF build. **Owed after the next BFF deploy:** tell intake when a BFF with #4534 is on dev (it then checks the non-internal reader view).
 
 2. **Merge order around #4397** (contracts-r2 asked 2026-12-23). Master does not require up-to-date branches, so only conflicting merges matter. #4525 (rules-engine) and #4506 (ebilling) share guard-test ledger files with #4397: both were asked to merge after it; tell them when it lands. #4534, #4535, #4547, #4543 share no file and may merge. #4397's conflict fix (`projects/INDEX.md`) was not pushed yet; after the push it needs clean CI, the unit verdict, the 606b migration test seen passing in CI, uac-r2's agreement on the new head, and the owner's go in its own session.
 3. **After the first master BFF deploy:** tell contracts-r2 when dev is free for its read-only check of the profile routes and MCP tool list (the deploy first brings the external-caller refusal `7b8aa47543` to dev).
