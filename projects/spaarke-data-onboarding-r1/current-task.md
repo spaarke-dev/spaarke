@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-23 (4d-3 merged; bulk writer sends the raise)
+> **Last Updated**: 2026-12-23 (slice 4e design sent to uac-r2)
 > **Format**: CURRENT state only; rewritten at each checkpoint.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -9,7 +9,7 @@
 |-------|-------|
 | **Branch** | `work/spaarke-data-onboarding-r1`. Master merged 2026-12-23 at 3ed811071d (holds #4507). |
 | **Active** | 015 step 4. 4a-4c and 4d-1, 4d-2 are live on DEV (builds 95, 97). **4d-3 MERGED** (#4507, 3ed811071d, 2026-12-23; live with uac-r2's next BFF build; uac-r2 told). The bulk writer now sends the raise (this branch only). Design, reviews and rulings: notes/015-invariant-registry.md "Slice 4d: design". Load-side rulings of 2026-12-22 are bound in tasks 034, 037, 039, 049 and 070; reconcile capacity in notes/import-staging-plan.md. |
-| **Next action** | **Slice 4e (owner and Secure)**, on the owner's start. Order: 4e, then 4d-4 (field mappings), then 4f (IP). field-mapping-r1's review puts 4d-4 after 4e because its Secure-source rule needs the row's final owner; uac-r2 agreed the order. No table opens until BOTH 4e and 4d-4 are in. The 4e design opens with the binding conditions in coordination-log.md (2026-12-23, seven plus the two of the last entry) and goes to uac-r2 before any code. uac-r2 gets two short shapes first: a second load never undoes a person's move; and email documents. |
+| **Next action** | **Slice 4e started (owner, 2026-12-23): design written, no code yet.** `notes/015-slice-4e-design.md`, sent to uac-r2 with five questions. Wait for the answer; then 4e-1 (shared library checks, one pass) off fresh master, then 4e-2 (the owner-answers route, two passes). Then 4d-4 (field mappings), then 4f (IP). 4e opens no table: none opens until 4d-4 is in too. Still to send uac-r2: the short shape for email documents (staging plan B8), before 4f. |
 | **Owed** | The organization's import policy and registry entry. A MigrationGuard verdict for `EvaluateActionJobHandler` with rules-engine-r1. Tell ip-module-r1 when 070 is about to be scheduled, when 4f starts, and the owner's renewal answer. 4f needs the IP merge; `DocumentLinkFields` must gain the two IP links. |
 | **Open owner questions** | (1) Migrated IP rights carry renewal instruction, from-period, scope and service start: yes when the source has them (recommended; uac-r2 must also approve) / no. (2) Before the first load: the import identity's extra Read, its field security profile, and CREATE only on the communication's access record. |
 

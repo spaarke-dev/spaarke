@@ -761,3 +761,9 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **Binding:** no table opens for a real load, on DEV or elsewhere, until BOTH 4e and 4d-4 are in, unless the 4e design shows for a table why the Secure-source rule cannot apply to it.
 - **The 4e design must say** what the writer does until 4d-4 with a row whose source is Secure. uac-r2 expects a refusal with its own code.
 - The design goes to uac-r2 before any code, opening with the conditions, once the owner starts the slice.
+
+## 2026-12-23: slice 4e started; design sent to uac-r2
+
+- **Owner, typed here:** "Start 4e". Design in `015-slice-4e-design.md`; no code before uac-r2 answers.
+- **For tasks 033 and 037:** a parent must be written in an earlier writer CALL, not only an earlier chunk, because the writer judges every chunk of a call before it sends the first. Self-filed tables load one level per call, the second pass included.
+- **Task 035** gives the owner route to 4e-2; it keeps the user map, the fallback team and the job's client.

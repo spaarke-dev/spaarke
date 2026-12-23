@@ -94,7 +94,7 @@ PR #4371 (branch work/onboarding-015-stamp-core, c1f2d1a09a + 7fe4cd2c97), merge
 - 4b: row 2 (access columns), NEW-3 (BFF-owned communication columns), U2/U4/U10 on the merged row. Reviewer: uac-r2.
 - 4c: row 9 (search-index drop) and row 10 (record number, bulk-only).
 - 4d: derivations: rows 3 (fill-only mapping, conditions 3a/3b/3d), 4 (stamp over the parent fact), 7 (Access Permission), NEW-7/NEW-8.
-- 4e: owner and secure: row 5/15 (B), row 6 (X via the effective-secure check), NEW-4/NEW-5, the uac-r2 owner-out-of-scope refusal (`invariant.owner_out_of_scope`).
+- 4e (design: `015-slice-4e-design.md`): owner and secure: row 5/15 (B), row 6 (X via the effective-secure check), NEW-4/NEW-5, the uac-r2 owner-out-of-scope refusal (`invariant.owner_out_of_scope`).
 - 4f (last): Migration-producer ArchTest + IP wiring (waits on IP 029f reaching the job). 2026-12-16: ip-module-r1's owner approved 029f (projects/spaarke-ip-module-r1/tasks/029f-ip-invariant-registration-shared-library.poml, e851dbaa36; not started). It moves IpInvariantRegistration and the three loader files to Spaarke.Dataverse/Ip and reaches master with the IP branch; ip-module-r1 will send the public names when done.
 
 **Slice 4a review conditions (2026-12-16).** rules-engine-r1 agrees in principle to the shared event writer-only set and the narrow `EngineRightStampGuardTests` allowance. Its conditions:
