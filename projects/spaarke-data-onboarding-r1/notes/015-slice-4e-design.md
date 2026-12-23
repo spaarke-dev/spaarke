@@ -1,6 +1,6 @@
 # Slice 4e: the owner and Secure rules (design)
 
-> **Status:** PROPOSED 2026-12-23 (owner: "Start 4e"). For uac-r2 before any code. Facts read at f12c103ff2.
+> **Status:** AGREED by uac-r2 2026-12-23 with the conditions of §13, which win over the text above them. Owner: "Start 4e". Facts read at f12c103ff2.
 > Contract rows 5, 6 and 15; the binding conditions are in `coordination-log.md` (2026-12-23).
 
 ## 1. The conditions, and where each is met
@@ -95,16 +95,13 @@ The B4 pass must not undo a person's move either: it takes rows with code 2 or 3
 - **One read.** `IntermediateRow` (stamps) and `InheritedPermission` (level) each carry the row version of the parent they were read from. When both are asked about one parent and the versions differ, the row is undecided. A loader cannot pass by reading twice.
 - **After the send:** a parent that becomes Secure during the load is caught as it is for any other row, by the Secure child reconciliation job.
 
-## 7. A raised row's existing shares
+## 7. A raised row's existing shares (uac-r2 ruling)
 
 A raise happens only on an Update that fills an empty filing on a row of this batch that nobody else changed (§5), and never changes the owner. Sharing a record does not change `modifiedby`, so such a row can still hold shares.
 
-Proposed: keep the raise, on these terms:
-- the raise is the level the row's parents give it, so the row ends as it would if it were filed in Spaarke, and the same jobs then handle its shares;
-- every raised row is listed in the load report;
-- the batch is not Released until those jobs have passed over the raised rows.
-
-Fallback, if uac-r2 does not accept that: the load raises nothing, and such rows go to the re-file pass. The evidence per level and table is in the message to uac-r2.
+- **To Limited:** raised by the load, and listed in the load report.
+- **To Restricted:** not by the load. The row goes to the re-file pass (`invariant.I-16.restricted_refile`) until the release check below exists.
+- **The release check:** for each row raised to Restricted, the BFF reads its shares and finds none for the External team or a flagged user. A share found, or an answer that cannot be read, blocks Release and names the row. It depends on that result, never on a job having run.
 
 ## 8. What opens
 
@@ -118,7 +115,7 @@ Nothing. `ClosedToLoads` keeps every table until 4d-4, contact included, althoug
 - **Body:** ids and column names only. At most 200 questions, and an unknown table, column or duplicate refuses the whole call.
 - **It never answers** a person, an application user, the loading identity, or the Secure team's id (only the word `Secure`).
 - **A fault** on one question is a refusal of that question. A failed call refuses its rows; the job retries, then parks the batch (staging plan C2). There is never a default owner.
-- **Cache:** configuration answers only, for one request. The job may reuse an answer to the same question for five minutes within one batch, so that the children of one matter do not each ask again.
+- **Cache:** configuration answers only, for one request. The job may reuse an answer to the same question within one writer call and for at most one minute, whichever ends first.
 - ArchTests: the route's entry in the authorization ledger, and one caller.
 - Live steps, each on the owner's go: the app role, its assignment to the job's identity, and the deploy.
 
@@ -154,3 +151,16 @@ Nothing. `ClosedToLoads` keeps every table until 4d-4, contact included, althoug
 5. §4: the changed note on the pair that names a Secure matter.
 
 The short shape for email documents (staging plan B8) follows separately, before 4f.
+
+## 13. uac-r2's conditions (2026-12-23, read at 99dd85497f)
+
+1. **Raised rows:** §7 as ruled.
+2. **The mapped creator as acting user, every unfiled row: agreed.** The number of rows per owner team, and the refused ones by reason, are shown BEFORE the approval (tasks 034 and 035). No "created by person" value is loaded from the map; the column stays empty. This replaces that part of staging plan §D2.
+3. **`modifiedby` as the test: agreed.** Also: `modifiedonbehalfby` must be empty, and nothing else uses the loading identity. **A row the batch's own record says was created, but is gone, is reported and never created again** (writer; tested).
+4. **Answering while Staged: agreed**, with the same caller and batch checks. Those answers are for counting only; the load asks again. The batch's status, approval and identity are read from columns the loading identity cannot write.
+5. **The pair naming a Secure matter: agreed**; it replaces the 4d-2 note.
+6. **The route:**
+   - `Unchanged` (keep the creator) is never passed on. Always ask with the acting user, and map `Unchanged` to `Refused` with its own code, tested.
+   - The body cannot set the resolver's special questions (Procedure, official rules release, change set, reminder).
+   - An id that does not exist and one that cannot be read get the same answer.
+7. **Passes:** one for 4e-1, two for 4e-2, two when the writer goes to master. The app role, its assignment and the deploy each need the owner's go; the deploy goes through the release coordinator. Send the 4e-1 head with a complete run, every test project named.

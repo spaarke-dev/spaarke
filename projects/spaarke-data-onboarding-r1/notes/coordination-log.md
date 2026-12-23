@@ -772,3 +772,7 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 
 - Until the coordinator says #4397 (contracts-r2) is on master, merge no PR that edits `projects/INDEX.md`. Opening one is fine; other merges are not affected.
 - Deploy requests and CI questions now go to the release coordinator session (local_3e41986c-c4c9-45e5-8384-395a824ad1c3; `docs/procedures/release-coordination.md`), not to uac-r2. #4507 is on its BFF waiting list.
+
+## 2026-12-23: uac-r2 AGREES on the 4e design; 4e-1 can start
+
+- Conditions: `015-slice-4e-design.md` §13. Binding on other tasks: 034 and 035 (rows per owner team and refusals by reason before the approval; no created-by-person from the map), 062 (the release check on raised rows), 037 and the writer (a loaded row that a person deleted is never created again).
