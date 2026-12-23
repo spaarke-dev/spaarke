@@ -929,6 +929,7 @@ public sealed class FilingRouteOwnerLookupCacheTests
             yield return ("the share mirror's step", () => SecureChildShareWorld
                 .SynchronizerOver(() => World.Shares, World.ShareTable, KnownColleagues())
                 .AfterRefileAsync("sprk_communication", CommunicationId, NotIsolated, LogLevel.Error, ct, cache));
+            yield return ("the found Secure team", () => _children.IsFoundSecureOwnerTeamAsync(Filing.ExternalTeam, cache, ct));
             yield return ("the external team's family", () => _external.SyncFamilyAsync(
                 "sprk_communication", CommunicationId, "test", ct, ownerLookups: cache));
             yield return ("the external team's rows", () => _external.SyncRowsAsync(
