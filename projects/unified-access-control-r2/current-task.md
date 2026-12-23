@@ -18,7 +18,7 @@
 
 ## Agents running (2 of 2; don't duplicate)
 - Onboarding 4d-3 #4507, pass 1 of 2 (6eec8fe881, copy `r4507-p1`). Result to local_88c89de6; then pass 2.
-- IP scope + zone + lease, one pass (f5f37046ba, copy `rlease2-p1`, `rlease2.diff`). Result to local_81160a7a; their 11 time-out classes must be rerun alone.
+- IP scope + zone + lease, one pass (f5f37046ba, copy `rlease2-p1`, `rlease2.diff`). Result to local_81160a7a; suites accepted.
 
 ## Review queue, in order
 1. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
@@ -31,7 +31,6 @@
 - Rules: `RuleMatcher.cs` as resolved in the merge of 405i/405t with 405k.
 - IP history slice 2: content AGREE at 2e8cea7b76; final head after 405c and 023114ad53 are merged in, then compare the merge, full suites, ArchTests, size.
 - Rules 405n: rulings given; two passes on the pushed head.
-- IP: full unit run on the four merges (4894fb7cd5, pushed on their branch, not on master).
 
 ## AGREED, waiting for their merge (owner's go in their session)
 rules #4480 at 2f1a8b8e0b once its job logs are clean; rules 405c at 1b31a70dc1 plus claim holder 4a5ded5736; rules 405i/405t at aaaeea7b10; rules script id lines at 309a554240; CI job #4510 (diff read, their log check open); rules 405k at ae1db22408; rules 405b part 1 at 25c11b518a (lands on the IP branch); rules 405h slice 1 at 4efadb75a9 (its full ArchTests open; live step on the owner go here); rules 405f at a5cb698060 (its full ArchTests and size open); one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP row state at 023114ad53; intake #4463 at 5d6fabbd80; IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
@@ -44,6 +43,7 @@ Holds: onboarding 4d-1 8cfee13198, 4d-2 1ac46faa10; ebilling #4460 603949dc89, #
 - **IP:** field-security script (one); 064c-2 to -4; 064g-2; 064f; history slice 4 (two); one-row read in `IpRenewalHistorySource`; date slices 1 (two) and 2 (one); DEF-46 to 48 short shapes.
 - **Onboarding:** 4d-4 (two); 4e; 4f; task 049 script (two).
 - **Others:** word-add-in task 165 guard line; intake #4439 shape, #4478; ebilling ISS-083 #4465 (one; delete of a Draft card and overlapping publishes); provisioning #4203 item 2 (one; design agreed).
+- **Mine, now:** fix of the 30 s wait in ProvisionProjectIdempotencyTests: worktree `C:/wtflk`, branch work/uac-r2-provision-test-wait from master b52043428c; test run `S/flk.sh`; then PR (closes #2185, #2208, #2426, #2543, #4252), merge on the owner go.
 - **Mine:** (a) DELETE design, after owner question 1: Core User holds Delete at Deep on the business tables; own role if chosen, Delete off Core User except personal rows and upload clean-up; the grid shows Delete only to holders; plus "delete an Action with its Tasks" (Restrict on `sprk_event_sourceaction`, one BFF delete as the person in one transaction, refused while a later Action hangs on it, no count of unseen rows; grid, Assistant tool, external route). Two passes, live step on the owner go. (b) one design for #4449 and #4471 before rules 415. (c) private note `uac-r2-envvar-role-followup.md`.
 
 ## Live steps that need the owner's go here, when ready
