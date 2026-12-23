@@ -22,7 +22,7 @@
 
 ## Review queue, in order
 1. Rules 405b part 2: two passes, only on the NEW head on the corrected part 1 (ignore f6fcbe6037). Also `IpRenewalRowReader.cs` as read-only in IP's two column guards; the no-zone date rule.
-2. Onboarding 4d-3 #4507, pass 2 of 2 (behaviour, tests, fix diff): on the new head from 6eec8fe881 (pass 1 AGREE; small commit asked). Result to local_88c89de6.
+2. Onboarding 4d-3 #4507, pass 2 of 2 (behaviour, tests, fix diff): on the head after 31c13d83bc (one text fix asked; 31c13d83bc read; make a new export). Result to local_88c89de6.
 3. Rules 412 routes #4473 (two), after a rebase on #4480: writes on a snooze row conditional on its row version; the route reactivates an ended snooze.
 
 **CI rule:** the "Full Unit Tests (Debug)" jobs are advisory and show SUCCESS with failing tests. Read each job LOG for "Failed!" before any CI claim.
