@@ -3087,3 +3087,5 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 rules #4535 (414a): AGREE at 976cd36609 (three tests read, merge with 07ca92cafb equals a clean one). They merge when CI is clean; then the build 98 list.
 - 2026-12-23 rules joint landing DONE on the IP branch: 09f5948f53 (405k, 405i/405t, 405f; tree equals agreed 9ecd3e7697; rerun had only the known container timeout, alone 55/55). Next there: IP renewal slices, then 405n part 1; deploy hold stays.
 - 2026-12-23 intake #4534 at 4074d4a6ab: one Opus pass started (their own independent review counts as the other if a separate Opus agent did it; asked). Merge after the build 98 commit is fixed; then pages, then a BFF build.
+- 2026-12-23 messaging #4501: AGREE on the fix at fd232c9c19 (diff read). Next: master merge as its own commit, full suites and ArchTests there; I compare the merge; then a PR with green CI.
+- 2026-12-23 intake #4534: their own review at 51366c8a21 was a separate Opus agent, so it counts; my running pass is the second and the only independent look at the four later commits.
