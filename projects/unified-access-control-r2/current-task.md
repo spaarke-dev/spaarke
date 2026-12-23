@@ -16,14 +16,14 @@
 | **Uncommitted, not mine to touch** | See "Leave alone". |
 
 ## Agents running (2 of 2; don't duplicate)
-- Rules 412 #4480: pass 1 DONE, CHANGES, held in scratchpad `412-pass1-findings.md`; pass 2 (tests, guards, script) RUNNING (copy `r4480-p2`). Then both together to local_52bf83b9.
+- IP W3 row state one pass: RUNNING (copy `rrow-p1`). Result to local_81160a7a.
 
 - Rules 405k one pass: RUNNING (copy `r405k-p1`). Result to local_4d54f7e0. Next free slot: 405i with 405t (one agent, export `r405t`).
 
 When a slot is free: next queue item below.
 
 ## Review queue, in order
-1. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`; CI logs clean): see agents above. Look at the notice-group guard, the not-yet-live table list, the resolver merge.
+1. Rules 412 #4480: both passes done, see below.
 2. ebilling #4470: pass done, see below.
 3. **Rules 405k** (37fcbddfa0..c4406fc40d, `r405k.diff`): one pass, export `r405k`. 405k: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the lower instruction levels in the fingerprint; the 405k fixtures of #4487 against c4406fc40d.
 4. **IP W3 row state** (37fcbddfa0..c7362e2698, `rrowstate.diff`, export `rrow`): one pass; source read, no objection.
@@ -39,6 +39,7 @@ Items 3 to 6 sit on 405c: if 405c changes, only the fix diff moves with them.
 ## Waiting for a peer (I check only the fix diff)
 - **Rules 405c with IP PeriodStanding** (37fcbddfa0): both passes done, CHANGES (tests, a guard, two texts; production right); one new head coming, check only the diff. Branches on top merge it in.
 - **Rules 405b part 1** (b5a10e2ea5): both passes done, combined list of 13 and three rulings sent; one new head coming.
+- **Rules 412 #4480** (2a12e73c7d): both passes done, CHANGES (combined list sent to local_52bf83b9); new head: I check the diff, closely the snooze fallback and the reassigned Task.
 - **ebilling #4470** (d61a28b55f): pass done, CHANGES; its item 1 (rights on a version) is already #4460's change. New head on master with #4460 merged: I check the diff.
 - **ebilling #4460: AGREE at 95efdac473, all conditions met** (job logs read; one known wall-clock test, #4246, passed on retry). Merge on the owner go in their session, before #4470; build 97.
 - **Rules reader builds: AGREE #4487 at 7f1789af87, then #4490 at 7893315c85** (all conditions met); owner go in their session; both in build 97; they send the SHAs.
