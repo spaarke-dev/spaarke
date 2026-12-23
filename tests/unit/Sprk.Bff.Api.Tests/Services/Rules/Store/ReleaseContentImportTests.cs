@@ -5,6 +5,7 @@ using Spaarke.Rules.Model;
 using Spaarke.Rules.Tests.Model;
 using Spaarke.Rules.Tests.Validation;
 using Spaarke.Rules.Validation;
+using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
@@ -372,6 +373,58 @@ public sealed class ReleaseContentImportTests
         result.ErrorCode.Should().Be(ReleaseImportErrors.ContentInvalid);
         rig.RuleSets.Writes.Should().Be(ruleSetWrites);
         rig.StoredFileRows().Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405i (must-fire): a release with two versions of one cycle rule is refused 422 cycle_rule_versions, by key, and nothing is written")]
+    public async Task TwoVersionsOfACycleRule_AreRefused()
+    {
+        var (bundle, manifest) = RulesReleaseFiles.Of(TwoVersionsOf("rule.valid.cycle-schedule.json"));
+        var rig = new RulesStoreRig();
+
+        var result = await rig.ImportAsync(bundle, manifest);
+
+        result.ErrorCode.Should().Be(ReleaseImportErrors.CycleRuleVersions, result.Detail);
+        result.Detail.Should().Contain("(rule US-PAT-MAINTENANCE)");
+        RulesEndpoints.StatusOf(result.ErrorCode).Should().Be(422);
+        AssertNothingWritten(rig);
+    }
+
+    [Fact(DisplayName = "405i (must-not-fire): two versions of a rule without a cycle import")]
+    public async Task TwoVersionsOfAnotherRule_Import()
+    {
+        var (bundle, manifest) = RulesReleaseFiles.Of(TwoVersionsOf("rule.valid.watch.json"));
+
+        var result = await new RulesStoreRig().ImportAsync(bundle, manifest);
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.Applied, result.Detail);
+    }
+
+    [Fact(DisplayName = "405i (must-not-fire): the applied release is repaired with the two versions of a cycle rule it was applied with")]
+    public async Task ARepairWithTwoVersionsOfACycleRule_GoesOn()
+    {
+        var release = RulesReleaseFiles.Of(TwoVersionsOf("rule.valid.cycle-schedule.json"));
+        var rig = new RulesStoreRig();
+        await StoreAsAppliedAsync(rig, release);
+
+        var result = await rig.ImportAsync(release.Bundle, release.Manifest);
+
+        result.Outcome.Should().Be(ReleaseImportOutcome.AlreadyApplied, result.Detail);
+        rig.StoredFileRows().Should().NotBeEmpty();
+    }
+
+    /// <summary>The example as versions 1 and 2, in force one after the other, and reference data that fits it.</summary>
+    private static List<ReleaseFile> TwoVersionsOf(string example)
+    {
+        var first = ValidatorTestSupport.Example(example);
+        var second = ValidatorTestSupport.Example(example);
+        first["effective"]!["to"] = "2026-12-31";
+        second["version"] = 2;
+        second["effective"] = new JsonObject { ["from"] = "2027-01-01" };
+        return
+        [
+            new ReleaseFile(ReleaseArtifactKinds.Rule, first.ToJsonString()), new ReleaseFile(ReleaseArtifactKinds.Rule, second.ToJsonString()),
+            .. ReferenceFixtures.For(first, []).Files,
+        ];
     }
 
     /// <summary>The committed release with one rule that a new import refuses with <paramref name="code"/>.</summary>

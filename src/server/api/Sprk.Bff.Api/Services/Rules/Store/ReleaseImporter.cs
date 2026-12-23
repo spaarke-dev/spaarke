@@ -66,6 +66,12 @@ public static class ReleaseImportErrors
     /// </summary>
     public const string HeldChangeUnsafe = "rules.release.held_change_unsafe";
 
+    /// <summary>
+    /// TEMPORARY (uac-r2 2026-12-23, task 405i): the bundle holds two versions of one cycle rule. Nothing was written. Lifted when task 405aa decides
+    /// which version governs when one of them cannot be dated.
+    /// </summary>
+    public const string CycleRuleVersions = "rules.release.cycle_rule_versions";
+
     /// <summary>Another request changed the release row between this request's read and its publish, and the row is not Published: nothing was written; post the same bundle again.</summary>
     public const string ConcurrentChange = "rules.release.concurrent_change";
 }
@@ -276,6 +282,17 @@ public sealed class ReleaseImporter
             _logger.LogWarning("Rules release {ReleaseId}: {Count} error finding(s) of the validator; nothing was written ({Codes})",
                 manifest.ReleaseId, verdict.Refusals.Count, string.Join(", ", verdict.RefusalCodes));
             return ReleaseImportResult.Refused(ReleaseImportErrors.ContentInvalid, RefusalDetail(verdict.Headline, verdict.Refusals));
+        }
+
+        // TEMPORARY guard (task 405i): lifted with task 405aa. A repair of the applied release is not refused.
+        if (!isRepair && CycleRulesWithTwoVersions(content) is { Count: > 0 } versioned)
+        {
+            _logger.LogWarning("Rules release {ReleaseId}: {Count} cycle rule(s) with more than one version; nothing was written ({Code})",
+                manifest.ReleaseId, versioned.Count, ReleaseImportErrors.CycleRuleVersions);
+            return ReleaseImportResult.Refused(
+                ReleaseImportErrors.CycleRuleVersions,
+                "A release holds one version of each cycle rule for now, and this one holds more (rule " +
+                string.Join(", ", versioned.Take(5)) + "). Nothing was written.");
         }
 
         if (verdict.Errors.Count > 0)
@@ -650,6 +667,14 @@ public sealed class ReleaseImporter
             .Where(rule => rule.Document.Outcomes?.Any(o => o is UpdateFieldOutcome update
                 && FieldAllowList.Find(update.Field) is { Target: FieldTarget.EngineEvent }) == true)
             .Select(rule => ShownKey(rule.Document.RuleKey) + " v" + rule.Document.Version.ToString(CultureInfo.InvariantCulture))
+            .ToList();
+
+    /// <summary>TEMPORARY (task 405i; lifted with task 405aa): the keys of the rules with a cycle that the release holds in more than one version.</summary>
+    private static IReadOnlyList<string> CycleRulesWithTwoVersions(ReleaseBundleContent content) =>
+        content.Rules
+            .GroupBy(rule => rule.Document.RuleKey, StringComparer.Ordinal)
+            .Where(versions => versions.Count() > 1 && versions.Any(rule => rule.Document.Cycle is not null))
+            .Select(versions => ShownKey(versions.Key))
             .ToList();
 
     /// <summary>What the validator said about a release.</summary>

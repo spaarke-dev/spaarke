@@ -27,6 +27,7 @@
 - **The separate RV069 call is gone from the importer.** The validator gives RV069 there. The planner still asks `RuleValidator.ServiceStartRefusal` for a rule that is already stored.
 - **A stored release is not judged.** `ReleaseBundleReader` and `RuleStore` are unchanged.
 - **Posting the applied release again is a repair (uac-r2, 2026-12-22).** The same release id with the same content, compared by the hash of the posted bytes, can put files back and run the after-apply steps. It is judged, but an error does not refuse it: errors come back in `findings` with severity `error` and are logged. The same id with any other content is judged in full. A staged release was never applied, so posting it again is judged as an import. A bundle that no longer loads, and the held-change guard (K3), refuse a repair too. The planner's own refusal (RV069) still applies to the stored rule.
+- **Two versions of one cycle rule are refused for now** (`rules.release.cycle_rule_versions`, 422; not on a repair of the applied release), until task 405aa decides which version governs when one of them cannot be dated. No committed release holds two.
 - **The detail carries the code's summary, not the finding's message.** A message can quote content; `validate` prints it in full.
 
 ## The committed releases
