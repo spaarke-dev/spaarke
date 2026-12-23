@@ -89,6 +89,8 @@ public static RenewalFingerprint RenewalInputsFingerprint.Compute(RenewalFingerp
 
 Counted: slot, release, period, the period's outcome, last recorded, last paid and lowest open period of the **other** periods, and the facts `RenewalInputsFingerprint.Facts` marks as inputs (office, IP type, filing type, **entity size**, lifecycle, stage, grant and registration dates, scope, instruction with its from-period and service start date, the parent's grant date, filing type and last paid period). Entity size is in because the maintenance-fee rules match on it.
 
+**Added by 405n (number of the text 2):** `asset.dates.filing`, `asset.dates.earliestPriority` and `asset.filingType.routeCode`, which rules of the committed full releases count from or match on. A planned rule that reads a fact that is not counted is `could_not_plan` with the reason `rules.exec.renewal_fact_not_counted`, the rule and the fact. A trusted row whose outcome this version does not know is `could_not_plan` with `rules.exec.period_outcome_unknown` or `rules.exec.neighbour_outcome_unknown` and the ids of the rows (`RenewalRowState.Outcome` null). For both, 405l and 405m need nothing more than the result.
+
 Not counted: today's date; the period's own open row; the two outcomes W3 causes on `Period`; and **the next renewal date**, which raising a period sets. That last one holds only while nothing plans from it, and the pinning test fails when a rule or a condition reads it, the parent's included. The plan's own Action (type, base date, right) is **not** in the fingerprint: 405n compares it beside it.
 
 Not computed (`NotReadable` set) is a fault to retry, never "equal" or "changed".

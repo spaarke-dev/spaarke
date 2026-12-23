@@ -30,6 +30,9 @@ internal static class RulesReleaseFiles
 
     private static readonly Lazy<string> Root = new(FindRoot);
 
+    /// <summary>The folder of every committed release.</summary>
+    public static string ReleasesFolder => Path.GetDirectoryName(Root.Value)!;
+
     public static byte[] OnDiskBundle { get; } = File.ReadAllBytes(Path.Combine(Root.Value, "bundle.json"));
 
     public static byte[] Manifest { get; } = File.ReadAllBytes(Path.Combine(Root.Value, "manifest.json"));

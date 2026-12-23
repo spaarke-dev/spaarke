@@ -33,6 +33,25 @@ internal static class RenewalFixtures
     internal static IReadOnlyList<JsonObject> RenewalRules() =>
         Rules.Value.Where(rule => rule["ruleType"]!.GetValue<string>() is "CycleSchedule" or "FieldDerivation").Select(rule => rule.DeepClone().AsObject()).ToList();
 
+    /// <summary>
+    /// Every CycleSchedule and FieldDerivation rule under content/docketing that a release holds or a rule folder keeps, with where it is: rules/, drafts/ and
+    /// each committed release's bundle. The schema's examples are no rule folder.
+    /// </summary>
+    internal static IReadOnlyList<(string Where, JsonObject Rule)> EveryRenewalRule()
+    {
+        var folders = new[] { "rules", "drafts" }.SelectMany(Files).Select(path => (Where: path, Json: JsonNode.Parse(File.ReadAllText(path))!));
+        var bundles = Directory.EnumerateDirectories(EvaluationFixtures.RepoPath("content", "docketing", "releases")).Order(StringComparer.Ordinal)
+            .SelectMany(release => JsonNode.Parse(File.ReadAllText(Path.Combine(release, "bundle.json")))!["artifacts"]!.AsArray()
+                .Where(artifact => artifact!["kind"]!.GetValue<string>() == "rule").Select(artifact => (Where: Path.GetFileName(release), Json: artifact!["content"]!)));
+        return folders.Concat(bundles)
+            .Where(file => file.Json is JsonObject rule && rule["ruleType"]?.GetValue<string>() is "CycleSchedule" or "FieldDerivation")
+            .Select(file => (file.Where, file.Json.DeepClone().AsObject()))
+            .ToList();
+    }
+
+    /// <summary>The renewal rules of one committed release, as JSON copies.</summary>
+    internal static IReadOnlyList<JsonObject> ReleaseRules(string release) => EveryRenewalRule().Where(rule => rule.Where == release).Select(rule => rule.Rule).ToList();
+
     /// <summary>One rule of the content, as a JSON copy.</summary>
     internal static JsonObject ContentRule(string ruleKey) => RenewalRules().Single(rule => rule["ruleKey"]!.GetValue<string>() == ruleKey);
 
@@ -42,11 +61,14 @@ internal static class RenewalFixtures
         ["asset.office.st3Code"] = FactValue.OfText("US"),
         ["asset.ipType"] = FactValue.OfText("PATENT"),
         ["asset.filingType.code"] = FactValue.OfText("US-PAT-UTIL"),
+        ["asset.filingType.routeCode"] = FactValue.OfText("NATIONAL"),
         ["asset.entitySize"] = FactValue.Null,
         ["asset.status.lifecycle"] = FactValue.OfText("IN_FORCE"),
         ["asset.status.stageCode"] = FactValue.OfText("GRANTED"),
         ["asset.dates.grant"] = Day(grant),
         ["asset.dates.registration"] = FactValue.Null,
+        ["asset.dates.filing"] = FactValue.Null,
+        ["asset.dates.earliestPriority"] = FactValue.Null,
         ["asset.dates.nextRenewal"] = FactValue.Null,
         ["asset.parent"] = FactValue.Null,
         ["asset.parent.dates.grant"] = FactValue.Null,
@@ -86,6 +108,15 @@ internal static class RenewalFixtures
         facts["asset.filingType.code"] = FactValue.OfText(filingType);
         facts["asset.status.stageCode"] = FactValue.OfText("REGISTERED");
         facts["asset.dates.registration"] = Day(registration);
+        return facts;
+    }
+
+    /// <summary>A registered AE trademark, whose renewal the committed full release counts from the filing date (AE-TM-C1007).</summary>
+    internal static Dictionary<string, FactValue> FilingBased(string filing)
+    {
+        var facts = Trademark("2019-05-01", "XX-TM-APP");
+        facts["asset.office.st3Code"] = FactValue.OfText("AE");
+        facts["asset.dates.filing"] = Day(filing);
         return facts;
     }
 

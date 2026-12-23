@@ -86,3 +86,13 @@ internal interface IOutcomeHandler
     /// <summary>Undoes this intent's own partial effect after a fault.</summary>
     Task CompensateAsync(OutcomeContext context, CancellationToken ct);
 }
+
+/// <summary>
+/// The handler of <see cref="IntentKind.RaiseRenewal"/> (task 405n): it applies only with the renewal guard's proof, so the executor calls
+/// <see cref="RaiseAsync"/> and <see cref="IOutcomeHandler.ApplyAsync"/> faults.
+/// </summary>
+internal interface IRenewalOutcomeHandler : IOutcomeHandler
+{
+    /// <summary>Raises the period, using <paramref name="proof"/> for the one write.</summary>
+    Task<OutcomeApplyResult> RaiseAsync(OutcomeContext context, RenewalWriteProof proof, CancellationToken ct);
+}

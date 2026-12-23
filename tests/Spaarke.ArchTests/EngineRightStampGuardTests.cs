@@ -232,6 +232,7 @@ public class EngineRightStampGuardTests
         "Services/Rules/Execution/ClaimOnlyRow.cs",
         "Services/Rules/Execution/EngineEventColumns.cs",
         "Services/Rules/Execution/EngineEventCreator.cs",
+        "Services/Rules/Execution/Core/RenewalPeriodTaskGuard.cs", // task 405n: finds a period's Tasks by the stamp (the query's filter and its K3 re-check), never writes it
         "Services/Rules/Execution/Outcomes/Events/CompletionActionEnqueuer.cs",
         "Services/Rules/Execution/Outcomes/Fields/HeldFieldChange.cs",
         "Services/Rules/Execution/Outcomes/Fields/UpdateFieldHandler.cs",
@@ -442,13 +443,36 @@ public class EngineRightStampGuardTests
     /// The only BFF types that may reference <see cref="EngineEventColumns.OwnerCheckColumns"/> or <see cref="EngineEventColumns.IsTrustedRowAbout"/>. The
     /// first hands out a read set that includes the column under a name the source pin does not match, as in 2b. Each type selects it to check a
     /// row against the right its close, confirm or renewal is about, and writes nothing from it. The writer (task 408b B1) asks it in the read a close's or a
-    /// confirm's conditional write is bound to. A new reader is a uac-r2 review item.
+    /// confirm's conditional write is bound to; the last (task 405n) asks it about the Tasks a period already has, in the one method <see cref="PeriodTaskLookUp"/>
+    /// names. A new reader is a uac-r2 review item.
     /// </summary>
     private static readonly Type[] OwnerCheckers =
         [typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter),
-            typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.EngineRenewalTaskConfirmation)];
+            typeof(Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.EngineRenewalTaskConfirmation),
+            typeof(Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard)];
 
-    [Fact(DisplayName = "405b, 408b B1: only the closure service, the engine writer and the renewal Task confirmation reference the owner check and its read set (IL)")]
+    /// <summary>
+    /// The one method of <c>RenewalPeriodTaskGuard</c> that asks the owner check (uac-r2 2026-12-22). Reason: before a renewal Task is created, a row counts as the
+    /// Task the period already has only when this application created it for nobody and it is about this right; without the check a row a person made would
+    /// keep the Task from being created. It reads, and answers ids only.
+    /// </summary>
+    internal static readonly IpCloseWriterCallSiteGuardTests.MemberSig PeriodTaskLookUp = IpCloseWriterCallSiteGuardTests.Sig(
+        "Sprk.Bff.Api.Services.Rules.Execution.Core.RenewalPeriodTaskGuard", "FindAsync",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest", "Spaarke.Rules.Plans.CreateTaskIntent", "System.Threading.CancellationToken");
+
+    [Fact(DisplayName = "405n (uac-r2 2026-12-22): the period Task look-up asks the owner check in one method, pinned by its full signature")]
+    public void ThePeriodTaskLookUp_AsksTheOwnerCheckInOneMethod()
+    {
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
+
+        var askers = IpCloseWriterCallSiteGuardTests.References(module)
+            .Where(r => r.Outer == PeriodTaskLookUp.Type && r.TargetType == typeof(EngineEventColumns).FullName && r.TargetName == nameof(EngineEventColumns.IsTrustedRowAbout))
+            .Select(r => r.Source).Distinct();
+
+        Assert.Equal([PeriodTaskLookUp.ToString()], askers);
+    }
+
+    [Fact(DisplayName = "405b, 408b B1 and 405n: only the closure service, the engine writer, the renewal Task confirmation and the period Task look-up reference the owner check and its read set (IL)")]
     public void OnlyTheReviewedTypes_UseTheOwnerCheck()
     {
         var users = OwnerCheckersIn(BffTypes.Value);

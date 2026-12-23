@@ -25,6 +25,38 @@ internal static class RunDiagnostics
     /// </summary>
     public const string SubjectInactiveKind = "SubjectInactive";
 
+    /// <summary>
+    /// A run-level kind (task 405n): the renewal parts of the plan were not applied, because its inputs have changed since it was made. A review item, so
+    /// the run is never a plain Completed; the intents carry the code (<c>rules.exec.renewal_superseded</c>) and the daily check decides about the period.
+    /// </summary>
+    public const string RenewalSupersededKind = "RenewalSuperseded";
+
+    /// <summary>
+    /// A run-level kind (task 405n; uac-r2 2026-12-22): a renewal period needs a person: its row is not IP's own or holds an outcome this build does not know,
+    /// a Task of it cannot be proven to be its Task, or what the plan was made from cannot be compared. Nothing was created for it, and a retry would find the
+    /// same. The intents carry the code (<c>rules.exec.period_row_untrusted</c>, <c>rules.exec.period_outcome_unknown</c>,
+    /// <c>rules.exec.period_task_unproven</c>, <c>rules.exec.renewal_inputs_not_comparable</c>). For a fact the fingerprint does not count
+    /// (<c>rules.exec.renewal_fact_not_counted</c>) and for another period's outcome this build does not know (<c>rules.exec.neighbour_outcome_unknown</c>)
+    /// there is one per period, with the code and the rule and fact, or the ids of the rows.
+    /// </summary>
+    public const string RenewalPeriodReviewKind = "RenewalPeriodReview";
+
+    /// <summary>
+    /// A run-level kind (task 405n; uac-r2 2026-12-23): the renewal switch is off, so the period's Tasks were created as planned although the inputs of the plan
+    /// were not found equal. One per period and code: what the comparison answered. A review item: a person compares the Tasks with the right.
+    /// </summary>
+    public const string RenewalInputsReviewKind = "RenewalInputsReview";
+
+    /// <summary>
+    /// A run-level kind (task 405n; uac-r2 2026-12-23): the run had begun, and it was finished on the renewal plan an earlier planner made (#4382: no new plan
+    /// over a begun run). Information: it says who planned, never that something changed (<see cref="RenewalSupersededKind"/>). Whether this version would plan
+    /// the period differently, the daily check finds.
+    /// </summary>
+    public const string PlannedByEarlierVersionKind = "PlannedByEarlierVersion";
+
+    /// <summary>The same as <see cref="PlannedByEarlierVersionKind"/>, for a plan of a later planner: this version was put back while the run was open.</summary>
+    public const string PlannedByLaterVersionKind = "PlannedByLaterVersion";
+
     /// <summary>The severity of each plan diagnostic kind.</summary>
     internal static readonly IReadOnlyDictionary<PlanDiagnosticKind, RunDiagnosticSeverity> SeverityByKind =
         new Dictionary<PlanDiagnosticKind, RunDiagnosticSeverity>
@@ -93,6 +125,35 @@ internal static class RunDiagnostics
 
     /// <summary>The run-level diagnostic of a run Skipped because its right is Closed (<see cref="SubjectInactiveKind"/>).</summary>
     public static RunDiagnostic SubjectInactive() => new(SubjectInactiveKind, RunDiagnosticSeverity.Info);
+
+    /// <summary>
+    /// <paramref name="diagnostics"/> with what the execution adds (task 405n): the periods it shows (<paramref name="reviews"/>), one <see cref="RenewalSupersededKind"/> when a renewal part was not applied
+    /// because its inputs changed, one <see cref="RenewalPeriodReviewKind"/> when a person must look at a period, and one
+    /// <see cref="PlannedByEarlierVersionKind"/> or <see cref="PlannedByLaterVersionKind"/> when another planner made the renewal plan. Asked again for every
+    /// delivery, so an earlier delivery's never stays.
+    /// </summary>
+    /// <param name="diagnostics">The run's own.</param>
+    /// <param name="intents">What this delivery did with each intent.</param>
+    /// <param name="renewalInputs">What the executed plan's renewal parts were made from; null when it has none.</param>
+    /// <param name="reviews">The renewal periods this delivery shows (<see cref="PlanExecutionResult.Reviews"/>).</param>
+    /// <param name="truncated">True when the cap left something out: the run then says so (<see cref="RulesRunState.DiagnosticsTruncated"/>).</param>
+    public static IReadOnlyList<RunDiagnostic> WithExecution(
+        IReadOnlyList<RunDiagnostic>? diagnostics, IReadOnlyList<IntentOutcome>? intents, RenewalInputs? renewalInputs, IReadOnlyList<RunDiagnostic>? reviews,
+        out bool truncated)
+    {
+        var plan = (diagnostics ?? [])
+            .Where(d => d.Kind is not (RenewalSupersededKind or RenewalPeriodReviewKind or RenewalInputsReviewKind or PlannedByEarlierVersionKind or PlannedByLaterVersionKind)).ToList();
+        var added = new List<RunDiagnostic>(reviews ?? []);
+        if (intents?.Any(i => i.Code == Execution.Core.ExecutorCodes.RenewalSuperseded) == true)
+            added.Add(new RunDiagnostic(RenewalSupersededKind, RunDiagnosticSeverity.Review));
+        if (intents?.Any(i => i.Code is Execution.Core.ExecutorCodes.PeriodRowUntrusted or Execution.Core.ExecutorCodes.PeriodOutcomeUnknown
+                or Execution.Core.ExecutorCodes.PeriodTaskUnproven or Execution.Core.ExecutorCodes.RenewalInputsNotComparable) == true)
+            added.Add(new RunDiagnostic(RenewalPeriodReviewKind, RunDiagnosticSeverity.Review));
+        if (RenewalInputsReader.PlannerOf(renewalInputs) is not RenewalPlannerAnswer.Same and var planner)
+            added.Add(new RunDiagnostic(
+                planner == RenewalPlannerAnswer.Earlier ? PlannedByEarlierVersionKind : PlannedByLaterVersionKind, RunDiagnosticSeverity.Info));
+        return Capped([.. added, .. plan], out truncated);
+    }
 
     /// <summary>
     /// The status a finished run gets: <see cref="RulesRunStatus.CompletedWithDiagnostics"/> when any diagnostic asks for review,

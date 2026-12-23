@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -756,7 +757,19 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // The status is decided on every diagnostic; what is stored is capped review-first, so the cap never drops a review item for a note.
         state.Diagnostics = RunDiagnostics.Capped(diagnostics, out var truncated);
         state.DiagnosticsTruncated = truncated;
-        var status = RunDiagnostics.StatusOf(diagnostics);
+
+        // 5b. Task 405n: what the plan's renewal parts were made from, on the run before anything is written. Not known now: retried, never executed
+        // without. While the renewal switch is off the comparison decides nothing: the plan is executed, and the run says that its inputs are not recorded.
+        if (RenewalInputsReader.HasRenewalPart(plan))
+        {
+            var inputs = _services.GetRequiredService<RenewalInputsReader>();
+            state.RenewalInputs = await inputs.RecordAsync(
+                plan, content, index.Key.ContentHash, snapshot, action.TypeCode!, baseDate, rightId, ct).ConfigureAwait(false);
+            if (state.RenewalInputs is null && inputs.Decides(FactCaller.ForBackgroundRun()))
+            {
+                return await FailAsync(job, recorder, state, ExecutorCodes.RenewalInputsUnavailable, retryable: true, stopwatch, ct).ConfigureAwait(false);
+            }
+        }
 
         // 6. Hand the plan on. A plan with no intent has nothing to execute.
         if (plan.Intents.Count == 0)
@@ -769,7 +782,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return ended;
         }
 
-        return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
+        return await CompleteAsync(job, recorder, state, stopwatch, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -802,8 +815,6 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             "[RULES-EVAL] run {RunId} (job {JobId}, delivery {DeliveryCount}) executes the stored plan {PlanHash} of release {ReleaseId}.",
             state.RunId, job.JobId, job.DeliveryCount, state.PlanHash, releaseId);
 
-        // The stored diagnostics are capped review-first, so they hold every review item and decide the status as the full list did.
-        var status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
         var officeZones = await OfficeZonesOfReleaseAsync(state.RunId, releaseId, state.ReleaseContentHash, ct).ConfigureAwait(false);
         if (await ExecuteAsync(job, recorder, state, payload, rightId, plan, releaseId, settingsVersion, correlationId, stopwatch, ct, officeZones,
                 resumesStoredPlan: true).ConfigureAwait(false) is { } ended)
@@ -811,7 +822,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             return ended;
         }
 
-        return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
+        return await CompleteAsync(job, recorder, state, stopwatch, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -929,7 +940,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
             result = await executor.ExecuteAsync(new PlanExecutionRequest(
                 // Task 411c R3 (uac-r2 ruling C): the job-verified right (the Action's own), which the executor stamps on every row it creates.
                 runId, payload.ActionEventId, rightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan,
-                FinalDelivery: job.IsFinalDelivery, OfficeZones: officeZones), ct).ConfigureAwait(false);
+                FinalDelivery: job.IsFinalDelivery, OfficeZones: officeZones, RenewalInputs: state.RenewalInputs,
+                Caller: FactCaller.ForBackgroundRun()), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
@@ -941,15 +953,20 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // Task 402: the partial state. Set before the run's status is decided, so a run is never written Failed without every intent's outcome
         // (one guarded write holds both), and a re-drive of it takes up the stored plan (task 405c).
         state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents);
+        state.Diagnostics = RunDiagnostics.WithExecution(state.Diagnostics, result.Intents, state.RenewalInputs, result.Reviews, out var leftOut);
+        state.DiagnosticsTruncated |= leftOut;
         return result.State == PlanExecutionState.Failed
             ? await FailAsync(job, recorder, state, result.Code ?? "rules.exec.failed", retryable: true, stopwatch, ct).ConfigureAwait(false)
             : null;
     }
 
-    /// <summary>Writes the run's terminal status (the plan's) and ends the delivery as a success.</summary>
-    private async Task<JobOutcome> CompleteAsync(JobContract job, RunRecorder recorder, RulesRunState state, RulesRunStatus status, Stopwatch stopwatch, CancellationToken ct)
+    /// <summary>
+    /// Writes the run's terminal status and ends the delivery as a success. The status is the stored diagnostics': they are capped review-first, so they
+    /// hold every review item and decide it as the full list would.
+    /// </summary>
+    private async Task<JobOutcome> CompleteAsync(JobContract job, RunRecorder recorder, RulesRunState state, Stopwatch stopwatch, CancellationToken ct)
     {
-        state.Status = status;
+        state.Status = RunDiagnostics.StatusOf(state.Diagnostics ?? []);
         state.ErrorCode = null;
         if (await recorder.FinishAsync(state, ct).ConfigureAwait(false) == RunWriteOutcome.Written)
         {
@@ -1150,7 +1167,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>The plan does not fit the run record, so a later delivery could not find it: it is not executed and the run fails, never retried.</summary>
     public const string PlanTooLargeCode = "rules.run.plan_too_large";
 
-    private sealed record ActionRow(string? TypeCode, LocalDate? BaseDate, Entity Row);
+    internal sealed record ActionRow(string? TypeCode, LocalDate? BaseDate, Entity Row);
 
     /// <summary>The Action's own right (task 411c R3), or the code of why it has none to trust. Exactly one is set.</summary>
     internal sealed record ActionRight(Guid? RightId, string? Code);
@@ -1203,7 +1220,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// </summary>
     internal static string[] ClaimsEngineReadColumns => [.. Execution.EngineEventColumns.EngineRightReadColumns];
 
-    private static async Task<ActionRow?> ReadActionAsync(IGenericEntityService entities, Guid actionEventId, CancellationToken ct)
+    /// <summary>
+    /// The Action as the run reads it, as the application; null when it is gone. Task 405n's guard reads it again through here before a renewal write.
+    /// </summary>
+    internal static async Task<ActionRow?> ReadActionAsync(IGenericEntityService entities, Guid actionEventId, CancellationToken ct)
     {
         Entity row;
         try

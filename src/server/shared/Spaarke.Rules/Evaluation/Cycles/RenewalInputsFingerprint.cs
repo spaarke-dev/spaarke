@@ -1,9 +1,12 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using NodaTime;
 using NodaTime.Text;
 using Spaarke.Rules.Canonical;
+using Spaarke.Rules.Model;
 
 namespace Spaarke.Rules.Evaluation.Cycles;
 
@@ -190,9 +193,22 @@ public sealed class RenewalFactDecision
     internal static RenewalFactDecision NotAnInput(string because, bool plannerMayRead = false) => new(null, because, plannerMayRead);
 }
 
+/// <summary>A fact a renewal rule reads and the fingerprint does not count (<see cref="RenewalInputsFingerprint.NotCounted"/>). A class: no culture-sensitive PrintMembers.</summary>
+/// <param name="ruleKey">The rule that reads it.</param>
+/// <param name="fact">The fact's name; never its value.</param>
+public sealed class RenewalFactNotCounted(string ruleKey, string fact)
+{
+    /// <summary>The rule that reads it.</summary>
+    public string RuleKey { get; } = ruleKey ?? throw new ArgumentNullException(nameof(ruleKey));
+
+    /// <summary>The fact's name.</summary>
+    public string Fact { get; } = fact ?? throw new ArgumentNullException(nameof(fact));
+}
+
 /// <summary>
 /// A fingerprint of everything that can change the renewal plan of one slot of a right (task 405k; uac-r2 ruling 2026-12-22). Two equal
-/// fingerprints mean the plan would be the same, so a stored plan may be used again and an evaluation that settled nothing is not repeated.
+/// fingerprints mean the inputs are the same; the plan is the same when the planner is too (<see cref="PlannerNumber"/>). Then a stored plan may be
+/// used again and an evaluation that settled nothing is not repeated.
 /// </summary>
 /// <remarks>
 /// <para><b>What counts.</b> <see cref="Facts"/> decides it for every fact of the IP fact contract: an input, or not an input and why. Besides the
@@ -207,7 +223,9 @@ public sealed class RenewalFactDecision
 /// <para><b>Not the Action.</b> The Action a plan was made from (its type, base date and right) is not an input: a right with no Action has a
 /// fingerprint too, and all Actions of one right give the same one. A caller that must know compares the Action beside it.</para>
 /// <para><b>Enforced by</b> <c>RenewalInputsFingerprintTests</c>: a fact in the contract, read by a renewal rule or read by the planner, with no
-/// decision here fails the test; so does a rule that reads a fact decided "not an input", <c>asset.dates.nextRenewal</c> among them.</para>
+/// decision here fails the test; so does a rule that reads a fact decided "not an input", <c>asset.dates.nextRenewal</c> among them. The rules are those
+/// of every committed release and every rule folder. For a release this build's tests did not see, <see cref="NotCounted"/> asks the same question of the
+/// rules as they are used, and a caller treats an answer as "cannot be compared".</para>
 /// <para><b>History that cannot be relied on.</b> The reader states it (<see cref="RenewalHistory.Unreadable"/>, and
 /// <see cref="RenewalFingerprintInput.ParentHistoryUnreadable"/> for the parent's). It is a value of its own: not "no history", and not "not
 /// computed".</para>
@@ -219,13 +237,30 @@ public static class RenewalInputsFingerprint
     /// <summary>The number of hexadecimal digits of a fingerprint.</summary>
     public const int Length = 32;
 
-    // Changing the canonical text changes every stored fingerprint: raise the number when the text changes on purpose.
-    private const string Format = "renewal-inputs/1";
+    /// <summary>
+    /// Which renewal planner this build has. Raised by one whenever the plan of some right can come out differently for the same inputs. A caller stores it
+    /// beside the fingerprint, never inside it: the fingerprint says what the inputs were, this number says which planner made the plan. A plan is the
+    /// same only when both are equal.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Enforced by</b> <c>RenewalPlannerPairTests</c>: the plans of fixed cases have a pinned hash for each number. <b>The limit</b>: a change of
+    /// the planner that none of those cases shows is not caught; whoever makes one adds a case and raises the number.</para>
+    /// <para><b>Not the engine version</b> of a plan (<c>OutcomePlan.EngineVersion</c>): that stamp is the same in every build and does not identify one.</para>
+    /// </remarks>
+    public const int PlannerNumber = 2;
+
+    /// <summary>
+    /// The number of the canonical text a fingerprint is made from; it heads the text. Raised when the text changes, which changes every fingerprint: two
+    /// fingerprints with different numbers cannot be compared at all. A caller stores it beside the fingerprint.
+    /// </summary>
+    public const int TextFormat = 2;
 
     private const string ParentPaidFact = "asset.parent.lastPaidPeriod";
     private const string Below = "asset.renewalInstruction.belowFromPeriod";
     private const string BelowTwice = Below + ".belowFromPeriod";
     private static readonly FactValue Unreadable = FactValue.OfText("UNREADABLE");
+
+    private static readonly Regex FactName = new(@"^(asset|derived|action)\.[A-Za-z0-9_.]+\z", RegexOptions.CultureInvariant);
 
     private const string NotRead = "no renewal rule reads it";
     private const string OwnHistory = "it includes the period's own row, which a run may write; the history of the other periods counts instead";
@@ -276,7 +311,7 @@ public static class RenewalInputsFingerprint
             return RenewalFingerprint.NotComputed(recorded.Fact);
         }
 
-        var text = new StringBuilder(Format).Append('\n');
+        var text = new StringBuilder("renewal-inputs/").Append(TextFormat.ToString(CultureInfo.InvariantCulture)).Append('\n');
         Line(text, "slot", FactValue.OfText(input.Slot));
         Line(text, "releaseContentHash", FactValue.OfText(input.ReleaseContentHash));
         var others = history.Rows?.Where(row => row.Period != input.Period).ToList();
@@ -315,6 +350,70 @@ public static class RenewalInputsFingerprint
         }
 
         return RenewalFingerprint.Of(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..Length]);
+    }
+
+    /// <summary>
+    /// The first fact read by a cycle rule of <paramref name="slot"/> that the fingerprint does not count, with that rule's key; null when all of them count.
+    /// Every rule and version of the slot is asked, <paramref name="plannedBy"/> first: they decide together which one plans a period. An Action's own date
+    /// that a cycle counts from (<c>action.baseDate</c>) is no fact of the right, so it does not count either.
+    /// </summary>
+    /// <param name="rules">The release's rules.</param>
+    /// <param name="slot">The renewal slot.</param>
+    /// <param name="plannedBy">The key of the rule that planned the period.</param>
+    public static RenewalFactNotCounted? NotCounted(IEnumerable<CompiledRule> rules, string slot, string plannedBy)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        foreach (var rule in rules
+                     .Where(rule => rule.Document.RuleType == RuleType.CycleSchedule && string.Equals(rule.Document.Slot, slot, StringComparison.Ordinal))
+                     .OrderBy(rule => string.Equals(rule.Document.RuleKey, plannedBy, StringComparison.Ordinal) ? 0 : 1)
+                     .ThenBy(rule => rule.Document.RuleKey, StringComparer.Ordinal).ThenBy(rule => rule.Document.Version))
+        {
+            if (FactsOf(rule.Document).FirstOrDefault(name => !(Facts.TryGetValue(name, out var decision) && decision.IsInput)) is { } fact)
+            {
+                return new RenewalFactNotCounted(rule.Document.RuleKey, fact);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Every fact <paramref name="rule"/> names, anywhere in it: a match test, the cycle's base, its stop or its governing date. Ordinal order.</summary>
+    public static IReadOnlyCollection<string> FactsOf(RuleDocument rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        using var document = JsonDocument.Parse(CanonicalJson.Serialize(rule));
+        Walk(document.RootElement);
+        return found;
+
+        void Walk(JsonElement value)
+        {
+            switch (value.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    foreach (var member in value.EnumerateObject())
+                    {
+                        Walk(member.Value);
+                    }
+
+                    if (value.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.ValueEquals("actionBaseDate"))
+                    {
+                        found.Add("action.baseDate");
+                    }
+
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var item in value.EnumerateArray())
+                    {
+                        Walk(item);
+                    }
+
+                    break;
+                case JsonValueKind.String when value.GetString() is { } text && FactName.IsMatch(text):
+                    found.Add(text);
+                    break;
+            }
+        }
     }
 
     /// <summary>What the period's writer itself can record on the period it raises is no outcome; every other outcome is a value of its own.</summary>
@@ -385,6 +484,7 @@ public static class RenewalInputsFingerprint
             ["asset.office.st3Code"] = RenewalFactDecision.Input(FactKind.Text),
             ["asset.ipType"] = RenewalFactDecision.Input(FactKind.Text),
             ["asset.filingType.code"] = RenewalFactDecision.Input(FactKind.Text),
+            ["asset.filingType.routeCode"] = RenewalFactDecision.Input(FactKind.Text),
             ["asset.entitySize"] = RenewalFactDecision.Input(FactKind.Text),
 
             // Where the right is: the start stages, and whether it is open at all.
@@ -394,6 +494,8 @@ public static class RenewalInputsFingerprint
             // The dates a cycle counts from.
             ["asset.dates.grant"] = RenewalFactDecision.Input(FactKind.Date),
             ["asset.dates.registration"] = RenewalFactDecision.Input(FactKind.Date),
+            ["asset.dates.filing"] = RenewalFactDecision.Input(FactKind.Date),
+            ["asset.dates.earliestPriority"] = RenewalFactDecision.Input(FactKind.Date),
 
             // The parent, where a rule reads it (reissues count from the original patent and its paid fees).
             ["asset.parent.dates.grant"] = RenewalFactDecision.Input(FactKind.Date),
@@ -444,9 +546,7 @@ public static class RenewalInputsFingerprint
             "asset.classes",
             "asset.dates.allowance",
             "asset.dates.designation",
-            "asset.dates.earliestPriority",
             "asset.dates.expiry",
-            "asset.dates.filing",
             "asset.dates.nationalPhaseEntry",
             "asset.dates.publication",
             "asset.designItems",
@@ -457,7 +557,6 @@ public static class RenewalInputsFingerprint
             "asset.family.id",
             "asset.filingType.filingKindCode",
             "asset.filingType.id",
-            "asset.filingType.routeCode",
             "asset.filingType.subtypeCode",
             "asset.kindOfMark",
             "asset.language",
