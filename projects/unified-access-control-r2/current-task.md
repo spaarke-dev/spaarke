@@ -23,11 +23,11 @@
 2. **Rules 405c with IP PeriodStanding**, 37fcbddfa0 (contains IP 52ed27911a; export `r405cc`, `r405c-rules.diff`, `r405c-ip.diff`): two passes on this one head; start with DoNotRenewExecutionTests.RealStanding.cs.
 3. **Rules 412 #4480**, 2a12e73c7d, base 6cca022eba (export `r4480`, `r4480.diff`): two passes (job logs read, clean). Look at the notice-group guard, the not-yet-live table list, the resolver merge.
 4. **ebilling #4470**, d61a28b55f (export `r4470`): one pass, incl. H11c, the workflow line, and Write on the Procedure when adding a version.
-5. **Rules 405k**, 37fcbddfa0..c4406fc40d (`r405k.diff`, export still to make): one pass after 405c. Look at: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the two lower instruction levels in the fingerprint.
+5. **Rules 405k**, 37fcbddfa0..c4406fc40d (`r405k.diff`, export still to make): one pass after 405c. Look at: a passed due Task leaving the period to its grace Task; contradicts_payment; a mismatched seal; the two lower instruction levels in the fingerprint. Also check the 405k fixtures of #4487 against c4406fc40d.
 6. **IP W3 expected row state**, 37fcbddfa0..11370648dc on `ip-r1/renewal-row-state` (`rrowstate.diff`, export still to make): read by me, no objection; one pass after 405c, beside 405k. Look at a create that committed but lost its answer on the final delivery, and the handler read failure. Result to local_81160a7a.
 7. **Rules 405i**, 37fcbddfa0..4ac972c75b (`r405i.diff`): source read, no objection; one pass after 405c, same agent as 405k. Not urgent.
-8. **Rules 405f** (coming): one pass after 405k and 405i. **Second reader PR #4490: AGREE at 7893315c85** (read by me) once its job logs are clean and #4487 has its AGREE; build 97 needs both. 405b part 2: coming.
-- Rules reader build #4487 (7f1789af87): the one pass is RUNNING. Result to local_4d54f7e0.
+8. **Rules 405f** (coming): one pass after 405k and 405i. **Second reader PR #4490: AGREE at 7893315c85** (read by me) once its job logs are clean. **#4487: AGREE at 7f1789af87.** Merge #4487 then #4490 on the owner go in their session; build 97 needs both. 405b part 2: coming.
+- Rules 405c with IP PeriodStanding, 37fcbddfa0, pass 1 (production code): RUNNING. Hold for pass 2; both to local_4d54f7e0, IP part also to local_81160a7a.
 - **CI WARNING:** the "Full Unit Tests (Debug)" jobs are ADVISORY: they show SUCCESS even when tests fail (seen on #4460). Read each job LOG for "Failed!" before any CI claim. Logs read and clean: #4463, #4480, #4443, #4437; only #4460 fails.
 
 ## Waiting for a peer (I check only the fix diff)
