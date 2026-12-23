@@ -33,8 +33,8 @@ public sealed record RateRow(
     decimal? RackRate);
 
 /// <summary>A timekeeper or classification whose Published rates disagree, and the first day they do.</summary>
-/// <param name="RateId">One of its rates, whose name says who or what the rate is for.</param>
-/// <param name="CardIds">The cards holding its rates.</param>
+/// <param name="RateId">One of its rates in force that day, whose name says who or what the rate is for.</param>
+/// <param name="CardIds">The cards holding its rates in force that day.</param>
 public sealed record RateConflict(Guid? TimekeeperId, int? Classification, DateOnly From, Guid RateId, IReadOnlyList<Guid> CardIds);
 
 /// <summary>The answer of <see cref="RateCardResolver.CheckVersion"/>.</summary>
@@ -129,7 +129,10 @@ public static class RateCardResolver
     /// </summary>
     /// <remarks>Asked per timekeeper and per classification, on the first day and on each day a card or rate starts. Those days are enough: two rates
     /// that are both in force on some day are both in force on the later of their starts (or on the first day).</remarks>
-    public static VersionRateCheck CheckVersion(IReadOnlyList<RateRow> rows, Guid firmId, Guid versionId, DateOnly firstDay, DateOnly lastDay)
+    /// <param name="ofCard">Only the conflicts this card has a part in: a rate of it applies on that day and differs from another in force. The
+    /// conflict then names that card's rate and the cards in force that day.</param>
+    public static VersionRateCheck CheckVersion(
+        IReadOnlyList<RateRow> rows, Guid firmId, Guid versionId, DateOnly firstDay, DateOnly lastDay, Guid? ofCard = null)
     {
         ArgumentNullException.ThrowIfNull(rows);
         var chosen = new Dictionary<Guid, ProcedureRank> { [versionId] = default };
@@ -148,8 +151,15 @@ public static class RateCardResolver
                 anyRate |= status != RateResolutionStatus.NotFound;
                 if (status == RateResolutionStatus.Ambiguous)
                 {
+                    var inForce = ofKey.Where(r => Applies(r, firmId, chosen, day, out _)).ToList();
+                    var named = ofCard is null ? inForce[0] : inForce.FirstOrDefault(r => r.CardId == ofCard);
+                    if (named is null)
+                    {
+                        continue; // a disagreement among other cards; a later day may bring this card in
+                    }
+
                     conflicts.Add(new RateConflict(
-                        group.Key.TimekeeperId, group.Key.Classification, day, ofKey[0].RateId, ofKey.Select(r => r.CardId).Distinct().ToArray()));
+                        group.Key.TimekeeperId, group.Key.Classification, day, named.RateId, inForce.Select(r => r.CardId).Distinct().ToArray()));
                     break; // the first day is enough to name it
                 }
             }

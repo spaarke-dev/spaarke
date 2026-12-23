@@ -15,6 +15,7 @@ import {
   CODE_DRAFTING_IN_PROGRESS,
   CODE_DRAFTING_STATE_UNKNOWN,
   CODE_PUBLISH_INVALID,
+  CODE_FILE_STORE_NOT_CONFIGURED,
   CODE_RATE_IMPORT_FAILED,
   CODES_RATES_UNKNOWN,
   CODE_RULESET_MISSING,
@@ -133,7 +134,9 @@ export const UNKNOWN_OUTCOME_KINDS: ReadonlySet<WriteKind> = new Set<WriteKind>(
 ]);
 
 /** Server refusals answered 5xx that say nothing was written: shown as returned, not as an unknown outcome. */
-const NOTHING_WRITTEN_CODES: ReadonlySet<string> = new Set<string>([CODE_DRAFTING_STATE_UNKNOWN, CODE_RATE_IMPORT_FAILED, ...CODES_RATES_UNKNOWN]);
+const NOTHING_WRITTEN_CODES: ReadonlySet<string> = new Set<string>([
+  CODE_DRAFTING_STATE_UNKNOWN, CODE_RATE_IMPORT_FAILED, CODE_FILE_STORE_NOT_CONFIGURED, ...CODES_RATES_UNKNOWN,
+]);
 
 export interface FailureDecision {
   /** Reload the Procedure from `GET /procedures/{id}` (then say what changed). */

@@ -101,15 +101,17 @@ public sealed class RateCardOutcome<T> where T : class
 /// overlap rule against the rows as they are now; publish is the one place that sets <c>Published</c>. Nothing is in force before it.</para>
 /// <para><b>Source workbook (task 116, model 7.2 and 12).</b> Stored as the Procedure Version's source file through
 /// <see cref="StoredFileService.ReplaceForCallerAsync"/> (step 0, the caller's own right to change the version, the owner, then the earlier source file
-/// Removed), AFTER the card, its rates and the timekeepers. A refused or failed file write removes the rows this import created. The card
+/// Removed), AFTER the card, its rates and the timekeepers, and before the card names its version. A refused or failed file write removes the rows this import created. The card
 /// has no source-document lookup; its workbook is the version's file.</para>
 /// <para><b>Keyed to a Procedure Version (085, EB-D-148, D-120).</b> A card belongs to a Procedure Version, not to a core record: the import
 /// takes <c>procedureVersionId</c>, requires that version to be a Draft of a Rate card Procedure (400
 /// <c>ratecard.procedure_version_invalid</c>), and sets <c>sprk_procedureversion</c> and <c>sprk_firm</c> from it. The card has no core-record
 /// lookup and no scope column. <see cref="PlanCopyForwardAsync"/> starts the next version's card as a copy of the previous one.</para>
-/// <para><b>All or nothing.</b> Every row is validated before the first write. The writes are sequential (the shared Dataverse client has
-/// no transactional create), so a failure part-way deletes what this call created, in reverse order, and the original failure is rethrown.
-/// A crash between a create and its compensation can leave Draft rows; none is in force.</para>
+/// <para><b>All or nothing.</b> Every row is validated before the first write. The writes are sequential (a workbook may hold more rates than
+/// one transaction takes). <b>The card names its Procedure Version LAST</b> (#4465, uac-r2): until every rate and the workbook are stored it
+/// belongs to no version, and a card without a version is not listed, published, deleted or used by billing. A failure part-way removes what
+/// this call created (<see cref="CompensateAsync"/>). An import that dies in between leaves a Draft card with no version and Pending
+/// timekeepers: in force nowhere, not shown on the Procedures page; a system administrator deletes the card.</para>
 /// <para><b>Ownership.</b> Rows are created by the application, so each is assigned to the owner team resolved through
 /// <see cref="IRecordOwnershipResolver"/> with NO parents (a card is reusable, not a core record's child: the caller's business-unit team);
 /// an unresolved owner refuses before anything is written.</para>
@@ -138,6 +140,7 @@ public class RateCardImportService
     internal const string CodeDeleteFailed = "ratecard.delete_failed";
     internal const string CodeOverlap = "ratecard.publish_invalid";
     internal const string CodeImportFailed = "ratecard.import_failed";
+    internal const string CodeImportUnknown = "ratecard.import_unknown";
     internal const string CodeProcedureVersionInvalid = "ratecard.procedure_version_invalid";
     internal const string CodeResultTruncated = "ratecard.result_truncated";
 
@@ -260,7 +263,8 @@ public class RateCardImportService
         RateCardImportRequest request, Guid firmId, byte[] workbook, ValidatedWorkbook validated,
         ImportLookups lookups, RecordOwnerResolution owner, CancellationToken ct)
     {
-        var created = new List<(string Entity, Guid Id)>();
+        var created = new CreatedRows();
+        var fileStored = false;
 
         try
         {
@@ -296,17 +300,16 @@ public class RateCardImportService
 
                 owner.ApplyTo(row);
                 var id = await _entities.CreateAsync(row, ct);
-                created.Add((TimekeeperEntity, id));
+                created.TimekeeperIds.Add(id);
                 timekeeperIds[NormalizeName(tk.Name)] = id;
                 createdTimekeepers++;
             }
 
-            // 2. The Draft card, then its rates (children: deleting the card deletes them).
+            // 2. The Draft card, then its rates (children: deleting the card deletes them). It names no version yet (step 4).
             var card = new Entity(RateCardEntity)
             {
                 ["sprk_name"] = request.Name,
                 ["sprk_firm"] = new EntityReference(FirmEntity, firmId),
-                ["sprk_procedureversion"] = new EntityReference(ProcedureEntity.VersionEntity, request.ProcedureVersionId),
                 ["sprk_effectivefrom"] = ToDate(validated.Rates.Min(r => r.From)),
                 ["statecode"] = new OptionSetValue(0),
                 ["statuscode"] = new OptionSetValue(CardDraft),
@@ -318,7 +321,7 @@ public class RateCardImportService
 
             owner.ApplyTo(card);
             var cardId = await _entities.CreateAsync(card, ct);
-            created.Add((RateCardEntity, cardId));
+            created.CardId = cardId;
 
             foreach (var rate in validated.Rates)
             {
@@ -346,10 +349,10 @@ public class RateCardImportService
                 }
 
                 owner.ApplyTo(row);
-                created.Add((RateEntity, await _entities.CreateAsync(row, ct)));
+                await _entities.CreateAsync(row, ct);
             }
 
-            // 3. The workbook, as the version's source file (task 116), last: a refusal or a fault removes the rows above. The replace makes
+            // 3. The workbook, as the version's source file (task 116): a refusal or a fault removes the rows above. The replace makes
             // it Servable before the version's earlier source file is set Removed. Fix round 1: once Servable, the version is re-read (the
             // version-file route's re-check, through the same method); a version no longer a Draft withdraws the new file and refuses, and
             // the refusal removes the rows above. After the file is Servable nothing here observes the request token, so a cancelled request
@@ -368,10 +371,17 @@ public class RateCardImportService
             if (!stored.IsCreated)
             {
                 _logger.LogWarning("Rate card import: the file store refused the workbook ({Code}); removing the {Written} rows it created",
-                    stored.RefusalCode, created.Count);
+                    stored.RefusalCode, 1 + validated.Rates.Count + createdTimekeepers);
                 await CompensateAsync(created);
                 return RateCardOutcome<RateCardImportResult>.FileRefused(stored);
             }
+
+            // 4. The card's version, LAST: from here it is listed, and can be published or deleted, whole.
+            fileStored = true;
+            await _entities.UpdateAsync(RateCardEntity, cardId, new Dictionary<string, object>
+            {
+                ["sprk_procedureversion"] = new EntityReference(ProcedureEntity.VersionEntity, request.ProcedureVersionId),
+            }, CancellationToken.None);
 
             _logger.LogInformation(
                 "Rate card {RateCardId} imported as Draft: {Rates} rates, {Created} timekeepers created, {Reused} reused, source file {FileId}",
@@ -385,36 +395,92 @@ public class RateCardImportService
             // The client went away mid-import: the half-written rows must not outlive the request. (A timeout surfaces as an
             // OperationCanceledException too, with the token NOT cancelled: it falls to the catch below, which also cleans up and answers
             // ratecard.import_failed.) The file store withdraws its own file when its write does not complete.
-            _logger.LogWarning("Rate card import cancelled after {Written} writes; removing what it created", created.Count);
+            _logger.LogWarning("Rate card import cancelled; removing what it created (card {RateCardId})", created.CardId);
             await CompensateAsync(created);
             throw;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Rate card import failed after {Written} writes; removing what it created", created.Count);
-            await CompensateAsync(created);
+            _logger.LogError(ex, "Rate card import failed; removing what it created (card {RateCardId})", created.CardId);
+            var removed = await CompensateAsync(created);
+            if (!removed)
+            {
+                return RateCardOutcome<RateCardImportResult>.Refused(
+                    StatusCodes.Status500InternalServerError, CodeImportUnknown,
+                    "The import did not finish, and it could not be confirmed that nothing is left of it. Reload the Procedure and check its rates before you import again.");
+            }
+
             return RateCardOutcome<RateCardImportResult>.Refused(
                 StatusCodes.Status500InternalServerError, CodeImportFailed,
-                "The rate card could not be imported and nothing was saved. Try again; if it keeps failing, contact support.");
+                fileStored
+                    ? "The rates could not be imported. The workbook was stored as the version's file, but no rates were saved. Import it again; if it keeps failing, contact support."
+                    : "The rate card could not be imported and nothing was saved. Try again; if it keeps failing, contact support.");
         }
     }
 
-    /// <summary>Best effort, reverse order, own token: a failed compensation is logged and never masks the original failure.</summary>
-    private async Task CompensateAsync(List<(string Entity, Guid Id)> created)
+    /// <summary>What an import has created so far. The rates go with the card (parental cascade).</summary>
+    private sealed class CreatedRows
     {
-        for (var i = created.Count - 1; i >= 0; i--)
+        public Guid? CardId { get; set; }
+        public List<Guid> TimekeeperIds { get; } = new();
+    }
+
+    /// <summary>
+    /// Removes what a failed import created, on its own token: the card first (its rates cascade), on its row version and only when it is not
+    /// Published, then the timekeepers it made. A card that is Published, changed meanwhile or cannot be deleted is kept, and the clean-up stops there, because its
+    /// rates name those timekeepers. A failed clean-up is logged and never masks the original failure.
+    /// </summary>
+    /// <returns>True when the card is gone.</returns>
+    private async Task<bool> CompensateAsync(CreatedRows created)
+    {
+        if (created.CardId is { } cardId)
         {
             try
             {
-                await _entities.DeleteAsync(created[i].Entity, created[i].Id, CancellationToken.None);
+                var card = (await _entities.RetrieveMultipleAsync(new QueryExpression(RateCardEntity)
+                {
+                    ColumnSet = new ColumnSet("statuscode", "versionnumber"),
+                    Criteria = { Conditions = { new ConditionExpression("sprk_ratecardid", ConditionOperator.Equal, cardId) } },
+                    TopCount = 1,
+                }, CancellationToken.None)).Entities.FirstOrDefault();
+                if (card is not null)
+                {
+                    if (card.GetAttributeValue<OptionSetValue>("statuscode")?.Value != CardDraft || RowVersionOf(card) is not { Length: > 0 } rowVersion)
+                    {
+                        _logger.LogError("Rate card import cleanup kept card {RateCardId}: it is no longer a Draft, or was read without a row version", cardId);
+                        return false;
+                    }
+
+                    await _entities.ExecuteTransactionAsync(new OrganizationRequest[] { DeleteOnRowVersion(cardId, rowVersion) }, CancellationToken.None);
+                }
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Rate card import cleanup could not delete {Entity} {Id}; it is a Draft row and in force nowhere",
-                    created[i].Entity, created[i].Id);
+                _logger.LogError(ex, "Rate card import cleanup could not delete card {RateCardId}; it and its timekeepers are left as they are", cardId);
+                return false;
             }
         }
+
+        foreach (var id in Enumerable.Reverse(created.TimekeeperIds))
+        {
+            try
+            {
+                await _entities.DeleteAsync(TimekeeperEntity, id, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Rate card import cleanup could not delete timekeeper {TimekeeperId}; it is Pending", id);
+            }
+        }
+
+        return true;
     }
+
+    private static DeleteRequest DeleteOnRowVersion(Guid cardId, string rowVersion) => new()
+    {
+        Target = new EntityReference(RateCardEntity, cardId) { RowVersion = rowVersion },
+        ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
+    };
 
     /// <summary>The owner question for a rate card (and the cards copied forward): no parents (085), the caller's business-unit team.</summary>
     internal static RecordOwnershipContext CardOwnerContext(Guid? callerObjectId) =>
@@ -684,7 +750,7 @@ public class RateCardImportService
             try
             {
                 conflict = await FindConflictWithPublishedAsync(card, firm, expectedVersionId, rateRows.Entities, ct);
-                rateName = conflict is null ? null : await RateNameAsync(_entities, conflict.RateId, ct);
+                rateName = conflict is null ? null : rateRows.Entities.First(r => r.Id == conflict.RateId).GetAttributeValue<string>("sprk_name");
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -765,7 +831,8 @@ public class RateCardImportService
     /// <summary>
     /// ISS-083: the first timekeeper or classification for which this Draft card, once Published, would make billing answer Ambiguous with the
     /// version's other Published cards (<see cref="Resolution.RateCardResolver.CheckVersion"/>, billing's own rule); null when there is none.
-    /// Refused here because a Published card cannot be withdrawn, so a conflict would leave the version unusable.
+    /// Refused here because a Published card cannot be withdrawn, so a conflict would leave the version unusable. A conflict between two cards that
+    /// are already Published is not this card's and is passed over; <see cref="RateConflict.RateId"/> is this card's own rate.
     /// </summary>
     private async Task<RateConflict?> FindConflictWithPublishedAsync(
         Entity card, Guid firmId, Guid versionId, IEnumerable<Entity> rates, CancellationToken ct)
@@ -783,7 +850,7 @@ public class RateCardImportService
             RateActive: true, Day(r.GetAttributeValue<DateTime?>("sprk_effectivefrom")), Day(r.GetAttributeValue<DateTime?>("sprk_effectiveto")),
             r.GetAttributeValue<EntityReference>("sprk_timekeeper")?.Id, r.GetAttributeValue<OptionSetValue>("sprk_classification")?.Value,
             r.GetAttributeValue<Money>("sprk_approvedrate")?.Value, RackRate: null));
-        return RateCardResolver.CheckVersion(published.Concat(own).ToList(), firmId, versionId, FirstDay, LastDay).Conflicts.FirstOrDefault();
+        return RateCardResolver.CheckVersion(published.Concat(own).ToList(), firmId, versionId, FirstDay, LastDay, card.Id).Conflicts.FirstOrDefault();
     }
 
     /// <summary>A rate's name (who or what it is for), for a refusal that points at it; null when the rate is gone.</summary>
@@ -854,14 +921,7 @@ public class RateCardImportService
         ct.ThrowIfCancellationRequested(); // the last point at which the caller going away stops the delete
         try
         {
-            await _entities.ExecuteTransactionAsync(new OrganizationRequest[]
-            {
-                new DeleteRequest
-                {
-                    Target = new EntityReference(RateCardEntity, rateCardId) { RowVersion = rowVersion },
-                    ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches,
-                },
-            }, CancellationToken.None);
+            await _entities.ExecuteTransactionAsync(new OrganizationRequest[] { DeleteOnRowVersion(rateCardId, rowVersion) }, CancellationToken.None);
         }
         catch (Exception ex) when (ex is System.Data.DBConcurrencyException || Signals.SignalWriter.IsConcurrencyVersionMismatch(ex))
         {

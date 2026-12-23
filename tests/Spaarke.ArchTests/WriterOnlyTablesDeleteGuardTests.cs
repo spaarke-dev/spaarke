@@ -96,7 +96,7 @@ public class WriterOnlyTablesDeleteGuardTests
             + "ADR-002: no plugin cleans up after a core-record delete, so the BFF's scheduled sweep does; uac-r2 core-record-delete design §14 "
             + "(projects/unified-access-control-r2/notes/core-record-delete-design.md) assigns this delete to ebilling's O-17 sweep."),
         (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "CompensateAsync",
-            "Rolls back rate-card rows this import just created; the tables are the import's own."),
+            "Removes the Pending sprk_timekeeper rows (TimekeeperEntity) a failed import just created; its card goes through DeleteOnRowVersion below."),
         (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "CreateDraftRuleAsync",
             "Rolls back the rule rows it just created; fixed finance tables."),
         (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "DeleteIfPresentAsync",
@@ -119,9 +119,10 @@ public class WriterOnlyTablesDeleteGuardTests
     /// </summary>
     private static readonly IReadOnlyList<(Type Type, string Method, string Reason)> TransactionDeletes = new[]
     {
-        (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "DeleteDraftAsync",
-            "Removes ONE Draft sprk_ratecard (RateCardEntity) a billing administrator no longer needs, on the row version it was read as a Draft with "
-            + "(owner decision 2026-12-23; uac-r2 agreed 2026-12-23). A Published card is refused; the only rows that go with it are its rates."),
+        (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "DeleteOnRowVersion",
+            "Removes ONE Draft sprk_ratecard (RateCardEntity), on the row version it was read as a Draft with; its rates go with it. Private helper of "
+            + "DeleteDraftAsync (a card a billing administrator no longer needs; owner decision and uac-r2 2026-12-23) and of CompensateAsync (the card a "
+            + "failed import just created; uac-r2 F1 2026-12-23). Both refuse a card that is not a Draft."),
         (typeof(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureAssignmentService), "RemoveAsync",
             "Removes one sprk_procedureassignment row (AssignmentTable): the override taken off a record, in the transaction that records the decision."),
         (typeof(Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate), "CompensateAsync",

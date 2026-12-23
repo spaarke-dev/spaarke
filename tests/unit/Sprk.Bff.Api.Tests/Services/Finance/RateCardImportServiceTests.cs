@@ -115,8 +115,25 @@ public sealed class RateCardImportServiceTests
                 })
                 .Returns(Task.CompletedTask);
             Entities.Setup(e => e.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-                .Callback((string entity, Guid id, Dictionary<string, object> fields, CancellationToken _) => Updated.Add((entity, id, fields)))
-                .Returns(Task.CompletedTask);
+                .Returns((string entity, Guid id, Dictionary<string, object> fields, CancellationToken token) =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (UpdateIsLost)
+                    {
+                        throw new TimeoutException("simulated: the update did not reach Dataverse");
+                    }
+
+                    Updated.Add((entity, id, fields));
+                    var row = Rows[entity].Single(r => r.Id == id);
+                    foreach (var (column, value) in fields)
+                    {
+                        row[column] = value;
+                    }
+
+                    row.RowVersion += "1";
+                    AfterUpdate?.Invoke(row);
+                    return Task.CompletedTask;
+                });
             Entities.Setup(e => e.UpdateIfRowVersionMatchesAsync(
                     It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Returns((string entity, Guid id, string rowVersion, Dictionary<string, object> fields, CancellationToken _) =>
@@ -135,6 +152,26 @@ public sealed class RateCardImportServiceTests
                 .Returns((IReadOnlyList<Microsoft.Xrm.Sdk.OrganizationRequest> requests, CancellationToken _) =>
                 {
                     BeforeConditionalUpdate?.Invoke();
+                    if (requests is [Microsoft.Xrm.Sdk.Messages.DeleteRequest delete])
+                    {
+                        var (table, id) = (delete.Target.LogicalName, delete.Target.Id);
+                        if (delete.ConcurrencyBehavior != Microsoft.Xrm.Sdk.ConcurrencyBehavior.IfRowVersionMatches
+                            || Rows[table].Single(r => r.Id == id).RowVersion != delete.Target.RowVersion)
+                        {
+                            throw new System.Data.DBConcurrencyException("simulated row version mismatch: nothing applied");
+                        }
+
+                        Deleted.Add((table, id));
+                        Rows[table].RemoveAll(r => r.Id == id);
+                        foreach (var rate in (Rows.GetValueOrDefault("sprk_ratecardrate") ?? []).Where(r => r.GetAttributeValue<EntityReference>("sprk_ratecard")?.Id == id).ToList())
+                        {
+                            Deleted.Add((rate.LogicalName, rate.Id)); // parental cascade
+                            Rows[rate.LogicalName].Remove(rate);
+                        }
+
+                        return Task.CompletedTask;
+                    }
+
                     var updates = requests.Cast<Microsoft.Xrm.Sdk.Messages.UpdateRequest>().ToList();
                     if (updates.Any(u => u.ConcurrencyBehavior != Microsoft.Xrm.Sdk.ConcurrencyBehavior.IfRowVersionMatches
                         || Rows[u.Target.LogicalName].Single(r => r.Id == u.Target.Id).RowVersion != u.Target.RowVersion))
@@ -162,6 +199,12 @@ public sealed class RateCardImportServiceTests
 
         public RateCardImportService Service() => new(
             Entities.Object, Files.Service, Ownership.Object, Mock.Of<ILogger<RateCardImportService>>());
+
+        /// <summary>A plain update faults and changes nothing.</summary>
+        public bool UpdateIsLost;
+
+        /// <summary>Runs after a plain update was applied: what happens before its answer arrives.</summary>
+        public Action<Entity>? AfterUpdate;
 
         /// <summary>Runs just before a conditional write: what another person does to the row in between.</summary>
         public Action? BeforeConditionalUpdate;
@@ -424,7 +467,8 @@ public sealed class RateCardImportServiceTests
         byClassification.GetAttributeValue<OptionSetValue>("sprk_classification").Value.Should().Be(100000004); // Paralegal
         byClassification.Contains("sprk_timekeeper").Should().BeFalse();
 
-        h.Updated.Should().BeEmpty("import never moves anything to Published or Approved");
+        h.Updated.Should().ContainSingle("the card's version is written last; import never moves anything to Published or Approved")
+            .Which.Fields.Keys.Should().Equal("sprk_procedureversion");
         h.BulkUpdated.Should().BeEmpty();
     }
 
@@ -953,11 +997,75 @@ public sealed class RateCardImportServiceTests
         outcome.StatusCode.Should().Be(500);
         h.Created.Count.Should().Be(2 + 1 + 1, "two timekeepers, the card and the first rate had been written");
         h.Deleted.Select(d => d.Id).Should().BeEquivalentTo(h.Created.Select(e => e.Id));
-        h.Deleted.First().Entity.Should().Be("sprk_ratecardrate", "cleanup runs in reverse order");
+        h.Deleted.First().Entity.Should().Be("sprk_ratecard", "the card goes first, on its row version; its rates cascade");
         h.Files.Dataverse.Writes.Should().Be(0, "the file is written last, so a row failure stores none");
         h.Files.Gateway.Names.Should().BeEmpty();
         h.Rows["sprk_ratecard"].Should().BeEmpty();
         h.Rows["sprk_timekeeper"].Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4465 must-fire (uac-r2 F1): the card names its version only when every rate and the workbook are stored")]
+    public async Task Import_LinksTheCardToItsVersionLast()
+    {
+        var h = new Harness();
+        var linkedEarly = new List<string>();
+        void Look(string when)
+        {
+            if (h.Rows.GetValueOrDefault("sprk_ratecard")?.Any(c => c.Contains("sprk_procedureversion")) == true) linkedEarly.Add(when);
+        }
+
+        h.FailCreateWhen = e =>
+        {
+            Look(e.LogicalName);
+            return false;
+        };
+        h.Files.Gateway.BeforeOp = (op, _) => Look("file");
+
+        var outcome = await h.Service().ImportAsync(Request(), ValidWorkbook(), default);
+
+        outcome.Kind.Should().Be(RateCardOutcomeKind.Done);
+        linkedEarly.Should().BeEmpty();
+        h.Rows["sprk_ratecard"].Single().GetAttributeValue<EntityReference>("sprk_procedureversion").Id.Should().Be(VersionId);
+    }
+
+    [Fact(DisplayName = "#4465: when the last write is lost, the rows are removed and the answer says the workbook was stored")]
+    public async Task Import_WhenTheLinkIsLost_RemovesTheRows_AndSaysTheWorkbookIsStored()
+    {
+        var h = new Harness { UpdateIsLost = true };
+
+        var outcome = await h.Service().ImportAsync(Request(), ValidWorkbook(), default);
+
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportFailed);
+        outcome.Detail.Should().Contain("workbook was stored").And.NotContain("nothing was saved");
+        h.Rows["sprk_ratecard"].Should().BeEmpty();
+        h.Rows["sprk_ratecardrate"].Should().BeEmpty();
+        h.Rows["sprk_timekeeper"].Should().BeEmpty();
+        h.FilesWith(StoredFileStatus.Servable).Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "#4465 must-fire (uac-r2 F1): the clean-up never deletes a card that was published or changed meanwhile, nor its timekeepers; the answer does not say nothing was saved")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Import_TheCleanUp_KeepsACardSomeoneElseChanged(bool published)
+    {
+        var h = new Harness();
+        h.AfterUpdate = card =>
+        {
+            // The link landed but its answer did not, and someone else got to the card.
+            if (published) card["statuscode"] = new OptionSetValue(RateCardImportService.CardPublished);
+            else h.BeforeConditionalUpdate = () => card.RowVersion += "9"; // after the clean-up read it
+            throw new TimeoutException("simulated: no answer");
+        };
+
+        var outcome = await h.Service().ImportAsync(Request(), ValidWorkbook(), default);
+
+        outcome.StatusCode.Should().Be(500);
+        outcome.ErrorCode.Should().Be(RateCardImportService.CodeImportUnknown);
+        outcome.Detail.Should().NotContain("nothing was saved");
+        h.Deleted.Should().BeEmpty();
+        h.Rows["sprk_ratecard"].Should().ContainSingle();
+        h.Rows["sprk_ratecardrate"].Should().HaveCount(3);
+        h.Rows["sprk_timekeeper"].Should().HaveCount(2);
     }
 
     [Fact]

@@ -108,7 +108,7 @@ public sealed class RateCardImportRosterRenewalAndPublishChunkingTests
         created.Id.Should().NotBe(jane2026.Id);
         h.Created.Single(e => e.LogicalName == "sprk_ratecardrate")
             .GetAttributeValue<EntityReference>("sprk_timekeeper").Id.Should().Be(created.Id, "the 2027 rate belongs to the 2027 row");
-        h.Updated.Should().BeEmpty("the stored 2026 row is left alone");
+        h.Updated.Should().NotContain(u => u.Entity == "sprk_timekeeper", "the stored 2026 row is left alone");
     }
 
     [Fact]

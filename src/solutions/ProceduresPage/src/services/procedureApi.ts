@@ -293,6 +293,8 @@ export const CODE_ALREADY_DRAFTED = 'ruleset.already_drafted';
 export const CODE_DRAFTING_IN_PROGRESS = 'ruleset.drafting_in_progress';
 export const CODE_DRAFTING_STATE_UNKNOWN = 'ruleset.drafting_state_unknown';
 export const CODE_RATE_IMPORT_FAILED = 'ratecard.import_failed';
+/** 503 of a rate import (and a file upload) in an environment without a file store: refused before anything is written. */
+export const CODE_FILE_STORE_NOT_CONFIGURED = 'stored_file.store_not_configured';
 /** 503 of the version's and a rate card's publish: the published rates could not be read, so nothing was published. */
 export const CODES_RATES_UNKNOWN = ['procedure.rates_unknown', 'ratecard.rates_unknown'] as const;
 

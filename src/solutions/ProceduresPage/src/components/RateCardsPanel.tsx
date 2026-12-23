@@ -88,12 +88,12 @@ export const RateCardsPanel: React.FC<RateCardsPanelProps> = ({ view, access, dr
                   <StatusBadge label={card.status} tone={card.status === 'Published' ? 'success' : 'neutral'} />
                   <Text className={s.muted}>{windowText(card)}</Text>
                   {c.publish && (
-                    <Button size="small" appearance="primary" disabled={busy} onClick={() => onPublish(card)} data-testid={`publish-rates-${card.id}`}>
+                    <Button size="small" appearance="primary" disabled={busy} onClick={() => onPublish(card)} aria-label={`Publish rates: ${rateCardName(card)}`} data-testid={`publish-rates-${card.id}`}>
                       Publish rates
                     </Button>
                   )}
                   {c.remove && (
-                    <Button size="small" disabled={busy} onClick={() => onDelete(card)} data-testid={`delete-rates-${card.id}`}>
+                    <Button size="small" disabled={busy} onClick={() => onDelete(card)} aria-label={`Delete draft: ${rateCardName(card)}`} data-testid={`delete-rates-${card.id}`}>
                       Delete draft
                     </Button>
                   )}

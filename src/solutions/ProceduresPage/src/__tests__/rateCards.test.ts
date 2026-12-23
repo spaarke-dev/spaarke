@@ -424,6 +424,15 @@ describe('refused rate writes and version publishes', () => {
     expect(d.notice.lines).toEqual([]);
   });
 
+  it('an import refused for want of a file store wrote nothing; one the server could not confirm says so', () => {
+    const refused = afterWriteFailure('importRates', failureOf(503, 'stored_file.store_not_configured', 'No file store.'));
+    expect(refused.notice.title).toBe('The rates were not imported');
+    expect(refused.notice.lines).toEqual([]);
+    const unknown = afterWriteFailure('importRates', failureOf(500, 'ratecard.import_unknown', 'Check the rates.'));
+    expect(unknown.notice.title).toBe('Whether the rates were imported is not known');
+    expect(unknown.reload).toBe(true);
+  });
+
   it('a refused workbook keeps the import dialog open', () => {
     expect(afterWriteFailure('importRates', failureOf(400, 'ratecard.import_invalid', 'x')).keepDialog).toBe(true);
   });
@@ -432,6 +441,18 @@ describe('refused rate writes and version publishes', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // Wiring in the detail view (read as source: the view loads over effects, which a static render does not run)
 // ─────────────────────────────────────────────────────────────────────────────
+
+describe('the buttons of a rate card', () => {
+  it('name the card they act on, for a screen reader', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(RateCardsPanel, {
+        view: rateView(), access: 'byFlags', drafting: {}, busy: false, onImport: () => undefined, onPublish: () => undefined, onDelete: () => undefined,
+      })
+    );
+    expect(html).toContain('aria-label="Publish rates: 2026 rates"');
+    expect(html).toContain('aria-label="Delete draft: 2026 rates"');
+  });
+});
 
 describe('the detail view', () => {
   const code = fs.readFileSync(path.resolve(__dirname, '../components/ProcedureDetailView.tsx'), 'utf8');
@@ -449,5 +470,18 @@ describe('the detail view', () => {
     expect(code).toMatch(/onPublish=\{card => openRatesDialog\(\{ kind: 'publishRates', card \}\)\}/);
     expect(code).toMatch(/onDelete=\{card => openRatesDialog\(\{ kind: 'deleteRates', card \}\)\}/);
     expect(code).toMatch(/confirmLabel="Delete draft"\s+destructive/);
+  });
+
+  // What the confirm button of a dialog runs, and which API call that function makes.
+  const confirms = (source: string, kind: string) =>
+    new RegExp(`onConfirm=\\{\\(\\) => dialog\\.kind === '${kind}' && void (\\w+)\\(dialog\\.card\\)\\}`).exec(source)?.[1];
+  const calls = (source: string, fn: string) =>
+    [...(new RegExp(`const ${fn} = async [\\s\\S]*?\\n  \\};`).exec(source)?.[0] ?? '').matchAll(/await api\.(\w+)\(/g)].map(m => m[1]);
+
+  it.each([['deleteRates', 'deleteRateCard'], ['publishRates', 'publishRateCard']])('confirming %s calls only %s', (kind, call) => {
+    expect(confirms(code, kind)).toBe(kind);
+    expect(calls(code, kind)).toEqual([call]);
+    // Must-fire control: the delete confirmation wired to the publish (uac-r2, #4506).
+    expect(confirms(code.replace(`&& void ${kind}(dialog.card)}`, '&& void other(dialog.card)}'), kind)).toBe('other');
   });
 });
