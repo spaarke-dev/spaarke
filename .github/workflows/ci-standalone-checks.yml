@@ -549,7 +549,7 @@ jobs:
         run: |
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -MinimumVersion 5.5.0
-          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1, tests/scripts/Runner-Health.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
@@ -558,6 +558,52 @@ jobs:
       # runner-minutes report (scripts/ci/runner-minutes.py, tests/test_runner_minutes.py): `gh` is faked.
       - name: scripts/ci controls (unittest)
         run: python3 -m unittest discover -s scripts/ci/tests -v
+
+      # ci-self-hosting-r1 tasks 030 and 031: the CI runner scripts. Registers no runner, signs in to nothing.
+      # Always: cloud-init.yaml equals what Build-CloudInit.py makes of its sources. The tool pins it carries also come
+      # from the workflow files, so any workflow change can make it stale. The slower tests run only when the scripts,
+      # a pin file or their Pester file change, and when the change cannot be determined.
+      - name: CI runner cloud-init is up to date
+        id: runner_scripts
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          git sparse-checkout add scripts/ci-runners .github/workflows
+          python3 scripts/ci-runners/Build-CloudInit.py --check
+          base="$BEFORE_SHA"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git fetch -q --depth=2 origin "$GITHUB_SHA"
+            base='HEAD^1'
+          elif [ -n "$base" ]; then
+            git fetch -q --depth=1 origin "$base" || base=''
+          fi
+          if [ -n "$base" ] && git diff --quiet "$base" HEAD -- scripts/ci-runners global.json .nvmrc tests/scripts/Deploy-CiRunners.Tests.ps1; then
+            echo "CI runner scripts unchanged: only cloud-init.yaml checked." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The container test (ubuntu:24.04, about 2 minutes) covers the hooks, slot isolation, hostile slot files, an
+      # idempotent bootstrap, token handling, backup and restore, and the systemd units (parsed, not run). The large tool downloads are stand-ins; the scripts are the real ones.
+      - name: CI runner scripts (shellcheck, unittest, container test)
+        if: steps.runner_scripts.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck --severity=error scripts/ci-runners/*.sh scripts/ci-runners/hooks/*.sh scripts/ci-runners/tests/*.sh
+          python3 scripts/ci-runners/tests/test_build_cloud_init.py
+          bash scripts/ci-runners/tests/test_hooks.sh
+
+      - name: CI runner deploy and redeploy scripts (Pester, az mocked)
+        if: steps.runner_scripts.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -RequiredVersion 5.7.1
+          $r = Invoke-Pester -Path tests/scripts/Deploy-CiRunners.Tests.ps1, scripts/ci-runners/tests/Redeploy-CiRunner.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
   # ontology-script-tests: the Pester controls for scripts/Apply-DoLanePolicies.ps1 (policy lint, the

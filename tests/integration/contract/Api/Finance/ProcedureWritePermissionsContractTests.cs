@@ -244,6 +244,35 @@ public sealed class ProcedureWritePermissionsContractTests
         }
     }
 
+    [Theory(DisplayName = "ISS-083: the two rate card flags follow the rate card routes' own privileges and Write on the Procedure, on a Rate card Procedure only")]
+    [InlineData(ProcedureType.RateCard, true, true, null, true, true)]
+    [InlineData(ProcedureType.RateCard, true, false, null, false, false)] // Read only on the Procedure
+    [InlineData(ProcedureType.RateCard, true, true, "prvCreatesprk_ratecardrate", false, true)] // the import alone creates rates
+    [InlineData(ProcedureType.RateCard, true, true, "prvCreatesprk_ratecard", false, false)]
+    [InlineData(ProcedureType.RateCard, false, true, null, false, false)]
+    [InlineData(ProcedureType.Guideline, true, true, null, false, false)]
+    public async Task TheRateCardFlags_FollowTheirRoutes(ProcedureType type, bool cardPrivileges, bool write, string? missing, bool import, bool manage)
+    {
+        await using var host = await StartAsync(type);
+        host.GrantAdmin();
+        if (cardPrivileges)
+        {
+            foreach (var p in new[] { RateCardImportEndpoints.CreateRateCardPrivilege, RateCardImportEndpoints.CreateRatePrivilege, RateCardImportEndpoints.CreateTimekeeperPrivilege })
+            {
+                host.Probe.Hold(p);
+            }
+        }
+
+        if (missing is not null) host.Probe.Release(missing);
+        if (!write) host.Access.Grant(ProcedureSet, ProcedureId, AccessRights.Read);
+
+        var response = await host.Client.SendAsync(RateCardImportEndpointsTests.Req("GET", $"{Base}/{ProcedureId}"));
+
+        var permissions = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["permissions"]!;
+        permissions["canImportRateCards"]!.GetValue<bool>().Should().Be(import);
+        permissions["canManageRateCards"]!.GetValue<bool>().Should().Be(manage);
+    }
+
     [Fact(DisplayName = "196 must-fire: a caller with Read only on the Procedure gets every flag false, the version's two included")]
     public async Task ReadOnlyCaller_GetsEveryFlagFalse()
     {

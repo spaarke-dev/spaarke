@@ -42,6 +42,15 @@ public sealed class ReminderResolverTests
     private static ReminderRow Log(string offset, DateOnly? due = null) =>
         Row(ReminderRowKind.Log, offset, ReminderResolver.AllKey, due, delivered: Noon(new DateOnly(2027, 3, 4)));
 
+    [Fact(DisplayName = "4473: an override with no role on a set the tenant suppressed brings back the rule's own recipients, not Paralegal 1")]
+    public void AnOverrideWithNoRole_OnASuppressedSet_UsesTheRulesRecipients()
+    {
+        var before = ParametersPeriod.Parse("P7D");
+        var rule = Rule(false, new ParametersReminder(before, ParametersDelivery.InApp, "DOCKETING_TEAM"), new ParametersReminder(before, ParametersDelivery.InApp, "assignedAttorney1"));
+        var plan = On(Due.AddDays(-7), rule, Settings(suppressed: "STD"), rows: Row(ReminderRowKind.Override, "P7D", ReminderResolver.TaskKey));
+        plan.Due.Should().ContainSingle().Which.Reminders.Select(r => r.RecipientRole).Should().BeEquivalentTo("DOCKETING_TEAM", "assignedAttorney1");
+    }
+
     [Fact(DisplayName = "412 acceptance 1: due in 10 days with a 7-day reminder: nothing before day 3, one on day 3, none again once logged")]
     public void ASevenDayReminder_IsDueOnDayThree()
     {

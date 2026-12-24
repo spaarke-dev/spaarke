@@ -30,6 +30,8 @@ Status (`statecode` / `statuscode`):
 | 659490000 | Published | 0 Active |
 | 2 | Inactive | 1 Inactive |
 
+Billing uses Published cards only. The import writes `sprk_procedureversion` last, once every rate and the workbook are stored: until then the card belongs to no version and is not listed, published, deleted or used. A Draft card that never got a version is left from an import that died half-way; it is in force nowhere, the Procedures page does not show it, and a system administrator deletes it. A Published card is never withdrawn or deleted; a Draft can be deleted by a billing administrator (`DELETE /api/finance/ratecards/{id}`), with its rates. Only `sprk_ratecardrate` refers to a card (guard: `WriterOnlyTablesDeleteGuardTests.OnlyTheRates_ReferToARateCard`).
+
 ## sprk_ratecardrate (Rate Card Rate)
 
 Entity set `sprk_ratecardrates`. **User / team owned.** Primary name `sprk_name` (Text 200, application-required: required by the BFF write path, not enforced on API writes; composed by the rate import, e.g. timekeeper or classification and period).

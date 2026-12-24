@@ -470,7 +470,7 @@ public class CoreAncestorStampTests
 
         // Through every entry, so no earlier rule answers in its place.
         var decisions = await new World().Full().EvaluateAsync(
-            table, [Writers(Create(table, lookup)), Update(table, [lookup], [])], Context);
+            table, [Writers(Create(table, lookup)), OwnerFixture.AsLoaded(Update(table, [lookup], []))], Context);
         decisions.Should().AllSatisfy(d =>
         {
             d.Code.Should().Be(code);
@@ -698,7 +698,7 @@ public class CoreAncestorStampTests
         var world = new World();
 
         var decisions = await world.Full().EvaluateAsync(
-            table, [Writers(Create(table, pair)), Update(table, pair, [])], Context);
+            table, [Writers(Create(table, pair)), OwnerFixture.AsLoaded(Update(table, pair, []))], Context);
 
         // Never accepted as "no filing": row NEW-7 refuses each.
         decisions.Should().AllSatisfy(d =>
@@ -951,8 +951,9 @@ public class CoreAncestorStampTests
             refusal.Reason.Should().Contain($"'{MatterColumn}'").And.Contain($"'{IdColumn}'")
                 .And.Contain("another regarding record").And.Contain("send that lookup again")
                 .And.Contain("outside the load").And.Contain("a load never clears a value");
-            (await new World().Full().EvaluateAsync(table, [Update(table, payload, stored)], Context))
-                .Single().Code.Should().Be(StoredDiffers);
+            // Through every entry, slice 4e's rule answers first: a load moves no stored row.
+            (await new World().Full().EvaluateAsync(table, [OwnerFixture.AsLoaded(Update(table, payload, stored))], Context))
+                .Single().Code.Should().Be(FilingNotMovedCheck.ReparentCode);
 
             var again = await new World().Decide(table, Update(table, [.. payload, matter], stored));
             again.Code.Should().BeNull();
@@ -1119,7 +1120,7 @@ public class CoreAncestorStampTests
 
             await Refused(table, row, world, Undecided, fault);
             new CoreAncestorStampCheck(table).FactsNeeded(row, Context).Should().BeEmpty();
-            (await world.Full().EvaluateAsync(table, [row], Context)).Single().Code.Should().Be(Undecided);
+            (await world.Full().EvaluateAsync(table, [OwnerFixture.AsLoaded(row)], Context)).Single().Code.Should().Be(Undecided);
         }
 
         // Completed by the payload, by both halves or by the one that is missing: judged as a whole pair.
@@ -1217,7 +1218,7 @@ public class CoreAncestorStampTests
         var later = new Captures();
         var world = new World();
         var registry = new RecordInvariantRegistry(
-            RecordInvariants.Entries.Append(new InvariantEntry(table, 290, later)), world.Loaders);
+            RecordInvariants.Entries.Append(new InvariantEntry(table, 400, later)), world.Loaders);
 
         var decision = (await registry.EvaluateAsync(
             table, [Writers(Create(table, (IdColumn, Text(MatterA)), (TypeColumn, Type("sprk_matter"))))], Context)).Single();
@@ -1327,7 +1328,10 @@ public class CoreAncestorStampTests
 
     private static CoreAncestorRowDerivation Derived(params (string Root, Guid Id)[] roots) =>
         new(CoreAncestorRowKind.Derived,
-            roots.Select(r => new CoreAncestorStamp(r.Root, CoreAncestorTaxonomy.StampColumnFor(r.Root), r.Id)).ToArray());
+            roots.Select(r => new CoreAncestorStamp(r.Root, CoreAncestorTaxonomy.StampColumnFor(r.Root), r.Id)).ToArray())
+        {
+            RowVersion = OwnerFixture.ParentVersion,
+        };
 
     /// <summary>Refused with the code (and column) by the two entries; the derivation proposes nothing and does not reject; the
     /// reason names no id and no table of a record type.</summary>
@@ -1365,7 +1369,7 @@ public class CoreAncestorStampTests
         public IReadOnlyList<IntermediateRowKey> AskedRows => _askedRows;
 
         public IReferenceFactLoader[] Loaders =>
-            [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, new TypeLoader(this), new RowLoader(this)];
+            [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, new TypeLoader(this), new RowLoader(this), .. OwnerFixture.Loaders(Types, Rows)];
 
         public RecordInvariantRegistry Row4() => new(
             RecordInvariants.Entries.Where(e => e.Invariant is CoreAncestorStampCheck or CoreAncestorStampDerivation), Loaders);

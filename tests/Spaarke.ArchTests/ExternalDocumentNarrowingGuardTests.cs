@@ -1475,9 +1475,6 @@ public class ExternalDocumentNarrowingGuardTests
             "Writes only sprk_billingexport (BatchLookup, an EntityReference to the batch) on sprk_invoice, a literal key (the claim, conditional on the row version read).",
         ["Sprk.Bff.Api.Services.Finance.ApExportService::ReleaseClaimAsync"] =
             "Clears only sprk_billingexport (BatchLookup, DBNull) on sprk_invoice, a literal key, under the version just read.",
-        ["Sprk.Bff.Api.Services.Finance.RateCardImportService::PublishAsync"] =
-            "ISS-084: literal table sprk_ratecard, literal columns statecode and statuscode (Draft to Published), conditional on the row version "
-            + "just read (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 151c-1a: Email to AP / Mark Sent to AP set the batch's Sent to AP Date once, conditional on the row version read.
         ["Sprk.Bff.Api.Services.Finance.ApExportDeliveryService::SetSentToApDateIfEmptyAsync"] =
             "Writes only sprk_senttoapdate on sprk_billingexport (a literal key, never a document), only when the date was empty, under the version just read.",
@@ -1485,6 +1482,10 @@ public class ExternalDocumentNarrowingGuardTests
         // WriterOnlyColumns, which RefuseAppOnlyWrite refuses to every other writer, and this is their writer.
         ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::UpdateAsync"] =
             "Writes only sprk_event's engine stamps and sprk_finalduedate (EngineEventColumns constants) on an engine-stamped Task, under the " +
+            "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
+        // spaarke-rules-engine-r1 #4473: the reminder table's one conditional write. sprk_docketreminder is writer-only, and this is its writer.
+        ["Sprk.Bff.Api.Services.Rules.Sweeps.Reminder.ReminderStore::UpdateIfUnchangedAsync"] =
+            "Writes only sprk_docketreminder (Table, a constant), columns that ReminderStore's own three callers build from its constants, under the " +
             "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 090 (found at the merge of master's #2253 guard): the Stored File store's verified flip. It cannot ask the
         // refusal: sprk_storedfile is itself refused whole (AccessTables, uac-r2 F4), and this is its typed writer.
