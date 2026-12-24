@@ -22,6 +22,7 @@
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
+| DEF-56 | The create-right wizard names the chosen family as the source of mapped fields. **Required before customers use field mapping from a family** | IP module main session | [#4625](https://github.com/spaarke-dev/spaarke/issues/4625) |
 | DEF-55 | The family window shows the questions about changed fields and sends the person's confirmations. **Required before customers use the family push** | IP module main session | [#4613](https://github.com/spaarke-dev/spaarke/issues/4613) | OPEN |
 | DEF-54 | A family push writes a value to a right only when the right has not changed since it was checked | IP module; decide and build before customers use the family push | #4600 |
 | DEF-47 | Record a renewal period as Not payable or Cancelled | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4475 |
@@ -834,7 +835,11 @@ The body of `RepairMappingAsync` is now `Spaarke.Dataverse.FieldMapping.FilingPa
 - Known: the engine's general warning text appears beside our reason code; its owners change it later.
 - Open for onboarding 4f or task 070: whether an import writes the `sprk_familyvalues` entries of the rights it loads. Without them the first family push asks about each field that differs.
 
+## DEF-56: the create-right wizard and the family as mapping source (https://github.com/spaarke-dev/spaarke/issues/4625)
+
+`ipRightService.ts` sends no mapping source and `sprk_ipright` is not in `InferMappingSourceTables`, so a right created in an existing family takes no values from it at create. Required behaviour: in the issue. Can go with DEF-55.
+
 ## DEF-55: the family window and the questions of a family push (https://github.com/spaarke-dev/spaarke/issues/4613)
 
 
-The server returns `confirmItems` for fields changed on a right; `RecordFamilyModal` neither shows them nor sends `confirmedOverwrites`. Until it does, such a field is kept. Required behaviour: in the issue. Needs its own task after the family values land.
+The server returns `confirmItems` for fields changed on a right; `RecordFamilyModal` neither shows them nor sends `confirmedOverwrites`. Until it does, such a field is kept. Required behaviour: in the issue. Needs its own task after the family values land. The same task opens the window for an IP family: the family route names `sprk_ipfamily` itself, and the communication routes' list stays unchanged.
