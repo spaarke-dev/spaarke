@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Nothing is deploying. Dev: BFF build 100 `437893234b`, Console `3442e94243`, `sprk_procedurespage` `6b3637be4d`, add-ins `95ed14b0dc` |
-| **Next action** | (1) Keep project sessions moving: approved by the owner in this session, 2026-12-24 ~14:39Z (rule: PR #4609, `docs/procedures/release-coordination.md`). The check runs every two hours at :17 plus an offset, from a schedule that lives only in this session (CronList; ends after 30 days; set it again after a restart). (2) Wait for the owner's look at the add-ins' Email tab, mcp-r3's live checks, and the owner's NDA test. **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
+| **Next action** | (1) Keep project sessions moving: approved by the owner in this session, 2026-12-24 ~14:39Z (rule: `docs/procedures/release-coordination.md`). The check runs every two hours at :17 plus an offset, from a schedule that lives only in this session (CronList; ends after 30 days; set it again after a restart). (2) Wait for the owner's look at the add-ins' Email tab, mcp-r3's live checks, and the owner's NDA test. **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | None. Only build 99's rollback copy is left in `deploy/rollback` |
@@ -92,7 +92,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 
 ## Open for the owner (read-only survey of the sessions, ~14:40Z)
 
-The owner answers in the session that asked. No standing test-data permission on dev exists: those stay with the owner.
+The owner answers in the session that asked. Test data on dev: PR #4610 (root `CLAUDE.md` §6) would allow a session its own marked test records; use it only once it is on master, and only inside its limits.
 
 1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build.
 2. mcp-r3: sign in to the dev Console in its browser pane; OK for about two test matters and two test projects.
