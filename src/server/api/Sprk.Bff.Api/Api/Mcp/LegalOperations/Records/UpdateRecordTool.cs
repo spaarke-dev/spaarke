@@ -544,7 +544,7 @@ internal sealed class UpdateRecordTool : McpToolDefinition
     /// lookup cap of candidates with nothing selected (none when nothing matched). The one rule for a typed value (here) and a name the
     /// pre-fill read from a file (<see cref="GetRecordDraftTool"/>). Pure.
     /// </summary>
-    internal static (DecisionLookupCandidate? Match, RecordLookupChoice Choice) ResolveLookup(
+    internal static (DecisionLookupCandidate? Match, RecordLookupChoice Lookup) ResolveLookup(
         string fieldKey, SearchRecordLookupTool.LookupOutcome search, string value, int labelBytes)
     {
         var match = SingleMatchOf(search, value);
