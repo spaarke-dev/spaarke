@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | Build 99 `d5723217e0` is LIVE on the dev BFF since 03:54:09Z; 30-minute watch until 04:24:10Z |
-| **Next action** | After 04:24:10Z: `notes/gate-bff-dev.ps1 -Start 2026-12-24T03:54:09Z -End 2026-12-24T04:24:10Z`, judge, log, tell the peers. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T030605Z` from this worktree, then tell the owner and peers. Then `sprk_procedurespage`: built, `C:\wtbffe-d5723217\src\solutions\ProceduresPage\dist\sprk_procedurespage.html`, 1,331,087 bytes, sha `3f904e2f…db2272`; live copy saved as `sprk_procedurespage-20261216T040501Z.html`. **Then #4583 `033884f14d` (page only): deploy the page again, but only after ebilling has checked build 99 with the first page.** |
+| **Active** | Build 99 `d5723217e0` is live on the dev BFF, watch PASSED 04:24:10Z. `sprk_procedurespage` from the same commit is live since 04:28:46Z; ebilling is checking it. Nothing is deploying |
+| **Next action** | Build 100, candidate `437893234b` (#4555, #4566, #4584 since 99). Built ahead in `C:\wtbffe-43789323b` by `C:\tmp\b99\build100.ps1` (log there; "BUILD OK" is needed). Needs: its master CI green (run 51506741763), uac-r2 AGREE, project OKs, a fresh snapshot of build 99, gates 4 to 6, and no restart during ebilling's check, the owner's NDA test or messaging's #4501 check. Then the Console |
 | **After build 100** | Publish the Console again (restored to `35ec5014ab` at 04:18:45Z, see the deploy log). Before that: no publish of `sprk_creatematterwizard` or `sprk_createprojectwizard` from `3442e94243` or later; count matters and projects created on dev since 03:55Z once more (0 at 04:19Z; an open tab can still run the faulty page) |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
 | **Cleanup** | After build 99's watch: remove `C:\wtbffe-d5723217` and `C:\wtbffe-d5723217b` |
@@ -38,17 +38,14 @@ Panel rollback: see the deploy log.
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest CommunicationConversationPanel 1.18.19 (`31c3b40c7d`) and CommunicationMessageActions 1.0.14 (`b6e96807ac`) | Previous solution version |
 
-## Build 99: `d5723217e0` (asked ~03:05Z)
+## Build 100: `437893234b` (asked ~04:35Z)
 
 | Project | Answer |
 |---|---|
-| uac-r2 (access review) | AGREE at the exact SHA, once Router says "pass" |
-| ebilling, field-mapping, data-onboarding, intake, contracts-r2, word-add-in, messaging, ontology, ai-consolidation; provisioning (standing) | OK, most once CI is green. intake: BFF only; the owner's NDA test may run on 98 or 99, so check for an open intake run LAST, right before the restart; send BEFORE and LIVE |
-| rules-engine (whole project) | OK; nothing reads the missing reminder table while the switch is off. Leave unchanged: `Rules:Extraction`, `Rules:OfficeNotice`, `Rules:Facts:SyntheticPortfolio`, `Rules:Facts:IpAdapterEnabled` |
+| mcp-r3, ebilling, rre-414 (their own merges); provisioning (standing) | OK |
+| uac-r2 (access review), rules-engine, intake, contracts-r2, word-add-in, messaging, ontology, ai-consolidation, field-mapping, data-onboarding | waiting |
 
-messaging tells me before it starts its #4501 check: no restart from then until its result.
-
-**Watch for:** ebilling and uac-r2: 4xx/5xx on `/api/finance/procedures/…` and `/api/finance/ratecards/…`, error logs starting "Rate card" (a 4xx on publish is the new rule). uac-r2: 403/404 on the record family read, refused share codes, switched-off jobs; 503 `rules.reminder.off` is expected. ontology: decision plan 503s, unread external flag.
+**Then the page with #4583** `033884f14d`: only after ebilling has checked build 99 with the first page.
 
 ## Merges and the next build
 

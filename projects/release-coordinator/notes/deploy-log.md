@@ -12,7 +12,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - `sprk_creatematterwizard` and `sprk_createprojectwizard` (live since 2026-12-10) do not have the new call; do not publish them from `3442e94243` or later before build 100.
 - **After build 100:** publish the Console again from the build's commit or later.
 
-## 2026-12-24 — Dev BFF build 99 at master `d5723217e0` (merge of #4506): LIVE, 30-minute watch running
+## 2026-12-24 — Dev BFF build 99 at master `d5723217e0` (merge of #4506): LIVE, watch PASSED
 
 - **Content since build 98:** #4578, #4525, #4577, #4506.
 - **CI:** Router UNIT_TESTS pass; 19 of 19 job logs read, 0 failed, 89,188 passed.
@@ -20,10 +20,10 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Gates:** content checks clean; both schema verifies PASS; 245 settings; the four switches absent (off); no open intake job, checked again seconds before the deploy.
 - **Deploy:** built first in the clean worktree `C:\wtbffe-d5723217b` with the deploy script's own build steps (all 5 widgets embedded), then `Deploy-BffApi.ps1 -Environment dev -SkipBuild`, 03:52:54Z, exit 0. Splitting the two puts the intake check right before the restart instead of about 15 minutes earlier. The build has 185 files against 190 on the server; the 5 extra (`_backup.filter` and four `appsettings*.json`) are old leftovers no build produces.
 - **Application started 03:54:09Z. Read-back 03:54:43Z:** exact ProductVersion, healthz 200, healthz/dataverse 200, anonymous /api/me 401, 245 settings, the four switches still absent.
-- **Watch:** to 04:24:10Z. Result: pending.
+- **Watch 03:54:09Z to 04:24:10Z: PASS.** 50 requests, no 5xx, no exceptions, no job failures, no refused ownership, no `[RULES-` codes, no unread external flags, no missing registrations, no trace of the switched-off jobs, no 403. SECURE-CENSUS count as in builds 97 and 98. Health 200/200 afterwards. **Very light traffic:** no finance, family read, reminder, decision plan, filing, share or intake engine request came in, so those paths are unproven on this build.
 - **Peers' checks (their reports):**
   - contracts-r2: PASS, read-only, same results as on 98. Profile routes 401/200/404 as expected; MCP tool list 31 tools. Not checked: tool calls, profile writes, a non-admin caller, contract reviews (off).
-- **After the watch:** `sprk_procedurespage` from the same commit, then ebilling's browser check, then the page again with #4583.
+- **`sprk_procedurespage` from the same commit: LIVE 04:28:46Z,** 1,331,087 bytes, sha256 `3f904e2f…db2272` = the build. Rollback `sprk_procedurespage-20261216T040501Z.html` (only together with build 98 or as a page fix). Next: ebilling's browser check, then the page again with #4583.
 - **Rollback target:** build 98 `35ec5014ab`, snapshot `deploy/rollback/wwwroot-20261224T030605Z` in this worktree.
 
 ## 2026-12-24 — Dev BFF build 98 at master `35ec5014ab` (merge of #4397): LIVE, watch PASSED
