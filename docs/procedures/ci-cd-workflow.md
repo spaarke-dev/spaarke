@@ -135,7 +135,6 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 ┌─────────────────────────────────────────────────────────────────────┐
 │         MASTER — path-triggered auto-deploy / auto-publish           │
 │                                                                      │
-│  deploy-spaarke-ai.yml  → builds + deploys the dev web resource      │
 │  deploy-office-addins.yml → builds + deploys the Static Web App      │
 │  publish-provisioning-arm-artifacts.yml → Bicep → ARM JSON artifact  │
 │  build-provisioning-sidecar.yml → builds, scans, pushes sidecar image│
@@ -186,7 +185,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-promote.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `deploy-infrastructure.yml` | PR/push (bicep paths), manual dispatch | n/a | Reports only — not in the required-check list (lint + compile; deploys nothing) |
 | `deploy-office-addins.yml` | Push to `master`/`work/SDAP-outlook-office-add-in` (paths), dispatch | n/a | N/A (auto-deploys) |
-| `deploy-spaarke-ai.yml` | Push to `master` (paths), dispatch | n/a | N/A (auto-deploys to dev; production is manual + the production gate; see its section below) |
+| `deploy-spaarke-ai.yml` | Push to `master` (paths): build only; manual dispatch: deploy | n/a | N/A (dev: the release coordinator starts it; production needs the production gate; see its section below) |
 | `deploy-teams-app.yml` | Manual dispatch | n/a | N/A (builds, packages, publishes an artifact — not a live deploy) |
 | `deploy-external-spa.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `publish-provisioning-arm-artifacts.yml` | Push to `master` (bicep paths), dispatch | n/a | N/A (publish) |
@@ -217,7 +216,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-infrastructure.yml` | Validate Bicep Infrastructure | PR/push (scoped) / dispatch; reports only | Lint every Bicep file, compile `customer.bicep` + remaining `stacks/*.bicep`. Deploys nothing — customer stamps are deployed only by the L2 control plane (H2a) |
 | `deploy-office-addins.yml` | Deploy Office Add-ins to Azure Static Web App | Auto deploy (push) | Build the Outlook + Word add-ins (plus the unified Outlook+Word app package on `master`) and deploy to an Azure Static Web App |
 | `deploy-promote.yml` | Environment Promotion | Manual deploy | Direct-target deploy to dev/staging/production with smoke tests; production needs the [production gate](production-release.md#production-deploy-window-github-workflows) |
-| `deploy-spaarke-ai.yml` | Deploy SpaarkeAi | Auto deploy (push) to dev; manual + production gate to prod | Build the single-file HTML bundle, deploy it as the `sprk_spaarkeai` Dataverse web resource |
+| `deploy-spaarke-ai.yml` | Deploy SpaarkeAi | Manual deploy to dev (release coordinator); manual + production gate to prod | Build the single-file HTML bundle, deploy it as the `sprk_spaarkeai` Dataverse web resource |
 | `deploy-teams-app.yml` | Deploy Teams App Package | Manual | Build the external-spa Teams surface as a sanity gate, package the Teams manifest, publish it as a GitHub artifact |
 | `issues-dashboard.yml` | issues-dashboard | Scheduled + issue events / advisory | Regenerates the pinned Issues & Quality Dashboard issue (see Quality alerts) |
 | `master-ci-alert.yml` | Master CI Alert | `workflow_run` / advisory | Raises or clears the `router-master` and `tier2-master/full-unit-tests` quality alerts when `CI` completes on a master push |
@@ -667,9 +666,9 @@ One job (`build_and_deploy`) builds `@spaarke/auth` from source first (its `dist
 
 #### `deploy-spaarke-ai.yml` — Deploy SpaarkeAi
 
-**Triggers**: `push` → `master` (paths: `src/solutions/SpaarkeAi/**` + several `@spaarke/*` shared-lib paths + `src/solutions/LegalWorkspace/**`), `workflow_dispatch` (`environment`: dev/production)
+**Triggers**: `push` → `master` (paths: `src/solutions/SpaarkeAi/**` and every source tree it bundles): builds and smoke-tests the bundle, publishes nothing. `workflow_dispatch` (`environment`: dev/production): builds and publishes. The release coordinator publishes the Console to dev, after the BFF routes it needs are live. A merged change to the Console, or to a source tree it bundles (`extraSourceDirs` in its `vite.config.ts`), reaches dev only then
 
-**Pipeline**: `build` (vite single-file bundle; smoke-tests the bundle for `<!DOCTYPE html>`, an inlined `<script>`, the root mount element, and **no** external script/css URLs per ADR-026) → `deploy-dev` (automatic on `push`, or dispatch with `environment=dev`) → `deploy-production` (manual dispatch only, `environment: production`: its reviewer while the repository is public. The deploy window does not cover Dataverse, so keep `SPAARKE_DATAVERSE_PROD_URL` unset; without it the job stops). Deploys the bundle as the `sprk_spaarkeai` Dataverse web resource via `Deploy-SpaarkeAi.ps1`; there is no slot-swap mechanism, so rollback is re-dispatching against a prior commit SHA. **Secrets**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); production additionally needs `SPAARKE_DATAVERSE_PROD_URL`.
+**Pipeline**: `build` (vite single-file bundle; smoke-tests the bundle for `<!DOCTYPE html>`, an inlined `<script>`, the root mount element, and **no** external script/css URLs per ADR-026) → `deploy-dev` (dispatch with `environment=dev`) → `deploy-production` (manual dispatch only, `environment: production`: its reviewer while the repository is public. The deploy window does not cover Dataverse, so keep `SPAARKE_DATAVERSE_PROD_URL` unset; without it the job stops). Deploys the bundle as the `sprk_spaarkeai` Dataverse web resource via `Deploy-SpaarkeAi.ps1`; there is no slot-swap mechanism, so rollback is re-dispatching against a prior commit SHA. **Secrets**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC); production additionally needs `SPAARKE_DATAVERSE_PROD_URL`.
 
 #### `deploy-teams-app.yml` — Deploy Teams App Package
 
@@ -911,12 +910,13 @@ If PR-time AI review is reintroduced, author a new workflow rather than resurrec
 
 ### Dev/Staging Deployment (Automatic, push-triggered)
 
-Two workflows auto-deploy on a `master` push to a non-production target:
+One workflow auto-deploys on a `master` push to a non-production target:
 
 ```
-deploy-spaarke-ai.yml   — push to master (SpaarkeAi/shared-lib paths) → build → deploy-dev (Dataverse web resource sprk_spaarkeai)
 deploy-office-addins.yml — push to master (office-addins paths) → build → deploy to Azure Static Web App
 ```
+
+The Console is started by hand: `gh workflow run deploy-spaarke-ai.yml -f environment=dev` (release coordinator only).
 
 (Plugin deployment step removed 2026-09-25 — Spaarke ships no plugins, ADR-002.)
 

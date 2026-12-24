@@ -43,7 +43,7 @@ Understanding the distinction between CI, deployment, and sync:
    - Deploy the BFF — BFF deploys are **operator-driven** (`/bff-deploy`, or `deploy-bff-api.yml` via `workflow_dispatch`); CI never auto-deploys the BFF on merge
    - Sync the main repo's local master (must be done explicitly when using worktrees)
 
-3. **Two deploy workflows are path-triggered on push to master** (`deploy-spaarke-ai.yml` → dev, `deploy-office-addins.yml`) — they can fail independently of CI. `deploy-infrastructure.yml` ("Validate Bicep Infrastructure") is path-triggered too, but it only lints and compiles Bicep — it has no deploy job since task 249 (customer stamps are deployed by the L2 control plane).
+3. **One deploy workflow is path-triggered on push to master** (`deploy-office-addins.yml`) — it can fail independently of CI. A push builds the Console (`deploy-spaarke-ai.yml`) but does not publish it: only the release coordinator does, by manual dispatch. `deploy-infrastructure.yml` ("Validate Bicep Infrastructure") is path-triggered too, but it only lints and compiles Bicep — it has no deploy job since task 249 (customer stamps are deployed by the L2 control plane).
 
 ---
 
@@ -114,7 +114,7 @@ Verified against `.github/workflows/` on 2026-09-25. There is no staging environ
 |----------|---------|---------|
 | `deploy-bff-api.yml` | BFF API (App Service) | `workflow_dispatch` only — BFF deploys are operator-driven; prefer the `/bff-deploy` skill |
 | `deploy-infrastructure.yml` ("Validate Bicep Infrastructure") | Bicep infrastructure | PR + push to master on `infrastructure/bicep/**`, or `workflow_dispatch` → lint every Bicep file + compile `customer.bicep` and the remaining stacks; **deploys nothing** (task 249, D19) |
-| `deploy-spaarke-ai.yml` | SpaarkeAi code page | Push to master on `src/solutions/SpaarkeAi/**` / shared UI lib |
+| `deploy-spaarke-ai.yml` | SpaarkeAi code page | Push to master (Console paths): build only. Publish: manual dispatch (dev: release coordinator) |
 | `deploy-office-addins.yml` | Office add-ins (Static Web App) | Push to master on `src/client/office-addins/**` |
 | `deploy-external-spa.yml` | External SPA (Static Web App) | `workflow_dispatch` |
 | `deploy-teams-app.yml` | Teams app package | `workflow_dispatch` |
@@ -174,7 +174,7 @@ None of these is a required check. Full per-workflow detail: [`docs/procedures/c
 ```
 1. CI (Router) runs on master
 2. Path-triggered workflows run if their paths changed — deploys:
-   deploy-spaarke-ai (dev) / deploy-office-addins; publish-only:
+   deploy-office-addins; publish-only:
    publish-provisioning-arm-artifacts / build-provisioning-sidecar;
    validate only: deploy-infrastructure:
    gh run list --limit 10
@@ -221,7 +221,7 @@ Verify:  curl https://{app}.azurewebsites.net/ping
                               │ (on master merge)
                               ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Path-triggered: deploy-spaarke-ai (dev) + deploy-office-addins │
+│  Path-triggered: deploy-office-addins                           │
 │  deploy; Bicep paths → validate/what-if + ARM artifact publish. │
 │  BFF + everything else: operator-driven / workflow_dispatch —   │
 │  see "Deployment Workflows".                                    │
