@@ -961,22 +961,6 @@ internal sealed partial class RecordCreationService
         return (checkedRow.Item, checkedRow.Values, withRefilled);
     }
 
-    /// <summary>Task 022b: what a mapping source's Access Permission says for the Restricted-source rule.</summary>
-    internal enum MappingSourceAccess
-    {
-        /// <summary>The source's table carries no <see cref="InheritedAccessPermission.Column"/>: the rule does not apply.</summary>
-        NoColumn,
-
-        /// <summary>Standard or Limited (an empty value counts as Standard, the inheritance walk's own rule).</summary>
-        NotRestricted,
-
-        /// <summary>Restricted.</summary>
-        Restricted,
-
-        /// <summary>The table carries the column, and its value could not be read: no read, or a value that is no known level.</summary>
-        Unreadable,
-    }
-
     /// <summary>Task 022b: the source column the Restricted-source rule reads, in step 3's one app-only read, when the source's
     /// table carries it as a source (<see cref="InheritedAccessPermission.SourceCarriesColumn"/>); none otherwise. Pure.</summary>
     internal static IEnumerable<string> MappingSourceAccessColumns(string sourceTable) =>
@@ -989,24 +973,10 @@ internal sealed partial class RecordCreationService
     /// column is <see cref="MappingSourceAccess.NoColumn"/> whatever the read holds; a value of another type, or an option
     /// that is not Standard, Limited or Restricted, is <see cref="MappingSourceAccess.Unreadable"/> (fail closed). Pure.
     /// </summary>
-    internal static MappingSourceAccess MappingSourceAccessOf(string? sourceTable, Entity? read)
-    {
-        if (read is null || sourceTable is null)
-            return MappingSourceAccess.Unreadable;
-        if (!InheritedAccessPermission.SourceCarriesColumn(sourceTable))
-            return MappingSourceAccess.NoColumn;
-        if (!read.Attributes.TryGetValue(InheritedAccessPermission.Column, out var value) || value is null)
-            return MappingSourceAccess.NotRestricted;
-
-        return value is OptionSetValue option
-            ? option.Value switch
-            {
-                InheritedAccessPermission.Restricted => MappingSourceAccess.Restricted,
-                InheritedAccessPermission.Standard or InheritedAccessPermission.Limited => MappingSourceAccess.NotRestricted,
-                _ => MappingSourceAccess.Unreadable,
-            }
-            : MappingSourceAccess.Unreadable;
-    }
+    /// <remarks>The rule is the shared <see cref="MappingSourceAccessRule.AccessOf"/>; which tables carry the column is the BFF's.</remarks>
+    internal static MappingSourceAccess MappingSourceAccessOf(string? sourceTable, Entity? read) =>
+        MappingSourceAccessRule.AccessOf(
+            sourceTable is not null && InheritedAccessPermission.SourceCarriesColumn(sourceTable), sourceTable is null ? null : read);
 
     /// <summary>Task 022c: the column the Restricted-source rule reads on a STORED row (a row Repair maps into, a child a push
     /// writes), when the row's table carries it (<see cref="InheritedAccessPermission.CarriesColumn"/>); none otherwise. Pure.</summary>
@@ -2217,19 +2187,7 @@ internal sealed partial class RecordCreationService
     }
 
     /// <summary>Whether a mapped SDK value fits a column of <paramref name="attributeType"/> (the Web API's <c>AttributeType</c>).</summary>
-    internal static bool Fits(string attributeType, object? value) => attributeType switch
-    {
-        "String" or "Memo" => value is string,
-        "Integer" => value is int,
-        "BigInt" => value is int or long,
-        "Decimal" or "Double" or "Money" => value is int or long or decimal or double or Money,
-        "Boolean" => value is bool,
-        "Picklist" or "State" or "Status" => value is OptionSetValue,
-        "Virtual" => value is OptionSetValueCollection, // a multi-select choice
-        "DateTime" => value is DateTime,
-        "Lookup" or "Customer" => value is EntityReference,
-        _ => false,
-    };
+    internal static bool Fits(string attributeType, object? value) => MappedValueFit.Fits(attributeType, value);
 
     /// <summary>
     /// A mapped SDK value as the create's item value (<see cref="DataverseWriteItemMapper"/>'s contract): a lookup as
@@ -2298,23 +2256,5 @@ internal sealed partial class RecordCreationService
     /// source's column is found, and asked about for field security, by the same name. A copy: the profile reader's rules are
     /// never changed.
     /// </summary>
-    internal static FieldMappingRuleEntity NormalizedRule(FieldMappingRuleEntity rule) => new()
-    {
-        Id = rule.Id,
-        Name = rule.Name,
-        ProfileId = rule.ProfileId,
-        SourceField = rule.SourceField?.Trim().ToLowerInvariant()!,
-        SourceFieldType = rule.SourceFieldType,
-        TargetField = rule.TargetField?.Trim().ToLowerInvariant()!,
-        TargetFieldType = rule.TargetFieldType,
-        MappingType = rule.MappingType,
-        CompatibilityMode = rule.CompatibilityMode,
-        IsRequired = rule.IsRequired,
-        DefaultValue = rule.DefaultValue,
-        Expression = rule.Expression,
-        IsCascadingSource = rule.IsCascadingSource,
-        ExecutionOrder = rule.ExecutionOrder,
-        IsActive = rule.IsActive,
-        SyncMode = rule.SyncMode,
-    };
+    internal static FieldMappingRuleEntity NormalizedRule(FieldMappingRuleEntity rule) => MappingColumnRules.NormalizedRule(rule);
 }

@@ -61,6 +61,10 @@ public static class RecordColumnSets
     /// <summary>The event's platform autonumber column (<c>EVT-{SEQNUM:6}</c>).</summary>
     public const string EventNumberColumn = "sprk_eventnumber";
 
+    /// <summary>The event's origin choice, which a field-mapping rule never writes (rules-engine-r1). The BFF's
+    /// <c>EngineEventColumns.Source</c> is this constant.</summary>
+    public const string EventSourceColumn = "sprk_source";
+
     /// <summary>
     /// A communication's access record (#4311; <c>AccessInheritance.Column</c>): the BFF binds it into the create itself, so a
     /// caller's payload never names it (the communication's <c>TableServerOwnedColumns</c>) and no update writes it (its
@@ -137,6 +141,29 @@ public static class RecordColumnSets
         "sprk_accesspermissiongrant");
 
     /// <summary>
+    /// A user's access columns (<c>InheritedAccessPermission.AccessColumns["systemuser"]</c>, #4409): its home and directory
+    /// identity, its external flag, its linked contact, and the columns that decide its business unit, eligibility and hierarchy.
+    /// Read by the field-mapping access-model source list too. <c>SharedSetCopyPinTests</c> pins it equal to the BFF's own column
+    /// constants.
+    /// </summary>
+    public static readonly FrozenSet<string> SystemUserAccessColumns = Of([
+        "sprk_hometenantid",
+        "sprk_homeobjectid",
+        "sprk_hometenantidkey",
+        "sprk_homeobjectidkey",
+        "sprk_primarycontact",
+        "sprk_isexternal",
+        "businessunitid",
+        "azureactivedirectoryobjectid",
+        "domainname",
+        "isdisabled",
+        "accessmode",
+        "applicationid",
+        "internalemailaddress",
+        "parentsystemuserid",
+        "positionid"]);
+
+    /// <summary>
     /// An organization's access columns (<c>InheritedAccessPermission.AccessColumns["sprk_organization"]</c>): its standing
     /// grant and baseline.
     /// </summary>
@@ -211,13 +238,16 @@ public static class RecordColumnSets
         "sprk_emailmessageid",
         "sprk_isemailarchive");
 
+    /// <summary>A secure root's secure flag. The BFF's <c>AccessFollowsParent.SecureFlagColumn</c> is this constant.</summary>
+    public const string SecureFlagColumn = "sprk_issecure";
+
     /// <summary>
     /// A secure root's secure flag, access columns and SharePoint Embedded container (the value set of
     /// <c>InheritedAccessPermission.SecureRootColumns</c>, #2251): <c>RecordTableRules.SecureRootAccessColumns</c> plus
     /// <c>RecordContainerResolver.ContainerColumn</c>. Only the BFF's typed writers write them.
     /// </summary>
     public static readonly FrozenSet<string> SecureRootColumns = Of(
-        "sprk_issecure", AccessPermissionColumn, DocumentAccessRecordColumn, "sprk_securitybu", "sprk_containerid");
+        SecureFlagColumn, AccessPermissionColumn, DocumentAccessRecordColumn, "sprk_securitybu", "sprk_containerid");
 
     // ── data-onboarding task 015 step 4a: contract row 1 per R1 table ───────────────────────────────────────────
 
@@ -412,6 +442,20 @@ public static class RecordColumnSets
         "sprk_regardingperson", "sprk_regardingorganization", "sprk_regardingaccount",
         RegardingPairIdColumn, RegardingPairTypeColumn,
         "sprk_regardingrecordname", "sprk_regardingrecordnumber", RegardingRecordUrlColumn);
+
+    // ── field-mapping-r1: display copies ────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The display copies of each table that has some, keyed by table in any case: columns that carry a value copied from the core
+    /// record at create, as display text that confers no access. Only the create maps them. The BFF's
+    /// <c>MembershipOptionsDefaults.DisplayCopyColumns</c>, which states the rule, is this map (task 032b-1).
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> DisplayCopyColumns =
+        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_invoice"] = Of(
+                "sprk_assignedtoattorney1", "sprk_assignedtoattorney2", "sprk_assignedtoparalegal1", "sprk_assignedtoparalegal2"),
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     // ── uac-r2 pass 2 condition (a): the columns no derivation may propose ─────────────────────────────────────
 

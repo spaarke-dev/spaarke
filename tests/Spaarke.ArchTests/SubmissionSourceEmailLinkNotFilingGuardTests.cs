@@ -106,7 +106,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
     public void OwnerResolver_DoesNotReadTheSourceEmailLinkAsAParent()
     {
         Assert.True(RecordOwnershipResolver.IsCitation(Submission, Column),
-            "sprk_invoicesubmission.sprk_sourceemaildocument must stay in RecordOwnershipResolver.CitationLookups: it points at a sprk_document, an ownership parent.");
+            "sprk_invoicesubmission.sprk_sourceemaildocument must stay in OwnershipParents.Citations: it points at a sprk_document, an ownership parent.");
         Assert.True(RecordOwnershipResolver.IsOwnershipParent(Document), "premise: a lookup to sprk_document would be read as a filing parent");
 
         var row = new Entity(Submission) { Id = Guid.NewGuid() };
@@ -178,7 +178,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
         "Services/Finance/Submission/InvoiceSubmissionService.cs",
         "Services/Finance/Submission/SubmitInvoiceFromEmailOperation.cs",
         "Api/Finance/InvoiceSubmissionEndpoints.cs",
-        "Services/Dataverse/RecordOwnershipResolver.cs",
+        "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs",
     ];
 
     /// <summary>Files (path relative to the BFF project, forward slashes) whose code, comments stripped, names the column.</summary>
@@ -210,6 +210,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
     [
         "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
         "src/server/shared/Spaarke.Dataverse/PrivateContextReference.cs",
+        "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs",
     ];
 
     [Fact(DisplayName = "095a guard: only the service, the operation, the route and the citation registration name the source-email link (not the view, the external endpoints, ExternalInvoiceVisibility or any filing file)")]
@@ -244,7 +245,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
 
         Assert.True(offenders.Count == 0,
             "sprk_invoicesubmission.sprk_sourceemaildocument is a citation of the source .eml (task 095a): only InvoiceSubmissionService (the constant), "
-            + "SubmitInvoiceFromEmailOperation (the write), InvoiceSubmissionEndpoints (the by-email read) and RecordOwnershipResolver (its citation "
+            + "SubmitInvoiceFromEmailOperation (the write), InvoiceSubmissionEndpoints (the by-email read) and OwnershipParents (its citation "
             + "registration) may name it. The view, an external endpoint, ExternalInvoiceVisibility or a filing/lineage file that does can let the link "
             + "reach an external response or decide access. Files:\n  " + string.Join("\n  ", offenders));
     }
@@ -282,7 +283,7 @@ public class SubmissionSourceEmailLinkNotFilingGuardTests
             ("Services/Finance/Submission/InvoiceSubmissionService.cs", code),
             ("Services/Finance/Submission/SubmitInvoiceFromEmailOperation.cs", code),
             ("Api/Finance/InvoiceSubmissionEndpoints.cs", code),
-            ("Services/Dataverse/RecordOwnershipResolver.cs", code),
+            ("src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs", code),
             ("Services/Dataverse/CoreAncestorResolver.cs", "class X { var y = \"sprk_sourcedocument\"; var z = \"sprk_sourceemail\"; }"),
         ]));
     }
