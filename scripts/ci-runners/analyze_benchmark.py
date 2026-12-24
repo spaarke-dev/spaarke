@@ -13,8 +13,10 @@ results.jsonl   from benchmark.sh. Used per line: command, parallel, cache, stat
                 needs `minutes`. For the wall time of one pull request, give the jobs of one pull request.
 
 Queue model: one queue, first come first served; a job holds one heavy slot. With S slots on a VM every job takes the time
-measured at the lowest benchmarked parallelism that is at least S (above the highest one: that one, marked `*`, which
-is optimistic). That is the time under full load, so a quiet hour is estimated too slow. Job dependencies are not modelled.
+measured at the lowest benchmarked parallelism that is at least S. That is the time under full load, so a quiet hour is
+estimated too slow. A job that was never tried at S or more takes the time of its highest parallelism, which is optimistic:
+the line is marked `*`. A job that was tried above the last parallelism with a usable time, and gave none there, has no
+time: the line says so and gives no queue time. Job dependencies are not modelled.
 """
 import argparse
 import csv
@@ -39,6 +41,15 @@ def by_parallel(rows, cache):
     for row in rows:
         if row["cache"] == cache and usable(row):
             result.setdefault(row["command"], {})[row["parallel"]] = row
+    return result
+
+
+def without_time(rows, cache):
+    """{command: highest parallelism at which a run of this kind of pass gave no usable time}."""
+    result = {}
+    for row in rows:
+        if row["cache"] == cache and not usable(row):
+            result[row["command"]] = max(row["parallel"], result.get(row["command"], 0))
     return result
 
 
@@ -93,15 +104,20 @@ def seconds(text):
         return (time if time.tzinfo else time.replace(tzinfo=timezone.utc)).timestamp()
 
 
-def job_seconds(command, minutes, measured, slots):
-    """Seconds a job holds its slot on a VM with this many slots."""
-    runs = measured.get(command)
+def job_seconds(command, minutes, measured, failed, slots):
+    """(seconds a job holds its slot on a VM with this many slots, whether that time is from a lower load). The seconds are
+    None when the benchmark tried the command under more load than its last usable time, and got no time there."""
+    runs = measured.get(command, {})
+    enough = [p for p in runs if p >= slots]
+    if enough:
+        return runs[min(enough)]["job_wall_s"], False
+    if failed.get(command, 0) > max(runs, default=0):
+        return None, False
     if runs:
-        enough = [p for p in runs if p >= slots]
-        return runs[min(enough) if enough else max(runs)]["job_wall_s"]
+        return runs[max(runs)]["job_wall_s"], True
     if minutes in (None, ""):
         raise SystemExit(f"{command} was not benchmarked and its arrival has no minutes")
-    return float(minutes) * 60
+    return float(minutes) * 60, False
 
 
 def simulate(jobs, slots):
@@ -124,21 +140,25 @@ def hour_at(jobs, share):
     return percentile([(amount, hour) for hour, amount in work.items()], share)[1]
 
 
-def queue_table(arrivals, measured):
+def queue_table(arrivals, measured, failed):
     """One line per number of slots and VMs: queue time in the 90th-percentile hour, the busiest hour and overall."""
-    highest = max((p for runs in measured.values() for p in runs), default=0)
     lines = ["| VMs | Slots each | p90 hour, median / p90 | busiest hour, median / p90 | all, median / p90 | first arrival to last finish |",
              "|---|---|---|---|---|---|"]
     for machines in (1, 2):
         for slots in range(4, 13):
-            jobs = sorted((arrived, job_seconds(command, minutes, measured, slots)) for arrived, command, minutes in arrivals)
+            times = [(arrived, command, *job_seconds(command, minutes, measured, failed, slots)) for arrived, command, minutes in arrivals]
+            missing = sorted({command for _, command, duration, _ in times if duration is None})
+            if missing:
+                lines.append(f"| {machines} | {slots} | no result: no usable time under this load for {', '.join(missing)} | - | - | - |")
+                continue
+            jobs = sorted((arrived, duration) for arrived, _, duration, _ in times)
             waits, last = simulate(jobs, slots * machines)
             cells = []
             for share in (0.9, 1, None):
                 hour = None if share is None else hour_at(jobs, share)
                 chosen = [w for (arrived, _), w in zip(jobs, waits) if hour is None or int(arrived // 3600) == hour]
                 cells.append(f"{statistics.median(chosen) / 60:.1f} / {percentile(chosen, 0.9) / 60:.1f}")
-            lines.append(f"| {machines} | {slots}{'*' if slots > highest else ''} | {' | '.join(cells)} | {(last - jobs[0][0]) / 60:.0f} |")
+            lines.append(f"| {machines} | {slots}{'*' if any(lower for *_, lower in times) else ''} | {' | '.join(cells)} | {(last - jobs[0][0]) / 60:.0f} |")
     return lines
 
 
@@ -170,7 +190,7 @@ def report(rows, hosted, arrivals=None, cache="warm"):
     if not any("tests" in known for known in hosted.values()):
         lines.append("\nTest counts were not compared: the hosted file has none.")
     if arrivals:
-        lines += ["", f"## Queue time in minutes, {len(arrivals)} jobs", "", *queue_table(arrivals, measured)]
+        lines += ["", f"## Queue time in minutes, {len(arrivals)} jobs", "", *queue_table(arrivals, measured, without_time(rows, cache))]
     return "\n".join(lines)
 
 

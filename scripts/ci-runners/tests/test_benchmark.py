@@ -304,10 +304,37 @@ class Queue(unittest.TestCase):
 
     def test_duration_is_the_one_measured_under_at_least_that_load(self):
         measured = analysis.by_parallel([row("a", 4, 5), row("a", 8, 9)], "warm")
-        self.assertEqual([analysis.job_seconds("a", "", measured, s) for s in (4, 5, 8, 12)], [300, 540, 540, 540])
-        self.assertEqual(analysis.job_seconds("b", "2", measured, 4), 120)
+        self.assertEqual([analysis.job_seconds("a", "", measured, {}, s) for s in (4, 5, 8, 12)],
+                         [(300, False), (540, False), (540, False), (540, True)])
+        self.assertEqual(analysis.job_seconds("b", "2", measured, {}, 4), (120, False))
         with self.assertRaises(SystemExit):
-            analysis.job_seconds("b", "", measured, 4)
+            analysis.job_seconds("b", "", measured, {}, 4)
+
+    def table(self, rows, arrivals):
+        lines = analysis.queue_table(arrivals, analysis.by_parallel(rows, "warm"), analysis.without_time(rows, "warm"))
+        return {tuple(line.strip("| ").split(" | ")[:2]): line for line in lines[2:]}
+
+    def test_a_crash_under_load_is_not_replaced_by_a_time_under_less_load(self):
+        rows = [row("a", 4, 5), row("a", 8, 1, status="error"), row("b", 4, 5), row("b", 8, 9)]
+        table = self.table(rows, [(0, "a", "1"), (0, "b", "1")])
+        self.assertIn("| 5 |", table["1", "4"])
+        for slots in ("5", "8", "12"):
+            self.assertIn("no result: no usable time under this load for a |", table["1", slots])
+        # Without the job that crashed there is a result.
+        self.assertIn("0.0 / 0.0", self.table(rows, [(0, "b", "")])["1", "8"])
+
+    def test_a_command_that_only_crashed_does_not_get_its_hosted_time(self):
+        table = self.table([row("a", 4, 1, status="error"), row("b", 4, 5)], [(0, "a", "1"), (0, "b", "1")])
+        self.assertIn("no result", table["1", "4"])
+
+    def test_a_crash_under_less_load_leaves_the_time_under_more(self):
+        table = self.table([row("a", 4, 1, status="error"), row("a", 8, 9)], [(0, "a", "1")])
+        self.assertIn("| 9 |", table["1", "4"])
+
+    def test_the_mark_of_an_extrapolated_time_is_per_command(self):
+        rows = [row("a", 4, 5), row("b", 4, 5), row("b", 8, 9)]
+        self.assertIn(("1", "8*"), self.table(rows, [(0, "a", ""), (0, "b", "")]))
+        self.assertIn(("1", "8"), self.table(rows, [(0, "b", "")]))
 
     def test_hour_and_percentile(self):
         # Work per hour: 10, 30, 20. Ordered 10, 20, 30: the median hour is hour 2, the 90th-percentile and busiest hour 1.
