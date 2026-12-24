@@ -982,7 +982,7 @@ public sealed partial class RecordRepairModeTests
     }
 
     /// <summary>A lookup that counts for the Secure decision only is no filing parent: a copy filed under a matter maps from the
-    /// matter, and one that holds only that lookup has no mapping source.</summary>
+    /// matter, and one that holds only that lookup maps nothing.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1002,7 +1002,8 @@ public sealed partial class RecordRepairModeTests
         else
         {
             _world.Writes.SelectMany(w => w.Fields.Keys).Should().NotContain("sprk_documentdescription");
-            outcome.Fields.Should().Contain(f => f.Part == RecordRepairPart.Mapping && f.ReasonCode == RecordRepairReason.MappingSourceNone);
+            outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping)
+                .Which.State.Should().Be(RecordRepairFieldState.Skipped);
         }
     }
 
