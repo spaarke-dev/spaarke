@@ -974,7 +974,7 @@ public static class FieldMappingEndpoints
                 // Task 080 (UAC-r2 condition 1): the email-document markers are read only for children the caller may write.
                 writableAmong: (ids, token) => CallerWritableAmongAsync(
                     probe, TokenHelper.ExtractBearerTokenOrNull(httpContext), entityService, request.TargetEntity, ids, token),
-                // Task 035: the local fields the person confirmed, and where the ones kept are reported.
+                // Task 035: the overwrites the person confirmed, and where the fields kept are reported.
                 confirmedOverwrites: request.ConfirmedOverwrites,
                 confirmItems: confirmList,
                 budget: budget,
@@ -1023,7 +1023,7 @@ public static class FieldMappingEndpoints
                 Warnings = sourceRuleWarnings,
                 SkippedRuleCount = skippedRuleCount,
                 OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
-                ConfirmItems = IpFieldOwnership.TracksLocalFields(request.TargetEntity) ? [.. confirmList] : null,
+                ConfirmItems = IpFamilyValues.Tracks(request.TargetEntity) ? [.. confirmList] : null,
                 NotAttemptedChildIds = notAttemptedChildIds.Count > 0 ? [.. notAttemptedChildIds] : null,
             });
         }
@@ -1846,26 +1846,33 @@ public static class FieldMappingEndpoints
                     updatePayload.Remove(key);
                 }
 
-                // Task 035 (FR-13, FR-20): on a table that tracks local fields (a right) a field edited on the record itself is NOT
-                // overwritten: it stays, and the push returns a Confirm item with the old and new value. A field the person confirmed is
-                // written, and follows the family again once that write landed (below). Every other table: untouched.
-                IReadOnlyList<string> confirmedLocal = [];
-                if (updatePayload.Count > 0 && IpFieldOwnership.TracksLocalFields(targetEntity))
+                // Task 035, DEF-31 (FR-13, FR-20): on a right, a field that holds something else than the family gave last is NOT
+                // overwritten: it stays, and the push returns a Confirm item with the old and new value. A field that holds the family's
+                // value already is not written either. Every other table: untouched.
+                FieldMappingPushFamilyValues.Gate? familyValues = null;
+                Dictionary<string, object?> alreadyTheSame = [];
+                if (updatePayload.Count > 0 && IpFamilyValues.Tracks(targetEntity))
                 {
-                    var localGate = await FieldMappingPushLocalFields.GateAsync(
+                    familyValues = await FieldMappingPushFamilyValues.GateAsync(
                         callerQuery, appOnlyEntities, targetEntity, childRecordId, updatePayload, confirmedOverwrites,
                         callerSystemUserId, ct, logger);
-                    if (localGate.Failure is { } unreadable)
+                    if (familyValues.Failure is { } unreadable)
                     {
                         failed++;
                         errors.Add(new PushFieldMappingsError { RecordId = childRecordId, Error = unreadable });
                         continue;
                     }
 
-                    foreach (var kept in localGate.DroppedKeys)
+                    foreach (var key in familyValues.SameKeys)
+                    {
+                        if (updatePayload.Remove(key, out var value))
+                            alreadyTheSame[key] = value;
+                    }
+
+                    foreach (var kept in familyValues.KeptKeys)
                     {
                         updatePayload.Remove(kept);
-                        var keptColumn = FieldMappingPushLocalFields.ColumnOfKey(kept);
+                        var keptColumn = FieldMappingPushFamilyValues.ColumnOfKey(kept);
                         for (var i = 0; i < recordFieldResults.Count; i++)
                         {
                             if (string.Equals(recordFieldResults[i].TargetField, keptColumn, StringComparison.OrdinalIgnoreCase)
@@ -1874,15 +1881,14 @@ public static class FieldMappingEndpoints
                                 recordFieldResults[i] = recordFieldResults[i] with
                                 {
                                     Status = FieldMappingStatus.Skipped,
-                                    ErrorMessage = FieldMappingPushLocalFields.KeptLocalMessage,
+                                    ErrorMessage = FieldMappingPushFamilyValues.KeptMessage,
                                     RecordId = childRecordId,
                                 };
                             }
                         }
                     }
 
-                    confirmedLocal = localGate.Confirmed;
-                    foreach (var item in localGate.Confirm)
+                    foreach (var item in familyValues.Confirm)
                         confirmItems?.Add(item);
                 }
 
@@ -2288,10 +2294,10 @@ public static class FieldMappingEndpoints
 
                     updated++;
 
-                    // Task 035: the values landed, so the confirmed fields come off the right's list, written by the application. Never cancelled
-                    // with the request, never fails the child.
-                    if (confirmedLocal.Count > 0)
-                        await FieldMappingPushLocalFields.ReleaseConfirmedAsync(dataverseService, childRecordId, confirmedLocal, updatePayload, logger);
+                    // DEF-31: the values are written, so what the family gave is recorded, by the application. Never cancelled with the
+                    // request, never fails the child.
+                    if (familyValues is not null)
+                        await FieldMappingPushFamilyValues.RecordAsync(appOnlyEntities, sourceGate, childRecordId, familyValues, logger);
 
                     if (writtenTargets is not null)
                     {
@@ -2346,6 +2352,14 @@ public static class FieldMappingEndpoints
                 else
                 {
                     skipped++;
+
+                    // DEF-31: nothing to write, but the record of what the family gave may be missing.
+                    if (familyValues?.Give.Count > 0)
+                    {
+                        await FieldMappingPushFamilyValues.RecordUnwrittenAsync(
+                            appOnlyEntities, sourceGate, writableAmong ?? NoChildWritable, targetEntity, childRecordId, familyValues, alreadyTheSame,
+                            logger, ct);
+                    }
                 }
 
                 fieldResults.AddRange(recordFieldResults);

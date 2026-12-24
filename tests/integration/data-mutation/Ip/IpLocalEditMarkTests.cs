@@ -1,16 +1,12 @@
 using System.Data;
-using System.Net;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
-using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
-using Sprk.Bff.Api.Tests.Api.FieldMappings;
 using Xunit;
 using CallerPatch = Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyLockedWrite.CallerPatch;
 using CallerPatchKind = Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyLockedWrite.CallerPatchKind;
@@ -321,179 +317,6 @@ public class IpLocalEditMarkTests
         line.Message.Should().Contain(RightId.ToString()).And.Contain(Title).And.NotContain(PersonsValue);
     }
 
-    // ── A confirmed push and a person's edit of the same field ─────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task APushAndAnEditOfOneField_ThePushTakesTheNameOff_ThenThePatchLands_TheFieldIsLocal()
-    {
-        var right = new ScriptedRight { List = Title };
-        right.Values[Title] = FamilysValue; // the confirmed push wrote the family's value
-
-        await Edit(right, [Title], async token =>
-        {
-            // The edit found the name and marked nothing; the push's last step runs before the person's PATCH lands.
-            await Release(right);
-            right.List.Should().BeNull();
-            return await right.PatchTitle(PersonsValue)(token);
-        });
-
-        right.Values[Title].Should().Be(PersonsValue);
-        right.List.Should().Be(Title);
-        right.Writes.Should().Equal("list=", "patch", "list=sprk_title");
-    }
-
-    [Fact]
-    public async Task APushAndAnEditOfOneField_ThePatchLands_ThenThePushChecksTheName_TheFieldIsLocal()
-    {
-        var right = new ScriptedRight { List = Title };
-        right.Values[Title] = FamilysValue;
-
-        await Edit(right, [Title], right.PatchTitle(PersonsValue));
-        await Release(right);
-
-        right.Values[Title].Should().Be(PersonsValue);
-        right.List.Should().Be(Title);
-        right.Writes.Should().Equal("patch");
-    }
-
-    [Fact]
-    public async Task APush_WhoseLastStepMeetsAnEditBetweenItsReadAndItsWrite_LeavesTheFieldLocal()
-    {
-        var right = new ScriptedRight { List = Title };
-        right.Values[Title] = FamilysValue;
-        right.BeforeListWrite = attempt =>
-        {
-            if (attempt == 1)
-                right.SetTitle(PersonsValue);
-        };
-
-        await Release(right);
-
-        right.List.Should().Be(Title);
-        right.Writes.Should().BeEmpty();
-        right.Log.Should().BeEmpty("a field edited again is an ordinary outcome");
-    }
-
-    // ── A confirmed push alone ─────────────────────────────────────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task AConfirmedPush_TakesOffOnlyTheConfirmedName()
-    {
-        var right = new ScriptedRight { List = "sprk_other,sprk_title" };
-        right.Values[Title] = FamilysValue;
-
-        await Release(right);
-
-        right.List.Should().Be("sprk_other");
-    }
-
-    [Theory]
-    [InlineData("account", true)]
-    [InlineData("another account", false)]
-    [InlineData("nothing", false)]
-    public async Task AConfirmedLookup_ComesOffOnlyWhileItNamesTheRecordThePushWrote(string held, bool comesOff)
-    {
-        var account = Guid.NewGuid();
-        var right = new ScriptedRight { List = "sprk_applicantid" };
-        right.Values["_sprk_applicantid_value"] = held switch
-        {
-            "account" => account.ToString("D"),
-            "another account" => Guid.NewGuid().ToString("D"),
-            _ => null,
-        };
-
-        await FieldMappingPushLocalFields.ReleaseConfirmedAsync(
-            right.Application, RightId, ["sprk_applicantid"],
-            new Dictionary<string, object?> { ["sprk_ApplicantId@odata.bind"] = $"/accounts({account:D})" }, right);
-
-        right.List.Should().Be(comesOff ? null : "sprk_applicantid");
-    }
-
-    [Theory]
-    [InlineData("fault")]
-    [InlineData("keeps changing")]
-    [InlineData("gone")]
-    public async Task ALastStepThatFails_KeepsTheName_NeverThrows_AndIsOneWarning(string what)
-    {
-        var right = new ScriptedRight { List = Title };
-        right.Values[Title] = FamilysValue;
-        switch (what)
-        {
-            case "fault": right.OnRead = _ => throw new HttpRequestException("x"); break;
-            case "keeps changing": right.BeforeListWrite = _ => right.Version++; break;
-            case "gone": right.Gone = true; break;
-        }
-
-        await Release(right);
-
-        right.List.Should().Be(Title);
-        var line = right.Log.Should().ContainSingle().Subject;
-        line.Level.Should().Be(LogLevel.Warning);
-        line.Message.Should().Contain(RightId.ToString()).And.Contain(Title).And.NotContain(FamilysValue);
-    }
-
-    // ── What "still holds the pushed value" means for each shape the record read returns ───────────────────────────────
-
-    // Each held value is the JSON Dataverse sends; the production reader turns it into the value the push compares (a whole number or a
-    // choice as a long, a yes/no as a bool, a date-only value as its text, an empty lookup as null). The written value is the push's.
-    [Theory]
-    [InlineData("sprk_claimscount", 12, "12", true)]
-    [InlineData("sprk_claimscount", 12, "13", false)]
-    [InlineData("sprk_isdivisional", true, "true", true)]
-    [InlineData("sprk_isdivisional", true, "false", false)]
-    [InlineData("sprk_isdivisional", false, "false", true)]
-    [InlineData("sprk_isdivisional", false, "true", false)]
-    [InlineData("sprk_filingdate", "2026-01-15", "\"2026-01-15\"", true)]
-    [InlineData("sprk_filingdate", "2026-01-15", "\"2026-01-16\"", false)]
-    [InlineData("sprk_righttype", 100000001, "100000001", true)]
-    [InlineData("sprk_righttype", 100000001, "100000002", false)]
-    [InlineData("sprk_ApplicantId@odata.bind", null, "null", true)]
-    [InlineData("sprk_ApplicantId@odata.bind", null, "\"a0350000-0000-4000-8000-0000000000cc\"", false)]
-    public async Task AConfirmedName_ComesOffOnlyWhileTheRecordReadStillHoldsThePushedValue(
-        string key, object? written, string heldJson, bool comesOff)
-    {
-        var column = FieldMappingPushLocalFields.ColumnOfKey(key);
-        var property = FieldMappingPushLocalFields.IsBind(key) ? $"_{column}_value" : column;
-        var server = new RecordReadServer(column, property, heldJson);
-        var log = new ScriptedRight();
-
-        await FieldMappingPushLocalFields.ReleaseConfirmedAsync(
-            new OfflineWebApiService(server), RightId, [column], new Dictionary<string, object?> { [key] = written }, log);
-
-        server.RowReads.Should().Be(1);
-        server.ListWrites.Should().Equal(comesOff ? ["{\"sprk_localfields\":null}"] : Array.Empty<string>());
-        log.Log.Should().BeEmpty("a value held or edited again is an ordinary outcome, not a failed last step");
-    }
-
-    /// <summary>Dataverse as the application's record read and conditional write of one right see it.</summary>
-    private sealed class RecordReadServer(string column, string property, string heldJson) : HttpMessageHandler
-    {
-        public int RowReads { get; private set; }
-        public List<string> ListWrites { get; } = [];
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var path = Uri.UnescapeDataString(request.RequestUri!.PathAndQuery);
-            if (path.Contains("EntityDefinitions(LogicalName='sprk_ipright')", StringComparison.Ordinal))
-                return Json("{\"EntitySetName\":\"sprk_iprights\"}");
-
-            path.Should().Contain($"sprk_iprights({RightId})");
-            if (request.Method == HttpMethod.Patch)
-            {
-                request.Headers.IfMatch.ToString().Should().Be("W/\"7\"");
-                ListWrites.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
-                return new HttpResponseMessage(HttpStatusCode.NoContent);
-            }
-
-            path.Should().EndWith($"$select=sprk_localfields,versionnumber,{property}");
-            RowReads++;
-            return Json($"{{\"versionnumber\":7,\"sprk_localfields\":\"{column}\",\"{property}\":{heldJson}}}");
-        }
-
-        private static HttpResponseMessage Json(string body) =>
-            new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-    }
-
     // ── The route's answers ────────────────────────────────────────────────────────────────────────────────────────────
 
     [Theory]
@@ -516,10 +339,6 @@ public class IpLocalEditMarkTests
                 right, withApplication ? right.Application : null, "sprk_iprights", RightId, names,
                 result => DataverseUserResponse.Fail(499, result.ToString(), "refused"), right, "trace"),
             patch, ct);
-
-    private static Task Release(ScriptedRight right) =>
-        FieldMappingPushLocalFields.ReleaseConfirmedAsync(
-            right.Application, RightId, [Title], new Dictionary<string, object?> { [Title] = FamilysValue, ["sprk_other"] = "x" }, right);
 
     /// <summary>One right as the person and the application see it: its list, its values and its version, and every write in order.</summary>
     private sealed class ScriptedRight : IDataverseUserClient, ILogger

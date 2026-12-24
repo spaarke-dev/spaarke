@@ -986,17 +986,6 @@ public partial class FieldMappingPushFamilyContractTests
 
         public Dictionary<Guid, string?> Current { get; } = [];
 
-        /// <summary>Task 035: each child's list of local fields (<c>sprk_localfields</c>) as the application reads it; the caller's rows never hold it.</summary>
-        public Dictionary<Guid, string?> LocalFields { get; } = [];
-
-        /// <summary>Task 035: children the application's read of the lists does not return, and every id that read asked for.</summary>
-        public HashSet<Guid> NoList { get; } = [];
-
-        public List<Guid> ListReads { get; } = [];
-
-        /// <summary>Children the caller's own read of the table does not return.</summary>
-        public HashSet<Guid> Unreadable { get; } = [];
-
         public HashSet<string> AttributeNames { get; } = [Column];
 
         /// <summary>Every query that reached the event table (the walk's, the ordinary discovery's, the preview's).</summary>
@@ -1032,7 +1021,7 @@ public partial class FieldMappingPushFamilyContractTests
                 if (nameColumn is not null)
                     row[nameColumn] = JsonSerializer.SerializeToElement($"Event {(char)('A' + i)}");
                 return row;
-            }).Where((_, i) => !Unreadable.Contains(Children[i])).ToList();
+            }).ToList();
             return Task.FromResult<IReadOnlyList<Dictionary<string, JsonElement>>>(rows);
         }
     }

@@ -29,6 +29,9 @@ internal static class IpFamilyValues
     /// <summary>The right's value record.</summary>
     internal const string Column = "sprk_familyvalues";
 
+    /// <summary>The family's table: the only source whose values are recorded.</summary>
+    internal const string FamilyTable = "sprk_ipfamily";
+
     /// <summary>The length of <see cref="Column"/> in Dataverse.</summary>
     internal const int MaxLength = 4000;
 

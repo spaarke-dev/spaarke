@@ -97,7 +97,7 @@ internal static class FieldMappingPushFamily
 
         var changes = new List<PushPreviewChange>();
         var confirmItems = new List<PushConfirmItem>();
-        var tracksLocal = IpFieldOwnership.TracksLocalFields(input.TargetEntity);
+        var tracksFamily = IpFamilyValues.Tracks(input.TargetEntity);
         var notWritten = new List<PushFieldMappingsError>();
         var skippedNoWrite = 0;
 
@@ -124,11 +124,12 @@ internal static class FieldMappingPushFamily
                     ct));
                 var rows = await ReadCurrentValuesAsync(
                     impersonatedQuery, childSet, input.TargetEntity, writable, planned, attributes, callerSystemUserId, ct);
-                // Task 035: a right's list of local fields, read as the application and only for the rows the caller's own read returned. A
-                // fault fails the preview.
-                var localLists = tracksLocal
-                    ? await IpLocalFieldMarks.ReadListsAsync(entityService, rows.Keys, ct).ConfigureAwait(false)
-                    : new Dictionary<Guid, string?>();
+                // DEF-31: a right's values and the record of what the family gave, read as the application and only for the rows the caller's own
+                // read returned. A fault fails the preview.
+                var familyValues = tracksFamily
+                    ? await IpFamilyValueWriter.ReadAsync(
+                        entityService, rows.Keys, planned.Select(p => FieldMappingPushFamilyValues.ColumnOfKey(p.Key)), ct).ConfigureAwait(false)
+                    : new Dictionary<Guid, IpFamilyValueWriter.Right>();
                 var flags = planned.Any(p => p.IsAssignedTo)
                     ? await ReadFlagsAsync(effectiveFlags, input.TargetEntity, writable, ct)
                     : new Dictionary<Guid, RootRecordFlags>();
@@ -145,14 +146,14 @@ internal static class FieldMappingPushFamily
                 {
                     rows.TryGetValue(child.Id, out var row);
 
-                    // Task 035: a right whose list is not known is never previewed as if nothing were local. One the caller's read did not
+                    // DEF-31: a right that is not known is never previewed as if its fields were empty or unchanged. One the caller's read did not
                     // return is not written by the apply either; one the application's read did not return fails the preview.
-                    string? localList = null;
-                    if (tracksLocal && !localLists.TryGetValue(child.Id, out localList))
+                    IpFamilyValueWriter.Right? right = null;
+                    if (tracksFamily && !familyValues.TryGetValue(child.Id, out right))
                     {
                         if (row is not null)
-                            throw new InvalidOperationException("The list of fields edited on a record could not be read.");
-                        notWritten.Add(new PushFieldMappingsError { RecordId = child.Id, Error = FieldMappingPushLocalFields.UnreadableMessage });
+                            throw new InvalidOperationException("A record could not be checked for fields edited on it.");
+                        notWritten.Add(new PushFieldMappingsError { RecordId = child.Id, Error = FieldMappingPushFamilyValues.UnreadableMessage });
                         continue;
                     }
 
@@ -183,41 +184,57 @@ internal static class FieldMappingPushFamily
                             childPayload[change.Key] = change.Wire;
                     }
 
-                    var localValues = new List<FieldMappingPushLocalFields.PreviewValue>();
-                    foreach (var change in childPlanned)
+                    var childConfirm = new List<PushConfirmItem>();
+                    if (right is not null && row is not null)
                     {
-                        var column = change.Rule.TargetField;
-                        var isLookup = attributes.TryGetValue(column, out var type) && FieldMappingPushLookups.IsLookupType(type);
-                        var (from, same) = isLookup
-                            ? CurrentLookup(row, column, change.LookupId)
-                            : Current(row, column, change.Wire);
-
-                        // Task 035: what the local-field decision needs of this value (the apply computes the same token).
-                        if (tracksLocal)
+                        // Task 035, DEF-31 (FR-13, FR-20): the apply's own decision (DecideAll). A field that holds the family's value already is
+                        // neither listed nor in the payload; one that may have been changed on the right is a Confirm item, not a change.
+                        var decided = FieldMappingPushFamilyValues.DecideAll(child.Id, row, right, childPayload);
+                        childPayload = decided.Where(d => d.State != IpFamilyValues.State.AlreadyTheSame)
+                            .ToDictionary(d => d.Key, d => d.Wire, StringComparer.Ordinal);
+                        foreach (var item in decided.Where(d => childPayload.ContainsKey(d.Key)))
                         {
-                            localValues.Add(new FieldMappingPushLocalFields.PreviewValue(
-                                column.ToLowerInvariant(), from, change.To, same,
-                                FieldMappingPushLocalFields.TokenFor(child.Id, column, row, isLookup, change.Wire)));
+                            var change = childPlanned.Last(p => p.Key == item.Key);
+                            if (IpFamilyValues.FollowsTheFamily(item.State))
+                            {
+                                childChanges.Add(Change(child, change, item.Old));
+                                continue;
+                            }
+
+                            childConfirm.Add(new PushConfirmItem
+                            {
+                                RecordId = child.Id,
+                                Name = child.Name,
+                                Column = item.Column,
+                                Old = item.Old,
+                                New = change.To,
+                                Token = item.Token,
+                            });
                         }
-
-                        if (same)
-                            continue;
-
-                        childChanges.Add(new PushPreviewChange
+                    }
+                    else
+                    {
+                        foreach (var change in childPlanned)
                         {
-                            RecordId = child.Id,
-                            Name = child.Name,
-                            Column = column,
-                            From = from,
-                            To = change.To,
-                            Flags = change.IsAssignedTo ? FlagNames(flags.GetValueOrDefault(child.Id, Unreadable)) : [],
-                        });
+                            var column = change.Rule.TargetField;
+                            var isLookup = attributes.TryGetValue(column, out var type) && FieldMappingPushLookups.IsLookupType(type);
+                            var (from, same) = isLookup
+                                ? CurrentLookup(row, column, change.LookupId)
+                                : Current(row, column, change.Wire);
+                            if (!same)
+                                childChanges.Add(Change(child, change, from));
+                        }
                     }
 
-                    // Task 035 (FR-13, FR-20): a field edited on the right is not listed as a change; it is a Confirm item.
-                    var childConfirm = tracksLocal
-                        ? FieldMappingPushLocalFields.SplitPreview(child.Id, child.Name, localList, localValues, childChanges)
-                        : [];
+                    PushPreviewChange Change(RecordFamilyMember member, PlannedChange change, string? from) => new()
+                    {
+                        RecordId = member.Id,
+                        Name = member.Name,
+                        Column = change.Rule.TargetField,
+                        From = from,
+                        To = change.To,
+                        Flags = change.IsAssignedTo ? FlagNames(flags.GetValueOrDefault(member.Id, Unreadable)) : [],
+                    };
 
                     // Task 022 fix round 4 (the mapping-source rule): the same question the apply asks before it writes. A child
                     // the apply would not write is not listed with values; it is returned with its code instead.
@@ -251,7 +268,7 @@ internal static class FieldMappingPushFamily
             SkippedCount = 0,
             Preview = true,
             Changes = changes.ToArray(),
-            ConfirmItems = tracksLocal ? confirmItems.ToArray() : null,
+            ConfirmItems = tracksFamily ? confirmItems.ToArray() : null,
             Errors = notWritten.ToArray(),
             SkippedNoWriteCount = skippedNoWrite,
             Truncated = input.Truncated,

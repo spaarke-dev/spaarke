@@ -142,7 +142,7 @@ public record PushConfirmItem
     /// <summary>The column's logical name.</summary>
     public string Column { get; init; } = string.Empty;
 
-    /// <summary>What the field holds now, as text; null when empty.</summary>
+    /// <summary>What the field holds now, as text; null when empty. A fixed text says so when the caller can't see the value.</summary>
     public string? Old { get; init; }
 
     /// <summary>What the family would write, as text; null when it would be cleared.</summary>

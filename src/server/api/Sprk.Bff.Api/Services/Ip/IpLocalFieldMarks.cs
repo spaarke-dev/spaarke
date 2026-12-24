@@ -1,6 +1,5 @@
 using System.Data;
 using System.Text.Json;
-using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -13,8 +12,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>
 /// The ONE reader and writer of a right's list of local fields (<see cref="IpFieldOwnership.LocalFieldsColumn"/>), always AS THE
-/// APPLICATION: a person's edit adds the names it edits (<see cref="AroundPatchAsync"/>), a confirmed family push takes the names it
-/// overwrote off (<see cref="RemoveAsync"/>). What the list means is <see cref="IpFieldOwnership"/>'s; this class does the reads and writes.
+/// APPLICATION: a person's edit adds the names it edits (<see cref="AroundPatchAsync"/>). What the list means is
+/// <see cref="IpFieldOwnership"/>'s; this class does the reads and writes.
 /// </summary>
 /// <remarks>
 /// <para><b>Order.</b> The list and the values are two writes, so each path runs them in the order whose failure in between can only leave
@@ -36,9 +35,6 @@ internal static class IpLocalFieldMarks
 {
     /// <summary>How often a write is decided again when the row changed under it.</summary>
     internal const int MaxTries = 3;
-
-    /// <summary>Ids per query of <see cref="ReadListsAsync"/>.</summary>
-    private const int IdsPerQuery = 50;
 
     /// <summary>What an attempt to change the list came to.</summary>
     internal enum Result
@@ -62,9 +58,6 @@ internal static class IpLocalFieldMarks
         Unavailable,
     }
 
-    /// <summary>One value a push wrote: its column, the property it is read back through, and whether what is held now is that value.</summary>
-    internal sealed record PushedValue(string Column, string ReadProperty, Func<object?, bool> IsStillHeld);
-
     /// <summary>A person's edit of a right, as the route hands it over.</summary>
     /// <param name="AppOnly">The application's reader and writer; <c>null</c> refuses the edit (<see cref="Result.Unavailable"/>).</param>
     /// <param name="Names">The columns the person's own body names, never a value sent for the list.</param>
@@ -81,33 +74,6 @@ internal static class IpLocalFieldMarks
 
     private sealed record Row(string? List, long Version, IReadOnlyDictionary<string, object?> Values);
 
-    // ── The list, read ────────────────────────────────────────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// The stored list of each right in <paramref name="rightIds"/>. A right the read did not return has no entry: the caller must not
-    /// take that as "nothing is local". A fault is thrown.
-    /// </summary>
-    internal static async Task<IReadOnlyDictionary<Guid, string?>> ReadListsAsync(
-        IGenericEntityService appOnly, IEnumerable<Guid> rightIds, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(appOnly);
-        var lists = new Dictionary<Guid, string?>();
-        foreach (var chunk in rightIds.Distinct().Chunk(IdsPerQuery))
-        {
-            var query = new QueryExpression(IpFieldOwnership.RightTable)
-            {
-                ColumnSet = new ColumnSet(IpFieldOwnership.LocalFieldsColumn),
-                TopCount = chunk.Length,
-            };
-            query.Criteria.AddCondition($"{IpFieldOwnership.RightTable}id", ConditionOperator.In, chunk.Cast<object>().ToArray());
-            var rows = await appOnly.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
-            foreach (var row in rows?.Entities ?? Enumerable.Empty<Microsoft.Xrm.Sdk.Entity>())
-                lists[row.Id] = row.GetAttributeValue<string>(IpFieldOwnership.LocalFieldsColumn);
-        }
-
-        return lists;
-    }
-
     // ── The list, changed ─────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>Adds <paramref name="names"/> to the right's list.</summary>
@@ -117,18 +83,6 @@ internal static class IpLocalFieldMarks
             appOnly, rightId, [],
             row => IpFieldOwnership.TryWithLocal(row.List, names, out var list) ? (true, list) : (false, null),
             ct);
-
-    /// <summary>
-    /// Takes off the right's list each name whose column still holds the value the push wrote, on the version that was read. A column
-    /// that holds another value was edited since, and stays local. Never cancelled: the values are already written.
-    /// </summary>
-    internal static Task<(Result Result, string? Fault)> RemoveAsync(
-        IFieldMappingDataverseService appOnly, Guid rightId, IReadOnlyCollection<PushedValue> pushed) =>
-        ChangeAsync(
-            appOnly, rightId, [.. pushed.Select(p => p.ReadProperty)],
-            row => (true, IpFieldOwnership.WithoutLocal(
-                row.List, pushed.Where(p => p.IsStillHeld(row.Values.GetValueOrDefault(p.ReadProperty))).Select(p => p.Column))),
-            CancellationToken.None);
 
     private static async Task<(Result Result, string? Fault)> ChangeAsync(
         IFieldMappingDataverseService appOnly, Guid rightId, string[] properties, Func<Row, (bool Fits, string? List)> next, CancellationToken ct)
