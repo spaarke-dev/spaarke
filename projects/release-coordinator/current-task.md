@@ -56,7 +56,7 @@ All gates passed: CI green, Router UNIT_TESTS pass, 0 failed in every job log, n
 
 **Watch for (peers):** uac-r2: Dataverse codes of refused share writes (#4530), Outlook filing calls and seconds (97: 239 calls/20 s per filing change, 64/16.5 s per new save), 401/403/5xx per route (agent-profile, office/todo, communication), start-up registrations, switched-off jobs idle. ontology: steady 503s on the decision plan, "the caller's external flag could not be read". rules: `[RULES-` exceptions; reminder sweep sends nothing. intake: engine dispatch/completion errors. Rules:Extraction, OfficeNotice and Facts:SyntheticPortfolio switches unchanged.
 
-Holds for #4397 are released. **Merge rule for the waiting PRs (next build):** first ready merges first; #4506, #4566, #4525, #4555 and #4579 have no pairwise text conflict (02:05Z). After another lands, run RouteAuthorizationGuardTests on the combined tree; no new CI round if it passes. Also in the next build: #4577, #4559. **Merged for the next build:** #4578 `062ad7bfae` (field-mapping; no settings, schema or re-seed).
+Holds for #4397 are released. **Merge rule for the waiting PRs (next build):** first ready merges first; #4506, #4566, #4555 and #4579 have no pairwise text conflict (02:05Z). After another lands, run RouteAuthorizationGuardTests on the combined tree; no new CI round if it passes. Also in the next build: #4577, #4559. **Merged for the next build:** #4578 `062ad7bfae` (field-mapping; no settings, schema or re-seed); #4525 `5d32d5dde5` (rre-412; ships off, routes answer 503 while off; its table on dev and the switch each need the owner's go).
 
 ## Then: the BFF deploy
 
