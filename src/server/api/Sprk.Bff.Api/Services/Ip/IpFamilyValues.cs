@@ -38,7 +38,7 @@ internal static class IpFamilyValues
     /// <summary>
     /// The entry that says a column does not follow the family: it is the fingerprint of no value, so whatever the column holds, also nothing,
     /// reads as changed here. A push sets it before it writes a column and replaces it once the value has landed
-    /// (<see cref="IpFamilyValueWriter"/>); it stays when that is not known.
+    /// (<see cref="IpFamilyValueWriter"/>); it stays when that is not known. A create sets it for a column whose value a person sent themselves.
     /// </summary>
     internal const string ChangedSince = "-";
 
@@ -341,9 +341,12 @@ internal static class IpFamilyValues
     /// One column the family gave a value: its entry is the fingerprint of <paramref name="Given"/>, and it is written only while the column
     /// holds exactly <paramref name="Holds"/>. The two are the same value except where a person emptied the column in the create itself.
     /// </summary>
-    internal sealed record Candidate(string Column, object? Given, object? Holds)
+    /// <param name="TypedOver">The create itself held a person's value that is not the family's: the entry is <see cref="ChangedSince"/>.</param>
+    internal sealed record Candidate(string Column, object? Given, object? Holds, bool TypedOver = false)
     {
         internal Candidate(string column, object? given) : this(column, given, given) { }
+
+        internal static Candidate TypedOverInTheCreate(string column) => new(column, null, null, TypedOver: true);
     }
 
     /// <summary>
@@ -353,6 +356,7 @@ internal static class IpFamilyValues
     /// <item>It does not: no fingerprint of that value. When the entry is still the one the push decided on
     /// (<paramref name="before"/>) and would make what the column holds now look like the family's, it becomes <see cref="ChangedSince"/>.
     /// An entry that somebody else wrote since stays.</item>
+    /// <item>A create held a person's own value for it (<see cref="Candidate.TypedOver"/>): <see cref="ChangedSince"/>, whatever it holds.</item>
     /// <item>In a create (<paramref name="before"/> is <c>null</c>), a column that has an entry already keeps it: a push came first.</item>
     /// </list>
     /// </summary>
@@ -374,6 +378,11 @@ internal static class IpFamilyValues
             var column = NameOf(candidate.Column);
             if (before is null && entriesNow.ContainsKey(column))
                 continue;
+            if (candidate.TypedOver)
+            {
+                entries[column] = ChangedSince;
+                continue;
+            }
 
             var stored = heldNow.GetValueOrDefault(column);
             var held = Canonical(stored);

@@ -63,6 +63,17 @@ public sealed partial class RecordRepairModeTests
     }
 
     [Fact]
+    public async Task ARightsColumn_ThatAPersonTypedOver_AndThatIsEmptyNow_IsNotFilled()
+    {
+        var id = RightUnderItsFamily(_ => $"1;sprk_title:{IpFamilyValues.ChangedSince}", new() { ["sprk_goodsnotes"] = "Mine" });
+
+        var outcome = await _world.RepairAsync("sprk_ipright", id);
+
+        _world.Writes.Should().BeEmpty();
+        Field(outcome, RecordRepairPart.Mapping, "sprk_title").ReasonCode.Should().Be(RecordRepairReason.MappedValueEmptiedOnTheRight);
+    }
+
+    [Fact]
     public async Task ARightsColumn_TheFamilyHadNothingFor_IsFilledWhenItHasAValue_AndItsEntryIsReplacedInTheSameWrite()
     {
         var id = RightUnderItsFamily(

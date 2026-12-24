@@ -583,9 +583,12 @@ internal sealed partial class RecordCreationService
     /// <item>the family has nothing for it (every source column of its rules is empty, as the application read them) and the caller sent
     /// no value: the entry says "nothing";</item>
     /// <item>the caller named it as empty and the mapping leaves it so (the engine does for a choice and a yes/no; any other type it
-    /// fills): the entry is the family's value, so the column reads as emptied on the right.</item>
+    /// fills): the entry is the family's value, so the column reads as emptied on the right;</item>
+    /// <item>the caller sent a value and the family's was evaluated: when the two differ, also when the family has nothing, the column was typed
+    /// over; when they are the same, its entry is that of any value the family gave.</item>
     /// </list>
-    /// A value the caller sent, and a value of the family's that was not mapped for any reason, have no entry.
+    /// A value of the family's that was not mapped for any reason has no entry. The callers whose source is the family send only what the request
+    /// held; a value the server adds is added after this step, and is not in <paramref name="callersRow"/>.
     /// </summary>
     /// <param name="fill">Runs the rules on a row and answers the columns they fill it with.</param>
     private static List<IpFamilyValues.Candidate> FamilyValuesNotFilled(
@@ -595,15 +598,22 @@ internal sealed partial class RecordCreationService
         bool IsEmpty(Entity? row, string column) =>
             row is not null && (!row.Attributes.TryGetValue(column, out var value) || IpFamilyValues.Canonical(value) == IpFamilyValues.Empty);
 
+        static bool IsTheSame(object? sent, object? familys) =>
+            IpFamilyValues.KindOf(familys) is { } kind && IpFamilyValues.Canonical(sent, kind) is { } one && one == IpFamilyValues.Canonical(familys, kind);
+
         var candidates = new List<IpFamilyValues.Candidate>();
         var emptied = CopyOf(callersRow);
         foreach (var target in rules.GroupBy(r => r.TargetField.Trim(), StringComparer.OrdinalIgnoreCase))
         {
-            if (written.Contains(target.Key) || !IsEmpty(callersRow, target.Key))
+            if (written.Contains(target.Key))
                 continue;
 
             if (target.All(r => CreateTimeFieldMapping.CollectSourceColumns([r]) is { Count: > 0 } sources && sources.All(s => IsEmpty(familyRead, s))))
-                candidates.Add(new IpFamilyValues.Candidate(target.Key, null));
+            {
+                candidates.Add(IsEmpty(callersRow, target.Key)
+                    ? new IpFamilyValues.Candidate(target.Key, null)
+                    : IpFamilyValues.Candidate.TypedOverInTheCreate(target.Key));
+            }
             else if (callersRow.Attributes.ContainsKey(target.Key))
                 emptied.Attributes.Remove(target.Key);
         }
@@ -612,8 +622,10 @@ internal sealed partial class RecordCreationService
         {
             var filled = fill(emptied);
             candidates.AddRange(callersRow.Attributes
-                .Where(a => a.Value is null && filled.Contains(a.Key) && !written.Contains(a.Key))
-                .Select(a => new IpFamilyValues.Candidate(a.Key, emptied[a.Key], null)));
+                .Where(a => filled.Contains(a.Key) && !written.Contains(a.Key))
+                .Select(a => IsEmpty(callersRow, a.Key) ? new IpFamilyValues.Candidate(a.Key, emptied[a.Key], null)
+                    : IsTheSame(a.Value, emptied[a.Key]) ? new IpFamilyValues.Candidate(a.Key, emptied[a.Key])
+                    : IpFamilyValues.Candidate.TypedOverInTheCreate(a.Key)));
         }
 
         return candidates;

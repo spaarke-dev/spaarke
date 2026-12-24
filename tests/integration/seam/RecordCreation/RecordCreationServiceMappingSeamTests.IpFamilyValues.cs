@@ -17,8 +17,8 @@ namespace Sprk.Bff.Api.Tests.Seam.RecordCreation;
 
 /// <summary>
 /// DEF-31: a right created with values mapped from its family has them recorded by the application (<see cref="IpFamilyValues"/>) after every
-/// other step of the create: the family's value for each one that landed, "nothing" where the family had none, and no entry for a value that
-/// was not written, or that the person entered. Without an entry the next push asks and Repair may still fill.
+/// other step of the create: the family's value for each one that landed, "nothing" where the family had none, "changed" where the person sent
+/// another value, and no entry for a value that was not written. Without an entry the next push asks and Repair may still fill.
 /// </summary>
 public sealed partial class RecordCreationServiceMappingSeamTests
 {
@@ -209,7 +209,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     }
 
     [Fact]
-    public async Task CreateAsync_AValueThePersonEntered_OrOneThatWasDropped_HasNoEntry()
+    public async Task CreateAsync_AValueThePersonEntered_IsRecordedAsChanged_AndOneThatWasDroppedHasNoEntry()
     {
         var (outcome, right) = await CreateRightUnderItsFamily(
             new() { ["sprk_title"] = "The family's", ["sprk_clientreference"] = "REF", ["sprk_goods"] = "Bolts" },
@@ -225,6 +225,59 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         right.Values["sprk_title"].Should().Be("My own");
         right.Values.Should().NotContainKey("sprk_clientreference");
         outcome.MappingWarnings.Should().Contain(w => w.Column == "sprk_clientreference");
+        var entries = IpFamilyValues.Parse(right.Record);
+        entries.Keys.Should().BeEquivalentTo("sprk_title", "sprk_claimscount", "sprk_goodsnotes");
+        entries["sprk_title"].Should().Be(IpFamilyValues.ChangedSince);
+        entries["sprk_claimscount"].Should().Be(IpFamilyValues.ChangedSince, "the family has nothing for it");
+        right.Holds("sprk_goodsnotes", "Bolts").Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CreateAsync_AValueThePersonSent_IsComparedByValueWithTheFamilys(bool same)
+    {
+        var (outcome, right) = await CreateRightUnderItsFamily(
+            new()
+            {
+                ["sprk_title"] = "The family's",
+                ["sprk_markform"] = new OptionSetValue(3),
+                ["sprk_isdivisional"] = true,
+                ["sprk_claimscount"] = 4,
+            },
+            [
+                Rule("sprk_title", "sprk_title", Text),
+                Rule("sprk_markform", "sprk_markform", OptionSet),
+                Rule("sprk_isdivisional", "sprk_isdivisional", CreateTimeFieldMapping.FieldTypeBoolean),
+                Rule("sprk_claimscount", "sprk_claimscount", Number),
+            ],
+            same
+                ? new() { ["sprk_title"] = " The family's ", ["sprk_markform"] = 3, ["sprk_isdivisional"] = true, ["sprk_claimscount"] = 4 }
+                : new() { ["sprk_title"] = "the family's", ["sprk_markform"] = 5, ["sprk_isdivisional"] = false, ["sprk_claimscount"] = 0 });
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        right.Columns.Should().HaveCount(4);
+        if (!same)
+        {
+            IpFamilyValues.Parse(right.Record).Values.Should().OnlyContain(e => e == IpFamilyValues.ChangedSince);
+            return;
+        }
+
+        right.Holds("sprk_title", "The family's").Should().BeTrue();
+        right.Holds("sprk_markform", 3).Should().BeTrue();
+        right.Holds("sprk_isdivisional", true).Should().BeTrue();
+        right.Holds("sprk_claimscount", 4).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task CreateAsync_AValueThePersonSent_BesideAFamilysValueThatCannotBeWritten_HasNoEntry()
+    {
+        var (outcome, right) = await CreateRightUnderItsFamily(
+            new() { ["sprk_title"] = "The family's", ["sprk_goods"] = "Bolts" },
+            [Rule("sprk_title", "sprk_claimscount", Text), Rule("sprk_goods", "sprk_goodsnotes", Memo)],
+            new() { ["sprk_claimscount"] = 9 });
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
         right.Columns.Should().Equal("sprk_goodsnotes");
     }
 
@@ -269,17 +322,19 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             {
                 ["sprk_title"] = "The family's",
                 ["sprk_markform"] = new OptionSetValue(3),
+                ["sprk_claims"] = 4,
                 [column] = column == "sprk_issecure" ? true : new OptionSetValue(100000002),
             },
             [
                 Rule("sprk_title", "sprk_title", Text),
                 Rule("sprk_nothing", "sprk_goodsnotes", Memo),
                 Rule("sprk_markform", "sprk_markform", OptionSet),
+                Rule("sprk_claims", "sprk_claimscount", Number),
             ],
-            new() { ["sprk_markform"] = null });
+            new() { ["sprk_markform"] = null, ["sprk_claimscount"] = 9 });
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
-        right.Values.Should().BeEmpty();
+        right.Values.Keys.Should().Equal("sprk_claimscount");
         right.Record.Should().BeNull();
     }
 

@@ -1410,7 +1410,9 @@ internal sealed partial class RecordCreationService
                 return [];
 
             var landed = mappedValues.Where(m => !defaultColumns.Contains(m.Key)).Select(m => new IpFamilyValues.Candidate(m.Key, m.Value)).ToList();
-            return landed.Count == 0 && !familyIsOpen ? [] : [.. familyValues, .. landed];
+            return landed.Count == 0 && !familyIsOpen
+                ? []
+                : [.. familyValues.Where(f => !f.TypedOver || item.Columns.Contains(f.Column, StringComparer.OrdinalIgnoreCase)), .. landed];
         }
     }
 
