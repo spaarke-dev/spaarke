@@ -79,3 +79,8 @@
 | 2026-12-23 | Last person to change a right's stage, key details or dates | Owner: "Yes before customer go live": stored on the right, with table and column audit. Required before the first customer; the live steps have their own go | owner, in this session |
 | 2026-12-23 | Lapsed fee at a reinstatement | Owner: "Lapse fee paid should be a task or some type of decision (however it is handled on our process; sometimes a parent can be reinstated before the fee paid so need to have that task where applicable )". So a reinstatement is never held back by an unpaid fee; where a fee is still owed, a Task follows it. Shape to uac-r2 and the rules engine first | owner, in this session |
 | 2026-12-23 | Merging into the IP work branch | Owner: "Yes, merge", to: may IP work that has passed its tests and any review it needs be merged into `work/spaarke-ip-module-r1` without asking each time. Still asked first: bringing master into the branch, the IP module to master, deployments, and any live change (environment, roles, settings) | owner, in this session |
+
+## 2026-12-24: who may state that a renewal fee was paid (owner)
+
+- **Decided ("One person is enough"):** when the original record is damaged or missing, one IP Administrator may state that a fee was paid. The payment date and a reference are required, and the people assigned to the right are told. No second person confirms. It applies to the corrections B, D and E of `ip-shape-renewal-corrections.md` (DEF-46, DEF-47).
+- **Told to the owner, no objection so far:** anyone who may edit the right may close a period as Paid by another channel or Not payable, and report such a close as a mistake; only IP Administrators correct damaged records.
