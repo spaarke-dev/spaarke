@@ -3657,4 +3657,4 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 
 ## ISS-095 — a published rate card version can show the workbook of rates that are not in force
 
-- **GitHub:** #4602. Billing is right (published rates); the document shown is the last import's workbook. Found on dev (build 100), 2026-12-24. Needs the owner's choice.
+- **GitHub:** #4602. Billing is right (published rates); the document shown is the last import's workbook. Found on dev (build 100), 2026-12-24. Owner's choice 2026-12-24: the publish window names the document to check; no new column.
