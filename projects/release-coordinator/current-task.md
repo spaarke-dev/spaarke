@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active** | Nothing is deploying. Build 100 `437893234b` is live on the dev BFF, watch PASSED 05:58:30Z. Console and `sprk_procedurespage` from the same source are live since 06:05Z |
-| **Next action** | Wait for: mcp-r3 (one matter and one project created, linked, filed) and intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below). #4581, then #4593: cleared; ci-self-hosting merges on the owner's yes in its session |
-| **Console** | The coordinator publishes it after merges, once the server it needs is live. Until the publish-on-merge trigger is gone, check the live Console after every merge that touches the workflow's paths |
+| **Next action** | Wait for: word-add-in's answer on uploading the add-ins from `95ed14b0dc` (asked ~13:35Z), mcp-r3 (one matter and one project created, linked, filed) and intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
+| **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | None. Only build 99's rollback copy is left in `deploy/rollback` |
 | **Background jobs** | None that matter |
@@ -48,13 +48,13 @@ The branch's notes and the deploy-procedure fixes are in the open PR "deploy che
 
 ## Merges and the next build
 
-**Publishing on merge is being removed (owner, 2026-12-24: only the coordinator publishes to dev).**
-- Console: in #4581, cleared at `9ca5b74492` once its checks are green (approved by the owner; the one fix since the last cleared head was read: a dev run of the external SPA is no longer taken for the production one). A merge then only builds. Publish with `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. After the merge: check that the push run only built and the live Console is unchanged.
-- Office add-ins: #4593 (stacked on #4581), read and OK at `bcc5643e25`. word-add-in agrees at the same head, once checks are green. Waits for the owner's yes (asked here and by ci-self-hosting) and #4581. Then upload with `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`, always from master, without `--ref`: a run from a branch cut before the merge still uploads itself without a SHA. Rehearse it once after the merge with a commit whose add-in inputs equal the live ones. Until it merges a matching merge still uploads. After it: tell the other projects.
+**Publishing on merge is removed: #4581 merged `9841eea94c` (13:14Z), #4593 merged `95ed14b0dc` (13:17Z), 2026-12-24.**
+- Console: publish as in the table above.
+- Office add-ins: `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`, always from master, without `--ref`. **Its inputs are more than the workflow's `paths:`**: they include `Spaarke.UI.Components` (EmailComposer and others). Compare the build artifact `spaarke-addin-static-site` with the live site file by file; the build date and file hashes always differ. The first upload is also the first use of this path. After it: tell the other projects.
 - Checked, left as they are: `deploy-infrastructure.yml` only validates; the engine image, sidecar and ARM template workflows publish artifacts only.
 - #4587 merged `53d8b14e25`: CI files only, nothing to deploy. A new CI job needs the runner expression or an entry in `WorkflowRunnerPolicyGuardTests`; #4589 was told.
 
-First ready merges first. After another PR lands, run `RouteAuthorizationGuardTests` and `TestShardFilterSyncGuardTests` on the combined tree; no new CI round if they pass. **Before clearing a merge, check whether it touches the Console workflow or its paths** (`notes/lessons.md`, 2026-12-24): master's Console needs build 100. Open: #4559 (provisioning, draft), #4581 (below).
+First ready merges first. After another PR lands, run `RouteAuthorizationGuardTests` and `TestShardFilterSyncGuardTests` on the combined tree; no new CI round if they pass. **Before clearing a merge, check whether it touches the Console workflow or its paths** (`notes/lessons.md`, 2026-12-24): master's Console needs build 100. Open: #4559 (provisioning).
 
 In build 99 but off: the reminder feature (#4525). Its table `sprk_docketreminder` on dev and `Rules:ReminderSweep:Enabled` each need the owner's go; until then its routes answer 503 `rules.reminder.off`.
 
@@ -65,8 +65,8 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | Surface | On dev | Waiting on master |
 |---|---|---|
 | Console | `3442e94243` | Nothing |
-| Office add-ins | `6cca022eba` (last upload) | Nothing (checked ~06:25Z) |
-| BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): server code plus a field-security change on `sprk_rulesimulation`; order and the owner's go to be settled with rules-engine. No BFF restart before the owner's NDA test |
+| Office add-ins | `6cca022eba` (last upload) | `js/821` (EmailView): messaging-r4's composer fixes `dcfb6872ae`, `deca377cb1`. Asked word-add-in |
+| BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): order does not matter; the field lock is live on dev (read 13:20Z), run by uac-r2 on the owner's go. rules-engine OK, no rules switch changes. No BFF restart before the owner's NDA test |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
 ## Steps for each BFF build
@@ -92,8 +92,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 ## Open for the owner
 
 1. NDA test: submit an NDA through the Front Door on dev as Tony Howe (intake).
-2. Yes in ci-self-hosting's session for merging #4581 and #4593 (#4581 is approved here; #4593 is not yet).
-3. Regenerate ribbon metadata: "later".
+2. Regenerate ribbon metadata: "later".
 
 ## Later: self-hosted CI runners
 
