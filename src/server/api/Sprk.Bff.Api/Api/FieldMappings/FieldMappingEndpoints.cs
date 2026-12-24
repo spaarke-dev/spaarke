@@ -2429,9 +2429,14 @@ public static class FieldMappingEndpoints
 
     /// <summary>rules-engine task 408b: the push's words for a child the engine-event lock refused (<see cref="Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock"/>).</summary>
     internal static string EngineEventLockRefusedMessage(string? refusalCode) =>
-        refusalCode == Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable
-            ? $"Not written: whether this event's right, family and type may change could not be checked now, so nothing was written for it; try again ({refusalCode})."
-            : $"Not written: this is an engine or system event, whose right, family and type are fixed when it is created, so nothing was written for it ({refusalCode}).";
+        refusalCode switch
+        {
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable =>
+                $"Not written: whether this event's right, family, type and base date may change could not be checked now, so nothing was written for it; try again ({refusalCode}).",
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReasonCode =>
+                $"Not written: {Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReason}, so nothing was written for it ({refusalCode}).",
+            _ => $"Not written: this is an engine or system event, whose right, family and type are fixed when it is created, so nothing was written for it ({refusalCode}).",
+        };
 
     /// <summary>Logs a refused re-file's reason with a correlation id; the response carries the code only.</summary>
     private static void LogRefileRefusal(

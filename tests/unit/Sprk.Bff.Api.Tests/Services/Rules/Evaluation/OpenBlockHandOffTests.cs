@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Security.Claims;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -81,6 +82,7 @@ public class OpenBlockHandOffTests
         var (rig, payload) = await JobRigAsync();
         var moved = OpenMember(Guid.NewGuid());
         moved[EngineEventColumns.RuleVersion] = "2";
+        moved.Sealed();
         Add(rig.Rows, moved);
 
         (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Completed);

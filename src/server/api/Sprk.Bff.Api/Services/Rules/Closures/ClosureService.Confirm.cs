@@ -25,15 +25,9 @@ internal sealed record ConfirmResult(TaskConfirmResponse? Value, ClosureRefusal?
 internal sealed partial class ClosureService
 {
     /// <summary>The columns a confirmation reads of the held item: the origin check's, the block marking, the run, the gate state and what it would write.</summary>
-    private static readonly string[] ConfirmColumns =
-    [
-        .. EngineTaskOrigin.TaskColumns,
-        EngineEventColumns.BlockId, EngineEventColumns.ClosureGroup, EngineEventColumns.RunId,
-        EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
-        CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode, EventStateColumns.StateCode,
-        EventStateColumns.DueDate, EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
-        .. EngineEventColumns.OwnerCheckColumns.Except(EngineTaskOrigin.TaskColumns, StringComparer.Ordinal), // task 408b B1: each column once
-    ];
+    private static readonly string[] ConfirmColumns = EngineRowSeal.With(
+        EngineEventColumns.RunId, EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
+        EventStateColumns.StatusCode, EventStateColumns.StateCode, EventStateColumns.DueDate, EngineEventColumns.FinalDueDate);
 
     /// <summary>
     /// Confirms the held item <paramref name="itemId"/> as the person <paramref name="caller"/> (recorded by their system user id): turns it into the Task its run's stored plan describes, in one
@@ -115,10 +109,17 @@ internal sealed partial class ClosureService
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         if (await EngineTaskOrigin.RefusalAsync(_dataverse, item, action, app, ct).ConfigureAwait(false) is { } stampRefusal)
         {
+            // Task 405h: the item is not verified, so nothing is confirmed.
+            if (EngineTaskOrigin.Reasons.IsSeal(stampRefusal))
+                return ConfirmResult.Refused(SealRefusal(itemId, stampRefusal, "confirm", "The item's rules marking could not be verified, so it cannot be confirmed here. Ask an administrator to check the item."));
+
             _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its link to its source Action is not the engine's ({Reason}); nothing written.", itemId, stampRefusal);
             return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
                 "The item's rules marking does not match the Action it names, so it cannot be confirmed here.");
         }
+
+        // Task 405h: what the engine stamped is read from the verified row from here on.
+        var own = EngineRowSeal.Verify(item, app).Verified!;
 
         // (5) The right (task 408b B1), as the close asks it, BEFORE any write.
         switch (await RightSource(item, action, rightId, app, ct).ConfigureAwait(false))
@@ -130,6 +131,11 @@ internal sealed partial class ClosureService
                     itemId, action, ActionEvaluationCodes.RightLinkMismatch);
                 return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch,
                     "The item and the Action it was raised by do not agree on what they are about, so the item cannot be confirmed here.");
+            case ClosureRightCheck.SourceActionUnproven:
+                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its source Action {ActionId} names no source Action and is not verified ({Code}); nothing written.",
+                    itemId, action, ClosureCodes.SourceActionUnproven);
+                return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.SourceActionUnproven,
+                    "The Action this item was raised by no longer names the Action it came from and could not be verified, so the item cannot be confirmed here. Ask an administrator to check that Action.");
             case ClosureRightCheck.RequestMismatch:
                 _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the confirmation names a right that is not the item's; nothing written.", itemId);
                 return ConfirmResult.Refused(ClosureRefusal.NotFound);
@@ -184,19 +190,14 @@ internal sealed partial class ClosureService
         }
 
         // (8) The plan's own CreateTask intent for this item: its intent key, and the rule, member, block and group the row carries.
-        var intentKey = item.GetAttributeValue<string>(EngineEventColumns.IntentKey);
-        var ruleKey = Text(item, EngineEventColumns.RuleKey);
-        var memberKey = Text(item, EngineEventColumns.MemberKey);
-        var blockId = Text(item, EngineEventColumns.BlockId);
-        var group = Text(item, EngineEventColumns.ClosureGroup);
         var intent = plan.Intents.OfType<CreateTaskIntent>().FirstOrDefault(i =>
-            string.Equals(i.IntentId, intentKey, StringComparison.Ordinal)
-            && string.Equals(i.Rule.RuleKey, ruleKey, StringComparison.Ordinal)
-            && string.Equals(i.Rule.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), Text(item, EngineEventColumns.RuleVersion), StringComparison.Ordinal)
-            && string.Equals(i.MemberKey, memberKey, StringComparison.Ordinal)
-            && string.Equals(i.BlockId, blockId, StringComparison.Ordinal)
-            && string.Equals(i.ClosureGroup, group, StringComparison.Ordinal)
-            && EngineTaskOrigin.IsCreateTaskIntentOf(intentKey, action, i.Rule.RuleKey, i.Rule.Version, i.MemberKey));
+            string.Equals(i.IntentId, own.IntentKey, StringComparison.Ordinal)
+            && string.Equals(i.Rule.RuleKey, own.RuleKey, StringComparison.Ordinal)
+            && string.Equals(i.Rule.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), own.RuleVersion, StringComparison.Ordinal)
+            && string.Equals(i.MemberKey, own.MemberKey, StringComparison.Ordinal)
+            && string.Equals(i.BlockId, own.BlockId, StringComparison.Ordinal)
+            && string.Equals(i.ClosureGroup, own.ClosureGroup, StringComparison.Ordinal)
+            && EngineTaskOrigin.IsCreateTaskIntentOf(own.IntentKey, action, i.Rule.RuleKey, i.Rule.Version, i.MemberKey));
         if (intent is null)
         {
             _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its run's stored plan holds no intent that is the item's own; nothing written.", itemId);
@@ -222,11 +223,9 @@ internal sealed partial class ClosureService
             new RunConfirmation(confirmer, intent.IntentId, itemId, intent.Rule.RuleKey, intent.Rule.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), PlanJson.Hash(plan)), ct).ConfigureAwait(false);
 
         // (9) One conditional write of the Task the intent describes, as the person (provenance), under the confirmation's run id.
-        // IsEngineStamped (3) holds the four required stamps, so none of these is null.
         var confirm = new EngineEventConfirm(
             itemId,
-            new EngineEventStamp(Text(item, EngineEventColumns.RuleKey)!, Text(item, EngineEventColumns.RuleVersion)!,
-                Text(item, EngineEventColumns.ReleaseId)!, Text(item, EngineEventColumns.ContentHash)!),
+            own.Stamp,
             action, effect, confirmer)
         {
             ExpectedRightId = rightId,

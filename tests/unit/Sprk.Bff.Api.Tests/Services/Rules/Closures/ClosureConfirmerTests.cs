@@ -219,6 +219,7 @@ public sealed class ClosureConfirmerTests
     [InlineData("re-planned")]
     [InlineData("run-changed")]
     [InlineData("deleted")]
+    [InlineData("not-verified")] // task 405h
     public async Task AStaleConfirmation_IsNull(string how)
     {
         await ConfirmAsync();
@@ -243,6 +244,9 @@ public sealed class ClosureConfirmerTests
                 break;
             case "re-planned":
                 _rig.PlanHashOverride = "sha256:" + new string('0', 64);
+                break;
+            case "not-verified":
+                Held[EngineEventColumns.OfficeTimeZone] = "Asia/Tokyo";
                 break;
             case "run-changed":
                 Held[EngineEventColumns.RunId] = Guid.NewGuid().ToString("D");

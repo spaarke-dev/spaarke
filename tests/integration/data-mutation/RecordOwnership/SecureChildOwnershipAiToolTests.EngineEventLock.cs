@@ -241,6 +241,25 @@ public sealed partial class SecureChildOwnershipAiToolTests
         _renewalTasks.Asked.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "405h: the chat update tool cannot change the base date of an engine event, and says so; a person's and a System event's it changes")]
+    [InlineData(5, false)]
+    [InlineData(1, true)]
+    [InlineData(0, true)]
+    public async Task UpdateTool_ABaseDate(int origin, bool written)
+    {
+        AnEventOfOrigin(origin);
+
+        var result = await ChatUpdateOfAnEvent(Event, "sprk_basedate", "2027-03-01");
+
+        result.Success.Should().Be(written, result.ErrorMessage);
+        _user.Patches.Should().HaveCount(written ? 1 : 0);
+        if (!written)
+        {
+            result.ErrorCode.Should().Be(EngineEventRegardingLock.BaseDateReasonCode);
+            result.ErrorMessage.Should().Be($"The update was NOT written: {EngineEventRegardingLock.BaseDateReason} ({EngineEventRegardingLock.BaseDateReasonCode}).");
+        }
+    }
+
     [Fact(DisplayName = "408b must not fire: the chat update tool re-types a person's event")]
     public async Task UpdateTool_APersonsEvent_IsRetyped()
     {

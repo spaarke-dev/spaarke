@@ -18,8 +18,10 @@ public sealed partial class SecureChildOwnershipAiToolTests
     private static readonly string EngineRightCode = RecordTableRules.ChangedOnlyByItsWriterColumnReasonCode;
     private static readonly Guid SomeEngineRight = Guid.Parse("e411c000-0000-4000-8000-0000000e0e11");
 
-    /// <summary>The engine right as a person-token writer receives it: the plain column, and its bind.</summary>
-    public static TheoryData<string> EngineRightKeys => new() { "sprk_engineright", "sprk_EngineRight@odata.bind" };
+    /// <summary>The engine right as a person-token writer receives it: the plain column, and its bind. Task 405h: and the seal, the engine's too.</summary>
+    public static TheoryData<string> EngineRightKeys => new() { "sprk_engineright", "sprk_EngineRight@odata.bind", "sprk_engineseal", "sprk_EngineSeal" };
+
+    private static string ColumnOf(string key) => key.Split('@')[0].ToLowerInvariant();
 
     [Theory(DisplayName = "411c condition 3 must-fire: PATCH through the child-records update core naming an event's engine right is 403 with the writer-only code, nothing read or written")]
     [MemberData(nameof(EngineRightKeys))]
@@ -46,7 +48,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         var problem = result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>().Subject;
         problem.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
         problem.ProblemDetails.Extensions["reasonCode"].Should().Be(EngineRightCode);
-        problem.ProblemDetails.Detail.Should().Contain("sprk_engineright").And.Contain("changed only by Spaarke itself");
+        problem.ProblemDetails.Detail.Should().Contain(ColumnOf(key)).And.Contain("changed only by Spaarke itself");
         _user.Patches.Should().BeEmpty();
         _user.Posts.Should().BeEmpty();
         reads.Should().BeEmpty("the refusal is decided on the body's shape alone, before any read");
@@ -68,7 +70,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
         var result = await ChatUpdateOf("sprk_event", PairRow, ("sprk_description", Text("x")), (key, right));
 
         validation.IsValid.Should().BeFalse();
-        validation.Errors.Should().ContainSingle().Which.Should().Contain("sprk_engineright").And.Contain(EngineRightCode);
+        validation.Errors.Should().ContainSingle().Which.Should().Contain(ColumnOf(key)).And.Contain(EngineRightCode);
         result.Success.Should().BeFalse();
         result.ErrorCode.Should().Be(EngineRightCode);
         _user.Patches.Should().BeEmpty();
@@ -76,20 +78,22 @@ public sealed partial class SecureChildOwnershipAiToolTests
         reads.Should().BeEmpty("the refusal is decided on the item's shape alone, before any read");
     }
 
-    [Fact(DisplayName = "411c condition 3 must-fire: POST /api/v1/child-records/sprk_event naming the engine right is 403 with the writer-only code, nothing created")]
-    public async Task ChildCreate_AnEventNamingTheEngineRight_Is403_AndNothingIsCreated()
+    [Theory(DisplayName = "411c condition 3 must-fire: POST /api/v1/child-records/sprk_event naming the engine right, or the seal (task 405h), is 403 with the writer-only code, nothing created")]
+    [InlineData("sprk_EngineRight@odata.bind")]
+    [InlineData("sprk_engineseal")]
+    public async Task ChildCreate_AnEventNamingTheEngineRight_Is403_AndNothingIsCreated(string key)
     {
         var result = await CreateChild("sprk_event", new Dictionary<string, object?>
         {
             ["sprk_eventname"] = "Respond",
             ["sprk_RegardingMatter@odata.bind"] = $"/sprk_matters({OrdinaryMatter:D})",
-            ["sprk_EngineRight@odata.bind"] = $"/sprk_iprights({SomeEngineRight:D})",
+            [key] = $"/sprk_iprights({SomeEngineRight:D})",
         });
 
         // The create route answers every blocked column with its one 403 code (ChildRecordEndpoints: BlockedColumn -> DeniedCode), naming the column.
         Status(result).Should().Be(StatusCodes.Status403Forbidden, Detail(result));
         ReasonCode(result).Should().Be(Sprk.Bff.Api.Api.ChildRecordEndpoints.DeniedCode);
-        Detail(result).Should().Contain("sprk_engineright");
+        Detail(result).Should().Contain(ColumnOf(key));
         _appCreates.Should().BeEmpty();
         _user.Posts.Should().BeEmpty();
     }

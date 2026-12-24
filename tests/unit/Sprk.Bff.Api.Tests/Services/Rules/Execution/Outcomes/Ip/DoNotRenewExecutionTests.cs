@@ -97,8 +97,8 @@ public sealed partial class DoNotRenewExecutionTests
         record.GetAttributeValue<string>(EngineEventColumns.RunId).Should().Be(Run.ToString("D"));
         record.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction).Id.Should().Be(Action);
         record.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id.Should().Be(Right);
-        EngineTaskRow.CreatingVersionOf(record, Action).Should().Be(intent.Rule.Version);
-        EngineTaskRow.IsDoNotPayRecord(record, Action).Should().BeTrue();
+        EngineTaskRow.CreatingVersionOf(record.Verified(App), Action).Should().Be(intent.Rule.Version);
+        EngineTaskRow.IsDoNotPayRecord(record.Verified(App), Action).Should().BeTrue();
     }
 
     /// <summary>
@@ -191,6 +191,22 @@ public sealed partial class DoNotRenewExecutionTests
 
         // One counted event per period and delivery, with the reason; a warning unless IP confirmed.
         log.Entries.Should().ContainSingle().Which.Should().Be((RulesExecutionEvents.RenewalPeriodAlternative.Id, code, answer == "StandingAbandoned" ? LogLevel.Information : LogLevel.Warning));
+    }
+
+    [Fact(DisplayName = "405h must-fire: an open Task that is not verified does not decide the period's side: the confirmed record is created, and the Task is left as it is")]
+    public async Task AnOpenTaskThatIsNotVerified_DoesNotKeepTheOpenSide()
+    {
+        var plan = WithGrace(Plan(await ContentAsync()));
+        await SeedAsync(plan, DueMember);
+        var task = _world.Rows.Values.Single(r => MemberOf(r) == DueMember);
+        task[EngineEventColumns.BlockId] = "another-block";
+        var before = task.Attributes.ToList();
+
+        var result = await ExecuteAsync(plan, LaterRun, new AnsweringRenewal(_world, IpRenewalPeriodStanding.StandingAbandoned));
+
+        Members().Should().BeEquivalentTo([DueMember, RecordMember]);
+        result.Intents!.Skip(2).Should().OnlyContain(i => i.State == nameof(IntentState.NotChosen) && i.Code == ExecutorCodes.PeriodAbandoned);
+        task.Attributes.Should().BeEquivalentTo(before);
     }
 
     public static TheoryData<string, string, string, string, bool> Table()
@@ -424,6 +440,7 @@ public sealed partial class DoNotRenewExecutionTests
             "other" => new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid()),
             _ => null,
         };
+        _world.Rows.Values.Single().Sealed();
         var asked = Confirming();
 
         var result = await ExecuteAsync(plan, LaterRun, asked);
@@ -818,6 +835,9 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>The one renewal row, as stored.</summary>
         public Entity Renewal => _renewals.Values.Single();
 
+        /// <summary>The stored renewal row of <paramref name="period"/>.</summary>
+        public Entity RenewalOf(int period) => _renewals.Values.Single(r => r.GetAttributeValue<int>("sprk_periodnumber") == period);
+
         /// <summary>The right's renewal rows as the engine reads them (task 405n).</summary>
         public IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> TrustedRenewals() =>
             IpRenewalRowReader.ReadRightAsync(Entities.Object, Right, CancellationToken.None).GetAwaiter().GetResult();
@@ -904,7 +924,9 @@ public sealed partial class DoNotRenewExecutionTests
             };
             foreach (var (column, value) in body.Where(b => !b.Key.Contains('@', StringComparison.Ordinal)))
                 row[column] = Choices.Contains(column) && value is int choice ? new OptionSetValue(choice) : value;
-            Rows[row.Id] = row;
+            if (row.GetAttributeValue<object>(EngineEventColumns.BaseDate) is string day) // Dataverse gives a date back, whatever form it was sent in
+                row[EngineEventColumns.BaseDate] = DateTime.ParseExact(day, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            Rows[row.Id] = row.Sealed();
             Creates++;
             return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, row.Id));
         }

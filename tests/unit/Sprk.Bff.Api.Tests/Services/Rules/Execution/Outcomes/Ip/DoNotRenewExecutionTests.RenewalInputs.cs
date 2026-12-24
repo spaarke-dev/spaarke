@@ -14,7 +14,9 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
@@ -293,24 +295,20 @@ public sealed partial class DoNotRenewExecutionTests
         (_world.Rows.Count, _world.Renewal.RowVersion).Should().Be((rows, version));
     }
 
-    [Theory(DisplayName = "405n with 405b: the completion Action of a paid period plans and writes the next one, whether the source Action of the completed Task is still there or was deleted; when the completion Action itself is gone, nothing of the period is written")]
+    [Theory(DisplayName = "405n with 405b: the completion Action of a paid period plans and writes the next one, also when its source Action was deleted; when the completion Action itself is gone, nothing of the period is written")]
     [InlineData("the source Action is there")]
     [InlineData("the source Action was deleted")]
     [InlineData("the completion Action was deleted after the facts were read")]
-    public async Task ACompletionAction_WritesTheNextPeriod_WithoutItsSourceAction(string kind)
+    public async Task ACompletionAction_WritesTheNextPeriod(string kind)
     {
         var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
         await RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
         Finish("paid");
         var action = PaidAction(path);
-        if (kind == "the source Action is there") // Dataverse empties the lookup when the row it names is deleted
-            action[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.NewGuid());
+        TheSourceAction(action, deleted: kind == "the source Action was deleted", keepsItsId: true);
         path.ChangeFacts = (read, facts) =>
         {
-            facts.Remove("asset.renewal");
-            facts["asset.renewal.lastRecordedPeriod"] = FactValue.OfInteger(1);
-            facts["asset.renewal.lastPaidPeriod"] = FactValue.OfInteger(1);
-            facts["asset.renewal.openPeriodNumber"] = FactValue.Null;
+            PeriodOneIsPaid(facts);
             if (read == 1 && kind.StartsWith("the completion Action", StringComparison.Ordinal))
                 path.Rig.Rows.Rows.TryRemove(EvaluationRig.ActionId, out _);
         };
@@ -325,6 +323,101 @@ public sealed partial class DoNotRenewExecutionTests
         OtherTasks().Should().Be(1);
         path.State.Status.Should().Be(gone ? RulesRunStatus.CompletedWithDiagnostics : RulesRunStatus.Completed);
         (path.State.Diagnostics ?? []).Any(d => d.Kind == RunDiagnostics.RenewalSupersededKind).Should().Be(gone);
+    }
+
+    /// <summary>Gives <paramref name="action"/> its source Action and its seal; when that was deleted, Dataverse emptied both links and the provenance is as it was.</summary>
+    private static void TheSourceAction(Entity action, bool deleted, bool keepsItsId)
+    {
+        var source = new EntityReference(EngineEventColumns.Table, Guid.NewGuid());
+        action[EngineEventColumns.SourceAction] = action[EngineEventCreator.RegardingEventColumn] = source;
+        if (keepsItsId)
+        {
+            action[EngineEventColumns.FieldProvenance] = FieldProvenance.With(null, [(EngineEventColumns.SourceAction,
+                FieldProvenanceEntry.For(FieldValueSource.Engine, source.Id.ToString("D"), Run) with { SourceAction = source.Id.ToString("D") })]);
+        }
+
+        action.Sealed();
+        if (deleted)
+            action[EngineEventColumns.SourceAction] = action[EngineEventCreator.RegardingEventColumn] = null;
+    }
+
+    private static void PeriodOneIsPaid(Dictionary<string, FactValue> facts)
+    {
+        facts.Remove("asset.renewal");
+        facts["asset.renewal.lastRecordedPeriod"] = FactValue.OfInteger(1);
+        facts["asset.renewal.lastPaidPeriod"] = FactValue.OfInteger(1);
+        facts["asset.renewal.openPeriodNumber"] = FactValue.Null;
+    }
+
+    [Fact(DisplayName = "405h with 405b: a completion Action whose source Action was deleted, and whose provenance does not name it, is refused: nothing of the next period is written and the right gets a review item")]
+    public async Task ACompletionAction_WhoseDeletedSourceActionIsNotNamed_IsRefused()
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
+        await RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
+        Finish("paid");
+        var action = PaidAction(path);
+        TheSourceAction(action, deleted: true, keepsItsId: false);
+        path.ChangeFacts = (_, facts) => PeriodOneIsPaid(facts);
+
+        var outcome = (await path.DeliverAsync(1)).Outcome;
+
+        (outcome.Status, outcome.ErrorMessage).Should().Be((JobStatus.Poisoned, ExecutorCodes.SealRefused));
+        path.Executed.Should().BeNull();
+        _world.Renewals.Should().Be(1);
+        path.State.Status.Should().Be(RulesRunStatus.Failed);
+        path.State.Diagnostics.Should().ContainSingle().Which.Should().Match<RunDiagnostic>(d =>
+            d.Kind == RunDiagnostics.CompletionActionUnprovenKind && d.Severity == RunDiagnosticSeverity.Review && d.Code == SourceDeletedAction.NoId && d.RightUnproven == true);
+    }
+
+    [Fact(DisplayName = "405h with #4382: a begun run of a source-deleted completion Action that is refused in between keeps its plan beside the review item; the delivery that has the Action verified finishes that plan and removes the item")]
+    public async Task ABegunRun_RefusedInBetween_IsFinishedOnItsPlan_WithoutTheItem()
+    {
+        var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true);
+        await RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
+        Finish("paid");
+        var action = PaidAction(path);
+        TheSourceAction(action, deleted: true, keepsItsId: true);
+        path.ChangeFacts = (_, facts) => PeriodOneIsPaid(facts);
+        _world.FaultCreateOf = SecondDueMember;
+        await path.DeliverAsync(1);
+        path.State.Execution.Should().NotBeNull("the test's premise: the plan began");
+        var plan = path.State.PlanHash;
+
+        var text = action[EngineEventColumns.FieldProvenance];
+        action[EngineEventColumns.FieldProvenance] = null;
+        (await path.DeliverAsync(2)).Outcome.Status.Should().Be(JobStatus.Poisoned);
+        path.State.PlanHash.Should().Be(plan);
+        KindsOf(path).Should().Contain(RunDiagnostics.CompletionActionUnprovenKind);
+
+        action[EngineEventColumns.FieldProvenance] = text;
+        _world.FaultCreateOf = null;
+        (await path.DeliverAsync(3)).Outcome.Status.Should().Be(JobStatus.Completed);
+
+        path.State.PlanHash.Should().Be(plan);
+        KindsOf(path).Should().NotContain(RunDiagnostics.CompletionActionUnprovenKind);
+        _world.Rows.Values.Select(r => MemberOf(r)!).Where(m => m.StartsWith("period:", StringComparison.Ordinal)).Should().BeEquivalentTo("period:1", "period:2", SecondDueMember);
+    }
+
+    /// <summary>The right these tests' renewal periods belong to.</summary>
+    internal static Guid RenewalRight => Right;
+
+    /// <summary>
+    /// Task 405h: evaluates <paramref name="completion"/>, the completion Action of paid period 1 as a create stored it, from the job that create
+    /// submitted: the real handler, input reader and executor over this class's world. The members of the renewal rows and Tasks there are then.
+    /// </summary>
+    internal static async Task<(JobOutcome Outcome, IReadOnlyList<string> Members)> EvaluateThePaidPeriodAsync(Entity completion, JobContract submitted)
+    {
+        var test = new DoNotRenewExecutionTests();
+        var path = await JobPath.CreateAsync(test, doNotRenew: false, realInputs: true);
+        await test.RaiseOnlyAsync(Ordinary(Plan(await ContentAsync())));
+        test.Finish("paid");
+        completion[RunRecorder.CreatedByColumn] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+        path.Rig.Rows.Rows[completion.Id] = completion;
+        path.Rig.Rows.Versions[completion.Id] = 1;
+        path.ChangeFacts = (_, facts) => PeriodOneIsPaid(facts);
+
+        var outcome = (await path.DeliverAsync(1, submitted)).Outcome;
+        return (outcome, test._world.Rows.Values.Select(r => MemberOf(r)!).Where(m => m.StartsWith("period:", StringComparison.Ordinal)).ToList());
     }
 
     /// <summary>The rig's Action as the engine's record that period 1 was paid.</summary>
@@ -351,7 +444,9 @@ public sealed partial class DoNotRenewExecutionTests
         var due = _world.Rows.Values.Single(r => MemberOf(r) == DueMember);
         due[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
         var path = await JobPath.CreateAsync(this, doNotRenew: false, realInputs: true, switchedOn: false);
-        PaidAction(path)[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Action);
+        var completion = PaidAction(path);
+        completion[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Action);
+        completion.Sealed();
         Action.Should().NotBe(EvaluationRig.ActionId, "the test's premise: another Action made the Task");
         _world.Entities.Setup(e => e.RetrieveAsync(EngineEventColumns.Table, Action, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity(EngineEventColumns.Table, Action) { [EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, Right) });

@@ -15,8 +15,11 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// and re-typing. The rules engine's interactive commit and its evaluation job read the Action's stored right; this lock is what makes
 /// that stored right trustworthy.
 /// <list type="bullet">
-/// <item>An update naming none of <see cref="LockedColumns"/>, or of another table, reads nothing and passes.</item>
-/// <item>Otherwise the row's origin is read app-only (the caller's own read rights decide nothing, and the request is never trusted
+/// <item>Task 405h: on an engine row the base date (<c>sprk_basedate</c>) is fixed for these writers too, with a code of its own
+/// (<see cref="BaseDateReasonCode"/>, HTTP 409). A row is an engine row when its stored origin is Engine (5) or it carries a seal
+/// (<c>sprk_engineseal</c>), whatever its origin says. A System row and a person's row keep an editable base date.</item>
+/// <item>An update naming none of <see cref="LockedColumns"/> and no base date, or of another table, reads nothing and passes.</item>
+/// <item>Otherwise the row's origin and seal are read app-only (the caller's own read rights decide nothing, and the request is never trusted
 /// for it). Origin 1 or 5 refuses with <see cref="LockedReasonCode"/> (HTTP 409). A fault of that read, an origin of another type, or
 /// no app-only reader refuses with <see cref="CheckUnavailable"/> (HTTP 503); a missing row refuses with <see cref="NotFound"/>, which
 /// each writer answers as its usual not-found: never "not engine, so allow".</item>
@@ -55,6 +58,12 @@ internal static class EngineEventRegardingLock
     /// </summary>
     internal const string NotFound = LockedReasonCode + ".not_found";
 
+    /// <summary>Task 405h: the update names the base date of an engine row. HTTP 409. It extends <see cref="LockedReasonCode"/> like the others.</summary>
+    internal const string BaseDateReasonCode = LockedReasonCode + ".base_date";
+
+    /// <summary>What every writer says for <see cref="BaseDateReasonCode"/>.</summary>
+    internal const string BaseDateReason = "the base date of this event is set by the rules engine and cannot be changed here";
+
     /// <summary>The right the event is about (IP task 015 schema).</summary>
     internal const string RightColumn = "sprk_regardingipright";
 
@@ -80,24 +89,35 @@ internal static class EngineEventRegardingLock
     /// <summary>
     /// Whether an update of <paramref name="table"/> writing <paramref name="columns"/> must ask the lock: the table is <c>sprk_event</c>
     /// and a column, in any key form (<c>column@odata.bind</c>, <c>_column_value</c>, a navigation name in any case), is in
-    /// <see cref="LockedColumns"/>.
+    /// <see cref="LockedColumns"/> or is the base date (task 405h).
     /// </summary>
     internal static bool Triggers(string? table, IEnumerable<string> columns)
     {
         ArgumentNullException.ThrowIfNull(columns);
-        return string.Equals(table?.Trim(), EngineEventColumns.Table, StringComparison.OrdinalIgnoreCase)
-            && columns.Any(c => !string.IsNullOrWhiteSpace(c) && LockedSet.Contains(SecureRootInheritance.NormalizeColumn(c).Trim()));
+        var written = columns.ToArray();
+        return NamesLocked(table, written) || NamesBaseDate(table, written);
     }
+
+    private static bool NamesLocked(string? table, string[] columns) => IsEvent(table) && columns.Any(c => IsNamed(c, LockedSet.Contains));
+
+    private static bool NamesBaseDate(string? table, string[] columns) =>
+        IsEvent(table) && columns.Any(c => IsNamed(c, name => string.Equals(name, EngineEventColumns.BaseDate, StringComparison.OrdinalIgnoreCase)));
+
+    private static bool IsEvent(string? table) => string.Equals(table?.Trim(), EngineEventColumns.Table, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsNamed(string column, Func<string, bool> isOne) =>
+        !string.IsNullOrWhiteSpace(column) && isOne(SecureRootInheritance.NormalizeColumn(column).Trim());
 
     /// <summary>
     /// The shape-only refusal, for a writer that reads no row (the work-product persister, uac-r2 ruling 4): an update of a
-    /// <c>sprk_event</c> naming any of <see cref="LockedColumns"/> is refused whatever the row's origin, or <c>null</c>. Pure.
+    /// <c>sprk_event</c> naming any of <see cref="LockedColumns"/> is refused whatever the row's origin, or <c>null</c>. Pure. The base date is
+    /// not among them: whether it may change depends on the row, so that writer asks <see cref="RefuseUpdateAsync"/> for it (task 405h).
     /// </summary>
     internal static RecordOwnerResolution? RefuseLockedColumns(string? table, IEnumerable<string> columns)
     {
         ArgumentNullException.ThrowIfNull(columns);
         var written = columns.ToArray();
-        if (!Triggers(table, written))
+        if (!NamesLocked(table, written))
             return null;
 
         return RecordOwnerResolution.Refused(LockedReasonCode,
@@ -117,8 +137,9 @@ internal static class EngineEventRegardingLock
 
     /// <summary>
     /// The pre-write check: <c>null</c> when the update may be written; otherwise the refusal and nothing may be written. An update that
-    /// does not <see cref="Triggers"/> reads nothing. Otherwise the row's <c>sprk_source</c> is read through <paramref name="appOnlyEntities"/>
-    /// (the app-only service): origin 1 or 5 refuses with <see cref="LockedReasonCode"/>; any other value (or none) passes; a fault, a
+    /// does not <see cref="Triggers"/> reads nothing. Otherwise the row's <c>sprk_source</c> and seal are read through
+    /// <paramref name="appOnlyEntities"/> (the app-only service). A locked column refuses with <see cref="LockedReasonCode"/> on origin 1 or 5 and on
+    /// a row with a seal; the base date refuses with <see cref="BaseDateReasonCode"/> on origin 5 and on a row with a seal. Otherwise the update passes. A fault, a
     /// value of another type, or a <c>null</c> reader refuses with <see cref="CheckUnavailable"/>; a missing row refuses with
     /// <see cref="NotFound"/>. Logs name the row and
     /// the column names, never a value. The caller's cancellation propagates.
@@ -134,13 +155,14 @@ internal static class EngineEventRegardingLock
             return null;
 
         int? origin;
+        bool isSealed;
         try
         {
             // A host without the app-only service cannot ask the rule, so a triggering update is refused (fail closed).
             if (appOnlyEntities is null)
                 throw new InvalidOperationException("No app-only entity service is available to read the event's origin.");
 
-            var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(EngineEventColumns.Source), TopCount = 1 };
+            var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(EngineEventColumns.Source, EngineEventColumns.EngineSeal), TopCount = 1 };
             query.Criteria.AddCondition(EngineEventColumns.Table + "id", ConditionOperator.Equal, recordId);
             var answer = await appOnlyEntities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"The read of {EngineEventColumns.Table} {recordId:D} gave no answer.");
@@ -163,6 +185,7 @@ internal static class EngineEventRegardingLock
                     _ => throw new InvalidOperationException($"The origin of {EngineEventColumns.Table} {recordId:D} is not a choice value."),
                 }
                 : null;
+            isSealed = EngineRowSeal.HasSeal(row);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -170,21 +193,34 @@ internal static class EngineEventRegardingLock
                 "Refusing the update of {Entity} {RecordId}: its origin could not be read ({Code}; columns {Columns}). The change was NOT written.",
                 EngineEventColumns.Table, recordId, CheckUnavailable, LockedNamed(written));
             return RecordOwnerResolution.Refused(CheckUnavailable,
-                "whether this event's right, family and type may change could not be checked; try again");
+                NamesLocked(table, written)
+                    ? "whether this event's right, family and type may change could not be checked; try again"
+                    : "whether this event's base date may change could not be checked; try again");
         }
 
-        if (origin is not { } source || !LockedSources.Contains(source))
-            return null;
+        var isEngineRow = isSealed || origin == EngineEventColumns.EngineSourceValue;
+        if (!NamesLocked(table, written) || !(isEngineRow || (origin is { } source && LockedSources.Contains(source))))
+        {
+            // Task 405h: only the base date can still refuse, and only on an engine row.
+            if (!isEngineRow || !NamesBaseDate(table, written))
+                return null;
+
+            logger.LogWarning(
+                "Refusing the update of {Entity} {RecordId}: it is an engine event, whose base date the rules engine sets ({Code}). The change was NOT written.",
+                EngineEventColumns.Table, recordId, BaseDateReasonCode);
+            return RecordOwnerResolution.Refused(BaseDateReasonCode, BaseDateReason);
+        }
 
         logger.LogWarning(
             "Refusing the update of {Entity} {RecordId}: it is an engine or system event (origin {Origin}), whose right, family and type are " +
             "fixed after create ({Code}; columns {Columns}). The change was NOT written.",
-            EngineEventColumns.Table, recordId, source, LockedReasonCode, LockedNamed(written));
+            EngineEventColumns.Table, recordId, origin, LockedReasonCode, LockedNamed(written));
         return RecordOwnerResolution.Refused(LockedReasonCode,
             $"{LockedNamed(written)} of an engine or system event is set when it is created and cannot be changed");
     }
 
-    /// <summary>The locked columns a write names, in their normalized form, comma-separated (names only, never values).</summary>
+    /// <summary>The columns of this rule a write names, in their normalized form, comma-separated (names only, never values).</summary>
     private static string LockedNamed(IEnumerable<string> written) =>
-        string.Join(",", written.Select(c => SecureRootInheritance.NormalizeColumn(c).Trim()).Where(LockedSet.Contains).Distinct());
+        string.Join(",", written.Select(c => SecureRootInheritance.NormalizeColumn(c).Trim())
+            .Where(c => LockedSet.Contains(c) || string.Equals(c, EngineEventColumns.BaseDate, StringComparison.OrdinalIgnoreCase)).Distinct());
 }

@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Services.Rules.Closures.RenewalClosureTestRig;
 
@@ -426,6 +427,7 @@ public sealed class RenewalClosureTests
     public async Task AnotherEngineRight_IsRefused()
     {
         _r.Rig.Rows[DueTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
+        _r.Rig.Rows[DueTask].Sealed();
 
         // Task 408b B1: the close's right check refuses it first; the renewal step still refuses it on its own.
         (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.RightLinkMismatch);
@@ -631,6 +633,7 @@ public sealed class RenewalClosureTests
         await ClosedButIpNotTold();
         _r.StateReads.Clear();
         _r.Rig.Rows[DueTask][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
+        _r.Rig.Rows[DueTask].Sealed();
 
         // Task 408b B1: the close's right check refuses it first; the renewal step still refuses it on its own.
         (await _r.CloseAsync(DueTask)).Refusal!.ErrorCode.Should().Be(ClosureCodes.RightLinkMismatch);

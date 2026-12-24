@@ -71,6 +71,25 @@ public sealed partial class RecordRepairModeTests
         _world.Writes.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(5, false)]
+    [InlineData(1, true)]
+    [InlineData(0, true)]
+    public async Task ARepairThatFillsTheBaseDate_IsSkippedOnAnEngineEventOnly(int origin, bool written)
+    {
+        // Task 405h: the base date of an engine event is the engine's; a System event's and a person's are repaired as before.
+        _world.Map("sprk_matter", "sprk_event", RepairWorld.Copy("sprk_clientname", EngineEventColumns.BaseDate, 1));
+        var id = _world.EventUnderTheMatter(clientName: null, practiceArea: null, priority: null, indexed: true);
+        _world.Directory.Row("sprk_event", id)[EngineEventColumns.Source] = new OptionSetValue(origin);
+
+        var outcome = await _world.RepairAsync("sprk_event", id);
+
+        outcome.Status.Should().Be(written ? RecordRepairStatus.Repaired : RecordRepairStatus.Skipped);
+        if (!written)
+            outcome.ReasonCode.Should().Be(EngineEventRegardingLock.BaseDateReasonCode);
+        _world.Writes.Any(w => w.Fields.ContainsKey(EngineEventColumns.BaseDate)).Should().Be(written);
+    }
+
     [Fact]
     public async Task APersonsEvent_IsRetyped()
     {

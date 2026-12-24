@@ -3,13 +3,15 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 
 namespace Sprk.Bff.Api.Services.Rules.Closures;
 
 /// <summary>What the server found about the right a close or a confirm is about (task 408b B1).</summary>
 internal enum ClosureRightCheck
 {
-    /// <summary>No source, or the Action is gone since the origin check: 503, and the same request again may get another answer.</summary>
+    /// <summary>No source, the Action is gone since the origin check, or whether its deleted source Action exists cannot be read: 503, and the same request
+    /// again may get another answer.</summary>
     Unavailable,
 
     /// <summary>The row has no right of its own that can be trusted: 503 with its own code, because the same request again gets the same answer.</summary>
@@ -17,6 +19,9 @@ internal enum ClosureRightCheck
 
     /// <summary>The row's right and its source Action's are not the same one, or the Action has none: 422, whatever right the request names.</summary>
     LinkMismatch,
+
+    /// <summary>The source Action is not verified, names no source Action itself and does not say which one it had: 422, whatever right the request names.</summary>
+    SourceActionUnproven,
 
     /// <summary>The row and its Action agree, and the request names another right: the uniform not-found.</summary>
     RequestMismatch,
@@ -26,7 +31,7 @@ internal enum ClosureRightCheck
 }
 
 /// <summary>
-/// Asks which right <paramref name="row"/> (the Task or held item, read with <see cref="EngineEventColumns.OwnerCheckColumns"/>) is about, against
+/// Asks which right <paramref name="row"/> (the Task or held item, read with <see cref="EngineRowSeal.ReadColumns"/>) is about, against
 /// its source Action and the right the request names. <paramref name="app"/> is this application's own identity. A read fault throws.
 /// </summary>
 internal delegate Task<ClosureRightCheck> ClosureRightSource(Entity row, Guid sourceAction, Guid requestedRight, Guid app, CancellationToken ct);
@@ -41,14 +46,18 @@ internal delegate Task<ClosureRightCheck> ClosureRightSource(Entity row, Guid so
 /// <para><b>Not the interactive commit's seam.</b> <c>ActionRightSource</c> takes only an Action and a right, and an Action's
 /// <c>sprk_regardingipright</c> can be written by a person. A closable row always carries the engine's own stamp, so this one takes the row. The
 /// Action's link never decides alone: it can only disagree. Reads app-only, after the caller's own checks; writes nothing and evaluates no facts.</para>
+/// <para><b>A source Action whose own source Action was deleted</b> (task 405h; uac-r2, 2026-12-23). A completion Action, of any rule, is then refused by
+/// <see cref="EvaluateActionJobHandler.ActionRightOfAsync"/>, and only then is <see cref="SourceDeletedAction.AskToCompareRightsAsync"/> asked, on each request
+/// (<see cref="SourceDeletedProblemAsync"/>). Its right is compared with the row's own and never used in its place.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the two right reads named above. (2) Extension: neither compares a row
 /// with its Action, and the interactive seam cannot be given the row; this composes them. (3) Cost of doing nothing: every close and confirm stays
 /// 503 (FR-19, FR-28).</para>
 /// </remarks>
 internal static class ClosureRight
 {
-    /// <summary>What <see cref="EvaluateActionJobHandler.ActionRightOfAsync"/> reads: the engine's own columns, and a person's Action's link.</summary>
-    private static readonly string[] ActionColumns = [.. EngineEventColumns.EngineRightReadColumns, EngineEventRegardingLock.RightColumn];
+    /// <summary>What <see cref="EvaluateActionJobHandler.ActionRightOfAsync"/> reads (the engine's own columns, and a person's Action's link), and the
+    /// provenance <see cref="SourceDeletedAction"/> reads.</summary>
+    private static readonly string[] ActionColumns = EngineRowSeal.With(EngineEventRegardingLock.RightColumn, EngineEventColumns.FieldProvenance);
 
     /// <summary>No source: Unavailable. What a <see cref="ClosureService"/> built without one answers.</summary>
     internal static ClosureRightSource None { get; } = (_, _, _, _, _) => Task.FromResult(ClosureRightCheck.Unavailable);
@@ -73,9 +82,32 @@ internal static class ClosureRight
             return ClosureRightCheck.Unavailable; // deleted since the origin check found it; the same request again gets that check's own answer
 
         var actionRight = await EvaluateActionJobHandler.ActionRightOfAsync(dataverse, action, ct).ConfigureAwait(false);
-        if (actionRight.RightId != own)
+        if (actionRight.Code == ExecutorCodes.SealRefused)
+        {
+            if (await SourceDeletedProblemAsync(dataverse, action, own, ct).ConfigureAwait(false) is { } problem)
+                return problem;
+        }
+        else if (actionRight.RightId != own)
+        {
             return ClosureRightCheck.LinkMismatch;
+        }
 
         return requestedRight == own ? ClosureRightCheck.Matches : ClosureRightCheck.RequestMismatch;
+    }
+
+    /// <summary>
+    /// Task 405h: null when <paramref name="action"/>, which the check refused for its seal, is a completion Action whose source Action was
+    /// deleted and is about <paramref name="own"/>, the row's own right. Otherwise what the close answers. The Action is left as it is.
+    /// </summary>
+    private static async Task<ClosureRightCheck?> SourceDeletedProblemAsync(IGenericEntityService dataverse, Entity action, Guid own, CancellationToken ct)
+    {
+        var answer = await SourceDeletedAction.AskToCompareRightsAsync(dataverse, action, ct).ConfigureAwait(false);
+        return answer.Reason switch
+        {
+            SourceDeletedAction.Unreadable => ClosureRightCheck.Unavailable,
+            SourceDeletedAction.NoId => ClosureRightCheck.SourceActionUnproven,
+            null when answer.Action?.RightId == own => null,
+            _ => ClosureRightCheck.LinkMismatch,
+        };
     }
 }

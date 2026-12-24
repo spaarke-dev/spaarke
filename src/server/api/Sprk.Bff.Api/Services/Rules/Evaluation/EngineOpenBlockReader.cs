@@ -154,15 +154,11 @@ internal sealed class EngineOpenBlockReader
     private const string StatusColumn = EventStateColumns.StatusCode;
 
     /// <summary>The columns read from each engine row: the K3 columns, the block and identity stamps, the status and dates.</summary>
-    internal static readonly string[] Columns =
-    [
-        .. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.SourceAction,
-        EngineEventColumns.IntentKey, StatusColumn, EventStateColumns.DueDate, EventStateColumns.CompletedDate, CreatedOnColumn,
-    ];
+    internal static readonly string[] Columns = EngineRowSeal.With(
+        StatusColumn, EventStateColumns.DueDate, EventStateColumns.CompletedDate, CreatedOnColumn);
 
     /// <summary>The columns read from each creating Action: its base date and what <see cref="EvaluateActionJobHandler.ClaimsEngine"/> and K3 read.</summary>
-    internal static readonly string[] ActionColumns =
-        [EventIdColumn, EngineEventColumns.BaseDate, EngineEventRegardingLock.RightColumn, .. EngineEventColumns.EngineRightReadColumns];
+    internal static readonly string[] ActionColumns = EngineRowSeal.With(EventIdColumn);
 
     /// <summary>The alias of the event type link, whose catalog kind tells an Action row from a member.</summary>
     internal const string TypeAlias = "eventtype";
@@ -317,7 +313,7 @@ internal sealed class EngineOpenBlockReader
     }
 
     /// <summary>The trusted block members among <paramref name="rows"/>; every other candidate row is counted in <paramref name="excluded"/> by code.</summary>
-    private static List<Member> Classify(List<Entity> rows, Guid[] rights, Guid app, SortedDictionary<string, int> excluded)
+    private List<Member> Classify(List<Entity> rows, Guid[] rights, Guid app, SortedDictionary<string, int> excluded)
     {
         void Exclude(string code) => excluded[code] = excluded.GetValueOrDefault(code) + 1;
 
@@ -326,12 +322,18 @@ internal sealed class EngineOpenBlockReader
         foreach (var row in rows)
         {
             // The query's bound held again (a store that ignored it must not widen the set).
-            var blockId = Text(row, EngineEventColumns.BlockId);
-            if (blockId is null)
+            if (Text(row, EngineEventColumns.BlockId) is null)
                 continue;
 
-            var right = EngineEventColumns.ReadEngineRight(row, app);
-            if (right.RightId is not { } rightId)
+            // Task 405h: a row whose seal is missing or different is left out under its own code.
+            var verdict = EngineRowSeal.VerifyAndLog(row, app, _logger, "open blocks");
+            if (verdict.IsSealReason)
+            {
+                Exclude(Execution.Core.ExecutorCodes.SealRefused);
+                continue;
+            }
+
+            if (verdict.Verified is not { RightId: { } rightId, BlockId: { } blockId } own || rightId == Guid.Empty)
             {
                 Exclude(EngineOpenBlockCodes.Untrusted);
                 continue;
@@ -343,11 +345,9 @@ internal sealed class EngineOpenBlockReader
                 continue;
             }
 
-            var memberKey = Text(row, EngineEventColumns.MemberKey);
-            var ruleKey = Text(row, EngineEventColumns.RuleKey);
-            var source = row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id;
-            if (memberKey is null || ruleKey is null || source is not { } sourceAction || sourceAction == Guid.Empty
-                || !int.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), NumberStyles.None, CultureInfo.InvariantCulture, out var stamped)
+            var ruleKey = own.RuleKey;
+            if (own.MemberKey is not { } memberKey || own.SourceActionId is not { } sourceAction || sourceAction == Guid.Empty
+                || !int.TryParse(own.RuleVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var stamped)
                 || stamped < 1 || stamped > EngineTaskRow.MaxRuleVersion)
             {
                 Exclude(EngineOpenBlockCodes.Unreadable);
@@ -355,7 +355,7 @@ internal sealed class EngineOpenBlockReader
             }
 
             // The version that CREATED the row, from its intent key: recalculation re-stamps the rule version of a moved Task, never its block id.
-            if (EngineTaskRow.CreatingVersionOf(row, sourceAction) is not { } version)
+            if (EngineTaskRow.CreatingVersionOf(own, sourceAction) is not { } version)
             {
                 Exclude(EngineOpenBlockCodes.IdentityMismatch);
                 continue;

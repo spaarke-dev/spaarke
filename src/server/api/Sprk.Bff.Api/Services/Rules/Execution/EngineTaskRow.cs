@@ -58,47 +58,39 @@ internal static class EngineTaskRow
     /// A row recalculation may treat as a plan's Task of <paramref name="actionId"/> (task 413a-3; uac-r2 K3 ruling): an engine Task with a member
     /// key whose <c>sprk_intentkey</c> (the alternate key set at create) is the CreateTask intent id the engine derives for this Action, its rule
     /// key and member key, for some rule version from 1 up to its stamped one (the key is the creating version's and never rewritten; rule
-    /// versions only grow; capped at <see cref="MaxRuleVersion"/>): <see cref="CreatingVersionOf(Entity, Guid)"/> is not null. A Task re-pointed
+    /// versions only grow; capped at <see cref="MaxRuleVersion"/>): <see cref="CreatingVersionOf(VerifiedEngineRow, Guid)"/> is not null. A Task re-pointed
     /// at the Action through <c>sprk_sourceaction</c> keeps the key of the Action that created it, so it is not one. It must carry a type code too
     /// (every plan Task has one, <c>PlanIntent.TypeCode</c> is required): a D7 claim-only row carries the same CreateTask intent key with no type
     /// code and no member key, so a member key added to it natively does not make it a Task (uac-r2 pass 2; the type code is not field-secured
-    /// either, so this narrows, not closes, until the stamp field security ships). Compute's selection and apply's and rollback's re-read both ask
+    /// either; task 405h: the seal covers it). Asked of a verified row only (<see cref="EngineRowSeal.Verify"/>). Compute's selection and apply's and rollback's re-read both ask
     /// this. The completion and close paths ask the same row check without the type code (<c>EngineTaskOrigin.IsCreateTaskRowOf</c>, which also
     /// refuses an empty Action id).
     /// </summary>
-    internal static bool IsCreateTaskRowOf(Entity row, Guid actionId)
+    internal static bool IsCreateTaskRowOf(VerifiedEngineRow row, Guid actionId)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(Outcomes.Events.CreateTaskHandler.TypeCodeColumn))
-               && CreatingVersionOf(row, actionId) is not null;
+        return !string.IsNullOrWhiteSpace(row.TypeCode) && CreatingVersionOf(row, actionId) is not null;
     }
 
     /// <summary>
     /// The rule version <paramref name="row"/>'s intent key binds under <paramref name="actionId"/> (task 413a-4 fold-in: the one owner of the
-    /// derivation <see cref="IsCreateTaskRowOf"/>, <c>EngineTaskOrigin.IsCreateTaskRowOf</c> and <c>EngineTaskOrigin.OwnVersionOf</c> ask): an
-    /// engine-stamped row (<see cref="EngineEventColumns.IsEngineStamped"/>) whose stamped rule version parses (digits only, invariant) and
+    /// derivation <see cref="IsCreateTaskRowOf"/>, <c>EngineTaskOrigin.IsCreateTaskRowOf</c> and <c>EngineTaskOrigin.OwnVersionOf</c> ask): a
+    /// verified row (<see cref="EngineRowSeal.Verify"/>) whose stamped rule version parses (digits only, invariant) and
     /// whose intent key is the CreateTask intent id of (Action, its rule key, its member key) for that version or an earlier one
     /// (<see cref="CreatingVersionOf(string, Guid, string, int, string)"/>). Null otherwise. No type code is asked here.
     /// </summary>
-    internal static int? CreatingVersionOf(Entity row, Guid actionId) => CreatingVersionOf(row, actionId, Spaarke.Rules.Plans.IntentKind.CreateTask);
+    internal static int? CreatingVersionOf(VerifiedEngineRow row, Guid actionId) => CreatingVersionOf(row, actionId, Spaarke.Rules.Plans.IntentKind.CreateTask);
 
     /// <summary>
-    /// <see cref="CreatingVersionOf(Entity, Guid)"/> for a row another kind of intent created: task 405b asks it of a renewal period's claim row, whose
+    /// <see cref="CreatingVersionOf(VerifiedEngineRow, Guid)"/> for a row another kind of intent created: task 405b asks it of a renewal period's claim row, whose
     /// key is the <see cref="Spaarke.Rules.Plans.IntentKind.RaiseRenewal"/> intent id. The kind is part of the key, so a Task's key never passes for a claim's.
     /// </summary>
-    internal static int? CreatingVersionOf(Entity row, Guid actionId, Spaarke.Rules.Plans.IntentKind kind)
+    internal static int? CreatingVersionOf(VerifiedEngineRow row, Guid actionId, Spaarke.Rules.Plans.IntentKind kind)
     {
         ArgumentNullException.ThrowIfNull(row);
-        if (!EngineEventColumns.IsEngineStamped(row)
-            || !int.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var version))
-        {
-            return null;
-        }
-
-        return CreatingVersionOf(
-            row.GetAttributeValue<string>(EngineEventColumns.IntentKey), actionId, row.GetAttributeValue<string>(EngineEventColumns.RuleKey), version,
-            row.GetAttributeValue<string>(EngineEventColumns.MemberKey), kind);
+        return int.TryParse(row.RuleVersion, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var version)
+            ? CreatingVersionOf(row.IntentKey, actionId, row.RuleKey, version, row.MemberKey, kind)
+            : null;
     }
 
     /// <summary>
@@ -142,15 +134,15 @@ internal static class EngineTaskRow
     /// <summary>
     /// Task 405c (uac-r2 ruling): whether <paramref name="row"/> is a renewal period's do-not-pay record Task, whatever its status says now. It is
     /// created closed; a person can reopen it natively, and an open one is still a record, never a live renewal deadline, so the miss sweep and
-    /// recalculation leave it alone. Asked of the member key its intent key binds (<see cref="CreatingVersionOf(Entity, Guid)"/> under
+    /// recalculation leave it alone. Asked of the member key its intent key binds (<see cref="CreatingVersionOf(VerifiedEngineRow, Guid)"/> under
     /// <paramref name="actionId"/>, its source Action), never of <c>sprk_memberkey</c> alone: a <c>/due</c> Task given this member key natively no
-    /// longer matches its intent key, so it is not excused. No Action, or a column that was not read, answers <see langword="false"/> (the row is
-    /// treated as a live Task).
+    /// longer matches its intent key, so it is not excused. No Action answers <see langword="false"/> (the row is treated as a live Task). Asked of
+    /// a verified row only (task 405h).
     /// </summary>
-    internal static bool IsDoNotPayRecord(Entity row, Guid? actionId)
+    internal static bool IsDoNotPayRecord(VerifiedEngineRow row, Guid? actionId)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return Spaarke.Rules.Evaluation.Cycles.CycleMemberKeys.IsDoNotPayRecord(row.GetAttributeValue<string>(EngineEventColumns.MemberKey))
+        return Spaarke.Rules.Evaluation.Cycles.CycleMemberKeys.IsDoNotPayRecord(row.MemberKey)
                && actionId is { } action && action != Guid.Empty
                && CreatingVersionOf(row, action) is not null;
     }

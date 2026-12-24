@@ -25,6 +25,7 @@ public class EngineEventRegardingLockTests
 
     private readonly Mock<IGenericEntityService> _app = new();
     private object? _origin;
+    private string? _seal;
     private bool _missing;
     private Exception? _fault;
     private int _reads;
@@ -35,7 +36,7 @@ public class EngineEventRegardingLockTests
             .Returns((QueryExpression query, CancellationToken _) =>
             {
                 query.EntityName.Should().Be(Event);
-                query.ColumnSet.Columns.Should().Equal(EngineEventColumns.Source);
+                query.ColumnSet.Columns.Should().Equal(EngineEventColumns.Source, EngineEventColumns.EngineSeal);
                 query.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == "sprk_eventid" && c.Values.Contains(Row));
                 _reads++;
                 if (_fault is not null)
@@ -45,6 +46,8 @@ public class EngineEventRegardingLockTests
                 var row = new Entity(Event, Row);
                 if (_origin is not null)
                     row[EngineEventColumns.Source] = _origin;
+                if (_seal is not null)
+                    row[EngineEventColumns.EngineSeal] = _seal;
                 return Task.FromResult(new EntityCollection(new List<Entity> { row }));
             });
     }
@@ -140,6 +143,71 @@ public class EngineEventRegardingLockTests
         var ask = () => EngineEventRegardingLock.RefuseUpdateAsync(_app.Object, Event, Row, ["sprk_eventtypecode"], NullLogger.Instance, cancelled.Token);
 
         await ask.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    // ── Task 405h: the base date of an engine row, and a row that has a seal ──
+
+    [Theory(DisplayName = "405h must fire: the base date of an engine row, by its origin or its seal, is refused with its own code in every key form, 409; its other columns are not")]
+    [InlineData(5, null)]
+    [InlineData(5, "v1:sha256:x")]
+    [InlineData(0, "v1:sha256:x")]
+    [InlineData(null, "not a valid seal")]
+    public async Task TheBaseDateOfAnEngineRow_IsRefused(int? origin, string? seal)
+    {
+        _origin = origin is { } value ? new OptionSetValue(value) : null;
+        _seal = seal;
+
+        foreach (var key in new[] { "sprk_basedate", "SPRK_BaseDate", " sprk_basedate " })
+        {
+            var refusal = await Ask("sprk_description", key);
+            refusal.Should().NotBeNull(key);
+            (refusal!.RefusalCode, refusal.Reason).Should().Be(("record_update.regarding_locked.base_date", EngineEventRegardingLock.BaseDateReason));
+        }
+
+        (await Ask("sprk_basedate", "sprk_eventtypecode"))!.RefusalCode.Should().Be(EngineEventRegardingLock.LockedReasonCode, "the lock's own code comes first");
+        (await Ask("sprk_description", "sprk_duedate", "sprk_basedatetime")).Should().BeNull();
+        Status(ProblemDetailsHelper.RecordOwnerRefused(EngineEventRegardingLock.BaseDateReasonCode, "x", "event"))
+            .Should().Be((StatusCodes.Status409Conflict, EngineEventRegardingLock.BaseDateReasonCode, "Event base date is fixed"));
+    }
+
+    [Theory(DisplayName = "405h must not fire: the base date of a person's, System, Workflow, External or Migration row, or of another table, is changed")]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task TheBaseDateOfAnotherRow_IsNotRefused(int? origin)
+    {
+        _origin = origin is { } value ? new OptionSetValue(value) : null;
+
+        (await Ask("sprk_basedate")).Should().BeNull();
+        (await EngineEventRegardingLock.RefuseUpdateAsync(_app.Object, "sprk_ipright", Row, ["sprk_basedate"], NullLogger.Instance, CancellationToken.None)).Should().BeNull();
+        _reads.Should().Be(1);
+    }
+
+    [Fact(DisplayName = "405h must fire: a row that has a seal is locked whatever its origin says")]
+    public async Task ARowWithASeal_IsLocked()
+    {
+        _seal = "v1:sha256:x";
+        foreach (var origin in new int?[] { null, 0, 4 })
+        {
+            _origin = origin is { } value ? new OptionSetValue(value) : null;
+            (await Ask("sprk_regardingipright@odata.bind"))!.RefusalCode.Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        }
+    }
+
+    [Fact(DisplayName = "405h fail closed: a base date whose row cannot be read is refused with check_unavailable; a missing row is not found")]
+    public async Task TheBaseDateOfAnUnreadableRow_IsRefused()
+    {
+        _fault = new TimeoutException("Test: Dataverse unavailable.");
+        (await Ask("sprk_basedate"))!.RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
+        (await EngineEventRegardingLock.RefuseUpdateAsync(null, Event, Row, ["sprk_basedate"], NullLogger.Instance, CancellationToken.None))!
+            .RefusalCode.Should().Be(EngineEventRegardingLock.CheckUnavailable);
+
+        _fault = null;
+        _missing = true;
+        (await Ask("sprk_basedate"))!.RefusalCode.Should().Be(EngineEventRegardingLock.NotFound);
     }
 
     [Fact(DisplayName = "408b: the shape-only refusal (work-product persister) refuses a locked column of an event whatever its origin, and nothing else")]

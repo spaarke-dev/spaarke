@@ -3,6 +3,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
@@ -75,17 +76,23 @@ internal sealed class AcceptHeldChangeService
         // uac-r2 (task 422): refuses a row a person created, or one whose LAST writer was a person or wrote on a person's behalf, before its key
         // is read; unverifiable (no creator, no app identity) fails closed. Last writer only: a later app-only write makes a person-edited row pass
         // again (task 422 K1), so this is a filter, not the bound (target Write, key target = targetId, the stale check, the allow-list).
-        var integrity = RunRecorder.IntegrityOf(row, await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false));
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var integrity = RunRecorder.IntegrityOf(row, app);
         if (integrity != RunIntegrity.Intact)
         {
             _logger.LogWarning("[RULES-FIELD] Refused to accept event {EventId}: not written by this application alone ({Integrity}).", heldChangeId, integrity);
             return new FieldWriteResult(FieldWriteOutcome.Refused, HeldChangeNotIntactCode, string.Empty);
         }
 
-        var key = HeldFieldChange.TryParseKey(row.GetAttributeValue<string>(EngineEventColumns.IntentKey));
-        if (key is null
-            || !EngineEventColumns.IsEngineStamped(row)
-            || !string.Equals(row.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn), HeldFieldChange.TypeCode, StringComparison.Ordinal)
+        // Task 405h: the key and the stamp are acted on from the verified row only. The target row is verified in the writer's own read.
+        var verdict = EngineRowSeal.VerifyAndLog(row, app, _logger, "accept a held change");
+        if (verdict.IsSealReason)
+            return new FieldWriteResult(FieldWriteOutcome.Refused, ExecutorCodes.SealRefused, string.Empty);
+
+        var own = verdict.Verified;
+        var key = HeldFieldChange.TryParseKey(own?.IntentKey);
+        if (own is null || key is null
+            || !string.Equals(own.TypeCode, HeldFieldChange.TypeCode, StringComparison.Ordinal)
             || !TryParseDate(key.ProposedValue, out var date)
             || !TryParseRaisedOver(key.RaisedOver, out var raisedOver))
         {
@@ -103,14 +110,8 @@ internal sealed class AcceptHeldChangeService
         if (row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode) is { Value: not 0 })
             return new FieldWriteResult(FieldWriteOutcome.Refused, HeldChangeClosedCode, key.Column);
 
-        var stamp = new EngineEventStamp(
-            row.GetAttributeValue<string>(EngineEventColumns.RuleKey),
-            row.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
-            row.GetAttributeValue<string>(EngineEventColumns.ReleaseId),
-            row.GetAttributeValue<string>(EngineEventColumns.ContentHash));
-
         var result = await _fields.WriteFieldAsync(
-            new FieldWriteRequest(new EngineRunRoute(EngineRunKind.HeldChangeAccept, heldChangeId), key.TargetId, key.Column, stamp)
+            new FieldWriteRequest(new EngineRunRoute(EngineRunKind.HeldChangeAccept, heldChangeId), key.TargetId, key.Column, own.Stamp)
             {
                 Date = date,
                 AcceptedBy = acceptedBy,
@@ -141,10 +142,8 @@ internal sealed class AcceptHeldChangeService
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(
-                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
-                EngineEventColumns.ContentHash, EngineEventColumns.IntentKey, CreateTaskHandler.TypeCodeColumn, EventStateColumns.StateCode,
-                RunRecorder.CreatedByColumn, RunRecorder.ModifiedByColumn, RunRecorder.CreatedOnBehalfByColumn, RunRecorder.ModifiedOnBehalfByColumn),
+            ColumnSet = new ColumnSet(EngineRowSeal.With(
+                EventStateColumns.StateCode, RunRecorder.ModifiedByColumn, RunRecorder.ModifiedOnBehalfByColumn)),
             TopCount = 1,
         };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, eventId);

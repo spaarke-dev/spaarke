@@ -899,6 +899,7 @@ public sealed class RaiseRenewalHandlerTests
         var (key, create) = Completions().Should().ContainSingle().Subject;
         key.Should().Be(CompletionActionKey.For(Right, RenewalReleaseTestData.PaidAction, 2), "the key a Task close or an IP raise of the period computes");
         create.SourceActionId.Should().Be(Action, "filed under the run's own Action");
+        create.KeepsSourceActionId.Should().BeTrue("task 405h: a completion Action");
         create.EngineRightId.Should().Be(Right);
         create.Columns[CreateTaskHandler.TypeCodeColumn].Should().Be(RenewalReleaseTestData.PaidAction);
         create.Columns[EngineEventColumns.BaseDate].Should().Be("2026-06-01", "the period's own due date");
@@ -934,7 +935,7 @@ public sealed class RaiseRenewalHandlerTests
             (await ApplyAsync()).Should().Be(RecordedAsPaid);
         }
 
-        world.Rows[world.Creator.Created.Should().ContainSingle().Subject].GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2026-06-03");
+        world.Rows[world.Creator.Created.Should().ContainSingle().Subject].GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate).Should().Be(new DateTime(2026, 6, 3));
         world.Submitted.Should().ContainSingle();
     }
 

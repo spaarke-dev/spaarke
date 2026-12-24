@@ -230,17 +230,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>
-    /// The Action columns the job reads: its type code and base date, and (task 411c R3) its right links with what the K3 check of an engine
-    /// Action reads (<see cref="Execution.EngineEventColumns.EngineRightReadColumns"/>).
+    /// The Action columns the job reads: the check's own list (task 405h: <see cref="Execution.EngineRowSeal.With"/>), which holds its type
+    /// code, its base date and its right links.
     /// </summary>
-    private static readonly string[] ActionColumns =
-    [
-        "sprk_eventtypecode", "sprk_basedate", Execution.EngineEventRegardingLock.RightColumn, .. Execution.EngineEventColumns.EngineRightReadColumns,
-
-        // Task 411c-3 (H-1): what names a TaskMissed Action's missed Task (its intent key and source Action; the base date is read above), and
-        // (H-4) a completion Action's completed Task.
-        Execution.EngineEventColumns.IntentKey, Execution.EngineEventColumns.SourceAction,
-    ];
+    /// <remarks>
+    /// Task 411c-3 (H-1, H-4): the list also holds what names a TaskMissed Action's missed Task and a completion Action's completed Task (the intent key,
+    /// the source Action, the base date). Task 405h: and the row's provenance, where a renewal period's completion Action keeps its source Action's id.
+    /// </remarks>
+    private static readonly string[] ActionColumns = Execution.EngineRowSeal.With(Execution.EngineEventColumns.FieldProvenance);
 
     private readonly IServiceProvider _services;
     private readonly TimeProvider _time;
@@ -375,6 +372,23 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         AsOf = asOfDate is { } date ? RulesRunState.FormatDate(date) : null,
     };
 
+    /// <summary>A new run of the payload, as of now unless the payload names its as-of. Its right is the payload's, which the Action's own is compared with.</summary>
+    private RulesRunState NewRun(EvaluateActionPayload payload, string passKey, LocalDate? asOfDate, Guid runId, string? actionTypeCode)
+    {
+        var instant = Instant.FromDateTimeOffset(_time.GetUtcNow());
+        return new RulesRunState
+        {
+            RunId = runId,
+            ActionEventId = payload.ActionEventId,
+            RightId = payload.RightId,
+            FamilyId = payload.FamilyId,
+            PassKey = passKey,
+            ActionTypeCode = actionTypeCode,
+            AsOf = RulesRunState.FormatDate(asOfDate ?? instant.InUtc().Date),
+            EvaluatedAt = RulesRunState.FormatInstant(instant),
+        };
+    }
+
     /// <summary>What a delivery has built so far, so a fault anywhere after the run row exists can still be written on it.</summary>
     private sealed class RunScope
     {
@@ -402,7 +416,15 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         // 1b. Task 411c R3 (uac-r2 ruling A): the right is the Action's own, never the queue's. Refused before this delivery creates or
         //     resumes a run, so a refused payload starts nothing. A run an earlier delivery left open (the Action's right changed or was
         //     cleared in between) is written Failed with the refusal code, as when the Action is gone: a run is never left open.
-        var right = await ActionRightOfAsync(entities, action.Row, ct).ConfigureAwait(false);
+        //     Task 405h: a completion Action whose source Action was deleted has its own answer (EvaluateActionJobHandler.SourceDeleted.cs).
+        var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N", CultureInfo.InvariantCulture) : job.CorrelationId;
+        var (right, sourceDeleted) = await ActionRightInRunAsync(entities, action.Row, payload.RightId, ct).ConfigureAwait(false);
+        if (sourceDeleted is { Action: null })
+        {
+            return await SourceDeletedRefusedAsync(
+                job, recorder, NewRun(payload, passKey, asOfDate, runId, action.TypeCode), sourceDeleted, asOfDate is not null, correlationId, stopwatch, ct).ConfigureAwait(false);
+        }
+
         var refusal = right.Code ?? (right.RightId != payload.RightId ? RightMismatchCode : null);
         if (refusal is not null)
         {
@@ -418,20 +440,14 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var rightId = right.RightId!.Value;
 
         // 2. The run: found, or created and owned over the Action. The as-of and the instant are fixed by the first delivery.
-        var instant = Instant.FromDateTimeOffset(_time.GetUtcNow());
-        var seed = new RulesRunState
+        if (sourceDeleted is not null)
         {
-            RunId = runId,
-            ActionEventId = payload.ActionEventId,
-            RightId = rightId,
-            FamilyId = payload.FamilyId,
-            PassKey = passKey,
-            ActionTypeCode = action.TypeCode,
-            AsOf = RulesRunState.FormatDate(asOfDate ?? instant.InUtc().Date),
-            EvaluatedAt = RulesRunState.FormatInstant(instant),
-        };
+            _logger.LogInformation(RulesExecutionEvents.SourceActionDeleted,
+                "[RULES-EVAL] run {RunId}: completion Action {ActionEventId} is verified and its source Action was deleted; evaluated for right {RightId}.",
+                runId, payload.ActionEventId, rightId);
+        }
 
-        var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N", CultureInfo.InvariantCulture) : job.CorrelationId;
+        var seed = NewRun(payload, passKey, asOfDate, runId, action.TypeCode);
         RunStart start;
         try
         {
@@ -461,6 +477,9 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         }
 
         var state = start.State;
+
+        // Task 405h: this delivery has the Action verified, so an earlier delivery's item that it was not is no longer true.
+        state.Diagnostics = state.Diagnostics?.Where(d => d.Kind != RunDiagnostics.CompletionActionUnprovenKind).ToList() is { Count: > 0 } others ? others : null;
         scope.Recorder = recorder;
         scope.State = state;
 
@@ -640,7 +659,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         Execution.Outcomes.Events.CompletionRegardingRead? completed = null;
         if (missed is null && ClaimsEngine(action.Row) && Execution.Outcomes.Events.CompletionRegarding.IsCompletionCode(content.Catalog, action.TypeCode))
         {
-            completed = await Execution.Outcomes.Events.CompletionRegarding.ResolveAsync(entities, action.Row, action.TypeCode!, rightId, _logger, ct)
+            completed = await Execution.Outcomes.Events.CompletionRegarding.ResolveAsync(entities, action.Row, action.TypeCode!, rightId, _logger, ct, sourceDeleted?.Action)
                 .ConfigureAwait(false);
             if (completed.Code is { } completedCode)
             {
@@ -1175,9 +1194,10 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
     /// <summary>
     /// Task 411c R3 (uac-r2 ruling A, 2026-12-15): the right <paramref name="action"/> is about, from the Action itself, never the queue.
     /// <list type="bullet">
-    /// <item>An Action that claims to be the engine's (<see cref="ClaimsEngine"/>: origin Engine, an engine stamp, or an engine right) is read
+    /// <item>An Action that claims to be the engine's (<see cref="ClaimsEngine"/>: origin Engine, an engine stamp, an engine right, or a seal) is read
     /// only through <see cref="Execution.EngineEventColumns.ReadEngineRight"/>: its own <c>sprk_engineright</c>, trusted only on an
-    /// engine-stamped row this application created for nobody (K3). Failing K3 is <see cref="EngineActionUntrustedCode"/>; a trusted one with no
+    /// engine-stamped row this application created for nobody (K3). Failing K3 is <see cref="EngineActionUntrustedCode"/>; a seal that is
+    /// missing or different is <see cref="Execution.Core.ExecutorCodes.SealRefused"/> (task 405h); a trusted one with no
     /// stamp is <see cref="EngineRightMissingCode"/>. Never its <c>sprk_regardingipright</c> (the engine never writes it on its own rows).</item>
     /// <item>Any other Action is a person's: its <c>sprk_regardingipright</c>, which a person sets through the BFF's checked writers as today
     /// (and which the regarding lock keeps off engine rows). None is <see cref="RightAbsentCode"/>.</item>
@@ -1198,19 +1218,40 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         var read = Execution.EngineEventColumns.ReadEngineRight(action, app);
         return read.RightId is { } right
             ? new ActionRight(right, null)
-            : new ActionRight(null, read.ReasonCode == Execution.EngineEventColumns.EngineRightMissingCode ? EngineRightMissingCode : EngineActionUntrustedCode);
+            : new ActionRight(null, read.ReasonCode switch
+            {
+                Execution.EngineEventColumns.EngineRightMissingCode => EngineRightMissingCode,
+                Execution.Core.ExecutorCodes.SealRefused => Execution.Core.ExecutorCodes.SealRefused,
+                _ => EngineActionUntrustedCode,
+            });
     }
 
     /// <summary>
-    /// Task 411c R3: whether a stored Action claims to be an engine row: origin Engine, any of the required stamps, or an engine right. Such a
-    /// row is trusted only through the K3 check; a person's row that carries any of them (a native write) is refused, never read as a person's.
+    /// Task 405h: why an Action read with the check's columns may not be evaluated, for a reader that takes its right from elsewhere: it claims to be the
+    /// engine's (<see cref="ClaimsEngine"/>) and is not verified (<see cref="Execution.EngineRowSeal.Verify"/>). Null for a verified one and for a
+    /// person's or IP's Action, which carries no stamps.
+    /// </summary>
+    internal static async Task<string?> EngineActionRefusalAsync(IGenericEntityService entities, Entity action, ILogger logger, string path, CancellationToken ct)
+    {
+        if (!ClaimsEngine(action))
+            return null;
+
+        var app = await entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var verdict = Execution.EngineRowSeal.VerifyAndLog(action, app, logger, path);
+        return verdict.Verified is not null ? null : verdict.IsSealReason ? Execution.Core.ExecutorCodes.SealRefused : EngineActionUntrustedCode;
+    }
+
+    /// <summary>
+    /// Task 411c R3: whether a stored Action claims to be an engine row: origin Engine, any of the required stamps, an engine right, or (task 405h) a
+    /// seal. Such a row is trusted only through the K3 check; a person's row that carries any of them (a native write) is refused, never read as a person's.
     /// </summary>
     internal static bool ClaimsEngine(Entity action)
     {
         ArgumentNullException.ThrowIfNull(action);
         return action.GetAttributeValue<OptionSetValue>(Execution.EngineEventColumns.Source)?.Value == Execution.EngineEventColumns.EngineSourceValue
                || Execution.EngineEventColumns.RequiredStamps.Any(c => !string.IsNullOrWhiteSpace(action.GetAttributeValue<string>(c)))
-               || action.GetAttributeValue<EntityReference>(Execution.EngineEventColumns.EngineRight) is not null;
+               || action.GetAttributeValue<EntityReference>(Execution.EngineEventColumns.EngineRight) is not null
+               || Execution.EngineRowSeal.HasSeal(action);
     }
 
     /// <summary>

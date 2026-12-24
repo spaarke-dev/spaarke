@@ -57,6 +57,20 @@ internal static class RunDiagnostics
     /// <summary>The same as <see cref="PlannedByEarlierVersionKind"/>, for a plan of a later planner: this version was put back while the run was open.</summary>
     public const string PlannedByLaterVersionKind = "PlannedByLaterVersion";
 
+    /// <summary>
+    /// A run-level kind (task 405h; uac-r2 2026-12-23): a completion Action names no source Action and is not verified, so nothing was evaluated or planned from
+    /// it. A review item with the Action's id and why (<c>SourceDeletedAction.Reasons</c>): a person checks the right, and its next period when the Action is a
+    /// renewal period's. For another completion Action whose link is empty the words are <c>SourceDeletedAction.SourceLinkEmptyDetail</c>. The right it stands under is from a stamp that is not proven (<see cref="RunDiagnostic.RightUnproven"/>).
+    /// </summary>
+    public const string CompletionActionUnprovenKind = "CompletionActionUnproven";
+
+    /// <summary>
+    /// A run-level kind (task 405h; uac-r2, 2026-12-24): an open engine Task is overdue by its own stored due date and zone and is not verified, so the miss
+    /// sweep did nothing with it. One review item per Task, with the Task's id and <c>MissDecision.TaskUnprovenCode</c>. The run row names no
+    /// right, because the Task's own is not proven (<see cref="RunDiagnostic.RightUnproven"/>): a person opens the Task.
+    /// </summary>
+    public const string OverdueTaskUnprovenKind = "OverdueTaskUnproven";
+
     /// <summary>The severity of each plan diagnostic kind.</summary>
     internal static readonly IReadOnlyDictionary<PlanDiagnosticKind, RunDiagnosticSeverity> SeverityByKind =
         new Dictionary<PlanDiagnosticKind, RunDiagnosticSeverity>
@@ -125,6 +139,14 @@ internal static class RunDiagnostics
 
     /// <summary>The run-level diagnostic of a run Skipped because its right is Closed (<see cref="SubjectInactiveKind"/>).</summary>
     public static RunDiagnostic SubjectInactive() => new(SubjectInactiveKind, RunDiagnosticSeverity.Info);
+
+    /// <summary>The review item of a completion Action that stays refused (<see cref="CompletionActionUnprovenKind"/>).</summary>
+    public static RunDiagnostic CompletionActionUnproven(Guid actionEventId, string reason) =>
+        new(CompletionActionUnprovenKind, RunDiagnosticSeverity.Review, Code: reason, RowIds: [actionEventId], RightUnproven: true);
+
+    /// <summary>The review item of an overdue engine Task that is not verified (<see cref="OverdueTaskUnprovenKind"/>).</summary>
+    public static RunDiagnostic OverdueTaskUnproven(Guid taskId) =>
+        new(OverdueTaskUnprovenKind, RunDiagnosticSeverity.Review, Code: Sweeps.Miss.MissDecision.TaskUnprovenCode, RowIds: [taskId], RightUnproven: true);
 
     /// <summary>
     /// <paramref name="diagnostics"/> with what the execution adds (task 405n): the periods it shows (<paramref name="reviews"/>), one <see cref="RenewalSupersededKind"/> when a renewal part was not applied
