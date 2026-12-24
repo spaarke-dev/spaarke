@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.FieldMapping;
 using Spaarke.Dataverse.Invariants;
+using Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping;
@@ -431,6 +432,7 @@ public class FilingParentMappingTests
         public Dictionary<string, ColumnMetadata>? TargetColumns { get; init; }
         public MappedValueOperation Operation { get; init; } = MappedValueOperation.Update;
         public Dictionary<string, string> AlsoNeverFill { get; init; } = [];
+        public ConferringColumns Conferring { get; init; } = ConferringColumns.Added;
         public Dictionary<string, string> AlsoRefused { get; init; } = [];
         public HashSet<string> AlsoFilingColumns { get; init; } = [];
         public bool IsEmailDocument { get; init; }
@@ -450,6 +452,7 @@ public class FilingParentMappingTests
             TargetColumns = setup.TargetColumns ?? Columns([.. setup.Rules.Select(r => TextColumn(r.TargetField)).DistinctBy(c => c.LogicalName)]),
             Operation = setup.Operation,
             AlsoNeverFill = setup.AlsoNeverFill,
+            Conferring = setup.Conferring,
             AlsoRefused = setup.AlsoRefused,
             AlsoFilingColumns = setup.AlsoFilingColumns,
             IsEmailDocument = setup.IsEmailDocument,
@@ -458,6 +461,44 @@ public class FilingParentMappingTests
             RowIsRestricted = setup.RowIsRestricted,
         },
         warnings ?? [], NullLogger.Instance);
+
+    /// <summary>uac-r2 rulings 0a.2 and 0c: the member runs without the access-conferring columns for an event, a communication and a
+    /// document only, and there on a create, or on an update with the proof that this batch created the row and is not released.</summary>
+    [Theory]
+    [InlineData("sprk_event", true)]
+    [InlineData("sprk_communication", true)]
+    [InlineData("sprk_document", true)]
+    [InlineData(" SPRK_Event ", true)]
+    [InlineData("sprk_matter", false)]
+    [InlineData("sprk_project", false)]
+    [InlineData("sprk_workassignment", false)]
+    [InlineData("sprk_todo", false)]
+    [InlineData("contact", false)]
+    public void WithoutTheConferringColumns_ItRunsOnlyWhereTheyGiveNobodyAccess(string table, bool runs)
+    {
+        Action With(ConferringColumns stated, MappedValueOperation operation) =>
+            () => Map(new Setup { Table = table, Rules = [Rule("sprk_a", "sprk_b")], Conferring = stated, Operation = operation });
+        void Runs(Action map, bool expected)
+        {
+            if (expected)
+                map.Should().NotThrow();
+            else
+                map.Should().Throw<InvalidOperationException>();
+        }
+
+        var refill = ConferringColumns.AddedUnlessRefilled(Refill());
+        Runs(With(ConferringColumns.NoneOnCreate, MappedValueOperation.Create), runs);
+        Runs(With(ConferringColumns.NoneOnCreate, MappedValueOperation.Update), false);
+        Runs(With(refill, MappedValueOperation.Update), runs);
+        Runs(With(refill, MappedValueOperation.Create), false);
+        Runs(With(ConferringColumns.Added, MappedValueOperation.Create), true);
+        Runs(With(ConferringColumns.Added, MappedValueOperation.Update), true);
+        FluentActions.Invoking(() => ConferringColumns.AddedUnlessRefilled(null!)).Should().Throw<ArgumentNullException>();
+    }
+
+    private static SameBatchRefill Refill() => SameBatchRefill.Of(
+        FieldMappingFixture.OfThisBatch(FieldMappingFixture.StoredUnderTheMatter(Event, [])),
+        new FieldMappingFixture().Context with { BatchReleased = false }, ReferenceSnapshot.Empty)!;
 
     private static MappedTargetOutcome Filled(string column) => new(column, MappedTargetState.Filled);
 

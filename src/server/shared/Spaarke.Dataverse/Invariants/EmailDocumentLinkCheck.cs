@@ -105,8 +105,12 @@ public sealed class EmailDocumentLinkCheck : IRowCheck
         };
     }
 
+    /// <summary>Whether the stored document is known to name its communication, so that a mark on it is accepted.</summary>
+    internal static bool NamesItsCommunication(InvariantOperation operation) =>
+        operation.ReadStored(CommunicationColumn).State == StoredValueState.Known;
+
     /// <summary>Whether a supplied <paramref name="value"/> marks an email.</summary>
-    private static bool IsMark(string column, object? value) => column switch
+    internal static bool IsMark(string column, object? value) => column switch
     {
         CommunicationColumn or RelationshipTypeColumn => true,
         SourceTypeColumn => value is not OptionSetValue { Value: var type } || EmailSourceTypes.Contains(type),

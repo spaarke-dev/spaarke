@@ -258,6 +258,19 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     public Guid? MappedCreatorId { get; init; }
 
     /// <summary>
+    /// The <c>sprk_importbatch</c> whose load CREATED the stored row, from the record of what each batch created. Not the row's own
+    /// batch column, which names the last batch that wrote it. Null is "not known", which allows nothing
+    /// (<see cref="SameBatchRefill"/>).
+    /// </summary>
+    public Guid? CreatedByBatchId { get; init; }
+
+    /// <summary>
+    /// The row version the update will be conditional on (<c>ConcurrencyBehavior.IfRowVersionMatches</c>). Null is "not conditional, or
+    /// not stated", which allows nothing (<see cref="SameBatchRefill"/>).
+    /// </summary>
+    public string? ConditionalRowVersion { get; init; }
+
+    /// <summary>
     /// <see cref="Row"/> as handed to the registry, before any derivation: what the facts were asked about. Registry-owned, like
     /// <see cref="JudgedColumns"/>; null outside the registry, where <see cref="Row"/> is the row as handed in.
     /// </summary>
@@ -311,6 +324,10 @@ public sealed record InvariantWriteContext
     /// <summary>The <c>systemuser</c> id of the identity that writes the rows. A stored row anybody else changed last is not updated
     /// (<see cref="UnchangedSinceLoadCheck"/>); null, an Update is refused.</summary>
     public Guid? LoadingIdentityId { get; init; }
+
+    /// <summary>Whether the batch being loaded has been released to its users. Null is "not known", which allows nothing
+    /// (<see cref="SameBatchRefill"/>).</summary>
+    public bool? BatchReleased { get; init; }
 }
 
 /// <summary>

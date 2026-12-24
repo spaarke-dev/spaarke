@@ -2105,6 +2105,8 @@ internal sealed partial class RepairWorld
                     {
                         if (row.Attributes.TryGetValue(column, out var value))
                             copy[column] = value;
+                        if (row.FormattedValues.TryGetValue(column, out var label))
+                            copy.FormattedValues[column] = label; // a choice's label comes back with it
                     }
 
                     return copy;

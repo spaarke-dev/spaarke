@@ -113,6 +113,7 @@ public class MappingFloorTests
                 TargetColumns = Metadata(columns.Append("sprk_clientname")),
                 Operation = MappedValueOperation.Create,
                 AlsoNeverFill = new Dictionary<string, string>(),
+                Conferring = ConferringColumns.Added, // the floor alone is under test
                 AlsoRefused = new Dictionary<string, string>(),
                 AlsoFilingColumns = new HashSet<string>(),
                 IsEmailDocument = false,

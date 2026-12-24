@@ -36,6 +36,10 @@ public sealed record FilingParentMappingInput
     /// it. An empty map is an answer; leaving the member out does not compile.</summary>
     public required IReadOnlyDictionary<string, string> AlsoNeverFill { get; init; }
 
+    /// <summary>What the caller did about the columns that give somebody access: they are in <see cref="AlsoNeverFill"/>, or why they
+    /// need not be. <see cref="FilingParentMapping.PlanFill"/> refuses to run when it does not fit the table and the operation.</summary>
+    public required ConferringColumns Conferring { get; init; }
+
     /// <summary>The columns the caller's own app-only refusal refuses, each with its code. Reported whether or not the row holds a
     /// value.</summary>
     public required IReadOnlyDictionary<string, string> AlsoRefused { get; init; }
@@ -159,6 +163,8 @@ public static class FilingParentMapping
     /// <param name="input">What the caller read and decided.</param>
     /// <param name="warnings">Receives the engine's warnings.</param>
     /// <param name="logger">The engine's logger.</param>
+    /// <exception cref="InvalidOperationException">The caller left the access-conferring columns out where it may not
+    /// (<see cref="ConferringColumns"/>).</exception>
     public static FilingParentMappingResult PlanFill(FilingParentMappingInput input, List<string> warnings, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -171,6 +177,12 @@ public static class FilingParentMapping
             Table = input.Table.Trim().ToLowerInvariant(),
             Rules = [.. input.Rules.Select(MappingColumnRules.NormalizedRule)],
         };
+
+        if (!input.Conferring.Fits(input.Table, input.Operation))
+        {
+            throw new InvalidOperationException(
+                $"The columns that give access must be named to map into a {input.Table} with this operation; nothing was mapped.");
+        }
 
         var columns = input.Rules
             .Select(r => r.TargetField?.Trim())

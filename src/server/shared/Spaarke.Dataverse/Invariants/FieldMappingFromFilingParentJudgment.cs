@@ -1,0 +1,561 @@
+using System.Collections.Frozen;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.FieldMapping;
+
+namespace Spaarke.Dataverse.Invariants;
+
+/// <summary>
+/// The one judgment of contract row 3 (invariant I-3, the field mapping from the filing parent) on the bulk path, which both
+/// <see cref="FieldMappingFromFilingParentDerivation"/> and <see cref="FieldMappingFromFilingParentCheck"/> use
+/// (spaarke-data-onboarding-r1 task 015 slice 4d-4). It finds the row's one source, decides whether its values may be copied, and asks
+/// the shared <see cref="FilingParentMapping.PlanFill"/> what to fill. Pure: the row, the context and the snapshot only.
+/// </summary>
+/// <remarks>
+/// <para><b>The source</b> is found on the row as the stamp and level derivations left it: the regarding pair, else the single typed
+/// parent (<see cref="MappingSourcePrecedence"/>). A stamp that copies the root of the record the row is filed under is no second
+/// parent, and neither is a lookup only the Secure decision reads (<see cref="OwnershipLookups.IsSecureOnly"/>).</para>
+/// <para><b>Whose values may be copied.</b> The source is one of the parents of an owner answer that says
+/// <see cref="OwnerAnswerState.Owned"/> over exactly the row's parents, and <see cref="MappingSourceCopyRule"/> allows it from its own
+/// read. That a load can read the record is no evidence.</para>
+/// <para><b>Told and not told.</b> A row that gets nothing for a reason that is known is accepted, and the reason is kept. Anything not
+/// loaded, not readable, not proven readable or read from different versions is undecided, and the row is refused.</para>
+/// <para><b>One bad rule costs one column.</b> A target a load may not fill is left out with its reason before the values are proposed,
+/// so no later rule refuses the row for it.</para>
+/// <para><b>One version.</b> The source, its stamps and its level carry the same row version where they are loaded.</para>
+/// <para><b>Facts are asked before any derivation</b>, about the source of the row as handed in. When a derivation changes which record
+/// that is, nothing was loaded for the new one, and the row is undecided.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> Existing: Repair's mapping step, whose decisions are the shared members this
+/// calls. Extension: its reads and its report are the BFF's, and it asks again later where a load cannot. Cost of doing nothing: a
+/// finished import would lack every value a rule copies from the matter or project.</para>
+/// </remarks>
+internal sealed class FieldMappingFromFilingParentJudgment
+{
+    /// <summary>The prefix of the assigned people and firms, whatever an environment's list says.</summary>
+    private const string AssignedPrefix = "sprk_assigned";
+
+    private const string ServiceRequest = "sprk_servicerequest";
+
+    private const string TypeColumn = RecordColumnSets.RegardingPairTypeColumn;
+
+    private const string IdColumn = RecordColumnSets.RegardingPairIdColumn;
+
+    private const string LevelColumn = RecordColumnSets.AccessPermissionColumn;
+
+    /// <summary>The tables a pair may name that own nothing and are no fault: a load maps nothing from them.</summary>
+    private static readonly FrozenSet<string> PartyTables =
+        new[] { "contact", "sprk_organization" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The columns the bulk writer sets on every row. When <c>LandingColumns.WriterOwned</c> is in this library, this reads it.</summary>
+    private static readonly string[] Landing =
+        ["sprk_sourcesystem", "sprk_sourceid", "sprk_sourceetag", "sprk_sourceasof", "sprk_importbatch", RecordColumnSets.EventSourceColumn];
+
+    /// <summary>The secure roots: every core record but the service request, which is none (D-36).</summary>
+    internal static readonly FrozenSet<string> SecureRoots = CoreAncestorTaxonomy.CoreRecordEntities
+        .Where(table => table != ServiceRequest).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    private readonly string _table;
+    private readonly OwnerJudgment _owner;
+    private readonly bool _holdsPair;
+
+    /// <summary>What decides the filing of a stamped table; empty for a document.</summary>
+    private readonly IReadOnlyList<string> _filing;
+
+    private readonly FrozenSet<string> _parties;
+
+    /// <summary>The derivation as the registry knows it, to ask what it may propose. Made when first asked: it holds a judgment too.</summary>
+    private readonly Lazy<IRowDerivation> _proposer;
+
+    /// <summary>The columns no rule fills on a load, whatever the row. What the registry refuses from this derivation is added per
+    /// rule target.</summary>
+    private readonly IReadOnlyDictionary<string, string> _neverFilled;
+
+    /// <summary>The judgment for <paramref name="table"/>, a key of <see cref="RecordFilingLookups.ByTable"/>.</summary>
+    internal FieldMappingFromFilingParentJudgment(string table)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        _table = table.ToLowerInvariant();
+        if (!RecordFilingLookups.ByTable.ContainsKey(_table))
+        {
+            throw new ArgumentException($"'{table}' is not a table a load maps from a filing parent.", nameof(table));
+        }
+
+        _owner = new OwnerJudgment(_table);
+        _holdsPair = RecordColumnSets.R1RegardingPairTables.Contains(_table);
+        _filing = RecordColumnSets.R1CoreAncestorColumns.TryGetValue(_table, out var stamps)
+            ? new CoreAncestorStampJudgment(_table, stamps).FilingColumns
+            : [];
+        _parties = CoreAncestorTaxonomy.PartyRegardingColumns.TryGetValue(_table, out var parties)
+            ? parties.Select(p => p.Column).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
+            : FrozenSet<string>.Empty;
+
+        var never = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in Landing)
+        {
+            never.TryAdd(column, LoadedMappingReason.LandingColumn);
+        }
+
+        foreach (var column in _filing.Where(column => !_parties.Contains(column)))
+        {
+            never.TryAdd(column, LoadedMappingReason.DecidesFiling);
+        }
+
+        _neverFilled = never;
+        _proposer = new Lazy<IRowDerivation>(() => new FieldMappingFromFilingParentDerivation(_table));
+    }
+
+    /// <summary>The facts <see cref="Judge"/> reads for <paramref name="row"/>, as handed in.</summary>
+    internal IReadOnlyList<ReferenceFactRequest> FactsNeeded(InvariantRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (Read(row, out _) is not { } filed)
+        {
+            return [];
+        }
+
+        var requests = new List<ReferenceFactRequest>(_owner.AnswerNeeded(row));
+        if (filed.AskedType is { } typeId)
+        {
+            if (filed.Pair.Shape == RegardingPairShape.Whole)
+            {
+                requests.Add(RegardingRecordUrlCheck.RecordTypeTable.For(typeId));
+                requests.Add(MappingPlan.Fact.For(PlanKey(filed, null)));
+                requests.Add(MappingParent.Fact.For(SourceKey(filed, null)));
+            }
+        }
+        else if (SourceOf(filed, null).Source is { } source)
+        {
+            requests.Add(MappingPlan.Fact.For(PlanKey(filed, source)));
+            requests.Add(MappingParent.Fact.For(SourceKey(filed, source)));
+        }
+
+        return requests;
+    }
+
+    /// <summary>What <paramref name="row"/> gets from its filing parent.</summary>
+    internal FilingParentFill Judge(InvariantRow row, InvariantWriteContext context, IReferenceSnapshot refs)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(refs);
+        if (Read(row, out var unread) is not { } filed)
+        {
+            return unread!;
+        }
+
+        if (FindSource(filed, refs, out var source) is { } settled)
+        {
+            return settled;
+        }
+
+        if (FindRules(row, filed, source, refs, out var plan) is { } decided)
+        {
+            return decided;
+        }
+
+        if (OwnerOf(row, source, refs, out var rowOwner) is { } unowned)
+        {
+            return unowned;
+        }
+
+        return ReadSource(filed, source, plan, refs, out var read) is { } unusable
+            ? unusable
+            : Apply(row, context, refs, filed, source, plan, read, rowOwner);
+    }
+
+    // ── Finding the source ────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The merged row with its parents and pair; null with the refusal when what it is filed under was not read.</summary>
+    private Filed? Read(InvariantRow row, out FilingParentFill? unread)
+    {
+        unread = null;
+        if (_owner.ReadParents(row, out var held) is { IsAccepted: false } fault)
+        {
+            unread = Undecided(fault.Column, "the records it is filed under could not be told");
+            return null;
+        }
+
+        var pair = default(RegardingPair);
+        if (_holdsPair)
+        {
+            if (!InheritedAccessPermissionJudgment.TryMerge(row, TypeColumn, out var type))
+            {
+                unread = Undecided(TypeColumn, $"the stored value of '{TypeColumn}' was not read");
+                return null;
+            }
+
+            if (!InheritedAccessPermissionJudgment.TryMerge(row, IdColumn, out var id))
+            {
+                unread = Undecided(IdColumn, $"the stored value of '{IdColumn}' was not read");
+                return null;
+            }
+
+            pair = RegardingPair.Of(type, id);
+        }
+
+        var merged = Merge(row);
+
+        // The stamps of a row filed under an intermediate are copies of that record's root, not filings of their own.
+        var copies = CoreAncestorTaxonomy.ClassifyStampSource(_table, merged, _parties).Kind == StampSourceKind.Source
+            ? CoreAncestorTaxonomy.CoreAncestorLookups.Select(l => l.LookupAttribute).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : [];
+        var parents = held
+            .Where(p => !OwnershipLookups.IsSecureOnly(_table, p.Column) && !copies.Contains(p.Column))
+            .Select(p => new MappingSourceRecord(p.Table, p.Id))
+            .Distinct()
+            .ToList();
+        return new Filed(merged, parents, pair, MappingSourcePrecedence.RecordTypeToRead(null, null, merged.Attributes));
+    }
+
+    /// <summary>The merged row: the supplied payload over what the stored row holds. It names no table, because it is never written.</summary>
+    private static Entity Merge(InvariantRow row)
+    {
+        var merged = new Entity();
+        foreach (var (column, value) in (row.Operation.StoredRow?.Attributes ?? []).Concat(row.Row.Attributes))
+        {
+            if (RowSupply.IsSupplied(value))
+            {
+                merged[column] = value;
+            }
+        }
+
+        return merged;
+    }
+
+    private static MappingSourceAnswer SourceOf(Filed filed, RecordTypeAnswer? type) =>
+        MappingSourcePrecedence.Decide(null, null, filed.Row.Attributes, filed.Parents, type);
+
+    /// <summary>The row's one source; or the outcome when there is none to map from.</summary>
+    private FilingParentFill? FindSource(Filed filed, IReferenceSnapshot refs, out MappingSourceRecord source)
+    {
+        source = default;
+        RecordTypeAnswer? type = null;
+        if (filed.AskedType is { } typeId)
+        {
+            // Row NEW-7 judges a pair that is not whole. A type nobody named a table for could not be told.
+            type = filed.Pair.Shape == RegardingPairShape.Whole
+                   && refs.Lookup(RegardingRecordUrlCheck.RecordTypeTable, typeId).TryGetValue(out var named)
+                   && !string.IsNullOrWhiteSpace(named)
+                ? new RecordTypeAnswer(named, false)
+                : RecordTypeAnswer.Fault;
+        }
+
+        var answer = SourceOf(filed, type);
+        switch (answer.Kind)
+        {
+            case MappingSourceAnswerKind.None:
+                return FilingParentFill.Nothing(LoadedMappingReason.NoParent);
+            case MappingSourceAnswerKind.Unclear:
+                return FilingParentFill.Nothing(LoadedMappingReason.SourceUnclear);
+            case MappingSourceAnswerKind.RegardingPair or MappingSourceAnswerKind.TypedParent when answer.Source is { } found:
+                source = found;
+                break;
+            default:
+                return Undecided(TypeColumn, $"the table its regarding type ('{TypeColumn}') names is not known");
+        }
+
+        if (PartyTables.Contains(source.Table))
+        {
+            return FilingParentFill.Nothing(LoadedMappingReason.PairNamesAParty, source);
+        }
+
+        var table = source.Table;
+        return _owner.Lookups.Any(l => l.Target == table && !OwnershipLookups.IsSecureOnly(_table, l.Column))
+            ? null
+            : FilingParentFill.Refused(FilingParentFillState.NotAFilingSource, TypeColumn,
+                $"The regarding type ('{TypeColumn}') of this {_table} names a kind of record a {_table} is not filed under, so nothing says "
+                + "which record its values come from. It is not written; name the record it is filed under.", source);
+    }
+
+    /// <summary>The rules from the source's table; or the outcome when there are none, or they could not be told.</summary>
+    private FilingParentFill? FindRules(
+        InvariantRow row, Filed filed, MappingSourceRecord source, IReferenceSnapshot refs, out MappingPlan plan)
+    {
+        if (!refs.Lookup(MappingPlan.Fact, PlanKey(filed, source)).TryGetValue(out plan) || plan.State == MappingPlanState.Undetermined)
+        {
+            return Undecided(null, $"the field-mapping rules from {source.Table} were not loaded", source);
+        }
+
+        if (plan.State == MappingPlanState.SeveralProfiles)
+        {
+            return Undecided(null, $"more than one active field-mapping profile maps from {source.Table}; leave one active", source);
+        }
+
+        if (plan.State == MappingPlanState.NoProfile || plan.Rules.IsEmpty)
+        {
+            return FilingParentFill.Nothing(LoadedMappingReason.NoRules, source);
+        }
+
+        if (!string.Equals(plan.SourceTable, source.Table, StringComparison.OrdinalIgnoreCase))
+        {
+            return Undecided(null, $"the field-mapping rules that were loaded are not those from {source.Table}", source);
+        }
+
+        if (plan.TargetColumns.Count == 0 || !DescribesItsAccess(plan))
+        {
+            return Undecided(null, $"the columns of {source.Table} or of {_table} were not loaded", source);
+        }
+
+        return row.Operation.Kind == InvariantOperationKind.Update && plan.ConferringColumns is null
+            ? Undecided(null, $"which columns of a {_table} give access was not loaded", source)
+            : null;
+    }
+
+    /// <summary>Whether the source's metadata holds the columns its table is known to have that decide who sees it: without them a
+    /// Secure or Restricted source would read as an open one.</summary>
+    private static bool DescribesItsAccess(MappingPlan plan) =>
+        plan.SourceColumns.Count > 0
+        && (!SecureRoots.Contains(plan.SourceTable!) || plan.SourceColumns.ContainsKey(RecordColumnSets.SecureFlagColumn))
+        && ((!SecureRoots.Contains(plan.SourceTable!) && !RecordFilingLookups.ByTable.ContainsKey(plan.SourceTable!))
+            || plan.SourceColumns.ContainsKey(LevelColumn));
+
+    // ── Whose values may be copied ────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The team or user the row will belong to, once the owner answer covers the source; or the refusal.</summary>
+    private FilingParentFill? OwnerOf(
+        InvariantRow row, MappingSourceRecord source, IReferenceSnapshot refs, out EntityReference? owner)
+    {
+        owner = null;
+        if (!_owner.Ask(row, out var question).IsAccepted
+            || question is null
+            || !_owner.Use(row, question, refs, out var answer).IsAccepted
+            || answer.State != OwnerAnswerState.Owned
+            || !answer.Parents.Contains((source.Table, source.RecordId)))
+        {
+            return Undecided(OwnerJudgment.OwnerColumn, "Spaarke has not answered that it belongs with the record its values come from", source);
+        }
+
+        if (row.Operation.Kind == InvariantOperationKind.Create)
+        {
+            owner = new EntityReference("team", answer.TeamId);
+            return null;
+        }
+
+        owner = row.Operation.ReadStored(OwnerJudgment.OwnerColumn).Value as EntityReference;
+        return owner is null ? Undecided(OwnerJudgment.OwnerColumn, "its stored owner was not read", source) : null;
+    }
+
+    /// <summary>The source as read, every column the rules need of it proven readable and from one version; or the refusal.</summary>
+    private FilingParentFill? ReadSource(
+        Filed filed, MappingSourceRecord source, MappingPlan plan, IReferenceSnapshot refs, out MappingParent read)
+    {
+        read = MappingParent.Undetermined;
+        var copyable = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns);
+        if (copyable.Copyable is not { } columns)
+        {
+            return Undecided(null, $"whether the column '{copyable.UnknownColumn}' of {source.Table} is field-secured is not known", source);
+        }
+
+        if (!refs.Lookup(MappingParent.Fact, SourceKey(filed, source)).TryGetValue(out var found)
+            || found.State != MappingParentState.Found
+            || found.Row.Id != source.RecordId
+            || !string.Equals(found.Row.LogicalName, source.Table, StringComparison.OrdinalIgnoreCase))
+        {
+            return Undecided(null, $"the {source.Table} it is filed under was not loaded", source);
+        }
+
+        if (!IsOneRead(filed, source, found.RowVersion, refs))
+        {
+            return Undecided(null, $"the {source.Table} it is filed under was not read from one version of that record", source);
+        }
+
+        var needed = columns
+            .Concat(MappingSourceCopyRule.SourceColumns(SecureRoots.Contains(source.Table)))
+            .Concat(plan.SourceColumns.ContainsKey(LevelColumn) ? [LevelColumn] : []);
+        if (needed.FirstOrDefault(column => !found.IsReadable(column)) is { } unproven)
+        {
+            return Undecided(null, $"the column '{unproven}' of the {source.Table} it is filed under is not proven readable", source);
+        }
+
+        read = found;
+        return null;
+    }
+
+    /// <summary>Whether the source's stamps and its level, where they were loaded, come from <paramref name="version"/> of it.</summary>
+    private static bool IsOneRead(Filed filed, MappingSourceRecord source, string? version, IReferenceSnapshot refs)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            return false;
+        }
+
+        bool Same(bool isLoaded, string? other) => !isLoaded || string.Equals(version, other, StringComparison.Ordinal);
+
+        var stamps = refs.Lookup(CoreAncestorStampCheck.IntermediateRow, CoreAncestorStampCheck.IntermediateKey(source.Table, source.RecordId));
+        var level = refs.Lookup(InheritedPermission.Fact, InheritedPermissionKey.OfRecord(source.Table, source.RecordId));
+        var pairLevel = filed.Pair.Shape == RegardingPairShape.Whole
+            ? refs.Lookup(InheritedPermission.Fact, InheritedPermissionKey.OfPair(filed.Pair.TypeId, filed.Pair.RecordId))
+            : FactLookup<InheritedPermission>.NotLoaded;
+        return Same(stamps.IsLoaded, stamps.TryGetValue(out var row) ? row.RowVersion : null)
+               && Same(level.IsLoaded, level.TryGetValue(out var given) ? given.RowVersion : null)
+               && Same(pairLevel.IsLoaded, pairLevel.TryGetValue(out var paired) ? paired.RowVersion : null);
+    }
+
+    // ── Applying the rules ────────────────────────────────────────────────────────────────────────────────────────────
+
+    private FilingParentFill Apply(
+        InvariantRow row,
+        InvariantWriteContext context,
+        IReferenceSnapshot refs,
+        Filed filed,
+        MappingSourceRecord source,
+        MappingPlan plan,
+        MappingParent read,
+        EntityReference? rowOwner)
+    {
+        var copy = MappingSourceCopyRule.Decide(SecureRoots.Contains(source.Table), read.Row, rowOwner, read.SecureOwnerTeam);
+        if (copy.Verdict == MappingSourceCopyVerdict.Unknown)
+        {
+            return Undecided(OwnerJudgment.OwnerColumn, $"whether the {source.Table} it is filed under is Secure is not known", source);
+        }
+
+        if (copy.Verdict == MappingSourceCopyVerdict.Secure)
+        {
+            return FilingParentFill.Refused(FilingParentFillState.SourceSecure, OwnerJudgment.OwnerColumn,
+                $"The {source.Table} this {_table} is filed under is Secure, and Spaarke answered that the row is not. Nothing is copied from "
+                + "it and the row is not written; load the row again when both agree.", source);
+        }
+
+        var access = MappingSourceAccessRule.AccessOf(plan.SourceColumns.ContainsKey(LevelColumn), read.Row);
+        var levelIsKnown = InheritedAccessPermissionJudgment.TryMerge(row, LevelColumn, out var level);
+        var isRestricted = level is OptionSetValue { Value: AccessPermissionLevels.Restricted };
+        var mayCopy = MappingSourceAccessRule.MayCopyInto(access, isRestricted);
+        if (!mayCopy && access == MappingSourceAccess.Unreadable)
+        {
+            return Undecided(LevelColumn, $"the Access Permission of the {source.Table} it is filed under is no known level", source);
+        }
+
+        if (!mayCopy && !levelIsKnown)
+        {
+            return Undecided(LevelColumn, $"the stored value of '{LevelColumn}' was not read", source);
+        }
+
+        var isNew = row.Operation.Kind == InvariantOperationKind.Create;
+        var refill = isNew ? null : SameBatchRefill.Of(row, context, refs);
+        var never = ColumnsALoadNeverFills(row, plan, refill);
+        var result = FilingParentMapping.PlanFill(
+            new FilingParentMappingInput
+            {
+                Table = _table,
+                Row = filed.Row,
+                Source = read.Row,
+                Rules = plan.Rules,
+                SourceColumns = plan.SourceColumns,
+                TargetColumns = plan.TargetColumns,
+                Operation = isNew ? MappedValueOperation.Create : MappedValueOperation.Update,
+                AlsoNeverFill = never,
+                Conferring = isNew ? ConferringColumns.NoneOnCreate
+                    : refill is null ? ConferringColumns.Added : ConferringColumns.AddedUnlessRefilled(refill),
+                AlsoRefused = FrozenDictionary<string, string>.Empty,
+                AlsoFilingColumns = FrozenSet<string>.Empty,
+                IsEmailDocument = false, // the row's own columns say so; every record link is another writer's here
+                CopyDecision = copy,
+                SourceAccess = access,
+                RowIsRestricted = isRestricted,
+            },
+            [], NullLogger.Instance);
+
+        if (!mayCopy)
+        {
+            return FilingParentFill.Nothing(FieldMappingReason.SourceRestricted, source, result.Targets);
+        }
+
+        return result.FaultedTargets.Count > 0
+            ? Undecided(result.FaultedTargets.Order(StringComparer.Ordinal).First(), "a field-mapping rule failed", source)
+            : WithoutWhatChangesTheRow(row, filed, source, result);
+    }
+
+    /// <summary>The rule targets a load leaves alone on this row, each with its reason. On an Update the environment's
+    /// access-conferring columns and every assigned column are among them, except an empty one <paramref name="refill"/> allows.</summary>
+    private Dictionary<string, string> ColumnsALoadNeverFills(InvariantRow row, MappingPlan plan, SameBatchRefill? refill)
+    {
+        var never = new Dictionary<string, string>(_neverFilled, StringComparer.OrdinalIgnoreCase);
+        var isUpdate = row.Operation.Kind == InvariantOperationKind.Update;
+        foreach (var target in plan.Rules.Select(r => r.TargetField).Where(t => !string.IsNullOrEmpty(t)))
+        {
+            // The registry's own judgment of a derived column, so a rule onto one it refuses costs that column and not the row.
+            if (RecordInvariantRegistry.RefusalOfProposing(_proposer.Value, _table, target) is { } refused)
+            {
+                never.TryAdd(target, refused == ColumnSupplyCheck.NotFromDerivationCode
+                    ? LoadedMappingReason.SuppliedElsewhere
+                    : LoadedMappingReason.SetBySpaarke);
+            }
+
+            if (!isUpdate)
+            {
+                continue;
+            }
+
+            if (row.Operation.ReadStored(target).State == StoredValueState.Unread)
+            {
+                never.TryAdd(target, LoadedMappingReason.StoredValueNotRead);
+            }
+
+            var confers = plan.ConferringColumns!.Contains(target) || target.StartsWith(AssignedPrefix, StringComparison.OrdinalIgnoreCase);
+            if (confers && refill?.Allows(target) != true)
+            {
+                never.TryAdd(target, LoadedMappingReason.AssignedOnUpdate);
+            }
+
+            // A party on an Update that names no filing would have the stamp rules judge a filing the load did not touch.
+            if (_parties.Contains(target)
+                && !_filing.Any(column => InheritedAccessPermissionJudgment.Supplies(OwnerJudgment.AsHandedIn(row), column)))
+            {
+                never.TryAdd(target, LoadedMappingReason.DecidesFiling);
+            }
+        }
+
+        return never;
+    }
+
+    /// <summary>The result less two values that would change what the row is: an email's mark on an ordinary document, and a party
+    /// that is the record the regarding pair names, which the stamp rule would read as a row filed under nothing.</summary>
+    private FilingParentFill WithoutWhatChangesTheRow(
+        InvariantRow row, Filed filed, MappingSourceRecord source, FilingParentMappingResult result)
+    {
+        var isEmail = _table != RecordColumnSets.DocumentTable || EmailDocumentLinkCheck.NamesItsCommunication(row.Operation);
+        var hasPair = RegardingPair.TryReadId(filed.Row.Attributes.TryGetValue(IdColumn, out var id) ? id : null, out var paired);
+
+        string? Changes(string column, object value) =>
+            !isEmail && EmailDocumentLinkCheck.IsMark(column, value) ? LoadedMappingReason.EmailMark
+            : hasPair && _parties.Contains(column) && value is EntityReference party && party.Id == paired ? LoadedMappingReason.DecidesFiling
+            : null;
+
+        var fill = new Dictionary<string, object>(StringComparer.Ordinal);
+        var targets = new List<MappedTargetOutcome>(result.Targets.Count);
+        foreach (var target in result.Targets)
+        {
+            if (target.State == MappedTargetState.Filled && Changes(target.Column, result.Fill[target.Column]) is { } reason)
+            {
+                targets.Add(new MappedTargetOutcome(target.Column, MappedTargetState.LeftOut, reason));
+                continue;
+            }
+
+            targets.Add(target);
+            if (target.State == MappedTargetState.Filled)
+            {
+                fill[target.Column] = result.Fill[target.Column];
+            }
+        }
+
+        return new FilingParentFill(FilingParentFillState.Applied, null, null, null, source, fill, targets);
+    }
+
+    private MappingPlanKey PlanKey(Filed filed, MappingSourceRecord? source) =>
+        filed.AskedType is { } typeId
+            ? MappingPlanKey.OfRecordType(_table, typeId)
+            : MappingPlanKey.OfTable(_table, source!.Value.Table);
+
+    private MappingParentKey SourceKey(Filed filed, MappingSourceRecord? source) =>
+        filed.AskedType is { } typeId
+            ? MappingParentKey.OfPair(_table, typeId, filed.Pair.RecordId)
+            : MappingParentKey.OfRecord(_table, source!.Value.Table, source.Value.RecordId);
+
+    private FilingParentFill Undecided(string? column, string why, MappingSourceRecord? source = null) =>
+        FilingParentFill.Refused(FilingParentFillState.Undecided, column,
+            $"Spaarke could not tell what this {_table} gets from the record it is filed under: {why}. It is not written; load the row again "
+            + "when it can be told.", source);
+
+    /// <summary>What the row is filed under. <see cref="AskedType"/> is the record type whose table the pair needs, or null.</summary>
+    private sealed record Filed(Entity Row, IReadOnlyList<MappingSourceRecord> Parents, RegardingPair Pair, Guid? AskedType);
+}

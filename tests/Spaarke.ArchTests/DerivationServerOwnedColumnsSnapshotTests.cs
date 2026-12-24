@@ -30,11 +30,13 @@ public sealed class DerivationServerOwnedColumnsSnapshotTests
     private static readonly string[] ExpectedDerivationTypes =
     [
         "Spaarke.Dataverse.Invariants.CoreAncestorStampDerivation",
+        "Spaarke.Dataverse.Invariants.FieldMappingFromFilingParentDerivation",
         "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation",
     ];
 
     /// <summary>The (derivation type, table, declared server-owned column) triples of the production registrations: slice
-    /// 4d-3's row 7, the Access Permission of the three filed tables and the access record of the two that keep one.</summary>
+    /// 4d-3's row 7, the Access Permission of the three filed tables and the access record of the two that keep one. Slice 4d-4's
+    /// mapping from the filing parent declares none.</summary>
     private static readonly string[] ExpectedDeclarations =
     [
         "Spaarke.Dataverse.Invariants.InheritedAccessPermissionDerivation | sprk_communication | sprk_accessinheritance",

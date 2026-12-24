@@ -33,6 +33,9 @@ public static class RecordColumnSupply
 
     private static readonly ColumnSuppliers SourceOrStamp = new(true, Named(CoreAncestorStampCheck.InvariantName));
 
+    /// <summary>An assigned person or firm: the source's, else what the field-mapping rules copy from the filing parent.</summary>
+    private static readonly ColumnSuppliers SourceOrMapped = new(true, Named(FieldMappingFromFilingParentCheck.InvariantName));
+
     private static readonly ColumnSuppliers Inherited = new(false, Named(InheritedAccessPermissionCheck.InvariantName));
 
     /// <summary>The people and firms assigned to a matter, a project and an event alike.</summary>
@@ -56,23 +59,25 @@ public static class RecordColumnSupply
             ["sprk_event"] = Of(
                 (Nobody, [ContainerColumn]),
                 (Inherited, [RecordColumnSets.AccessPermissionColumn]),
-                (Source, [.. Assigned, "sprk_assignedto", "sprk_assignedto1", "sprk_assignedto2", .. Pair, .. FilingOnly("sprk_event")]),
+                (SourceOrMapped, [.. Assigned, "sprk_assignedto", "sprk_assignedto1", "sprk_assignedto2"]),
+                (Source, [.. Pair, .. FilingOnly("sprk_event")]),
                 (SourceOrStamp, [.. RecordColumnSets.EventCoreAncestorColumns])),
             ["sprk_communication"] = Of(
                 (Nobody, [ContainerColumn, .. FilingOnly("sprk_communication").Intersect(OwnedCommunicationColumns, StringComparer.OrdinalIgnoreCase)]),
                 (Inherited, [RecordColumnSets.AccessPermissionColumn, RecordColumnSets.CommunicationAccessRecordColumn]),
+                (SourceOrMapped, ["sprk_assignedtoexternal", "sprk_assignedtointernal"]),
                 (Source,
                 [
-                    "sprk_assignedtoexternal", "sprk_assignedtointernal", .. Pair,
+                    .. Pair,
                     .. FilingOnly("sprk_communication").Except(OwnedCommunicationColumns, StringComparer.OrdinalIgnoreCase),
                 ]),
                 (SourceOrStamp, [.. RecordColumnSets.CommunicationCoreAncestorColumns])),
             [RecordColumnSets.DocumentTable] = Of(
                 (Nobody, [ContainerColumn, .. RecordColumnSets.DocumentLinkColumns, .. LinksWithNoFilingYet]),
                 (Inherited, [RecordColumnSets.AccessPermissionColumn, RecordColumnSets.DocumentAccessRecordColumn]),
+                (SourceOrMapped, ["sprk_assignedtoexternal", "sprk_assignedtointernal"]),
                 (Source,
                 [
-                    "sprk_assignedtoexternal", "sprk_assignedtointernal",
                     .. DocumentLinkFields.LogicalNames.Union(FilingOnly(RecordColumnSets.DocumentTable), StringComparer.OrdinalIgnoreCase)
                         .Except(RecordColumnSets.DocumentLinkColumns, StringComparer.OrdinalIgnoreCase),
                 ])),
