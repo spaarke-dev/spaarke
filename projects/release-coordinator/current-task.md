@@ -62,7 +62,7 @@ Panel rollback: see the deploy log.
 
 **Publishing on merge is being removed (owner, 2026-12-24: only the coordinator publishes to dev).**
 - Console: in #4581, cleared at `4cee5f1100` once its checks are green (approved by the owner; difference from `ee4bfcb9d8` read, one line). A merge then only builds. Publish with `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. After the merge: check that the push run only built and the live Console is unchanged.
-- Office add-ins (`deploy-office-addins.yml`): still upload on a push to master. word-add-in AGREES to the change (~06:20Z) and reviews the PR; its conditions are with ci-self-hosting (build and package stay on merge; upload by hand for a named commit on master; docs and skills updated; direct SWA CLI upload restricted to the coordinator). Send word-add-in the PR number.
+- Office add-ins: #4593 (stacked on #4581), read and OK at `f88c50d9f2`. Waits for word-add-in's review, the owner's yes (asked here and by ci-self-hosting) and #4581. Then upload with `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`, always from master. Rehearse it once after the merge with a commit whose add-in inputs equal the live ones. Until it merges a matching merge still uploads. After it: tell the other projects.
 - Checked, left as they are: `deploy-infrastructure.yml` only validates; the engine image, sidecar and ARM template workflows publish artifacts only.
 - #4587 merged `53d8b14e25`: CI files only, nothing to deploy. A new CI job needs the runner expression or an entry in `WorkflowRunnerPolicyGuardTests`; #4589 was told.
 
@@ -78,6 +78,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 |---|---|---|
 | Console | `3442e94243` | Nothing |
 | Office add-ins | `6cca022eba` (last upload) | Nothing (checked ~06:25Z) |
+| BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): server code plus a field-security change on `sprk_rulesimulation`; order and the owner's go to be settled with rules-engine. No BFF restart before the owner's NDA test |
 
 ## Steps for each BFF build
 
