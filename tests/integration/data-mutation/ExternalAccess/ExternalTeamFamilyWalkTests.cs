@@ -229,6 +229,34 @@ public sealed class ExternalTeamFamilyWalkTests
             .FailingQueriesOf(unreadable);
     }
 
+    /// <summary>
+    /// #1821: a walk that stops at its cap logs only the queries that FAULTED. The ones asked at the same time that answered are not
+    /// reported, or every capped walk would warn about faults that did not happen.
+    /// </summary>
+    [Fact]
+    public async Task DescendantsAsync_WhenTheCapEndsTheWalk_AndEveryQueryAnswered_LogsNoFault()
+    {
+        const string found = "sprk_document";
+        var log = new List<(LogLevel Level, string Text, Exception? Fault)>();
+        var gate = new GatedDataverse(SecureChildShareWorld.Standard().OrdinaryRoot("sprk_matter", Matter)
+            .OrdinaryChild(found, RowId(201), ("sprk_matter", "sprk_matter", Matter)));
+        var walk = Engine(gate.Service, logger: new ListLogger(log)).DescendantsAsync(Start, CancellationToken.None, 1, parallelProbes: true);
+        while (!gate.InFlight.Any(q => q.Table == found))
+        {
+            gate.InFlight.Should().NotBeEmpty("the walk asks {0}", found);
+            gate.AnswerLast();
+        }
+
+        gate.InFlight[^1].Table.Should().NotBe(found, "a query after the one that reaches the cap must be in flight, or this proves nothing");
+        while (gate.InFlight.Count > 0)
+            gate.AnswerLast();
+
+        var (rows, truncated) = await walk;
+        truncated.Should().BeTrue();
+        rows.Should().ContainSingle().Which.Table.Should().Be(found);
+        log.Should().BeEmpty("every query answered");
+    }
+
     [Theory]
     [InlineData(1000)]
     [InlineData(451)] // one row into the second query of the versions
@@ -295,6 +323,23 @@ public sealed class ExternalTeamFamilyWalkTests
         (await walk).Rows.Should().Equal((await Walk(Family(), parallel: false)).Rows);
         gate.MostInFlight.Should().Be(4, "one level's queries are asked together");
         ExternalTeamShareSynchronizer.MaxParallelProbes.Should().Be(4);
+    }
+
+    /// <summary>
+    /// #1821: every query of the walk asks for ids alone, with <c>NoLock</c> as every read here. That pins the query as sent;
+    /// Dataverse documents the setting as no longer needed.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DescendantsAsync_AsksForIdsOnly_WithNoLock(bool parallel)
+    {
+        var world = Family();
+
+        await Walk(world, parallel);
+
+        world.Queries.Should().NotBeEmpty()
+            .And.OnlyContain(q => q.NoLock && !q.ColumnSet.AllColumns && q.ColumnSet.Columns.Count == 0);
     }
 
     [Fact]
