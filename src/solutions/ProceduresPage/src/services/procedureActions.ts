@@ -7,6 +7,7 @@
  *   succeeded, nothing after a 403, and Publish is off while drafting is pending (ontology-r1 condition 1, ISS-074).
  * - {@link publishResultNotice}: the publish result in counts, never ids (ontology-r1 points 2, 3).
  * - {@link retireVersionMessage}: what retiring a version does (owner choice C1), derived from the server code, not from the design note.
+ * - {@link rateCardControls}, {@link canImportRates}, {@link publishRatesCheck} and the rate wording (#4465): a Rate card Procedure's rates.
  */
 
 import {
@@ -14,6 +15,9 @@ import {
   CODE_DRAFTING_IN_PROGRESS,
   CODE_DRAFTING_STATE_UNKNOWN,
   CODE_PUBLISH_INVALID,
+  CODE_FILE_STORE_NOT_CONFIGURED,
+  CODE_RATE_IMPORT_FAILED,
+  CODES_RATES_UNKNOWN,
   CODE_RULESET_MISSING,
   CODE_SCOPE_LOCKED,
   CODE_SOURCE_MISSING,
@@ -29,6 +33,8 @@ import {
   type ProcedureVersionPublished,
   type ProcedureVersionView,
   type ProcedureView,
+  type RateCardView,
+  type RateRowError,
   type VersionDates,
 } from './procedureApi';
 
@@ -112,14 +118,25 @@ export type WriteKind =
   | 'publish'
   | 'retireVersion'
   | 'retirePreview'
-  | 'retire';
+  | 'retire'
+  | 'importRates'
+  | 'publishRates'
+  | 'deleteRates';
 
 /**
  * Writes whose failure can leave the outcome unknown ("may or may not have completed", a lost response): the page reloads and shows the
  * state; it never offers a blind Retry (ontology-r1 point 4). `create` is one: `POST /procedures` is not idempotent, so a lost response may
- * have created the Procedure, and sending it again could create a second (review of task 196, finding 2).
+ * have created the Procedure, and sending it again could create a second (review of task 196, finding 2). `importRates` is the same (a
+ * second send could create a second Draft); publishing and deleting a rate card cannot be taken back, so they reload too (#4465).
  */
-export const UNKNOWN_OUTCOME_KINDS: ReadonlySet<WriteKind> = new Set<WriteKind>(['create', 'publish', 'retireVersion', 'retire']);
+export const UNKNOWN_OUTCOME_KINDS: ReadonlySet<WriteKind> = new Set<WriteKind>([
+  'create', 'publish', 'retireVersion', 'retire', 'importRates', 'publishRates', 'deleteRates',
+]);
+
+/** Server refusals answered 5xx that say nothing was written: shown as returned, not as an unknown outcome. */
+const NOTHING_WRITTEN_CODES: ReadonlySet<string> = new Set<string>([
+  CODE_DRAFTING_STATE_UNKNOWN, CODE_RATE_IMPORT_FAILED, CODE_FILE_STORE_NOT_CONFIGURED, ...CODES_RATES_UNKNOWN,
+]);
 
 export interface FailureDecision {
   /** Reload the Procedure from `GET /procedures/{id}` (then say what changed). */
@@ -146,6 +163,9 @@ const ACTION_TITLE: Record<WriteKind, string> = {
   retireVersion: 'The version was not retired',
   retirePreview: 'The retire confirmation could not be loaded',
   retire: 'The Procedure was not retired',
+  importRates: 'The rates were not imported',
+  publishRates: 'The rates were not published',
+  deleteRates: 'The draft was not deleted',
 };
 
 /** Said by an unknown-outcome notice (publish, retire) once the Procedure has been read again. */
@@ -191,6 +211,9 @@ const UNKNOWN_TITLE: Partial<Record<WriteKind, string>> = {
   publish: 'The publish result is not known',
   retireVersion: 'The retire result is not known',
   retire: 'The retire result is not known',
+  importRates: 'Whether the rates were imported is not known',
+  publishRates: 'The publish result is not known',
+  deleteRates: 'The delete result is not known',
 };
 
 /** What the page knows about the attempted write, so a refusal can name what it was about. */
@@ -232,7 +255,7 @@ export function afterWriteFailure(kind: WriteKind, failure: ApiFailure, context:
   const unknownOutcome = UNKNOWN_OUTCOME_KINDS.has(kind) && (failure.status === 0 || failure.status >= 500);
   if (unknownOutcome) {
     // A refusal the server named before writing (ISS-074 fail-closed) is shown as returned; anything else may or may not have happened.
-    const named = failure.errorCode === CODE_DRAFTING_STATE_UNKNOWN;
+    const named = failure.errorCode !== null && NOTHING_WRITTEN_CODES.has(failure.errorCode);
     return {
       ...base,
       reload: true,
@@ -408,7 +431,10 @@ export interface VersionControls {
   retire: boolean;
 }
 
-export type WriteButton = 'edit' | 'addVersion' | 'retire' | 'changeDates' | 'upload' | 'startDrafting' | 'publish' | 'retireVersion';
+export type WriteButton =
+  | 'edit' | 'addVersion' | 'retire' | 'changeDates' | 'upload' | 'startDrafting' | 'publish' | 'retireVersion'
+  // `manageRates` is one flag for two buttons: Publish rates and Delete draft.
+  | 'importRates' | 'manageRates';
 
 /** Where a button's flag is read: the Procedure's `permissions`, or the version's own field. */
 export type FlagSource =
@@ -428,6 +454,8 @@ export const BUTTON_FLAGS: Readonly<Record<WriteButton, FlagSource>> = {
   startDrafting: { level: 'version', flag: 'canDraft' },
   publish: { level: 'procedure', flag: 'canPublish' },
   retireVersion: { level: 'procedure', flag: 'canRetireVersion' },
+  importRates: { level: 'procedure', flag: 'canImportRateCards' },
+  manageRates: { level: 'procedure', flag: 'canManageRateCards' },
 };
 
 /**
@@ -485,6 +513,128 @@ export function versionControls(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Rates (a Rate card Procedure, #4465)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Import rates: a Draft version of an Active Procedure, with the import flag and the version's own `canUploadFile` (the import stores the
+ * workbook as the version's document). Not while its rules are being drafted, as Upload document.
+ */
+export function canImportRates(
+  access: PageAccess,
+  view: ProcedureView | null,
+  version: ProcedureVersionView,
+  drafting: DraftingState
+): boolean {
+  return (
+    permitted(access, view, version, 'importRates') &&
+    version.canUploadFile === true &&
+    drafting !== 'pending' &&
+    view?.status !== 'Retired' &&
+    version.status === 'Draft'
+  );
+}
+
+export interface RateCardControls {
+  publish: boolean;
+  remove: boolean;
+}
+
+/**
+ * The buttons of one rate card. Only a Draft card has any. Publish: on a Draft, Active or Superseded version of an Active Procedure. Delete:
+ * on any version, a retired Procedure included (the server allows it).
+ */
+export function rateCardControls(
+  access: PageAccess,
+  view: ProcedureView | null,
+  version: ProcedureVersionView,
+  card: RateCardView
+): RateCardControls {
+  const manage = permitted(access, view, version, 'manageRates') && card.status === 'Draft';
+  return {
+    publish: manage && view?.status !== 'Retired' && ['Draft', 'Active', 'Superseded'].includes(version.status),
+    remove: manage,
+  };
+}
+
+/** A rate card's name on screen. */
+export const rateCardName = (card: Pick<RateCardView, 'name'>): string => card.name?.trim() || 'Unnamed';
+
+export const RATES_PARTLY_HIDDEN = "Some rates aren't shown because you don't have permission to see them.";
+export const NO_RATES_YET = 'No rates yet.';
+export const NO_VISIBLE_RATES = 'No rates that you can see.';
+export const RATES_NOT_READ = 'The rates could not be read. Reload to try again.';
+export const PUBLISH_RATES_HIDDEN = "You can't see all of this version's rates. The server checks them when you publish.";
+
+/**
+ * What the rates panel says instead of its per-version list, or null when it shows the list: a version came with no `rateCards` (they could
+ * not be read; never "No rates yet" for that).
+ */
+export function ratesUnavailableText(view: ProcedureView): string | null {
+  return view.versions.every(v => Array.isArray(v.rateCards)) ? null : RATES_NOT_READ;
+}
+
+/** What a version with no listed card says: with cards left out, only that none can be seen. */
+export const emptyRatesText = (view: Pick<ProcedureView, 'rateCardsHidden'>): string =>
+  view.rateCardsHidden === true ? NO_VISIBLE_RATES : NO_RATES_YET;
+
+export interface PublishRatesCheck {
+  /** Some cards are left out because the caller may not read them: the dialog says the server checks them, and Publish is never off. */
+  hidden: boolean;
+  /** The version's Draft cards the caller can see: publishing the version leaves them out of billing. */
+  draftNames: string[];
+  /** The version has no Published card (and none is hidden), so it cannot be published yet. */
+  ratesMissing: boolean;
+}
+
+export const NO_RATES_CHECK: PublishRatesCheck = { hidden: false, draftNames: [], ratesMissing: false };
+
+/**
+ * What the Publish dialog says about a version's rates. Nothing for a Procedure that is not a Rate card. The visible Draft cards are named.
+ * With cards left out (`rateCardsHidden`) a Published one may be among them, so Publish is never off; nor when the cards could not be read
+ * (`rateCards` null). The route decides.
+ */
+export function publishRatesCheck(view: Pick<ProcedureView, 'type' | 'rateCardsHidden'>, version: ProcedureVersionView): PublishRatesCheck {
+  if (view.type !== 'RateCard') return NO_RATES_CHECK;
+  const hidden = view.rateCardsHidden === true;
+  const cards = version.rateCards;
+  if (!Array.isArray(cards)) return { ...NO_RATES_CHECK, hidden };
+  return {
+    hidden,
+    draftNames: cards.filter(c => c.status === 'Draft').map(rateCardName),
+    ratesMissing: !hidden && !cards.some(c => c.status === 'Published'),
+  };
+}
+
+export const PUBLISH_RATES_FIRST = "Publish this version's rates first.";
+export const draftLeftOutLine = (name: string): string => `Draft rates '${name}' won't be used for billing.`;
+
+export const publishRatesMessage = (card: Pick<RateCardView, 'name'>): string =>
+  `Publish '${rateCardName(card)}'? Billing will use these rates once the version is in force. Published rates can't be changed or deleted.`;
+
+export const deleteRatesMessage = (card: Pick<RateCardView, 'name'>): string =>
+  `Delete the draft '${rateCardName(card)}'? Its rates are removed and can't be restored. Published rates are not affected.`;
+
+export const RATE_NAME_MAX = 200;
+
+/** The name offered for an import: the file's name without its extension. */
+export const defaultRateName = (fileName: string): string =>
+  fileName.replace(/\.[^.]*$/, '').trim().slice(0, RATE_NAME_MAX);
+
+/** Why the name cannot be sent, or undefined. */
+export function rateNameProblem(name: string): string | undefined {
+  const length = name.trim().length;
+  if (length === 0) return 'Enter a name.';
+  return length > RATE_NAME_MAX ? `Use at most ${RATE_NAME_MAX} characters.` : undefined;
+}
+
+/** One refused row as a line: "Rates, row 12, Effective From: ...". */
+export function rowErrorText(e: RateRowError): string {
+  const where = [e.sheet, e.row === null ? null : `row ${e.row}`, e.column].filter(Boolean).join(', ');
+  return where ? `${where}: ${e.message}` : e.message;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Results
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -530,6 +680,14 @@ export function publishResultNotice(published: ProcedureVersionPublished, reload
 
   lines.push('Existing invoices were not re-checked.');
   return { intent: 'success', title: 'Version published', lines, openRules: total > 0 };
+}
+
+export function ratesImportedNotice(imported: { rateCount: number }): Notice {
+  return {
+    intent: 'success',
+    title: 'Rates imported',
+    lines: [`Imported ${plural(imported.rateCount, 'rate', 'rates')} as a draft. Publish the rates to use them for billing.`],
+  };
 }
 
 /** The publish confirmation's fixed sentence (ontology-r1 point 5; the publish code: "No invoice is re-checked (model 8.2)"). */

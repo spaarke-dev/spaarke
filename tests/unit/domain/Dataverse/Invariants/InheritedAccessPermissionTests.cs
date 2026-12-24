@@ -248,7 +248,8 @@ public class InheritedAccessPermissionTests
     {
         var world = new World().Gives("sprk_invoice", InvoiceId, Restricted);
         world.Rows[new("sprk_invoice", InvoiceId)] = new(
-            CoreAncestorRowKind.Derived, [new CoreAncestorStamp("sprk_matter", "sprk_regardingmatter", MatterId)]);
+            CoreAncestorRowKind.Derived, [new CoreAncestorStamp("sprk_matter", "sprk_regardingmatter", MatterId)])
+        { RowVersion = OwnerFixture.ParentVersion };
         var row = Create(table, ("sprk_regardinginvoice", Ref("sprk_invoice", InvoiceId)));
 
         var decision = await world.Decide(table, row);
@@ -325,7 +326,10 @@ public class InheritedAccessPermissionTests
         var world = new World().Gives("sprk_invoice", InvoiceId, Standard);
         world.Rows[new("sprk_invoice", InvoiceId)] = new(
             anotherRecord ? CoreAncestorRowKind.Derived : CoreAncestorRowKind.ConflictingRoot,
-            [new CoreAncestorStamp(stampType, "sprk_regardingmatter", anotherRecord && stampType == "sprk_matter" ? ProjectId : MatterId)]);
+            [new CoreAncestorStamp(stampType, "sprk_regardingmatter", anotherRecord && stampType == "sprk_matter" ? ProjectId : MatterId)])
+        {
+            RowVersion = OwnerFixture.ParentVersion,
+        };
         var registry = new RecordInvariantRegistry(
             World.RowSevenEntries().Concat(
             [
@@ -366,12 +370,11 @@ public class InheritedAccessPermissionTests
         var both = Ref("sprk_matter", MatterId);
         both.KeyAttributes["sprk_matternumber"] = "MAT-000001";
 
-        foreach (var decide in new[] { world.DecideRowSeven, new Func<string, InvariantRow, Task<InvariantRowDecision>>(world.Decide) })
-        {
-            var decision = await decide(table, Create(table, (Matter(table), both)));
-            decision.Code.Should().EndWith(".undecided");
-            decision.Column.Should().Be(Matter(table));
-        }
+        var rowSeven = await world.DecideRowSeven(table, Create(table, (Matter(table), both)));
+        (rowSeven.Code, rowSeven.Column).Should().Be((Undecided, Matter(table)));
+        // Through every entry, slice 4e's rule answers first.
+        var full = await world.Decide(table, Create(table, (Matter(table), both)));
+        (full.Code, full.Column).Should().Be((ParentByIdCheck.NotByIdCode, Matter(table)));
 
         if (table == Document)
             return;
@@ -467,10 +470,10 @@ public class InheritedAccessPermissionTests
 
     [Theory]
     [InlineData(Event, Standard, Limited)]
-    [InlineData(Event, null, Restricted)]
-    [InlineData(Communication, Standard, Restricted)]
+    [InlineData(Event, null, Limited)]
+    [InlineData(Communication, Standard, Limited)]
     [InlineData(Communication, null, Limited)]
-    [InlineData(Document, Standard, Restricted)]
+    [InlineData(Document, Standard, Limited)]
     [InlineData(Document, null, Limited)]
     public async Task ARowFiledUnderNothingBefore_IsRaised_ByItsValueAlone_AsDecideDocumentRaisesIt(string table, int? stored, int inherited)
     {
@@ -487,6 +490,61 @@ public class InheritedAccessPermissionTests
         var bff = InheritedAccessPermission.DecideDocument(stored, null, [("sprk_matter", MatterId)], inherited);
         bff.WriteValue.Should().BeTrue();
         bff.Target.Should().Be(raised.Value);
+    }
+
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task ARaiseToRestricted_WaitsForTheRefilePass(string table)
+    {
+        // uac-r2 ruling, 2026-12-23: a row can hold shares that a Restricted record may not, and a load does not check them.
+        var world = new World().Gives("sprk_matter", MatterId, Restricted);
+        (string, object?)[] payload = [(Matter(table), Ref("sprk_matter", MatterId))];
+        foreach (var held in new (string, object?)[][] { [(Level, new OptionSetValue(Standard))], [] })
+        {
+            foreach (var version in new[] { JudgedVersion, null })
+            {
+                foreach (var decision in new[]
+                         {
+                             await world.Decide(table, Update(table, payload, held, version: version)),
+                             await world.DecideRowSeven(table, Update(table, payload, held, version: version)),
+                         })
+                {
+                    (decision.Code, decision.Column).Should().Be(("invariant.I-16.restricted_refile", Level));
+                    decision.Reason.Should().Contain("re-file pass");
+                    decision.DerivedValues.Should().BeEmpty();
+                }
+            }
+        }
+
+        (await world.DecideRowSeven(table, Update(table, [.. payload, (Level, new OptionSetValue(Restricted))], []))).Code.Should().Be(Differs);
+        (await world.Decide(table, Update(table, payload, [(Level, new OptionSetValue(Restricted))]))).Code.Should().BeNull("nothing to raise");
+        (await world.Decide(table, Create(table, payload))).Code.Should().BeNull("a new row is created with the level");
+    }
+
+    [Theory]
+    [MemberData(nameof(PairTables))]
+    public async Task AParentsStampsAndItsLevel_ComeFromOneVersionOfIt(string table)
+    {
+        InvariantRow Row() => Create(table, ("sprk_regardinginvoice", Ref("sprk_invoice", InvoiceId)));
+        World Read(string? stamps, string? level)
+        {
+            var world = new World().Files("sprk_invoice", InvoiceId, InheritedPermission.FromTops([Standard]) with { RowVersion = level });
+            world.Rows[new("sprk_invoice", InvoiceId)] = new(
+                CoreAncestorRowKind.Derived, [new CoreAncestorStamp("sprk_matter", "sprk_regardingmatter", MatterId)])
+            { RowVersion = stamps };
+            return world;
+        }
+
+        (await Read("5", "5").Decide(table, Row())).Code.Should().BeNull();
+        foreach (var (stamps, level) in new (string?, string?)[] { ("5", "6"), ("5", null), (null, "5"), (null, null), (" ", " ") })
+        {
+            var decision = await Read(stamps, level).Decide(table, Row());
+            (decision.Code, decision.Column).Should().Be((Undecided, "sprk_regardinginvoice"));
+        }
+
+        // Only one of the two is loaded for a matter: there is nothing to compare.
+        (await new World().Files("sprk_matter", MatterId, InheritedPermission.FromTops([Standard]))
+            .Decide(table, Create(table, ("sprk_regardingmatter", Ref("sprk_matter", MatterId))))).Code.Should().BeNull();
     }
 
     [Theory]
@@ -556,9 +614,10 @@ public class InheritedAccessPermissionTests
         (unread.Code, unread.Column).Should().Be((Undecided, Record));
 
         // Known limit: a communication's record is field-secured, so a load cannot see it.
+        var limited = new World().Gives("sprk_matter", MatterId, Limited);
         foreach (var table in new[] { Communication, Event })
         {
-            (await world.DecideRowSeven(
+            (await limited.DecideRowSeven(
                     table, Update(table, [(Matter(table), Ref("sprk_matter", MatterId))], [standard], ReadAllBut(table, Record))))
                 .DerivedValues[Level].Should().BeOfType<RaisedAccessPermission>();
         }
@@ -601,14 +660,14 @@ public class InheritedAccessPermissionTests
     [MemberData(nameof(Tables))]
     public async Task ARowWithNoVersion_IsRefused_AndTheVersionColumnCounts(string table)
     {
-        var world = new World().Gives("sprk_matter", MatterId, Restricted);
+        var world = new World().Gives("sprk_matter", MatterId, Limited);
         (string, object?)[] payload = [(Matter(table), Ref("sprk_matter", MatterId))];
         var standard = (Level, (object?)new OptionSetValue(Standard));
 
         (await world.DecideRowSeven(table, Update(table, payload, [standard], version: null))).Should().Match<InvariantRowDecision>(d => d.Code == Undecided && d.Reason!.Contains("version of the stored row was not read"));
         ((RaisedAccessPermission)(await world.DecideRowSeven(
                 table, Update(table, payload, [standard, ("versionnumber", 42L)], version: null))).DerivedValues[Level]!)
-            .For("42").Value.Should().Be(Restricted);
+            .For("42").Value.Should().Be(Limited);
     }
 
     [Theory]
@@ -763,6 +822,8 @@ public class InheritedAccessPermissionTests
 
     private sealed class World
     {
+        private static readonly Dictionary<Guid, string> Types = new() { [MatterType] = "sprk_matter" };
+
         private readonly Dictionary<InheritedPermissionKey, InheritedPermission> _given = [];
 
         public List<InheritedPermissionKey> Asked { get; } = [];
@@ -771,7 +832,7 @@ public class InheritedAccessPermissionTests
 
         public Dictionary<IntermediateRowKey, CoreAncestorRowDerivation> Rows { get; } = new(IntermediateRowKey.Comparer);
 
-        public World Gives(string table, Guid id, int level) => Files(table, id, InheritedPermission.FromTops([level]));
+        public World Gives(string table, Guid id, int level) => Files(table, id, InheritedPermission.FromTops([level]) with { RowVersion = OwnerFixture.ParentVersion });
 
         public World Files(string table, Guid id, InheritedPermission given)
         {
@@ -788,7 +849,8 @@ public class InheritedAccessPermissionTests
         public IReferenceFactLoader[] Loaders =>
         [
             RecordNumberFixture.NoNumberTaken,
-            new Loader<Guid, string>(RegardingRecordUrlCheck.RecordTypeTable, new Dictionary<Guid, string> { [MatterType] = "sprk_matter" }),
+            .. OwnerFixture.Loaders(Types, Rows),
+            new Loader<Guid, string>(RegardingRecordUrlCheck.RecordTypeTable, Types),
             new Loader<IntermediateRowKey, CoreAncestorRowDerivation>(CoreAncestorStampCheck.IntermediateRow, Rows),
             .. LoadsInherited
                 ? new IReferenceFactLoader[] { new Loader<InheritedPermissionKey, InheritedPermission>(InheritedPermission.Fact, _given, Asked) }
@@ -805,6 +867,7 @@ public class InheritedAccessPermissionTests
                 row with { SuppliedColumns = row.Row.Attributes.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase) });
             if (row.Operation.Kind == InvariantOperationKind.Create)
                 handed = RecordNumberFixture.WithOwnerBind(handed);
+            handed = OwnerFixture.AsLoaded(handed);
             return (await new RecordInvariantRegistry(RecordInvariants.Entries, Loaders).EvaluateAsync(table, [handed], Context)).Single();
         }
 

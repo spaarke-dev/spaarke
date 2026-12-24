@@ -212,6 +212,12 @@ public partial class RouteAuthorizationGuardTests
             + "(no Read, an absent row or a probe fault: the uniform 404; Read without Write on the target: 403). An unknown held change and one naming another row "
             + "are the same uniform 404. AcceptHeldChangeService.AcceptAsync's only caller (AcceptHeldChangeCallerGuardTests) (spaarke-rules-engine-r1 task 422). "
             + "401/403/404 proven by tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesReminderSweepEndpoints.cs", Scope.GroupGated,
+            "/api/rules/tasks/{taskId}/reminders/{offset}/snooze, /suppress and /override — internal users only (the closure routes' RequireInternalCallerAsync; a contact, a "
+            + "flagged or unresolvable caller or a lookup fault is 403), then RecordRouteAccessAuthorizationFilter on the Task's sprk_event row, as the caller: \"read\" for a snooze "
+            + "(owner ruling 2026-12-23: it moves the caller's own reminder only), \"write\" for suppress and override (no Read, an absent row or a probe fault: the uniform 404; "
+            + "Read without Write: 403). The person a snooze belongs to is the systemuserid the first filter resolved, never the request's (spaarke-rules-engine-r1 #4473). "
+            + "401/403/404 proven by tests/integration/auth/Rules/ReminderRequestAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesClosuresEndpoints.cs", Scope.GroupGated,
             "/api/rules/tasks/{taskId}/close, /api/rules/tasks/{taskId}/confirm and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
             + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
@@ -431,10 +437,10 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Finance/FinanceRollupEndpoints.cs", Scope.RouteLevelGate,
             "matter/project rollup recalculation, Read on the parent as the caller (task 130)."),
         new GovernedFile("Api/Finance/RateCardImportEndpoints.cs", Scope.RouteLevelGate,
-            "/api/finance/ratecards/* (ebilling-r1 task 078, FR-29) -- rate card and timekeeper workbook template, import and publish. "
+            "/api/finance/ratecards/* (ebilling-r1 task 078, FR-29) -- rate card and timekeeper workbook template, import, publish and the delete of a Draft card. "
             + "Each route declares the Dataverse table privileges the caller must hold (AddFinanceAuthorizationFilter, D-76, fail closed), "
             + "then the eBilling kill switch, then the caller's rights on the card's place: import asks Read on the Procedure Version and Write on "
-            + "the Procedure it belongs to (read from the stored row; a missing or unreadable version is one 404); publish asks Write on the "
+            + "the Procedure it belongs to (read from the stored row; a missing or unreadable version is one 404); publish and delete ask Write on the "
             + "Procedure of the card's version, which the write then re-checks. Nobody is asked for Write on the version (ISS-082, ISS-084)."),
         new GovernedFile("Api/Finance/RuleSetEndpoints.cs", Scope.RouteLevelGate,
             "/api/finance/rulesets/* (ebilling-r1 task 076, FR-28) -- list / read a rule set with its rules, "
@@ -1462,7 +1468,10 @@ public partial class RouteAuthorizationGuardTests
     // 168 -> 169 (2026-12-10, specialist-legal-agents-contracts-r2 task 030; renumbered at the 2026-12-11, 2026-12-12 and 2026-12-13 master merges). Net +1: Api/AgentProfiles/AgentProfileEndpoints.cs ADDED --
     // /api/agent-profile/* (RouteLevelGate: the credited AddRecordRouteAccessAuthorizationFilter on the matter routes; the person routes
     // are caller-scoped and waived). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 169;
+    // 169 -> 170 (2026-12-23, spaarke-rules-engine-r1 #4473, FR-22). Net +1: Api/Rules/RulesReminderSweepEndpoints.cs ADDED --
+    // PUT /api/rules/tasks/{taskId}/reminders/{offset}/snooze, /suppress and /override under the /api/rules group (the internal-caller filter, then the credited
+    // AddRecordRouteAccessAuthorizationFilter(sprk_events, taskId): "read" for snooze, "write" for the other two). Classified by GovernedFiles.
+    private const int ExpectedEndpointFileCount = 170;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -2959,11 +2968,11 @@ public partial class RouteAuthorizationGuardTests
             + "(FieldMappingEndpoints.cs:474, :776), then the source and the children are read and written impersonated as "
             + "the caller (:530, :710); an unauthorized source is the uniform 404."),
         new HandlerDecision("GET /api/v1/records/{table}/{id:guid}/family", "GetFamilyAsync", "CallerRecordAccessProbe", Array.Empty<string>(),
-            "Task 072 (FR-31): the caller's systemuserid (WhoAmI on their own token, RecordFamilyEndpoints.cs:212) and Read on the "
-            + "ANCHOR through CallerRecordAccessProbe.GetCallerRightsForAuthorizationGateAsync on the reader's own entity set for the "
-            + "route table (:139, :152, :164) before anything is read; no Read, an unknown id, a non-family table and a probe fault "
+            "Task 072 (FR-31): the caller's systemuserid (WhoAmI on their own token, RecordFamilyEndpoints.cs:203) and Read on the "
+            + "ANCHOR through the shared MappingSourceReadProbe.CheckCallerReadOnSetAsync on the reader's own entity set for the "
+            + "route table (:137, :148, :155) before anything is read; no Read, an unknown id, a non-family table and a probe fault "
             + "are the uniform 404. The walk then reads every member AS THE CALLER (RecordFamilyReader over "
-            + "IImpersonatedCommunicationQuery, :173): a record the caller cannot read is never listed."),
+            + "IImpersonatedCommunicationQuery, :164): a record the caller cannot read is never listed."),
         new HandlerDecision("POST /api/compose/active-document", "RegisterActiveDocument", "IDataverseUserClient", Array.Empty<string>(),
             "Task 166 r1 (was UNOWNED-NEW): the body session must be the caller's (ResolveOwnedSessionAsync, "
             + "ComposeActiveDocumentEndpoints.cs:402), and a STORED document is recorded only when the caller can read its row "
