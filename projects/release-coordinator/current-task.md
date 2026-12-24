@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Build 99 `d5723217e0` is live on the dev BFF, watch PASSED 04:24:10Z. `sprk_procedurespage` from the same commit is live since 04:28:46Z; ebilling is checking it. Nothing is deploying |
-| **Next action** | Build 100, candidate `437893234b` (#4555, #4566, #4584 since 99). Built ahead in `C:\wtbffe-43789323b` by `C:\tmp\b99\build100.ps1` (log there; "BUILD OK" is needed). CI green (19 job logs, 0 failed, 86,110 passed; fewer than 89,188 because #4579 stopped running the seam tests twice, no test file deleted); uac-r2 AGREE; rollback snapshot of build 99 `deploy/rollback/wwwroot-20261224T043812Z` (190 files, exact version). Still needs: ontology's OK, BUILD OK, gates 4 to 6, and no restart during ebilling's check, the owner's NDA test or messaging's #4501 check. Then the Console |
+| **Next action** | Build 100, candidate `437893234b` (#4555, #4566, #4584 since 99). Built ahead in `C:\wtbffe-43789323b` by `C:\tmp\b99\build100.ps1` (log there; "BUILD OK" is needed). CI green (19 job logs, 0 failed, 86,110 passed; fewer than 89,188 because #4579 stopped running the seam tests twice, no test file deleted); uac-r2 AGREE; rollback snapshot of build 99 `deploy/rollback/wwwroot-20261224T043812Z` (190 files, exact version). All OKs in. Still needs: BUILD OK, gates 4 to 6, and no restart during ebilling's check, the owner's NDA test or messaging's #4501 check. Then the Console |
 | **After build 100** | Publish the Console again (restored to `35ec5014ab` at 04:18:45Z, see the deploy log). Before that: no publish of `sprk_creatematterwizard` or `sprk_createprojectwizard` from `3442e94243` or later; count matters and projects created on dev since 03:55Z once more (0 at 04:19Z; an open tab can still run the faulty page) |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
 | **Cleanup** | After build 99's watch: remove `C:\wtbffe-d5723217` and `C:\wtbffe-d5723217b` |
@@ -48,7 +48,9 @@ Panel rollback: see the deploy log.
 | uac-r2 (access review) | AGREE at the exact SHA, once Router says "pass". **Condition:** the published DLL holds `Sprk.Bff.Api.Widgets.record-card.html` and `Sprk.Bff.Api.Widgets.record-create.html` (the build script checks all 7) |
 | word-add-in, messaging, ai-consolidation, field-mapping | OK once CI is green (no "Failed!" in the logs); no re-seed |
 | intake | OK, also before the owner's NDA test. Open-run check last, BEFORE and LIVE. **After 100 is live: no further dev restart until intake reports the NDA test, or ask intake first** |
-| ontology | waiting |
+| ontology | OK at the exact SHA; no infrastructure step belongs to this deploy |
+
+**Rolling back 100 to 99 after the new Console is published: restore the Console too** (`sprk_spaarkeai-20261224T012852Z.html`).
 
 **Watch for:** uac-r2: MCP 4xx/5xx and saves with an unknown outcome, refused share codes, finance routes, start-up, switched-off jobs. mcp-r3: start-up "widget is not embedded" or an exception naming RecordUpdateService, RecordDraftStore or RecordPrefill = stop; Redis memory and evictions. ai-consolidation: one matter and one project pre-fill. **Read-back extra:** an unauthenticated `PUT /api/v1/child-records/sprk_project/<guid>/matters/<guid>` answers 401, not 404 or 405. After the new Console: one matter and one project created, linked, and the project filed under the matter (ask mcp-r3).
 
