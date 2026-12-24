@@ -33,7 +33,7 @@
 | DEF-34 | International-number identity keys still office-blind outside WO (PCT/ at national offices, Madrid IR); follows DEF-27 | IP module (before onboarding imports with international-only rights) | #4091 |
 | DEF-33 | Writer-only columns not refused on the chat-confirm update path, platform-wide (IP example: sprk_localfields) | Chat/AI update path owners; uac-r2 | #4076 |
 | DEF-30 | Family push: party-row propagation executor (task 035 D1) | IP module / rules engine R4 (task 037) | #4071 |
-| DEF-31 | Every path that edits a right marks the edited fields local (`IpLocalFieldMarks`); no edit path does yet. **Required before customers use the family push** | uac-r2 + IP forms (DEF-15/DEF-19 class) | #4072 |
+| DEF-31 | A family push asks before it writes a field that was changed on the right, however it was edited (`sprk_familyvalues`). **Required before customers use the family push** | uac-r2 + IP forms (DEF-15/DEF-19 class) | #4072 |
 | DEF-32 | Purpose-aware family push has no owning task (task 035 D3) | IP module main session: assign to a task | #4073 |
 | DEF-29 | Spaarke IP User held by a root-BU team at Deep reaches the Secure Record BU; walled IP rows would be natively readable (uac-r2 K1 on task 050). BLOCKS task 031 walls | IP module task 031 + uac-r2: design before build; census shows no IP reach | #4060 |
 | DEF-28 | Office-mail rung follow-ups (task 033): review-UI label, CoreWritableEntities App Settings override, Ambiguous on two-right matter replies, extraction gaps, scale | Communication owners / deployment / IP module | #4058 |
@@ -814,7 +814,9 @@ Asked by uac-r2, 2026-12-24, with the shape of the local-field marks. Required b
 
 ## DEF-31: restated 2026-12-24 (https://github.com/spaarke-dev/spaarke/issues/4072)
 
-`PATCH /api/v1/child-records/{table}/{id}` does not accept `sprk_ipright` (`ChildRecordEndpoints.RefileTables`), so its marks step runs for a right only once a route for editing rights exists. DEF-31 starts with a list of every server path and screen that edits a right, and ends when each one goes through `IpLocalFieldMarks`, with a test on the route itself and not only on the shared method.
+**Design agreed with uac-r2, 2026-12-24** (shared notes, `ip-shape-family-values.md`): the application remembers a fingerprint of the value the family last gave each mapped column of a right (`sprk_familyvalues`), and a family push asks before it writes a column that no longer holds it. It covers every way of editing, so no edit path has to mark anything. Required before customers use the family push, with DEF-54.
+
+**Removing `sprk_ipright.sprk_localfields`** (agreed with provisioning-r1, 2026-12-24): it stays in SpaarkeMaster 1.5.0.0; it has been in released source since #4227. It goes in the release that comes with the IP module, or a later one: list it under "Removes" in the release text, check in each environment just before the import that it is empty, and remove `scripts/Set-IpFieldOwnershipSchema.ps1`'s part for it. On DEV it is a live step on the owner's go.
 
 ## Merge of master: SpaarkeMaster 1.5.0.0 (provisioning-r1, 2026-12-24)
 
