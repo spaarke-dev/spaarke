@@ -22,6 +22,9 @@
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
+| DEF-56 | The create-right wizard names the chosen family as the source of mapped fields. **Required before customers use field mapping from a family** | IP module main session | [#4625](https://github.com/spaarke-dev/spaarke/issues/4625) |
+| DEF-55 | The family window shows the questions about changed fields and sends the person's confirmations. **Required before customers use the family push** | IP module main session | [#4613](https://github.com/spaarke-dev/spaarke/issues/4613) | OPEN |
+| DEF-54 | A family push writes a value to a right only when the right has not changed since it was checked | IP module; decide and build before customers use the family push | #4600 |
 | DEF-47 | Record a renewal period as Not payable or Cancelled | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4475 |
 | DEF-48 | IP writes other than stage, base date and key fields: say when a change could not be confirmed; own answer on a read timeout; one approver on a create at every stage | IP module. Before the first customer | #4491 |
 | DEF-40 | Native writes to sprk_ipright bypass the BFF's stage, key-field and base-date rules (dateless slice review) | IP module; uac-r2 reviews (c) with two Opus passes. Blocks the module merge | #4405 |
@@ -32,7 +35,7 @@
 | DEF-34 | International-number identity keys still office-blind outside WO (PCT/ at national offices, Madrid IR); follows DEF-27 | IP module (before onboarding imports with international-only rights) | #4091 |
 | DEF-33 | Writer-only columns not refused on the chat-confirm update path, platform-wide (IP example: sprk_localfields) | Chat/AI update path owners; uac-r2 | #4076 |
 | DEF-30 | Family push: party-row propagation executor (task 035 D1) | IP module / rules engine R4 (task 037) | #4071 |
-| DEF-31 | Edits outside the BFF child-record update do not mark a right field local (task 035 D2) | uac-r2 + IP forms (DEF-15/DEF-19 class) | #4072 |
+| DEF-31 | A family push asks before it writes a field that was changed on the right, however it was edited (`sprk_familyvalues`). **Required before customers use the family push** | uac-r2 + IP forms (DEF-15/DEF-19 class) | #4072 |
 | DEF-32 | Purpose-aware family push has no owning task (task 035 D3) | IP module main session: assign to a task | #4073 |
 | DEF-29 | Spaarke IP User held by a root-BU team at Deep reaches the Secure Record BU; walled IP rows would be natively readable (uac-r2 K1 on task 050). BLOCKS task 031 walls | IP module task 031 + uac-r2: design before build; census shows no IP reach | #4060 |
 | DEF-28 | Office-mail rung follow-ups (task 033): review-UI label, CoreWritableEntities App Settings override, Ambiguous on two-right matter replies, extraction gaps, scale | Communication owners / deployment / IP module | #4058 |
@@ -741,7 +744,7 @@ Read only, on DEV, in uac-r2's session, on the owner's go (uac-r2, 2026-12-22). 
 
 ## DEF-47: record a period as Not payable or Cancelled (https://github.com/spaarke-dev/spaarke/issues/4475)
 
-Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` and close the period, but no route sets them. **Paid by another channel, set by a person, belongs here too (2026-12-23):** engine 405b part 2 only covers a period W3 creates that way (the service-start rule). A person's entry raises `COMPLETED` (contract §2.4). Required before a customer relies on renewals; not for DEV. The shape went to uac-r2 and rules-engine-r1 on 2026-12-24, together with DEF-46's. **Required (2026-12-24):** after a period closed as Not payable the next period starts; this needs an agreed change of the fact contract on both sides before the route is available.
+Asked by rules-engine-r1, 2026-12-22. Both outcomes exist on `sprk_iprenewal` and close the period, but no route sets them. **Paid by another channel, set by a person, belongs here too (2026-12-23):** engine 405b part 2 only covers a period W3 creates that way (the service-start rule). A person's entry raises `COMPLETED` (contract §2.4). Required before a customer relies on renewals; not for DEV. The shape, one text with DEF-46's, was agreed by uac-r2 on 2026-12-24 (shared notes, `ip-shape-renewal-corrections.md` 2.2). **Requirement for the lapse sweep (064f):** a right with a renewal period stated as closed by mistake is reported and not lapsed until the true outcome is recorded. **Required (2026-12-24):** after a period closed as Not payable the next period starts; this needs an agreed change of the fact contract on both sides before the route is available.
 
 ## DEF-48: consistent answers when a change could not be confirmed (https://github.com/spaarke-dev/spaarke/issues/4491)
 
@@ -804,3 +807,39 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - **Required:** the recorded close answers an unknown outcome with its own code, as the reinstatement does, and says that nothing was changed when the writer cannot be reached before anything is sent.
 - **Text:** the class comment of `IpLookupEndpoints` on `inventor-matches` (a POST with a body); the log tag of the shared internal-caller filter.
 - **When:** with the next change to each file. Nothing that is written changes.
+
+## DEF-54: the push's value write on the row version, for rights (https://github.com/spaarke-dev/spaarke/issues/4600)
+
+Asked by uac-r2, 2026-12-24, with the shape of the local-field marks. Required before customers use the family push: the value write is conditional on the version the push read; a right that changed in between is not written and is reported. Not needed for DEV.
+
+**Shared UI tests before the merge to master (uac-r2, 2026-12-24):** build `Spaarke.Auth` first (`npm install --legacy-peer-deps`, `npm run build`), then run every file of `Spaarke.UI.Components`; six files need that package. On 2026-12-24 those six pass, 85 of 85.
+
+## DEF-31: restated 2026-12-24 (https://github.com/spaarke-dev/spaarke/issues/4072)
+
+**Design agreed with uac-r2, 2026-12-24** (shared notes, `ip-shape-family-values.md`): the application remembers a fingerprint of the value the family last gave each mapped column of a right (`sprk_familyvalues`), and a family push asks before it writes a column that no longer holds it. It covers every way of editing, so no edit path has to mark anything. Required before customers use the family push, with DEF-54.
+
+**Removing `sprk_ipright.sprk_localfields`** (agreed with provisioning-r1, 2026-12-24): it stays in SpaarkeMaster 1.5.0.0; it has been in released source since #4227. It goes in the release that comes with the IP module, or a later one: list it under "Removes" in the release text, check in each environment just before the import that it is empty, and remove `scripts/Set-IpFieldOwnershipSchema.ps1`'s part for it. On DEV it is a live step on the owner's go.
+
+## Merge of master: SpaarkeMaster 1.5.0.0 (provisioning-r1, 2026-12-24)
+
+SpaarkeMaster 1.5.0.0 is released from master 3d6231a1c1 without this branch's role change (DEF-42). In the one merge of master into this branch:
+- `scripts/provisioning/role-privilege-expectations/spaarkemaster-1.4.0.2.json` becomes the file of the first version after 1.5.0.0 (or after the then latest release). Base it on `spaarkemaster-1.5.0.0.json` and carry over its three differences for both IP roles: AppendTo on `sprk_ipclosedreason_ref` Global; Create and Delete on `sprk_iprenewal` absent. Agree the number with provisioning-r1. Update the references in `docs/data-model/sprk_iprenewal.md` and `notes/task-064c-shape.md`.
+- `IpRoleSecureRecordDepthGuardTests.LastReleaseBeforeTheGrant` becomes the last published release without the grant (1.5.0.0 at least), and its controls use later versions. The requirement itself stays: the release that carries the grant also secures stage and closed reason.
+- `Other/FieldSecurityProfiles.xml`: keep master's version and this branch's profiles. `Entity.xml` of `sprk_ipright` and `sprk_ipfamily`: `sprk_accesspermission` stays locked (`IsSecured` 1, #4228).
+
+## Merge of master: Repair's mapping member moved (data-onboarding-r1, on master 2026-12-24, f4b7a5aa9a, PR 4614)
+
+The body of `RepairMappingAsync` is now `Spaarke.Dataverse.FieldMapping.FilingParentMapping.PlanFill`. In the merge of master:
+- Take master's `RepairMappingAsync`; keep our one argument there: `ColumnsRepairNeverMaps(table, row)`. The emptied columns of a right come from it, per row, with their own reason code, so `neverFilled` needs no further line.
+- Run `MappingSourceCallerMaskGuardTests`: its pin wants `AlsoNeverFill` built from the whole `ColumnsRepairNeverMaps(...)` set, which this is. If it refuses the second argument, use `neverFilled.TryAdd(column, reason)` as master's code does for its own columns; a change of the guard itself goes to uac-r2.
+- Known: the engine's general warning text appears beside our reason code; its owners change it later.
+- Open for onboarding 4f or task 070: whether an import writes the `sprk_familyvalues` entries of the rights it loads. Without them the first family push asks about each field that differs.
+
+## DEF-56: the create-right wizard and the family as mapping source (https://github.com/spaarke-dev/spaarke/issues/4625)
+
+`ipRightService.ts` sends no mapping source and `sprk_ipright` is not in `InferMappingSourceTables`, so a right created in an existing family takes no values from it at create. Required behaviour: in the issue. Can go with DEF-55.
+
+## DEF-55: the family window and the questions of a family push (https://github.com/spaarke-dev/spaarke/issues/4613)
+
+
+The server returns `confirmItems` for fields changed on a right; `RecordFamilyModal` neither shows them nor sends `confirmedOverwrites`. Until it does, such a field is kept. Required behaviour: in the issue. Needs its own task after the family values land. The same task opens the window for an IP family: the family route names `sprk_ipfamily` itself, and the communication routes' list stays unchanged.
