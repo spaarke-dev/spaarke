@@ -1,4 +1,4 @@
-$version = "1.0.13"
+$version = "1.0.14"
 $solutionName = "CommunicationTimelineSolution"
 $outputPath = "bin"
 if (-not (Test-Path $outputPath)) { New-Item -ItemType Directory -Path $outputPath | Out-Null }
