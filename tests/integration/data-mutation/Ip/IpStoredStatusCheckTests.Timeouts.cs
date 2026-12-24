@@ -144,7 +144,7 @@ public partial class IpStoredStatusCheckTests
     }
 
     [Theory]
-    [InlineData(StageRoute, 17)]
+    [InlineData(StageRoute, 19)]
     [InlineData(KeyFieldRoute, 21)]
     [InlineData(BaseDateRoute, 11)]
     public async Task ACallThatTimesOut_IsARefusal_AndNothingIsWritten(string route, int calls)
@@ -175,10 +175,19 @@ public partial class IpStoredStatusCheckTests
 
     [Theory]
     [MemberData(nameof(Routes))]
-    public async Task ACancellationTheCallerCaused_IsRethrown_AtEveryCall_AndNothingIsWritten(string route)
+    public async Task ACancellationTheCallerCaused_IsRethrown_AtEveryCallThatCarriesTheirToken_AndNothingIsWritten(string route)
     {
         foreach (var (call, answer, thrown, writes) in await CancelledAtEachCall(route, byTheCaller: true))
         {
+            if (route == StageRoute && call.StartsWith("Update", StringComparison.Ordinal))
+            {
+                // The stage route's write does not carry it (the raise and the log follow the write): a cancelled call there is a fault of its own.
+                thrown.Should().BeNull(call);
+                answer.Should().BeOfType<ProblemHttpResult>(call).Which.ProblemDetails.Detail.Should().Contain("could not be confirmed", call);
+                writes.Should().Be(0, call);
+                continue;
+            }
+
             answer.Should().BeNull(call);
             thrown.Should().BeAssignableTo<OperationCanceledException>(call);
             writes.Should().Be(0, call);

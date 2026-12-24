@@ -115,7 +115,13 @@ internal static class IpBaseDateRule
     internal static string BaseDateClearRefusedDetail(string dateColumn) =>
         $"The {DateName(dateColumn)} is required while the right is in an active stage, so it cannot be cleared. Nothing was changed.";
 
-    private static string DateName(string dateColumn) =>
+    /// <summary>The date a right starts from: the one its filing type's creating Action runs from
+    /// (<see cref="Engine.IpCreatingActionRaiser.BaseDateColumnOf"/>), and the filing date for a code that names none.</summary>
+    internal static string StartDateColumnOf(string? actionCode) =>
+        Engine.IpCreatingActionRaiser.BaseDateColumnOf(actionCode) ?? Engine.IpCreatingActionRaiser.FilingDateColumn;
+
+    /// <summary>The words for a base-date column.</summary>
+    internal static string DateName(string dateColumn) =>
         string.Equals(dateColumn, Engine.IpCreatingActionRaiser.FilingDateColumn, StringComparison.Ordinal) ? "filing date" : "national-phase entry date";
 
     /// <summary>The refusal text of a right with no filing type (the type decides which date is needed).</summary>

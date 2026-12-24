@@ -273,6 +273,7 @@ public sealed partial class IpRenewalDecisionWriterTests
     [InlineData("none")]
     [InlineData("not written by the application")]
     [InlineData("written on behalf of a person")]
+    [InlineData("changed by a person")]
     [InlineData("names a person")]
     [InlineData("another right")]
     [InlineData("another action code")]
@@ -287,6 +288,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "none": _records.Clear(); break;
             case "not written by the application": record["createdby"] = new EntityReference("systemuser", Person); break;
             case "written on behalf of a person": record["createdonbehalfby"] = new EntityReference("systemuser", Person); break;
+            case "changed by a person": record["modifiedby"] = new EntityReference("systemuser", Person); break;
             case "names a person": record["sprk_confirmedby"] = new EntityReference("systemuser", Person); break;
             case "another right": record["sprk_regardingipright"] = new EntityReference("sprk_ipright", OtherRight); break;
             case "another action code": record["sprk_actioncode"] = IpRenewalDecisionKey.EngineActionCodeOf(IpRenewalDecisionKey.Abandon); break;
@@ -311,6 +313,31 @@ public sealed partial class IpRenewalDecisionWriterTests
         _records.Should().HaveCount(IpRenewalDecisionWriter.StandingRecordPageSize);
 
         (await Standing()).PeriodStanding.Should().Be(IpRenewalPeriodStanding.Open);
+    }
+
+    [Fact]
+    public async Task ARecordTheBffChangedLast_StillCounts_AndIsUnavailableWhileTheBffCannotBeLookedUp()
+    {
+        var record = await WrittenStandingAbandon();
+        record["modifiedby"] = new EntityReference("systemuser", Me);
+
+        (await Standing()).PeriodStanding.Should().Be(IpRenewalPeriodStanding.StandingAbandoned);
+
+        _bffLookUpFault = new TimeoutException("scripted");
+        (await Standing()).Should().Be(new IpRenewalWriteResult(
+            IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.UnavailableCode, IpRenewalPeriodStanding.Open));
+    }
+
+    /// <summary>Who wrote a record is asked only of one that is about this decision.</summary>
+    [Fact]
+    public async Task AnotherRenewalsRecord_ThatCannotBeChecked_DoesNotMakeTheAnswerUnavailable()
+    {
+        var record = await WrittenStandingAbandon();
+        AnotherRecord(record, IpRenewalRowId.RowIdOf(Right, null, 5));
+        _records.Values.Single(r => r.Id != record.Id)["modifiedby"] = new EntityReference("systemuser", Me);
+        _bffLookUpFault = new TimeoutException("scripted");
+
+        (await Standing()).PeriodStanding.Should().Be(IpRenewalPeriodStanding.StandingAbandoned);
     }
 
     [Fact]

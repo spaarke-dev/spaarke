@@ -1001,6 +1001,54 @@ public static class DecisionActionCatalog
         return false;
     }
 
+    // ── spaarke-ip-module-r1 task 064 slice R1a: the reinstatement of a lapsed IP right, a Decision with no Signal ──
+
+    /// <summary>The one reinstatement code: a right closed as lapsed is put back in an active stage after the office's decision.</summary>
+    public const string IpReinstateCode = "ip-reinstate";
+
+    /// <summary>
+    /// The reinstatement, a closed set of its own, recorded ONLY by <c>DecisionRecordWriter.BuildIpReinstateDecisionAsync</c>: not in
+    /// <see cref="All"/>, <see cref="BillingActions"/>, <see cref="RecordProcedureActions"/>, <see cref="IpCloseActions"/>,
+    /// <see cref="IpFamilyWizardActions"/> or <see cref="IpRenewalActions"/>, so no other entry accepts it. Judgement: a person states what the
+    /// office decided and whether the fee was paid. Not reversible: the record stands, and a right that was put back in error is reviewed by a
+    /// person. Each parameter code is the <c>Values</c> key the writer records.
+    /// </summary>
+    private static readonly DecisionActionDefinition[] IpReinstateDefinitions = SeparateIpReinstate(
+    [
+        new(IpReinstateCode, "Reinstate IP right", PlanLane: null, IsNextStep: false, WorkType: null,
+            [
+                new("stage", "Stage", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_ipstage_ref"),
+                new("reinstatedOn", "Reinstated on", DecisionParameterKind.Date, Required: true),
+                new("fee", "Fee", DecisionParameterKind.Text, Required: true),
+            ],
+            ["Puts the lapsed right back in an active stage"],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = new DecisionGateFactors(GateRiskTier.Tier2b, Reversible: false, RecordOfTruthImpact: true) },
+    ]);
+
+    /// <summary>Throws when the reinstatement code is also a code of another set.</summary>
+    private static DecisionActionDefinition[] SeparateIpReinstate(DecisionActionDefinition[] reinstate)
+    {
+        foreach (var clash in reinstate.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Concat(IpCloseDefinitions)
+                     .Concat(IpFamilyWizardDefinitions).Concat(IpRenewalDefinitions).Any(s => s.Code == p.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: reinstatement code '{clash.Code}' is also a code of another set.");
+        }
+
+        return reinstate;
+    }
+
+    /// <summary>Task 064 slice R1a: the reinstatement action.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> IpReinstateActions => IpReinstateDefinitions;
+
+    /// <summary>Resolves the reinstatement code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetIpReinstate(string? code, out DecisionActionDefinition definition)
+    {
+        definition = IpReinstateDefinitions.FirstOrDefault(d => string.Equals(d.Code, code, StringComparison.Ordinal))!;
+        return definition is not null;
+    }
+
     /// <summary>
     /// Makes every declared exclusion mutual. Throws (at static initialisation, so the catalog cannot load) when an exclusion
     /// names a code that is not declared: a typo would otherwise silently drop the exclusion.

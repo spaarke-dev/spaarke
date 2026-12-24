@@ -141,23 +141,22 @@ public sealed class IpRenewalDecisionKeyTests
     [Fact]
     public void W5sRecordCheck_AcceptsOnlyTheHelpersId_FromTheRowsPriorState()
     {
-        var writer = Guid.Parse("06400000-0000-4000-8000-0000000000aa");
         var right = Guid.Parse("06400000-0000-4000-8000-0000000000a1");
         var row = new IpRenewalDecisionRow { Id = Renewal, RightId = right, Decision = IpRenewalDecisionRules.DecisionHold, DecidedOn = PriorOn };
         var helperId = IpRenewalDecisionKey.EngineRecordIdOf(Renewal, IpRenewalDecisionRules.DecisionHold, PriorOn, IpRenewalDecisionKey.Pay);
-        IpRenewalDecisionRecordFacts RecordAt(Guid id) => new(id, writer, null, right, IpRenewalDecisionKey.EngineActionCodeOf("PAY"), Guid.NewGuid());
+        IpRenewalDecisionRecordFacts RecordAt(Guid id) => new(id, true, right, IpRenewalDecisionKey.EngineActionCodeOf("PAY"), Guid.NewGuid());
 
         var ok = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Pay, helperId, null, DateTimeOffset.UnixEpoch);
-        IpRenewalDecisionRules.RecordProblem(ok, row, RecordAt(helperId), right, writer).Should().BeNull();
+        IpRenewalDecisionRules.RecordProblem(ok, row, RecordAt(helperId), right).Should().BeNull();
 
         // The same key text hashed some other way (no "decision-record-id:" derivation) is not the record's id.
         var handMade = IpRenewalDecisionKey.KeyIdOf(IpRenewalDecisionKey.EngineKeyOf(Renewal, IpRenewalDecisionRules.DecisionHold, PriorOn, IpRenewalDecisionKey.Pay));
         var bad = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Pay, handMade, null, DateTimeOffset.UnixEpoch);
-        IpRenewalDecisionRules.RecordProblem(bad, row, RecordAt(handMade), right, writer).Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
+        IpRenewalDecisionRules.RecordProblem(bad, row, RecordAt(handMade), right).Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
 
         // A record keyed on another transition (the Pay before the Hold) is not this one's.
         var stale = IpRenewalDecisionKey.EngineRecordIdOf(Renewal, null, null, IpRenewalDecisionKey.Pay);
         var old = IpRenewalDecisionInput.ForClosure(Renewal, IpRenewalDecisionKey.Pay, stale, null, DateTimeOffset.UnixEpoch);
-        IpRenewalDecisionRules.RecordProblem(old, row, RecordAt(stale), right, writer).Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
+        IpRenewalDecisionRules.RecordProblem(old, row, RecordAt(stale), right).Should().Be(IpRenewalDecisionRules.DecisionRecordInvalidCode);
     }
 }

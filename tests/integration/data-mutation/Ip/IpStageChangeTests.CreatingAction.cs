@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -89,9 +90,9 @@ public partial class IpStageChangeTests
         return row;
     }
 
-    private Task<IResult> ChangeAndRaise(object body, IpCreatingActionRaiser raiser) =>
-        IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, Access, NullLogger.Instance,
-            "trace-062", CancellationToken.None, new FixedClock(Now), confirmed: new IpStageChange.ConfirmedRaise(() => raiser, RaiseToken));
+    private Task<IResult> ChangeAndRaise(object body, IpCreatingActionRaiser raiser, CancellationToken ct = default, ILogger? log = null) =>
+        IpStageChange.ApplyAsync(RightId, System.Text.Json.JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object, Access, log ?? NullLogger.Instance,
+            "trace-062", ct, new FixedClock(Now), confirmed: new IpStageChange.ConfirmedRaise(() => raiser, RaiseToken));
 
     private void StoredAt(Guid stage, long lifecycle)
     {
@@ -109,6 +110,30 @@ public partial class IpStageChangeTests
         _raiseSteps.Should().ContainSingle().Which.Should().Be("action after 1 write(s)", "the Action is written after the commit, never before");
         _raiseEngine.Calls.Should().ContainSingle().Which.Should().Be(new StubRaiseCall(
             IpCreatingActionWriter.ActionIdOf(RightId, IpCreatingTrigger.Confirmed), RightId, Family, IpCreatingTrigger.Confirmed, ActingUser));
+    }
+
+    [Fact]
+    public async Task Raise_WhenTheCallerDisconnectsDuringTheWrite_IsStillMade_AndTheMoveIsLogged()
+    {
+        using var request = new CancellationTokenSource();
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpStageChangeTests>();
+        // Dataverse commits, the caller goes away, and the call answers as the SDK does for the token it was given.
+        _appOnly.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, string version, Dictionary<string, object> fields, CancellationToken token) =>
+            {
+                _writes.Add((table, id, version, fields));
+                request.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.CompletedTask;
+            });
+
+        (await ChangeAndRaise(new { sprk_stageid = Filed.ToString("D") }, RaiserForStage(), request.Token, log)).Should().BeOfType<NoContent>();
+
+        request.IsCancellationRequested.Should().BeTrue();
+        _writes.Should().ContainSingle();
+        _raiseEngine.Calls.Should().ContainSingle().Which.ActingUserId.Should().Be(ActingUser);
+        log.Messages.Should().ContainSingle(m => m.Contains("moved to stage FILED") && m.Contains(ActingUser.ToString("D")));
     }
 
     [Fact]

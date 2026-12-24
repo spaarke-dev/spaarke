@@ -4,6 +4,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.Xrm.Sdk;
@@ -155,9 +156,9 @@ public sealed class IpStageChangeNonRoutineCloseTests
             .Callback<string?, IReadOnlyList<(string, Guid)>, CancellationToken>((_, targets, _) => _asked.Add(targets))
             .ReturnsAsync(new AccessRights?[] { right });
 
-    private Task<IResult> Change(object body, bool wired = true, CancellationToken ct = default) =>
+    private Task<IResult> Change(object body, bool wired = true, CancellationToken ct = default, ILogger? log = null) =>
         IpStageChange.ApplyAsync(RightId, JsonSerializer.SerializeToElement(body), _caller, _appOnly.Object,
-            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), NullLogger.Instance, "trace-023b",
+            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), log ?? NullLogger.Instance, "trace-023b",
             ct, new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 10, 0, 0, TimeSpan.Zero)), wired ? _writer : null);
 
     private static object AbandonClose => new { sprk_stageid = ClosedStage.ToString("D"), sprk_closedreasonid = Abandoned.ToString("D") };
@@ -504,8 +505,8 @@ public sealed class IpStageChangeNonRoutineCloseTests
     [InlineData("the writer's read", false)]
     [InlineData("the writer's read", true)]
     [InlineData("the transaction", false)]
-    [InlineData("the transaction", true)]
-    public async Task ACancelledCallOfTheClose_IsARefusal_OrRethrownWhenTheCallerCausedIt(string call, bool byTheCaller)
+    [InlineData("the transaction", true)] // the transaction does not carry the caller's token: a refusal, whoever went away
+    public async Task ACancelledCallOfTheClose_IsARefusal_OrRethrownWhenTheCallerCausedItBeforeTheTransaction(string call, bool byTheCaller)
     {
         using var request = new CancellationTokenSource();
         TaskCanceledException Cancelled()
@@ -528,7 +529,7 @@ public sealed class IpStageChangeNonRoutineCloseTests
 
         var act = () => Change(AbandonClose, ct: request.Token);
 
-        if (byTheCaller)
+        if (byTheCaller && call != "the transaction")
         {
             await act.Should().ThrowAsync<OperationCanceledException>();
         }
@@ -540,6 +541,29 @@ public sealed class IpStageChangeNonRoutineCloseTests
         }
 
         NothingWritten();
+    }
+
+    [Fact]
+    public async Task ACallerWhoDisconnectsDuringTheTransaction_StillGetsTheCloseItsLogLine()
+    {
+        using var request = new CancellationTokenSource();
+        var log = new IpCreatingActionRaiseTests.ListLogger<IpStageChangeNonRoutineCloseTests>();
+        // Dataverse commits, the caller goes away, and the call answers as the SDK does for the token it was given.
+        _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((OrganizationRequest sent, CancellationToken token) =>
+            {
+                _transactions.Add((ExecuteTransactionRequest)sent);
+                request.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult<OrganizationResponse>(new ExecuteTransactionResponse());
+            });
+
+        (await Change(AbandonClose, ct: request.Token, log: log)).Should().BeOfType<NoContent>();
+
+        request.IsCancellationRequested.Should().BeTrue();
+        var record = _transactions.Should().ContainSingle().Subject.Requests.OfType<CreateRequest>().Single().Target;
+        log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Information
+            && e.Message == $"[IP-STAGE-CHANGE] {RightId:D}: closed for non-routine reason ABANDONED with Decision Record {record.Id:D} (traceId=trace-023b)");
     }
 
     // =====================================================================================

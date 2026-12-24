@@ -677,6 +677,8 @@ public partial class RouteAuthorizationGuardTests
             + "the link, its right and the right's links are read AS THE CALLER, the required-link rule runs, and the delete is the caller's own. "
             + "Task 023 adds PATCH /api/ip/rights/{id:guid}/stage (the typed stage change) to the same group, decided the same way (see its HandlerDecision). "
             + "Task 035 adds PATCH /api/ip/{table}/{id:guid}/party (the typed change of an inventor link's or ownership row's rule columns), decided the same way. "
+            + "Task 064 adds GET /api/ip/rights/{id:guid}/reinstatement and POST /api/ip/rights/{id:guid}/reinstate (the reinstatement of a lapsed right and its preview), internal users only (the shared "
+            + "AddEndpointFilter(RequireInternalCallerAsync): a contact, a flagged or unresolvable caller or a lookup fault is 403 before anything is read; IpEndpointsContractTests), then decided the same way. "
             + "B4 adds PATCH /api/ip/rights/{id:guid}/base-date (the typed change of a right's two base dates): read as the caller, Write checked as the caller, "
             + "written by the application (see its HandlerDecision)."),
 
@@ -1857,7 +1859,8 @@ public partial class RouteAuthorizationGuardTests
         // spaarke-rules-engine-r1 task 422 (uac-r2 K1) and task 409a (uac-r2 409a Q4: the closure routes attach the SAME filter, so the row and its pin
         // moved here from a copied RequireInternalCloserAsync): the held-change accept and closure routes admit internal users only. An identity precondition by
         // design (never a record); the accept route's per-record decisions are its two credited AddRecordRouteAccessAuthorizationFilter calls, the
-        // close route's its one, and the bulk close's its handler's (HandlerDecisions).
+        // close route's its one, and the bulk close's its handler's (HandlerDecisions). spaarke-ip-module-r1 task 064: the two reinstatement routes of
+        // Api/Ip/IpEndpoints.cs attach it too; their per-record decisions are their handlers' (HandlerDecisions).
         new NonDecidingAttachment("AddEndpointFilter(RequireInternalCallerAsync)", "Api/Rules/RulesFieldOutcomesEndpoints.cs", "-",
             "An identity precondition by design: CallerExternality.ClassifyCallerAsync refuses a contact, a flagged sprk_isexternal or an "
             + "unresolvable caller (and a lookup fault) with 403, and passes an internal user to next; it names no record.",
@@ -3029,20 +3032,41 @@ public partial class RouteAuthorizationGuardTests
         new HandlerDecision("PATCH /api/ip/rights/{id:guid}/stage", "ChangeStageAsync", "IDataverseUserClient",
             new[] { "IpStageChange.ApplyAsync" },
             "spaarke-ip-module-r1 task 023 (FR-14; owner E1 typed change), as changed by DEF-40 (c) (uac-r2 rulings 2026-12-22): the shape is refused before any I/O "
-            + "(IpStageChange.cs:172 ParseChange: the stage, the closed reason and the approval columns only; the lifecycle is refused by name); the stored right is read AS THE CALLER "
-            + "through IDataverseUserClient (:183, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404; a stage with no readable lifecycle is 500, nothing written). Before any rule, "
-            + "Write and Append on the right are asked AS THE CALLER (:190 CallerOnRight.CheckRightAsync: WhoAmI under their token, then CallerRecordAccessProbe, OBO RetrievePrincipalAccess); "
+            + "(IpStageChange.cs:177 ParseChange: the stage, the closed reason and the approval columns only; the lifecycle is refused by name); the stored right is read AS THE CALLER "
+            + "through IDataverseUserClient (:187, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404; a stage with no readable lifecycle is 500, nothing written). Before any rule, "
+            + "Write and Append on the right are asked AS THE CALLER (:195 CallerOnRight.CheckRightAsync: WhoAmI under their token, then CallerRecordAccessProbe, OBO RetrievePrincipalAccess); "
             + "once they are held, the same check compares the stored stage, lifecycle and closed reason with the application's read of them (IpKeyFieldChange.StoredStatusRefusalAsync, app-only read by "
             + "primary key that reaches no rule and no answer; a difference is 500, a moved version 409, nothing written). "
-            + "The classification and status checks read the stage, closed-reason and linked records as the caller (:204, OwnedChildWrite.CallerDisplayRecords); every move out of Planned (or from no "
+            + "The classification and status checks read the stage, closed-reason and linked records as the caller (:306, OwnedChildWrite.CallerDisplayRecords); every move out of Planned (or from no "
             + "stage into an active one) reads the filing type's creating-action code as the caller and needs the base date that code names (task 062, owner 2026-12-17; a failed read refuses). "
-            + "Then AppendTo on every row the write names (stage, closed reason, approver) is asked AS THE CALLER (:277 CheckedWrite.CheckLookupsAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync). "
+            + "Task 064 (:208 ReinstatementRequiredAsync, after the caller's Write): a right closed as lapsed is never moved to a stage that does not close, nor to another closed reason when its "
+            + "renewal rows (read app-only, as counted by IpRenewalHistory) show a lapse; an unreadable history is a retryable 503; nothing of the rows reaches the answer. "
+            + "Then AppendTo on every row the write names (stage, closed reason, approver) is asked AS THE CALLER (:254 CheckedWrite.CheckLookupsAsync, CallerWriteAuthorization.CheckCallerMayAppendToAsync). "
             + "Denied, unknown and faulted are one 403 record_creation.denied, told apart in the log by code and ids; an approver the caller cannot name is a 404 that says so. Only then the "
-            + "APPLICATION writes, once: the fixed StageChangeColumns (IGenericEntityService.UpdateIfRowVersionMatchesAsync, :465 WriteStageAsync), conditional on the version read first. The write "
-            + "takes a CheckedWrite, which only the check can construct (IpStageChangeAppWriteGuardTests). A NON-ROUTINE close (:282) passes the same check and takes the same result; approval columns "
-            + "in its body are refused, and the writer identity (Spaarke Ontology Service, DecisionRecordWriter.CommitIpCloseAsync, :733) sends the right's version-conditional update (the fixed "
-            + "NonRoutineCloseColumns, built server-side, BuildCloseUpdate :798) and the Decision Record's create in ONE ExecuteTransaction. Known limit: rights checked before the write can change in between. "
+            + "APPLICATION writes, once: the fixed StageChangeColumns (IGenericEntityService.UpdateIfRowVersionMatchesAsync, :519 WriteStageAsync), conditional on the version read first. The write "
+            + "takes a CheckedWrite, which only the check can construct (IpStageChangeAppWriteGuardTests). A NON-ROUTINE close (:260) passes the same check and takes the same result; approval columns "
+            + "in its body are refused, and the writer identity (Spaarke Ontology Service, DecisionRecordWriter.CommitIpCloseAsync, :795) sends the right's version-conditional update (the fixed "
+            + "NonRoutineCloseColumns, built server-side, BuildCloseUpdate :860) and the Decision Record's create in ONE ExecuteTransaction. Known limit: rights checked before the write can change in between. "
             + "Task 062: after the committed move out of Planned, the creating Action (CONFIRMED) is written app-only as an sprk_event (a fixed body; AppendTo on the right is checked as the caller first, IpCreatingActionRaiser) and handed to the rules engine; a failure never changes this answer."),
+        new HandlerDecision("GET /api/ip/rights/{id:guid}/reinstatement", "PreviewReinstatementAsync", "IDataverseUserClient",
+            new[] { "IpStageChange.PreviewReinstatementAsync" },
+            "spaarke-ip-module-r1 task 064 slice R1a: internal users only (RequireInternalCallerAsync); the date's shape is refused before any I/O; the stored right is read AS THE CALLER through IDataverseUserClient "
+            + "(IpStageChange.Reinstatement.cs:167, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); then the stage change's own check asks Write and Append on it AS THE CALLER "
+            + "(:171 CallerOnRight.CheckRightAsync; denied, unknown and faulted are one 403 record_creation.denied), before the lapse is judged or a renewal is read. The filing type's creating-action code is "
+            + "read AS THE CALLER (:176 BeforeTheRightRefusalAsync) and a date before the one the right starts from is 400. Only then the right's renewal rows "
+            + "are read app-only (RenewalHistoryAsync) and the answer says which period lapsed, its due date, whether it is open and whether design items have rows: facts of the right the caller may "
+            + "change. Writes nothing."),
+        new HandlerDecision("POST /api/ip/rights/{id:guid}/reinstate", "ReinstateAsync", "IDataverseUserClient",
+            new[] { "IpStageChange.ReinstateAsync" },
+            "spaarke-ip-module-r1 task 064 slice R1a: internal users only (RequireInternalCallerAsync); the shape is refused before any I/O (IpStageChange.Reinstatement.cs:204 ParseReinstatement: a closed set of properties); the stored right is read AS THE CALLER "
+            + "through IDataverseUserClient (:208, IpKeyFieldChange.ReadStoredAsync; a 403 or 404 is the one 404); Write and Append on it are asked AS THE CALLER by the stage change's own check (:213 "
+            + "CallerOnRight.CheckRightAsync; one 403 record_creation.denied), before a Decision Record, a rule or a renewal is read. The move is judged by the stage change's own rules as the caller (:268 "
+            + "ResolveMoveAsync, the base-date rule), the office's date is not before the one the right starts from (:283 BeforeTheRightRefusalAsync), and AppendTo on the stage is asked AS THE CALLER (:285 CheckedWrite.CheckLookupsAsync). Then the right's renewal rows are read app-only and the lapsed "
+            + "period must be the one the caller was shown. The one write is the writer identity's (DecisionRecordWriter.CommitIpReinstateAsync): the right's version-conditional update (the fixed "
+            + "NonRoutineCloseColumns, only to an active stage) and the Decision Record's create in ONE ExecuteTransaction; it takes a CheckedWrite, which only the check can construct "
+            + "(IpStageChangeAppWriteGuardTests, IpCloseWriterCallSiteGuardTests). A repeat of a recorded request is answered from its Decision Record, read app-only after the caller's Write is confirmed and "
+            + "used only when IpReinstatementRecord trusts it. Known limit: rights checked before the write can change in between. After the commit the CONFIRMED raise and the reinstatement raise run (neither for a repeat on a right that is Closed again); a "
+            + "failure of either never changes the answer."),
         new HandlerDecision("PATCH /api/ip/rights/{id:guid}/base-date", "ChangeBaseDateAsync", "IDataverseUserClient",
             new[] { "IpBaseDateChange.ApplyAsync" },
             "spaarke-ip-module-r1 B4 (owner rule 2026-12-17; uac-r2 option (b)): the shape is refused before any I/O (IpBaseDateChange.cs:85 ParseChange: sprk_filingdate "

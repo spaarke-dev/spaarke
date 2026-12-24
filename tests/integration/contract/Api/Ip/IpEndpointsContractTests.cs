@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
@@ -14,14 +15,20 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Ip.Engine;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Signals;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+using Sprk.Bff.Api.Tests.Services.Signals;
 using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
@@ -41,7 +48,28 @@ public class IpEndpointsContractTests
     private static readonly Guid Right = Guid.Parse("a0210000-0000-4000-8000-0000000000c1");
     private readonly IpHostFixture _factory;
 
-    public IpEndpointsContractTests(IpHostFixture factory) : base(factory) => _factory = factory;
+    public IpEndpointsContractTests(IpHostFixture factory) : base(factory)
+    {
+        _factory = factory;
+        CallerIs("internal");
+    }
+
+    /// <summary>Who the signed-in caller is, for the shared internal-caller filter: internal unless a test says otherwise.</summary>
+    private void CallerIs(string kind)
+    {
+        var me = Guid.Parse("a0210000-0000-4000-8000-0000000000b1");
+        var callers = new Mock<ICallerSystemUserResolver>(MockBehavior.Strict);
+        callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>())).Returns(() => kind switch
+        {
+            "contact" => Task.FromResult(CallerSystemUserResolution.Unresolved("no-matching-systemuser")),
+            "not known" => Task.FromException<CallerSystemUserResolution>(new TimeoutException("scripted")),
+            _ => Task.FromResult(CallerSystemUserResolution.Resolved(me.ToString("D"))),
+        });
+        var identities = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
+        identities.Setup(i => i.IsExternalAsync(me, It.IsAny<CancellationToken>())).ReturnsAsync(kind == "flagged external");
+        _factory.WhoSlot.Set(callers.Object);
+        _factory.IdentitySlot.Set(identities.Object);
+    }
 
     /// <summary>One BFF host for the class. The caller's client and the application's Dataverse are slots a test sets (a call to one that is not set
     /// throws, so a test that sets neither also shows that nothing was read); the access probe is the host's own unless a test sets one.</summary>
@@ -53,6 +81,10 @@ public class IpEndpointsContractTests
             CallerSlot = SharedHost.CreateSlot<IDataverseUserClient>();
             ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
             AppSlot = SharedHost.CreateSlot<IGenericEntityService>();
+            WhoSlot = SharedHost.CreateSlot<ICallerSystemUserResolver>();
+            IdentitySlot = SharedHost.CreateSlot<ISystemUserIdentityResolver>();
+            RecordsSlot = SharedHost.CreateSlot<DecisionRecordWriter>();
+            GatewaySlot = SharedHost.CreateSlot<IIpRulesEngineGateway>();
         }
 
         public SharedHostFixture SharedHost { get; }
@@ -62,6 +94,16 @@ public class IpEndpointsContractTests
         public Slot<CallerRecordAccessProbe> ProbeSlot { get; }
 
         public Slot<IGenericEntityService> AppSlot { get; }
+
+        public Slot<ICallerSystemUserResolver> WhoSlot { get; }
+
+        public Slot<ISystemUserIdentityResolver> IdentitySlot { get; }
+
+        /// <summary>The Decision Record writer over a test's Dataverse doubles; the host's own unless a test sets one.</summary>
+        public Slot<DecisionRecordWriter> RecordsSlot { get; }
+
+        /// <summary>The rules engine's seam; the host's own unless a test sets one.</summary>
+        internal Slot<IIpRulesEngineGateway> GatewaySlot { get; }
 
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
@@ -75,6 +117,16 @@ public class IpEndpointsContractTests
                 services.AddScoped(_ => CallerSlot.Proxy);
                 services.RemoveAll<IGenericEntityService>();
                 services.AddSingleton(AppSlot.Proxy);
+                services.RemoveAll<ICallerSystemUserResolver>();
+                services.AddSingleton(WhoSlot.Proxy);
+                services.RemoveAll<ISystemUserIdentityResolver>();
+                services.AddSingleton(IdentitySlot.Proxy);
+                var defaultRecords = RegisteredDefault.Of<DecisionRecordWriter>(services);
+                services.RemoveAll<DecisionRecordWriter>();
+                services.AddTransient(sp => RecordsSlot.IsSet ? RecordsSlot.Current : defaultRecords(sp));
+                var defaultGateway = RegisteredDefault.Of<IIpRulesEngineGateway>(services);
+                services.RemoveAll<IIpRulesEngineGateway>();
+                services.AddScoped(sp => GatewaySlot.IsSet ? GatewaySlot.Current : defaultGateway(sp));
             });
         }
     }
@@ -146,6 +198,217 @@ public class IpEndpointsContractTests
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         body.RootElement.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.LifecycleWrittenDirectly);
         body.RootElement.GetProperty("reasonCode").GetString().Should().Be(IpErrorCodes.LifecycleWrittenDirectly);
+    }
+
+    // ── Task 064 slice R1a: the reinstatement and its preview ────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Reinstatement_WithoutAuthentication_Returns401_OnBothRoutes()
+    {
+        var client = _factory.CreateClient();
+
+        (await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement?reinstatedOn=2026-12-01")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new { stageId = Guid.NewGuid() })).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>Both routes are for internal users. No Dataverse slot is set, so a read or a write would be a 500; the requests are complete, so an
+    /// internal caller's would read.</summary>
+    [Theory]
+    [InlineData("contact")]
+    [InlineData("flagged external")]
+    [InlineData("not known")]
+    public async Task Reinstatement_ForACallerWhoIsNotAnInternalUser_Returns403_OnBothRoutes_AndNothingIsReadOrWritten(string caller)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+        var dataverse = new Mock<IDataverseUserClient>(MockBehavior.Strict);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        _factory.CallerSlot.Set(dataverse.Object);
+        _factory.AppSlot.Set(application.Object);
+        CallerIs(caller);
+
+        async Task<(HttpStatusCode Preview, HttpStatusCode Reinstate)> Send() => (
+            (await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement?reinstatedOn=2020-12-01")).StatusCode,
+            (await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new
+            {
+                stageId = Guid.NewGuid(),
+                reinstatedOn = "2020-12-01",
+                fee = "NOT_APPLICABLE",
+                shownLapsedPeriod = (int?)null,
+                rowVersion = "7",
+            })).StatusCode);
+
+        (await Send()).Should().Be((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden));
+        dataverse.Invocations.Should().BeEmpty();
+        application.Invocations.Should().BeEmpty();
+
+        // The control: the same requests from an internal user reach the caller's read of the right, on both routes.
+        CallerIs("internal");
+        var asked = new IpKeyFieldChangeTests.ScriptedCaller();
+        asked.Denied.Add($"sprk_iprights({Right:D})");
+        _factory.CallerSlot.Set(asked);
+        (await Send()).Should().Be((HttpStatusCode.NotFound, HttpStatusCode.NotFound));
+        asked.Reads.Should().HaveCount(2);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("?reinstatedOn=1%20December")]
+    public async Task ReinstatementPreview_WithNoDate_Returns400_BeforeAnythingIsRead(string query)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        await IsReinstatementInvalidAsync(await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement{query}"));
+    }
+
+    [Fact]
+    public async Task Reinstate_WithAPropertyItDoesNotKnow_Returns400_BeforeAnythingIsRead()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        await IsReinstatementInvalidAsync(await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new
+        {
+            stageId = Guid.NewGuid(),
+            reinstatedOn = "2020-01-01",
+            fee = "NOT_APPLICABLE",
+            shownLapsedPeriod = (int?)null,
+            rowVersion = "7",
+            sprk_lifecycle = 659490002,
+        }));
+    }
+
+    private static async Task IsReinstatementInvalidAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        body.RootElement.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.ReinstatementInvalid);
+    }
+
+    /// <summary>The preview over HTTP: the JSON names the form reads, for a lapsed right with one open lapsed period.</summary>
+    [Fact]
+    public async Task ReinstatementPreview_ForALapsedRight_AnswersTheFormsJson()
+    {
+        Guid stage = Guid.NewGuid(), lapsed = Guid.NewGuid(), app = Guid.NewGuid();
+        var caller = new IpKeyFieldChangeTests.ScriptedCaller();
+        caller.Rows[$"sprk_iprights({Right:D})"] = new()
+        {
+            ["sprk_iptype"] = 100000000L,
+            ["_sprk_stageid_value"] = stage.ToString("D"),
+            ["sprk_lifecycle"] = 659490003L,
+            ["_sprk_closedreasonid_value"] = lapsed.ToString("D"),
+            ["sprk_filingdate"] = null,
+            ["versionnumber"] = 7L,
+        };
+        caller.Rows["WhoAmI()"] = new() { ["UserId"] = Guid.NewGuid().ToString("D") };
+        caller.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        caller.Rows[$"sprk_ipclosedreason_refs({lapsed:D})"] = new() { ["sprk_code"] = "LAPSED", ["sprk_nonroutine"] = false, ["sprk_st27state"] = 659490001L };
+        var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
+            NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
+        application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection(
+            [
+                new Microsoft.Xrm.Sdk.Entity("sprk_iprenewal", Spaarke.Dataverse.Ip.IpRenewalRowId.RowIdOf(Right, null, 5))
+                {
+                    ["createdby"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", app),
+                    ["sprk_rightid"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_ipright", Right),
+                    ["sprk_periodnumber"] = 5,
+                    ["sprk_duedate"] = new DateTime(2020, 3, 31),
+                },
+            ]));
+        _factory.CallerSlot.Set(caller);
+        _factory.ProbeSlot.Set(probe.Object);
+        _factory.AppSlot.Set(application.Object);
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        var response = await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement?reinstatedOn=2020-12-01");
+
+        var json = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, json);
+        json.Should().Be("{\"lapsedPeriod\":5,\"lapsedPeriodDueDate\":\"2020-03-31\",\"lapsedPeriodOpen\":true,\"hasDesignItemRows\":false,\"rowVersion\":\"7\"}");
+    }
+
+    /// <summary>The whole reinstatement over HTTP: written in one transaction, and the rules engine is told which record, right and person.</summary>
+    [Fact]
+    public async Task Reinstate_ALapsedRight_Returns204_AndHandsTheRecordTheRightAndThePersonToTheEngine()
+    {
+        const long patent = 100000000, inForce = 659490002, closedLifecycle = 659490003;
+        Guid closed = Guid.NewGuid(), granted = Guid.NewGuid(), lapsed = Guid.NewGuid(), office = Guid.NewGuid(), type = Guid.NewGuid(), family = Guid.NewGuid();
+        Guid person = Guid.NewGuid(), app = Guid.NewGuid();
+        var caller = new IpKeyFieldChangeTests.ScriptedCaller();
+        caller.Rows[$"sprk_iprights({Right:D})"] = new()
+        {
+            ["_sprk_officeid_value"] = office.ToString("D"),
+            ["sprk_iptype"] = patent,
+            ["_sprk_filingtypeid_value"] = type.ToString("D"),
+            ["_sprk_familyid_value"] = family.ToString("D"),
+            ["_sprk_stageid_value"] = closed.ToString("D"),
+            ["sprk_lifecycle"] = closedLifecycle,
+            ["_sprk_closedreasonid_value"] = lapsed.ToString("D"),
+            ["sprk_filingdate"] = "2010-03-01",
+            ["versionnumber"] = 7L,
+        };
+        caller.Rows["WhoAmI()"] = new() { ["UserId"] = person.ToString("D") };
+        caller.Rows["sprk_iprightlinks"] = new() { ["value"] = Array.Empty<object>() };
+        caller.Rows[$"sprk_ipfilingtype_refs({type:D})"] = IpKeyFieldChangeTests.FilingTypeRow("TEST-PAT-UP", requiredFacts: null);
+        caller.Rows[$"sprk_ipfilingtype_refs({type:D})"]["sprk_creatingactioncode"] = IpCreatingActionRaiser.FilingCode;
+        caller.Rows[$"sprk_countryregion_refs({office:D})"] = IpKeyFieldChangeTests.OfficeRow("TT");
+        caller.Rows[$"sprk_ipstage_refs({granted:D})"] = new()
+        {
+            ["sprk_code"] = "GRANTED",
+            ["sprk_iptype"] = patent,
+            ["sprk_lifecycle"] = inForce,
+            ["sprk_st27state"] = 659490000L,
+            ["sprk_st27stage"] = 659490003L,
+        };
+        caller.Rows[$"sprk_ipclosedreason_refs({lapsed:D})"] = new() { ["sprk_code"] = "LAPSED", ["sprk_nonroutine"] = false, ["sprk_st27state"] = 659490001L };
+        var probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Strict, new HttpClient(), new ConfigurationBuilder().Build(),
+            NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+        probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string, Guid)>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AccessRights.Read | AccessRights.Write | AccessRights.Append]);
+        // The application finds no renewal and no earlier record of this reinstatement.
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        IpKeyFieldChangeTests.ApplicationReadsTheStoredStatus(application, caller, Right);
+        application.Setup(a => a.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
+        application.Setup(a => a.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.EntityCollection());
+        var writer = new DecisionRecordWriterTests.Harness();
+        IpReinstatementTests.FiledUnder(writer, Right, family);
+        writer.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ExecuteTransactionResponse());
+        var gateway = new Mock<IIpRulesEngineGateway>(MockBehavior.Strict);
+        gateway.Setup(g => g.RaiseReinstatementAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IpRaiseOutcome.NoEngine);
+        _factory.CallerSlot.Set(caller);
+        _factory.ProbeSlot.Set(probe.Object);
+        _factory.AppSlot.Set(application.Object);
+        _factory.RecordsSlot.Set(IpReinstatementTests.WriterOver(writer));
+        _factory.GatewaySlot.Set(gateway.Object);
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+
+        var response = await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new
+        {
+            stageId = granted,
+            reinstatedOn = "2020-12-01",
+            fee = "NOT_APPLICABLE",
+            shownLapsedPeriod = (int?)null,
+            rowVersion = "7",
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+        var record = IpReinstateDecisionKey.RecordIdOf(Right, "7");
+        writer.Org.Verify(o => o.ExecuteAsync(
+            It.Is<ExecuteTransactionRequest>(t => t.Requests.OfType<CreateRequest>().Single().Target.Id == record), It.IsAny<CancellationToken>()), Times.Once);
+        gateway.Verify(g => g.RaiseReinstatementAsync(record, Right, person, It.IsAny<CancellationToken>()), Times.Once);
+        gateway.VerifyNoOtherCalls();
     }
 
     [Fact]

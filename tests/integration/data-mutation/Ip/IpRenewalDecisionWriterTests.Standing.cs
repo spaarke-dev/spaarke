@@ -161,7 +161,7 @@ public sealed partial class IpRenewalDecisionWriterTests
 
     public static TheoryData<string> BadStandingRecords => new()
     {
-        "created by the BFF identity", "created by a person", "created on someone's behalf", "regarding another right", "another action code",
+        "created by the BFF identity", "created by a person", "created on someone's behalf", "changed by a person", "regarding another right", "another action code",
         "names a person",
     };
 
@@ -177,6 +177,7 @@ public sealed partial class IpRenewalDecisionWriterTests
             case "created by the BFF identity": record["createdby"] = new EntityReference("systemuser", Me); break;
             case "created by a person": record["createdby"] = new EntityReference("systemuser", Person); break;
             case "created on someone's behalf": record["createdonbehalfby"] = new EntityReference("systemuser", Person); break;
+            case "changed by a person": record["modifiedby"] = new EntityReference("systemuser", Person); break;
             case "regarding another right": record[IpRenewalDecisionWriter.RecordRightColumn] = new EntityReference("sprk_ipright", OtherRight); break;
             case "another action code": record["sprk_actioncode"] = "ip-close-abandoned"; break;
             case "names a person": record["sprk_confirmedby"] = new EntityReference("systemuser", Decider); break;
@@ -288,10 +289,12 @@ public sealed partial class IpRenewalDecisionWriterTests
     private bool SweepWouldLapse(Entity row, Entity? record) =>
         Option(row, "sprk_outcome") == IpFactCodes.OutcomeAbandoned
         && record is not null
-        && IpRenewalDecisionRules.StandingRecordProblem(Renewal, null, null, IpRenewalDecisionKey.DoNotRenew, Facts(record), Right, RecordWriter) is null;
+        && IpRenewalDecisionRules.StandingRecordProblem(Renewal, null, null, IpRenewalDecisionKey.DoNotRenew, Facts(record), Right) is null;
 
     private static IpRenewalDecisionRecordFacts Facts(Entity e) => new(
-        e.Id, e.GetAttributeValue<EntityReference>("createdby")?.Id, e.GetAttributeValue<EntityReference>("createdonbehalfby")?.Id,
+        e.Id,
+        e.GetAttributeValue<EntityReference>("createdby")?.Id == RecordWriter && e.GetAttributeValue<EntityReference>("createdonbehalfby") is null
+        && e.GetAttributeValue<EntityReference>("modifiedby")?.Id == RecordWriter && e.GetAttributeValue<EntityReference>("modifiedonbehalfby") is null,
         e.GetAttributeValue<EntityReference>(IpRenewalDecisionWriter.RecordRightColumn)?.Id, e.GetAttributeValue<string>("sprk_actioncode"),
         e.GetAttributeValue<EntityReference>("sprk_confirmedby")?.Id);
 
@@ -451,6 +454,7 @@ public sealed partial class IpRenewalDecisionWriterTests
         public static Entity RecordFor(Guid id, Guid right, string decision, Guid writer) => new(IpRenewalDecisionWriter.RecordTable, id)
         {
             ["createdby"] = new EntityReference("systemuser", writer),
+            ["modifiedby"] = new EntityReference("systemuser", writer),
             [IpRenewalDecisionWriter.RecordRightColumn] = new EntityReference("sprk_ipright", right),
             ["sprk_actioncode"] = IpRenewalDecisionKey.StandingActionCodeOf(decision),
         };
