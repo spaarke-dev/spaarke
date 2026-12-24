@@ -33,7 +33,7 @@
 | DEF-34 | International-number identity keys still office-blind outside WO (PCT/ at national offices, Madrid IR); follows DEF-27 | IP module (before onboarding imports with international-only rights) | #4091 |
 | DEF-33 | Writer-only columns not refused on the chat-confirm update path, platform-wide (IP example: sprk_localfields) | Chat/AI update path owners; uac-r2 | #4076 |
 | DEF-30 | Family push: party-row propagation executor (task 035 D1) | IP module / rules engine R4 (task 037) | #4071 |
-| DEF-31 | Edits outside the BFF child-record update do not mark a right field local (task 035 D2) | uac-r2 + IP forms (DEF-15/DEF-19 class) | #4072 |
+| DEF-31 | Every path that edits a right marks the edited fields local (`IpLocalFieldMarks`); no edit path does yet. **Required before customers use the family push** | uac-r2 + IP forms (DEF-15/DEF-19 class) | #4072 |
 | DEF-32 | Purpose-aware family push has no owning task (task 035 D3) | IP module main session: assign to a task | #4073 |
 | DEF-29 | Spaarke IP User held by a root-BU team at Deep reaches the Secure Record BU; walled IP rows would be natively readable (uac-r2 K1 on task 050). BLOCKS task 031 walls | IP module task 031 + uac-r2: design before build; census shows no IP reach | #4060 |
 | DEF-28 | Office-mail rung follow-ups (task 033): review-UI label, CoreWritableEntities App Settings override, Ambiguous on two-right matter replies, extraction gaps, scale | Communication owners / deployment / IP module | #4058 |
@@ -811,3 +811,7 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 Asked by uac-r2, 2026-12-24, with the shape of the local-field marks. Required before customers use the family push: the value write is conditional on the version the push read; a right that changed in between is not written and is reported. Not needed for DEV.
 
 **Shared UI tests before the merge to master (uac-r2, 2026-12-24):** build `Spaarke.Auth` first (`npm install --legacy-peer-deps`, `npm run build`), then run every file of `Spaarke.UI.Components`; six files need that package. On 2026-12-24 those six pass, 85 of 85.
+
+## DEF-31: restated 2026-12-24 (https://github.com/spaarke-dev/spaarke/issues/4072)
+
+`PATCH /api/v1/child-records/{table}/{id}` does not accept `sprk_ipright` (`ChildRecordEndpoints.RefileTables`), so its marks step runs for a right only once a route for editing rights exists. DEF-31 starts with a list of every server path and screen that edits a right, and ends when each one goes through `IpLocalFieldMarks`, with a test on the route itself and not only on the shared method.
