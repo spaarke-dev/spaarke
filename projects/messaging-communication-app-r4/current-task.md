@@ -8,8 +8,8 @@
 | Field | Value |
 |---|---|
 | **Active task** | **090 project wrap-up**, reopened by the owner 2026-12-24: "we need to complete all of these items" |
-| **Current step** | Client PR from this branch is in CI |
-| **Next action** | Merge the client PR when every check is green (pin the head), then send the deploy request to the release coordinator |
+| **Current step** | Client PR #4643 open and ON HOLD for the owner's decision on #4644 (who is notified of a reply) |
+| **Next action** | On the owner's answer: build #4644 (server, uac-r2 reviews), then merge #4643, then the deploy request. Do not merge #4643 before. |
 
 ## Done
 - Server PR #4640 merged (dd5559c5e9): #4318, #4319, #4421, #4504 part 1, #4505, #4548. uac-r2 has the merge SHA.
@@ -21,7 +21,7 @@
 2. #4504 part 2 after uac-r2's PR merges: work after the answer, and `RestrictedContentOwnerTeamUnresolved` / `CommunicationFilingUnresolved` join the 503 group.
 3. Review uac-r2's PR against the private notes when it sends its head (never copy them into the repo).
 4. #4641 (D23): Read and AppendTo when creating a conversation on a record or messaging a record without one. Send uac-r2 the design line first.
-5. Verify, then file: thread messages may notify nobody but the sender.
+5. #4644 (D24): confirmed in the code and filed.
 6. #3902 closes once ACME has a BFF deploy (owner's go; customer environment). Ask the owner at the end.
 
 Out of scope, not ours: #4236 (external SPA threads).
