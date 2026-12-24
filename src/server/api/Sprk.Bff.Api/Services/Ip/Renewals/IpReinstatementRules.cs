@@ -18,10 +18,16 @@ internal sealed record IpLapsedPeriod(int? Period, DateOnly? DueDate, bool? Stil
 internal static class IpReinstatementRules
 {
     /// <summary>
-    /// THE lapsed period, from the rows without a design item: the highest of (a) a row whose pipeline is Lapsed, (b) an abandoned row that no later
-    /// paid row follows, (c) an open row whose due date is before <paramref name="reinstatedOn"/>. A row that covers several periods counts through
-    /// its last one, for the period and for "later". The due date and <see cref="IpLapsedPeriod.StillOpen"/> are those of the row chosen.
+    /// THE lapsed period, from the rows without a design item: the highest of (a) a row whose pipeline is Lapsed and (b) an abandoned row, each only
+    /// when no later paid row follows it, and (c) an open row whose due date is before <paramref name="reinstatedOn"/>. A row that covers several
+    /// periods counts through its last one, for the period and for "later". The due date and <see cref="IpLapsedPeriod.StillOpen"/> are those of the
+    /// row chosen.
     /// </summary>
+    /// <remarks>
+    /// <para>A row whose pipeline is Lapsed counts through (a) only, also when it has no outcome: (c) would let it count although a later period is paid.
+    /// An open row with any other pipeline counts through (c), whatever is paid later.</para>
+    /// <para><see cref="ShowsALapse"/> differs from this on purpose; see its remarks.</para>
+    /// </remarks>
     internal static IpLapsedPeriod LapsedPeriod(IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable history, DateOnly reinstatedOn)
     {
         ArgumentNullException.ThrowIfNull(history);
@@ -29,9 +35,9 @@ internal static class IpReinstatementRules
         var lastPaid = rows.Where(r => IpFactCodes.IsPaidOutcome(r.Row.Outcome)).Select(r => r.Last).DefaultIfEmpty(0).Max();
 
         var lapsed = rows
-            .Where(r => r.Row.Pipeline == IpRenewalDecisionRules.PipelineLapsed
-                        || (IsAbandoned(r.Row) && lastPaid <= r.Last)
-                        || (IpFactCodes.IsOpenOutcome(r.Row.Outcome) && r.Row.DueDate is { } due && due < reinstatedOn))
+            .Where(r => ((r.Row.Pipeline == IpRenewalDecisionRules.PipelineLapsed || IsAbandoned(r.Row)) && lastPaid <= r.Last)
+                        || (r.Row.Pipeline != IpRenewalDecisionRules.PipelineLapsed
+                            && IpFactCodes.IsOpenOutcome(r.Row.Outcome) && r.Row.DueDate is { } due && due < reinstatedOn))
             .OrderByDescending(r => r.Last).ThenByDescending(r => r.Period)
             .Select(r => r.Row)
             .FirstOrDefault();
@@ -48,6 +54,8 @@ internal static class IpReinstatementRules
     /// date (the grace end, else the due date) has passed at <paramref name="nowUtc"/>. No usable zone, or no date, counts as passed: the stage
     /// route then asks for a reinstatement.
     /// </summary>
+    /// <remarks>This differs from <see cref="LapsedPeriod"/> on purpose, and the two must not be aligned: a row whose pipeline is Lapsed always asks for a
+    /// reinstatement here, also when a later period is paid, because the right did lapse; there, such a row is not the period to reinstate.</remarks>
     internal static bool ShowsALapse(IpRenewalJudgedHistory<IpRenewalDecisionRow>.Readable history, DateTime nowUtc)
     {
         ArgumentNullException.ThrowIfNull(history);

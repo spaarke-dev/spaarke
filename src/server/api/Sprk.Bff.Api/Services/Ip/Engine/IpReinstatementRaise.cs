@@ -2,7 +2,7 @@ namespace Sprk.Bff.Api.Services.Ip.Engine;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 064 slice R1a: tells the rules engine that a right was reinstated, after the transaction committed. Called only by
-/// <c>IpStageChange.ReinstateAsync</c>, for the first request and for a repeat of it (<c>IpCreatingActionWriterGuardTests</c>). It never throws and
+/// <c>IpStageChange.ReinstateAsync</c>, for the first request and for a repeat of it on a right that is not Closed again (<c>IpCreatingActionWriterGuardTests</c>). It never throws and
 /// never changes the answer; it logs one line with ids and a code.
 /// </summary>
 /// <remarks><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="IpCreatingActionRaiser"/>. Extension: it writes and raises a

@@ -171,7 +171,8 @@ public static class IpErrorCodes
     /// its renewals show a lapse. Reinstate it; then close it with the right reason if it must be closed. Nothing was written. 400.</summary>
     public const string ReinstatementRequired = IpRefusalCodes.ReinstatementRequired;
 
-    /// <summary>Task 064: a reinstatement names an unknown property, leaves out a required one or gives a value of the wrong shape. Nothing was written. 400.</summary>
+    /// <summary>Task 064: a reinstatement names an unknown property, leaves out a required one, gives a value of the wrong shape or a date
+    /// that is in the future, before the right started or before the lapsed period was due. Nothing was written. 400.</summary>
     public const string ReinstatementInvalid = IpRefusalCodes.ReinstatementInvalid;
 
     /// <summary>Task 064: a reinstatement is asked for a right that is not closed as lapsed. Nothing was written. 400.</summary>

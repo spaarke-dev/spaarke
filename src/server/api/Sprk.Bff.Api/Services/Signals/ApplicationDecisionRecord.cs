@@ -22,6 +22,11 @@ internal enum ApplicationDecisionRecordAnswer
 
     /// <summary>The last change was made by an identity that is not the application's, or on behalf of someone.</summary>
     ChangedByAnother,
+
+    /// <summary>Not decided, because no BFF identity is configured or none has a user in the environment, and no look-up failed. A reader treats it as
+    /// <see cref="Unavailable"/> and logs <see cref="ApplicationDecisionRecord.NoBffIdentityCode"/>: a retry answers only after the configuration or
+    /// the environment is corrected.</summary>
+    NoBffIdentity,
 }
 
 /// <summary>
@@ -37,14 +42,15 @@ internal enum ApplicationDecisionRecordAnswer
 /// registration's and its managed identity's): their application ids come from the server's configuration
 /// (<see cref="RecordContainerResolver.BffApplicationIdsFrom"/>), never from a request, and each is looked up as a <c>systemuser</c> only when the
 /// answer depends on it.</para>
-/// <para><b>An identity that is not known</b> never makes a record trusted. The creator cannot be looked up, no BFF identity is known, or one of them
-/// could not be looked up and the last change is by nobody known: <see cref="ApplicationDecisionRecordAnswer.Unavailable"/>. An application id that is
-/// not configured, or that has no user in the environment, is not a failed look-up.</para>
+/// <para><b>An identity that is not known</b> never makes a record trusted. The creator cannot be looked up, or a BFF identity could not be looked up
+/// and the last change is by nobody known: <see cref="ApplicationDecisionRecordAnswer.Unavailable"/>. An application id that is not configured, or that
+/// has no user in the environment, is not a failed look-up: when that leaves no BFF identity at all, the answer is
+/// <see cref="ApplicationDecisionRecordAnswer.NoBffIdentity"/>. Neither is an answer about the record.</para>
 /// <para><b>What it rests on.</b> Nobody but the application may hold Write on the table: a role that grants it would make the last-change check the
 /// only protection. A System Administrator can change a record without this check noticing (for example by changing it as one of these identities);
 /// that is accepted for every record of this kind. Enforced by: <c>SignalWriterRoleGuardTests</c> (no role in the source holds Write) and
 /// <c>DecisionRecordUpdateGuardTests</c> (the BFF changes only the owner and the core record columns of a stored record).</para>
-/// <para><b>Logs nothing</b>; the reader logs its own code (ADR-015). Pure apart from the look-ups; no DI registration.</para>
+/// <para><b>Logs nothing</b>; the reader logs its own code, and <see cref="NoBffIdentityCode"/> for that answer (ADR-015: ids and codes). Pure apart from the look-ups; no DI registration.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="WriterCreatedRecord"/>, the creator rule as conditions of a query.
 /// Extension: it has no form for a row that was read, knows no BFF identity, and its many queries must keep selecting by creator only. Cost of doing
 /// nothing: the reinstatement's record, the renewal's record and the rules engine would each keep their own copy, and a family made secure would make
@@ -54,6 +60,9 @@ internal static class ApplicationDecisionRecord
 {
     internal const string ModifiedByColumn = "modifiedby";
     internal const string ModifiedOnBehalfByColumn = "modifiedonbehalfby";
+
+    /// <summary>The one log code every reader uses for <see cref="ApplicationDecisionRecordAnswer.NoBffIdentity"/>.</summary>
+    internal const string NoBffIdentityCode = "application_decision_record.no_bff_identity";
 
     private const string UserTable = "systemuser";
     private const string UserIdColumn = "systemuserid";
@@ -120,7 +129,9 @@ internal static class ApplicationDecisionRecord
             known += user is null ? 0 : 1;
         }
 
-        return failed || known == 0 ? ApplicationDecisionRecordAnswer.Unavailable : ApplicationDecisionRecordAnswer.ChangedByAnother;
+        if (failed)
+            return ApplicationDecisionRecordAnswer.Unavailable;
+        return known == 0 ? ApplicationDecisionRecordAnswer.NoBffIdentity : ApplicationDecisionRecordAnswer.ChangedByAnother;
     }
 
     /// <summary>The one user of <paramref name="applicationId"/>. Looked false: the look-up failed or was not clear. Looked true with no user: the

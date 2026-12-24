@@ -328,6 +328,18 @@ public sealed partial class IpRenewalDecisionWriterTests
             IpRenewalWriteOutcome.Unavailable, Renewal, IpRenewalDecisionRules.UnavailableCode, IpRenewalPeriodStanding.Open));
     }
 
+    /// <summary>Who wrote a record is asked only of one that is about this decision.</summary>
+    [Fact]
+    public async Task AnotherRenewalsRecord_ThatCannotBeChecked_DoesNotMakeTheAnswerUnavailable()
+    {
+        var record = await WrittenStandingAbandon();
+        AnotherRecord(record, IpRenewalRowId.RowIdOf(Right, null, 5));
+        _records.Values.Single(r => r.Id != record.Id)["modifiedby"] = new EntityReference("systemuser", Me);
+        _bffLookUpFault = new TimeoutException("scripted");
+
+        (await Standing()).PeriodStanding.Should().Be(IpRenewalPeriodStanding.StandingAbandoned);
+    }
+
     [Fact]
     public async Task AFaultInTheRecordQuery_IsUnavailable_Open()
     {

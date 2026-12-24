@@ -80,6 +80,11 @@ public sealed partial class IpReinstatementTests
     private readonly Dictionary<Guid, Guid> _bffUsers = new() { [Guid.NewGuid()] = App, [Guid.NewGuid()] = Guid.NewGuid() };
     private int _confirmedRaises;
 
+    /// <summary>The BFF's application ids are configured, and the environment has no user for either.</summary>
+    private bool _bffUsersAreAbsent;
+
+    private readonly IpCreatingActionRaiseTests.ListLogger<IpReinstatementTests> _log = new();
+
     private Dictionary<string, object?> StoredRight => _caller.Rows[$"sprk_iprights({RightId:D})"];
 
     public IpReinstatementTests()
@@ -193,6 +198,7 @@ public sealed partial class IpReinstatementTests
         return query.EntityName switch
         {
             "sprk_iprenewal" => QueriedColumns.Of(query, new EntityCollection(_renewals)),
+            "systemuser" when _bffUsersAreAbsent => new EntityCollection(),
             "systemuser" => QueriedColumns.Of(query, new EntityCollection(
                 _bffUsers.Where(u => u.Key.Equals(query.Criteria.Conditions.Single(c => c.AttributeName == "applicationid").Values.Single()))
                     .Select(u => new Entity("systemuser", u.Value)).ToList())),
@@ -287,7 +293,7 @@ public sealed partial class IpReinstatementTests
 
     private Task<IResult> Reinstate(Dictionary<string, object?>? body = null, bool wired = true) =>
         IpStageChange.ReinstateAsync(RightId, JsonSerializer.SerializeToElement(body ?? Body()), _caller, _appOnly.Object,
-            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), NullLogger.Instance, "trace-064", CancellationToken.None,
+            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-064", CancellationToken.None,
             new FakeTimeProvider(Now), wired ? _writer : null, Confirmed, () => _gateway.Object,
             _bffUsers.Keys.ToHashSet());
 
@@ -397,6 +403,127 @@ public sealed partial class IpReinstatementTests
     {
         _faultedTable = "sprk_iprenewal";
         Problem(await Preview(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.RenewalHistoryUnreadable);
+    }
+
+    // =====================================================================================
+    // The earliest date of the office's decision: one rule for the preview and the reinstatement
+    // =====================================================================================
+
+    /// <summary>A date the right does not have sets no bound, and the date its filing type does not run from never counts.</summary>
+    [Theory]
+    [InlineData(IpCreatingActionRaiser.FilingCode, "2026-12-01", null, null)] // the same day
+    [InlineData(IpCreatingActionRaiser.FilingCode, "2026-12-02", null, "filing date")]
+    [InlineData(IpCreatingActionRaiser.FilingCode, "2020-03-01", "2026-12-02", null)]
+    [InlineData(IpCreatingActionRaiser.NationalPhaseEntryCode, "2020-03-01", "2026-12-01", null)]
+    [InlineData(IpCreatingActionRaiser.NationalPhaseEntryCode, "2020-03-01", "2026-12-02", "national-phase entry date")]
+    [InlineData(IpCreatingActionRaiser.NationalPhaseEntryCode, "2026-12-02", "2020-03-01", null)]
+    [InlineData(IpCreatingActionRaiser.NoActionSentinel, "2026-12-02", null, "filing date")]
+    [InlineData(IpCreatingActionRaiser.NoActionSentinel, null, "2026-12-02", null)]
+    public async Task ADecisionBeforeTheDateTheRightStartsFrom_IsRefused_BeforeTheHistoryIsRead(
+        string code, string? filing, string? entry, string? refusedFor)
+    {
+        Renewal(5);
+        _caller.Rows[$"sprk_ipfilingtype_refs({FilingType:D})"]["sprk_creatingactioncode"] = code;
+        StoredRight["sprk_filingdate"] = filing;
+        StoredRight["sprk_nationalphaseentrydate"] = entry;
+
+        var preview = await Preview();
+        if (refusedFor is null)
+        {
+            preview.Should().BeOfType<Ok<IpStageChange.ReinstatementPreview>>();
+            Done(await Reinstate());
+            return;
+        }
+
+        foreach (var refused in new[] { preview, await Reinstate() })
+        {
+            Problem(refused, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid)
+                .ProblemDetails.Detail.Should().Be($"'reinstatedOn' cannot be before the right's {refusedFor}.");
+        }
+
+        _applicationQueries.Should().NotContain("sprk_iprenewal");
+        NothingWrittenOrRaised();
+    }
+
+    [Fact]
+    public async Task ThePreview_OfARightWithoutTheDateItNeeds_SetsNoBound()
+    {
+        Renewal(5);
+        StoredRight["sprk_filingdate"] = null;
+
+        (await Preview()).Should().BeOfType<Ok<IpStageChange.ReinstatementPreview>>();
+    }
+
+    [Theory]
+    [InlineData("the filing type")]
+    [InlineData("the date")]
+    [InlineData("a date that was not answered")]
+    public async Task WhenTheRightsDateCannotBeRead_NothingIsAnswered(string what)
+    {
+        Renewal(5);
+        switch (what)
+        {
+            case "the filing type": _caller.Faulted.Add($"sprk_ipfilingtype_refs({FilingType:D})"); break;
+            case "the date": StoredRight["sprk_filingdate"] = "1 March 2020"; break;
+            default: StoredRight.Remove("sprk_filingdate"); break;
+        }
+
+        Problem(await Preview(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed);
+        (await Reinstate()).Should().BeOfType<ProblemHttpResult>();
+        _applicationQueries.Should().NotContain("sprk_iprenewal");
+        NothingWrittenOrRaised();
+    }
+
+    [Theory]
+    [InlineData("2026-12-02", true)]
+    [InlineData("2026-12-01", false)] // the same day
+    [InlineData(null, false)]         // a row without a due date sets no bound
+    public async Task ADecisionBeforeTheLapsedPeriodWasDue_IsRefused(string? due, bool refused)
+    {
+        var row = Renewal(5, pipeline: IpRenewalDecisionRules.PipelineLapsed);
+        if (due is null)
+            row.Attributes.Remove("sprk_duedate");
+        else
+            row["sprk_duedate"] = Date(due);
+
+        var preview = await Preview();
+        if (!refused)
+        {
+            preview.Should().BeOfType<Ok<IpStageChange.ReinstatementPreview>>().Which.Value!.LapsedPeriod.Should().Be(5);
+            Done(await Reinstate());
+            return;
+        }
+
+        foreach (var answer in new[] { preview, await Reinstate() })
+        {
+            Problem(answer, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid)
+                .ProblemDetails.Detail.Should().Be("'reinstatedOn' cannot be before the due date of the lapsed renewal period.");
+        }
+
+        NothingWrittenOrRaised();
+    }
+
+    [Fact]
+    public async Task ALapsedRowWithALaterPaidPeriod_SetsNoBound()
+    {
+        Renewal(5, due: "2026-12-02", pipeline: IpRenewalDecisionRules.PipelineLapsed);
+        Renewal(6, IpFactCodes.OutcomePaid, due: "2027-12-02");
+
+        (await Preview()).Should().BeOfType<Ok<IpStageChange.ReinstatementPreview>>().Which.Value!.LapsedPeriod.Should().BeNull();
+        Done(await Reinstate(Body(("shownLapsedPeriod", null))));
+    }
+
+    [Fact]
+    public async Task ARepeat_IsDecidedByItsRecord_BeforeTheRightsDates()
+    {
+        var row = Renewal(5);
+        Done(await Reinstate());
+        StoredRight["sprk_filingdate"] = "2026-12-05";
+        row["sprk_duedate"] = Date("2026-12-05");
+        row["sprk_pipeline"] = new OptionSetValue((int)IpRenewalDecisionRules.PipelineLapsed);
+
+        Done(await Reinstate());
+        _raises.Should().HaveCount(2);
     }
 
     // =====================================================================================
@@ -692,6 +819,37 @@ public sealed partial class IpReinstatementTests
         NoOtherWriteOrRaise();
     }
 
+    /// <summary>After a failed transaction it is not known whether it committed; after any other refusal nothing was sent or Dataverse took nothing.</summary>
+    [Theory]
+    [InlineData("the transaction fails", false)]
+    [InlineData("the transaction times out", false)]
+    [InlineData("Dataverse refuses for lack of a privilege", true)]
+    [InlineData("the record's owner is refused", true)]
+    public async Task AFailedReinstatement_SaysThatNothingWasChanged_OnlyWhenThatIsKnown(string what, bool known)
+    {
+        Renewal(5);
+        switch (what)
+        {
+            case "the transaction fails": TransactionFaults(Generic); break;
+            case "the transaction times out":
+                _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("scripted"));
+                break;
+            case "Dataverse refuses for lack of a privilege": TransactionFaults(unchecked((int)0x80040220)); break;
+            default:
+                _h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(RecordOwnerResolution.Refused(RecordOwnerRefusal.SecureOwnerTeamUnresolved, "scripted"));
+                break;
+        }
+
+        var detail = Problem(await Reinstate(), StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed).ProblemDetails.Detail;
+
+        if (known)
+            detail.Should().Contain("nothing was changed").And.NotContain("could not be confirmed");
+        else
+            detail.Should().Contain("could not be confirmed").And.NotContain("nothing was changed");
+        NoOtherWriteOrRaise();
+    }
+
     [Fact]
     public async Task ARightThatChangesBeforeTheWrite_IsAConflict_AndNothingIsRaised()
     {
@@ -730,6 +888,24 @@ public sealed partial class IpReinstatementTests
         _records.Should().ContainSingle();
         _raises.Should().HaveCount(2).And.OnlyContain(r => r.Equals(_raises[0]));
         _confirmedRaises.Should().Be(2);
+    }
+
+    /// <summary>A repeat on a right that is still active raises both (<see cref="TheSameRequestAgain_AfterTheFirstMovedTheRightsVersion_IsSuccess_WritesNoSecondRecord_AndRaisesAgain"/>).</summary>
+    [Theory]
+    [InlineData("LAPSED")]
+    [InlineData("ABANDONED")]
+    public async Task ARepeat_OnARightThatIsClosedAgain_IsSuccess_AndRaisesNothing(string reason)
+    {
+        Renewal(5);
+        Done(await Reinstate());
+        _raises.Clear();
+        _confirmedRaises = 0;
+        StoreRight(ClosedStage, Closed, reason == "LAPSED" ? Lapsed : Abandoned, version: 20);
+
+        Done(await Reinstate());
+
+        _transactions.Should().ContainSingle();
+        NoOtherWriteOrRaise();
     }
 
     public static TheoryData<string, string> OtherAnswers() => new()
@@ -861,6 +1037,35 @@ public sealed partial class IpReinstatementTests
 
         Problem(await Reinstate(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable);
         NoOtherWriteOrRaise();
+    }
+
+    /// <summary>No BFF identity in the configuration or the environment has a log code of its own, once; a look-up that failed does not carry it. The
+    /// answer is the same for all three.</summary>
+    [Theory]
+    [InlineData("none is configured", 1)]
+    [InlineData("none has a user in the environment", 1)]
+    [InlineData("the look-up fails", 0)]
+    public async Task ARepeat_WhenNoBffIdentityIsKnown_LogsItsOwnCodeOnce(string why, int times)
+    {
+        Renewal(5);
+        Done(await Reinstate());
+        _raises.Clear();
+        _confirmedRaises = 0;
+        _log.Entries.Clear();
+        _records.Single()["modifiedby"] = new EntityReference("systemuser", App);
+        switch (why)
+        {
+            case "none is configured": _bffUsers.Clear(); break;
+            case "none has a user in the environment": _bffUsersAreAbsent = true; break;
+            default: _faultedTable = "systemuser"; break;
+        }
+
+        Problem(await Reinstate(), StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable);
+
+        NoOtherWriteOrRaise();
+        var logged = _log.Entries.Where(e => e.Message.Contains("application_decision_record.no_bff_identity")).ToList();
+        logged.Should().HaveCount(times);
+        logged.Count(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Error && e.Message.Contains(_records.Single().Id.ToString("D"))).Should().Be(times);
     }
 
     [Fact]

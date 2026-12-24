@@ -129,8 +129,10 @@ internal abstract record IpReinstatementTrust
     /// <summary>The record is not to be used, and why (one of the codes of <see cref="IpReinstatementRecord"/>).</summary>
     internal sealed record NotTrusted(string Code) : IpReinstatementTrust;
 
-    /// <summary>The record could not be read now; a retry may answer.</summary>
-    internal sealed record Unavailable : IpReinstatementTrust;
+    /// <summary>The record could not be read or checked now: not used.</summary>
+    /// <param name="LogCode">What the reader logs when the reason is the server's configuration (<see cref="ApplicationDecisionRecord.NoBffIdentityCode"/>);
+    /// null for a read or a look-up that failed.</param>
+    internal sealed record Unavailable(string? LogCode = null) : IpReinstatementTrust;
 }
 
 /// <summary>
@@ -206,6 +208,7 @@ internal static class IpReinstatementRecord
             ApplicationDecisionRecordAnswer.OtherCreator => new IpReinstatementTrust.NotTrusted(NotTheWriterCode),
             ApplicationDecisionRecordAnswer.CreatedOnBehalf => new IpReinstatementTrust.NotTrusted(OnBehalfCode),
             ApplicationDecisionRecordAnswer.ChangedByAnother => new IpReinstatementTrust.NotTrusted(ChangedCode),
+            ApplicationDecisionRecordAnswer.NoBffIdentity => new IpReinstatementTrust.Unavailable(ApplicationDecisionRecord.NoBffIdentityCode),
             _ => new IpReinstatementTrust.Unavailable(),
         };
     }
