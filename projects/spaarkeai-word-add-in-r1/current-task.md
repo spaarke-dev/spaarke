@@ -9,7 +9,7 @@
 | **Task** | none active. 167 is merged (#4569, d963bf9500, 2026-12-23) |
 | **Step** | - |
 | **Status** | waiting for the owner |
-| **Next Action** | Ask for the owner's go to deploy 167 (and 166 step 2) to dev through the release coordinator; after it is live, a separate go to time a save and a Change |
+| **Next Action** | Build 98 (35ec5014ab) is being deployed to dev by the release coordinator. Owner said "Yes time it" (2026-12-23): after the coordinator's LIVE notice, run `python timeit98.py pick.py --go` once from the session scratchpad (one test email, three Changes, ends on MAT-000122), then record the results in `notes/164-166-slow-save-and-change.md`. No test saves before the notice |
 
 ### Critical Context
 167: the Outlook save no longer waits for the AI classification; the background job adds the labels. Expected about 3.4 s faster (estimate from one save).
