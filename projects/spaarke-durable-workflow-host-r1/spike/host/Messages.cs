@@ -14,6 +14,7 @@ public sealed record StartRun(Guid RunId, string Workflow, IReadOnlyList<StepDef
 public sealed record StepMessage(Guid RunId, string Workflow, string Step, string? Branch, int Attempt, IReadOnlyList<NotCompleted>? NotCompleted = null)
 {
     /// <summary>The queue's duplicate-detection key: the same dispatch sent twice is one message.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public string MessageId => $"{RunId:N}:{Step}:{Branch}:{Attempt}";
 }
 

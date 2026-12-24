@@ -30,12 +30,18 @@ jobs:
       # The in-process engine is for local runs: on this 2-core machine it is too slow to reach the caps the test asks for.
       - name: Emulator tests, with a killed host
         run: bash projects/spaarke-durable-workflow-host-r1/spike/tests/run.sh Emulator
-      - name: Control, the long-downtime test must fail without its fix
+      - name: Controls, two tests must fail without their fix
         run: |
           cd projects/spaarke-durable-workflow-host-r1/spike
-          sed -i 's/LateTimer = TimeSpan.FromSeconds(5)/LateTimer = TimeSpan.FromDays(5)/' host/RunOrchestrator.cs
-          grep -q 'FromDays(5)' host/RunOrchestrator.cs
-          if bash tests/run.sh Emulator 'FullyQualifiedName~KillTests'; then echo 'CONTROL DID NOT FIRE'; exit 1; fi
+          control() { # file, text, replacement, test
+            cp "host/$1" /tmp/saved && sed -i "s/$2/$3/" "host/$1" && ! cmp -s "host/$1" /tmp/saved || { echo "CONTROL $4 changed nothing"; exit 1; }
+            if bash tests/run.sh Emulator "FullyQualifiedName~$4"; then echo "CONTROL $4 DID NOT FIRE"; bad=1; else echo "CONTROL $4 fired"; fi
+            cp /tmp/saved "host/$1"
+          }
+          bad=0
+          control RunOrchestrator.cs 'LateTimer = TimeSpan.FromSeconds(5)' 'LateTimer = TimeSpan.FromDays(5)' KillTests
+          control Program.cs 'signal.Kind == SignalKind.Cancel && await' 'false \&\& await' A_cancel_that
+          exit $bad
       - name: Emulator log
         if: failure()
         run: docker logs dts --tail 100
