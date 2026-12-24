@@ -42,7 +42,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 - 2026-12-07 — Run arguments on the run-start API and `sprk_inputcontextjson`; "on behalf of" a server-set column; index retry via `RagIndexingJobHandler` + `IScheduledJob` sweep — `notes/decisions.md#reuse`.
 - 2026-12-12 — Task 051 closed without a change: the Assistant's `dataverse.search_data` (Dataverse Search) and Copilot's records index are different engines, not a duplicate — `notes/decisions.md#task-051`.
 - 2026-12-12 — Task 052 closed without a change: the Assistant's briefing (portfolio metrics) and Copilot's (activity digest) answer different questions — `notes/decisions.md#task-052`.
-- 2026-12-23 — Architecture text approved: one Spaarke agent, specialists as server workflow steps, the server writes the first full draft, patents second — `notes/decisions.md#agent-architecture`. The Durable Task host is its own project (`spaarke-durable-workflow-host-r1`); building it is not approved — `notes/decisions.md#durable-host`.
+- 2026-12-23 — Architecture text approved: one Spaarke agent, specialists as server workflow steps, the server writes the first full draft, patents second — `notes/decisions.md#agent-architecture`. The Durable Task host is its own project (`spaarke-durable-workflow-host-r1`, #4582), first workflow bulk document review; neither its trial nor building it is approved — `notes/decisions.md#durable-host`.
 - Never enable auto-merge. Never `git stash`. Remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`.
 
 ## 4. Coordination

@@ -1,6 +1,6 @@
 # Spaarke Durable Workflow Host R1 — Design (draft for the owner)
 
-> **Status:** v0.2, 2026-12-23. Draft. The owner decided that the host is its own project, this one. Nothing is approved to build, and the project is not registered on the board yet.
+> **Status:** v0.3, 2026-12-23. The owner decided that the host is its own project, this one, and that bulk document review is its first workflow. Registered as issue #4582. Nothing is approved to build. Trial plan: [`notes/spike-plan.md`](notes/spike-plan.md).
 > **Written by:** `spaarke-ai-platform-consolidation-r1`, at the owner's request ("let's get this project defined and ensure coordinated with the rules-engine-r1 project").
 > **Governing rules:** ADR-052 (two durable hosts, one contract), [`SPAARKE-AI-PLATFORM-MODEL.md`](../../docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md) §0.2.
 
@@ -49,11 +49,11 @@ Rules engine builds and previews stay in their own job. **The rules engine is no
 5. **Identity:** app-only, reusing the environment's managed identity. No user token leaves the BFF. Acting for a user follows ADR-028 and needs security sign-off.
 6. **Off by default,** behind a kill switch, until a customer needs it.
 
-**To settle in the spike:** Durable Functions or the Durable Task SDK in a container. A container may suit us better, because Container Apps is already in use for the document engines.
+**Host to try first:** the Durable Task SDK in a container app; reasons and fallback in the trial plan §3.
 
 ## 6. When to build
 
-**Recommendation: approve this definition and run the spike when the first workflow is chosen. Do not deploy a host before then.** It adds one more service to deploy, monitor and pay for in every customer environment.
+**The first workflow is chosen, so the trial is next, once the owner approves its plan.** Do not deploy a host to customers before the trial's results: it adds one more service to deploy, monitor and pay for in every customer environment.
 
 Build starts when one of these is true:
 - the owner approves a workflow that needs parallel AI steps;
@@ -62,7 +62,7 @@ Build starts when one of these is true:
 
 | Candidate first user | Fit | Note |
 |---|---|---|
-| Data-room or bulk document review | Strong | The clearest case; no project owns it yet |
+| Data-room or bulk document review | Strong | **Chosen by the owner, 2026-12-23.** This project owns it |
 | Key-term compare across many agreements (contracts-r2 task 022) | Medium | Planned on the BFF runner. Moves only if large sets are too slow there |
 | Prior-art analysis (patents project) | Medium | First version runs in order, over a short list of references |
 | Rules engine docket build and impact preview | None | Decided: Container Apps Job |
@@ -71,9 +71,9 @@ Build starts when one of these is true:
 
 | Phase | Work | Gate |
 |---|---|---|
-| 0. Spike | One NDA-shaped and one parallel workflow on dev; measure time per step, throughput at about 1,000 runs, Dataverse writes, cost per environment, recovery after a crash | Owner approves the Durable Task Scheduler resource (ADR-052) |
+| 0. Trial | Step A without Azure, then Step B on dev: one NDA-shaped and one parallel workflow; time per step, throughput at about 1,000 runs, Dataverse writes, cost, recovery after a crash ([plan](notes/spike-plan.md)) | Owner approves the plan for Step A, and the Azure resources for Step B (ADR-052) |
 | 1. Host | Deployable, infrastructure, identity, monitoring, provisioning step, step dispatch and return, parallel limits | Owner decision on spike results; ADR-028 sign-off |
-| 2. First workflow | The chosen workflow, with a parity test against the contract | Its own acceptance tests |
+| 2. First workflow | Bulk document review, from its own spec, with a parity test against the contract | Its own acceptance tests |
 
 ## 8. Coordination
 
@@ -106,4 +106,16 @@ The data and progress rules are good defaults for every workflow on this host.
 ## 10. Questions for the owner
 
 1. **Answered 2026-12-23:** the host is its own project, taken over from the rules engine ("Its own project").
-2. Which workflow is the first user? Recommendation: bulk document review.
+2. **Answered 2026-12-23:** the first workflow is bulk document review ("Bulk Document review").
+3. **Open:** may Step A of the trial start? It needs no Azure resource and no AI spend.
+
+## 11. Hot-path declaration
+
+<hot-path-declaration>
+  <bff>Y — a step handler, a dedicated queue and a contract change, from Step B on</bff>
+  <spaarkeai>N — not until the product spec for bulk review</spaarkeai>
+  <ci-workflows>Y — an emulator test job on the trial branch in Step A; not merged</ci-workflows>
+  <skill-directives>N</skill-directives>
+</hot-path-declaration>
+
+**BFF placement:** orchestration is outside the BFF (ADR-052 F5, F2). The step handlers are inside it because they need its document, AI and access code (B1, B2).
