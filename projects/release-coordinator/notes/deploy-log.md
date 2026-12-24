@@ -23,6 +23,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Watch 03:54:09Z to 04:24:10Z: PASS.** 50 requests, no 5xx, no exceptions, no job failures, no refused ownership, no `[RULES-` codes, no unread external flags, no missing registrations, no trace of the switched-off jobs, no 403. SECURE-CENSUS count as in builds 97 and 98. Health 200/200 afterwards. **Very light traffic:** no finance, family read, reminder, decision plan, filing, share or intake engine request came in, so those paths are unproven on this build.
 - **Peers' checks (their reports):**
   - contracts-r2: PASS, read-only, same results as on 98. Profile routes 401/200/404 as expected; MCP tool list 31 tools. Not checked: tool calls, profile writes, a non-admin caller, contract reviews (off).
+  - ebilling: import side PASS in the browser (rates per version, publishing without rates blocked, a faulty workbook refused with its position, two valid imports, stored rates of the first match). Not checked, needs the owner's yes because it cannot be undone: publishing rates, deleting a draft, publishing the version. Three small display faults, ebilling files them.
 - **`sprk_procedurespage` from the same commit: LIVE 04:28:46Z,** 1,331,087 bytes, sha256 `3f904e2f…db2272` = the build. Rollback `sprk_procedurespage-20261216T040501Z.html` (only together with build 98 or as a page fix). Next: ebilling's browser check, then the page again with #4583.
 - **Rollback target:** build 98 `35ec5014ab`, snapshot `deploy/rollback/wwwroot-20261224T030605Z` in this worktree.
 
