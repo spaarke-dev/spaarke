@@ -101,7 +101,7 @@ Same job, but the re-stamp and the whole walk also move for ordinary moves. A pe
 
 **uac-r2 (answered 2026-12-24):** (1) one removal was missed; conditions 4 and 5 cover it. (2) Yes, the job may act for nobody. (3) Not called safe yet; the build must show it with the tests above. (4) B is out.
 
-**Owner (open):** the region is settled: only dev is far away. Recommended: do not build A now. First time one save and one Change on Acme (needs the owner's go: it writes test records there), then decide against a real customer time.
+**Owner:** the region is settled: only dev is far away. Recommended: do not build A now. The owner approved timing one save and one Change on Acme on 2026-12-24. Not run yet: Acme's last server swap was 2026-12-17 18:40Z, before the speed fixes (#4462, #4488, #4515, #4569) were merged, so its times would not show the current code. Time it after Acme's next update, then decide about A.
 
 ## Limits of this design
 
