@@ -71,7 +71,7 @@ public static class MappingSourcePrecedence
     /// <param name="explicitTable">The caller's named source table, if any.</param>
     /// <param name="explicitRecordId">The caller's named source id, if any.</param>
     /// <param name="row">The row's columns: lookups as <see cref="EntityReference"/>, the pair id as text.</param>
-    /// <param name="parents">The distinct records the row's lookups file it under (citations left out).</param>
+    /// <param name="parents">The distinct records the row's lookups file it under (citations and Secure-only lookups left out).</param>
     /// <param name="recordType">The answer for <see cref="RecordTypeToRead"/>'s id; null when it was not read. Needed and not read is
     /// <see cref="MappingSourceAnswerKind.Undecided"/>.</param>
     public static MappingSourceAnswer Decide(
