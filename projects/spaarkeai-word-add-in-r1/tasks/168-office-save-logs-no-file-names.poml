@@ -3,7 +3,7 @@
   <metadata>
     <title>No file names in the logs of an Office save</title>
     <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-24)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <model-tier>opus</model-tier>
     <effort>high</effort>
@@ -16,5 +16,6 @@
     <criterion>Negative: what the user is shown and what is stored does not change; the name-collision message still names the file.</criterion>
     <criterion>An ArchTest refuses file-name placeholders in the Office save code, with must-fire and must-not-fire controls.</criterion>
   </acceptance-criteria>
-  <notes>Owner 2026-12-24: "Yes remove them". Out of scope and reported to the owner: the shared indexing and text-extraction steps still log names.</notes>
+  <notes>Owner 2026-12-24: "Yes remove them". Done in PR #4608 (merge 5663dfd408); not deployed yet. The review found four gaps, all fixed. Also removed: email subject, To Do and quick-create names, and the names in PostUploadIndexingEnqueuer. Remaining shared indexing and extraction logs: #3465.
+rework: fix-round-1 task 168</notes>
 </task>
