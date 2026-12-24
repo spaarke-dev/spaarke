@@ -1542,6 +1542,8 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.RecordCreation.RecordCreationService::CreateAsync"] =
             "Creates only (step 11, a fresh Guid upserted; an isolated root too): a link set in a create can only HIDE the new " +
             "row (D7 narrows, never widens), and no existing document is re-pointed or un-linked.",
+        ["Sprk.Bff.Api.Services.Communication.IncomingAssociationResolver::AddDeferredClassificationAsync"] =
+            "Writes sprk_communication only: one literal key, sprk_associationprovenance (spaarkeai-word-add-in-r1 task 167); no document column.",
         ["Sprk.Bff.Api.Services.Communication.EmailArchiveCommunicationLinkSweepJob::LinkAsync"] =
             "the BFF's own typed link writer: sets a NULL sprk_relatedcommunication to the exactly-one communication whose " +
             "internet message id ordinal-equals the document's recorded key; never clears or re-points; conditional on row " +
