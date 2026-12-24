@@ -22,6 +22,7 @@
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
+| DEF-54 | A family push writes a value to a right only when the right has not changed since it was checked | IP module; decide and build before customers use the family push | #4600 |
 | DEF-47 | Record a renewal period as Not payable or Cancelled | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4475 |
 | DEF-48 | IP writes other than stage, base date and key fields: say when a change could not be confirmed; own answer on a read timeout; one approver on a create at every stage | IP module. Before the first customer | #4491 |
 | DEF-40 | Native writes to sprk_ipright bypass the BFF's stage, key-field and base-date rules (dateless slice review) | IP module; uac-r2 reviews (c) with two Opus passes. Blocks the module merge | #4405 |
@@ -804,3 +805,9 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - **Required:** the recorded close answers an unknown outcome with its own code, as the reinstatement does, and says that nothing was changed when the writer cannot be reached before anything is sent.
 - **Text:** the class comment of `IpLookupEndpoints` on `inventor-matches` (a POST with a body); the log tag of the shared internal-caller filter.
 - **When:** with the next change to each file. Nothing that is written changes.
+
+## DEF-54: the push's value write on the row version, for rights (https://github.com/spaarke-dev/spaarke/issues/4600)
+
+Asked by uac-r2, 2026-12-24, with the shape of the local-field marks. Required before customers use the family push: the value write is conditional on the version the push read; a right that changed in between is not written and is reported. Not needed for DEV.
+
+**Shared UI tests before the merge to master (uac-r2, 2026-12-24):** build `Spaarke.Auth` first (`npm install --legacy-peer-deps`, `npm run build`), then run every file of `Spaarke.UI.Components`; six files need that package. On 2026-12-24 those six pass, 85 of 85.
