@@ -1,16 +1,16 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-24 ~01:10Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-24 ~01:40Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing is deploying. Waiting for #4397 to merge (see its section) |
-| **Next action** | 1. When contracts-r2 sends the merge SHA of #4397: release the holds, then "Then: the BFF deploy" below |
+| **Active** | Dev BFF deploy of master `35ec5014ab` (merge of #4397) in preparation. **Not deployed yet.** Worktree `C:\wtbffe-35ec5014`; snapshot of build 97 into this worktree's `deploy/rollback/` |
+| **Next action** | 1. Collect: master CI run 51482362215 green (Router); uac-r2 AGREE on `35ec5014ab`; OKs (table below). 2. ebilling schema `-Verify` and `Set-DocumentModifiedByPersonSchema.ps1 -Verify` from the worktree. 3. Deploy, read back, 30-minute watch, log, notices |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
-| **Cleanup** | Remove `C:\wtpcf-31c3b40c` with `Remove-WorktreeSafe.ps1` if it is still there |
+| **Cleanup** | None |
 | **Uncommitted** | None |
 
 Panel rollback: see the deploy log.
@@ -23,7 +23,7 @@ Panel rollback: see the deploy log.
 
 ## Owner decisions in force
 
-- Dev BFF deploys are on hold until #4397 is on master, then master is deployed. No branch candidates.
+- Dev BFF: #4397 is on master, so the hold is met; deploy master only, no branch candidates.
 - Restore points: standing rule 10 in `CLAUDE.md`.
 
 ## Live on dev
@@ -39,22 +39,25 @@ Panel rollback: see the deploy log.
 
 ## Waiting for the first master BFF build
 
-#4540 (uac-r2), #4507 (data onboarding), #4515 (word-add-in), #4463 #4450 #4534 #4550 (intake), #4480 #4535 #4513 (rules engine), #4549 (messaging), #4568 `1e60f7f28e` and #4572 `d10f535eb7` (field-mapping). Pages for #4534 and #4549 are already live.
+#4540 (uac-r2), #4507 (data onboarding), #4515 (word-add-in), #4463 #4450 #4534 #4550 (intake), #4480 #4535 #4513 (rules engine), #4549 (messaging), #4568 `1e60f7f28e` and #4572 `d10f535eb7` (field-mapping), #4569 (word-add-in), #4397 (contracts-r2). Pages for #4534 and #4549 are already live.
 Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control plane), #4499 (workflow file only).
 
-## #4397 (contracts-r2) and the merge order
+## OKs for `35ec5014ab` (asked 2026-12-24 ~01:35Z)
 
-- 2026-12-24 00:50Z: #4572 changed two files #4397 also changes. contracts-r2 (`local_4b9e6f54-af11-4f41-854e-60f66968649b`) reports the combined tree with master `d10f535eb7` builds and passes the three guard classes (209/209); full ArchTests, provisioning and BFF unit tests still running. It also waits for uac-r2 to confirm its agreement still holds.
-- **Merge hold (requests, not a lock) on PRs touching `src/server` or `tests/Spaarke.ArchTests`:** asked #4577 data-onboarding, #4566 mcp-r3, #4555 rre-414 (`local_40bb426b-9bac-41c2-a50a-b7093d6ec210`), #4559 provisioning (`local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`); already holding #4578 field-mapping, #4506 ebilling, #4525 rre-412. #4575 may merge.
-- Head `47b2ac7756`: that session reports CI clean (60 pass, 3 skipped) and the owner's merge go. Its session merges and sends the SHA.
-- **When it lands, tell everyone in the hold above**, plus ip-module and ci-self-hosting (hold any PR that edits `projects/INDEX.md`, as do mcp-r3 and data-onboarding).
-- Until then check every merge request against #4397's files (`git merge-tree --write-tree --name-only origin/master <head>`).
+| Project | Answer |
+|---|---|
+| contracts-r2 | OK; `ContractAgents__EngineOperations__Enabled` stays unset; tell it when dev is live and free |
+| provisioning-r1 | Standing OK (uac-r2's record) |
+| uac-r2 (access review) | waiting |
+| intake, data-onboarding, word-add-in, rules-engine, messaging, field-mapping, ebilling, ontology | waiting |
+
+Holds for #4397 are released to everyone. #4579 (ci-self-hosting) merges after master CI on `35ec5014ab` is green; then tell open PRs to merge master in. Next build: #4577, #4566, #4555, #4559, #4578, #4525, #4506 as they merge.
 
 ## Then: the BFF deploy
 
 1. Read uac-r2's records and copy its gate query (paths in `notes/lessons.md`).
 2. Fix the SHA on master; check Router on it; send it to uac-r2 (access review) and intake; collect OKs from every project in the waiting list.
-3. Snapshot build 97 (fresh, after the 22:05Z key rotation); run the gates; check by name that `Rules:IpRenewals:Enabled`, `Rules:MissSweep:Enabled` and `ContractAgents__EngineOperations__Enabled` are off.
+3. Snapshot build 97 (fresh, after the 22:05Z key rotation); run the gates; check by name that `Rules:IpRenewals:Enabled`, `Rules:MissSweep:Enabled`, `Rules:ReminderSweep:Enabled` and `ContractAgents__EngineOperations__Enabled` are off.
 4. Deploy, read back, watch 30 minutes, log, then notices.
 
 **Notices owed after it:** contracts-r2 (dev is free for its read-only check of profile routes and the MCP tool list; the build first brings `7b8aa47543`); intake (non-internal reader view, and #4550); messaging (#4501); word-add-in (timing comparison); rules engine including rre-414; uac-r2 (#4530 refused-share code).
