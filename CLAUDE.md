@@ -79,6 +79,8 @@ During task execution, decide and keep going. These steps need no approval: choo
 
 Ask for the owner's approval before: deleting data or anything else that cannot be undone (records, tables, secrets, an SPE container type, a force-push); loosening a security control (auth, permissions, a CI check, a test, a hook or guard); deploying to or provisioning production or a customer environment; deviating from an ADR or owner directive when no compliant approach meets the need (§6.5); a breaking change to an API contract or Dataverse schema that the spec does not call for; work that the spec does not cover or that contradicts it on an outcome; anything only the owner can supply (a credential, an admin-portal change, a product choice the spec leaves open that is costly to reverse).
 
+Test data on dev needs no approval (owner, 2026-12-24): a session may create, publish, retire and delete records it made itself and clearly marked as test, submit made-up documents, including under the owner's account, and send test messages from that account to test users only. Check the environment is dev and the record is your own first. It does not cover records you did not make or cannot identify as yours, real people as recipients, roles, schema, settings or secrets, or any other environment.
+
 When one of these stops a task, say so as 🔔 **Human Input Required** (situation, options, recommendation) and carry on with any task that does not depend on the answer. Design and spec stages stay conversational. Only the release coordinator session deploys (`docs/procedures/release-coordination.md`): it deploys dev on its own decision when the gates pass and the owning projects agree, and every other session sends it the request and its CI questions.
 
 ### 6.5 ADR conflicts

@@ -70,8 +70,10 @@ public class PrivateContextColumnGuardTests
         (Bff + "Services/Ai/Membership/MembershipFieldDiscoveryService.cs", true,
             "DiscoverLookupsTargetingAsync never returns the columns on sprk_communication, so includeRelated never reads by them"),
         (Bff + "Services/Dataverse/RecordOwnershipResolver.cs", true,
-            "CitationLookups: the columns are citations, so no parent derivation (ownership, secure-if-any, reparent) reads them; "
-            + "ReparentAsync: a row holding one is a private message, never filed or moved to another thread (Q5)"),
+            "ReparentAsync: a row holding one is a private message, never filed or moved to another thread (Q5)"),
+        // The citation list, moved out of RecordOwnershipResolver (data-onboarding task 015 slice 4d-4).
+        ("src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs", true,
+            "Citations: the columns are citations, so no parent derivation (ownership, secure-if-any, reparent) reads them"),
         (Bff + "Services/Communication/Access/DirectMessageOwnerStep.cs", true,
             "ClearPrivateFilingAsync (owner 2026-11-22, no filing): reads the reference only to find a private message filed outside " +
             "the BFF, and clears its filing columns; it never writes the reference"),
@@ -296,7 +298,7 @@ public class PrivateContextColumnGuardTests
 
         Assert.True(notCitations.Count == 0,
             "A private message's reference names a record without filing the message under it (fm task 056), so each reference " +
-            "column must be in RecordOwnershipResolver.CitationLookups for sprk_communication. Missing: " + string.Join(", ", notCitations));
+            "column must be in OwnershipParents.Citations for sprk_communication. Missing: " + string.Join(", ", notCitations));
     }
 
     [Fact(DisplayName = "fm 056 guard control: a filing lookup of sprk_communication and a reference column of another table are not citations")]

@@ -106,6 +106,8 @@ internal static class InvoiceFamilyWriterScan
     private static readonly IReadOnlyDictionary<string, Type> ConstantsDeclaredIn = new Dictionary<string, Type>(StringComparer.Ordinal)
     {
         [typeof(Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver).FullName!] = typeof(Spaarke.Dataverse.CoreAncestorTaxonomy),
+        // Slice 4d-4 moved the ownership-parent tables from the resolver to OwnershipParents, in the same way.
+        [typeof(Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver).FullName!] = typeof(Spaarke.Dataverse.Invariants.OwnershipParents),
     };
 
     internal static HashSet<string> Tables() => TableNames().ToHashSet(StringComparer.OrdinalIgnoreCase);
