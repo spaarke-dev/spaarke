@@ -241,6 +241,19 @@ public sealed class MissUnprovenTaskTests
         (state.Status, state.Diagnostics?.Count).Should().Be((RulesRunStatus.Failed, 1));
     }
 
+    [Fact(DisplayName = "405h must-fire: an item whose write was not applied is counted for a retry, never as shown")]
+    public async Task AWriteThatWasNotApplied_IsCountedForARetry()
+    {
+        var task = Unproven(Yesterday);
+        _world.Runs.BeforeConditionalUpdate = () =>
+            _world.Runs.ForeignWrite(MissRunId.ReviewItemOf(task.Id), new() { ["sprk_result"] = "not a run" });
+
+        var run = await SweepAsync();
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { [MissSweepService.UnprovenRetryCode] = 1 });
+        run.Failed.Should().Be(1);
+    }
+
     [Fact(DisplayName = "405h must-fire: a row this application did not write is not taken for the item; it is left as it is and counted for a retry")]
     public async Task ARowOfAPerson_IsNotTheItem()
     {
