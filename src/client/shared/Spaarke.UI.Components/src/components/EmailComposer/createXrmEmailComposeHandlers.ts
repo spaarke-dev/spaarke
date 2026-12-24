@@ -365,7 +365,11 @@ export function createXrmEmailComposeHandlers(options?: {
             fileType: deriveUploadedFileType(file.type),
             file,
           };
-          const uploadResult = await svc.uploadFilesWithoutRecord([uploaded]);
+          // Every unsent attachment lands in one shared container, so common names collide ("Invoice.pdf"): the server
+          // stores the second one under a free name instead of refusing it.
+          const uploadResult = await svc.uploadFilesWithoutRecord([uploaded], undefined, {
+            conflictBehavior: 'rename',
+          });
           const meta = uploadResult.uploadedFiles[0];
           if (!meta) throw new Error(uploadResult.errors[0]?.error ?? 'File upload failed.');
 
@@ -377,9 +381,11 @@ export function createXrmEmailComposeHandlers(options?: {
           // The BFF attaches the uploaded file below — after checking that this caller created the row and
           // uploaded the file, and that the file is in the row's derived container — and stamps the pointer,
           // `sprk_hasfile` and `sprk_filepath` itself.
+          //
+          // The document keeps the name the user picked; `meta.name` is the stored name, which a rename may have changed.
           const payload: Record<string, unknown> = {
-            sprk_documentname: meta.name,
-            sprk_filename: meta.name,
+            sprk_documentname: file.name,
+            sprk_filename: file.name,
             sprk_filesize: meta.size,
           };
           const documentId = await svc.createEntityRecord('sprk_document', payload);

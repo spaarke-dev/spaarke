@@ -8,16 +8,14 @@
  */
 import { createXrmEmailComposeHandlers } from '../createXrmEmailComposeHandlers';
 
+const mockUploadFilesWithoutRecord = jest.fn();
 const mockCreateEntityRecord = jest.fn();
 const mockResolveUserBuDefaults = jest.fn();
 
 jest.mock('../../../services/EntityCreationService', () => ({
   EntityCreationService: class {
     static resolveUserBuDefaults = (...args: unknown[]) => mockResolveUserBuDefaults(...args);
-    uploadFilesWithoutRecord = jest.fn().mockResolvedValue({
-      uploadedFiles: [{ id: 'drive-item-1', name: 'terms.pdf', size: 3, webUrl: 'https://files.example/terms.pdf' }],
-      errors: [],
-    });
+    uploadFilesWithoutRecord = (...args: unknown[]) => mockUploadFilesWithoutRecord(...args);
     createEntityRecord = (...args: unknown[]) => mockCreateEntityRecord(...args);
     attachUploadedFile = jest.fn().mockResolvedValue(undefined);
   },
@@ -36,6 +34,10 @@ function installXrm(): void {
 
 describe('createXrmEmailComposeHandlers - attachment sprk_document create (FR-40)', () => {
   beforeEach(() => {
+    mockUploadFilesWithoutRecord.mockReset().mockResolvedValue({
+      uploadedFiles: [{ id: 'drive-item-1', name: 'terms.pdf', size: 3, webUrl: 'https://files.example/terms.pdf' }],
+      errors: [],
+    });
     mockCreateEntityRecord.mockReset().mockResolvedValue('22222222-2222-2222-2222-222222222222');
     mockResolveUserBuDefaults.mockReset().mockResolvedValue({
       searchIndexName: 'legacy-index',
@@ -76,5 +78,23 @@ describe('createXrmEmailComposeHandlers - attachment sprk_document create (FR-40
     await handlers.onUploadLocalAttachment!(new File(['abc'], 'terms.pdf'));
 
     expect(mockResolveUserBuDefaults).not.toHaveBeenCalled();
+  });
+
+  it('asks the server to rename a file whose name is taken, and keeps the picked name on the document (#4422)', async () => {
+    mockUploadFilesWithoutRecord.mockResolvedValue({
+      uploadedFiles: [{ id: 'drive-item-2', name: 'terms 1.pdf', size: 3, webUrl: 'https://files.example/terms1.pdf' }],
+      errors: [],
+    });
+    const handlers = createXrmEmailComposeHandlers({
+      authenticatedFetch: jest.fn(),
+      bffBaseUrl: 'https://bff.example.com',
+    });
+
+    await handlers.onUploadLocalAttachment!(new File(['abc'], 'terms.pdf', { type: 'application/pdf' }));
+
+    expect(mockUploadFilesWithoutRecord).toHaveBeenCalledTimes(1);
+    expect(mockUploadFilesWithoutRecord.mock.calls[0][2]).toEqual({ conflictBehavior: 'rename' });
+    const [, payload] = mockCreateEntityRecord.mock.calls[0] as [string, Record<string, unknown>];
+    expect(payload).toMatchObject({ sprk_documentname: 'terms.pdf', sprk_filename: 'terms.pdf' });
   });
 });

@@ -756,3 +756,20 @@ describe('EntityCreationService.uploadAndCreateDocuments: one chain per file (FR
     expect(result.documents).toMatchObject({ success: true, createdDocumentIds: [], warnings: [] });
   });
 });
+
+describe('EntityCreationService.uploadFilesWithoutRecord: a taken name (#4422)', () => {
+  async function uploadUrl(options?: { conflictBehavior?: 'fail' | 'rename' }): Promise<string> {
+    const ctl = controllableFetch();
+    const service = new EntityCreationService(webApi(), ctl.fetch, BFF);
+    const run = service.uploadFilesWithoutRecord([wizardFile('a.pdf')], undefined, options);
+    await settle();
+    ctl.pending[0].answer(uploadAnswer('a.pdf'));
+    await run;
+    return ctl.started[0];
+  }
+
+  it('asks the server to rename only when the caller says so', async () => {
+    expect(await uploadUrl({ conflictBehavior: 'rename' })).toContain('conflictBehavior=rename');
+    expect(await uploadUrl()).not.toContain('conflictBehavior');
+  });
+});

@@ -42,7 +42,7 @@
 import { createChildRecordViaBff, isBffChildCreateTable } from '../utils/adapters/bffChildWriteAdapter';
 import type { IWebApiLike, IWebApiWithCreate } from '../types/WebApiLike';
 import type { IUploadedFile } from '../components/FileUpload/fileUploadTypes';
-import { SdapApiClient, type DriveItem } from './sdap';
+import { SdapApiClient, type ConflictBehaviorOption, type DriveItem } from './sdap';
 import { cleanGuid } from '../utils/guid';
 import type { ResponseFetchFn } from '../utils/fetchTypes';
 // PolymorphicResolverService not needed — document records use canonical field set only
@@ -484,12 +484,20 @@ export class EntityCreationService {
    *
    * Note this is still NOT a client-named container: the client supplies nothing, and a caller can
    * only ever write into their own BU's container, which they are entitled to anyway.
+   *
+   * @param options `conflictBehavior`: what the server does when the name is taken. Omitted, it refuses the file and
+   *   leaves the stored one untouched. With `rename` the returned `name` is the stored name, not the file's own.
    */
   async uploadFilesWithoutRecord(
     files: IUploadedFile[],
-    onProgress?: (progress: IUploadProgress) => void
+    onProgress?: (progress: IUploadProgress) => void,
+    options?: { conflictBehavior?: ConflictBehaviorOption }
   ): Promise<IFileUploadResult> {
-    return await this._uploadEach(files, file => this._getSdapClient().uploadFileWithoutRecord(file), onProgress);
+    return await this._uploadEach(
+      files,
+      file => this._getSdapClient().uploadFileWithoutRecord(file, options),
+      onProgress
+    );
   }
 
   /**
