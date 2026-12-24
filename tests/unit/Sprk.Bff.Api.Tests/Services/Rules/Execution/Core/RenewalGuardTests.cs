@@ -232,7 +232,7 @@ public sealed class RenewalGuardTests
         }
     }
 
-    [Fact(DisplayName = "405h with 405n G1: a row that is not verified is logged once with its id and the reason, never with a stamp; another member's look-up logs nothing")]
+    [Fact(DisplayName = "405h with 405n G1: a row that is not verified is logged once by each look-up with its id and the reason, never with a stamp; another member's look-up skips it and says so")]
     public async Task ARowThatIsNotVerified_IsLoggedByIdAndReason()
     {
         var existing = await SeedAsync(TaskOf("due", version: 3), "open");
@@ -243,7 +243,9 @@ public sealed class RenewalGuardTests
         var request = _world.RequestOf(_world.Make(), NewRun);
 
         (await guard.FindAsync(request, TaskOf("grace", version: 4), CancellationToken.None)).Should().Be(default(PeriodTaskLookup));
-        logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Should().BeEmpty();
+        var skipped = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Should().ContainSingle().Subject.Arguments[2].ToString();
+        skipped.Should().Contain("another member").And.Contain(existing.ToString()).And.Contain(EngineRowSeal.SealMismatch).And.NotContain("another-release");
+        logger.Invocations.Clear();
 
         (await guard.FindAsync(request, TaskOf("due", version: 4), CancellationToken.None)).Should().Be(new PeriodTaskLookup(null, null, existing));
         var line = logger.Invocations.Where(i => i.Method.Name == nameof(ILogger.Log)).Should().ContainSingle().Subject.Arguments[2].ToString();

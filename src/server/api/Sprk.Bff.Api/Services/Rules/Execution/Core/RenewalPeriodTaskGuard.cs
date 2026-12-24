@@ -94,10 +94,10 @@ internal sealed class RenewalPeriodTaskGuard
             // Task 405h: a row this application created that is not verified is never the period's Task, and no second one is created beside it.
             if (EngineTaskRow.IsAppCreated(row, app) && (verdict.IsSealReason || EngineRowSeal.HasSeal(row)))
             {
-                if (!MayConcern(row, task, request.ActionEventId))
-                    continue;
-                EngineRowSeal.LogRefused(_logger, row.Id, verdict.Reason, "period Task");
-                unproven ??= row.Id;
+                var concerns = MayConcern(row, task, request.ActionEventId);
+                EngineRowSeal.LogRefused(_logger, row.Id, verdict.Reason, concerns ? "period Task" : "period Task, a row of another member");
+                if (concerns)
+                    unproven ??= row.Id;
             }
             else if (Names(row, task))
             {
