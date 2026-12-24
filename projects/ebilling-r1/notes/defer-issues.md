@@ -3603,7 +3603,7 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 - **Found:** trace for uac-r2, 2026-12-22 (source only). Urgency: next; nothing is approved by mistake, every hourly line gets a finding.
 - **What:** PublishVersionAsync never reads the version's cards; card publish checks overlaps within one card only.
 - **Fix:** proposed: refuse the version publish without a Published card; check a card against the version's other Published cards.
-- **Issue:** https://github.com/spaarke-dev/spaarke/issues/4465
+- **Issue:** https://github.com/spaarke-dev/spaarke/issues/4465 (closed 2026-12-24, checked on dev)
 
 ## ISS-084 — billing administrators cannot import or publish rate cards
 
@@ -3653,3 +3653,8 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 ## ISS-094 — Procedures page: message text runs out of its box, import dialog keeps an old error, wrong size limit shown
 
 - **GitHub:** #4590. Display only; nothing is saved wrongly. Found on dev (build 99), 2026-12-24 UTC.
+- **More, 2026-12-24:** the squeezed bar's Dismiss does not respond to the mouse; after publishing a Rate card version the notice says "no rules, so nothing is checked against it".
+
+## ISS-095 — a published rate card version can show the workbook of rates that are not in force
+
+- **GitHub:** #4602. Billing is right (published rates); the document shown is the last import's workbook. Found on dev (build 100), 2026-12-24. Needs the owner's choice.
