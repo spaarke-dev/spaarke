@@ -1,7 +1,10 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.ExternalAccess;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -301,6 +304,138 @@ public static class ChildRecordEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             // fm task 054 piece 3b: the owner the update needs could not be read now (nothing written; try again).
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        // PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId} — link an existing project and an existing
+        // matter (the N:N sprk_Project_Matter_nn) AS THE CALLER (spaarkeai-mcp-bff-api-r3 task 028, FR-16; owner 2026-12-13,
+        // ADR-002 path C). Both records are decided before the handler by the one record-route decision
+        // (RecordRouteAccessAuthorizationFilter, fixed-entity-set form): Read + Append on the project and on the
+        // matter (a symmetric N:N needs Append on both tables); no Read is the uniform 404, Read without the right is 403.
+        group.MapPut("/sprk_project/{projectId:guid}/matters/{matterId:guid}", LinkProjectToMatterAsync)
+            .AddRecordRouteAccessAuthorizationFilter(ChildRecordEndpoints.LinkProjectOperation, ProjectEntitySet, "projectId")
+            .AddRecordRouteAccessAuthorizationFilter(ChildRecordEndpoints.LinkMatterOperation, MatterEntitySet, "matterId")
+            .WithName("LinkProjectToMatter")
+            .WithSummary("Link an existing project to an existing matter (the Project-Matter association)")
+            .WithDescription("Writes the sprk_Project_Matter_nn association AS THE CALLER. The caller needs Read and Append on " +
+                "the project and on the matter; a record the caller cannot read, or that does not exist, is the " +
+                "uniform 404. Idempotent: linking a pair that is already linked answers 204 and writes nothing new. The link " +
+                "confers no access and does not file the project under the matter (that is PATCH .../sprk_project/{id}).")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    // ── Task 028: link a project and a matter (sprk_Project_Matter_nn) as the caller ──────────────────────────────────
+
+    /// <summary>Task 028: the operation the project side of the link costs (<c>OperationAccessPolicy</c>: Read + Append).</summary>
+    internal const string LinkProjectOperation = "project.link_matter";
+
+    /// <summary>Task 028: the operation the matter side of the link costs (<c>OperationAccessPolicy</c>: Read + Append, the N:N is symmetric).</summary>
+    internal const string LinkMatterOperation = "matter.link_project";
+
+    /// <summary>The project entity set (live metadata; the same constant as <c>RecordNoAccessEndpoint</c>).</summary>
+    internal const string ProjectEntitySet = "sprk_projects";
+
+    /// <summary>The matter entity set (live metadata).</summary>
+    internal const string MatterEntitySet = "sprk_matters";
+
+    /// <summary>The project's collection-valued navigation property of the Project ↔ Matter N:N (the wizards' own $ref).</summary>
+    internal const string ProjectMatterNavigation = "sprk_Project_Matter_nn";
+
+    /// <summary>Task 028: the link could not be written or decided now (a Dataverse fault, throttling, no OBO); nothing to retry but the call.</summary>
+    internal const string LinkUnavailableCode = "child_record.link_unavailable";
+
+    /// <summary>Task 028: the words of <see cref="LinkUnavailableCode"/>. Fixed: never Dataverse's own text (ADR-019).</summary>
+    internal const string LinkUnavailableDetail =
+        "The project and the matter could not be linked right now. Try again.";
+
+    /// <summary>
+    /// <c>PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}</c> (task 028). Reached only after the route's two
+    /// <see cref="RecordRouteAccessAuthorizationFilter"/> decisions allowed both records. The write is the caller's own
+    /// <c>POST sprk_projects({projectId})/sprk_Project_Matter_nn/$ref</c> through <see cref="IDataverseUserClient"/> (OBO; no app-only
+    /// client is reachable from here), so Dataverse applies the caller's own rights to it as well.
+    /// <list type="bullet">
+    /// <item>Written: 204.</item>
+    /// <item>The write failed but the pair is linked (already linked before, or by a concurrent call; Dataverse answers a duplicate
+    /// association with an error): 204 — a retried wizard shows no warning. Read as the caller.</item>
+    /// <item>Dataverse refused the caller (401/403): 403 with the record-route filter's own body; 404: the uniform 404.</item>
+    /// <item>Anything else (a fault, throttling, no OBO, the environment URL missing): 503 <see cref="LinkUnavailableCode"/>, fixed text.</item>
+    /// </list>
+    /// Logs carry the two ids, the status and the correlation id only (NFR-05).
+    /// </summary>
+    internal static async Task<IResult> LinkProjectToMatterAsync(
+        Guid projectId,
+        Guid matterId,
+        [FromServices] IDataverseUserClient user,
+        [FromServices] IOptions<DataverseOptions> dataverse,
+        HttpContext httpContext,
+        ILogger<Program> logger,
+        CancellationToken ct)
+    {
+        // The @odata.id of a $ref must be an absolute URL (Dataverse Web API, "Associate and disassociate table rows").
+        var environmentUrl = dataverse.Value.EnvironmentUrl.Trim().TrimEnd('/');
+        if (string.IsNullOrEmpty(environmentUrl))
+        {
+            logger.LogError(
+                "[CHILD-RECORD] link of project {ProjectId} to matter {MatterId}: no Dataverse environment URL is configured (correlationId={CorrelationId})",
+                projectId, matterId, httpContext.TraceIdentifier);
+            return Problem(StatusCodes.Status503ServiceUnavailable, LinkUnavailableCode, LinkUnavailableDetail);
+        }
+
+        var reference = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["@odata.id"] = $"{environmentUrl}/api/data/v9.2/{MatterEntitySet}({matterId:D})",
+        });
+        var write = await user.PostAsync(
+                $"/api/data/v9.2/{ProjectEntitySet}({projectId:D})/{ProjectMatterNavigation}/$ref", reference, ct)
+            .ConfigureAwait(false);
+        if (write.IsSuccess)
+        {
+            logger.LogInformation(
+                "[CHILD-RECORD] linked project {ProjectId} to matter {MatterId} as the caller (correlationId={CorrelationId})",
+                projectId, matterId, httpContext.TraceIdentifier);
+            return Results.NoContent();
+        }
+
+        if (await IsProjectLinkedToMatterAsync(user, projectId, matterId, ct).ConfigureAwait(false))
+        {
+            logger.LogInformation(
+                "[CHILD-RECORD] project {ProjectId} is already linked to matter {MatterId} (write status={Status}, correlationId={CorrelationId})",
+                projectId, matterId, write.StatusCode, httpContext.TraceIdentifier);
+            return Results.NoContent();
+        }
+
+        logger.LogWarning(
+            "[CHILD-RECORD] link of project {ProjectId} to matter {MatterId} refused: status={Status} code={Code} (correlationId={CorrelationId})",
+            projectId, matterId, write.StatusCode, write.ErrorCode, httpContext.TraceIdentifier);
+        return write.StatusCode switch
+        {
+            StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden => ProblemDetailsHelper.Forbidden(
+                RecordRouteAccessAuthorizationFilter.InsufficientRightsReasonCode,
+                RecordRouteAccessAuthorizationFilter.InsufficientRightsDetail,
+                httpContext.TraceIdentifier),
+            StatusCodes.Status404NotFound => ProblemDetailsHelper.UniformRecordNotFound(httpContext),
+            _ => Problem(StatusCodes.Status503ServiceUnavailable, LinkUnavailableCode, LinkUnavailableDetail),
+        };
+    }
+
+    /// <summary>
+    /// Task 028: whether the caller's own read finds <paramref name="matterId"/> in the project's <see cref="ProjectMatterNavigation"/>
+    /// collection. A failed read is "not known to be linked" (the write's own failure is then answered).
+    /// </summary>
+    private static async Task<bool> IsProjectLinkedToMatterAsync(
+        IDataverseUserClient user, Guid projectId, Guid matterId, CancellationToken ct)
+    {
+        var read = await user.GetAsync(
+                $"{ProjectEntitySet}({projectId:D})/{ProjectMatterNavigation}?$select=sprk_matterid&$filter=sprk_matterid eq {matterId:D}&$top=1",
+                ct)
+            .ConfigureAwait(false);
+        return read.IsSuccess
+               && read.Body is { ValueKind: JsonValueKind.Object } body
+               && body.TryGetProperty("value", out var rows)
+               && rows.ValueKind == JsonValueKind.Array
+               && rows.GetArrayLength() > 0;
     }
 
     /// <summary>POST /api/v1/child-records/{table}.</summary>
@@ -335,13 +470,59 @@ public static class ChildRecordEndpoints
         [FromQuery] string? mappingSourceId = null,
         [FromQuery] string? secure = null)
     {
+        var create = await CreateAsCallerAsync(
+                table, body, user, recordCreation, httpContext, logger, ct, mappingSourceEntity, mappingSourceId, secure)
+            .ConfigureAwait(false);
+        if (create.Problem is { } problem)
+            return problem;
+
+        var (entity, outcome) = (create.Entity, create.Outcome!);
+        if (outcome.Refusal is { } refusal)
+        {
+            logger.LogWarning(
+                "[CHILD-RECORD] create of {Entity} refused: {Kind} {Code} (clientStatus={ClientStatus}, correlationId={CorrelationId})",
+                entity, refusal.Kind, refusal.Code, refusal.ClientFailure?.StatusCode, outcome.CorrelationId);
+            return RefusalResult(refusal, entity, httpContext.TraceIdentifier);
+        }
+
+        if (outcome.CreatedId is not { } id)
+        {
+            // Neither a row nor a refusal: never a 201 (fail closed).
+            return Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created.");
+        }
+
+        logger.LogInformation("[CHILD-RECORD] created {Entity} {Id} (team-owned, isolated={Isolated}, warnings={Warnings})",
+            entity, id, outcome.Isolated, outcome.Warnings.Count);
+        return Results.Created($"/api/v1/child-records/{entity}/{id:D}",
+            outcome.Warnings.Count == 0 ? new { id } : (object)new { id, warnings = outcome.Warnings });
+    }
+
+    /// <summary>
+    /// The route's create, up to the service's outcome: the accept-list, the secure intent, the field-mapping source, the access
+    /// window and <see cref="RecordCreationService.CreateAsync"/> with this request's memos. <see cref="CreateAsync"/> renders it;
+    /// spaarkeai-mcp-bff-api-r3 task 026 (FR-06) calls it too, so the Copilot commit is the route's create, the same request, as
+    /// the same caller (one owner, ADR-002; the per-request memos and the create window stay in this file, as their guards require).
+    /// </summary>
+    /// <returns>The normalized table, then either the service's outcome or the route's own problem (nothing created).</returns>
+    internal static async Task<CallerCreate> CreateAsCallerAsync(
+        string table,
+        JsonElement body,
+        IDataverseUserClient user,
+        RecordCreationService recordCreation,
+        HttpContext httpContext,
+        ILogger logger,
+        CancellationToken ct,
+        string? mappingSourceEntity = null,
+        string? mappingSourceId = null,
+        string? secure = null)
+    {
         var entity = (table ?? string.Empty).Trim().ToLowerInvariant();
         if (!CreateTables.Contains(entity))
-            return Problem(StatusCodes.Status400BadRequest, UnsupportedTableCode, $"'{table}' records are not created here.");
+            return new CallerCreate(entity, null, Problem(StatusCodes.Status400BadRequest, UnsupportedTableCode, $"'{table}' records are not created here."));
 
         var secureIntent = SecureIntentOf(entity, secure, out var secureProblem);
         if (secureProblem is not null)
-            return secureProblem;
+            return new CallerCreate(entity, null, secureProblem);
 
         RecordCreationMapping? mapping = null;
         if (MappingSourceOf(entity, mappingSourceEntity, mappingSourceId) is { } source)
@@ -353,7 +534,7 @@ public static class ChildRecordEndpoints
                 // Fail closed: without the probe the source cannot be read AS THE CALLER (FR-04), and a create that silently
                 // dropped the mapping it was asked for would be wrong without a word.
                 logger.LogError("[CHILD-RECORD] create of {Entity}: field mapping was asked for, but no caller-access probe is registered", entity);
-                return Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created.");
+                return new CallerCreate(entity, null, Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created."));
             }
 
             mapping = RecordCreationMapping.ForCaller(
@@ -382,25 +563,11 @@ public static class ChildRecordEndpoints
                 ct)
             .ConfigureAwait(false);
 
-        if (outcome.Refusal is { } refusal)
-        {
-            logger.LogWarning(
-                "[CHILD-RECORD] create of {Entity} refused: {Kind} {Code} (clientStatus={ClientStatus}, correlationId={CorrelationId})",
-                entity, refusal.Kind, refusal.Code, refusal.ClientFailure?.StatusCode, outcome.CorrelationId);
-            return RefusalResult(refusal, entity, httpContext.TraceIdentifier);
-        }
-
-        if (outcome.CreatedId is not { } id)
-        {
-            // Neither a row nor a refusal: never a 201 (fail closed).
-            return Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created.");
-        }
-
-        logger.LogInformation("[CHILD-RECORD] created {Entity} {Id} (team-owned, isolated={Isolated}, warnings={Warnings})",
-            entity, id, outcome.Isolated, outcome.Warnings.Count);
-        return Results.Created($"/api/v1/child-records/{entity}/{id:D}",
-            outcome.Warnings.Count == 0 ? new { id } : (object)new { id, warnings = outcome.Warnings });
+        return new CallerCreate(entity, outcome, null);
     }
+
+    /// <summary>What <see cref="CreateAsCallerAsync"/> ends in: the service's outcome, or (nothing asked of it) the route's problem.</summary>
+    internal sealed record CallerCreate(string Entity, RecordCreationOutcome? Outcome, IResult? Problem);
 
     /// <summary>
     /// Create-latency design 2026-12-07, item 2 (uac-r2 conditions): the access window of this one create

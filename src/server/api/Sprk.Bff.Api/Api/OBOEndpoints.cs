@@ -711,7 +711,8 @@ public static class OBOEndpoints
                 + "existing document (Word, the Office add-in or Compose) and save your changes there as a new version.",
         statusCode: StatusCodes.Status409Conflict);
 
-    private static (bool ok, string? error) ValidatePathForOBO(string path)
+    /// <summary>The OBO upload routes' path rule; also asked, per name, by <c>StagedDocumentPersistService</c> (mcp-r3 task 022).</summary>
+    internal static (bool ok, string? error) ValidatePathForOBO(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return (false, "path is required");
         if (path.Length > 1024) return (false, "path too long");

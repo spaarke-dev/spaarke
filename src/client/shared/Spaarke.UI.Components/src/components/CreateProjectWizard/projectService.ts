@@ -81,7 +81,12 @@ export class ProjectService {
      */
     private readonly _authenticatedFetch?: AuthenticatedFetchFn,
     /** BFF API base URL. See {@link _authenticatedFetch}. */
-    private readonly _bffBaseUrl?: string
+    private readonly _bffBaseUrl?: string,
+    /**
+     * The fetch `createProject`'s nav-prop discovery (`discoverNavProps`) runs through (spaarkeai-mcp-bff-api-r3 task 030,
+     * FR-04g): a host with no Dataverse session answers the metadata request itself. Omitted: the global fetch, as before.
+     */
+    private readonly _navPropFetch?: typeof fetch
   ) {}
 
   // ── Lookup search methods ─────────────────────────────────────────────
@@ -249,7 +254,7 @@ export class ProjectService {
     // Discover correct OData navigation property names from entity metadata.
     // Matches by referenced (target) entity to avoid hardcoding column names
     // which can differ between entities (e.g. sprk_mattertype vs sprk_projecttyperef).
-    const navProps = await discoverNavProps('sprk_project');
+    const navProps = await discoverNavProps('sprk_project', this._navPropFetch);
 
     // Build entity payload with scalar fields
     const entity: Record<string, unknown> = {

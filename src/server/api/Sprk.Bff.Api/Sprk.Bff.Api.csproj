@@ -331,6 +331,26 @@
                       Condition="Exists('../../../client/widgets/spaarke-email-compose/dist/index.html')" />
   </ItemGroup>
 
+  <!-- spaarkeai-mcp-bff-api-r3 task 013 (FR-09, NFR-03, NFR-10): the Spaarke record card MCP App widget, ONE self-contained html file built
+       by src/client/widgets/spaarke-record-card (npm run build), served by RecordCardWidgetResource as
+       ui://spaarke/record-card.html. Same Condition=Exists contract as the widgets above. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../../../client/widgets/spaarke-record-card/dist/index.html"
+                      LogicalName="Sprk.Bff.Api.Widgets.record-card.html"
+                      Link="Api/Mcp/LegalOperations/Records/record-card-widget.html"
+                      Condition="Exists('../../../client/widgets/spaarke-record-card/dist/index.html')" />
+  </ItemGroup>
+
+  <!-- spaarkeai-mcp-bff-api-r3 task 029 (FR-04, NFR-03, NFR-10): the Spaarke create MCP App widget (the Console Create Matter / Create
+       Project wizard), ONE self-contained html file built by src/client/widgets/spaarke-record-create (npm run build), served by
+       RecordCreateWidgetResource as ui://spaarke/record-create.html. Same Condition=Exists contract as the widgets above. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../../../client/widgets/spaarke-record-create/dist/index.html"
+                      LogicalName="Sprk.Bff.Api.Widgets.record-create.html"
+                      Link="Api/Mcp/LegalOperations/Records/record-create-widget.html"
+                      Condition="Exists('../../../client/widgets/spaarke-record-create/dist/index.html')" />
+  </ItemGroup>
+
   <!-- unified-access-control-r2 task 145 (#1046): the Secure Record Owner role's codified table set — the ONE list at
        config/secure-record-owner-role.json — LINKED (not copied) so the NFR-05 census (scheduled job + manual gate)
        reads the same bytes as scripts/Set-SecureRecordOwnerRolePrivileges.ps1 and the setup guide. -->

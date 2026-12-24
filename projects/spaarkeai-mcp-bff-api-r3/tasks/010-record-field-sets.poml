@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>RecordFieldSets: Copilot field allow-list (FR-14)</title>
+    <phase>0 Foundation and proofs</phase>
+    <gate>startable (merge origin/master into the branch first)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Task tags include bff-api; creates a new .cs service file that every tool task depends on</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single static class with an explicit field list, a canonical neighbour (RecordTableRules) and closed tests</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Owns the new Services/Records/RecordFieldSets.cs and its test; no DI module edit; no overlap with 011 (RecordDraftStore.cs, WorkspaceModule.cs) or 040 (test-only)</parallel-reason>
+    <deps>none</deps>
+    <tags>bff-api, api, dataverse, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create RecordFieldSets, the server-owned definition of the matter and project field sets (FR-14): per record type the fields with label, safe model synonyms, editable flag, Dataverse logical name and lookup target, plus a resolver from a label or synonym to a field or a not-editable answer naming the editable fields. Prove every editable field is writable under RecordTableRules.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke Dataverse write path (RecordTableRules) and C# static domain definitions.</role>
+  <goal>src/server/api/Sprk.Bff.Api/Services/Records/RecordFieldSets.cs exists as a static class (no DI) used later as the Copilot write allow-list and card field list; its tests pass and pin the allow-list against RecordTableRules.</goal>
+
+  <context>
+    <background>Spec FR-14 (fields, not-editable set, acceptance a/b), FR-10a (record.field_not_editable naming the editable fields), FR-08a (card returns only field-set fields), NFR-07. D-005: Title sprk_mattername / sprk_projectname, Description sprk_matterdescription / sprk_projectdescription, Assigned To sprk_assignedtointernal (contact) on both. Lookup COLUMN names verified in SpaarkeMaster while authoring this task (task 003 re-checks on DEV): matter type = sprk_mattertype (target sprk_mattertype_ref), practice area = sprk_practicearea on both tables (target sprk_practicearea_ref), project type = sprk_projecttype_ref (target sprk_projecttype_ref). Spec FR-14's "sprk_mattertype_ref" / "sprk_practicearea_ref" are the target entity names, not the columns; RecordTableRules.cs OptionalReferenceLookups uses sprk_mattertype / sprk_practicearea. Number (sprk_matternumber / sprk_projectnumber) is read-only (AutonumberColumn, MappingProtectedColumns). Not editable in v1: sprk_assignedtoexternal, sprk_assignedattorney1/2, sprk_assignedparalegal1/2, sprk_assignedlawfirm1/2.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Records/RecordFieldSets.cs</file>
+      <file role="new">tests/unit/domain/Records/RecordFieldSetsTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs (static class pattern :40/:49; sprk_matter :190, sprk_project :223; RefuseFixedAfterCreateColumns :627; RefuseWriterOnlyTableUpdate :664; RefuseWriterOnlyColumns :687; CommonServerOwnedColumns :57)</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Matter/Entity.xml</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Project/Entity.xml</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r3/notes/dev-fieldset-columns.md (task 003, if done)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="003" status="pending">DEV column check; not blocking — if 003 lands later and differs, fix the names in a follow-up commit before 012 merges</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-010">RecordFieldSets is an internal static class with no interface and no DI registration; it touches no *Module.cs file.</constraint>
+    <constraint source="ADR-002">RecordFieldSets does not duplicate RecordTableRules: it states which fields Copilot may write and how to label them; what may never be written stays in RecordTableRules. The test asserts each editable field against RecordTableRules' own methods and sets; it copies none of their column lists.</constraint>
+    <constraint source="project">Synonyms are limited to unambiguous words: Title ← "title", "name", "matter name"/"project name"; Description ← "description"; Matter/Project Type ← "type", "matter type"/"project type"; Practice Area ← "practice area"; Assigned To ← "assigned to", "assignee". "owner", "attorney", "assigned attorney", "paralegal", "law firm", "outside counsel" and "external" must NOT resolve to an editable field; they resolve to not-editable (or no match for "owner"). Matching is case- and whitespace-insensitive and exact (no fuzzy match).</constraint>
+    <constraint source="project">The resolver result carries the field-not-editable reason code string "record.field_not_editable" and the list of editable field labels for the record type; it performs no I/O. Labels follow spec FR-09/FR-14 wording (Number, Title, Description, Matter Type / Project Type, Practice Area, Assigned To).</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (spec "Placement &amp; New Components"); the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers an architecture review; 60 MB is a hard stop) and no new HIGH CVE (dotnet list package --vulnerable --include-transitive).</constraint>
+    <constraint source="ADR-038">Tests live at tests/unit/domain/Records/ (KEEP path, pure domain logic); no mocks are needed and none of Mock&lt;HttpMessageHandler&gt; / Mock&lt;IServiceClient&gt; is used.</constraint>
+    <constraint source="project">Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress. Merge origin/master into the branch before starting (merge, never rebase).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/reuse-scan.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Static table registry" location="src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs">internal static class, compile-time column sets, Find/Get by table; copy its shape and XML-doc style.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; read RecordTableRules (matter, project rules and the three Refuse* methods) and task 003's note if present.</step>
+    <step order="2">Write RecordFieldSets: a record per field (Key, Label, LogicalName, Editable, Synonyms, Lookup target entity + search columns or null, read-only reason), the matter and project sets, Get(recordType), and Resolve(recordType, labelOrSynonym) returning editable field / not-editable (with editable labels) / unknown.</step>
+    <step order="3">Write tests/unit/domain/Records/RecordFieldSetsTests.cs covering the acceptance criteria; run one seeding proof: temporarily mark sprk_assignedattorney1 (or sprk_matternumber) editable, confirm the RecordTableRules/not-editable test fails, restore.</step>
+    <step order="4">dotnet build src/server/api/Sprk.Bff.Api/ and run the unit test project filter for RecordFieldSets and RecordTableRules; measure the publish-size delta; run the CVE check.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="6">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If an FR-14 editable field fails a RecordTableRules check (server-owned, writer-only or fixed after create), STOP and escalate per root CLAUDE.md §6: do not drop the field or weaken RecordTableRules.</trigger>
+    <trigger>If task 003 reports a DEV logical name or IsSecured flag different from the values in &lt;background&gt;, use the DEV value only after recording it in notes/decisions.md; if it contradicts D-005 (Assigned To), STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 3 (per-type field definition / write allow-list; verdict: new RecordFieldSets beside RecordTableRules, tested against it); CAPABILITY-INDEX row 4 (write path, RecordTableRules as the column-rule owner); RecordTableRules.cs:49.</existing>
+    <extension>No: RecordTableRules lists what may never be written on any path; it has no labels, synonyms or per-surface allow-list, and adding a Copilot list there would mix a surface policy into the invariant owner.</extension>
+    <cost-of-doing-nothing>spaarke_update_record (042) has no allow-list, so a "change the assigned attorney" request cannot be refused as record.field_not_editable (FR-10a), and spaarke_get_record_card (012) has no defined field list for the card (FR-08a).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter RecordFieldSets</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Records/RecordFieldSets.cs</output>
+    <output type="test">tests/unit/domain/Records/RecordFieldSetsTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">RecordFieldSets defines matter (Number, Title, Description, Matter Type, Practice Area, Assigned To) and project (Number, Title, Description, Project Type, Practice Area, Assigned To) with the logical names in &lt;background&gt;; Number is not editable on both; the four lookups carry their target entity (sprk_mattertype_ref, sprk_projecttype_ref, sprk_practicearea_ref, contact).</criterion>
+    <criterion testable="true">For every editable field of both types, RecordTableRules.RefuseFixedAfterCreateColumns and RefuseWriterOnlyColumns return null, RefuseWriterOnlyTableUpdate returns null for the table, and the column is not in the table's server-owned or mapping-protected columns (FR-14a).</criterion>
+    <criterion testable="true">Resolve maps "title", "Name", "  matter name " to Title and "assigned to" / "assignee" to Assigned To on a matter.</criterion>
+    <criterion testable="true">Negative: "assigned attorney", "attorney", "paralegal", "law firm", "outside counsel", "assigned to external" and "number" resolve to not-editable carrying "record.field_not_editable" and the editable labels; "owner" does not resolve to Assigned To.</criterion>
+    <criterion testable="true">Negative: an unknown record type or an empty label returns a not-found result, not an exception.</criterion>
+    <criterion testable="true">The seeding proof (an editable attorney or number column) made the guard test fail and is recorded in the task notes.</criterion>
+    <criterion testable="true">BFF builds with 0 warnings; publish-size delta and CVE check recorded in the PR.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-14, FR-10a, FR-08a, NFR-07; D-005. CAPABILITY-INDEX: if RecordFieldSets is canonical, record the row text in notes/capability-index-pending.md for task 080/090 (the main session edits .claude/). No uac-r2 review needed (no caller path); it reviews the tools that use it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
