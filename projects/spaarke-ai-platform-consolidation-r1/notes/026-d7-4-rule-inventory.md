@@ -9,8 +9,8 @@ Read on master `3ebc5a3fdb` (2026-12-24). No evaluation answer key was opened.
 
 ## Agreed state
 
-18 rules are stated by both editions. Two are known gaps in the server prompt and are the only baseline entries: the fallback rule and
-house positions (owner decision C2, open).
+17 rules are stated by both editions. Three are baseline entries on the server side: the fallback rule (the prompt states something else)
+and house positions, both owner decision C2; and the re-plan prompt's missing "no outside authority" wording, which intake adds.
 
 ## Differences nobody had recorded
 
@@ -26,6 +26,22 @@ These are not on the list and not in the baseline. The task says to stop and rep
 
 Number 5 is a separate bullet in the skill, so the list carries it under "one side only", marked `undecided`. Numbers 1 to 4 sit inside
 parts that also state a shared rule, so the check cannot see them until the list has a rule for each.
+
+## Intake's answer (2026-12-24, prompt side only)
+
+Intake agrees the list with two corrections, both applied: the fallback rule is a conflict, not a gap, and "gives no legal advice" does
+not state the no-outside-authority rule. It may merge with the prompt side as baseline entries. Its prompt PR follows the owner's NDA test.
+The accelerator has not answered for the skill side.
+
+| Difference | Intake's view |
+|---|---|
+| `n/a` topics never get an inserted clause | Supports it for the skill. A customer playbook that merely has no model language is a different case and keeps the drafting rule |
+| State in governing law | Shared, and both texts are wrong: "Replace the Model language's state only with a party's home state, and only where the topic's Preferred or If missing line calls for it." A reading of a legal position: **the owner confirms it first** |
+| Wording already in the clause | Shared: "Leave out Model language sentences the clause already states." |
+| Drafted wording | Shared, narrowed: the comment says so when an edit writes new words for a topic without model language |
+| Business confirmations | Shared; the list comes from the standard's `nda.housekeeping`. Venue belongs to `nda.governing-law-venue` |
+
+Intake saw a few lines of the nda-01 expectations by accident, so someone else judges the nda-01 output check for its prompt PR.
 
 ## Limits of the check
 

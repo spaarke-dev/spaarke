@@ -25,6 +25,7 @@ public sealed class D7ReviewRuleListGuardTests
     private const string SkillFolder = "src/accelerators/practices/nda/skills/spaarke-nda-review/";
     private const string ActionFolder = "infra/dataverse/actions/";
     private const string ActionSeed = "scripts/seed-data/ai-content/sprk_analysisaction.json";
+    private const string Conflicts = "conflicts: ";
     private const int MinReasonLength = 20;
 
     private static readonly string RepoRoot = FindRepoRoot();
@@ -41,13 +42,15 @@ public sealed class D7ReviewRuleListGuardTests
     };
 
     /// <summary>
-    /// Rules a text is known not to state: "rule id | surface" to the reason, which names what has to happen first. Shrink-only: an
+    /// Rules a text is known not to state, or to contradict: "rule id | surface" to the reason, which names what has to happen first. Shrink-only: an
     /// entry whose text now states the rule fails.
     /// </summary>
     internal static readonly Dictionary<string, string> KnownGaps = new(StringComparer.Ordinal)
     {
         ["nda.review.fallback-passes | Plan"] =
-            "Owner decision C2 (intake list, #3536): the server still edits a clause that already meets the Fallback.",
+            "Owner decision C2 (intake list, #3536): the server edits to the Preferred position, so it can edit a clause at the Fallback.",
+        ["nda.review.no-outside-authority | Replan"] =
+            "Agreed gap (intake, 2026-12-24): intake adds the wording to the re-plan prompt in its own prompt PR.",
         ["nda.review.house-positions | Plan"] =
             "Owner decision C2 and intake r2 scope: the server does not receive the attorney's house positions yet.",
     };
@@ -137,12 +140,20 @@ public sealed class D7ReviewRuleListGuardTests
                 }
 
                 var key = $"{rule.Id} | {text.Surface}";
-                if (value == "missing")
+                var conflicts = value.StartsWith(Conflicts, StringComparison.Ordinal);
+                if (value == "missing" || conflicts)
                 {
                     declaredMissing.Add(key);
                     if (!gaps.ContainsKey(key))
                     {
                         problems.Add($"{key}: the list says this text does not state the rule, and no baseline entry accepts that");
+                    }
+
+                    if (conflicts && (Quote.Match(value[Conflicts.Length..]) is not { Success: true } c
+                        || !text.Files.TryGetValue(c.Groups["file"].Value, out var other)
+                        || !other.Contains(Squash(c.Groups["text"].Value), StringComparison.Ordinal)))
+                    {
+                        problems.Add($"{key}: {text.Label} does not contain the conflicting words the list quotes; correct the entry");
                     }
                 }
                 else if (value.StartsWith("n/a: ", StringComparison.Ordinal))
@@ -154,7 +165,7 @@ public sealed class D7ReviewRuleListGuardTests
                 }
                 else if (Quote.Match(value) is not { Success: true } q || !text.Files.TryGetValue(q.Groups["file"].Value, out var body))
                 {
-                    problems.Add($"{key}: expected {(text.Surface == "Skill" ? "<file>.md " : string.Empty)}\"quoted words\", missing, or n/a: <reason>");
+                    problems.Add($"{key}: expected {(text.Surface == "Skill" ? "<file>.md " : string.Empty)}\"quoted words\", missing, conflicts: \"words\", or n/a: <reason>");
                 }
                 else if (!body.Contains(Squash(q.Groups["text"].Value), StringComparison.Ordinal))
                 {
@@ -175,7 +186,7 @@ public sealed class D7ReviewRuleListGuardTests
         }
 
         problems.AddRange(gaps.Keys.Where(k => !declaredMissing.Contains(k))
-            .Select(k => $"{k}: stale baseline entry, the list no longer says missing; delete it"));
+            .Select(k => $"{k}: stale baseline entry, the list no longer says missing or conflicts; delete it"));
         return problems;
     }
 
@@ -256,9 +267,15 @@ public sealed class D7ReviewRuleListGuardTests
             Check(list, TextFixture(skill: "word for word|the fallback passes|Always add a greeting."), GapFixture));
         Assert.Contains(Check(list, TextFixture(), new Dictionary<string, string>()),
             p => p.StartsWith("nda.review.fallback | Plan: ", StringComparison.Ordinal) && p.EndsWith("no baseline entry accepts that", StringComparison.Ordinal));
+        var conflicting = ListFixture.Replace("Plan: missing", "Plan: conflicts: \"never\"", StringComparison.Ordinal);
+        Assert.Empty(Check(ReadList(conflicting), TextFixture(), GapFixture));
+        Assert.Contains(Check(ReadList(conflicting), TextFixture(), new Dictionary<string, string>()),
+            p => p.EndsWith("no baseline entry accepts that", StringComparison.Ordinal));
+        Assert.Contains("nda.review.fallback | Plan: Plan does not contain the conflicting words the list quotes; correct the entry",
+            Check(ReadList(conflicting.Replace("\"never\"", "\"always edit\"", StringComparison.Ordinal)), TextFixture(), GapFixture));
         Assert.Contains("nda.review.fallback | Plan: the baseline entry has no real reason",
             Check(list, TextFixture(), new Dictionary<string, string> { ["nda.review.fallback | Plan"] = "later" }));
-        Assert.Contains("nda.review.verbatim | Plan: stale baseline entry, the list no longer says missing; delete it",
+        Assert.Contains("nda.review.verbatim | Plan: stale baseline entry, the list no longer says missing or conflicts; delete it",
             Check(list, TextFixture(), new Dictionary<string, string>(GapFixture) { ["nda.review.verbatim | Plan"] = "Waits for an owner decision." }));
         Assert.Contains("Plan: no part starts with the one-side-only entry \"Emit JSON\"; delete or correct it",
             Check(list, TextFixture(plan: "never paraphrase"), GapFixture));

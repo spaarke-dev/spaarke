@@ -6,7 +6,7 @@ follow. The build compares this list with the texts: `tests/Spaarke.ArchTests/D7
 
 Each rule has a stable id, never reused. `Skill`, `Plan` and `Replan` quote words that must be in that text (line breaks and
 repeated spaces are ignored); a skill quote starts with its file name. `missing` means that the text should state the rule and does
-not, which the check accepts only with a baseline entry. `n/a: <reason>` means that the rule does not apply to that text.
+not, and `conflicts: "words"` that the text states something else; the check accepts either only with a baseline entry. `n/a: <reason>` means that the rule does not apply to that text.
 
 - Plan: `infra/dataverse/actions/agreement-edit-plan.action.json`; Replan: `agreement-edit-replan.action.json` (and their seed rows).
 
@@ -92,7 +92,7 @@ Replan: "It never quotes more than a few words of the agreement"
 Rule: A comment does not bring in legal authority that the standard and the document do not give.
 Skill: comment-library.md "Do not cite case law or statutes unless they are in the playbook"
 Plan: "never say what the law requires"
-Replan: "gives no legal advice"
+Replan: missing
 
 ## rule: nda.review.no-disclaimers
 Rule: No disclaimer or AI notice in any output.
@@ -121,7 +121,7 @@ Replan: n/a: a replacement adds no new finding
 ## rule: nda.review.fallback-passes
 Rule: A clause that meets the standard's Fallback is accepted and not edited.
 Skill: SKILL.md "**A clause at the playbook's fallback passes.**"
-Plan: missing
+Plan: conflicts: "or to the Fallback where the position says the Preferred cannot be reached by a small edit and the Fallback is acceptable"
 Replan: n/a: the first pass decides which clauses are edited
 
 ## rule: nda.review.house-positions
