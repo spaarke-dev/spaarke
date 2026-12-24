@@ -798,16 +798,19 @@ or rollback setting. Never use them for a new environment.
 
 #### Azure resources that are not included
 
-The template can also deploy the intake engine (`deployIntakeEngine`), but provisioning never turns it on:
+The template can also deploy two background jobs, but both switches are off by default and provisioning never turns them on:
+the intake engine (`deployIntakeEngine`) and the rules engine job (`deployRulesJob`). These resource types would come with them:
 
 <!-- contents:azure-not-included -->
 
 | Type | What it is |
 |---|---|
-| `Microsoft.App/managedEnvironments` | the environment the intake engine job runs in |
-| `Microsoft.App/jobs` | the intake engine job |
+| `Microsoft.App/managedEnvironments` | the environment a job runs in, one per job |
+| `Microsoft.App/jobs` | the intake engine job, the rules engine job |
 
 <!-- /contents:azure-not-included -->
+
+Each job would also add its own managed identity and its own Service Bus queues, and the rules engine job its own storage account.
 
 Also not included: a virtual network, a Power BI workspace or capacity, and a separate development or staging environment for
 the customer (the BFF has a `staging` slot, nothing more).
@@ -3710,6 +3713,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | 2026-12-08 | §5 H11b row: after a clean Model 1 flag pass, H11b turns on the three external-access switches (share, re-own, placement) on a proven-fresh stamp (no `provisionedOn`, no business record) whose access markers are field-secured (uac-r2 condition: access-marker field security verified first), then reads them back. A stamp not proven fresh stops at `h11b-external-access-switches-owner-go` (§7.7 steps 6–8 by a person, #3943 known limit); an unverified marker lock at `h11b-access-marker-field-security-unverified` (§7.7 step 5). `ExternalAccess__FlaggedOfficeEdit__Enabled` is never written by L2. | `customer-provisioning-orchestration-r1` P2-C |
 | 2026-12-23 | §5 H9b row (new), §5.1 order (also adds H11c), §6.5 both `DocumentPointer__*` settings: provisioning step H9b checks the documents on every run, sets each setting when its check holds, and reports what is owed. | #4203 item 2 |
 | 2026-12-23 | §6.0 (new): the one list of what a new environment contains and does not contain, secrets first, held equal to the code by `NewEnvironmentContentsTests`. PRQ-E-09 no longer requires the two retired client secrets. §3.2 no longer lists a Power BI workspace, which provisioning never created. | owner directive 2026-12-23 |
+| 2026-12-23 | §6.0: the rules engine job (`deployRulesJob`) is listed as not included, next to the intake engine. | `spaarke-rules-engine-r1` task 414b |
 
 ---
 

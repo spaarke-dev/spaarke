@@ -38,7 +38,10 @@ public class InvariantParityTests
     private static readonly InvariantWriteContext Context = new(
         new InvariantPrincipal.Migration("migration", Guid.Parse("30000000-0000-0000-0000-000000000003"),
             Guid.Parse("10000000-0000-0000-0000-000000000001"), null),
-        "corr-parity");
+        "corr-parity")
+    {
+        LoadingIdentityId = OwnerFixture.LoadingIdentity,
+    };
 
     // Slice 4c: every entry, with row 10's taken fact loaded (no event number is taken).
     private static readonly RecordInvariantRegistry Registry = RecordNumberFixture.Registry;
@@ -178,7 +181,7 @@ public class InvariantParityTests
     public async Task OnUpdate_RowsOneAndTwo_JudgeThePayload(string table, string[] columns, string? expectedCode, string? expectedColumn)
     {
         var stored = Row(table, StoredProtectedColumns(table));
-        var update = new InvariantRow(Row(table, columns), InvariantOperation.Update(stored));
+        var update = OwnerFixture.AsLoaded(new InvariantRow(Row(table, columns), InvariantOperation.Update(stored)));
 
         var bulk = (await Registry.EvaluateAsync(table, [update], Context)).Single();
 
@@ -217,8 +220,8 @@ public class InvariantParityTests
     {
         var stored = Row("sprk_matter", ["sprk_mattername", "createdon", "ownerid", "sprk_containerid"]);
 
-        var ordinary = new InvariantRow(Row("sprk_matter", ["sprk_description"]), InvariantOperation.Update(stored));
-        var naming = new InvariantRow(Row("sprk_matter", ["sprk_description", "createdon"]), InvariantOperation.Update(stored));
+        var ordinary = OwnerFixture.AsLoaded(new InvariantRow(Row("sprk_matter", ["sprk_description"]), InvariantOperation.Update(stored)));
+        var naming = OwnerFixture.AsLoaded(new InvariantRow(Row("sprk_matter", ["sprk_description", "createdon"]), InvariantOperation.Update(stored)));
         var decisions = await Registry.EvaluateAsync("sprk_matter", [ordinary, naming], Context);
 
         decisions[0].IsAccepted.Should().BeTrue("the stored row's own server-owned columns are not this write's");
@@ -306,15 +309,14 @@ public class InvariantParityTests
         var row = new Entity(source.LogicalName);
         foreach (var attribute in source.Attributes)
             row[attribute.Key] = attribute.Value;
-        row["ownerid"] = new EntityReference("systemuser", Guid.Parse("10000000-0000-0000-0000-000000000001"));
-        return new InvariantRow(row, InvariantOperation.Create) { SuppliedColumns = supplied };
+        return RecordNumberFixture.WithOwnerBind(new InvariantRow(row, InvariantOperation.Create) { SuppliedColumns = supplied });
     }
 
     private static Entity Row(string table, IEnumerable<string> columns)
     {
         var row = new Entity(table);
         foreach (var column in columns)
-            row[column] = "value";
+            row[column] = OwnerFixture.ValueFor(table, column);
         return row;
     }
 }

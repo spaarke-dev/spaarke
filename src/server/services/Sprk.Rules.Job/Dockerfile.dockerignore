@@ -1,0 +1,8 @@
+# Allowlist: only what the Dockerfile copies reaches the build.
+*
+!global.json
+!Directory.Build.props
+!src/server/shared/Spaarke.Rules
+!src/server/services/Sprk.Rules.Job
+**/bin
+**/obj

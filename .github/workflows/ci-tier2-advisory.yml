@@ -22,6 +22,8 @@ name: CI Tier 2 (Advisory)
 # rather than failing — the workflow remains advisory regardless.
 
 on:
+  # No `secrets:` block: this workflow reads none and ci-router.yml passes none. A `secrets.X` added below without a
+  # declaration here (`required: true`) is an empty string, not an error. Deploy secrets never belong here.
   workflow_call:
     # The one Tier 2 result the Router adjudicates (ci-router.yml `router-result`):
     # pass | fail | no-verdict | cancelled, or empty when the unit tests did not run.
@@ -281,6 +283,9 @@ jobs:
   #
   # 2026-12-14: the seam namespaces ALSO run BLOCKING in ci-tier1-blocking.yml `bff-seam-tests`; they stay
   # in these shards so the nightly mirror keeps running them (TestShardFilterSyncGuardTests).
+  # 2026-12-23 (ci-self-hosting-r1 task 012, supersedes the line above): `api-seam` and `api-insights-integration`
+  # now exclude the seam namespaces, so a PR run tests them once, in Tier 1. The nightly shards keep them: that is
+  # the only difference TestShardFilterSyncGuardTests allows. `api-seam` is not folded into another shard.
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line. A crashed shard reads as a failure; a cancelled
@@ -316,7 +321,7 @@ jobs:
             # runs before it (48791497319..48843823657, 13:23-18:17Z). Cap = ~2x the slowest run.
             timeout: 21
           - shard: api-insights-integration
-            filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
+            filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.Seam.'
             # 2026-12-13 (bff-test-host-sharing-r1 task 039, FR-15): 40 -> 20 min. After Phase 3 (Insights,
             # Workspace, DataMutation, Auth, Regression one host per class) the job took 7.2-9.9 min in 5 master runs
             # (49075824086..49118974166, 2026-12-13), down from 8.7-15.5 min (median 13.0) in 14 runs before it
@@ -337,7 +342,7 @@ jobs:
             # Cap = ~2x that: it only stops a stuck job sooner.
             timeout: 28
           - shard: api-seam
-            filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.|FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Insights.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Ai.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Finance.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
+            filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.|FullyQualifiedName~Sprk.Bff.Api.Tests.Seam.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Office.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Insights.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Ai.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.Finance.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Api.ExternalAccess.&FullyQualifiedName!~Sprk.Bff.Api.Tests.Seam.'
             # 2026-12-13 (bff-test-host-sharing-r1 task 039, FR-15): 40 -> 34 min. After Phase 3 (Documents,
             # Memory, Mcp, Communication one host per class) the job took 13.6-16.6 min in 3 master runs
             # (49082630198..49118974166, 2026-12-13), down from 14.8-24.6 min (median 16.9) in 14 runs before it

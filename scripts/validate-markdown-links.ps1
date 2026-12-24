@@ -74,7 +74,7 @@
       |-----------------------------------------|----------------------------------------|
       | HTTP 401, 403, 429                      | Sign-in wall, bot blocking (e.g. openai.com) or rate limiting. |
       | Timed out twice (10 s, then 20 s)       | A slow third-party host. It is retried once; a dead host fails fast with DNS/TLS/refused instead. (#2720 review: one slow pricing page turned the run red at random.) |
-      | URL starts with an -UnverifiableUrlPrefixes entry | Private-by-design pages. Default: the spaarke-dev GitHub Projects boards (the portfolio board, project #2), which return 404 to anyone not signed in. |
+      | URL starts with an -UnverifiableUrlPrefixes entry | Private-by-design pages. Default: the spaarke-dev GitHub Projects boards (the portfolio board, project #2), which return 404 to anyone not signed in; and this repository's own github.com URLs, which do the same once it is private (ci-self-hosting-r1). |
 
       | Host is localhost, 127.0.0.1, [::1], 0.0.0.0 or *.localhost | A local dev server in a tutorial (e.g. http://localhost:5173/). Only the reader's own machine can answer; never requested. (2026-12-12: two such links failed every run.) |
 
@@ -164,7 +164,8 @@ param(
     # See EXTERNAL VERDICTS in the header for the reason behind each entry.
     [string[]]$UnverifiableUrlPrefixes = @(
         'https://github.com/users/spaarke-dev/projects/',
-        'https://github.com/orgs/spaarke-dev/projects/'
+        'https://github.com/orgs/spaarke-dev/projects/',
+        'https://github.com/spaarke-dev/spaarke/'
     ),
 
     # Internal: used by the self-test's child run so it does not recurse.
@@ -194,7 +195,8 @@ function Get-StatusVerdict([int]$Code) {
 
 function Test-UnverifiableUrl([string]$Url) {
     foreach ($prefix in $UnverifiableUrlPrefixes) {
-        if ($Url.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        # The added slash lets a bare repository URL match its own prefix without matching 'spaarke-prototype'.
+        if ("$Url/".StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
 }
@@ -314,7 +316,12 @@ function Invoke-SelfTest {
     }
     if (-not (Test-UnverifiableUrl 'https://github.com/users/spaarke-dev/projects/2')) { throw 'Self-test failed: the private spaarke-dev project board is not on the unverifiable allowlist.' }
     if (Test-UnverifiableUrl 'https://github.com/users/someone-else/projects/2') { throw 'Self-test failed: the allowlist matches a project board outside spaarke-dev.' }
-    if (Test-UnverifiableUrl 'https://github.com/spaarke-dev/spaarke') { throw 'Self-test failed: the allowlist matches a non-project spaarke-dev URL.' }
+    foreach ($u in 'https://github.com/spaarke-dev/spaarke', 'https://github.com/spaarke-dev/spaarke/issues/1') {
+        if (-not (Test-UnverifiableUrl $u)) { throw "Self-test failed (must-fire): $u is in this private repository but is not on the unverifiable allowlist." }
+    }
+    foreach ($u in 'https://github.com/spaarke-dev/spaarke-prototype', 'https://github.com/someone-else/spaarke/issues/1') {
+        if (Test-UnverifiableUrl $u) { throw "Self-test failed (must-not-fire): the allowlist matches $u, which is outside this repository." }
+    }
     # Local dev servers: unverifiable, never requested. Must not match a real host that merely contains "localhost".
     foreach ($u in 'http://localhost:5173/', 'http://127.0.0.1:8080/x', 'http://[::1]:3000', 'http://app.localhost/') {
         if (-not (Test-IsLocalDevUrl $u)) { throw "Self-test failed (must-fire): $u was not recognised as a local dev server." }

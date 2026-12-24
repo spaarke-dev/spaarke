@@ -32,6 +32,15 @@ public sealed record RateRow(
     decimal? ApprovedRate,
     decimal? RackRate);
 
+/// <summary>A timekeeper or classification whose Published rates disagree, and the first day they do.</summary>
+/// <param name="RateId">One of its rates in force that day, whose name says who or what the rate is for.</param>
+/// <param name="CardIds">The cards holding its rates in force that day.</param>
+public sealed record RateConflict(Guid? TimekeeperId, int? Classification, DateOnly From, Guid RateId, IReadOnlyList<Guid> CardIds);
+
+/// <summary>The answer of <see cref="RateCardResolver.CheckVersion"/>.</summary>
+/// <param name="AnyRate">At least one rate applies on some day of the window.</param>
+public sealed record VersionRateCheck(bool AnyRate, IReadOnlyList<RateConflict> Conflicts);
+
 /// <summary>
 /// The rate in force for a fee line (FR-23, FR-08; ebilling-r1 085, model 7.1 and 7.3): the approved rate of the Published rate card of the
 /// Procedure Version that Procedure resolution (082) chose for the line's work date. Pure and deterministic; the rows come from one read per
@@ -112,6 +121,51 @@ public static class RateCardResolver
             Rank = pick.Rank,
             Basis = pick.Basis,
         };
+    }
+
+    /// <summary>
+    /// What <see cref="Resolve"/> would answer for the rates of ONE Procedure Version over [<paramref name="firstDay"/>, <paramref name="lastDay"/>]
+    /// (both inclusive): whether any line could get a rate, and every timekeeper or classification for which it would answer Ambiguous (ISS-083).
+    /// </summary>
+    /// <remarks>Asked per timekeeper and per classification, on the first day and on each day a card or rate starts. Those days are enough: two rates
+    /// that are both in force on some day are both in force on the later of their starts (or on the first day).</remarks>
+    /// <param name="ofCard">Only the conflicts this card has a part in: a rate of it applies on that day and differs from another in force. The
+    /// conflict then names that card's rate and the cards in force that day.</param>
+    public static VersionRateCheck CheckVersion(
+        IReadOnlyList<RateRow> rows, Guid firmId, Guid versionId, DateOnly firstDay, DateOnly lastDay, Guid? ofCard = null)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var chosen = new Dictionary<Guid, ProcedureRank> { [versionId] = default };
+        var anyRate = false;
+        var conflicts = new List<RateConflict>();
+        foreach (var group in rows.GroupBy(r => (r.TimekeeperId, Classification: r.TimekeeperId is null ? r.Classification : null)))
+        {
+            var ofKey = group.ToList();
+            // A classification's rates are asked for a timekeeper who has none of their own (Guid.Empty is nobody's id).
+            var timekeeper = new TimekeeperResolution { TimekeeperId = group.Key.TimekeeperId ?? Guid.Empty, Classification = group.Key.Classification };
+            var days = ofKey.SelectMany(r => new[] { r.CardEffectiveFrom, r.RateEffectiveFrom })
+                .OfType<DateOnly>().Where(d => d > firstDay && d <= lastDay).Append(firstDay).Distinct().Order();
+            foreach (var day in days)
+            {
+                var status = Resolve(ofKey, firmId, chosen, timekeeper, day).Status;
+                anyRate |= status != RateResolutionStatus.NotFound;
+                if (status == RateResolutionStatus.Ambiguous)
+                {
+                    var inForce = ofKey.Where(r => Applies(r, firmId, chosen, day, out _)).ToList();
+                    var named = ofCard is null ? inForce[0] : inForce.FirstOrDefault(r => r.CardId == ofCard);
+                    if (named is null)
+                    {
+                        continue; // a disagreement among other cards; a later day may bring this card in
+                    }
+
+                    conflicts.Add(new RateConflict(
+                        group.Key.TimekeeperId, group.Key.Classification, day, named.RateId, inForce.Select(r => r.CardId).Distinct().ToArray()));
+                    break; // the first day is enough to name it
+                }
+            }
+        }
+
+        return new VersionRateCheck(anyRate, conflicts);
     }
 
     private static RateResolution NotFound(RateNotFoundReason reason) =>

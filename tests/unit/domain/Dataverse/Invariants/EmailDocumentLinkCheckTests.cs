@@ -149,7 +149,7 @@ public class EmailDocumentLinkCheckTests
         {
             SuppliedColumns = row.Attributes.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
         });
-        return (await new RecordInvariantRegistry(RecordInvariants.Entries, [new CommunicationGivesStandard()])
+        return (await new RecordInvariantRegistry(RecordInvariants.Entries, [new CommunicationGivesStandard(), .. OwnerFixture.Loaders()])
             .EvaluateAsync(Document, [handed], RecordNumberFixture.Context)).Single();
     }
 

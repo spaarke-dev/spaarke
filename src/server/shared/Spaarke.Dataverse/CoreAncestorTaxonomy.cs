@@ -609,4 +609,9 @@ public sealed record CoreAncestorRootConflict(string RootEntity, Guid FirstRecor
 public sealed record CoreAncestorRowDerivation(
     CoreAncestorRowKind Kind,
     IReadOnlyList<CoreAncestorStamp> Stamps,
-    CoreAncestorRootConflict? Conflict = null);
+    CoreAncestorRootConflict? Conflict = null)
+{
+    /// <summary>The version of the row the stamps were read from. Null when the reader did not say; a load then refuses a row filed
+    /// under it (<see cref="Invariants.InheritedPermission.RowVersion"/>).</summary>
+    public string? RowVersion { get; init; }
+}

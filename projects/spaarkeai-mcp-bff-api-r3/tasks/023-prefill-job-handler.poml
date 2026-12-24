@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="023" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Record pre-fill job handler on sdap-jobs (FR-03)</title>
+    <phase>1 Create</phase>
+    <gate>Startable when 011 (RecordDraftStore) and 021 (staged-files pre-fill overload) are complete.</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and job; new IJobHandler + producer (.cs); idempotency and tenant-isolation of drafts</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>New IJobHandler copied from AppOnlyDocumentAnalysisJobHandler and a producer copied from OfficeProfileQueue, calling two completed tasks' APIs; contract fully specified</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011, 021</deps>
+    <tags>bff-api, job, worker, ai, tenant-isolation, unit-test</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add RecordPrefillJobHandler (an ADR-004 IJobHandler on the existing sdap-jobs queue) and a small RecordPrefillQueue producer. The job carries only draftId, tenantId and caller oid; the handler reads the staged files from RecordDraftStore, writes the stage queued → reading → extracting → done | nothing_found | not_configured | failed into the draft, and calls task 021's staged-files pre-fill overload. Tasks 024 and 042 queue it.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF Service Bus job processor (IJobHandler, JobContract, idempotency) and the workspace pre-fill services.</role>
+  <goal>A queued RecordPrefill job pre-fills a create draft (matter or project) or proposes pre-fill fields for an update proposal, with each stage visible in the draft, idempotent per draft, needing no user token, and dropping quietly when the draft has expired.</goal>
+
+  <context>
+    <background>Spec FR-03 (a)-(e), FR-10 (file proposals: pre-fill fields only, owner Q5), NFR-03, ADR Tensions row 3 (ADR-052/004/013 path C, D-004 C-3), reuse-scan.md row 6 (verdict: new IJobHandler on sdap-jobs in the document-profile pattern; not the detached runner — a draft has no record). The job is the reason no tool call waits on AI (FR-03 d, NFR-01).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Records/Jobs/RecordPrefillJobHandler.cs (JobTypeName "RecordPrefill"; idempotency key helper)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Records/Jobs/RecordPrefillQueue.cs (QueueAsync(draftId, tenantId, callerOid, correlationId, ct) → queued | queue_unavailable)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/JobProcessingModule.cs (register the handler beside AppOnlyDocumentAnalysisJobHandler, :50; register RecordPrefillQueue Scoped)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Records/Jobs/RecordPrefillJobHandlerTests.cs</file>
+      <file role="new">tests/integration/regression/Mcp/RecordPrefillJobIdempotencyTests.cs (redelivery runs AI once)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Jobs/AppOnlyDocumentAnalysisJobHandler.cs (JobTypeName :53, ProfileIdempotencyKey :61, IIdempotencyService use)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Office/OfficeProfileQueue.cs (QueueAsync :81, JobContract build :142-158, SubmitJobAsync and ServiceBusException handling)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/IJobHandler.cs and JobOutcome.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Records/RecordDraftStore.cs (task 011: draft kind, staged files, stage/result fields, unavailable reason)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Workspace/MatterPreFillService.cs and ProjectPreFillService.cs (task 021 overload; NotConfiguredReasonCode, NO_TEXT, TIMEOUT results)</file>
+      <file role="canonical-reference">tests/integration/regression/Intake10_1_Item5a_DocumentProfileIdempotencyKeyTests.cs and Issue1086_OfficeBackgroundWorkRestartTests.cs (job idempotency / restart test shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">RecordDraftStore: read files, write stage and result, kind (create | update), expiry</dependency>
+      <dependency task="021" status="pending">AnalyzeStagedFilesAsync overloads on both pre-fill services</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-004">The handler implements IJobHandler with a stable JobType constant, runs on the existing sdap-jobs queue through ServiceBusJobProcessor, and is idempotent per draft: the idempotency key is derived from the draftId (helper like AppOnlyDocumentAnalysisJobHandler.ProfileIdempotencyKey :61), so a redelivered message never runs AI twice for the same draft.</constraint>
+    <constraint source="ADR-015">The JobContract payload carries draftId, tenantId, caller oid, draft kind and EnqueuedAt only — never file bytes, file names, hints or field values. Logs carry job id, draft id, stage, outcome, counts, sizes, timings and opaque oid/tid only.</constraint>
+    <constraint source="ADR-052">No user token, OBO or HttpContext anywhere in the producer or handler; no new BackgroundService or timer. The handler reads only the caller's staged files from the draft keyed by the payload's tenant + oid + draftId and writes only into that draft; it reads and writes no Dataverse data.</constraint>
+    <constraint source="ADR-013">The handler reaches AI only through task 021's overload on MatterPreFillService / ProjectPreFillService (which use IWorkspacePrefillAi); no AI type is injected into the handler.</constraint>
+    <constraint source="project">Outcome mapping (closed): NotConfiguredReasonCode result → not_configured; NO_TEXT → nothing_found; TIMEOUT or EXCEPTION → failed; fields returned → done with the result stored in the draft; draft missing or expired → JobOutcome.Success with no write and one Information log ("dropped"). Draft kind update → store the result as proposals for the pre-fill fields only (FR-10, Q5), never as a write.</constraint>
+    <constraint source="ADR-017">Each stage (queued written by the producer; reading, extracting, then the terminal stage by the handler) is written to the draft as it is reached so spaarke_get_record_draft can show it (FR-03 a). A store "unavailable" answer (the Redis cache throwing; there is no Null ITenantCache — CacheModule registers Redis, in-memory only in Development/Testing) is logged and the job fails per the processor's retry rules; it never throws an unhandled exception from a stage write.</constraint>
+    <constraint source="ADR-010">Two Scoped registrations in JobProcessingModule.cs only (handler as IJobHandler, RecordPrefillQueue concrete); no new interface.</constraint>
+    <constraint source="project">uac-r2 reviews the caller path before merge (SendMessage local_94feedd9-4df1-43b0-b64b-8f530ca3626a with the PR link); record the outcome in the task notes.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (spec "Placement &amp; New Components": in-BFF on sdap-jobs, ADR-052 host = BFF job processor); the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers architecture review; 60 MB is a hard stop); dotnet list package --vulnerable --include-transitive shows no new HIGH CVE.</constraint>
+    <constraint source="ADR-038">Unit tests go in tests/unit/Sprk.Bff.Api.Tests/Services/Records/ (the BFF unit project where service tests live); the idempotency regression goes in tests/integration/regression/; mocks only at module boundaries (job submission, pre-fill AI facade, cache); no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before starting, merge origin/master into the branch (merge, never rebase). Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/reuse-scan.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/streaming-endpoints.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>docs/architecture/DOCUMENT-PROFILE-AND-AI-EXECUTION-MODELS.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Queue background work" location="src/server/api/Sprk.Bff.Api/Services/Jobs/ServiceBusJobProcessor.cs">CAPABILITY-INDEX row 6: IJobHandler, JobContract, JobSubmissionService</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; read 011's RecordDraftStore API and 021's overloads; read AppOnlyDocumentAnalysisJobHandler and OfficeProfileQueue.</step>
+    <step order="2">Write RecordPrefillQueue (builds JobContract with JobType RecordPrefill, IdempotencyKey from the draft id, payload draftId/tenantId/callerOid/kind; writes stage queued to the draft; maps ServiceBusException to queue_unavailable) and RecordPrefillJobHandler (read draft → reading → extracting → call overload by record type → map outcome → write terminal stage and result).</step>
+    <step order="3">Register both in JobProcessingModule.cs.</step>
+    <step order="4">Write unit tests for every outcome in the mapping constraint, the expired-draft drop, the update-kind proposal and the payload content; write the redelivery regression test.</step>
+    <step order="5">Build; run the unit and regression tests and ArchTests; measure publish-size delta and CVE check; send uac-r2 the PR link.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If 021's overload needs a user token or HttpContext after all, STOP and escalate (ADR-052; spec ADR Tensions row 3) — do not carry a token in the job.</trigger>
+    <trigger>If RecordDraftStore cannot read the staged files by tenant + oid + draftId without the request (e.g. it resolves the caller from HttpContext), STOP and escalate to the 011 owner rather than adding a second key scheme.</trigger>
+    <trigger>If the ServiceBusJobProcessor's idempotency service cannot key on the draft id (e.g. needs a document id), STOP and escalate rather than adding a new idempotency store.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 6 (IJobHandler, JobContract on sdap-jobs); reuse-scan.md row 6 (verdict: new IJobHandler on sdap-jobs in the document-profile pattern; DetachedPlaybookRunner needs a host record, a draft has none); AppOnlyDocumentAnalysisJobHandler.cs:37 and OfficeProfileQueue.cs:41.</existing>
+    <extension>No: AppOnlyDocumentAnalysisJobHandler profiles a saved sprk_document by document id and writes Dataverse; this job pre-fills a Redis draft with no record. It copies that handler's shape and calls the pre-fill services unchanged.</extension>
+    <cost-of-doing-nothing>An attached file cannot pre-fill within Copilot's 30 s tool limit, so the widget has no progress or result and the user waits with nothing (FR-03, owner Q3, success criteria 1 and 3).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter Records; dotnet test tests/integration (regression/Mcp); dotnet test tests/Spaarke.ArchTests</tool>
+    <tool name="terminal">bash scripts/quality/check-changed-cs-format.sh origin/master</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Records/Jobs/RecordPrefillJobHandler.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Records/Jobs/RecordPrefillQueue.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/JobProcessingModule.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Records/Jobs/RecordPrefillJobHandlerTests.cs</output>
+    <output type="test">tests/integration/regression/Mcp/RecordPrefillJobIdempotencyTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a matter create draft with a staged file whose text extracts and a bound Action, the job writes reading, then extracting, then done with the pre-fill result into the draft; the same for a project draft calls ProjectPreFillService.</criterion>
+    <criterion testable="true">A not-configured result gives not_configured, an empty extraction gives nothing_found, and a timeout or exception gives failed; in each case the draft itself stays readable and usable.</criterion>
+    <criterion testable="true">An update-proposal draft gets proposals for the pre-fill fields only, stored as proposals; nothing is written to Dataverse.</criterion>
+    <criterion testable="true">A redelivered message for the same draft does not call the pre-fill AI a second time (regression test).</criterion>
+    <criterion testable="true">Negative: a payload whose oid or tenant does not own the draft id finds no draft and drops quietly (no read of another caller's files, no write).</criterion>
+    <criterion testable="true">Negative: an expired or deleted draft ends the job as Success with no write and no exception.</criterion>
+    <criterion testable="true">The serialized JobContract payload contains only draftId, tenantId, callerOid, kind and EnqueuedAt (asserted against a sentinel file name and hint value); no handler or producer log line contains a file name, hint or field value.</criterion>
+    <criterion testable="true">RecordPrefillQueue returns queue_unavailable on ServiceBusException and leaves the draft at a readable failed stage; the handler and queue resolve from DI (DiGraphValidationTests or equivalent passes).</criterion>
+    <criterion testable="true">ArchTests pass; publish-size delta and CVE check recorded.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-03, FR-10, NFR-03. Seeding proof for one guard: the per-draft idempotency (break the key, see the redelivery test fail, restore). Two adversarial-verifier passes (tenant-isolation tag). JobProcessingModule.cs is edited by no other task in waves 2-3.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

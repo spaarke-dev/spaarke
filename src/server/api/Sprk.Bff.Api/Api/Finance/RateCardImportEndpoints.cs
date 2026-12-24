@@ -92,10 +92,7 @@ public static class RateCardImportEndpoints
 
         // POST /api/finance/ratecards/{rateCardId}/publish — Draft to Published
         group.MapPost("/{rateCardId:guid}/publish", PublishRateCard)
-            .AddFinanceAuthorizationFilter(_ => FinanceAuthorizationTargets.Authorize(
-                Privilege(CreateRateCardPrivilege, "sprk_ratecards"),
-                Privilege(CreateTimekeeperPrivilege, "sprk_timekeepers"),
-                Privilege(BillingAdminAuthorization.WriteRuleSetPrivilege, "sprk_rulesets")))
+            .AddFinanceAuthorizationFilter(ResolveManageTargets)
             .RequireEbillingEnabled()
             .RequireWriteOnTheCardsProcedure() // publish also asks Write on the card's Procedure
             .WithName("PublishRateCard")
@@ -111,8 +108,34 @@ public static class RateCardImportEndpoints
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
+        // DELETE /api/finance/ratecards/{rateCardId} — remove an unused Draft (ISS-083, owner decision 2026-12-23)
+        group.MapDelete("/{rateCardId:guid}", DeleteDraftRateCard)
+            .AddFinanceAuthorizationFilter(ResolveManageTargets) // the publish's own checks: who may put a card in force may discard its Draft
+            .RequireEbillingEnabled()
+            .RequireWriteOnTheCardsProcedure(notFoundWhenNotReadable: true)
+            .WithName("DeleteDraftRateCard")
+            .WithSummary("Delete a Draft rate card and its rates")
+            .WithDescription(
+                "Deletes a Draft card with its rates; a Published card is refused (409). The version's file and the firm's timekeepers stay. " +
+                "Asks the same rights as the publish: Create on rate cards and timekeepers, Write on rule sets, and Write on the card's Procedure.")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
         return app;
     }
+
+    /// <summary>The table privileges a card's publish and a Draft's delete need; Write on the card's Procedure is asked next, by
+    /// <see cref="RequireWriteOnTheCardsProcedure"/>. The role holds no Delete on the table: the application deletes, after these checks.</summary>
+    internal static FinanceAuthorizationTargets ResolveManageTargets(EndpointFilterInvocationContext context) =>
+        FinanceAuthorizationTargets.Authorize(
+            Privilege(CreateRateCardPrivilege, "sprk_ratecards"),
+            Privilege(CreateTimekeeperPrivilege, "sprk_timekeepers"),
+            Privilege(BillingAdminAuthorization.WriteRuleSetPrivilege, "sprk_rulesets"));
 
     private static FinanceAuthorizationCheck Privilege(string privilege, string entitySet) =>
         FinanceAuthorizationCheck.CallerPrivilege(privilege, entitySet, "rate card admin");
@@ -191,6 +214,7 @@ public static class RateCardImportEndpoints
 
     /// <summary>The <see cref="HttpContext.Items"/> key under which <see cref="RequireWriteOnTheCardsProcedure"/> leaves the version id it checked.</summary>
     internal const string CheckedVersionItem = "ratecard.checkedProcedureVersionId";
+    internal const string CheckedProcedureItem = "ratecard.checkedProcedureId";
 
     /// <summary>
     /// The publish also asks the caller's own Write on the Procedure the card's version belongs to (the same question as
@@ -204,13 +228,18 @@ public static class RateCardImportEndpoints
     /// and passes an unknown version on; here the key is the card (a route value), the version must be found, and the version checked is carried
     /// to the write, so the body is shared and only the lookup differs. <i>Cost of doing nothing</i> — a caller with the table privileges but not
     /// Write on the Procedure could publish a card, which puts its rates in force for the firm's invoices.</remarks>
-    internal static TBuilder RequireWriteOnTheCardsProcedure<TBuilder>(this TBuilder builder) where TBuilder : IEndpointConventionBuilder =>
+    internal static TBuilder RequireWriteOnTheCardsProcedure<TBuilder>(this TBuilder builder, bool notFoundWhenNotReadable = false) where TBuilder : IEndpointConventionBuilder =>
         builder.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
             var denied = ProblemDetailsHelper.Forbidden(
                 FinanceAuthorizationFilter.InsufficientRightsReasonCode, detail: "You need Write on this Procedure.", traceId: http.TraceIdentifier);
             var failed = ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier);
+            if (notFoundWhenNotReadable)
+            {
+                // One answer for a card that is not there and one the caller may not know about.
+                denied = Refused(StatusCodes.Status404NotFound, RateCardImportService.CodeNotFound, "The rate card was not found.");
+            }
 
             if (!Guid.TryParse(http.Request.RouteValues["rateCardId"]?.ToString(), out var cardId) || cardId == Guid.Empty)
             {
@@ -251,15 +280,58 @@ public static class RateCardImportEndpoints
                 return denied; // an unknown version, or a version with no Procedure
             }
 
-            var refusal = await CheckCallerWriteOnProcedureAsync(http, procedureId, $"Rate card publish: caller write on the Procedure of card {cardId}");
+            if (notFoundWhenNotReadable)
+            {
+                var card = await CallerReadAsync(http, RateCardEntitySet, cardId, $"Rate card delete: caller read on card {cardId}");
+                var procedure = await CallerReadAsync(http, BillingAdminAuthorization.ProcedureEntitySet, procedureId, $"Rate card delete: caller read on the Procedure of card {cardId}");
+                if (card == CallerReadOutcome.Refused || procedure == CallerReadOutcome.Refused)
+                {
+                    return denied;
+                }
+
+                if (card != CallerReadOutcome.Readable || procedure != CallerReadOutcome.Readable)
+                {
+                    return failed;
+                }
+            }
+
+            var refusal = await CheckCallerWriteOnProcedureAsync(http, procedureId, $"Rate card publish or delete: caller write on the Procedure of card {cardId}");
             if (refusal is not null)
             {
                 return refusal;
             }
 
             http.Items[CheckedVersionItem] = checkedVersion;
+            http.Items[CheckedProcedureItem] = procedureId;
             return await next(context);
         });
+
+    private const string RateCardEntitySet = "sprk_ratecards";
+
+    private static InvoiceContextService.InvoiceCaller CallerOf(HttpContext http) =>
+        new(CallerResolution.ResolveObjectId(http.User) ?? string.Empty, TokenHelper.ExtractBearerTokenOrNull(http));
+
+    private static ILogger CheckLogger(HttpContext http) =>
+        http.RequestServices.GetService<ILogger<FinanceAuthorizationFilter>>() ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<FinanceAuthorizationFilter>.Instance;
+
+    private static Task<CallerReadOutcome> CallerReadAsync(HttpContext http, string entitySet, Guid id, string logContext) =>
+        CallerReadCheck.CheckAsync(
+            http.RequestServices.GetRequiredService<AuthorizationService>(), CallerOf(http), entitySet, "read", id, CheckLogger(http), logContext, http.RequestAborted);
+
+    /// <summary>The given cards the caller may Read, asked of Dataverse as the caller; null when that could not be told for one of them (ISS-083).</summary>
+    internal static async Task<IReadOnlySet<Guid>?> ReadableCardsAsync(HttpContext http, IReadOnlyList<Guid> cardIds)
+    {
+        var scan = await CallerReadCheck.ScanAsync(
+            http.RequestServices.GetRequiredService<AuthorizationService>(), CallerOf(http), RateCardEntitySet, "read", cardIds, id => id,
+            int.MaxValue, int.MaxValue, CheckLogger(http), "Rate cards: caller read", http.RequestAborted);
+        return scan.Failed ? null : scan.Readable.ToHashSet();
+    }
+
+    /// <summary>The refusal's text: the one naming what the cards hold when the caller may read all of them, else the plain one.</summary>
+    internal static async Task<string> DetailForAsync(HttpContext http, string detail, RateCardDetail? fromCards) =>
+        fromCards is not null && await ReadableCardsAsync(http, fromCards.CardIds) is { } readable && fromCards.CardIds.All(readable.Contains)
+            ? fromCards.Text
+            : detail;
 
     /// <summary>Reads a Procedure Version's Procedure app-only. <c>Faulted</c> is true when the read threw (logged; the caller fails closed).</summary>
     private static async Task<(Guid? ProcedureId, bool Faulted)> ReadVersionsProcedureAsync(HttpContext http, Guid versionId)
@@ -486,8 +558,22 @@ public static class RateCardImportEndpoints
                     ["errorCode"] = RateCardImportService.CodeOverlap,
                     ["errors"] = ToWire(outcome.Errors),
                 }),
-            _ => Refused(outcome.StatusCode, outcome.ErrorCode!, outcome.Detail!),
+            _ => Refused(outcome.StatusCode, outcome.ErrorCode!, await DetailForAsync(http, outcome.Detail!, outcome.CardDetail)),
         };
+    }
+
+    internal static async Task<IResult> DeleteDraftRateCard(Guid rateCardId, HttpContext http, RateCardImportService service, CancellationToken ct)
+    {
+        if (http.Items[CheckedVersionItem] is not Guid checkedVersion || http.Items[CheckedProcedureItem] is not Guid checkedProcedure)
+        {
+            return ProblemDetailsHelper.Forbidden(FinanceAuthorizationFilter.SystemFailureReasonCode, traceId: http.TraceIdentifier);
+        }
+
+        Guid? callerOid = Guid.TryParse(CallerResolution.ResolveObjectId(http.User), out var oid) ? oid : null;
+        var outcome = await service.DeleteDraftAsync(rateCardId, checkedVersion, checkedProcedure, callerOid, ct);
+        return outcome.Kind == RateCardOutcomeKind.Done
+            ? Results.NoContent()
+            : Refused(outcome.StatusCode, outcome.ErrorCode!, outcome.Detail!);
     }
 
     // ── Responses (ADR-019: ProblemDetails with a stable errorCode) ──

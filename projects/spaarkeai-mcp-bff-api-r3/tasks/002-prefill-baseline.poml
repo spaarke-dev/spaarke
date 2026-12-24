@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="002" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Pre-fill baseline and queue delay (spike e)</title>
+    <phase>0 Foundation and proofs</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new notes file from read-only telemetry queries; tags include testing</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Read-only KQL measurement with named routes, job type and App Insights resource; low ambiguity</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Writes only notes/prefill-baseline.md; read-only against dev telemetry</parallel-reason>
+    <deps>none</deps>
+    <tags>azure, ai, testing</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Measure the Console's current matter and project pre-fill latency on dev (p50/p95 over 30 days, extraction vs AI split) and the sdap-jobs pickup delay, define the "typical file" for NFR-03, and report the gap to the 15 s goal with the levers, so the owner can confirm NFR-03 before Phase 1 commits to it.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Application Insights KQL and the Spaarke BFF telemetry.</role>
+  <goal>projects/spaarkeai-mcp-bff-api-r3/notes/prefill-baseline.md holds the numbers, the exact KQL used, the typical-file definition, the gap to 15 s and the levers with their owners, and the task's final report gives the owner a summary.</goal>
+
+  <context>
+    <background>Spec NFR-03 (p95 ≤ 15 s from request to filled form for a typical file; Phase 0 measures the baseline and reports gap and levers), Unresolved Questions spike (e), Assumptions "Queue delay". Routes: POST /api/workspace/matters/pre-fill (Api/Workspace/WorkspaceMatterEndpoints.cs:38/:45) and POST /api/workspace/projects/pre-fill (WorkspaceProjectEndpoints.cs:27/:34). Services: MatterPreFillService (45 s cap :229), ProjectPreFillService (:218). Job pickup delay: sdap-jobs messages of job type "AppOnlyDocumentAnalysis" (Services/Ai/Jobs/AppOnlyDocumentAnalysisJobHandler.cs:53), enqueued to handled. Dev App Insights: spe-insights-dev-67e2xz (docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md; confirm against the guides). Speed levers inside the pre-fill services and Bindings are consolidation-r1's.</background>
+    <relevant-files>
+      <file role="output">projects/spaarkeai-mcp-bff-api-r3/notes/prefill-baseline.md</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Workspace/MatterPreFillService.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Workspace/ProjectPreFillService.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Workspace/WorkspaceMatterEndpoints.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Workspace/WorkspaceProjectEndpoints.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/ServiceBusJobProcessor.cs</file>
+      <file role="canonical-reference">scripts/kql/ai-metering/README.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisites</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Read-only: this task runs only queries (az monitor app-insights query or the portal Logs blade) against dev. It changes no App Service setting, sampling rule, Binding or code, and writes only notes/prefill-baseline.md.</constraint>
+    <constraint source="ADR-015">The note records only counts, durations, sizes, page counts and operation ids; no file names, user names, UPNs or extracted text, and no query results that contain them.</constraint>
+    <constraint source="project">State App Insights sampling (the runbook notes 25–33 % seen) and the sample sizes behind each percentile; a percentile from fewer than 20 requests is labelled "low sample".</constraint>
+    <constraint source="project">Levers inside MatterPreFillService/ProjectPreFillService and their Bindings are consolidation-r1's to apply; the note names them and their owner and proposes no code change in this project.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/streaming-endpoints.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>docs/guides/MONITORING-AND-ALERTING-GUIDE.md</file>
+      <file>docs/guides/AI-MONITORING-DASHBOARD.md</file>
+      <file>docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm the dev App Insights resource name from the guides and that requests for both pre-fill routes exist in the last 30 days.</step>
+    <step order="2">Query request duration p50/p95 per route (success only, and separately the TIMEOUT / 504 share), with counts.</step>
+    <step order="3">Split each request into extraction vs AI using dependency and trace timings within the operation (text extraction / Document Intelligence vs the Azure OpenAI or playbook call); record the queries.</step>
+    <step order="4">Measure sdap-jobs pickup delay for AppOnlyDocumentAnalysis jobs (enqueue to handler start) p50/p95.</step>
+    <step order="5">Define "typical file" (type, size and page band) from the observed request sizes, within NFR-03's "one DOCX or PDF of about 20 pages or fewer".</step>
+    <step order="6">Write notes/prefill-baseline.md: numbers, KQL, typical file, gap to 15 s (baseline plus queue delay plus polling), levers with owners (input cut, model deployment, parallel extraction, queue delay).</step>
+    <step order="7">Put a five-line owner summary in the final report.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="9">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If App Insights on dev has no pre-fill request or dependency telemetry to measure (or the split is impossible from existing traces), STOP and escalate per root CLAUDE.md §6 with options (manual timed runs on dev, or measuring in 039) rather than inventing numbers or adding instrumentation.</trigger>
+    <trigger>If the baseline p95 alone exceeds 15 s, report it as the headline of the owner summary; do not reframe the goal.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="az">az monitor app-insights query (read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/prefill-baseline.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">prefill-baseline.md gives p50 and p95 with request counts for matter and project pre-fill over 30 days, and the timeout share.</criterion>
+    <criterion testable="true">It gives the extraction vs AI split (p50/p95 of each) or states precisely why it cannot, with the query that was tried.</criterion>
+    <criterion testable="true">It gives the sdap-jobs pickup delay p50/p95 for AppOnlyDocumentAnalysis jobs, with counts.</criterion>
+    <criterion testable="true">It defines the typical file and states the gap to 15 s and the levers, each with its owner (consolidation-r1 or this project).</criterion>
+    <criterion testable="true">Every number has its KQL in the note, and the sampling rate and low-sample labels are stated.</criterion>
+    <criterion testable="true">Negative: the note contains no file name, person name, UPN or extracted text; no Azure resource or setting was changed.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec NFR-03, spike (e), plan risk R8. Task 019 reports this baseline to the owner as part of the Phase 0 exit; 039 measures the Copilot path against it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
