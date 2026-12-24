@@ -26,7 +26,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>A repeat.</b> The record's id comes from the right and the version the caller sends, not the version stored now. So the same request sent
 /// again finds the record its first try wrote, although that try moved the version. The record is used only when
 /// <see cref="IpReinstatementRecord.ReadAsync"/> trusts it. Same person and same answers: success, and both raises again (each is idempotent),
-/// unless the right is Closed again: then nothing is raised, because the reinstatement it repeats no longer stands. Anything else is a conflict. Known limit: a repeat sent after the right has lapsed a second time still answers success, for the reinstatement it
+/// unless the right is Closed again (at a version after the one sent): then nothing is raised, because the reinstatement it repeats no longer stands. Anything else is a conflict. Known limit: a repeat sent after the right has lapsed a second time still answers success, for the reinstatement it
 /// names.</para>
 /// <para><b>The date of the office's decision</b> is not before the date the right starts from (<see cref="BeforeTheRightRefusalAsync"/>) and not before
 /// the due date of the lapsed period found (<see cref="LapsedPeriodAsync"/>): one rule for the preview and the reinstatement. The same day is
@@ -240,8 +240,9 @@ internal static partial class IpStageChange
         }
 
         // ── After the commit, for the first try and for a repeat: neither raise can change the answer. A repeat on a right that is Closed again
-        // raises nothing: the reinstatement it repeats no longer stands ─────────────────────────────────────────────────────────────
-        if (repeat.Done && IsClosed(stored))
+        // raises nothing: the reinstatement it repeats no longer stands. With equal versions the right was read before the first try's commit, so
+        // Closed is the state before the reinstatement, not after it: both are raised ───────────────────────────────────────────────
+        if (repeat.Done && request.RowVersion != storedVersion && IsClosed(stored))
         {
             logger.LogInformation("{Tag} {Id}: the right is closed again, so the repeat raises nothing (traceId={TraceId})", ReinstateTag, id, traceId);
             return Results.NoContent();
@@ -313,7 +314,8 @@ internal static partial class IpStageChange
         try
         {
             var record = await records.BuildIpReinstateDecisionAsync(facts, person, now, ct).ConfigureAwait(false);
-            await records.CommitIpReinstateAsync(record, BuildCloseUpdate(id, write.RowVersion, write.Fields), ct).ConfigureAwait(false);
+            // Never the request's token: the checks are done, and a caller who disconnects stops neither the write nor what follows it.
+            await records.CommitIpReinstateAsync(record, BuildCloseUpdate(id, write.RowVersion, write.Fields), CancellationToken.None).ConfigureAwait(false);
             logger.LogInformation("{Tag} {Id}: reinstated to stage {Stage} by {ActingUserId} with Decision Record {RecordId} (traceId={TraceId})",
                 ReinstateTag, id, facts.StageCode, person, record.RecordId, traceId);
             return null;
@@ -386,33 +388,40 @@ internal static partial class IpStageChange
     /// The stage route, for a right that is Closed as LAPSED: a move to a stage that does not close is always refused (the reinstatement records it),
     /// and another closed reason is refused when the right's renewals show a lapse (<see cref="IpReinstatementRules.ShowsALapse"/>), because the right
     /// did lapse. Another reason is a correction, and allowed, when they show none. The same reason again is no change. A history that cannot be read
-    /// refuses, retryable. <c>null</c>: allowed, or the right is not one of those. Asked after the caller's Write and before any write.
+    /// refuses, retryable. No refusal: allowed, or the right is not one of those; <c>CorrectsLapsed</c> says that the move is that correction. Asked
+    /// after the caller's Write and before any write.
     /// </summary>
-    private static async Task<IResult?> ReinstatementRequiredAsync(
+    private static async Task<(bool CorrectsLapsed, IResult? Refusal)> ReinstatementRequiredAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, IpStatusRules.Derived moved, IpStatusRules.IpClosedReason? reason, IDataverseUserClient user,
         IGenericEntityService entities, ILogger logger, string traceId, DateTimeOffset now, CancellationToken ct)
     {
         var (closedAs, failure) = await StoredClosedReasonAsync(id, stored, user, entities, logger, traceId, ct).ConfigureAwait(false);
         if (failure is not null)
-            return failure;
+            return (false, failure);
         if (closedAs != IpRenewalDecisionWriter.LapsedClosedReasonCode)
-            return null;
+            return (false, null);
 
         if (moved.IsClosed)
         {
             if (reason?.Code == closedAs)
-                return null;
+                return (false, null);
             var (history, unreadable) = await RenewalHistoryAsync(id, entities, logger, traceId, ct).ConfigureAwait(false);
             if (unreadable is not null)
-                return unreadable;
+                return (false, unreadable);
             if (!IpReinstatementRules.ShowsALapse(history!, now.UtcDateTime))
-                return null;
+                return (true, null);
         }
 
-        return Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementRequired,
+        return (false, Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementRequired,
             "This right is closed as lapsed, so nothing was changed. Reinstate it first. If it must be closed for another reason, close it again after that.",
-            logger, traceId);
+            logger, traceId));
     }
+
+    /// <summary>The one line of a corrected closed reason, after either write of it committed: the right no longer says that it was closed as lapsed.
+    /// </summary>
+    private static void LogLapsedCorrected(Guid id, IpStatusRules.IpClosedReason reason, Guid actingUser, ILogger logger, string traceId) =>
+        logger.LogInformation("[IP-STAGE-CHANGE] {Id}: closed reason corrected from {ReasonBefore} to {ReasonAfter} by {ActingUserId} (traceId={TraceId})",
+            id, IpRenewalDecisionWriter.LapsedClosedReasonCode, reason.Code, actingUser, traceId);
 
     // =====================================================================================
     // Shared reads and answers

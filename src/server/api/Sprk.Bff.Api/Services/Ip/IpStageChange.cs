@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Spaarke.Dataverse;
@@ -204,11 +205,10 @@ internal static partial class IpStageChange
         var now = (clock ?? TimeProvider.System).GetUtcNow();
 
         // ── Task 064: a right closed as lapsed goes back to an active stage through the reinstatement only, which records the decision ──────
-        if (await ReinstatementRequiredAsync(id, stored!, derived, status.ClosedReason, user, entities, logger, traceId, now, ct).ConfigureAwait(false)
-            is { } reinstatementRequired)
-        {
+        var (correctsLapsed, reinstatementRequired) = await ReinstatementRequiredAsync(
+            id, stored!, derived, status.ClosedReason, user, entities, logger, traceId, now, ct).ConfigureAwait(false);
+        if (reinstatementRequired is not null)
             return reinstatementRequired;
-        }
 
         // ── Task 062 (owner decision 2026-12-17): leaving Planned (or Closed, or no stage) for an active stage needs a base date, before any
         // write or branch below. A close needs none (LeavesPlanned excludes it), and neither does a right whose filing type raises no Action (EP-PAT-UP).
@@ -256,14 +256,22 @@ internal static partial class IpStageChange
             return refused;
 
         if (nonRoutine is not null)
-            return await CloseNonRoutineAsync(write!, stage, nonRoutine, user, closeRecords, logger, traceId, now, ct).ConfigureAwait(false);
+        {
+            var closed = await CloseNonRoutineAsync(write!, stage, nonRoutine, user, closeRecords, logger, traceId, now, ct).ConfigureAwait(false);
+            if (correctsLapsed && closed is NoContent)
+                LogLapsedCorrected(id, nonRoutine, actingUser, logger, traceId);
+            return closed;
+        }
 
-        if (await WriteStageAsync(write!, entities, logger, traceId, ct).ConfigureAwait(false) is { } notWritten)
+        // The checks are done: a caller who disconnects stops neither the write nor what follows it (the log of who did it, the raise).
+        if (await WriteStageAsync(write!, entities, logger, traceId, CancellationToken.None).ConfigureAwait(false) is { } notWritten)
             return notWritten;
 
         // DEF-40 (c): the row's Modified By is the application, so this line is the record of who moved it (their systemuserid).
         logger.LogInformation("[IP-STAGE-CHANGE] {Id}: moved to stage {Stage}, lifecycle {Lifecycle} by {ActingUserId} (traceId={TraceId})",
             id, stage.Code, derived.Lifecycle, onRight.ActingUser, traceId);
+        if (correctsLapsed)
+            LogLapsedCorrected(id, status.ClosedReason!, actingUser, logger, traceId);
 
         // Task 062 (contract §2.1): a committed move from a not-active lifecycle (Planned, Closed or none) into an active one raises the
         // right's creating Action (CONFIRMED); a reopen meets the Action already held and is AlreadyRaised.
@@ -783,7 +791,8 @@ internal static partial class IpStageChange
 
         try
         {
-            await records.CommitIpCloseAsync(record, BuildCloseUpdate(id, rowVersion, write.Fields), ct).ConfigureAwait(false);
+            // Never the request's token: the log lines that follow the write must follow it (as for the routine write).
+            await records.CommitIpCloseAsync(record, BuildCloseUpdate(id, rowVersion, write.Fields), CancellationToken.None).ConfigureAwait(false);
         }
         catch (DecisionRecordRefusedException ex)
         {
