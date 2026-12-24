@@ -9,9 +9,12 @@ namespace Spaarke.ArchTests;
 /// Log the document, drive or item id and <c>UploadSessionManager.ExtensionOf</c> instead.
 /// </summary>
 /// <remarks>
-/// <para><b>Scope.</b> <c>Services/Office</c>, <c>Workers/Office</c>, <c>Api/Office</c> and the two shared helpers a save calls
-/// directly (<c>ContentDedupDetector</c>, <c>AttachmentFilterService</c>), all at zero. The text-extraction and indexing code
-/// every upload shares still logs file names; it is outside this scope, not baselined.</para>
+/// <para><b>Scope.</b> <c>Services/Office</c>, <c>Workers/Office</c>, <c>Api/Office</c> and the shared helpers a save calls
+/// directly (<c>ContentDedupDetector</c>, <c>AttachmentFilterService</c>, <c>EmailToEmlConverter</c>,
+/// <c>PostUploadIndexingEnqueuer</c>), all at zero. The text-extraction and indexing code every upload shares still logs file
+/// names; it is outside this scope, not baselined.</para>
+/// <para>A bare <c>{Name}</c> (To Do, quick-created Matter) and an email's <c>{Subject}</c> carry the same names, so they are
+/// refused too.</para>
 /// <para><b>Crude by design</b> (<see cref="SourceScan"/>): a structured placeholder starts with a capital (<c>{FileName}</c>);
 /// an interpolation hole (<c>{fileName}</c>, <c>{attachment.FileName}</c>) builds user-facing text and is not matched. Values
 /// logged under another name are covered by <c>OfficeSaveLogsCarryNoFileNameTests</c>.</para>
@@ -24,10 +27,13 @@ public sealed class OfficeLogFileNameGuardTests
     private static readonly string[] Folders = ["Services/Office", "Workers/Office", "Api/Office"];
 
     private static readonly string[] Files =
-        ["Services/Documents/ContentDedupDetector.cs", "Services/Email/AttachmentFilterService.cs"];
+        [
+            "Services/Documents/ContentDedupDetector.cs", "Services/Email/AttachmentFilterService.cs",
+            "Services/Email/EmailToEmlConverter.cs", "Services/Ai/PostUploadIndexingEnqueuer.cs",
+        ];
 
     private static readonly Regex FileNamePlaceholder = new(
-        @"\{(?!(?:Has|Is)[A-Z])(?:[A-Z]\w*)?(?:FileName|AttachmentName|DocumentName|FilePath)(?:[,:][^}]*)?\}",
+        @"\{[@$]?(?!(?:Has|Is)[A-Z])(?:(?:[A-Z]\w*)?(?:FileName|AttachmentName|DocumentName|SelectedName|FilePath)s?|Names?|Subject)(?:[,:][^}]*)?\}",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static string FullPath(string relative) => Path.Combine(BffRoot, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -65,6 +71,10 @@ public sealed class OfficeLogFileNameGuardTests
     [InlineData("\"stored {OriginalFileName,20}\"")]
     [InlineData("\"at {FilePath:l}\"")]
     [InlineData("\"named {DocumentName}\"")]
+    [InlineData("\"ItemId={ItemId}, Name={Name}\"")]
+    [InlineData("\"selected for {DocumentId}: {SelectedNames}\"")]
+    [InlineData("\"kept {@FileNames}\"")]
+    [InlineData("\"Body type: {BodyType}, Subject: {Subject}\"")]
     public void Control_Fires(string sample) =>
         Assert.Equal([1], UacPiiLogTemplateGuardTests.Violations([sample], FileNamePlaceholder));
 
@@ -73,6 +83,7 @@ public sealed class OfficeLogFileNameGuardTests
     [InlineData("$\"A file named \\\"{fileName}\\\" already exists here.\"")]
     [InlineData("$\"Attachment: {request.Attachment?.FileName}\"")]
     [InlineData("\"named: {HasFileName}\"")]
+    [InlineData("\"queue {QueueName}, table {LogicalName}, index {IndexName}\"")]
     [InlineData("    // used to log {FileName}")]
     public void Control_DoesNotFire(string sample) =>
         Assert.Empty(UacPiiLogTemplateGuardTests.Violations([sample], FileNamePlaceholder));

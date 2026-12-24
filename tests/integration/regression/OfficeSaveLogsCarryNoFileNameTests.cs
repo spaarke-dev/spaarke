@@ -108,13 +108,35 @@ public sealed class OfficeSaveLogsCarryNoFileNameTests
             .ThrowsAsync(new InvalidOperationException("Failed to upload file",
                 new InvalidOperationException($"The item {SpeUploadPath.SanitizeFileName(failing)} is refused.")));
 
-        (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: null)), CancellationToken.None))
+        (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: [AttachmentName, failing])), CancellationToken.None))
             .IsSuccess.Should().BeTrue();
 
         world.Created.Should().ContainSingle().Which.Name.Should().Be(AttachmentName, "the record keeps its name");
+        logs.Lines.Should().Contain(l => l.Contains("User selected"), "the add-in sends the ticked names on every such save");
         logs.Lines.Should().Contain(l => l.Contains("Created child document") && l.Contains(".pdf"));
         logs.Lines.Should().Contain(l => l.Contains("Failed to process an attachment") && l.Contains("[file name]"),
             "the failure is still logged in full, with the name taken out");
+        logs.AssertNoFileName();
+    }
+
+    [Fact]
+    public async Task ARepeatedAttachmentName_ThatFailsUnderItsNumberedStoredName_LogsNoFileName()
+    {
+        const string stored = "Sentinel168 Acme Holdings engagement (2).pdf"; // the second of one name is stored numbered
+        var logs = new Capture();
+        var world = new UploadFinalizationSameNameAttachmentsTests.World(
+            new Capture.For<UploadFinalizationWorker>(logs),
+            Attachment("a1", AttachmentName, 1), Attachment("a2", AttachmentName, 2));
+        world.Spe
+            .Setup(s => s.UploadSmallAsync(It.IsAny<string>(), It.Is<string>(p => p.EndsWith(stored)), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Failed to upload file",
+                new InvalidOperationException($"The item {stored} is refused.")));
+
+        (await world.Worker.ProcessAsync(world.Message(world.Payload(selection: [AttachmentName])), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
+
+        world.Created.Should().ContainSingle("the numbered one failed");
+        logs.Lines.Should().Contain(l => l.Contains("Failed to process an attachment") && l.Contains("[file name]"));
         logs.AssertNoFileName();
     }
 

@@ -5223,8 +5223,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         }
 
         _logger.LogInformation(
-            "Create To Do completed: Id={TodoId}, Name={Name}, Regarding={RegardingType}",
-            todoId, name, request.RegardingEntityType ?? "(none)");
+            "Create To Do completed: Id={TodoId}, Regarding={RegardingType}",
+            todoId, request.RegardingEntityType ?? "(none)");
 
         return new CreateTodoResponse { TodoId = todoId, Name = name };
     }

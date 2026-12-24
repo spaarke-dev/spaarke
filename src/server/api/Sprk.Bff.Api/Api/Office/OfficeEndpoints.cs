@@ -2097,10 +2097,9 @@ public static class OfficeEndpoints
             }
 
             logger.LogInformation(
-                "Quick create succeeded: EntityType={EntityType}, Id={Id}, Name={Name}, CorrelationId={CorrelationId}",
+                "Quick create succeeded: EntityType={EntityType}, Id={Id}, CorrelationId={CorrelationId}",
                 response.EntityType,
                 response.Id,
-                response.Name,
                 traceId);
 
             // Return 201 Created with location header

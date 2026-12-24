@@ -1270,10 +1270,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             if (picks is not null || payload.EmailMetadata?.SelectedAttachmentFileNames != null)
             {
                 _logger.LogInformation(
-                    "User selected {SelectedCount} attachments for document {DocumentId}: {SelectedNames}",
+                    "User selected {SelectedCount} attachments for document {DocumentId}",
                     filteredAttachments.Count,
-                    parentDocumentId,
-                    string.Join(", ", filteredAttachments.Select(a => a.FileName)));
+                    parentDocumentId);
             }
             else
             {
@@ -1397,7 +1396,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     failedCount++;
                     _logger.LogWarning(
                         "Failed to process an attachment (extension {Extension}) for document {DocumentId}: {Error}",
-                        UploadSessionManager.ExtensionOf(attachment.FileName), parentDocumentId, NamelessError(ex, attachment.FileName));
+                        UploadSessionManager.ExtensionOf(attachment.FileName), parentDocumentId,
+                        NamelessError(ex, attachment.FileName, storedNames.GetValueOrDefault(attachment) ?? attachment.FileName));
 
                     // Task 145 (review S1): a repeated name already has a child, so the caller's name check would count this one
                     // added; it is reported here. A name present once is left to that check, as before.
