@@ -1550,7 +1550,7 @@ public partial class RouteAuthorizationGuardTests
             "OWNER-COMPARISON: loads the job and 403s unless its recorded creator is the caller (JobOwnershipFilter.cs:178, :220); "
             + "a blank creator is denied (task 067/120)."),
         new CreditedForm("AddTodoSourceAccessFilter", "Api/Filters/TodoSourceAccessFilter.cs",
-            "Read on EVERY caller-supplied source id via CallerRecordAccessProbe.GetCallerRightsAsync "
+            "Read on EVERY caller-supplied source id via the shared MappingSourceReadProbe.CheckCallerReadOnSetAsync "
             + "(TodoSourceAccessFilter.cs:182), one constant deny body (word-add-in-r1 task 064)."),
         new CreditedForm("AddQuickCreateSourceAccessFilter", "Api/Filters/QuickCreateSourceAccessFilter.cs",
             "Read on the caller-named SOURCE record via CallerRecordAccessProbe.GetCallerRightsAsync "
