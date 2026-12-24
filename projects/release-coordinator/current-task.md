@@ -8,9 +8,9 @@
 | Field | Value |
 |---|---|
 | **Active** | Build 98 `35ec5014ab` is live on the dev BFF; watch PASSED 02:53Z. Nothing is deploying |
-| **Next action** | Build 99: candidate `d5723217e0` (#4578, #4525, #4577, #4506 since build 98). Needs its master CI green (run 51495071132), uac-r2 AGREE, project OKs, a fresh snapshot of build 98, gates, deploy, watch; then `sprk_procedurespage` |
+| **Next action** | Build 99 `d5723217e0`: all OKs in, settings and content gates passed 03:1xZ, rollback snapshot of build 98 taken (`deploy/rollback/wwwroot-20261224T030605Z`, 190 files). Still needed: its master CI green (run 51495071132; read every job log for failures) and Router "pass". Then: BEFORE notices to word-add-in and intake, check open intake runs LAST, deploy from `C:\wtbffe-d5723217`, read back, log, LIVE notices, 30-minute watch. Then `sprk_procedurespage` from the same worktree (save live bytes first) |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
-| **Cleanup** | Remove `C:\wtbffe-35ec5014` with `Remove-WorktreeSafe.ps1` |
+| **Cleanup** | `C:\wtbffe-35ec5014` is being removed by `Remove-WorktreeSafe.ps1`; confirm it is gone. When #4579 turns green, message ci-self-hosting |
 | **Uncommitted** | None |
 
 Panel rollback: see the deploy log.
