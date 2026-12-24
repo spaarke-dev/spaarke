@@ -5,7 +5,8 @@
  * 403 and a 404 on that load show the same "not available" state (uac-r2 condition 5). Write buttons show only once the load succeeded and
  * never after a 403 (`procedureControls` / `versionControls`). Every write is exactly one `ProcedureEndpoints` call; a failure goes
  * through `afterWriteFailure` and is never shown as success. Drafting: after the 202 the version shows "Drafting…", Publish stays
- * disabled, and the StatusUrl is polled until the drafted marker shows (`drafting.ts`).
+ * disabled, and the StatusUrl is polled until the drafted marker shows (`drafting.ts`). A Rate card Procedure also shows each version's
+ * rates (`RateCardsPanel`, #4465): import, publish and delete draft, each one `RateCardImportEndpoints` call.
  */
 
 import * as React from 'react';
@@ -14,7 +15,8 @@ import { ArrowLeftRegular, ArrowClockwiseRegular } from '@fluentui/react-icons';
 import { ConfirmModal, thinScrollbarStyle } from '@spaarke/ui-components';
 import { NoticeBar, PageNotice, ProcedureStatusBadge } from './Notices';
 import { ProcedureFormModal } from './ProcedureFormModal';
-import { PublishModal, UploadModal, VersionDatesModal } from './VersionModals';
+import { RateCardsPanel } from './RateCardsPanel';
+import { PublishModal, RateImportModal, UploadModal, VersionDatesModal } from './VersionModals';
 import { VersionsGrid, type VersionAction } from './VersionsGrid';
 import {
   APPLIES_TO_LABEL,
@@ -28,20 +30,28 @@ import {
   type ProcedureRetirePreview,
   type ProcedureVersionView,
   type ProcedureView,
+  type RateCardView,
+  type RateRowError,
   type RuleSetRead,
 } from '../services/procedureApi';
 import {
   NOT_AVAILABLE_TEXT,
   NOT_AVAILABLE_TITLE,
+  NO_RATES_CHECK,
   RELOAD_LABEL,
   accessWhileStale,
   afterReload,
   afterWriteFailure,
+  deleteRatesMessage,
   describeChanges,
   failedReloadNotice,
   overlapLine,
   procedureControls,
+  publishRatesCheck,
+  publishRatesMessage,
   publishResultNotice,
+  rateCardName,
+  ratesImportedNotice,
   retireVersionMessage,
   versionCreatedNotice,
   type DraftingState,
@@ -60,7 +70,7 @@ import {
   versionsToWatch,
 } from '../services/drafting';
 import { createLatestGuard } from '../services/latestGuard';
-import { openVersionFile, type FileActionDeps } from '../services/fileActions';
+import { downloadRateTemplate, openVersionFile, type FileActionDeps } from '../services/fileActions';
 import { CONTACT_TABLE, FIRM_TABLE, type Lookups } from '../services/lookups';
 import {
   buildDatesChange,
@@ -103,7 +113,10 @@ type Dialog =
   | { kind: 'upload'; version: ProcedureVersionView }
   | { kind: 'publish'; version: ProcedureVersionView }
   | { kind: 'retireVersion'; version: ProcedureVersionView }
-  | { kind: 'retire'; preview: ProcedureRetirePreview };
+  | { kind: 'retire'; preview: ProcedureRetirePreview }
+  | { kind: 'importRates'; version: ProcedureVersionView }
+  | { kind: 'publishRates'; card: RateCardView }
+  | { kind: 'deleteRates'; card: RateCardView };
 
 export interface ProcedureDetailViewProps {
   api: ProcedureApi;
@@ -136,6 +149,10 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
   const [dialog, setDialog] = React.useState<Dialog>({ kind: 'none' });
   const [dialogNotice, setDialogNotice] = React.useState<Notice | null>(null);
   const [fieldErrors, setFieldErrors] = React.useState<FieldError[]>([]);
+  const [rowErrors, setRowErrors] = React.useState<RateRowError[]>([]);
+  // The dialog open now, for a template download that ends after its dialog was closed.
+  const dialogKindRef = React.useRef<Dialog['kind']>('none');
+  dialogKindRef.current = dialog.kind;
   const [busy, setBusy] = React.useState(false);
   const [drafting, setDrafting] = React.useState<Record<string, DraftingState>>({});
   // Mirror of `drafting`, so a reload can decide which pending runs need a poll (drafting.ts versionsToWatch).
@@ -231,6 +248,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     setDialog({ kind: 'none' });
     setDialogNotice(null);
     setFieldErrors([]);
+    setRowErrors([]);
   };
 
   /** One failed write: the decision of `afterWriteFailure`, then the reload and what changed. */
@@ -258,7 +276,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     retryRef.current = shown.retry ? (shown.retryLabel === RELOAD_LABEL ? () => void reload() : retry) : null;
     setFieldErrors(decision.fieldErrors);
     // Only the form dialogs show a notice; a confirmation (retire) closes and the notice shows on the page.
-    const formDialog = dialog.kind === 'edit' || dialog.kind === 'addVersion' || dialog.kind === 'changeDates' || dialog.kind === 'upload' || dialog.kind === 'publish';
+    const formDialog = dialog.kind === 'edit' || dialog.kind === 'addVersion' || dialog.kind === 'changeDates' || dialog.kind === 'upload' || dialog.kind === 'publish' || dialog.kind === 'importRates';
     if (decision.keepDialog && formDialog && !decision.readOnly) {
       setDialogNotice(shown);
     } else {
@@ -326,18 +344,22 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     if (mounted.current) setBusy(false);
   };
 
+  /** A new file makes the version draftable again (EB-D-214): forget this page's drafting state for it; the reload decides. */
+  const forgetDrafting = (versionId: string) => {
+    startedHere.current.delete(versionId);
+    updateDrafting(prev => {
+      const next = { ...prev };
+      delete next[versionId];
+      return next;
+    });
+  };
+
   const upload = async (version: ProcedureVersionView, file: File) => {
     setBusy(true);
     const result = await api.putFile(procedureId, version.id, file, file.name);
     if (result.ok) {
       closeDialog();
-      // A new file makes the version draftable again (EB-D-214): forget this page's drafting state for it; the reload decides.
-      startedHere.current.delete(version.id);
-      updateDrafting(prev => {
-        const next = { ...prev };
-        delete next[version.id];
-        return next;
-      });
+      forgetDrafting(version.id);
       await reload();
       setNotice({ intent: 'success', title: `Document stored on version ${version.versionNumber}`, lines: [file.name] });
     } else {
@@ -470,6 +492,68 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     if (mounted.current) setBusy(false);
   };
 
+  // ── Rates (#4465) ──────────────────────────────────────────────────────────────────────────────────
+
+  const importRates = async (version: ProcedureVersionView, name: string, file: File) => {
+    setBusy(true);
+    setRowErrors([]);
+    const result = await api.importRateCard(version.id, name, file, file.name);
+    if (result.ok) {
+      closeDialog();
+      // The workbook became the version's document.
+      forgetDrafting(version.id);
+      await reload();
+      setNotice(ratesImportedNotice(result.value));
+    } else {
+      setRowErrors(result.failure.rowErrors);
+      await fail('importRates', result.failure, () => void importRates(version, name, file));
+    }
+    if (mounted.current) setBusy(false);
+  };
+
+  const publishRates = async (card: RateCardView) => {
+    setBusy(true);
+    const result = await api.publishRateCard(card.id);
+    if (result.ok) {
+      closeDialog();
+      await reload();
+      setNotice({ intent: 'success', title: 'Rates published', lines: [`'${rateCardName(card)}' is published.`] });
+    } else {
+      await fail('publishRates', result.failure, () => void publishRates(card));
+    }
+    if (mounted.current) setBusy(false);
+  };
+
+  const deleteRates = async (card: RateCardView) => {
+    setBusy(true);
+    const result = await api.deleteRateCard(card.id);
+    if (result.ok) {
+      closeDialog();
+      await reload();
+      setNotice({ intent: 'success', title: 'Draft deleted', lines: [`'${rateCardName(card)}' was deleted.`] });
+    } else {
+      await fail('deleteRates', result.failure, () => void deleteRates(card));
+    }
+    if (mounted.current) setBusy(false);
+  };
+
+  const downloadTemplate = async () => {
+    const result = await downloadRateTemplate(api, fileDeps);
+    if (result.ok || !mounted.current) return;
+    if (isEbillingDisabled(result.failure)) onDisabled();
+    else {
+      const show = dialogKindRef.current === 'importRates' ? setDialogNotice : setNotice;
+      show({ intent: 'error', title: 'The template could not be downloaded', lines: [], failure: result.failure });
+    }
+  };
+
+  const openRatesDialog = (next: Dialog) => {
+    setDialogNotice(null);
+    setFieldErrors([]);
+    setRowErrors([]);
+    setDialog(next);
+  };
+
   const onVersionAction = (action: VersionAction, version: ProcedureVersionView) => {
     setDialogNotice(null);
     setFieldErrors([]);
@@ -541,6 +625,9 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
   const controls = procedureControls(writeAccess, view);
   // The form dialogs' Retry sends the same submit again (set by `fail` only when afterWriteFailure offers Retry).
   const dialogRetry = retryRef.current ? () => retryRef.current?.() : undefined;
+  // The version as last read, not as it was when the dialog opened.
+  const publishCheck =
+    dialog.kind === 'publish' ? publishRatesCheck(view, view.versions.find(v => v.id === dialog.version.id) ?? dialog.version) : NO_RATES_CHECK;
   const nameOf = (id: string | null) => (id ? (names[id.toLowerCase()] ?? id) : '—');
   const fact = (term: string, value: React.ReactNode) => (
     <>
@@ -604,6 +691,18 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
       </div>
       <VersionsGrid view={view} access={writeAccess} drafting={drafting} busy={busy} onAction={onVersionAction} />
 
+      {view.type === 'RateCard' && (
+        <RateCardsPanel
+          view={view}
+          access={writeAccess}
+          drafting={drafting}
+          busy={busy}
+          onImport={version => openRatesDialog({ kind: 'importRates', version })}
+          onPublish={card => openRatesDialog({ kind: 'publishRates', card })}
+          onDelete={card => openRatesDialog({ kind: 'deleteRates', card })}
+        />
+      )}
+
       <ProcedureFormModal
         open={dialog.kind === 'edit'}
         mode="edit"
@@ -637,8 +736,20 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         onClose={closeDialog}
         onUpload={f => dialog.kind === 'upload' && void upload(dialog.version, f)}
       />
+      <RateImportModal
+        open={dialog.kind === 'importRates'}
+        version={dialog.kind === 'importRates' ? dialog.version : null}
+        busy={busy}
+        rowErrors={rowErrors}
+        notice={dialogNotice}
+        onRetry={dialogRetry}
+        onClose={closeDialog}
+        onImport={(name, file) => dialog.kind === 'importRates' && void importRates(dialog.version, name, file)}
+        onDownloadTemplate={() => void downloadTemplate()}
+      />
       <PublishModal
         open={dialog.kind === 'publish'}
+        rates={publishCheck}
         version={dialog.kind === 'publish' ? dialog.version : null}
         busy={busy}
         fieldErrors={fieldErrors}
@@ -684,6 +795,25 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         busy={busy}
         onClose={busy ? () => undefined : closeDialog}
         onConfirm={() => void retire()}
+      />
+      <ConfirmModal
+        open={dialog.kind === 'publishRates'}
+        title="Publish rates"
+        message={dialog.kind === 'publishRates' ? <span data-testid="publish-rates-message">{publishRatesMessage(dialog.card)}</span> : ''}
+        confirmLabel="Publish rates"
+        busy={busy}
+        onClose={busy ? () => undefined : closeDialog}
+        onConfirm={() => dialog.kind === 'publishRates' && void publishRates(dialog.card)}
+      />
+      <ConfirmModal
+        open={dialog.kind === 'deleteRates'}
+        title="Delete draft"
+        message={dialog.kind === 'deleteRates' ? <span data-testid="delete-rates-message">{deleteRatesMessage(dialog.card)}</span> : ''}
+        confirmLabel="Delete draft"
+        destructive
+        busy={busy}
+        onClose={busy ? () => undefined : closeDialog}
+        onConfirm={() => dialog.kind === 'deleteRates' && void deleteRates(dialog.card)}
       />
     </div>
   );

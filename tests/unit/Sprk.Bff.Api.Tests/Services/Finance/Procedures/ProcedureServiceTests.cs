@@ -868,6 +868,153 @@ public sealed class ProcedureServiceTests
         w.H.Rows["sprk_ratecard"].Count(c => c.GetAttributeValue<EntityReference>("sprk_procedureversion").Id == v1).Should().Be(3);
     }
 
+    // ═══════════════════════════════════════════════════════════════════════════
+    // ISS-083: a Rate card version is published only when billing can use its rates; a Draft card never blocks; only a Draft is deleted
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    private const int CardPublished = RateCardImportService.CardPublished;
+    private const int CardDraft = RateCardImportService.CardDraft;
+
+    private static (World W, Guid Procedure, Guid Version) RateCardVersion(DateOnly? to = null)
+    {
+        var w = new World();
+        var p = w.Procedure(ProcedureType.RateCard, ProcedureAppliesTo.Firm, FirmId);
+        w.RuleSetOf(p);
+        var v = w.Version(p, 1, ProcedureEntity.VersionStatusDraft, to: to);
+        w.SourceFile(v);
+        return (w, p, v);
+    }
+
+    [Theory(DisplayName = "ISS-083 must-fire: a rate card version without a rate billing can use in its window is refused 409 procedure.rates_missing and nothing is written")]
+    [InlineData("no card")]
+    [InlineData("draft card")]
+    [InlineData("inactive published card")]
+    [InlineData("published card without a rate")]
+    [InlineData("published card with an inactive rate")]
+    [InlineData("published card of another firm")]
+    [InlineData("card that ended before the version starts")]
+    [InlineData("rate that starts after the version ends")]
+    public async Task Publish_OfARateCardVersionWithoutUsableRates_IsRefused(string scene)
+    {
+        var (w, p, v) = RateCardVersion(to: new DateOnly(2027, 6, 1));
+        if (scene != "no card")
+        {
+            var card = CardOf(w, v, scene == "draft card" ? CardDraft : CardPublished, "rates", scene == "inactive published card" ? 1 : 0);
+            if (scene == "published card of another firm") card["sprk_firm"] = new EntityReference("sprk_organization", Guid.NewGuid());
+            if (scene == "card that ended before the version starts") card["sprk_effectiveto"] = new DateTime(2027, 2, 28);
+            if (scene != "published card without a rate")
+            {
+                var rate = RateOf(w, card, 500m, scene == "published card with an inactive rate" ? 1 : 0);
+                if (scene == "rate that starts after the version ends") rate["sprk_effectivefrom"] = new DateTime(2027, 6, 1);
+            }
+        }
+
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, default);
+
+        outcome.StatusCode.Should().Be(409);
+        outcome.ErrorCode.Should().Be("procedure.rates_missing");
+        w.H.Transactions.Should().BeEmpty();
+        w.StatusOf("sprk_procedureversion", v).Should().Be(ProcedureEntity.VersionStatusDraft);
+    }
+
+    [Theory(DisplayName = "ISS-083 must-fire: two Published cards billing could not choose between refuse the version 409 procedure.rates_conflict")]
+    [InlineData("2027-01-01")] // both in force on the first day
+    [InlineData("2027-05-01")] // the second starts later in the window
+    public async Task Publish_WithPublishedCardsThatDisagree_IsRefused(string secondFrom)
+    {
+        var (w, p, v) = RateCardVersion();
+        RateOf(w, CardOf(w, v, CardPublished, "one"), 500m);
+        RateOf(w, CardOf(w, v, CardPublished, "two"), 450m)["sprk_effectivefrom"] = DateTime.Parse(secondFrom, System.Globalization.CultureInfo.InvariantCulture);
+
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, default);
+
+        outcome.StatusCode.Should().Be(409);
+        outcome.ErrorCode.Should().Be("procedure.rates_conflict");
+        w.H.Transactions.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "ISS-083 must-fire (uac-r2): a fault reading the rates refuses the version 503 procedure.rates_unknown, never as missing or in conflict")]
+    public async Task Publish_WhenTheRatesCannotBeRead_IsRefusedAsTemporary()
+    {
+        var (w, p, v) = RateCardVersion();
+        RateOf(w, CardOf(w, v, CardPublished, "rates"), 500m);
+        w.H.AfterQuery = q =>
+        {
+            if (q.EntityName == "sprk_ratecardrate") throw new InvalidOperationException("simulated Dataverse 429");
+        };
+
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, default);
+
+        outcome.StatusCode.Should().Be(503);
+        outcome.ErrorCode.Should().Be("procedure.rates_unknown");
+        w.H.Transactions.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "ISS-083 must-not-fire: a rate card version whose Published rates billing can use is published")]
+    [InlineData("one card")]
+    [InlineData("a leftover draft card")]
+    [InlineData("two cards that agree")]
+    [InlineData("two cards one after the other")]
+    [InlineData("two cards that disagree only outside the window")]
+    public async Task Publish_OfARateCardVersionWithUsableRates_IsPublished(string scene)
+    {
+        var (w, p, v) = RateCardVersion(to: new DateOnly(2027, 6, 1));
+        var first = RateOf(w, CardOf(w, v, CardPublished, "rates"), 500m);
+        switch (scene)
+        {
+            case "a leftover draft card":
+                RateOf(w, CardOf(w, v, CardDraft, "leftover"), 450m);
+                break;
+            case "two cards that agree":
+                RateOf(w, CardOf(w, v, CardPublished, "same"), 500m);
+                break;
+            case "two cards one after the other":
+                first["sprk_effectiveto"] = new DateTime(2027, 4, 30);
+                RateOf(w, CardOf(w, v, CardPublished, "next"), 450m)["sprk_effectivefrom"] = new DateTime(2027, 5, 1);
+                break;
+            case "two cards that disagree only outside the window":
+                RateOf(w, CardOf(w, v, CardPublished, "later"), 450m)["sprk_effectivefrom"] = new DateTime(2027, 6, 1); // the version's end is exclusive
+                break;
+        }
+
+        var outcome = await w.Service().PublishVersionAsync(p, v, Mar1, default);
+
+        outcome.Kind.Should().Be(RuleSetOutcomeKind.Done, outcome.Detail);
+        w.StatusOf("sprk_procedureversion", v).Should().Be(ProcedureEntity.VersionStatusActive);
+    }
+
+    [Fact(DisplayName = "ISS-083 must-not-fire: a version of any other type is published without asking about rates")]
+    public async Task Publish_OfAGuidelineVersion_AsksNothingAboutRates()
+    {
+        var s = ScenePublish();
+
+        (await s.W.Service().PublishVersionAsync(s.Procedure, s.V2, Mar1, default)).Kind.Should().Be(RuleSetOutcomeKind.Done);
+
+        s.W.H.Queries.Should().NotContain(q => q.EntityName == "sprk_ratecardrate" || q.EntityName == "sprk_ratecard");
+    }
+
+    [Fact(DisplayName = "ISS-083: the read lists each version's active Draft and Published cards, and none on another type")]
+    public async Task Get_ListsTheCardsOfEachVersion()
+    {
+        var (w, p, v) = RateCardVersion();
+        var draft = CardOf(w, v, CardDraft, "2026 copy");
+        var published = CardOf(w, v, CardPublished, "2027 rates");
+        CardOf(w, v, CardPublished, "inactive", statecode: 1);
+        var other = w.Version(p, 2, ProcedureEntity.VersionStatusDraft);
+        var guideline = w.Procedure();
+        w.RuleSetOf(guideline);
+        w.Version(guideline, 1, ProcedureEntity.VersionStatusDraft);
+
+        var versions = (await w.Service().GetAsync(p, default)).Value!.Versions;
+
+        versions.Single(x => x.Id == v).RateCards.Should().BeEquivalentTo(new[]
+        {
+            new RateCardView(draft.Id, "2026 copy", "Draft", Jan1, null), new RateCardView(published.Id, "2027 rates", "Published", Jan1, null),
+        });
+        versions.Single(x => x.Id == other).RateCards.Should().NotBeNull().And.BeEmpty();
+        (await w.Service().GetAsync(guideline, default)).Value!.Versions.Single().RateCards.Should().BeNull();
+    }
+
     [Fact(DisplayName = "085: a Procedure that is not a Rate card Procedure copies no cards")]
     public async Task CreateVersion_OfAGuideline_CopiesNoCards()
     {

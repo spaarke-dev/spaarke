@@ -36,7 +36,15 @@ internal sealed class ReminderSweepOptions
 /// <summary>The tenant's reminder settings (settings schema <c>reminders</c>) and its notice groups.</summary>
 internal sealed record ReminderSettings(
     ParametersPeriod Horizon, bool DigestLowUrgency, ParametersDelivery DefaultDelivery, IReadOnlySet<string> SuppressedSets, NoticeGroupSettings NoticeGroups,
-    TaskAssigneeSettings? Assignees = null);
+    TaskAssigneeSettings? Assignees = null)
+{
+    /// <summary>
+    /// Whether a reminder can be addressed to this role: an assignee role, or a role mapped to a notice group. Never the external assignee, whom
+    /// no rule notice is sent to (<see cref="NotifyRecipients.ExternalRoleCode"/>).
+    /// </summary>
+    internal bool CanNotify(string role) =>
+        role != NotifyRecipients.ExternalRoleCode && (TaskAssigneeRoles.TryColumnOf(role, out _) || NoticeGroups.TryTeamOf(role, out _));
+}
 
 /// <summary>Whether reminders may be sent now: the settings when they may, else the code of the switch that stopped them.</summary>
 internal sealed record ReminderSwitchState(ReminderSettings? Settings, string? ReasonCode);
