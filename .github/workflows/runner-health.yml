@@ -1,0 +1,221 @@
+name: Runner health
+
+# ci-self-hosting-r1 task 034 (spec FR-17; design section 6.5). A health check must not depend on what it checks, so
+# every job here runs on a literal hosted runner.
+#
+# Alerts (one issue each, .github/actions/quality-alert); the logic is scripts/ci/runner-health.ps1:
+#   runner-health/runner-offline      a registered runner offline in two consecutive checks (re-read for a minute in
+#                                     each: a slot restarts after every job)
+#   runner-health/public-repo-runner  the repository is public while a runner is registered
+#   runner-health/no-runners          CI_SELF_HOSTED is true and no runner is registered
+#   runner-health/queue-time          self-hosted queue time over 24 h: median > 2 min or p90 > 10 min
+#   runner-health/runner-version      a runner more than 14 days behind actions/runner
+#   runner-health/runner-disk         the latest runner-disk.yml run failed (a disk above 85%, /mnt missing), was
+#                                     cancelled, is older than 3 hours or is missing, while CI_SELF_HOSTED is true
+#   runner-health/evaluation          this workflow could not evaluate every check above
+#   runner-health/prod-window-left-open         (daily) a deploy identity holds a role older than 2 hours
+#   runner-health/prod-window-evaluation        (daily) that check could not be made
+#
+# Owner steps (nothing here creates them):
+#   RUNNER_HEALTH_TOKEN               repository secret: fine-grained token, this repository only, repository
+#                                     permission "Administration: Read-only" (GITHUB_TOKEN cannot list runners).
+#                                     Needed before the repository goes private; without it the runner checks are
+#                                     skipped while the repository is public and CI_SELF_HOSTED is not true, and fail
+#                                     in any other state.
+#   PROD_WINDOW_READER_CLIENT_ID      repository secrets for the daily window check: an app registration with a
+#   PROD_WINDOW_SCOPES                federated credential for ref:refs/heads/master and only read access to role
+#   PROD_WINDOW_IDENTITY_OBJECT_IDS   assignments on the production resource groups; the scopes (resource ids, comma
+#                                     separated); the object ids of the deploy identities. Secrets, so that no log of a
+#                                     public repository shows them. Without the client id the job is skipped.
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+    - cron: '40 10 * * *' # daily production window check; the job conditions below read these two strings
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print what would be posted instead of opening/updating/closing issues'
+        required: false
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  health:
+    name: Runner state
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '*/15 * * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout
+      actions: read # runs, jobs and the state artifact of the previous check
+      issues: write # the quality-alert action
+    concurrency:
+      group: runner-health-state
+      cancel-in-progress: false
+    env:
+      # A manual dispatch is a dry run unless dry_run is unticked AND it runs on the default branch.
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run || github.ref_name != github.event.repository.default_branch) && 'true' || 'false' }}
+    steps:
+      - name: Checkout (health script + local action)
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            .github/actions
+            scripts/ci
+
+      - name: Check the runners
+        id: health
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_HEALTH_TOKEN: ${{ secrets.RUNNER_HEALTH_TOKEN }}
+          CI_SELF_HOSTED: ${{ vars.CI_SELF_HOSTED }}
+        run: ./scripts/ci/runner-health.ps1 -Mode Health -StateDir (Join-Path $env:RUNNER_TEMP runner-health-state)
+
+      # Read by the next check. Scheduled runs only, so that a manual dispatch never counts as "the previous check".
+      # always(): a check that failed part-way keeps what it saw, so that a runner offline twice is still reported.
+      - name: Keep the state for the next check
+        if: always() && github.event_name == 'schedule'
+        uses: actions/upload-artifact@v6
+        with:
+          name: runner-health-state
+          path: ${{ runner.temp }}/runner-health-state/state.json
+          retention-days: 2
+          if-no-files-found: ignore # nothing to keep while no runner is registered
+
+      # always(): a run that fails part-way still reports the checks it had decided. A check without output is skipped.
+      - name: Raise or clear runner-offline
+        if: always() && (steps.health.outputs.runner_offline_status == 'ok' || steps.health.outputs.runner_offline_status == 'failing')
+        uses: ./.github/actions/quality-alert
+        with:
+          check: runner-health/runner-offline
+          status: ${{ steps.health.outputs.runner_offline_status }}
+          summary: ${{ steps.health.outputs.runner_offline_summary }}
+          dry-run: ${{ env.DRY_RUN }}
+
+      - name: Raise or clear public-repo-runner
+        if: always() && (steps.health.outputs.public_repo_runner_status == 'ok' || steps.health.outputs.public_repo_runner_status == 'failing')
+        uses: ./.github/actions/quality-alert
+        with:
+          check: runner-health/public-repo-runner
+          status: ${{ steps.health.outputs.public_repo_runner_status }}
+          summary: ${{ steps.health.outputs.public_repo_runner_summary }}
+          dry-run: ${{ env.DRY_RUN }}
+
+      - name: Raise or clear no-runners
+        if: always() && (steps.health.outputs.no_runners_status == 'ok' || steps.health.outputs.no_runners_status == 'failing')
+        uses: ./.github/actions/quality-alert
+        with:
+          check: runner-health/no-runners
+          status: ${{ steps.health.outputs.no_runners_status }}
+          summary: ${{ steps.health.outputs.no_runners_summary }}
+          dry-run: ${{ env.DRY_RUN }}
+
+      - name: Raise or clear queue-time
+        if: always() && (steps.health.outputs.queue_time_status == 'ok' || steps.health.outputs.queue_time_status == 'failing')
+        uses: ./.github/actions/quality-alert
+        with:
+          check: runner-health/queue-time
+          status: ${{ steps.health.outputs.queue_time_status }}
+          summary: ${{ steps.health.outputs.queue_time_summary }}
+          dry-run: ${{ env.DRY_RUN }}
+
+      - name: Raise or clear runner-version
+        if: always() && (steps.health.outputs.runner_version_status == 'ok' || steps.health.outputs.runner_version_status == 'failing')
+        uses: ./.github/actions/quality-alert
+        with:
+          check: runner-health/runner-version
+          status: ${{ steps.health.outputs.runner_version_status }}
+          summary: ${{ steps.health.outputs.runner_version_summary }}
+          dry-run: ${{ env.DRY_RUN }}
+
+      - name: Raise or clear runner-disk
+        if: always() && (steps.health.outputs.runner_disk_status == 'ok' || steps.health.outputs.runner_disk_status == 'failing')
+        uses: ./.github/actions/quality-alert
+        with:
+          check: runner-health/runner-disk
+          status: ${{ steps.health.outputs.runner_disk_status }}
+          summary: ${{ steps.health.outputs.runner_disk_summary }}
+          dry-run: ${{ env.DRY_RUN }}
+
+      # A failed check (API error, missing token) would otherwise leave the alerts above silently stale.
+      - name: Raise or clear runner-health/evaluation
+        if: always() && steps.health.outcome != 'skipped'
+        uses: ./.github/actions/quality-alert
+        with:
+          check: runner-health/evaluation
+          status: ${{ steps.health.outcome == 'success' && 'ok' || 'failing' }}
+          summary: >-
+            ${{ steps.health.outcome == 'success' && 'The runner health check completed.' || 'The runner health check failed (a GitHub API error after retries, or a missing or expired RUNNER_HEALTH_TOKEN). Only the alerts of checks decided before the error were updated. Open the run linked above and read the "Check the runners" step.' }}
+          dry-run: ${{ env.DRY_RUN }}
+
+  # Daily: is a production deploy window (scripts/deploy/Open-ProdDeployWindow.ps1) still open? Signs in to Azure, so it
+  # stays on a literal hosted runner (guard rule (b) of spec FR-08).
+  prod-window:
+    name: Production deploy window left open
+    if: github.event_name == 'schedule' && github.event.schedule == '40 10 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # OIDC sign-in of the reader identity
+      issues: write
+    steps:
+      - name: Is the reader identity configured?
+        id: config
+        shell: bash
+        env:
+          CLIENT_ID: ${{ secrets.PROD_WINDOW_READER_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLIENT_ID" ]; then
+            echo "::notice title=Production window check::Skipped: the reader identity does not exist yet (secret PROD_WINDOW_READER_CLIENT_ID)."
+            exit 0
+          fi
+          # Empty scopes or object ids make the script fail, and the evaluation alert below says so.
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout (health script + local action)
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            .github/actions
+            scripts/ci
+
+      - name: Azure sign-in (reader)
+        if: steps.config.outputs.configured == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.PROD_WINDOW_READER_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Check for an open window
+        id: window
+        if: steps.config.outputs.configured == 'true'
+        shell: pwsh
+        env:
+          PROD_WINDOW_SCOPES: ${{ secrets.PROD_WINDOW_SCOPES }}
+          PROD_WINDOW_IDENTITY_OBJECT_IDS: ${{ secrets.PROD_WINDOW_IDENTITY_OBJECT_IDS }}
+        run: ./scripts/ci/runner-health.ps1 -Mode Window
+
+      - name: Raise or clear prod-window-left-open
+        if: steps.window.outputs.window_status == 'ok' || steps.window.outputs.window_status == 'failing'
+        uses: ./.github/actions/quality-alert
+        with:
+          check: runner-health/prod-window-left-open
+          status: ${{ steps.window.outputs.window_status }}
+          summary: ${{ steps.window.outputs.window_summary }}
+
+      - name: Raise or clear runner-health/prod-window-evaluation
+        if: always() && steps.config.outputs.configured == 'true'
+        uses: ./.github/actions/quality-alert
+        with:
+          check: runner-health/prod-window-evaluation
+          status: ${{ steps.window.outcome == 'success' && 'ok' || 'failing' }}
+          summary: >-
+            ${{ steps.window.outcome == 'success' && 'The production window check completed.' || 'The production window check could not run (Azure sign-in or role assignment listing failed). Nobody has verified that no window is open. Open the run linked above.' }}
