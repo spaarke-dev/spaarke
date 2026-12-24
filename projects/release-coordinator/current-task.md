@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-24 ~16:00Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-24 ~17:50Z (after the desktop app crashed; nothing lost, dev healthy, schedule survived). State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -96,8 +96,8 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
 
 1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build. Intake may first submit one synthetic NDA itself (§6); no image change while its engine run is going.
-2. mcp-r3: choose the fix for #4621 (Copilot Chat asks permission in a loop on create and update; nothing is saved). The other live checks pass: Console create, Cowork create and update.
-3. field-mapping: make both fixes now (mapping: needs uac-r2 and a BFF build; unread marks: page only)? Recommend both.
+2. mcp-r3: did the owner press Save on MAT-000127 at ~11:36 local? And the fix for #4621 (Copilot Chat asks permission in a loop on create and update; nothing is saved): mcp-r2 advises a re-test before removing the permission prompt.
+3. field-mapping: nothing to answer; both fixes are built. #4618 (unread marks, client only, `ConversationWorkspace` in `Spaarke.UI.Components`) is being merged: wait for its deploy request, then find every surface that bundles it (Console, conversation page, panel PCF) from the build output. #4619 (mapping) needs uac-r2 and the next BFF build.
 4. ci-self-hosting: nothing to answer (#4615 merged). Benchmark VM in `rg-spaarke-ci-runners` runs until ~21:00Z: leave it alone; PC awake, app open.
 5. system-monitor: delete all 38 old worktrees or only the 35 clean ones? Recommend the 35.
 6. messaging: archive the project? Recommend yes, after the timeline browser check.
@@ -108,7 +108,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 11. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later").
 
 #4608 and #4610 are merged.
-Working or nothing to do: uac-r2, ip-module, data-onboarding (#4614), provisioning (release PR being built), rules-engine, rre-414 (waits for IP's data source and tables), mutation-gaps (#4612, unit tests queued, then uac-r2), ebilling, ontology, contracts-r2, ai-consolidation. rre-408b: the owner said leave it; do not raise 408b-2 again.
+Working or nothing to do: uac-r2, ip-module, data-onboarding, provisioning (release PR being built), rules-engine, rre-414 (waits for IP's data source and tables), ebilling, ontology, contracts-r2, ai-consolidation. rre-408b: the owner said leave it; do not raise 408b-2 again.
 
 ## Later: self-hosted CI runners
 
