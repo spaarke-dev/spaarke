@@ -90,7 +90,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 
 ## Open questions for the owner
 
-**Reported 2026-12-24 by `local_2f77890e` (the starting session): the owner said yes to 2, 3 and 4 below, in the claude-code-autonomy-r1 session. A peer's report is not the go (rule 7): asked the owner to confirm here. Until then prepare only.** For 2 the yes came with a condition: the current image is recorded and restorable.
+**Items 2, 3 and 4 below: APPROVED by the owner in this session, 2026-12-24 ~06:00Z.** 2: only after the owner's NDA test passes, with the rollback image restorable (both digests in the registry and the job on the rollback digest, checked 05:57Z); contract reviews stay off. 3: only the coordinator publishes the Console to dev, without asking, once the server it needs is live; the publish-on-merge trigger is to be removed (proposed for #4581). 4: merge once its checks pass and the coordinator says dev is clear.
 
 1. **NDA test:** submit an NDA through the Front Door on dev as Tony Howe (intake). Not started at 04:35Z.
 2. **Engine image swap** after that test: go?
