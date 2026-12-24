@@ -9,7 +9,6 @@
 |---|---|
 | **Active** | Nothing is deploying. Build 100 `437893234b` is live on the dev BFF, watch PASSED 05:58:30Z. Console and `sprk_procedurespage` from the same source are live since 06:05Z |
 | **Next action** | Merge PR #4601 when its checks are green, then push the later notes. Wait for: the owner's look at the add-ins' Email tab, mcp-r3 (one matter and one project created, linked, filed) and intake (the owner's NDA test). **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
-| **Hold** | messaging-r4's second #4501 check (since ~13:47Z): no BFF deploy or restart and no message actions control until it reports back, except an emergency rollback |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
 | **Cleanup** | None. Only build 99's rollback copy is left in `deploy/rollback` |
@@ -75,7 +74,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed: 0" in every CI job log (count the logs), four switches absent by name (`Rules:IpRenewals`, `Rules:MissSweep`, `Rules:ReminderSweep`, `ContractAgents:EngineOperations`), no `sprk_processingjob` with `sprk_jobtype` 7 and `sprk_status` 0 or 1 from the last hour, "before" notices to word-add-in and intake, watch with `notes/gate-bff-dev.ps1`. Build plus deploy took 21 minutes.
 
-**Owed peers' checks (each needs the owner):** intake: non-internal reader view and the Front Door NDA test; messaging: #4501, a second check (the first, 2026-12-24, passed for a Direct message with a file but did not reach the changed code; it messages before it starts). uac-r2: a refused share write (#4530) has not occurred yet.
+**Owed peers' checks (each needs the owner):** intake: non-internal reader view and the Front Door NDA test; uac-r2: a refused share write (#4530) has not occurred yet.
 
 ## Conditions for later builds (peers' information)
 
