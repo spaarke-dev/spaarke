@@ -981,6 +981,31 @@ public sealed partial class RecordRepairModeTests
             .Should().Be(InheritedAccessPermission.AppOnlyDocumentLinkWriteReasonCode);
     }
 
+    /// <summary>A lookup that counts for the Secure decision only is no filing parent: a copy filed under a matter maps from the
+    /// matter, and one that holds only that lookup has no mapping source.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADocumentHoldingASecureOnlyLookup_MapsFromItsFilingParentOnly(bool filedUnderTheMatter)
+    {
+        _world.Map("sprk_matter", "sprk_document", RepairWorld.DefaultText("sprk_documentdescription", "From the matter", 1));
+        _world.Map("sprk_document", "sprk_document", RepairWorld.DefaultText("sprk_documentdescription", "From the document", 1));
+        var id = _world.DocumentCopyOf(_world.DocumentUnderTheMatter(indexName: null, index: null), filedUnderTheMatter);
+
+        var outcome = await _world.RepairAsync("sprk_document", id);
+
+        if (filedUnderTheMatter)
+        {
+            _world.Writes.Should().ContainSingle().Which.Fields["sprk_documentdescription"].Should().Be("From the matter");
+            Field(outcome, RecordRepairPart.Mapping, "sprk_documentdescription").State.Should().Be(RecordRepairFieldState.Repaired);
+        }
+        else
+        {
+            _world.Writes.SelectMany(w => w.Fields.Keys).Should().NotContain("sprk_documentdescription");
+            outcome.Fields.Should().Contain(f => f.Part == RecordRepairPart.Mapping && f.ReasonCode == RecordRepairReason.MappingSourceNone);
+        }
+    }
+
     [Fact]
     public async Task ADocumentsAccessPermission_IsStillRefusedByRepair_TheCreateTimeFillOnlyExemptionDoesNotLeak()
     {
@@ -1566,6 +1591,17 @@ internal sealed partial class RepairWorld
             extra["sprk_searchindexname"] = indexName;
         if (index is { } catalog)
             extra["sprk_ai_search_index"] = new EntityReference("sprk_aisearchindex", catalog);
+        Directory.WithRecord("sprk_document", id, Directory.ChildBu, owningTeam: Directory.ChildTeam, extra: extra);
+        return id;
+    }
+
+    /// <summary>A document that holds the Secure-only link to <paramref name="canonical"/>, owned by the child unit's team.</summary>
+    public Guid DocumentCopyOf(Guid canonical, bool filedUnderTheMatter)
+    {
+        var id = Guid.NewGuid();
+        var extra = new Dictionary<string, object> { ["sprk_canonicaldocument"] = new EntityReference("sprk_document", canonical) };
+        if (filedUnderTheMatter)
+            extra["sprk_matter"] = new EntityReference("sprk_matter", Matter);
         Directory.WithRecord("sprk_document", id, Directory.ChildBu, owningTeam: Directory.ChildTeam, extra: extra);
         return id;
     }

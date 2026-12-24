@@ -68,7 +68,7 @@ public class MappingSourceRuleTests
     /// step 5's skip; a filing lookup to the same record still makes it one.</summary>
     [Theory]
     [InlineData("sprk_canonicaldocument", false)]
-    [InlineData("sprk_relateddocument", true)]
+    [InlineData("sprk_parentdocument", true)]
     public async Task AnExplicitSource_NamedByASecureOnlyLookup_IsNotTheFilingParent(string column, bool filing)
     {
         var resolution = new MappingSourceResolution(new MappingSource("sprk_document", Source), MappingSourceOrigin.Explicit, null);
@@ -80,9 +80,9 @@ public class MappingSourceRuleTests
             .Should().Be(filing);
     }
 
-    /// <summary>The owner and Secure decisions still read every parent.</summary>
+    /// <summary>The Secure decision still reads every parent.</summary>
     [Fact]
-    public void TheOwnerRulesParents_StillHoldTheSecureOnlyLookup()
+    public void TheSecureDecisionsParents_StillHoldTheSecureOnlyLookup()
     {
         var row = new Entity("sprk_document") { ["sprk_canonicaldocument"] = new EntityReference("sprk_document", Source) };
 
