@@ -9,7 +9,7 @@
 | **Task** | 168 (no file names in Office save logs) and 169 (DESIGN ONLY: finish part of a Change in the background). Owner 2026-12-24: "1. Yes design it 2. Yes remove them" |
 | **Step** | 168: committed as dfc913ba79 on `task/wai-168-office-log-file-names`; new tests pass, and fail on the old code. Full suites and one review running. 169: design written; uac-r2 ruled (C first, B out, A with extra conditions, all in the note) |
 | **Status** | in progress |
-| **Next Action** | 168: PR #4608 (head fcc0b57f50) open; review findings fixed; affected suites and ArchTests pass. Add the publish size to the PR body, then merge under the merge rule. Remaining file-name logs are tracked in #3465. 169: region looked up (only dev is far: Dataverse East US, server West US 2; Acme and Model 1 Prod are West US). Asked the owner: time one save and one Change on Acme? |
+| **Next Action** | 168: PR #4608 open; review findings fixed; publish size unchanged (44.102 MB). Last commit fixes an unrelated test that failed once (CommitRecordCreateToolTests); when its new CI run is green, merge under the merge rule. Remaining file-name logs are tracked in #3465. 169: region looked up (only dev is far: Dataverse East US, server West US 2; Acme and Model 1 Prod are West US). Asked the owner: time one save and one Change on Acme? |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
