@@ -14,6 +14,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Peers' checks (their reports):**
   - intake: PASS, the Console shows a closed decision correctly. Not run: #4550's failure cases (unit tests only), the non-internal reader view and the first engine job (both need the owner's sign-in).
   - contracts-r2: PASS, read-only. Profile routes 401 without a token, 200 signed in, 404 for a missing matter; MCP tool list 31 tools. Not checked: tool calls, profile writes, a non-admin caller, contract reviews (off).
+  - word-add-in: no rollback needed; no failed calls (02:26–02:29Z; one save and three changes, indicative only). Build 97 in brackets. New email save 11.2 s, 54 calls (16.5 s, 64), about 2.4 s of the gain from one call that was unusually slow on 97. Filing changes: 28.2 s, 195 calls (22.4 s, 239), first after the restart, six slow Dataverse calls, cause unknown; 20.2 s, 222 (19.2 s, 238); 19.8 s, 222 (19.8 s, 238).
 - **Rollback target:** build 97 `edd015abb0`, snapshot `deploy/rollback/wwwroot-20261224T013108Z` in this worktree.
 
 ## 2026-12-24 — Console `sprk_spaarkeai` at master `35ec5014ab` (automatic, #4397)
