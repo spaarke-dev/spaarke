@@ -782,3 +782,8 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - Still run every test, in full and as often. Only the timing changes, because overlapping ArchTests runs nearly filled the memory.
 - Before a local ArchTests run, count the others: `@(Get-CimInstance Win32_Process -Filter "Name='testhost.exe'" | Where-Object CommandLine -match 'Spaarke\.ArchTests').Count`. Start at 0. After about 30 minutes of waiting, go ahead once 12 GB of memory is free.
 - One ArchTests process at a time from this project too, so no more parallel halves. Never stop another session's run. Put this in every brief for an agent that runs tests.
+
+## 2026-12-23: release coordinator: hold every server merge until #4397 is on master
+
+- Merge no PR that touches `src/server` or `tests/Spaarke.ArchTests`, #4577 included, until the coordinator says #4397 has landed. That message also ends the `projects/INDEX.md` hold. Pushing and CI go on as normal.
+- #4577 at 81890db8e2: uac-r2's pass is running and asked to keep the head still. Size on that head: +0.01 MB (43.614 to 43.625).
