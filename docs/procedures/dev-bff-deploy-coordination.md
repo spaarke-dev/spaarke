@@ -21,7 +21,7 @@ Every active project lands code on the dev BFF, and a deploy ships all of master
    `& <worktree>\scripts\Set-ChildRecordCreatorPersonSchema.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -BffApplicationIds 5967251e-171c-46fe-a6c2-ef843c90309d,1e40baad-e065-4aea-a8d4-4b7ab273458c -OntologyWriterApplicationId 69040982-612e-469e-a85f-26d5172367c5 -Verify`
    **Document "Modified by" column (#3677), for a SHA carrying `DocumentModifierPersonAvailability`:** run `& <worktree>\scripts\Set-DocumentModifiedByPersonSchema.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -Verify` before the deploy and again after it (read-only; exit 0 means the column is there). The BFF now tolerates the column being absent (a read or write that names it is retried once without it, and the column is left out for about ten minutes), so deploy order is no longer an outage. The column is still needed for the feature: until it exists nobody sees "Modified by" from a person edit. A deploy that goes first logs one Warning (event `DocumentModifiedByPersonColumnMissing`, id 36771) per latch; seeing it after a deploy means run the script (dry run, then `-Apply`, then `-Verify`, in the schema owner's session with the owner's OK).
 6. **App settings**, names and booleans only, never values:
-   - the count matches the last record (225 on 2026-11-03);
+   - the count matches the last record (245 on 2026-12-23; the latest is in `projects/release-coordinator/notes/deploy-log.md`);
    - `SecureRoot__Inheritance__RootOwnerWritesEnabled` and `SecureChild__Reconciliation__OrdinaryMovesWritesEnabled` are `true`;
    - `Ebilling__Enabled` is `true` and `Ebilling__StoredFileReconcileEnabled` is `false`;
    - the three `Finance__FileStore__*` names are present.

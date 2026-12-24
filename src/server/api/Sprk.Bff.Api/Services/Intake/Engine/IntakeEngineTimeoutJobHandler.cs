@@ -56,6 +56,25 @@ public sealed class IntakeEngineTimeoutJobHandler : IJobHandler
         Payload = JsonSerializer.SerializeToDocument(new IntakeEngineTimeoutPayload(id.Operation, id.RunId, id.DispatchAttempt), PayloadJson),
     };
 
+    /// <summary>
+    /// The scheduled message of one dispatch under another timeout job type (specialist-legal-agents-contracts-r2 task 014: the contract
+    /// agents' <see cref="ContractEngineJobTypes.Timeout"/>, handled by their own handler). Same payload and shape as the three-argument
+    /// overload, which stays the intake path unchanged; the job id and the idempotency key carry the job type.
+    /// </summary>
+    internal static JobContract CreateJob(IntakeEngineDispatchId id, string correlationId, DateTimeOffset createdAt, string jobType) =>
+        jobType == IntakeEngineJobTypes.Timeout
+            ? CreateJob(id, correlationId, createdAt)
+            : new()
+            {
+                JobId = id.JobIdFor(jobType),
+                JobType = jobType,
+                SubjectId = id.RunId.ToString("D"),
+                CorrelationId = correlationId,
+                IdempotencyKey = id.TimeoutKeyFor(jobType),
+                CreatedAt = createdAt,
+                Payload = JsonSerializer.SerializeToDocument(new IntakeEngineTimeoutPayload(id.Operation, id.RunId, id.DispatchAttempt), PayloadJson),
+            };
+
     public async Task<JobOutcome> ProcessAsync(JobContract job, CancellationToken ct)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -67,6 +86,15 @@ public sealed class IntakeEngineTimeoutJobHandler : IJobHandler
         }
 
         var dispatch = id.Value;
+
+        // Defence in depth: the envelope accepts the whole operation union, but this handler's timeouts are intake's. Another kind of run's
+        // timeout is refused before any run is read (poisoned with a closed code, as an invalid payload is).
+        if (!IntakeEngineOperations.IsKnown(dispatch.Operation))
+        {
+            _logger.LogError("Engine timeout job {JobId}: the operation is not an intake operation ({Code})", job.JobId, IntakeEngineCodes.NotAnIntakeOperation);
+            return JobOutcome.Poisoned(job.JobId, JobType, IntakeEngineCodes.NotAnIntakeOperation, job.Attempt, stopwatch.Elapsed);
+        }
+
         using var scope = _logger.BeginScope(new Dictionary<string, object?>
         {
             ["CorrelationId"] = job.CorrelationId,
