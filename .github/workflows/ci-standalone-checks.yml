@@ -539,6 +539,7 @@ jobs:
             scripts/ci
             scripts/common
             tests/scripts
+            .github/workflows
 
       # Auth-V4-Operator-Script-Gates.Tests.ps1 (#4538): the secret-free gate in scripts/common and source guards
       # on three operator scripts directly under scripts/ (cone mode includes a parent directory's files). `az` is
