@@ -30,7 +30,7 @@ public sealed class DurableRunCoreDomainTests
     public void NameGuid_GoldenVectors_MatchIntakesHelper(string name, string expected)
     {
         DurableRunIds.NameGuid(name).Should().Be(Guid.Parse(expected));
-        DurableRunIds.NameGuid(name).Should().Be(IntakeRunStore.NameGuid(name), "063c moves intake's copy here with no change in output");
+        DurableRunIds.NameGuid(name).Should().Be(IntakeRunStore.NameGuid(name), "intake's helper delegates here since 063c");
     }
 
     [Fact(DisplayName = "063b: intake's RunIdFor is NameGuid over its own name, so the move keeps every intake run id")]

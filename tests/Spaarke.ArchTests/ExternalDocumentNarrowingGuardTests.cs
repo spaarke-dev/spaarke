@@ -1388,20 +1388,7 @@ public class ExternalDocumentNarrowingGuardTests
             "Writes sprk_ruleset only: the conditional Draft -> Published publish of a rules release (statecode, statuscode, applied-on, applied-by, effective-from; literal keys built in the method; PR #3971 review P2); no document column.",
         ["Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore::MovePointerAsync"] =
             "Writes sprk_policy only (PolicyTable): the conditional move of the docketing settings policy's sprk_currentversion pointer (one literal key built in the method; spaarke-rules-engine-r1 task 418); no document column.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRunAsync"] =
-            "Writes sprk_processingjob only (RunEntity): the run state plus run columns its handler passes (status, stage, dates, codes, harness key, output-document lookup).",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ReleaseClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordExternalStepResultAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::RecordRedriveAsync"] =
-            "Writes sprk_processingjob only (RunEntity), two literal keys: the re-drive count and the last re-drive time (task 023), under the row version read.",
-        // Task 014: the engine plumbing's two further run writes - the end of a wait (hold or fail) and the continuation marker.
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::StopAwaitedStepAsync"] =
-            "Writes sprk_processingjob only (RunEntity): the run state, current stage and error columns (the hold that fences the stop).",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::FailHeldRunAsync"] =
-            "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
-        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
-        // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every
+        // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore, which calls it since 063c. Every
         // write goes to the RunEntity constant (sprk_processingjob, the durable run row) under the row version read; never a document.
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
         ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::WriteFencedAsync"] =

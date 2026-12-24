@@ -10,9 +10,8 @@ namespace Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 /// and a generic run is keyed by its workflow key and the caller's idempotency key (<see cref="For"/>).
 /// </summary>
 /// <remarks>
-/// <see cref="NameGuid"/> is the same algorithm as <c>IntakeRunStore.NameGuid</c> (SHA-256 of the UTF-8 name, version 5 layout); a unit
-/// test pins the two to the same output on fixed vectors. Task 063c makes intake's copy delegate here, with intake-r1's golden vectors for
-/// <c>RunIdFor</c> and <c>MarkerKey</c> before and after the move (design §9 item 1).
+/// <see cref="NameGuid"/> is SHA-256 of the UTF-8 name in the version 5 layout. <c>IntakeRunStore.NameGuid</c> delegates here since task
+/// 063c; literal vectors pin its output, and intake's pin tests hold <c>RunIdFor</c> and <c>MarkerKey</c> to the ids stored before it.
 /// </remarks>
 public static class DurableRunIds
 {

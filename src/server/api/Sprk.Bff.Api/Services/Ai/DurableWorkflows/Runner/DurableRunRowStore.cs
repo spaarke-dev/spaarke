@@ -12,8 +12,7 @@ namespace Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 /// fenced write, the claim refresh and release, an external step's result, the stop of a wait, the continuation marker and the re-drive
 /// marker (spaarke-ai-platform-consolidation-r1 task 063b; design <c>notes/task-063-design.md</c> §1, §2.1; FR-25). Extracted from
 /// <c>IntakeRunStore</c>, whose behaviour it keeps exactly: the same reads (columns and their order), the same conditional writes (fields,
-/// their order and values) and the same retry rules, so that intake's store can delegate to it in task 063c with no change any intake test
-/// can see.
+/// their order and values) and the same retry rules. Intake's store delegates to it since task 063c.
 /// </summary>
 /// <remarks>
 /// <para><b>Atomic claim (ADR-004 A1 §4).</b> A delivery may write a run only while it holds the run's claim
@@ -60,7 +59,7 @@ public class DurableRunRowStore<TState>
     /// <summary>How many times a conditional write is tried before the change is given up on (or reported as lost).</summary>
     public const int MaxConcurrencyRetries = 3;
 
-    /// <summary>The run read's own columns, after the configured parent lookups (intake's <c>RunColumns</c> order).</summary>
+    /// <summary>The run read's own columns, after the configured parent lookups (the order intake's store read them in).</summary>
     private static readonly string[] RunColumns =
     [
         RunJobType, RunStatus, RunCurrentStage, RunState, RunCorrelation, RunHarnessKey, RunEngineExecution, RowVersionColumn,

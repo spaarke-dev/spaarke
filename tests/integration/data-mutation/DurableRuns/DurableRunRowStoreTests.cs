@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Moq;
@@ -18,17 +19,18 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.DurableRuns;
 /// <c>DurableRunRowStoreTests</c>). Two kinds of test, both over the in-memory Dataverse intake's own tests use (row versions and
 /// conditional writes modelled as Dataverse does):
 /// <list type="bullet">
-/// <item><b>Byte-equal writes.</b> The same operation runs against today's <see cref="IntakeRunStore"/> and against
+/// <item><b>Byte-equal writes.</b> The same operation runs against <see cref="IntakeRunStore"/> and against
 /// <see cref="DurableRunRowStore{TState}"/> over an intake-shaped state, on the same recorded row. Every call each makes on
 /// <c>IGenericEntityService</c> (reads with their column lists, conditional writes with their row versions, fields, field order and
-/// values, the state JSON character for character) and the row each leaves are compared. This is what makes 063c's delegation a pure
-/// one (design §5 rule).</item>
+/// values, the state JSON character for character) and the row each leaves are compared with each other and with
+/// <c>tests/fixtures/durable-runs/intake-store-transcript.txt</c>. That file was RECORDED from intake's store before task 063c made it
+/// delegate to the core (master b2f4973fe0), so it holds both to the earlier behaviour (design §5 rule). Do not re-record it to make a
+/// change pass: a difference is a change to how stored intake runs are read or written, and needs intake's agreement.</item>
 /// <item><b>Behaviour.</b> Claim race, takeover ages, fenced retry three times, release no-op, an external result bound to its
 /// execution id, the stop fence and the terminal write after it, the continuation marker, and the re-drive's <c>requireHeld</c>.</item>
 /// </list>
 /// <para>The intake-shaped state (<see cref="IntakeShapedState"/>) wraps <see cref="IntakeRunState"/> and maps each core member onto it,
-/// the mapping 063c writes as <c>IntakeRunState</c>'s explicit <see cref="IDurableRunState"/> implementation. Nothing in
-/// <c>Services/Intake</c> is changed by 063b.</para>
+/// written here apart from <c>IntakeRunState</c>'s own explicit <see cref="IDurableRunState"/> implementation.</para>
 /// </summary>
 public sealed class DurableRunRowStoreTests
 {
@@ -45,7 +47,7 @@ public sealed class DurableRunRowStoreTests
     private static string RedlineKey(int attempt = 1) => new IntakeEngineDispatchId(RunId, IntakeEngineOperations.Redline, attempt).Key;
 
     // =============================================================================================
-    // Byte-equal writes against today's intake store
+    // Byte-equal writes: intake's store, the core, and the recorded transcript
     // =============================================================================================
 
     [Fact(DisplayName = "063b byte-equal: a claim of a free run reads and writes exactly what intake's store does")]
@@ -248,6 +250,7 @@ public sealed class DurableRunRowStoreTests
         Render(coreBed.Dataverse.RunWrites(RunId)[0]).Should().Be(Render(intakeBed.Dataverse.RunWrites(RunId)[0]));
         Render(coreBed.Dataverse.RunWrites(RunId)[^1]).Should().Be(Render(intakeBed.Dataverse.RunWrites(RunId)[^1]));
         ((OptionSetValue)coreBed.Dataverse.Get(IntakeRunStore.RunEntity, RunId)[IntakeRunStore.RunStatus]).Value.Should().Be((int)ProcessingJobStatus.Failed);
+        AssertAsRecorded(nameof(FailAfterFence_TerminalWrite_IsIntakesLastWrite), [.. Calls(intakeBed), $"row: {RowOf(intakeBed)}"]);
     }
 
     [Fact(DisplayName = "063b byte-equal: the continuation marker (new, already there, terminal run) is intake's write or no write")]
@@ -483,6 +486,12 @@ public sealed class DurableRunRowStoreTests
     // Arrangement
     // =============================================================================================
 
+    /// <summary>What intake's store did before 063c, per scenario (<see cref="AssertAsRecorded"/>).</summary>
+    private static readonly Lazy<Dictionary<string, List<string>>> Recorded = new(ReadTranscript);
+
+    /// <summary>How many comparisons this test has made (xUnit makes a new instance per test).</summary>
+    private int _comparison;
+
     private static DurableRunRowStore<IntakeShapedState> CoreStore(IntakeRunTestBed bed) =>
         new(bed.Dataverse.Object, bed.Time, IntakeShapedState.Codec, [IntakeRunStore.RunRequest]);
 
@@ -490,10 +499,11 @@ public sealed class DurableRunRowStoreTests
     /// Runs one scenario on a fresh bed per store, seeded identically, and asserts the two made the same <c>IGenericEntityService</c>
     /// calls with the same arguments (rendered exactly) and left the same run row.
     /// </summary>
-    private static async Task AssertByteEqual(
+    private async Task AssertByteEqual(
         Action<IntakeRunTestBed, object?> seed,
         Func<IntakeRunStore, IntakeRunTestBed, Task> intake,
-        Func<DurableRunRowStore<IntakeShapedState>, IntakeRunTestBed, Task> core)
+        Func<DurableRunRowStore<IntakeShapedState>, IntakeRunTestBed, Task> core,
+        [CallerMemberName] string scenario = "")
     {
         var intakeBed = new IntakeRunTestBed();
         var coreBed = new IntakeRunTestBed();
@@ -510,6 +520,41 @@ public sealed class DurableRunRowStoreTests
         coreCalls.Should().Equal(intakeCalls, "the core reads and writes exactly what intake's store does (design §5: pure delegation)");
         intakeCalls.Should().NotBeEmpty();
         RowOf(coreBed).Should().Be(RowOf(intakeBed));
+        AssertAsRecorded(scenario, [.. intakeCalls, $"row: {RowOf(intakeBed)}"]);
+    }
+
+    /// <summary>Holds a scenario's calls and row to the transcript recorded from intake's store before 063c. The n-th comparison of a test is <c>name#n</c>.</summary>
+    private void AssertAsRecorded(string scenario, string[] actual)
+    {
+        var key = $"{scenario}#{++_comparison}";
+        Recorded.Value.Should().ContainKey(key, "every comparison has its recorded transcript");
+        actual.Should().Equal(Recorded.Value[key], "the stored runs are read and written as before intake's store moved onto the core ({0})", key);
+    }
+
+    private static Dictionary<string, List<string>> ReadTranscript()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "tests", "fixtures", "durable-runs", "intake-store-transcript.txt")))
+        {
+            directory = directory.Parent;
+        }
+
+        directory.Should().NotBeNull("tests/fixtures/durable-runs/intake-store-transcript.txt is in the repository");
+        var scenarios = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        List<string>? current = null;
+        foreach (var line in File.ReadLines(Path.Combine(directory!.FullName, "tests", "fixtures", "durable-runs", "intake-store-transcript.txt")))
+        {
+            if (line.StartsWith("## ", StringComparison.Ordinal))
+            {
+                scenarios.Add(line[3..], current = []);
+            }
+            else if (line.Length > 0)
+            {
+                current?.Add(line);
+            }
+        }
+
+        return scenarios;
     }
 
     private static List<string> Calls(IntakeRunTestBed bed) =>

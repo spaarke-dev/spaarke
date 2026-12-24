@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner;
 using Sprk.Bff.Api.Services.Intake.Harnesses;
 
 namespace Sprk.Bff.Api.Services.Intake;
@@ -284,7 +285,11 @@ public sealed record IntakeRunClaim(string Owner, DateTimeOffset At);
 /// The run's stored state (<c>sprk_stagestatus</c>). Stage results are written here BEFORE the run advances, so a
 /// resumed run reads them instead of computing them again (FR-07a).
 /// </summary>
-public sealed class IntakeRunState
+/// <remarks>
+/// The runner core reads and writes it through <see cref="IDurableRunState"/> (task 063c). That interface is implemented EXPLICITLY, so the
+/// serializer never sees those members and the stored form is unchanged.
+/// </remarks>
+public sealed class IntakeRunState : IDurableRunState
 {
     public int Version { get; set; } = 1;
 
@@ -522,6 +527,36 @@ public sealed class IntakeRunState
             Completed.Add(stage.ToString());
         }
     }
+
+    // ── The runner core's view (explicit, over the members above) ─────────────────────────────────────────────────
+
+    DurableRunClaim? IDurableRunState.Claim
+    {
+        get => Claim is { } claim ? new DurableRunClaim(claim.Owner, claim.At) : null;
+        set => Claim = value is null ? null : new IntakeRunClaim(value.Owner, value.At);
+    }
+
+    DurableRunHold? IDurableRunState.Held
+    {
+        get => Held is { } held ? new DurableRunHold(held.Stage, held.Code, held.At) : null;
+        set => Held = value is null ? null : new IntakeRunHold(value.Stage, value.Code, value.At);
+    }
+
+    DurableRunAwaiting? IDurableRunState.Awaiting
+    {
+        get => Awaiting is { } awaiting ? new DurableRunAwaiting(awaiting.Step, awaiting.Since, awaiting.Dispatched) : null;
+        set => Awaiting = value is null ? null : new IntakeAwaitingStep(value.Step, value.Since, value.Dispatched);
+    }
+
+    IDictionary<string, string> IDurableRunState.Markers => Markers;
+
+    IReadOnlyList<string> IDurableRunState.Completed => Completed;
+
+    IReadOnlyCollection<string> IDurableRunState.Steps => Steps.Keys;
+
+    IReadOnlyDictionary<string, int> IDurableRunState.DispatchAttempts => DispatchAttempts;
+
+    bool IDurableRunState.HasStepResult(string step) => Steps.ContainsKey(step);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
