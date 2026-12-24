@@ -774,15 +774,13 @@ internal sealed partial class ClosureService
 
     /// <summary>
     /// uac-r2 409a K3: the stored plan of the run that wrote <paramref name="task"/> (its <c>sprk_runid</c>; <c>sprk_processingjob.sprk_result</c>).
-    /// Believed only from a row this application alone created and modified that is the run of <paramref name="action"/> and
-    /// <paramref name="rightId"/> (<see cref="RunRecorder.IsTrustedRunOf"/> under the run's own pass key), and only when the stored plan hashes
-    /// to the stored hash (<see cref="EvaluateActionJobHandler.StoredPlanOf"/>). A run that is gone, or whose plan did not fit
+    /// Believed only as <see cref="RunRecorder.ReadPlanAsync"/> says. A run that is gone, or whose plan did not fit
     /// (<see cref="RulesRunState.PlanStored"/> false), is <see cref="BlockPlanState.Unavailable"/>; anything else is
     /// <see cref="BlockPlanState.Untrusted"/>. A read fault is thrown (the close answers 503).
     /// </summary>
     private async Task<BlockPlan> ReadBlockPlanAsync(Entity task, Guid action, Guid rightId, CancellationToken ct)
     {
-        var (state, plan, _, _) = await ReadStoredPlanAsync(task, action, rightId, ct).ConfigureAwait(false);
+        var (state, plan, _) = await ReadStoredPlanAsync(task, action, rightId, ct).ConfigureAwait(false);
         return plan is null
             ? (state == BlockPlanState.Untrusted ? BlockPlan.Untrusted : BlockPlan.Unavailable)
             : new BlockPlan(BlockPlanState.Verified,
@@ -792,40 +790,19 @@ internal sealed partial class ClosureService
     /// <summary>
     /// The stored plan of the run that wrote <paramref name="task"/> (see <see cref="ReadBlockPlanAsync"/> for what is believed), whole: the plan
     /// when the state is <see cref="BlockPlanState.Verified"/>, otherwise null with why. Shared by the block close and the confirm route (task 409b),
-    /// so the two believe the same run. With a verified plan comes the settings version the run recorded (<see cref="RulesRunState.SettingsVersion"/>;
-    /// task 421 K3: the confirm applies that version's assignee overrides, never the ones in force now), read from the same trusted row, and the fact
-    /// source the run recorded (<see cref="RulesRunState.FactSource"/>; uac-r2 pre-master ruling: the confirm refuses a Synthetic run).
+    /// so the two believe the same run. With a verified plan comes the run's own state, read from the same trusted row: the settings version it recorded (<see cref="RulesRunState.SettingsVersion"/>;
+    /// task 421 K3: the confirm applies that version's assignee overrides, never the ones in force now), the fact
+    /// source (<see cref="RulesRunState.FactSource"/>; uac-r2 pre-master ruling: the confirm refuses a Synthetic run) and what its renewal plan was made from
+    /// (<see cref="RulesRunState.RenewalInputs"/>; task 405n). <paramref name="renewalItem"/>: the same row, verified, when it is a held item of a renewal period
+    /// (<see cref="RunRecorder.ReadPlanOfItemAsync"/>).
     /// </summary>
-    private async Task<(BlockPlanState State, OutcomePlan? Plan, string? SettingsVersion, string? FactSource)> ReadStoredPlanAsync(
-        Entity task, Guid action, Guid rightId, CancellationToken ct)
+    private async Task<(BlockPlanState State, OutcomePlan? Plan, RulesRunState? Run)> ReadStoredPlanAsync(
+        Entity task, Guid action, Guid rightId, CancellationToken ct, VerifiedEngineRow? renewalItem = null)
     {
-        if (!Guid.TryParseExact(Text(task, EngineEventColumns.RunId), "D", out var runId) || runId == Guid.Empty)
-            return (BlockPlanState.Unavailable, null, null, null);
-
-        StoredRun? run;
-        try
-        {
-            run = await _runs.ReadAsync(runId, ct).ConfigureAwait(false);
-        }
-        catch (InvalidOperationException)
-        {
-            // A row at the run's id that is not a rules run (RulesRunRefusedException when another identity wrote it).
-            return (BlockPlanState.Untrusted, null, null, null);
-        }
-
-        if (run is null)
-            return (BlockPlanState.Unavailable, null, null, null);
-        if (run.State is not { } state || state.RunId != runId || string.IsNullOrWhiteSpace(state.PassKey)
-            || !RunRecorder.IsTrustedRunOf(run, action, rightId, state.PassKey))
-        {
-            return (BlockPlanState.Untrusted, null, null, null);
-        }
-
-        if (!state.PlanStored)
-            return (BlockPlanState.Unavailable, null, null, null);
-        return EvaluateActionJobHandler.StoredPlanOf(state) is { } plan
-            ? (BlockPlanState.Verified, plan, state.SettingsVersion, state.FactSource)
-            : (BlockPlanState.Untrusted, null, null, null);
+        var (trusted, plan, run) = renewalItem is null
+            ? await _runs.ReadPlanAsync(Text(task, EngineEventColumns.RunId), action, rightId, ct).ConfigureAwait(false)
+            : await _runs.ReadPlanOfItemAsync(renewalItem, rightId, checkedAction: action, ct).ConfigureAwait(false);
+        return (!trusted ? BlockPlanState.Untrusted : plan is null ? BlockPlanState.Unavailable : BlockPlanState.Verified, plan, run);
     }
 
     private async Task<Entity?> ReadTaskAsync(Guid taskId, CancellationToken ct)

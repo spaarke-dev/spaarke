@@ -73,6 +73,12 @@ public partial class RunRecorder
             throw new RulesRunRefusedException(runId, TamperedCode, "identity", markFailed: false);
         }
 
+        // Task 405n: a row an earlier attempt opened takes this attempt's note, which is stored when the confirmation is completed.
+        if (start.State.Status != RulesRunStatus.Completed)
+        {
+            start.State.Confirmation = confirmation;
+        }
+
         return start.State;
     }
 

@@ -66,7 +66,14 @@ public sealed record RunDiagnostic(
 public sealed record RunExecution(string State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null, bool IntentsTruncated = false);
 
 /// <summary>Task 409b: the confirmation a confirmation row records: who (the authenticated caller's systemuser), which intent and Task, and the intent's version and plan at that moment.</summary>
-public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid TaskId, string RuleKey, string RuleVersion, string? PlanHash);
+public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid TaskId, string RuleKey, string RuleVersion, string? PlanHash)
+{
+    /// <summary>
+    /// Task 405n (uac-r2 2026-12-24): the note the confirmation went on with (a <see cref="RenewalItemCodes"/> code): the renewal switch is off, and what the item was
+    /// planned from is no longer so, the period's outcome included, or could not be read. Null: none. It is no part of which confirmation this is.
+    /// </summary>
+    public string? Note { get; init; }
+}
 
 /// <summary>
 /// Task 405b: the close a closure record records: the renewal Task, the member key its intent key binds, the outcome's catalog name, the completion
@@ -188,7 +195,7 @@ public sealed class RulesRunState
     /// Task 409b (binding for 406, ip-contract-alignment 19.1): who confirmed a held intent. Present only on a confirmation row written by
     /// <see cref="RunRecorder.BeginConfirmationAsync"/>; an evaluation run never holds one.
     /// </summary>
-    public RunConfirmation? Confirmation { get; init; }
+    public RunConfirmation? Confirmation { get; set; }
 
     /// <summary>
     /// Task 405b: the close a renewal Task was closed with. Present only on a closure record, which <see cref="RunRecorder"/> alone writes

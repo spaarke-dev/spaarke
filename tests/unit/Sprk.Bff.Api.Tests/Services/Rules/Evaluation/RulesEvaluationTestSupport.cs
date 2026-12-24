@@ -266,6 +266,7 @@ internal static class TrustedRightTestSupport
         new RunRecorder(entities, Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance),
         new RuleStore(entities, null!, null!, NullLogger<RuleStore>.Instance),
         TimeProvider.System,
+        new RenewalInputsDouble(entities),
         NullLogger<ActionPlanEvaluator>.Instance);
 }
 

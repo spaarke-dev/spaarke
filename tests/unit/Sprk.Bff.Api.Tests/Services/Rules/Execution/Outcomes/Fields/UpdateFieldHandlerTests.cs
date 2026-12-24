@@ -308,7 +308,7 @@ public sealed partial class UpdateFieldHandlerTests
         var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human));
         var held = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
 
-        var accepted = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+        var accepted = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None);
 
         accepted.Outcome.Should().Be(FieldWriteOutcome.Written);
         world.Value(EngineEventColumns.FinalDueDate).Should().Be(Proposed);
@@ -331,7 +331,7 @@ public sealed partial class UpdateFieldHandlerTests
         var held = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
         world.Creator.Rows.Single()["sprk_description"] = "Proposed value: 2099-01-01";
 
-        await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+        await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None);
 
         world.Value(EngineEventColumns.FinalDueDate).Should().Be(Proposed);
     }
@@ -349,11 +349,11 @@ public sealed partial class UpdateFieldHandlerTests
         switch (kind)
         {
             case "not a held change type": row["sprk_eventtypecode"] = "PAT.RESP.OA"; row.Sealed(); break;
-            case "closed": row[EventStateColumns.StateCode] = new OptionSetValue(1); break;
+            case "closed": row[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Closed); break; // task 405n: its status, not statecode
             case "not engine-stamped": row[EngineEventColumns.Source] = new OptionSetValue(0); break;
         }
 
-        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, kind == "no person" ? Guid.Empty : Person, CancellationToken.None);
+        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, kind == "no person" ? Guid.Empty : Person, null, CancellationToken.None);
 
         result.Outcome.Should().Be(FieldWriteOutcome.Refused);
         world.Updates.Should().BeEmpty();
@@ -383,7 +383,7 @@ public sealed partial class UpdateFieldHandlerTests
         var held = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
         var authorized = Guid.Parse("40400000-0000-4000-8000-0000000f0099");
 
-        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, authorized, Person, CancellationToken.None);
+        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, authorized, Person, null, CancellationToken.None);
 
         result.Should().Be(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeTargetMismatchCode, EngineEventColumns.FinalDueDate));
         world.Updates.Should().BeEmpty();
@@ -414,7 +414,7 @@ public sealed partial class UpdateFieldHandlerTests
             case "no app identity": world.AppIdentity = Guid.Empty; break;
         }
 
-        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None);
 
         result.Should().Be(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeNotIntactCode, string.Empty));
         world.Updates.Should().BeEmpty();
@@ -431,7 +431,7 @@ public sealed partial class UpdateFieldHandlerTests
         var edited = new DateOnly(2027, 5, 15);
         world.PersonEdits(EngineEventColumns.FinalDueDate, edited);
 
-        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None);
 
         result.Should().Be(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeStaleCode, EngineEventColumns.FinalDueDate));
         world.Updates.Should().BeEmpty("the held change was raised over a value the person has since replaced");
@@ -445,7 +445,7 @@ public sealed partial class UpdateFieldHandlerTests
         var held = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
         world.Creator.Rows.Single(r => r.Id == held.HeldChangeId!.Value)[EngineEventColumns.ReleaseId] = "another-release";
 
-        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None);
 
         (result.Outcome, result.Code).Should().Be((FieldWriteOutcome.Refused, ExecutorCodes.SealRefused));
         world.Updates.Should().BeEmpty();
@@ -458,9 +458,9 @@ public sealed partial class UpdateFieldHandlerTests
         var newer = new DateOnly(2027, 7, 31);
         var first = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
         var second = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, newer), CancellationToken.None);
-        (await world.Accept().AcceptAsync(second.HeldChangeId!.Value, TaskId, Person, CancellationToken.None)).Outcome.Should().Be(FieldWriteOutcome.Written);
+        (await world.Accept().AcceptAsync(second.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None)).Outcome.Should().Be(FieldWriteOutcome.Written);
 
-        var older = await world.Accept().AcceptAsync(first.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+        var older = await world.Accept().AcceptAsync(first.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None);
 
         older.Code.Should().Be(AcceptHeldChangeService.HeldChangeStaleCode);
         world.Value(EngineEventColumns.FinalDueDate).Should().Be(newer);
@@ -487,7 +487,7 @@ public sealed partial class UpdateFieldHandlerTests
         var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human));
         var held = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
 
-        (await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None)).Outcome.Should().Be(FieldWriteOutcome.Written);
+        (await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None)).Outcome.Should().Be(FieldWriteOutcome.Written);
 
         world.Updates.Single().Keys.Should().BeEquivalentTo(
             [EngineEventColumns.FinalDueDate, EngineEventColumns.FieldProvenance, EngineEventColumns.RunId, EngineEventColumns.EngineSeal],
@@ -514,9 +514,9 @@ public sealed partial class UpdateFieldHandlerTests
         second.Should().Be(first, "the same proposal finds its held change already raised");
         held.Creator.Rows.Should().ContainSingle();
 
-        await held.Accept().AcceptAsync(first.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+        await held.Accept().AcceptAsync(first.HeldChangeId!.Value, TaskId, Person, null, CancellationToken.None);
         var accepted = held.Target.GetAttributeValue<string>(EngineEventColumns.FieldProvenance);
-        (await held.Accept().AcceptAsync(first.HeldChangeId.Value, TaskId, Person, CancellationToken.None)).Outcome.Should().Be(FieldWriteOutcome.Written);
+        (await held.Accept().AcceptAsync(first.HeldChangeId.Value, TaskId, Person, null, CancellationToken.None)).Outcome.Should().Be(FieldWriteOutcome.Written);
         held.Target.GetAttributeValue<string>(EngineEventColumns.FieldProvenance).Should().Be(accepted);
     }
 
@@ -670,6 +670,9 @@ public sealed partial class UpdateFieldHandlerTests
         // uac-r2 K3: the field-write path asks the secure-child synchronizer (ExternalAccessModule's scoped registration in the host).
         services.AddScoped(sp => new SecureChildShareSynchronizer(sp.GetRequiredService<IGenericEntityService>(), Mock.Of<IDataverseRecordShareService>(),
             null!, sp.GetRequiredService<IConfiguration>(), NullLogger<SecureChildShareSynchronizer>.Instance));
+        // Task 405n: the acceptance asks the renewal guard and the stored change sets; their own parts come from the scheduling, IP and file modules.
+        services.Replace(ServiceDescriptor.Scoped(_ => Core.RenewalGuards.Guard()));
+        services.Replace(ServiceDescriptor.Scoped(_ => new Recalculation.ChangeSetStoreRig().Store));
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
 
@@ -681,7 +684,7 @@ public sealed partial class UpdateFieldHandlerTests
         scope.ServiceProvider.GetRequiredService<IEngineManualValueGuard>().Should().BeOfType<TrustOrderManualValueGuard>();
         // The acceptance resolves with its field-write path and refuses what is not a held change, reading nothing (strict stand-ins).
         var refused = await scope.ServiceProvider.GetRequiredService<AcceptHeldChangeService>()
-            .AcceptAsync(Guid.Empty, TaskId, Person, CancellationToken.None);
+            .AcceptAsync(Guid.Empty, TaskId, Person, null, CancellationToken.None);
         refused.Code.Should().Be(AcceptHeldChangeService.NotAHeldChangeCode);
     }
 
@@ -864,7 +867,8 @@ public sealed partial class UpdateFieldHandlerTests
                     new ConfigurationBuilder().Build(), NullLogger<SecureChildShareSynchronizer>.Instance),
                 logger ?? NullLogger<UpdateFieldHandler>.Instance);
 
-        public AcceptHeldChangeService Accept() => new(_dataverse.Object, Handler(), NullLogger<AcceptHeldChangeService>.Instance);
+        public AcceptHeldChangeService Accept() =>
+            new(_dataverse.Object, Handler(), Core.RenewalGuards.Guard(), new Recalculation.ChangeSetStoreRig().Store, NullLogger<AcceptHeldChangeService>.Instance);
     }
 
     /// <summary>Every log line the handler writes, formatted.</summary>
@@ -900,6 +904,7 @@ public sealed partial class UpdateFieldHandlerTests
             var row = new Entity(EngineEventColumns.Table, Guid.NewGuid())
             {
                 [EventStateColumns.StateCode] = new OptionSetValue(0),
+                [EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Draft),
                 [RunRecorder.CreatedByColumn] = new EntityReference("systemuser", App),
                 [RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", App),
             };

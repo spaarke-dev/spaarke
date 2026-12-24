@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
@@ -327,8 +328,8 @@ public sealed class RenewalExecutorGuardTests
         var looks = 0;
         _world.BeforeRead = q =>
         {
-            // The look-up of the due Task, the second one: the guard has read the row, and the create has not begun.
-            if (RenewalWorld.NameOf(q) != "tasks" || ++looks != 2)
+            // The look-up of the due Task: each Task has two reads, its held items and its Task. The guard has read the row, and the create has not begun.
+            if (RenewalWorld.NameOf(q) != "tasks" || ++looks != 4)
                 return Task.CompletedTask;
             switch (arrives)
             {
@@ -346,7 +347,7 @@ public sealed class RenewalExecutorGuardTests
         var result = await _world.RunAsync(_world.Make().Only(Raise, Instruction, Due), Run);
 
         result.State.Should().Be(PlanExecutionState.Executed);
-        looks.Should().Be(2, "the test's premise");
+        looks.Should().Be(4, "the test's premise");
         result.Intents![2].Should().Match<IntentOutcome>(i => i.Code == code && i.State == (code == null ? nameof(IntentState.Applied) : nameof(IntentState.NotChosen)));
         _world.Members.Should().Equal(code is null ? [Instruction, Due] : [Instruction]);
     }
@@ -528,6 +529,35 @@ public sealed class RenewalExecutorGuardTests
         _world.Events.Values.Count(r => r.Contains(EngineEventColumns.MemberKey)).Should().Be(2, "the row and the other rule's Task");
     }
 
+    [Theory(DisplayName = "405n G1 must-not-fire: two rules of one slot use one member with two Task types on purpose: each has its Task, and a later version of both finds both and makes no third")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TwoRulesOfOneSlot_EachHaveTheirTask(bool switchedOn)
+    {
+        const string second = "EP-PAT-ANNUITY-REPORT", type = "PAT.ANNUITY.REPORT";
+        _world.SwitchedOn = switchedOn;
+        RenewalWorld.MadePlan Both(int version)
+        {
+            var made = _world.Make(version: version).Only(Due);
+            var first = (CreateTaskIntent)made.Plan.Intents.Single();
+            var other = RenewalWorld.TaskOf(RenewalWorld.ActionId, first.Trace with { Rule = RenewalWorld.RuleOf(second, version) }, Due, type, first.DueDate!.Value);
+            return made with
+            {
+                Plan = made.Plan with { Intents = [first, other] },
+                Inputs = made.Inputs! with { Periods = [.. made.Inputs.Periods, .. made.Inputs.Periods.Where(p => p.Period == 4).Select(p => p with { RuleKey = second })] },
+            };
+        }
+
+        var made = await _world.RunAsync(Both(3), Run);
+        made.Intents!.Select(i => (i.State, i.Code)).Should().Equal((nameof(IntentState.Applied), null), (nameof(IntentState.Applied), null));
+        var tasks = made.Intents!.Select(i => i.EventId).ToList();
+
+        var later = await _world.RunAsync(Both(4), NewRun);
+
+        later.Intents!.Select(i => (i.State, i.Code, i.EventId)).Should().Equal(tasks.Select(t => (nameof(IntentState.AlreadyApplied), (string?)ExecutorCodes.PeriodTaskExists, t)));
+        _world.Members.Should().Equal(Due, Due);
+    }
+
     [Fact(DisplayName = "405h with 405n G1 must-not-fire: a Task of another period that is not verified keeps nothing of this period from being created")]
     public async Task AnotherPeriodsTaskThatIsNotVerified_DoesNotSuppress()
     {
@@ -596,18 +626,15 @@ public sealed class RenewalExecutorGuardTests
         result.Intents!.Single().Should().Match<IntentOutcome>(i => i.Code == ExecutorCodes.PeriodTaskExists && i.EventId == proven.Id);
     }
 
-    [Theory(DisplayName = "405n G1 must-not-fire: a Task of another right, another period or another type is not the period's, and is no look-alike")]
+    [Theory(DisplayName = "405n G1 must-not-fire: a Task of another right or another period is not the period's, and is no look-alike")]
     [InlineData("right")]
     [InlineData("period")]
-    [InlineData("type")]
     public async Task AnotherPeriodsTask_DoesNotSuppress(string other)
     {
         await _world.RunAsync(_world.Make(version: 3, period: other == "period" ? 5 : RenewalWorld.Period).Only(Due, "period:5/due"), Run);
         var row = _world.Events.Values.Single(r => r.Contains(EngineEventColumns.MemberKey));
         if (other == "right")
             row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, RenewalWorld.OtherRight);
-        if (other == "type")
-            row[CreateTaskHandler.TypeCodeColumn] = "PAT.OTHER";
         row.Sealed();
 
         var result = await _world.RunAsync(_world.Make(version: 4).Only(Due), NewRun);
@@ -615,16 +642,21 @@ public sealed class RenewalExecutorGuardTests
         result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Applied) && i.Code == null && i.LookalikeEventId == null);
     }
 
-    [Fact(DisplayName = "405n G1: a held item is not the period's Task: it stands for no other rule version")]
+    [Fact(DisplayName = "405n G1: the look-up does not answer a held item as the period's Task; the evaluation of another rule version plans the item again and makes no Task beside it (slice 2g)")]
     public async Task AHeldItem_IsNotThePeriodsTask()
     {
         var held = _world.Make(version: 3).Only(Due);
         held = held with { Plan = held.Plan with { Intents = held.Plan.Intents.Select(i => i with { Gate = Spaarke.Rules.Model.ContentGate.Confirm }).ToList() } };
-        (await _world.RunAsync(held, Run)).Intents!.Single().State.Should().Be(nameof(IntentState.AwaitingConfirmation), "the test's premise");
+        (await _world.RunAsync(held, _world.Store(held, "first"))).Intents!.Single().State.Should().Be(nameof(IntentState.AwaitingConfirmation), "the test's premise");
+        var plan = _world.Make(version: 4).Only(Due);
+        var found = await new RenewalPeriodTaskGuard(_world.Entities.Object, NullLogger<RenewalPeriodTaskGuard>.Instance)
+            .FindAsync(_world.RequestOf(plan, NewRun), (CreateTaskIntent)plan.Plan.Intents.Single(), null, CancellationToken.None);
 
-        var result = await _world.RunAsync(_world.Make(version: 4).Only(Due), NewRun);
+        var result = await _world.RunAsync(plan, NewRun);
 
-        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.Applied) && i.LookalikeEventId == null);
+        found.Should().Be(default(PeriodTaskLookup));
+        result.Intents!.Single().Should().Match<IntentOutcome>(i => i.State == nameof(IntentState.AwaitingConfirmation) && i.Code == ExecutorCodes.HeldItemUpdated && i.LookalikeEventId == null);
+        _world.Members.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "405n G1: a Task that appears after the plan began is seen by the look-up just before that member's create")]

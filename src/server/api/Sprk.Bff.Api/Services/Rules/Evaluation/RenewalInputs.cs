@@ -36,3 +36,23 @@ public sealed record RenewalInputs(
 /// <param name="UnknownOutcomeRows">The renewal rows of the right's other periods whose outcome this build did not know when it planned; null when there were none.</param>
 public sealed record RenewalPeriodInput(
     string RuleKey, string Slot, int Period, string? Fingerprint, string? NotCountedRule = null, string? NotCountedFact = null, IReadOnlyList<Guid>? UnknownOutcomeRows = null);
+
+/// <summary>
+/// What the renewal parts of one Action's plan were made from, as a recalculation keeps it (task 405n, slice 2b): <see cref="RenewalInputs"/>, and the two
+/// things a run has beside them that a later comparison needs. In the change set's report, never in a plan, its hash or a log.
+/// </summary>
+/// <param name="ActionId">The source Action the plan was made for.</param>
+/// <param name="FamilyId">The family the facts were read with (the Action's trusted run's); null when that run named none.</param>
+/// <param name="ReleaseContentHash">The content hash of the release the plan was evaluated under: the one the fingerprints were made with.</param>
+/// <param name="Inputs">The plan's own inputs.</param>
+internal sealed record ActionRenewalInputs(Guid ActionId, Guid? FamilyId, string ReleaseContentHash, RenewalInputs Inputs)
+{
+    /// <summary>Why the inputs cannot be kept or used, or <see langword="null"/> when they can. An entry without a fingerprint is a kept answer, not a problem.</summary>
+    internal string? Problem() =>
+        ActionId == Guid.Empty || FamilyId == Guid.Empty || string.IsNullOrWhiteSpace(ReleaseContentHash)
+        || Inputs is not { ActionTypeCode: { Length: > 0 }, ActionBaseDate: { Length: > 0 }, Periods: { Count: > 0 } periods } || Inputs.ActionRightId == Guid.Empty
+        || periods.Any(p => p is null || string.IsNullOrWhiteSpace(p.RuleKey) || string.IsNullOrWhiteSpace(p.Slot) || p.Period < 1)
+        || periods.GroupBy(p => (p.RuleKey, p.Period)).Any(g => g.Count() > 1)
+            ? "a plan's renewal inputs name their Action, release, right and periods"
+            : null;
+}

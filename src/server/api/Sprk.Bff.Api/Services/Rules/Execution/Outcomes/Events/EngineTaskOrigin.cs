@@ -166,9 +166,35 @@ internal static class EngineTaskOrigin
     /// A status that was not read is not open (fail closed).
     /// </summary>
     internal static bool IsHeldItem(Entity row) =>
-        row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value == (int)EngineConfirmationState.Pending
+        AwaitsAPerson(row)
         && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfidenceBand)?.Value == (int)EngineConfidenceBand.Yellow
-        && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive
+        && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive;
+
+    /// <summary>
+    /// Task 405n (slice 2e): the Task of <paramref name="plan"/>, the plan of the run a renewal period's item names, that the item is: a Task of the item's rule, at
+    /// the version stamped on it, for its member. The item keeps the key and block it was created with when a later release plans it again, so neither is compared
+    /// with the plan's; the key must still be the one of this member under <paramref name="action"/> at that version or an earlier one
+    /// (<see cref="IsCreateTaskIntentOf"/>). <paramref name="action"/> is the item's own source Action, also when the plan is another Action's of the same right. Null
+    /// when the plan holds none.
+    /// </summary>
+    internal static CreateTaskIntent? RenewalIntentOf(OutcomePlan plan, VerifiedEngineRow own, Guid action)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(own);
+        return plan.Intents.OfType<CreateTaskIntent>().FirstOrDefault(i =>
+            i.EventKind == PlanEventKind.Task
+            && string.Equals(i.Rule.RuleKey, own.RuleKey, StringComparison.Ordinal)
+            && string.Equals(i.Rule.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), own.RuleVersion, StringComparison.Ordinal)
+            && string.Equals(i.MemberKey, own.MemberKey, StringComparison.Ordinal)
+            && IsCreateTaskIntentOf(own.IntentKey, action, i.Rule.RuleKey, i.Rule.Version, i.MemberKey));
+    }
+
+    /// <summary>
+    /// Task 405n (slice 2e): the part of <see cref="IsHeldItem"/> that is the item's own: Pending, open work by its status, and nothing on it that a confirmation
+    /// writes. It holds for an item to confirm and an item to do alike, and does not ask whether the row is active: inactive is never read as gone.
+    /// </summary>
+    internal static bool AwaitsAPerson(Entity row) =>
+        row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value == (int)EngineConfirmationState.Pending
         && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value)
         && string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn))
         && row.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is null

@@ -19,6 +19,8 @@ namespace Spaarke.ArchTests;
 /// (<c>EngineRenewalTaskConfirmation</c>).</item>
 /// <item><b>Standing</b> (<c>RecordStandingDecisionAsync</c>, <c>IpRenewalDecisionInput.ForStanding</c>): W3's post-commit hand-off ONLY
 /// (<c>IpRenewalPeriodWriter.HandOffStandingAsync</c>; uac-r2 ruling on the 064a stop point, condition 2).</item>
+/// <item><b>Standing read</b> (<c>ReadPeriodStandingAsync</c>, rules-engine task 405n under uac-r2's ruling of 2026-12-24): the confirmation of a held renewal
+/// item ONLY, through one method (<c>HeldRenewalItem.AskIpAsync</c>). It writes nothing; the answer is for the moment and is not kept.</item>
 /// <item><b>The standing record</b> (<c>DecisionRecordWriter.WriteIpRenewalDecisionAsync</c>): only <c>IpModule.AddIpModule</c>'s W5 factory,
 /// which hands it to W5 as a delegate; W5 reads back and checks what it writes (condition 1).</item>
 /// </list>
@@ -38,6 +40,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
     internal static readonly MemberSig ClosureEntry = Sig(Writer, "RecordClosureDecisionAsync", Input, Ct);
     internal static readonly MemberSig OutcomeEntry = Sig(Writer, "RecordOutcomeAsync", Input, Ct);
     internal static readonly MemberSig StandingEntry = Sig(Writer, "RecordStandingDecisionAsync", Input, Ct);
+    internal static readonly MemberSig StandingRead = Sig(Writer, "ReadPeriodStandingAsync", "System.Guid", "System.Guid", "System.Int32", Ct);
     internal static readonly MemberSig ForStanding = Sig(Input, "ForStanding", "System.Guid");
     internal static readonly MemberSig StandingRecordEntry = Sig(
         "Sprk.Bff.Api.Services.Signals.DecisionRecordWriter", "WriteIpRenewalDecisionAsync", "Sprk.Bff.Api.Services.Signals.IpRenewalDecisionRecordRequest", Ct);
@@ -57,6 +60,15 @@ public class IpRenewalDecisionWriterCallerGuardTests
 
     /// <summary>The standing entry and its factory: W3's post-commit hand-off, and nothing else (condition 2).</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedStandingCallers = new HashSet<MemberSig> { IpRenewalPeriodWriterCallerGuardTests.HandOffStanding };
+
+    /// <summary>
+    /// How a period stands now, without writing: the one method of the held item's comparison that asks, for a person's confirmation of an item whose own plan
+    /// carries the period's two alternatives, and nothing else (uac-r2, 2026-12-24).
+    /// </summary>
+    internal static readonly IReadOnlySet<MemberSig> AllowedStandingReadCallers = new HashSet<MemberSig>
+    {
+        Sig("Sprk.Bff.Api.Services.Rules.Evaluation.HeldRenewalItem", "AskIpAsync", Writer, Ct),
+    };
 
     /// <summary>The standing record's writer entry: the W5 factory in <c>IpModule.AddIpModule</c> (its lambdas count as that method), and nothing else.</summary>
     internal static readonly IReadOnlySet<MemberSig> AllowedStandingRecordCallers = new HashSet<MemberSig>
@@ -103,7 +115,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
     }
 
     private static readonly string[] PinNames =
-        ["closure entry", "closure factory", "outcome entry", "outcome factory", "standing entry", "standing factory", "standing record"];
+        ["closure entry", "closure factory", "outcome entry", "outcome factory", "standing entry", "standing factory", "standing read", "standing record"];
 
     private static (MemberSig Target, IReadOnlySet<MemberSig> Allowed) PinOf(string pin) => pin switch
     {
@@ -113,6 +125,7 @@ public class IpRenewalDecisionWriterCallerGuardTests
         "outcome factory" => (ForOutcome, AllowedOutcomeCallers),
         "standing entry" => (StandingEntry, AllowedStandingCallers),
         "standing factory" => (ForStanding, AllowedStandingCallers),
+        "standing read" => (StandingRead, AllowedStandingReadCallers),
         "standing record" => (StandingRecordEntry, AllowedStandingRecordCallers),
         _ => throw new ArgumentOutOfRangeException(nameof(pin)),
     };
@@ -193,6 +206,9 @@ public class IpRenewalDecisionWriterCallerGuardTests
     [InlineData("standing entry", nameof(IpRenewalDecisionGuardControlFixtures.StandingCall))]
     [InlineData("standing entry", nameof(IpRenewalDecisionGuardControlFixtures.StandingMethodGroup))]
     [InlineData("standing factory", nameof(IpRenewalDecisionGuardControlFixtures.BuildStanding))]
+    [InlineData("standing read", nameof(IpRenewalDecisionGuardControlFixtures.StandingReadCall))]
+    [InlineData("standing read", nameof(IpRenewalDecisionGuardControlFixtures.StandingReadLambda))]
+    [InlineData("standing read", nameof(IpRenewalDecisionGuardControlFixtures.StandingReadMethodGroup))]
     [InlineData("standing record", nameof(IpRenewalDecisionGuardControlFixtures.StandingRecordMethodGroup))]
     [InlineData("standing record", nameof(IpRenewalDecisionGuardControlFixtures.StandingRecordLambda))]
     public void FiresOutsideTheAllowList(string pin, string fixture)
@@ -294,6 +310,15 @@ internal static class IpRenewalDecisionGuardControlFixtures
 
     internal static IpRenewalDecisionInput BuildStanding(Guid renewal) => IpRenewalDecisionInput.ForStanding(renewal);
 
+    internal static Task<IpRenewalStandingAnswer> StandingReadCall(IpRenewalDecisionWriter writer, Guid id) =>
+        writer.ReadPeriodStandingAsync(id, id, 1, CancellationToken.None);
+
+    internal static Func<Task<IpRenewalStandingAnswer>> StandingReadLambda(IpRenewalDecisionWriter writer, Guid id) =>
+        () => writer.ReadPeriodStandingAsync(id, id, 1, CancellationToken.None);
+
+    internal static Func<Guid, Guid, int, CancellationToken, Task<IpRenewalStandingAnswer>> StandingReadMethodGroup(IpRenewalDecisionWriter writer) =>
+        writer.ReadPeriodStandingAsync;
+
     internal static Func<Sprk.Bff.Api.Services.Signals.IpRenewalDecisionRecordRequest, CancellationToken, Task<Sprk.Bff.Api.Services.Signals.DecisionRecordWriteResult>>
         StandingRecordMethodGroup(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter records) => records.WriteIpRenewalDecisionAsync;
 
@@ -302,6 +327,7 @@ internal static class IpRenewalDecisionGuardControlFixtures
 
     internal static string NameOnly() =>
         nameof(IpRenewalDecisionWriter.RecordClosureDecisionAsync) + nameof(IpRenewalDecisionWriter.RecordOutcomeAsync)
+        + nameof(IpRenewalDecisionWriter.ReadPeriodStandingAsync)
         + nameof(IpRenewalDecisionWriter.RecordStandingDecisionAsync) + nameof(IpRenewalDecisionInput.ForStanding)
         + nameof(Sprk.Bff.Api.Services.Signals.DecisionRecordWriter.WriteIpRenewalDecisionAsync)
         + nameof(IpRenewalDecisionInput.ForClosure) + nameof(IpRenewalDecisionInput.ForOutcome);

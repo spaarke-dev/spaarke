@@ -70,7 +70,44 @@ internal sealed class RenewalRightGuard
     public Session Begin(PlanExecutionRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return new Session(this, request);
+        return new Session(this, request, RenewalWriteKind.Plan, underRelease: null);
+    }
+
+    /// <summary>
+    /// The guard for the dates a recalculation writes to existing Tasks of one right (task 405n, slice 2b): the same passes, with
+    /// <see cref="RenewalInputsReader.DecidesRecalculation"/> as the switch's one place. <paramref name="request"/> carries the inputs the change set recorded
+    /// and no intents: nothing is executed from it.
+    /// </summary>
+    /// <param name="request">The run, the Action, the Task's own right, the recorded inputs and the background run to read the facts as.</param>
+    /// <param name="underRelease">A rollback's: the content hash of the release its apply ran under. Null (an apply): the release in force.</param>
+    public Session BeginRecalculation(PlanExecutionRequest request, string? underRelease)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return new Session(this, request, RenewalWriteKind.Recalculation, underRelease);
+    }
+
+    /// <summary>
+    /// The guard for one held item a person confirms or accepts (task 405n, slice 2c): the same passes, with
+    /// <see cref="RenewalInputsReader.DecidesHeldItem"/> as the switch's one place. Its caller is <see cref="HeldRenewalItem"/>.
+    /// </summary>
+    /// <param name="request">The item's own run, source Action and right, the inputs recorded for it, and no intents.</param>
+    public Session BeginHeldItem(PlanExecutionRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return new Session(this, request, RenewalWriteKind.HeldItem, underRelease: null);
+    }
+
+    /// <summary>Which kind of write a session guards: each asks its own place whether the comparison decides.</summary>
+    internal enum RenewalWriteKind
+    {
+        /// <summary>The executor's writes of a plan.</summary>
+        Plan,
+
+        /// <summary>The dates of a recalculation.</summary>
+        Recalculation,
+
+        /// <summary>A held item a person confirms or accepts.</summary>
+        HeldItem,
     }
 
     /// <summary>One execution's use of the guard: the lease, and a pass before each write.</summary>
@@ -78,9 +115,20 @@ internal sealed class RenewalRightGuard
     {
         private readonly RenewalRightGuard _guard;
         private readonly PlanExecutionRequest _request;
+        private readonly RenewalWriteKind _kind;
+        private readonly string? _underRelease;
         private string? _token;
 
-        internal Session(RenewalRightGuard guard, PlanExecutionRequest request) => (_guard, _request) = (guard, request);
+        internal Session(RenewalRightGuard guard, PlanExecutionRequest request, RenewalWriteKind kind, string? underRelease) =>
+            (_guard, _request, _kind, _underRelease) = (guard, request, kind, underRelease);
+
+        /// <summary>Whether the comparison decides, asked at every use: each kind of write has its one place in <see cref="RenewalInputsReader"/>.</summary>
+        internal bool Decides => _kind switch
+        {
+            RenewalWriteKind.Recalculation => _guard._inputs.DecidesRecalculation(_request.Caller),
+            RenewalWriteKind.HeldItem => _guard._inputs.DecidesHeldItem(_request.Caller),
+            _ => _guard._inputs.Decides(_request.Caller),
+        };
 
         private string LeaseId => LeaseIdOf(_request.RightId);
 
@@ -94,7 +142,7 @@ internal sealed class RenewalRightGuard
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(ruleKey);
             ArgumentNullException.ThrowIfNull(tasks);
-            var decides = _guard._inputs.Decides(_request.Caller);
+            var decides = Decides;
             if (decides && RenewalInputsReader.WithoutReading(_request.RenewalInputs, ruleKey, period) is { } known)
                 return NotApplied(ruleKey, period, known with { Row = await ReadPeriodRowAsync(period, ct).ConfigureAwait(false) }); // No read of the inputs would change the answer.
 
@@ -108,25 +156,55 @@ internal sealed class RenewalRightGuard
                 foreach (var task in tasks)
                     versions[task] = await VersionOfAsync(task, ct).ConfigureAwait(false);
 
-                var now = decides
-                    ? await _guard._inputs.AskAsync(_request, ruleKey, period, ct).ConfigureAwait(false)
-                    : await AskForReviewAsync(ruleKey, period, ct).ConfigureAwait(false);
-                if (!decides || now is { Inputs: RenewalInputsAnswer.Equal, Row: not IpRenewalPeriodRowState.UnknownOutcome })
-                {
-                    return new RenewalPass(RenewalWriteProof.Give(_request.RightId, _request.RunId, ruleKey, period, state, versions, ConfirmLeaseAsync,
-                        token => ReadLastAsync(period, decides, token)), now);
-                }
-
-                return now is { Inputs: RenewalInputsAnswer.NotComputable, Row: not IpRenewalPeriodRowState.UnknownOutcome }
-                    ? throw new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable)
+                var (goesOn, now) = await CompareAsync(decides, ruleKey, period, ct).ConfigureAwait(false);
+                return goesOn
+                    ? new RenewalPass(RenewalWriteProof.Give(_request.RightId, _request.RunId, ruleKey, period, state, versions, ConfirmLeaseAsync,
+                        token => ReadLastAsync(period, decides, token)), now)
                     : NotApplied(ruleKey, period, now); // Another read would not say more.
             }
             catch (Exception ex) when (ex is not RenewalGuardUnavailableException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
             {
-                _guard._logger.LogWarning("[RULES-RENEWAL] run {RunId}: right {RightId}, period {Period}: a read before the write faulted ({ExceptionType}).",
-                    _request.RunId, _request.RightId, period, ex.GetType().Name);
-                throw new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable);
+                throw Faulted(period, ex);
             }
+        }
+
+        /// <summary>
+        /// What <see cref="PassAsync"/> would answer now, for a preview: the same comparison and the same decision, with no lease, no proof and so no write. The
+        /// write asks again.
+        /// </summary>
+        /// <exception cref="RenewalGuardUnavailableException">A read is not available now.</exception>
+        public async Task<(bool GoesOn, RenewalInputsNow Now)> LookAsync(string ruleKey, int period, CancellationToken ct)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(ruleKey);
+            var decides = Decides;
+            if (decides && RenewalInputsReader.WithoutReading(_request.RenewalInputs, ruleKey, period) is { } known)
+                return (false, known with { Row = await ReadPeriodRowAsync(period, ct).ConfigureAwait(false) });
+            try
+            {
+                return await CompareAsync(decides, ruleKey, period, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not RenewalGuardUnavailableException && (ex is not OperationCanceledException || !ct.IsCancellationRequested))
+            {
+                throw Faulted(period, ex);
+            }
+        }
+
+        /// <summary>The comparison, and whether a write may follow it. "Cannot be computed" is thrown while the comparison decides: it is retried.</summary>
+        private async Task<(bool GoesOn, RenewalInputsNow Now)> CompareAsync(bool decides, string ruleKey, int period, CancellationToken ct)
+        {
+            if (!decides)
+                return (true, await AskForReviewAsync(ruleKey, period, ct).ConfigureAwait(false));
+            var now = await _guard._inputs.AskAsync(_request, ruleKey, period, _underRelease, ct).ConfigureAwait(false);
+            if (now is { Inputs: RenewalInputsAnswer.NotComputable, Row: not IpRenewalPeriodRowState.UnknownOutcome })
+                throw new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable);
+            return (now is { Inputs: RenewalInputsAnswer.Equal, Row: not IpRenewalPeriodRowState.UnknownOutcome }, now);
+        }
+
+        private RenewalGuardUnavailableException Faulted(int period, Exception ex)
+        {
+            _guard._logger.LogWarning("[RULES-RENEWAL] run {RunId}: right {RightId}, period {Period}: a read before the write faulted ({ExceptionType}).",
+                _request.RunId, _request.RightId, period, ex.GetType().Name);
+            return new RenewalGuardUnavailableException(ExecutorCodes.RenewalInputsUnavailable);
         }
 
         /// <summary>The comparison for a person to look at, while it decides nothing: a read that faults, or a run that recorded nothing, is "cannot be computed".</summary>
@@ -134,7 +212,7 @@ internal sealed class RenewalRightGuard
         {
             try
             {
-                var now = await _guard._inputs.AskAsync(_request, ruleKey, period, ct).ConfigureAwait(false);
+                var now = await _guard._inputs.AskAsync(_request, ruleKey, period, _underRelease, ct).ConfigureAwait(false);
                 return _request.RenewalInputs is null ? now with { Inputs = RenewalInputsAnswer.NotComputable } : now;
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -166,8 +244,9 @@ internal sealed class RenewalRightGuard
             return new RenewalPass(null, now);
         }
 
-        /// <summary>What the period's own row says now. A read that faults is not an answer.</summary>
-        private async Task<IpRenewalPeriodRowState> ReadPeriodRowAsync(int period, CancellationToken ct)
+        /// <summary>What the period's own row says now, whichever way the switch stands. A read that faults is not an answer.</summary>
+        /// <exception cref="RenewalGuardUnavailableException">The row could not be read.</exception>
+        public async Task<IpRenewalPeriodRowState> ReadPeriodRowAsync(int period, CancellationToken ct)
         {
             try
             {

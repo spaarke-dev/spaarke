@@ -10,6 +10,31 @@ using Sprk.Bff.Api.Telemetry;
 namespace Sprk.Bff.Api.Services.Ip.Renewals;
 
 /// <summary>
+/// The answer of <see cref="IpRenewalDecisionWriter.ReadPeriodStandingAsync"/>: exactly one of the three is set. Neither code is ever an open period.
+/// </summary>
+internal sealed record IpRenewalStandingAnswer
+{
+    private IpRenewalStandingAnswer()
+    {
+    }
+
+    /// <summary>How the period stands, by the judgement of W5's standing entry.</summary>
+    public IpRenewalPeriodStanding? Standing { get; private init; }
+
+    /// <summary>The row or the right takes no judgement (<c>ip_renewal.not_found</c>, <c>ip_renewal.history_unreadable</c>); the same question answers the same.</summary>
+    public string? RefusedCode { get; private init; }
+
+    /// <summary>It cannot be said now (busy, changed, lease lost, a fault): the question can be asked again.</summary>
+    public string? UnavailableCode { get; private init; }
+
+    internal static IpRenewalStandingAnswer Of(IpRenewalPeriodStanding standing) => new() { Standing = standing };
+
+    internal static IpRenewalStandingAnswer Refused(string code) => new() { RefusedCode = code };
+
+    internal static IpRenewalStandingAnswer Unavailable(string code) => new() { UnavailableCode = code };
+}
+
+/// <summary>
 /// spaarke-ip-module-r1 task 064a (contract §3.6, W5 <c>RecordIpRenewalDecision</c>): THE writer of a renewal period's decision and outcome
 /// columns (<see cref="IpRenewalDecisionRules.W5Columns"/>).
 /// </summary>
@@ -22,6 +47,8 @@ namespace Sprk.Bff.Api.Services.Ip.Renewals;
 /// <see cref="IIpRenewalTaskConfirmation"/>. Pin EMPTY until the engine's close path and its confirmation seam exist.</item>
 /// <item><see cref="RecordStandingDecisionAsync"/>: a standing instruction (PAY_AUTO, DO_NOT_RENEW), from W3's post-commit hand-off only
 /// (<c>IpRenewalPeriodWriter.HandOffStandingAsync</c>). See "The standing path" below.</item>
+/// <item><see cref="ReadPeriodStandingAsync"/>: how a period stands now, for the rules engine's confirmation of a held item (rules-engine task 405n, uac-r2
+/// 2026-12-24). It writes nothing. It judges by the standing entry's own steps, in their order, under the right's lease.</item>
 /// </list>
 /// <para><b>The standing path</b> (uac-r2 ruling on the 064a stop point: option (b), with conditions 1-4). Under the right's lease: (a) the
 /// trusted row; (b) the decision DERIVED from the right's stored data read as the application (<see cref="IpRenewalDecisionRules.StandingDecisionOf"/>:
@@ -201,6 +228,40 @@ internal sealed class IpRenewalDecisionWriter
             : Task.FromResult(Refused(input, IpRenewalDecisionRules.PayloadInvalidCode));
     }
 
+    /// <summary>
+    /// How the period stands now: what the standing entry would answer as <see cref="IpRenewalWriteResult.PeriodStanding"/>, without writing (rules-engine task
+    /// 405n, uac-r2 2026-12-24). The answer holds for the moment of the read and is not stored. Never throws for a Dataverse fault (unavailable); cancellation is
+    /// rethrown.
+    /// </summary>
+    /// <remarks>
+    /// The caller names the row, the right and the period it asks about, so the right's lease is taken before any read (one try; held: busy), and a row that names
+    /// another right or period is <c>changed</c>, never an answer. The lease is renewed once before the answer and given back in every case. Nothing is written,
+    /// no counter is sent, and the log has ids and codes only.
+    /// </remarks>
+    internal async Task<IpRenewalStandingAnswer> ReadPeriodStandingAsync(Guid renewalId, Guid rightId, int period, CancellationToken ct)
+    {
+        var answer = await UnderLeaseAsync(rightId, async token =>
+        {
+            var me = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+            var read = await JudgedRowAsync(renewalId, rightId, me, ct).ConfigureAwait(false);
+            if (read.Problem is { } problem)
+                return problem == IpRenewalDecisionRules.ChangedCode ? IpRenewalStandingAnswer.Unavailable(problem) : IpRenewalStandingAnswer.Refused(problem);
+            if (read.Period != period)
+                return IpRenewalStandingAnswer.Unavailable(IpRenewalDecisionRules.ChangedCode);
+
+            var facts = await StandingFactsAsync(rightId, ct).ConfigureAwait(false);
+            var decision = IpRenewalDecisionRules.StandingDecisionOf(facts, period, read.Row!.DueDate).Decision;
+            var standing = await JudgedPeriodStandingAsync(read.Row, me, read.Right!, decision, rightId, ct).ConfigureAwait(false);
+            return await LeaseStillHeldAsync(rightId, token, ct).ConfigureAwait(false)
+                ? IpRenewalStandingAnswer.Of(standing)
+                : IpRenewalStandingAnswer.Unavailable(IpRenewalDecisionRules.LeaseLostCode);
+        }, (code, _) => IpRenewalStandingAnswer.Unavailable(code), ct).ConfigureAwait(false);
+
+        _logger.LogInformation("[IP-RENEWAL-DECISION] standing read | RightId: {RightId} | RenewalId: {RenewalId} | Standing: {Standing} | Code: {Code}",
+            rightId, renewalId, answer.Standing, answer.RefusedCode ?? answer.UnavailableCode);
+        return answer;
+    }
+
     private async Task<IpRenewalWriteResult> WriteAsync(IpRenewalDecisionInput input, CancellationToken ct)
     {
         // The row names its right; the lease is the right's. The row is read again, and judged, under the lease.
@@ -220,6 +281,16 @@ internal sealed class IpRenewalDecisionWriter
         if (first?.RightId is not { } rightId)
             return Refused(input, noRight ?? IpRenewalDecisionRules.NotFoundCode); // no right, so no lease to judge it under
 
+        return await UnderLeaseAsync(
+            rightId, token => WriteUnderLeaseAsync(input, rightId, token, ct), (code, ex) => Unavailable(input, code, ex), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// <paramref name="work"/> under the right's lease: one try to take it, and given back in every case. Held by another: busy. A fault of the lease store or of
+    /// the work is unavailable; the caller's cancellation is rethrown.
+    /// </summary>
+    private async Task<T> UnderLeaseAsync<T>(Guid rightId, Func<string, Task<T>> work, Func<string, Exception?, T> unavailable, CancellationToken ct)
+    {
         var leaseId = IpRenewalPeriodWriter.LeaseIdOf(rightId);
         ScheduledJobLeaseGrant grant;
         try
@@ -228,19 +299,19 @@ internal sealed class IpRenewalDecisionWriter
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Unavailable(input, IpRenewalDecisionRules.UnavailableCode, ex);
+            return unavailable(IpRenewalDecisionRules.UnavailableCode, ex);
         }
 
         if (grant.Status != ScheduledJobLeaseStatus.Granted || grant.Token is not { } token)
-            return Unavailable(input, IpRenewalDecisionRules.BusyCode, null);
+            return unavailable(IpRenewalDecisionRules.BusyCode, null);
 
         try
         {
-            return await WriteUnderLeaseAsync(input, rightId, token, ct).ConfigureAwait(false);
+            return await work(token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return Unavailable(input, IpRenewalDecisionRules.UnavailableCode, ex);
+            return unavailable(IpRenewalDecisionRules.UnavailableCode, ex);
         }
         finally
         {
@@ -253,6 +324,29 @@ internal sealed class IpRenewalDecisionWriter
                 _logger.LogWarning("[IP-RENEWAL-DECISION] lease not released | RightId: {RightId} | Exception: {ExceptionType}", rightId, ex.GetType().Name);
             }
         }
+    }
+
+    /// <summary>
+    /// Check (2), read under the lease: the row counts as history, it names the leased right, and the right is active. A problem is a code and nothing else:
+    /// <c>changed</c> (a sound row of another right than the leased one), or a final one. The row says whether its right has lapsed for decisions.
+    /// </summary>
+    private async Task<(IpRenewalDecisionRow? Row, int Period, IpRenewalRightStatus? Right, string? Problem)> JudgedRowAsync(
+        Guid renewalId, Guid rightId, Guid me, CancellationToken ct)
+    {
+        var read = await RowAsync(renewalId, ct).ConfigureAwait(false);
+        if (read is not null && await RowProblemAsync(read, me, ct).ConfigureAwait(false) is { } rowProblem)
+            return (null, 0, null, rowProblem);
+        // It changed between the reads. The retry judges it under that right's lease.
+        if (read is not null && read.RightId != rightId)
+            return (null, 0, null, IpRenewalDecisionRules.ChangedCode);
+        if (read is null || IpRenewalHistory.CountedPeriod(read, me) is not { } period
+            || await RightStatusAsync(rightId, ct).ConfigureAwait(false) is not { Active: true } right)
+        {
+            return (null, 0, null, IpRenewalDecisionRules.NotFoundCode);
+        }
+
+        // Task 064g (D-21a): a lapsed right closes the decision, on either signal (the row's pipeline, or the right's closed reason).
+        return (read with { RightLapsed = right.LapsedForDecisions }, period, right, null);
     }
 
     private async Task<IpRenewalWriteResult> WriteUnderLeaseAsync(IpRenewalDecisionInput input, Guid rightId, string leaseToken, CancellationToken ct)
@@ -268,21 +362,16 @@ internal sealed class IpRenewalDecisionWriter
             // (condition 3: changed after a retry).
             for (var attempt = 1; ; attempt++)
             {
-                // (2) The row, re-read under the lease: it counts as history, it names the leased right, and the right is active.
-                var read = await RowAsync(input.RenewalId, ct).ConfigureAwait(false);
-                if (read is not null && await RowProblemAsync(read, me, ct).ConfigureAwait(false) is { } rowProblem)
-                    return Unapplied(standingRecord, Refused(input, rowProblem));
-                // A sound row of another right than the leased one: it changed between the reads. The retry judges it under that right's lease.
-                if (read is not null && read.RightId != rightId)
-                    return Unapplied(standingRecord, Unavailable(input, IpRenewalDecisionRules.ChangedCode, null));
-                if (read is null || IpRenewalHistory.CountedPeriod(read, me) is not { } period
-                    || await RightStatusAsync(rightId, ct).ConfigureAwait(false) is not { Active: true } right)
+                // (2) The row, re-read under the lease.
+                var judged = await JudgedRowAsync(input.RenewalId, rightId, me, ct).ConfigureAwait(false);
+                if (judged.Problem is { } rowProblem)
                 {
-                    return Unapplied(standingRecord, Refused(input, IpRenewalDecisionRules.NotFoundCode));
+                    return Unapplied(standingRecord, rowProblem == IpRenewalDecisionRules.ChangedCode
+                        ? Unavailable(input, rowProblem, null)
+                        : Refused(input, rowProblem));
                 }
 
-                // Task 064g (D-21a): a lapsed right closes the decision, on either signal (the row's pipeline, or the right's closed reason).
-                var row = read with { RightLapsed = right.LapsedForDecisions };
+                var (row, period, right) = (judged.Row!, judged.Period, judged.Right!);
 
                 // (3) The proof: the engine's keyed record (closure), the engine's confirmation of the closed Task (outcome), or the standing
                 // decision derived from the right's data and IP's own keyed record, read back (standing).
@@ -305,7 +394,7 @@ internal sealed class IpRenewalDecisionWriter
                             : Done(IpRenewalWriteOutcome.NotDecided, input, rightId, derived.Code);
                         return Unapplied(standingRecord, undecided) with
                         {
-                            PeriodStanding = IpRenewalDecisionRules.PeriodStandingOf(row, me, right, derivedDecision: null, recordIntact: false),
+                            PeriodStanding = await JudgedPeriodStandingAsync(row, me, right, standingDecision: null, rightId, ct).ConfigureAwait(false),
                         };
                     }
 
@@ -515,8 +604,8 @@ internal sealed class IpRenewalDecisionWriter
     }
 
     /// <summary>
-    /// The period's standing on the row as judged, when nothing is written. The record is read only where it can change the answer (a standing
-    /// do-not-renew the row already holds).
+    /// The period's standing on the row as judged, when nothing is written: for the standing entry, and for
+    /// <see cref="ReadPeriodStandingAsync"/>. The record is read only where it can change the answer (a standing do-not-renew the row already holds).
     /// </summary>
     private async Task<IpRenewalPeriodStanding> JudgedPeriodStandingAsync(
         IpRenewalDecisionRow row, Guid me, IpRenewalRightStatus right, string? standingDecision, Guid rightId, CancellationToken ct)

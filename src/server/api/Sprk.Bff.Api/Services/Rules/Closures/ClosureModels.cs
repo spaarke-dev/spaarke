@@ -227,7 +227,12 @@ internal static class ClosureCodes
 
 /// <summary>A confirmation of one held Task (<c>POST /api/rules/tasks/{id}/confirm</c>, task 409b).</summary>
 /// <param name="RightId">The right the item is about; the server confirms it is the one stamped on the item and its source Action's (task 408b B1, as the close).</param>
-public sealed record TaskConfirmRequest(Guid? RightId);
+/// <param name="Version">
+/// Task 405n: the item's row version (<c>versionnumber</c>, its digits) from the read the person was looking at. Required for an item of a renewal period (400
+/// <c>rules.renewal.version_required</c>); optional for any other. When given, the item is confirmed at that version only (409
+/// <c>rules.renewal.item_updated</c>, with the new version and dates).
+/// </param>
+public sealed record TaskConfirmRequest(Guid? RightId, string? Version = null);
 
 /// <summary>A confirmation as recorded: ids and the state (no content, ADR-015).</summary>
 /// <param name="TaskId">The item confirmed.</param>
@@ -239,11 +244,16 @@ public sealed record TaskConfirmRequest(Guid? RightId);
 /// <c>role_read_failed</c> (the record the Task is about could not be read) or <c>contact_state_read_failed</c> (the active-contact query failed).
 /// Omitted when the decision ran (a slot may still be blank for a per-slot reason, which is logged). Never a value or a person.
 /// </param>
+/// <param name="Note">
+/// Task 405n: a code when a renewal item was confirmed while the renewal switch is off and what it was planned from is no longer so
+/// (<c>rules.renewal.item_out_of_date</c>), or that could not be checked (<c>rules.renewal.unavailable</c>). Omitted otherwise.
+/// </param>
 public sealed record TaskConfirmResponse(
     Guid TaskId,
     string ConfirmationState,
     bool Repeated,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? AssigneesNotFilled = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? AssigneesNotFilled = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Note = null);
 
 /// <summary>Event ids of the closure area (spaarke-rules-engine-r1 tasks 409a/409b; the rules closure range is 50520-50529).</summary>
 public static class RulesClosureEvents
@@ -325,6 +335,11 @@ internal sealed record ClosureRefusal(int Status, string ErrorCode, string Detai
     /// <summary>The uniform not-found: an absent Task, one the caller cannot read and a right that is not the Task's are one answer.</summary>
     public static ClosureRefusal NotFound { get; } =
         new(StatusCodes.Status404NotFound, ClosureCodes.NotFound, "The requested record was not found.", UniformNotFound: true);
+
+    /// <summary>
+    /// Task 405n: what else the answer carries: an item's new version and dates, or the Task a period already has when the caller may read it. Null for none.
+    /// </summary>
+    public IReadOnlyDictionary<string, object?>? Extensions { get; init; }
 }
 
 /// <summary>A close's answer: the close, or the refusal. Exactly one is set.</summary>
@@ -349,6 +364,11 @@ internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Gui
     /// fails closed. One caller is built per request, so it never outlives it.
     /// </summary>
     internal HashSet<Guid> RefusedActions { get; } = [];
+
+    /// <summary>
+    /// Task 405n: whether the caller can read another Task, asked AS THE CALLER, so an answer names it only then. Null, no, unknown or a fault: it is not named.
+    /// </summary>
+    internal Func<Guid, CancellationToken, Task<bool>>? CanRead { get; init; }
 }
 
 /// <summary>What a close needs to know about a rule member: its close mode, its class, and its closure group's policy and close gate.</summary>

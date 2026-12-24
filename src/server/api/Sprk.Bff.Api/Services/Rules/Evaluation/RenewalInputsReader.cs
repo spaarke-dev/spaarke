@@ -127,6 +127,21 @@ internal class RenewalInputsReader
     /// </summary>
     internal bool Decides(FactCaller? caller) => _renewals.Value.Enabled || caller is not { Kind: FactCallerKind.BackgroundSystem };
 
+    /// <summary>
+    /// THE one place that says whether the comparison decides about a date a recalculation writes: its apply, its rollback and the rollback's preview
+    /// (task 405n, slice 2b; uac-r2 2026-12-24). As <see cref="Decides"/>: while the renewal switch is off the comparison refuses and delays nothing, also when
+    /// the inputs or the facts cannot be read, and its answer is shown beside the result. The lease, the row versions and the limits of a rollback do not ask here:
+    /// they hold in both positions.
+    /// </summary>
+    internal bool DecidesRecalculation(FactCaller? caller) => Decides(caller);
+
+    /// <summary>
+    /// THE one place that says whether the comparison decides about a held item a person confirms or accepts (task 405n, slice 2c; uac-r2 2026-12-24). As
+    /// <see cref="Decides"/>: while the renewal switch is off the comparison refuses and delays nothing, also when it cannot be made, and its answer is a note
+    /// beside the result. The lease, the row versions and the one-Task look-up do not ask here: they hold in both positions.
+    /// </summary>
+    internal bool DecidesHeldItem(FactCaller? caller) => Decides(caller);
+
     /// <summary>Whether <paramref name="plan"/> has a renewal part. One that has none records nothing, reads nothing and takes no lease.</summary>
     internal static bool HasRenewalPart(OutcomePlan plan)
     {
@@ -227,9 +242,17 @@ internal class RenewalInputsReader
     /// What <see cref="PlanExecutionRequest.RenewalInputs"/> are worth now for one period of one rule, from one read, and what the period's own row says. A
     /// read that faults is thrown. A row with an outcome this build does not know is answered as such, and nothing is compared.
     /// </summary>
-    public async Task<RenewalInputsNow> AskAsync(PlanExecutionRequest request, string ruleKey, int period, CancellationToken ct)
+    /// <param name="request">The plan's run, its recorded inputs and the background run to read the facts as.</param>
+    /// <param name="ruleKey">The rule whose plan holds the period.</param>
+    /// <param name="period">The period.</param>
+    /// <param name="underRelease">The content hash of the release to compare under, for a rollback: the facts of now against the release its apply ran under,
+    /// which is no longer in force. Null: the release in force.</param>
+    /// <param name="ct">The caller's cancellation.</param>
+    public async Task<RenewalInputsNow> AskAsync(PlanExecutionRequest request, string ruleKey, int period, string? underRelease, CancellationToken ct)
     {
         var now = await ReadAsync(request, ct).ConfigureAwait(false);
+        if (now is not null && underRelease is not null)
+            now = now with { ReleaseContentHash = underRelease };
         var row = now?.RowAt(period) is { } own ? IpRenewalRowReader.StateOf(own) : IpRenewalPeriodRowState.NoRow;
         if (row == IpRenewalPeriodRowState.UnknownOutcome)
             return new RenewalInputsNow(row, RenewalInputsAnswer.NotComputable);
@@ -259,6 +282,17 @@ internal class RenewalInputsReader
 
     private static RenewalPeriodInput? EntryOf(RenewalInputs? recorded, string ruleKey, int period) =>
         recorded?.Periods.FirstOrDefault(p => p.Period == period && string.Equals(p.RuleKey, ruleKey, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether two runs planned <paramref name="ruleKey"/>'s <paramref name="period"/> from the same things: the same planner, Action values, right and
+    /// fingerprint, both recorded in a form that can be compared. Anything missing on either side is "no" (task 405n, slice 2e: a held item is then planned again).
+    /// </summary>
+    internal static bool SamePlannedFrom(RenewalInputs? one, RenewalInputs? other, string ruleKey, int period) =>
+        one is not null && other is not null && IsComparable(one) && IsComparable(other)
+        && (one.PlannerNumber, one.ActionTypeCode, one.ActionBaseDate, one.ActionRightId, one.RecordedFact)
+            == (other.PlannerNumber, other.ActionTypeCode, other.ActionBaseDate, other.ActionRightId, other.RecordedFact)
+        && EntryOf(one, ruleKey, period) is { Fingerprint: { } fingerprint } first && EntryOf(other, ruleKey, period) is { } second
+        && string.Equals(first.Slot, second.Slot, StringComparison.Ordinal) && string.Equals(fingerprint, second.Fingerprint, StringComparison.Ordinal);
 
     /// <summary>Whether <paramref name="recorded"/>'s fingerprints are made from this version's text. Asked before anything is read or compared.</summary>
     internal static bool IsComparable(RenewalInputs recorded) => recorded.TextFormat == RenewalInputsFingerprint.TextFormat;

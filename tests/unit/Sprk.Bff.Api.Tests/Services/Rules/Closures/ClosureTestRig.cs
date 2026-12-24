@@ -309,6 +309,12 @@ internal sealed class ClosureTestRig
 
     public List<Guid> WriteChecks { get; } = [];
 
+    /// <summary>The members whose plan intent waits for a person (task 405n adds a renewal period's).</summary>
+    public HashSet<string> ConfirmGated { get; } = [HeldMember];
+
+    /// <summary>What the run records of its plan's renewal parts (task 405n). Nothing by default.</summary>
+    public Func<OutcomePlan, RenewalInputs?> RecordsOfRenewals { get; set; } = _ => null;
+
     // ── The run row (uac-r2 409a K3): what the block close believes about the block ──
 
     /// <summary>The block's Task intents the stored plan names: (member key, closure group).</summary>
@@ -494,7 +500,7 @@ internal sealed class ClosureTestRig
             {
                 IntentId = IntentKeyOf(m.Member),
                 MemberKey = m.Member,
-                Gate = m.Member == HeldMember ? ContentGate.Confirm : ContentGate.Auto,
+                Gate = ConfirmGated.Contains(m.Member) ? ContentGate.Confirm : ContentGate.Auto,
                 Trace = new DerivationTrace
                 {
                     Rule = rule,
@@ -527,6 +533,7 @@ internal sealed class ClosureTestRig
             PlanStored = PlanStored,
             SettingsVersion = RunSettingsVersion,
             FactSource = RunFactSource,
+            RenewalInputs = RecordsOfRenewals(plan),
         };
         if (PlanStored)
         {

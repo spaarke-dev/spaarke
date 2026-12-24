@@ -35,6 +35,12 @@ internal static class RenewalTaskMember
     /// <summary>The period of any of a period's Tasks (instruction, due, grace), or null for any other key, read as exactly as <see cref="DueOrGracePeriodOf"/>.</summary>
     internal static int? TaskPeriodOf(string? memberKey) => Read(memberKey) is { Part: "instruction" or "due" or "grace" } key ? key.Period : null;
 
+    /// <summary>
+    /// Task 405n (slice 2b): the period of a Task's member key, whatever part of the period it names (<c>period:{n}</c> alone included), or null for a key of
+    /// another shape. For a caller that is stricter with a renewal period's Task and so must not miss one.
+    /// </summary>
+    internal static int? AnyPeriodOf(string? memberKey) => Read(memberKey)?.Period;
+
     /// <summary>The period of the RaiseRenewal intent's own member key, <c>period:{n}</c> (its claim row), or null for any other key, a Task's included.</summary>
     internal static int? ClaimPeriodOf(string? memberKey) => Read(memberKey) is { Part: null } key ? key.Period : null;
 
@@ -45,10 +51,18 @@ internal static class RenewalTaskMember
     internal static int? PeriodOf(PlanIntent intent) => intent switch
     {
         RaiseRenewalIntent raise => raise.PeriodNumber,
-        CreateTaskIntent { EventKind: PlanEventKind.Task } task when TaskPeriodOf(task.MemberKey) is { } period => period,
-        CreateTaskIntent { EventKind: PlanEventKind.Task } task when CycleMemberKeys.IsDoNotPayRecord(task.MemberKey) => Read(task.MemberKey)?.Period,
+        CreateTaskIntent { EventKind: PlanEventKind.Task } task => GuardedTaskPeriodOf(task.MemberKey),
         _ => null,
     };
+
+    /// <summary>
+    /// Task 405n (slice 2g): the period of a Task the executor looks up before it creates one (<c>RenewalPeriodTaskGuard.FindAsync</c>), from its member key, or
+    /// null for a key it does not ask about: a period's instruction, due and grace Task and its do-not-pay record. The one place that names these members:
+    /// <see cref="PeriodOf"/> asks it for the executor, and a recalculation asks it for the Tasks that need no claim-only row
+    /// (<c>ChangeSetItem.IsGuardedPeriodTask</c>).
+    /// </summary>
+    internal static int? GuardedTaskPeriodOf(string? memberKey) =>
+        TaskPeriodOf(memberKey) ?? (CycleMemberKeys.IsDoNotPayRecord(memberKey) ? Read(memberKey)?.Period : null);
 
     private static (int Period, string? Part)? Read(string? memberKey)
     {

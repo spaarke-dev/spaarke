@@ -18,6 +18,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -25,13 +26,17 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Ip.Renewals;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Provenance;
+using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Auth.Rules;
@@ -71,6 +76,28 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
     private List<(Guid Id, Dictionary<string, object> Fields)> Updates { get; } = [];
 
     private int DataverseReads { get; set; }
+
+    // Task 405n (slice 2c): what a renewal period's date meets before it is accepted.
+    private readonly RenewalInputsDouble _inputs = new(RenewalGuards.NoRows());
+    private readonly ExpiringLease _lease = new();
+    private static readonly Guid RenewalRight = Guid.Parse("42200000-0000-4000-8000-0000000000f1");
+    private static readonly Guid RenewalAction = Guid.Parse("42200000-0000-4000-8000-0000000000f2");
+    private static readonly Guid RecalculationRun = Guid.Parse("42200000-0000-4000-8000-0000000000f3");
+    private readonly ChangeSetStoreRig _changeSets = new();
+
+    /// <summary>The rows' versions, and no renewal row, for the renewal guard.</summary>
+    private IGenericEntityService Versions()
+    {
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns<QueryExpression, CancellationToken>((query, _) => Task.FromResult(query.EntityName == IpRenewalPeriodWriter.RightTable
+                ? new EntityCollection([new Entity(IpRenewalPeriodWriter.RightTable, RenewalRight) { [IpRenewalPeriodWriter.RightStateColumn] = new OptionSetValue(0) }])
+                : new EntityCollection()));
+        entities.Setup(e => e.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) => Task.FromResult(Rows[id]));
+        return entities.Object;
+    }
 
     /// <summary>Who the caller is: internal, flagged external, a contact (no systemuser), or a lookup that faults.</summary>
     private string Caller { get; set; } = "internal";
@@ -148,7 +175,8 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
                 new SecureChildShareSynchronizer(dataverse.Object, Mock.Of<IDataverseRecordShareService>(MockBehavior.Strict), null!,
                     new ConfigurationBuilder().Build(), NullLogger<SecureChildShareSynchronizer>.Instance),
                 NullLogger<UpdateFieldHandler>.Instance);
-            return new AcceptHeldChangeService(dataverse.Object, handler, NullLogger<AcceptHeldChangeService>.Instance);
+            return new AcceptHeldChangeService(dataverse.Object, handler, RenewalGuards.Guard(Versions(), _inputs, _lease), _changeSets.Store,
+                NullLogger<AcceptHeldChangeService>.Instance);
         });
         if (handlerRegistered)
             builder.Services.AddUpdateFieldOutcomeHandler();
@@ -367,6 +395,116 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
         NothingTouched();
     }
 
+    // ── Task 405n (slice 2c): a date of a renewal period's Task ──
+
+    /// <summary>The target and its held change are now a renewal period's: a period member key, and one right and source Action on both.</summary>
+    private void MakeRenewal()
+    {
+        foreach (var id in new[] { TargetId, HeldId })
+        {
+            Rows[id][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, RenewalRight);
+            Rows[id][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, RenewalAction);
+            Rows[id][EngineEventColumns.RunId] = RecalculationRun.ToString("D");
+        }
+
+        Rows[TargetId][EngineEventColumns.MemberKey] = "period:4/due";
+        Rows[TargetId].Sealed();
+        Rows[HeldId].Sealed();
+    }
+
+    [Theory(DisplayName = "405n must-fire: a caller without access to a renewal period's held date never reaches the comparison: no lease is taken, no change set and no fact is read, nothing is written")]
+    [InlineData("read only", HttpStatusCode.Forbidden)]
+    [InlineData("no rights on the target", HttpStatusCode.NotFound)]
+    [InlineData("no read on the held change", HttpStatusCode.NotFound)]
+    [InlineData("a check faults", HttpStatusCode.NotFound)]
+    [InlineData("external", HttpStatusCode.Forbidden)]
+    [InlineData("contact", HttpStatusCode.Forbidden)]
+    public async Task ARenewalDate_WithoutAccess_ReadsNoFact(string kind, HttpStatusCode expected)
+    {
+        MakeRenewal();
+        if (kind is "external" or "contact")
+            Caller = kind;
+        if (kind != "no read on the held change")
+            Probe.Grant(HeldId, AccessRights.Read);
+        if (kind != "no rights on the target")
+            Probe.Grant(TargetId, kind == "read only" ? AccessRights.Read : AccessRights.Read | AccessRights.Write);
+        if (kind == "a check faults")
+            Probe.Faults[TargetId] = new HttpRequestException("dataverse down");
+
+        var response = await AcceptAsync(TargetId, HeldId, body: "{\"version\":\"42\"}");
+
+        response.StatusCode.Should().Be(expected);
+        NothingTouched();
+        _lease.Calls.Should().BeEmpty();
+        _inputs.Reads.Should().Be(0);
+        _changeSets.Rows.Calls.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405n: with access the same request reaches the comparison: over the route a renewal date without a version is 400, at another one 409 with the new version, and one no change set explains 409 out of date, naming the held change")]
+    public async Task ARenewalDate_OverTheRoute()
+    {
+        Allow();
+        MakeRenewal();
+        Rows[HeldId][CreateTaskHandler.NameColumn] = "Date change to check";
+
+        var without = await AcceptAsync(TargetId, HeldId);
+        var malformed = await AcceptAsync(TargetId, HeldId, body: "{\"version\":\"x\"}");
+        var old = await AcceptAsync(TargetId, HeldId, body: "{\"version\":\"41\"}");
+        var outOfDate = await AcceptAsync(TargetId, HeldId, body: "{\"version\":\"42\"}");
+
+        (without.StatusCode, await ErrorCode(without)).Should().Be((HttpStatusCode.BadRequest, "rules.renewal.version_required"));
+        (malformed.StatusCode, await ErrorCode(malformed)).Should().Be((HttpStatusCode.BadRequest, "rules.field.invalid_request"));
+        (old.StatusCode, await ErrorCode(old)).Should().Be((HttpStatusCode.Conflict, "rules.renewal.item_updated"));
+        var body = JsonNode.Parse(await old.Content.ReadAsStringAsync())!;
+        body["currentVersion"]!.GetValue<string>().Should().Be("42");
+        body["proposedDate"]!.GetValue<string>().Should().Be("2027-06-30");
+        body["field"]!.GetValue<string>().Should().Be(EngineEventColumns.FinalDueDate);
+        body["detail"]!.GetValue<string>().Should().Be("This item was updated while you were looking at it. Check the new dates, then accept again.");
+        (outOfDate.StatusCode, await ErrorCode(outOfDate)).Should().Be((HttpStatusCode.Conflict, "rules.renewal.item_out_of_date"));
+        body = JsonNode.Parse(await outOfDate.Content.ReadAsStringAsync())!;
+        body["heldChangeId"]!.GetValue<Guid>().Should().Be(HeldId);
+        body["heldChangeName"]!.GetValue<string>().Should().Be("Date change to check");
+        Updates.Should().BeEmpty();
+        _inputs.Reads.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "405n (the control of the test above): with access and the change set that explains it, the renewal date is compared and accepted over the route")]
+    public async Task ARenewalDate_WithAccess_IsComparedAndAccepted()
+    {
+        Allow();
+        MakeRenewal();
+        await StoreItsChangeSetAsync();
+
+        var response = await AcceptAsync(TargetId, HeldId, body: "{\"version\":\"42\"}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        Value(TargetId).Should().Be(Proposed);
+        _inputs.Reads.Should().Be(1);
+        _lease.Calls.Should().NotBeEmpty();
+    }
+
+    /// <summary>The change set of the run that raised the held change: this Task's date, and what it was made from.</summary>
+    private async Task StoreItsChangeSetAsync()
+    {
+        const string Member = "period:4/due";
+        var rule = new PlanRuleReference { RuleKey = RuleKey, Version = 3, ContentHash = Hash };
+        var task = RecalculationWorld.TaskIntent(Member, 1, null, NodaTime.LocalDate.FromDateOnly(Proposed), RenewalAction);
+        var plan = RecalculationWorld.PlanFor(RenewalAction, "docketing/us/2027.Q1.1", task with
+        {
+            IntentId = IntentId.Compute(RenewalAction.ToString("D"), rule, IntentKind.CreateTask, Member),
+            Trace = task.Trace with { Rule = rule },
+        });
+        var item = ChangeSetItem.Changed(TargetId, EngineEventColumns.FinalDueDate, Stored, Proposed, new ChangeSetMatchKey(RenewalAction, RuleKey, Member),
+            plan.Intents[0].IntentId, "3", Hash, ChangeSets.EarlierStamp, "engine-1", "USPTO 2027.1");
+        var set = new RecalculationChangeSet(RecalculationRun, [item])
+        {
+            ReleaseId = "docketing/us/2027.Q1.1",
+            Origin = ChangeSetOrigin.Release,
+            Renewals = [new ActionRenewalInputs(RenewalAction, null, Hash, RenewalInputsDouble.InputsOf(plan, RenewalRight)!)],
+        };
+        (await _changeSets.SaveAsync(set)).Outcome.Should().Be(ChangeSetSaveOutcome.Stored);
+    }
+
     private void Allow()
     {
         Probe.Grant(HeldId, AccessRights.Read);
@@ -383,12 +521,14 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
     private DateOnly? Value(Guid id) =>
         Rows[id].GetAttributeValue<DateTime?>(EngineEventColumns.FinalDueDate) is { } stored ? DateOnly.FromDateTime(stored) : null;
 
-    private async Task<HttpResponseMessage> AcceptAsync(Guid target, Guid heldChange, bool authenticated = true)
+    private async Task<HttpResponseMessage> AcceptAsync(Guid target, Guid heldChange, bool authenticated = true, string? body = null)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, $"/api/rules/events/{target:D}/held-changes/{heldChange:D}/accept");
         if (authenticated)
             request.Headers.Add(EventsAuthzTestAuthHandler.CallerHeader, "1");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "caller-token");
+        if (body is not null)
+            request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
         return await _client.SendAsync(request);
     }
 
@@ -418,6 +558,7 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
             [EngineEventColumns.ContentHash] = Hash,
             [EngineEventColumns.FinalDueDate] = finalDue.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified),
             [EventStateColumns.StateCode] = new OptionSetValue(0),
+            [EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Open),
             ["versionnumber"] = 42L,
 
             // Written by the engine's app-only route: created and last modified by the application's own systemuser.

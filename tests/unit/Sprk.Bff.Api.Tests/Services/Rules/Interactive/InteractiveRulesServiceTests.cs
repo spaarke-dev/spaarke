@@ -43,14 +43,14 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
 
         /// <summary>The service with the test seam enabled (the server "knows" the Action's right is the one named), so the commit path runs.</summary>
         public InteractiveRulesService Service(IPlanExecutor? executor = null) =>
-            new(Rig.Rows.Service, Facts, Rig.Store.Store, executor ?? Executor, Rig.Recorder, Rig.Time, new RenewalInputsDouble(Rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance)
+            new(Rig.Rows.Service, Facts, Rig.Store.Store, executor ?? Executor, Rig.Recorder, Rig.Time, NullLogger<InteractiveRulesService>.Instance)
             {
                 RightSource = KnownRight,
             };
 
         /// <summary>The service as production builds it: no Action-to-right source, so every commit is refused (review F1, option 2).</summary>
         public InteractiveRulesService ProductionService() =>
-            new(Rig.Rows.Service, Facts, Rig.Store.Store, Executor, Rig.Recorder, Rig.Time, new RenewalInputsDouble(Rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance);
+            new(Rig.Rows.Service, Facts, Rig.Store.Store, Executor, Rig.Recorder, Rig.Time, NullLogger<InteractiveRulesService>.Instance);
 
         public InteractivePreviewRequest Preview(string? asOf = null) => new(RightId, null, asOf);
 
@@ -72,7 +72,8 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         };
     }
 
-    private static Task<Harness> WithIntentsAsync() => CreateAsync(p => p.Intents.Count > 0);
+    /// <summary>A plan with intents and no renewal part: the one a commit applies (task 405n).</summary>
+    private static Task<Harness> WithIntentsAsync() => CreateAsync(p => p.Intents.Count > 0 && !RenewalInputsReader.HasRenewalPart(p));
 
     /// <summary>The test seam: the server confirms the right a commit names is the Action's own (what option 1 will read from IP's link).</summary>
     private static readonly ActionRightSource KnownRight = (_, _, _) => Task.FromResult(ActionRightCheck.Matches);
@@ -115,69 +116,57 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         preview.Intents.Where(i => i.Kind != "CreateTask").Should().OnlyContain(i => i.Alternative == null);
     }
 
-    [Theory(DisplayName = "405n (uac-r2 ruling 2b): a commit reads its facts as the signed-in person, so no renewal part is written from it: with the switch on or off, and with unchanged or changed inputs, it is a 503 with the stable code, nothing of the period is created, the run stays open, and the same commit answers the same again")]
-    [InlineData("ASK", true, false)]
+    /// <summary>What a commit of a plan with a renewal part answers (405n, the text a person reads).</summary>
+    private const string RenewalNotCommittedText = "This plan has a renewal part, which only the background evaluation can apply. Nothing was applied.";
+
+    [Theory(DisplayName = "405n (uac-r2 ruling 2b): a commit of a plan with a renewal part is a 422 with the stable code and its text, whichever way the renewal switch stands and also when the plan has ordinary parts: no run row, no event and no hand-off to the executor, and the same commit answers the same again")]
     [InlineData("ASK", true, true)]
-    [InlineData("ASK", false, false)]
     [InlineData("ASK", false, true)]
-    [InlineData("DO_NOT_RENEW", true, false)]
-    [InlineData("DO_NOT_RENEW", false, false)]
-    public async Task Commit_WithARenewalPart_IsNotApplied(string instruction, bool switchedOn, bool changed)
+    [InlineData("DO_NOT_RENEW", true, true)]
+    [InlineData("DO_NOT_RENEW", false, true)]
+    [InlineData("ASK", true, false)]
+    [InlineData("ASK", false, false)]
+    public async Task Commit_OfAPlanWithARenewalPart_IsRefused_AndLeavesNothing(string instruction, bool switchedOn, bool mixed)
     {
-        var h = await CreateAsync(p => p.Intents.OfType<RaiseRenewalIntent>().Any() && p.Intents.OfType<CreateTaskIntent>().Any());
+        // Mixed: at least one part belongs to no renewal period.
+        var h = await CreateAsync(p => RenewalInputsReader.HasRenewalPart(p) && p.Intents.Any(i => RenewalTaskMember.PeriodOf(i) is null) == mixed);
         h.Facts.Answer = request => WithInstruction(h, request, instruction);
         var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
-        var inputs = new RenewalInputsDouble(RenewalGuards.NoRows(), switchedOn);
-        if (changed)
-            inputs.With = n => n with { ReleaseContentHash = "sha256:" + new string('7', 64) };
+        preview.Intents.Should().Contain(i => i.Kind == "RaiseRenewal", "the preview still shows the renewal part");
         var claims = new InMemoryClaims();
-        var executor = RenewalGuards.Executor(new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims, inputs: inputs);
-        var tasks = preview.Intents.Where(i => i.Kind == "CreateTask" && i.MemberKey!.StartsWith("period:", StringComparison.Ordinal)).Select(i => i.IntentId).ToList();
-        tasks.Should().NotBeEmpty();
+        var real = RenewalGuards.Executor(
+            new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims, inputs: new RenewalInputsDouble(RenewalGuards.NoRows(), switchedOn));
+        var creates = h.Rig.Rows.Creates;
 
-        for (var time = 1; time <= 2; time++)
+        foreach (var executor in new IPlanExecutor[] { real, h.Executor })
         {
-            var refusal = (await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Refusal!;
+            var result = await h.Service(executor).CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
 
-            (refusal.Status, refusal.ErrorCode, refusal.ReasonCode).Should()
-                .Be((StatusCodes.Status503ServiceUnavailable, InteractiveCodes.CommitIncomplete, ExecutorCodes.RenewalInputsUnavailable));
-            claims.Rows.Keys.Should().NotIntersectWith(tasks);
-            inputs.Reads.Should().Be(0, "no fact is read as anyone but a background run");
-            var run = RulesRunState.TryParse(h.Rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ResultColumn))!;
-            (run.Status, run.ErrorCode).Should().Be((RulesRunStatus.InProgress, ExecutorCodes.RenewalInputsUnavailable));
-            run.RenewalInputs!.Periods.Should().NotBeEmpty();
+            result.Value.Should().BeNull();
+            (result.Refusal!.Status, result.Refusal.ErrorCode, result.Refusal.Detail, result.Refusal.ReasonCode).Should()
+                .Be((StatusCodes.Status422UnprocessableEntity, "rules.interactive.renewal_not_committed", RenewalNotCommittedText, (string?)null));
         }
+
+        h.Executor.Requests.Should().BeEmpty("the executor, the only sender of messages and writer of events, is never reached");
+        claims.Rows.Should().BeEmpty();
+        h.Rig.Rows.Runs.Should().BeEmpty("no run is recorded");
+        h.Rig.Rows.Creates.Should().Be(creates, "no row of any kind is created");
     }
 
-    [Fact(DisplayName = "405n: a commit whose renewal inputs cannot be recorded now is a 503 with the stable code; no run is recorded and nothing is executed")]
-    public async Task Commit_WhoseRenewalInputsCannotBeRead_Is503()
+    [Fact(DisplayName = "405n: a renewal plan that changed since the preview is a stale preview first (409), so a person previews again before reading why it cannot be committed")]
+    public async Task Commit_OfAStaleRenewalPlan_IsStale()
     {
-        var h = await CreateAsync(p => p.Intents.OfType<RaiseRenewalIntent>().Any());
-        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
-        var service = new InteractiveRulesService(h.Rig.Rows.Service, h.Facts, h.Rig.Store.Store, h.Executor, h.Rig.Recorder, h.Rig.Time,
-            new UnreadableInputs(h.Rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance)
-        {
-            RightSource = KnownRight,
-        };
+        var h = await CreateAsync(RenewalInputsReader.HasRenewalPart);
 
-        var refusal = (await service.CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Refusal!;
+        var result = await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit("sha256:" + new string('0', 64)), Caller, "corr", CancellationToken.None);
 
-        (refusal.Status, refusal.ReasonCode).Should().Be((StatusCodes.Status503ServiceUnavailable, ExecutorCodes.RenewalInputsUnavailable));
-        h.Rig.Rows.Runs.Should().BeEmpty();
-        h.Executor.Requests.Should().BeEmpty();
-    }
-
-    private sealed class UnreadableInputs(IGenericEntityService rows) : RenewalInputsReader(
-        rows, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(true), NullLogger<RenewalInputsReader>.Instance)
-    {
-        public override Task<RenewalInputs?> RecordAsync(OutcomePlan plan, Sprk.Bff.Api.Services.Rules.Store.ReleaseBundleContent content, string releaseContentHash,
-            FactSnapshot facts, string actionTypeCode, NodaTime.LocalDate actionBaseDate, Guid rightId, CancellationToken ct) => Task.FromResult<RenewalInputs?>(null);
+        (result.Refusal!.Status, result.Refusal.ErrorCode).Should().Be((StatusCodes.Status409Conflict, InteractiveCodes.StalePreview));
     }
 
     /// <summary>The facts of the harness, with another instruction code.</summary>
     private static FactResolution WithInstruction(Harness h, FactRequest request, string code)
     {
-        var snapshot = h.Rig.Facts.ResolveAsync(request).GetAwaiter().GetResult().Snapshot!;
+        var snapshot = h.Facts.Inner.ResolveAsync(request).GetAwaiter().GetResult().Snapshot!;
         return FactResolution.Found(new FactSnapshot
         {
             RightId = snapshot.RightId,
@@ -196,12 +185,11 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         });
     }
 
-    [Fact(DisplayName = "405f: a renewal whose instruction code the engine does not know is previewed and committed as planned, and its run ends CompletedWithDiagnostics; the code is in the stored plan only")]
+    [Fact(DisplayName = "405f: a renewal whose instruction code the engine does not know is previewed and applied as planned, and its run ends CompletedWithDiagnostics; the code is in the stored plan only")]
     public async Task AnUnknownInstructionCode_IsPlanned_AndForReview()
     {
         var h = await CreateAsync(p => p.Intents.OfType<RaiseRenewalIntent>().Any() && p.Intents.OfType<CreateTaskIntent>().Any() && p.Diagnostics.Count == 0);
         h.Facts.Answer = request => WithInstruction(h, request, "PAY_ATUO");
-        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null, []);
 
         var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
 
@@ -215,9 +203,12 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         var rules = Sprk.Bff.Api.Api.Mcp.LegalOperations.Rules.ListApplicableRulesTool.ResultOf(EvaluationRig.ActionId, h.RightId, preview);
         System.Text.Json.JsonSerializer.Serialize(rules).Should().Contain("; also ContentDefect").And.NotContain("could not decide").And.NotContain("PAY_ATUO");
 
-        (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Refusal.Should().BeNull();
+        // Applied by the background evaluation: a commit takes no plan with a renewal part (405n).
+        h.Rig.Facts = h.Facts;
+        var payload = new EvaluateActionPayload(EvaluationRig.ActionId, h.RightId);
+        (await h.Rig.RunAsync(payload)).Status.Should().Be(Sprk.Bff.Api.Services.Jobs.JobStatus.Completed);
 
-        var state = h.Rig.StoredState(InteractiveRunId(h));
+        var state = h.Rig.StoredState(EvaluationRig.RunId(payload));
         state.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics);
         state.Diagnostics.Should().ContainSingle().Which.Should().Match<RunDiagnostic>(d =>
             d.Kind == "ContentDefect" && d.Severity == RunDiagnosticSeverity.Review && d.MemberKey == renewal.MemberKey && d.MissingFacts == null);
@@ -407,7 +398,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         var rig = await EvaluationRig.CreateAsync(importRelease: false);
         rig.Rows.AddAction(EvaluationRig.ActionId, "US.PAT.OA.NONFINAL.MAILED", BaseDate);
         var right = RulesFactTestSupport.RightIdOf("patent-us-continuation");
-        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, new RecordingExecutor(), rig.Recorder, rig.Time, new RenewalInputsDouble(rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance);
+        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, new RecordingExecutor(), rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance);
 
         var result = await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(right), Caller, CancellationToken.None);
 
@@ -515,7 +506,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
     }
 
     private static InteractiveRulesService ServiceWithSettings(Harness h, Store.RuleSetFake settings) =>
-        new(h.Rig.Rows.Service, h.Facts, h.Rig.Store.Store, h.Executor, h.Rig.Recorder, h.Rig.Time, new RenewalInputsDouble(h.Rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance,
+        new(h.Rig.Rows.Service, h.Facts, h.Rig.Store.Store, h.Executor, h.Rig.Recorder, h.Rig.Time, NullLogger<InteractiveRulesService>.Instance,
             new Sprk.Bff.Api.Services.Rules.Admin.DocketingRunSettingsLoader(new Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore(settings.Service)))
         {
             RightSource = KnownRight,
@@ -633,7 +624,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
     [Fact(DisplayName = "408 AC7: a double commit creates nothing new (the real executor, atomic claims keyed by intent)")]
     public async Task DoubleCommit_CreatesNothingNew()
     {
-        var h = await CreateAsync(p => p.Intents.Any(i => i is CreateTaskIntent));
+        var h = await CreateAsync(p => p.Intents.Any(i => i is CreateTaskIntent) && !RenewalInputsReader.HasRenewalPart(p));
         var claims = new InMemoryClaims();
         var executor = RenewalGuards.Executor(new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims);
         var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
@@ -654,7 +645,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
     [Fact(DisplayName = "408: an intent a background run already applied is left AlreadyApplied by a commit (another run id), nothing is created")]
     public async Task Commit_AfterABackgroundRunApplied_CreatesNothing()
     {
-        var h = await CreateAsync(p => p.Intents.Any(i => i is CreateTaskIntent));
+        var h = await CreateAsync(p => p.Intents.Any(i => i is CreateTaskIntent) && !RenewalInputsReader.HasRenewalPart(p));
         var claims = new InMemoryClaims();
         var executor = RenewalGuards.Executor(new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims);
         var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
@@ -710,7 +701,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         var h = await WithIntentsAsync();
         var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
         var factReads = h.Facts.Requests.Count;
-        var service = new InteractiveRulesService(h.Rig.Rows.Service, h.Facts, h.Rig.Store.Store, h.Executor, h.Rig.Recorder, h.Rig.Time, new RenewalInputsDouble(h.Rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance)
+        var service = new InteractiveRulesService(h.Rig.Rows.Service, h.Facts, h.Rig.Store.Store, h.Executor, h.Rig.Recorder, h.Rig.Time, NullLogger<InteractiveRulesService>.Instance)
         {
             RightSource = (_, _, _) => Task.FromResult(ActionRightCheck.Mismatch),
         };
@@ -730,7 +721,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
     [Fact(DisplayName = "408 review F4 (NFR-07): a commit that writes leaves ONE run row whose id is the run id stamped on every row it wrote, recording the committed plan")]
     public async Task Commit_RecordsTheRun_WhoseIdIsTheStampOfEveryRowWritten()
     {
-        var h = await CreateAsync(p => p.Intents.Any(i => i is CreateTaskIntent));
+        var h = await CreateAsync(p => p.Intents.Any(i => i is CreateTaskIntent) && !RenewalInputsReader.HasRenewalPart(p));
         var claims = new InMemoryClaims();
         var executor = RenewalGuards.Executor(new OutcomeHandlerRegistry([new ClaimOnlyCreateTaskHandler()]), claims);
         var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
@@ -841,24 +832,6 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         h.Executor.Requests.Should().HaveCount(2).And.OnlyContain(r => r.RunId == InteractiveRunId(h));
     }
 
-    [Fact(DisplayName = "405n (#4382): a commit that finishes a run another planner's plan began, on that same plan, says who planned")]
-    public async Task Commit_ThatFinishesAnotherPlannersRun_SaysSo()
-    {
-        var h = await CreateAsync(p => p.Intents.OfType<RaiseRenewalIntent>().Any());
-        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
-        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Failed, "rules.exec.claim_fault");
-        (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Refusal.Should().NotBeNull();
-        var open = h.Rig.StoredState(InteractiveRunId(h));
-        open.RenewalInputs = open.RenewalInputs! with { PlannerNumber = open.RenewalInputs.PlannerNumber - 1 };
-        h.Rig.Rows.ForeignWrite(InteractiveRunId(h), new Dictionary<string, object> { [RunRecorder.ResultColumn] = open.Serialize() });
-
-        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null, []);
-        (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Value.Should().NotBeNull();
-
-        h.Executor.Requests.Last().RenewalInputs.Should().BeEquivalentTo(open.RenewalInputs, "the stored plan's own inputs");
-        h.Rig.StoredState(InteractiveRunId(h)).Diagnostics!.Select(d => d.Kind).Should().Contain(RunDiagnostics.PlannedByEarlierVersionKind);
-    }
-
     [Fact(DisplayName = "uac-r2 pre-master must-fire: a commit over the development synthetic portfolio is 422 synthetic_facts; no run is recorded and nothing is executed (the preview still shows the plan)")]
     public async Task Commit_OverSyntheticFacts_IsRefused_AndWritesNothing()
     {
@@ -869,7 +842,7 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         rig.Rows.AddAction(EvaluationRig.ActionId, "ASSET.FILING.RECORDED", new DateTime(2026, 3, 2, 0, 0, 0, DateTimeKind.Utc));
         var right = Sprk.Bff.Api.Tests.Services.Rules.Facts.SyntheticPortfolioTests.Rights["SYNTHETIC-US-PAT-0001"];
         var executor = new RecordingExecutor();
-        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, new RenewalInputsDouble(rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance)
+        var service = new InteractiveRulesService(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance)
         {
             RightSource = KnownRight,
         };
@@ -905,6 +878,8 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
     /// <summary>The golden-fixture resolver, recording the requests; <see cref="Answer"/> replaces its answer.</summary>
     private sealed class RecordingFacts(IFactResolver inner) : IFactResolver
     {
+        public IFactResolver Inner => inner;
+
         public ConcurrentQueue<FactRequest> Queue { get; } = new();
 
         public List<FactRequest> Requests => [.. Queue];

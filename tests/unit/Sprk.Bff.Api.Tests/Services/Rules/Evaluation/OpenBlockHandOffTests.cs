@@ -257,7 +257,7 @@ public class OpenBlockHandOffTests
     }
 
     private static InteractiveRulesService Service(EvaluationRig rig, RecordingExecutor executor, bool rightKnown = true) =>
-        new(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, new RenewalInputsDouble(rig.Rows.Service), NullLogger<InteractiveRulesService>.Instance)
+        new(rig.Rows.Service, rig.Facts, rig.Store.Store, executor, rig.Recorder, rig.Time, NullLogger<InteractiveRulesService>.Instance)
         {
             RightSource = rightKnown ? (_, _, _) => Task.FromResult(ActionRightCheck.Matches) : InteractiveRulesService.NoActionRightSource,
         };

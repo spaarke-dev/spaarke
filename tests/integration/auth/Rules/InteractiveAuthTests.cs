@@ -135,7 +135,6 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
             ? throw new InvalidOperationException("the fact source is not configured")
             : new InteractiveRulesService(
                 _rig.Rows.Service, new CountingFacts(this), _rig.Store.Store, Executor, _rig.Recorder, _rig.Time,
-                new Sprk.Bff.Api.Tests.Services.Rules.Execution.Core.RenewalInputsDouble(_rig.Rows.Service),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<InteractiveRulesService>.Instance)
             {
                 RightSource = RightKnown ? (_, _, _) => Task.FromResult(ActionRightCheck.Matches) : InteractiveRulesService.NoActionRightSource,

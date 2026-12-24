@@ -33,9 +33,9 @@ internal static class RunDiagnostics
 
     /// <summary>
     /// A run-level kind (task 405n; uac-r2 2026-12-22): a renewal period needs a person: its row is not IP's own or holds an outcome this build does not know,
-    /// a Task of it cannot be proven to be its Task, or what the plan was made from cannot be compared. Nothing was created for it, and a retry would find the
+    /// a Task of it cannot be proven to be its Task or has another Task type than the plan gives, or what the plan was made from cannot be compared. Nothing was created for it, and a retry would find the
     /// same. The intents carry the code (<c>rules.exec.period_row_untrusted</c>, <c>rules.exec.period_outcome_unknown</c>,
-    /// <c>rules.exec.period_task_unproven</c>, <c>rules.exec.renewal_inputs_not_comparable</c>). For a fact the fingerprint does not count
+    /// <c>rules.exec.period_task_unproven</c>, <c>rules.exec.period_task_other_type</c>, <c>rules.exec.renewal_inputs_not_comparable</c>). For a fact the fingerprint does not count
     /// (<c>rules.exec.renewal_fact_not_counted</c>) and for another period's outcome this build does not know (<c>rules.exec.neighbour_outcome_unknown</c>)
     /// there is one per period, with the code and the rule and fact, or the ids of the rows.
     /// </summary>
@@ -173,7 +173,8 @@ internal static class RunDiagnostics
         if (intents?.Any(i => i.Code == Execution.Core.ExecutorCodes.RenewalSuperseded) == true)
             added.Add(new RunDiagnostic(RenewalSupersededKind, RunDiagnosticSeverity.Review));
         if (intents?.Any(i => i.Code is Execution.Core.ExecutorCodes.PeriodRowUntrusted or Execution.Core.ExecutorCodes.PeriodOutcomeUnknown
-                or Execution.Core.ExecutorCodes.PeriodTaskUnproven or Execution.Core.ExecutorCodes.RenewalInputsNotComparable) == true)
+                or Execution.Core.ExecutorCodes.PeriodTaskUnproven or Execution.Core.ExecutorCodes.PeriodTaskOtherType
+                or Execution.Core.ExecutorCodes.RenewalInputsNotComparable) == true)
             added.Add(new RunDiagnostic(RenewalPeriodReviewKind, RunDiagnosticSeverity.Review));
         if (RenewalInputsReader.PlannerOf(renewalInputs) is not RenewalPlannerAnswer.Same and var planner)
             added.Add(new RunDiagnostic(

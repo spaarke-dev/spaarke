@@ -4,7 +4,7 @@
  *
  *   POST /api/rules/tasks/{taskId}/close     { outcome, rightId, completedDate? }   200 TaskCloseResponse
  *   POST /api/rules/tasks/close-bulk         { items: [{ taskId, outcome, rightId, completedDate? }] }   200 TaskBulkCloseResponse
- *   POST /api/rules/tasks/{taskId}/confirm   { rightId }                             200 TaskConfirmResponse
+ *   POST /api/rules/tasks/{taskId}/confirm   { rightId, version? }                   200 TaskConfirmResponse
  *
  * The client never decides access or whether a close is allowed: the BFF does (the caller's Write on each Task, the Task type's
  * outcomes, decision and mandatory members). This module sends the request and turns the answer into one of two shapes. It never throws:
@@ -19,6 +19,7 @@
  * code only. User wording: the outcome `Missed` is never shown; the person reads "Date passed" (`outcomeLabel`).
  */
 
+import { formatDateOnly, parseDueDate } from '../../utils/dateLocal';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import { isApiError, isAuthFailure, problemOf } from '../../utils/thrownFetchError';
 
@@ -57,6 +58,8 @@ export interface DocketConfirmResult {
   repeated: boolean;
   /** Set (with a code) when the Task was confirmed but blank assignee slots were not filled because of a fault. */
   assigneesNotFilled?: string | null;
+  /** A code when the Task was confirmed although what it was planned from has changed, or could not be checked (`messageForConfirmNote`). */
+  note?: string | null;
 }
 
 /** One Task of a bulk close. */
@@ -98,6 +101,8 @@ export interface DocketCloseRequest {
 export interface DocketConfirmRequest {
   itemId: string;
   rightId: string;
+  /** The item's row version (`versionnumber`, its digits) from the read the person is looking at. A renewal item needs it. */
+  version?: string;
 }
 
 /** A failed call: the status (null when no answer arrived), the stable code when the server gave one, and the plain sentence to show. */
@@ -106,6 +111,15 @@ export interface DocketFailure {
   status: number | null;
   errorCode: string | null;
   message: string;
+  /** 409 `rules.renewal.item_updated`: the item's row version now. */
+  currentVersion?: string;
+  /** 409 `rules.renewal.item_updated`: the dates the item has now (`yyyy-MM-dd`), those there are. */
+  dueDate?: string;
+  finalDueDate?: string;
+  baseDate?: string;
+  /** 409 `rules.renewal.period_task_exists` / `period_task_unproven`: the Task the period has, when the server named it. */
+  periodTaskId?: string;
+  periodTaskName?: string;
 }
 
 export type DocketCall<T> = { ok: true; value: T } | DocketFailure;
@@ -139,6 +153,11 @@ export function outcomeLabel(outcome: string): string {
 export const SIGN_IN_MESSAGE = 'Your sign-in has expired. Sign in again and retry.';
 export const NO_ANSWER_MESSAGE = 'The server could not be reached. Check your connection and try again.';
 export const TRY_AGAIN_MESSAGE = 'This could not be done right now. Try again.';
+/** The item is not at the version the person looked at; the answer carries its version and dates now. */
+export const RENEWAL_ITEM_UPDATED = 'rules.renewal.item_updated';
+/** The renewal period already has this Task. */
+export const RENEWAL_PERIOD_TASK_EXISTS = 'rules.renewal.period_task_exists';
+const RENEWAL_PERIOD_TASK_UNPROVEN = 'rules.renewal.period_task_unproven';
 const NOT_AVAILABLE_MESSAGE =
   "This item isn't available to you. It may have been removed, or you may not have access to it.";
 
@@ -233,7 +252,39 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.release_unavailable': 'No set of rules is in use right now, so this cannot be done. Try again later.',
   'rules.closure.not_configured': 'Closing Tasks is not switched on in this environment.',
   'rules.closure.unavailable': 'The server could not finish this right now. Try again.',
+  // A held item of a renewal period (task 405n)
+  'rules.renewal.version_required':
+    "This item can't be confirmed from this view because it doesn't say which version you were looking at. Reload it and try again.",
+  [RENEWAL_ITEM_UPDATED]:
+    'This item was updated while you were looking at it. Check the new dates, then confirm again.',
+  'rules.renewal.item_out_of_date':
+    'This item is out of date: what it was planned from has changed, so nothing was written. Recalculate the renewal period again; the new plan replaces this item.',
+  [RENEWAL_PERIOD_TASK_EXISTS]: 'This renewal period already has this Task, so nothing was written.',
+  [RENEWAL_PERIOD_TASK_UNPROVEN]:
+    'This renewal period has a Task whose rules marking could not be verified, so nothing was written. Ask an administrator to check it.',
+  'rules.renewal.unavailable':
+    'Whether this item is still up to date could not be checked now, so nothing was written. Try again.',
+  // Of a review item, never of a refusal
+  'rules.renewal.held_item_not_needed':
+    'This item is no longer needed: the renewal period it was made for is settled. Close it.',
+  'rules.renewal.held_item_not_planned':
+    'The renewal period this item was made for is not planned now. The item can be deleted: if the period is planned again, its Task is made again.',
 };
+
+/** The sentence beside a confirmation that went through, by its `note` code. */
+const CONFIRM_NOTE_MESSAGES: Readonly<Record<string, string>> = {
+  'rules.renewal.item_out_of_date':
+    'This item was confirmed, but what it was planned from has changed. Check its dates.',
+  'rules.renewal.unavailable':
+    'This item was confirmed, but whether what it was planned from has changed could not be checked. Check its dates.',
+};
+
+/** The sentence for a confirmation's `note`, or null when there is none to show. The code itself is never shown. */
+export function messageForConfirmNote(note: unknown): string | null {
+  return typeof note === 'string' && Object.prototype.hasOwnProperty.call(CONFIRM_NOTE_MESSAGES, note)
+    ? CONFIRM_NOTE_MESSAGES[note]
+    : null;
+}
 
 /** Reason codes the route filters answer with on a 403 (the caller's access, never the engine's). */
 const REASON_MESSAGES: Readonly<Record<string, string>> = {
@@ -276,6 +327,44 @@ export function messageForFailure(status: number | null, errorCode: string | nul
 
 const asString = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
 
+type MemberReader = (value: unknown) => string | undefined;
+
+const asText: MemberReader = value => asString(value) ?? undefined;
+
+const asVersion: MemberReader = value => (typeof value === 'string' && /^\d+$/.test(value) ? value : undefined);
+
+/** A `yyyy-MM-dd` that names a real day. */
+const asDay: MemberReader = value => {
+  if (typeof value !== 'string') return undefined;
+  const day = parseDueDate(value);
+  return day !== null && formatDateOnly(day) === value ? value : undefined;
+};
+
+const PERIOD_TASK_MEMBERS = { periodTaskId: asText, periodTaskName: asText };
+
+/** What a 409 carries beside its code, by code. */
+const CONFLICT_MEMBERS: Readonly<Record<string, Readonly<Record<string, MemberReader>>>> = {
+  [RENEWAL_ITEM_UPDATED]: { currentVersion: asVersion, dueDate: asDay, finalDueDate: asDay, baseDate: asDay },
+  [RENEWAL_PERIOD_TASK_EXISTS]: PERIOD_TASK_MEMBERS,
+  [RENEWAL_PERIOD_TASK_UNPROVEN]: PERIOD_TASK_MEMBERS,
+};
+
+/** The members of that answer that have their expected shape; any other is left out. */
+function conflictMembers(
+  status: number | null,
+  errorCode: string | null,
+  body: Record<string, unknown> | null
+): Record<string, string> {
+  const members: Record<string, string> = {};
+  if (status !== 409 || body === null || errorCode === null) return members;
+  if (!Object.prototype.hasOwnProperty.call(CONFLICT_MEMBERS, errorCode)) return members;
+  for (const [name, read] of Object.entries(CONFLICT_MEMBERS[errorCode])) {
+    const value = read(body[name]);
+    if (value !== undefined) members[name] = value;
+  }
+  return members;
+}
+
 function failure(
   label: string,
   id: string | null,
@@ -291,6 +380,7 @@ function failure(
     status,
     errorCode: errorCode ?? reasonCode,
     message: messageForFailure(status, errorCode, reasonCode),
+    ...conflictMembers(status, errorCode, body),
   };
 }
 
@@ -388,13 +478,13 @@ export function createDocketClosingService(options: {
         acceptClose
       ),
     closeBulk: items => post(fetchFn, 'docketClosing.closeBulk', null, `${base}/close-bulk`, { items }, acceptBulk),
-    confirm: ({ itemId, rightId }) =>
+    confirm: ({ itemId, rightId, version }) =>
       post(
         fetchFn,
         'docketClosing.confirm',
         itemId,
         `${base}/${encodeURIComponent(itemId)}/confirm`,
-        { rightId },
+        version ? { rightId, version } : { rightId },
         acceptConfirm
       ),
   };

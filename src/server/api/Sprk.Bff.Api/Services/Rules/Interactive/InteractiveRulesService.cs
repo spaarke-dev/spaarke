@@ -74,6 +74,9 @@ internal sealed record InteractiveResult<T>(T? Value, InteractiveRefusal? Refusa
 /// service is reached (the route filter: Write on the Action) and the facts are read as the caller (<see cref="FactCaller.ForUser"/>: an
 /// unreadable right is not found). The rows are written by the executor as the system principal on the engine route (uac-r2 C3: the
 /// engine's stamps and atomic claim exist only on that route), exactly as the background path writes them.</para>
+/// <para><b>Renewal parts (task 405n).</b> A commit reads its facts as the signed-in person, and a renewal part is applied only from facts a background
+/// run read (uac-r2 ruling 2b). So a plan with a renewal part is refused whole (<see cref="InteractiveCodes.RenewalNotCommitted"/>), before anything is
+/// recorded and whichever way the renewal switch stands; the preview still shows it, and the background evaluation applies it.</para>
 /// <para><b>Absent records (uac-r2).</b> A right the caller cannot read, a right that does not exist and a family that does not hold the right
 /// are one answer, <see cref="InteractiveRefusal.NotFound"/>, identical to the route filter's. Logs carry ids, codes and exception type names
 /// only (ADR-015, ADR-044).</para>
@@ -112,7 +115,6 @@ internal sealed class InteractiveRulesService
     private readonly RunRecorder _runs;
     private readonly TimeProvider _time;
     private readonly ILogger<InteractiveRulesService> _logger;
-    private readonly RenewalInputsReader _renewalInputs;
     private readonly DocketingRunSettingsLoader? _settings;
 
     public InteractiveRulesService(
@@ -122,7 +124,6 @@ internal sealed class InteractiveRulesService
         IPlanExecutor executor,
         RunRecorder runs,
         TimeProvider time,
-        RenewalInputsReader renewalInputs,
         ILogger<InteractiveRulesService> logger,
         DocketingRunSettingsLoader? settings = null)
     {
@@ -132,7 +133,6 @@ internal sealed class InteractiveRulesService
         _executor = executor ?? throw new ArgumentNullException(nameof(executor));
         _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _time = time ?? throw new ArgumentNullException(nameof(time));
-        _renewalInputs = renewalInputs ?? throw new ArgumentNullException(nameof(renewalInputs));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _settings = settings;
     }
@@ -230,6 +230,15 @@ internal sealed class InteractiveRulesService
         if (plan.Intents.Count == 0)
             return InteractiveResult<InteractiveCommitResponse>.Ok(new InteractiveCommitResponse(current.Hash, []));
 
+        // Task 405n (uac-r2 ruling 2b): refused whole and before the run is recorded, so no part of the plan is left half applied.
+        if (RenewalInputsReader.HasRenewalPart(plan))
+        {
+            _logger.LogInformation("[RULES-INTERACTIVE] action {ActionId}: the plan has a renewal part; nothing was committed.", actionId);
+            return InteractiveResult<InteractiveCommitResponse>.Refused(Refusal(
+                StatusCodes.Status422UnprocessableEntity, InteractiveCodes.RenewalNotCommitted,
+                "This plan has a renewal part, which only the background evaluation can apply. Nothing was applied."));
+        }
+
         var executed = await RecordAndExecuteAsync(actionId, request, current, correlationId, ct).ConfigureAwait(false);
         if (executed.Refusal is { } runRefusal)
             return InteractiveResult<InteractiveCommitResponse>.Refused(runRefusal);
@@ -275,8 +284,7 @@ internal sealed class InteractiveRulesService
 
     private sealed record Evaluated(
         OutcomePlan Plan, string Hash, string AsOfText, string ReleaseId, string ReleaseContentHash, string TypeCode, Instant EvaluatedAt,
-        Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot Facts, bool SyntheticFacts, IReadOnlyDictionary<string, string> OfficeZones, ReleaseBundleContent Content,
-        LocalDate BaseDate);
+        Sprk.Bff.Api.Services.Rules.Facts.FactSnapshot Facts, bool SyntheticFacts, IReadOnlyDictionary<string, string> OfficeZones);
 
     /// <summary>
     /// Review F4 (NFR-07): records the interactive run through the one run recorder, exactly as the background job does
@@ -316,16 +324,6 @@ internal sealed class InteractiveRulesService
                 actionId, ex.GetType().Name);
             return (null, new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.RunUnavailable,
                 "The docketing settings cannot be read now. Try again.", EvaluateActionJobHandler.SettingsUnavailableCode));
-        }
-
-        // Task 405n: what the plan's renewal parts were made from, before anything is recorded. Not known now: nothing is committed.
-        RenewalInputs? renewalInputs = null;
-        if (RenewalInputsReader.HasRenewalPart(current.Plan)
-            && (renewalInputs = await _renewalInputs.RecordAsync(current.Plan, current.Content, current.ReleaseContentHash, current.Facts, current.TypeCode,
-                current.BaseDate, right, ct).ConfigureAwait(false)) is null)
-        {
-            return (null, new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.RunUnavailable,
-                "The renewal facts cannot be read now. Try again.", ExecutorCodes.RenewalInputsUnavailable));
         }
 
         var seed = new RulesRunState
@@ -369,8 +367,7 @@ internal sealed class InteractiveRulesService
         var request0 = new PlanExecutionRequest(
             runId, actionId, right, request.FamilyId, current.ReleaseId, runSettingsVersion, correlationId, current.Plan,
             OfficeZones: current.OfficeZones, // task 411-pre: the calendars of the release this plan was evaluated under
-            RenewalInputs: state.RenewalInputs, // task 405n: what the recorded plan was made from; a new run's are set below
-            Caller: null); // task 405n: this plan's facts were read as the user, so no renewal part is written from it (uac-r2 ruling 2b)
+            Caller: null); // task 405n: this plan's facts were read as the user, so the executor writes no renewal part from it (uac-r2 ruling 2b)
 
         if (RunRecorder.IsComplete(start.PriorStatus))
         {
@@ -407,7 +404,6 @@ internal sealed class InteractiveRulesService
                     diagnostics = [RunDiagnostics.SyntheticFacts(), .. diagnostics];
                 state.Diagnostics = RunDiagnostics.Capped(diagnostics, out var truncated);
                 state.DiagnosticsTruncated = truncated;
-                state.RenewalInputs = renewalInputs;
             }
 
             state.ErrorCode = null;
@@ -428,7 +424,7 @@ internal sealed class InteractiveRulesService
             if (await _runs.NoteExecutionStartedAsync(state, resumesStoredPlan, ct).ConfigureAwait(false) == RunWriteOutcome.Superseded)
                 return (null, RunConflict());
 
-            var result = await ExecuteAsync(request0 with { RenewalInputs = state.RenewalInputs }, ct).ConfigureAwait(false);
+            var result = await ExecuteAsync(request0, ct).ConfigureAwait(false);
             state.Execution = new RunExecution(result.State.ToString(), result.Code, result.Intents);
             state.Diagnostics = RunDiagnostics.WithExecution(state.Diagnostics, result.Intents, state.RenewalInputs, result.Reviews, out var leftOut);
             state.DiagnosticsTruncated |= leftOut;
@@ -603,7 +599,7 @@ internal sealed class InteractiveRulesService
 
         var synthetic = _facts is FactResolverSelector { Source: FactSource.Synthetic } || snapshot.Source == FactSource.Synthetic;
         return (new Evaluated(plan, PlanJson.Hash(plan), LocalDatePattern.Iso.Format(asOf), content.ReleaseId, index.Key.ContentHash, typeCode!, evaluatedAt,
-            snapshot, synthetic, PlanExecutionRequest.OfficeZonesOf(content.Calendars), content, base0), null);
+            snapshot, synthetic, PlanExecutionRequest.OfficeZonesOf(content.Calendars)), null);
     }
 
     private static InteractiveRefusal Refusal(int status, string code, string detail) => new(status, code, detail);

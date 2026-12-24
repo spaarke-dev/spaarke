@@ -5,6 +5,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Recalculation;
 
 namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 
@@ -36,6 +37,11 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 /// ADR-008), and it passes that target row's id and the person's system user id. The held Task is closed through the person's complete route
 /// afterwards. This class writes app-only through the engine route (ArchTest <c>EngineEventWriterCallerGuardTests</c>: only
 /// <c>Services/Rules/Execution</c> calls it).</para>
+/// <para><b>A renewal period's date</b> (task 405n, slice 2c). When the target is a Task of a renewal period, the request must name the version of the held
+/// change the person looked at (<see cref="RenewalItemCodes.VersionRequired"/>, <see cref="RenewalItemCodes.Updated"/>), and what the date was planned from
+/// must still be so (<see cref="HeldRenewalItem"/>). That is what the change set of the recalculation that raised it recorded
+/// (<see cref="InputsOfAsync"/>): the set must hold this Action, this Task and field and exactly this date. The write is for the version the target had before
+/// the facts were read, under the right's lease. For any other target nothing changes, except that a version, when given, is checked.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>EventDueAssigneeWrite</c> (the person's due date; never the
 /// statutory bar), the confirmation apply of tasks 408/409 (whole intents, not held fields). (2) Extension: the write itself is the handler's
 /// field-write path; this class only turns a held change into that request. (3) Cost of doing nothing: a held change can never be accepted, so
@@ -51,10 +57,15 @@ internal sealed class AcceptHeldChangeService
 
     private readonly IGenericEntityService _dataverse;
     private readonly UpdateFieldHandler _fields;
+    private readonly RenewalRightGuard _renewals;
+    private readonly ChangeSetStore _changeSets;
     private readonly ILogger<AcceptHeldChangeService> _logger;
 
-    public AcceptHeldChangeService(IGenericEntityService dataverse, UpdateFieldHandler fields, ILogger<AcceptHeldChangeService> logger)
+    public AcceptHeldChangeService(
+        IGenericEntityService dataverse, UpdateFieldHandler fields, RenewalRightGuard renewals, ChangeSetStore changeSets, ILogger<AcceptHeldChangeService> logger)
     {
+        _renewals = renewals ?? throw new ArgumentNullException(nameof(renewals));
+        _changeSets = changeSets ?? throw new ArgumentNullException(nameof(changeSets));
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _fields = fields ?? throw new ArgumentNullException(nameof(fields));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -62,9 +73,10 @@ internal sealed class AcceptHeldChangeService
 
     /// <summary>
     /// Applies the held change <paramref name="heldChangeId"/> to <paramref name="targetId"/>, the row the caller authorized the person for, as
-    /// accepted by <paramref name="acceptedBy"/> (a system user id).
+    /// accepted by <paramref name="acceptedBy"/> (a system user id). <paramref name="version"/> is the held change's row version the person looked at; null when
+    /// the request names none.
     /// </summary>
-    internal async Task<FieldWriteResult> AcceptAsync(Guid heldChangeId, Guid targetId, Guid acceptedBy, CancellationToken ct)
+    internal async Task<FieldWriteResult> AcceptAsync(Guid heldChangeId, Guid targetId, Guid acceptedBy, string? version, CancellationToken ct)
     {
         if (heldChangeId == Guid.Empty || targetId == Guid.Empty || acceptedBy == Guid.Empty)
             return new FieldWriteResult(FieldWriteOutcome.Refused, NotAHeldChangeCode, string.Empty);
@@ -107,20 +119,122 @@ internal sealed class AcceptHeldChangeService
             return new FieldWriteResult(FieldWriteOutcome.Refused, HeldChangeTargetMismatchCode, key.Column);
         }
 
-        if (row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode) is { Value: not 0 })
+        // Task 405n: open is the status's own meaning (EventStatusCode), never the row being active. No status read: not open.
+        if (row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is not { } status || !EventStatusCode.IsOpenWork(status.Value))
             return new FieldWriteResult(FieldWriteOutcome.Refused, HeldChangeClosedCode, key.Column);
 
-        var result = await _fields.WriteFieldAsync(
-            new FieldWriteRequest(new EngineRunRoute(EngineRunKind.HeldChangeAccept, heldChangeId), key.TargetId, key.Column, own.Stamp)
-            {
-                Date = date,
-                AcceptedBy = acceptedBy,
-                RaisedOver = raisedOver,
-            }, ct).ConfigureAwait(false);
+        // Task 405n: the version first.
+        var now = new HeldChangeNow(heldChangeId, row.GetAttributeValue<string>(CreateTaskHandler.NameColumn), EngineEventWriter.VersionOf(row), date);
+        if (version is not null && !string.Equals(version, now.Version, StringComparison.Ordinal))
+            return Refused(heldChangeId, key.Column, RenewalItemCodes.Updated, now);
 
-        _logger.LogInformation("[RULES-FIELD] Held change {HeldChangeId} accepted by {UserId} for event {TargetId}: {Outcome} {Code}.",
-            heldChangeId, acceptedBy, key.TargetId, result.Outcome, result.Code);
-        return result;
+        var write = new FieldWriteRequest(new EngineRunRoute(EngineRunKind.HeldChangeAccept, heldChangeId), key.TargetId, key.Column, own.Stamp)
+        {
+            Date = date,
+            AcceptedBy = acceptedBy,
+            RaisedOver = raisedOver,
+        };
+
+        VerifiedEngineRow? target;
+        try
+        {
+            target = await ReadTargetAsync(targetId, app, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-FIELD] Held change {HeldChangeId}: its target {TargetId} could not be read ({ExceptionType}); nothing written.",
+                heldChangeId, targetId, ex.GetType().Name);
+            return Refused(heldChangeId, key.Column, RenewalItemCodes.Unavailable, null);
+        }
+
+        // A target that is not there or not verified is refused by the writer, in the read its write is bound to.
+        if (target is null || RenewalTaskMember.AnyPeriodOf(target.MemberKey) is not { } period)
+            return Accepted(await _fields.WriteFieldAsync(write, ct).ConfigureAwait(false));
+
+        if (version is null)
+            return Refused(heldChangeId, key.Column, RenewalItemCodes.VersionRequired, null);
+        if (own.RightId is null || own.RightId != target.RightId || own.SourceActionId is null || own.SourceActionId != target.SourceActionId)
+        {
+            _logger.LogWarning("[RULES-FIELD] Refused to accept held change {HeldChangeId}: it and its target {TargetId} do not name the same right and Action.",
+                heldChangeId, targetId);
+            return new FieldWriteResult(FieldWriteOutcome.Refused, HeldChangeTargetMismatchCode, key.Column);
+        }
+
+        // The change set holds no plan, so whether the plan carried the period's two alternatives is not known here: a standing abandonment is an end, as before.
+        var inputs = await InputsOfAsync(own, target, key.Column, date, ct).ConfigureAwait(false);
+        await using var held = await HeldRenewalItem.AskAsync(
+            _renewals, own, inputs, target.RuleKey, target.MemberKey!, period, [heldChangeId, targetId], ip: null, _logger, ct).ConfigureAwait(false);
+        if (held.GoesOn && !string.Equals(held.VersionOf(heldChangeId), version, StringComparison.Ordinal))
+            return Refused(heldChangeId, key.Column, RenewalItemCodes.Updated, now with { Version = held.VersionOf(heldChangeId) });
+        if (held.GoesOn)
+            await held.ReadyAsync(ct).ConfigureAwait(false);
+        if (!held.GoesOn)
+        {
+            return held.Answer == HeldRenewalAnswer.OutOfDate
+                ? Refused(heldChangeId, key.Column, RenewalItemCodes.OutOfDate, now)
+                : Refused(heldChangeId, key.Column, RenewalItemCodes.Unavailable, null);
+        }
+
+        return Accepted(await _fields.WriteFieldAsync(write with { ExpectedRowVersion = held.VersionOf(targetId) }, ct).ConfigureAwait(false)) with { Note = held.Note };
+
+        FieldWriteResult Accepted(FieldWriteResult result)
+        {
+            _logger.LogInformation("[RULES-FIELD] Held change {HeldChangeId} accepted by {UserId} for event {TargetId}: {Outcome} {Code}.",
+                heldChangeId, acceptedBy, key.TargetId, result.Outcome, result.Code);
+            return result;
+        }
+    }
+
+    private FieldWriteResult Refused(Guid heldChangeId, string column, string code, HeldChangeNow? now)
+    {
+        _logger.LogInformation("[RULES-FIELD] Held change {HeldChangeId} was not accepted ({Code}); nothing written.", heldChangeId, code);
+        return new FieldWriteResult(FieldWriteOutcome.Refused, code, column) { Now = now };
+    }
+
+    /// <summary>The target, verified (<see cref="EngineRowSeal.Verify"/>), or null when it is not there or not verified.</summary>
+    private async Task<VerifiedEngineRow?> ReadTargetAsync(Guid targetId, Guid app, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(EngineRowSeal.ReadColumns), TopCount = 1 };
+        query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, targetId);
+        var row = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+        return row is null ? null : EngineRowSeal.Verify(row, app).Verified;
+    }
+
+    /// <summary>
+    /// What the held date was planned from (task 405n; uac-r2 2026-12-24): what the change set of the run named on the held change recorded for its Action. None
+    /// when that run stored no change set (a rollback's run), or the set does not hold exactly this change, or it recorded nothing for the Action. Not readable
+    /// when the set is there and cannot be read, or the read faults.
+    /// </summary>
+    private async Task<HeldItemInputs> InputsOfAsync(VerifiedEngineRow held, VerifiedEngineRow target, string column, DateOnly date, CancellationToken ct)
+    {
+        ChangeSetLoadResult set;
+        try
+        {
+            _ = Guid.TryParseExact(held.Row.GetAttributeValue<string>(EngineEventColumns.RunId), "D", out var run);
+            set = await _changeSets.LoadAsync(run, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-FIELD] Held change {HeldChangeId}: the change set of its run could not be read ({ExceptionType}).", held.EventId, ex.GetType().Name);
+            return new HeldItemInputs(Readable: false);
+        }
+
+        if (set.Outcome == ChangeSetLoadOutcome.NotFound)
+            return new HeldItemInputs(Readable: true);
+        if (set is not { Outcome: ChangeSetLoadOutcome.Found, ChangeSet: { } changes })
+        {
+            _logger.LogWarning("[RULES-FIELD] Held change {HeldChangeId}: the change set of its run cannot be read now ({Outcome}).", held.EventId, set.Outcome);
+            return new HeldItemInputs(Readable: false);
+        }
+
+        var recorded = changes.Items.FirstOrDefault(i => i.Kind == ChangeSetItemKind.Changed && i.TaskId == target.EventId && i.After == date
+                                                         && string.Equals(i.Column, column, StringComparison.Ordinal)
+                                                         && i.Key.SourceActionId == held.SourceActionId
+                                                         && string.Equals(i.Key.RuleKey, target.RuleKey, StringComparison.Ordinal)
+                                                         && string.Equals(i.Key.MemberKey, target.MemberKey, StringComparison.Ordinal)) is { } change
+            ? changes.RenewalOf(change)
+            : null;
+        return new HeldItemInputs(Readable: true, recorded?.Inputs, recorded?.FamilyId);
     }
 
     private static bool TryParseDate(string text, out DateOnly date) =>
@@ -143,7 +257,8 @@ internal sealed class AcceptHeldChangeService
         var query = new QueryExpression(EngineEventColumns.Table)
         {
             ColumnSet = new ColumnSet(EngineRowSeal.With(
-                EventStateColumns.StateCode, RunRecorder.ModifiedByColumn, RunRecorder.ModifiedOnBehalfByColumn)),
+                EventStateColumns.StatusCode, CreateTaskHandler.NameColumn, EngineEventColumns.RunId, EngineEventWriter.VersionNumberColumn,
+                RunRecorder.ModifiedByColumn, RunRecorder.ModifiedOnBehalfByColumn)),
             TopCount = 1,
         };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, eventId);
