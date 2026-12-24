@@ -22,9 +22,7 @@
 
 ## Small items
 
-- ADR-039 still says "Schema extension pending" for the run record; the columns exist (`.claude/` edit, main session).
 - `docs/guides/COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md:8` points at the retired per-customer steps; #3173 (provisioning-r1) owns the removal.
-- "Only routing surface" wording remains in `AI-ARCHITECTURE.md` and `playbook-architecture.md`.
 - Runner comments that name rules-engine-r1 as host owner (`DurableWorkflowContract.cs`, `NoThirdDurableHostGuardTests.cs`): correct with the next runner change.
 - Remove with `Remove-WorktreeSafe.ps1`: `C:\code_files\spaarke\.claude\worktrees\agent-a671c574dc41e0f8a`. Leftover `C:\tmp\wt-c3-v140` and local branch `docs/register-c3-v140-live`. Keep `C:\code_files\spaarke-wt-durable-host-trial` until Step B.
 - Gated tasks: 027, 063–068, 070, 090.

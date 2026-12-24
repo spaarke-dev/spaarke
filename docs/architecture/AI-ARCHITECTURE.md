@@ -144,7 +144,7 @@ Two handler interface hierarchies exist. Their fate is explicit (disposition, 20
 
 ### Key Architectural Principles
 
-1. **Catalog data is the manifest** — Action + Binding rows (no new tables; "capability" is vocabulary, not schema). The Binding table is the ONLY routing surface; makers ship/tune/re-route capabilities as data.
+1. **Catalog data is the manifest** — Action + Binding rows (no new tables; "capability" is vocabulary, not schema). The Binding table is the only routing surface for the Console and chat (other entry paths: [`ai-guide-consumer-wiring.md`](../guides/ai-guide-consumer-wiring.md) §1); makers ship/tune/re-route capabilities as data.
 2. **Scopes are independent primitives** — consumable by prompted Actions, the agent loop, the frozen engine, and background jobs.
 3. **Control flow is code; behavior is data** (OQ-2/D11) — makers edit prompts, schemas, scopes, bindings, chips; never branches and loops. New composites are `coded` workflows (`ICodedWorkflow`), not node graphs.
 4. **Grounded execution** (ADR-039) — every output is a cataloged-capability output, a cited tool-composed answer, a confirmation prompt, or an honest refusal. Free-form ungrounded completion has no code path.

@@ -29,7 +29,7 @@
 | Content (positions, wording, fallbacks) | Concept D-209 formats; for execution, the JPS prompt and scopes on the Action row (`sprk_analysisaction`) |
 | Steps / control flow | Code. `prompted` = one structured-output call (`src/server/api/Sprk.Bff.Api/Services/Ai/LinearConsumers/`). `coded` = `ICodedWorkflow` (`src/server/api/Sprk.Bff.Api/Services/Ai/ICodedWorkflow.cs`), first instance Daily Briefing (`.../Services/Ai/Narrators/DailyBriefingNarrator.cs`) |
 | Step prompts | Maker-editable data: child Action rows read by the workflow |
-| Invocation and gate | Binding (`sprk_playbookconsumer`): tool description, disposition, `sprk_risk` gate, events, surfaces. The only routing surface |
+| Invocation and gate | Binding (`sprk_playbookconsumer`): tool description, disposition, `sprk_risk` gate, events, surfaces. The only routing surface for the Console and chat |
 | Run record | `sprk_playbookrun` (AI Run) with per-step rows in `sprk_playbooknoderun`. **Decided 2026-11-25; schema not yet changed** |
 
 ## Data flow

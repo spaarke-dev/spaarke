@@ -165,9 +165,9 @@ never the *accuracy or auditability of facts*.
   than one step. Control flow is code; prompts, positions and gates are data.
 - **MUST** record every AI run (engine, `prompted` and `coded`) on `sprk_playbookrun`
   (display name "AI Run"): run kind, Action and/or Binding, caller, status, timings and parent
-  run. Coded-workflow steps are recorded on `sprk_playbooknoderun`. *Schema extension pending:
-  `sprk_playbookid` becomes optional and the new columns land with `spaarkeai-mcp-bff-api-r2`
-  task 005.*
+  run. Coded-workflow steps are recorded on `sprk_playbooknoderun`. *The columns are in
+  place (`spaarkeai-mcp-bff-api-r2` task 005). Known gap: chat dispatch does not write a run row
+  yet (#4635).*
 
 ### ❌ MUST NOT (2026-11-25)
 - **MUST NOT** read the engine freeze as "playbooks are not used", or design as if the
