@@ -1,7 +1,7 @@
 /**
  * index.ts
  * Public barrel for the IP "Right actions" dialog (spaarke-ip-module-r1, right-actions slice): change a right's stage, base dates
- * and key fields through their typed BFF routes.
+ * and key fields, or reinstate a right that is closed as lapsed, through their typed BFF routes.
  */
 export { IpRightActionsDialog, default } from './IpRightActionsDialog';
 export type { IIpRightActionsDialogProps, IpRightActionsTab } from './IpRightActionsDialog';

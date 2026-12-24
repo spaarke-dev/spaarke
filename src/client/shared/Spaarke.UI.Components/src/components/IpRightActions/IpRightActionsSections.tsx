@@ -7,10 +7,26 @@
  * Fluent v9 semantic tokens only (ADR-021); native `Select` and `Input type="date"` for keyboard and screen-reader support.
  */
 import * as React from 'react';
-import { Button, Field, Input, MessageBar, MessageBarBody, Select, Spinner, Text, makeStyles, tokens } from '@fluentui/react-components';
+import {
+  Button,
+  Field,
+  Input,
+  MessageBar,
+  MessageBarBody,
+  Select,
+  Spinner,
+  Text,
+  makeStyles,
+  tokens,
+} from '@fluentui/react-components';
 
-import { IP_LIFECYCLE } from '../CreateIpRightWizard/ipRightService';
-import { describeIpParent, type IIpFilingTypeOption, type IIpOffice, type IIpParentOption } from '../CreateIpRightWizard/ipRightService';
+import { IP_LIFECYCLE, isActiveIpLifecycle } from '../CreateIpRightWizard/ipRightService';
+import {
+  describeIpParent,
+  type IIpFilingTypeOption,
+  type IIpOffice,
+  type IIpParentOption,
+} from '../CreateIpRightWizard/ipRightService';
 import {
   IP_ENTITY_SIZE_OPTIONS,
   IP_KIND_OF_MARK_OPTIONS,
@@ -31,7 +47,12 @@ const useStyles = makeStyles({
   dateRow: { display: 'flex', alignItems: 'flex-end', gap: tokens.spacingHorizontalS },
   dateField: { flex: '1 1 auto' },
   hint: { color: tokens.colorNeutralForeground3 },
-  loading: { display: 'flex', alignItems: 'center', gap: tokens.spacingHorizontalS, color: tokens.colorNeutralForeground3 },
+  loading: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: tokens.spacingHorizontalS,
+    color: tokens.colorNeutralForeground3,
+  },
 });
 
 /** A list the dialog loads: its items, whether it is loading, and why it failed. */
@@ -68,7 +89,13 @@ export const StageSection: React.FC<IStageSectionProps> = ({ current, stages, re
   const closing = target?.lifecycle === IP_LIFECYCLE.Closed;
   const reason = reasons.items.find(r => r.id === form.closedReasonId);
   const leavingPlanned =
-    current.lifecycle === IP_LIFECYCLE.Planned && target !== undefined && target.lifecycle !== IP_LIFECYCLE.Planned && !closing;
+    current.lifecycle === IP_LIFECYCLE.Planned &&
+    target !== undefined &&
+    target.lifecycle !== IP_LIFECYCLE.Planned &&
+    !closing;
+  // Closed for another reason than a lapse: whether renewals follow depends on a decision this dialog does not read.
+  const reopening =
+    current.lifecycle === IP_LIFECYCLE.Closed && target !== undefined && isActiveIpLifecycle(target.lifecycle);
   const currentText = [current.stage.name || 'none', lifecycleLabel(current.lifecycle)].filter(Boolean).join(' · ');
 
   return (
@@ -127,8 +154,13 @@ export const StageSection: React.FC<IStageSectionProps> = ({ current, stages, re
       )}
       {leavingPlanned && (
         <Text className={styles.hint}>
-          Leaving Planned needs the base date the filing type names (filing date or national-phase entry date) already on the
-          right. Set it under Set dates first.
+          Leaving Planned needs the base date the filing type names (filing date or national-phase entry date) already
+          on the right. Set it under Set dates first.
+        </Text>
+      )}
+      {reopening && (
+        <Text className={styles.hint}>
+          If the last renewal period was abandoned, no renewals are planned until that decision is changed.
         </Text>
       )}
     </div>
@@ -154,7 +186,10 @@ export interface IDatesSectionProps {
 
 export const DatesSection: React.FC<IDatesSectionProps> = ({ current, form, onChange, problem, disabled }) => {
   const styles = useStyles();
-  const was: IIpDatesForm = { sprk_filingdate: current.filingDate, sprk_nationalphaseentrydate: current.nationalPhaseEntryDate };
+  const was: IIpDatesForm = {
+    sprk_filingdate: current.filingDate,
+    sprk_nationalphaseentrydate: current.nationalPhaseEntryDate,
+  };
   return (
     <div className={styles.section}>
       {(Object.keys(DATE_LABELS) as IpBaseDateColumn[]).map(column => (
@@ -180,8 +215,8 @@ export const DatesSection: React.FC<IDatesSectionProps> = ({ current, form, onCh
       ))}
       {problem && <Text className={styles.hint}>{problem}</Text>}
       <Text className={styles.hint}>
-        Setting or correcting a date is always allowed. Clearing the date the filing type needs while the right is in an active
-        stage is refused.
+        Setting or correcting a date is always allowed. Clearing the date the filing type needs while the right is in an
+        active stage is refused.
       </Text>
     </div>
   );
@@ -392,11 +427,18 @@ export const KeyFieldsSection: React.FC<IKeyFieldsSectionProps> = ({
           onChange={v => set('sprk_kindofmark', v)}
         />
         <Field label="Register">
-          <Input value={form.sprk_register} maxLength={50} disabled={disabled} onChange={(_, data) => set('sprk_register', data.value)} />
+          <Input
+            value={form.sprk_register}
+            maxLength={50}
+            disabled={disabled}
+            onChange={(_, data) => set('sprk_register', data.value)}
+          />
         </Field>
       </div>
       {problem && <Text className={styles.hint}>{problem}</Text>}
-      <Text className={styles.hint}>Only the fields you change are sent. The IP type and the family are not changed here.</Text>
+      <Text className={styles.hint}>
+        Only the fields you change are sent. The IP type and the family are not changed here.
+      </Text>
     </div>
   );
 };

@@ -9,6 +9,10 @@
  *   - Set dates          -> `PATCH /api/ip/rights/{id}/base-date`        (filing date, national-phase entry date: set or clear)
  *   - Change key fields  -> `PATCH /api/ip/sprk_ipright/{id}/key-fields` (office, filing type, parent, numbers, the four facts)
  *
+ * A right that is closed as lapsed (by the closed reason's code) has "Reinstate" as its first section instead of "Change stage"
+ * (task 064 slice R2): reinstate it -> `POST /api/ip/rights/{id}/reinstate` (`useIpReinstatement.ts`, `ReinstateSection.tsx`), or
+ * correct its closed reason, which is the stage change limited to another closing reason.
+ *
  * The BFF is the judge: a refusal (400/403/404/409/500) is shown verbatim (ProblemDetails title and detail) in the dialog's error
  * area and the dialog stays open; a 409 offers to reload the right. A success closes the dialog; the launcher refreshes the form
  * (`sprk_wizard_commands.js` `openIpRightActionsFromForm`, the wizards' convention).
@@ -18,7 +22,7 @@
  *
  * No write through `Xrm.WebApi` (ADR-002, FR-07): the data service is read only, and a test pins it.
  *
- * @see ipRightActionsService.ts, IpRightActionsSections.tsx
+ * @see ipRightActionsService.ts, IpRightActionsSections.tsx, ipReinstatementService.ts
  */
 import * as React from 'react';
 import {
@@ -41,6 +45,7 @@ import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import {
+  IP_LIFECYCLE,
   fetchIpAllowedParents,
   fetchIpFilingTypes,
   fetchIpOffices,
@@ -74,6 +79,9 @@ import {
   type IIpStageForm,
 } from './ipRightActionsService';
 import { DatesSection, KeyFieldsSection, StageSection, type IIpList } from './IpRightActionsSections';
+import { IP_LAPSED_REASON_CODE, IP_REINSTATEMENT_CODES, isLapsedRight } from './ipReinstatementService';
+import { LapsedChoice, ReinstateSection, ReinstatementProblem, type IpLapsedChoice } from './ReinstateSection';
+import { useIpReinstatement } from './useIpReinstatement';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -94,7 +102,7 @@ export interface IIpRightActionsDialogProps {
   embedded?: boolean;
   /** The host's `--sprk-ui-scale`, forwarded to the modal (non-embedded only). */
   uiScale?: number;
-  /** Called after a change succeeds, before `onClose`. */
+  /** Called before `onClose` after a change succeeds, and when the dialog is closed while it is not known whether one did. */
   onChanged?: () => void;
 }
 
@@ -110,6 +118,9 @@ const APPLY_LABELS: Record<IpRightActionsTab, string> = {
   dates: 'Save dates',
   keys: 'Save key fields',
 };
+/** The first section's words for a right that is closed as lapsed. */
+const LAPSED_TAB_LABEL = 'Reinstate';
+const LAPSED_APPLY_LABELS: Record<IpLapsedChoice, string> = { reinstate: 'Reinstate', correct: 'Save closed reason' };
 
 // ---------------------------------------------------------------------------
 // Styles (embedded mode mirrors WizardShell's embedded root and footer)
@@ -203,6 +214,25 @@ interface ILoaded {
   reasonsError: string | null;
 }
 
+/** Reads the right, its stages and the closed reasons, as the caller. Rejects only when the right cannot be read. */
+async function loadRight(dataService: IDataService, id: string): Promise<ILoaded> {
+  const current = await readIpRightForActions(dataService, id);
+  const [stages, reasons] = await Promise.allSettled([
+    current.ipType === null ? Promise.resolve([]) : fetchIpRightStageChoices(dataService, current.ipType),
+    fetchIpClosedReasonChoices(dataService),
+  ]);
+  return {
+    current,
+    stages: stages.status === 'fulfilled' ? stages.value : [],
+    stagesError: stages.status === 'rejected' ? messageOf(stages.reason, 'The stages could not be loaded') : null,
+    reasons: reasons.status === 'fulfilled' ? reasons.value : [],
+    reasonsError:
+      reasons.status === 'rejected' ? messageOf(reasons.reason, 'The closed reasons could not be loaded') : null,
+  };
+}
+
+const NO_STAGES: IIpStageChoice[] = [];
+
 const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   open,
   onClose,
@@ -228,6 +258,32 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     sprk_nationalphaseentrydate: '',
   });
   const [keysForm, setKeysForm] = React.useState<IIpKeyFieldsForm | null>(null);
+  const [lapsedChoice, setLapsedChoice] = React.useState<IpLapsedChoice>('reinstate');
+  const reinstatement = useIpReinstatement({
+    rightId: loaded?.current.id ?? '',
+    stages: loaded?.stages ?? NO_STAGES,
+    authenticatedFetch,
+    bffBaseUrl,
+  });
+  const resetReinstatement = reinstatement.reset;
+
+  /** Shows a right as it was just read: every section starts from its values. */
+  const show = React.useCallback(
+    (next: ILoaded) => {
+      const right = next.current;
+      setLoaded(next);
+      // A lapsed right's own reason is not offered as its correction, so none is chosen.
+      setStageForm({
+        stageId: right.stage.id,
+        closedReasonId: isLapsedRight(right, next.reasons) ? '' : right.closedReason.id,
+      });
+      setDatesForm(currentDates(right));
+      setKeysForm(currentKeyFields(right));
+      setLapsedChoice('reinstate');
+      resetReinstatement();
+    },
+    [resetReinstatement]
+  );
 
   // ── Load the right, its stages and the closed reasons (as the caller); again after a 409 "Reload" ──────────────────────
   React.useEffect(() => {
@@ -244,36 +300,48 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     setLoaded(null);
     setLoadError(null);
     void (async () => {
-      let current: IIpRightCurrent;
+      let next: ILoaded;
       try {
-        current = await readIpRightForActions(dataService, id);
+        next = await loadRight(dataService, id);
       } catch (err) {
         if (run.live) setLoadError(messageOf(err, 'The right could not be read'));
         return;
       }
-      const [stages, reasons] = await Promise.allSettled([
-        current.ipType === null ? Promise.resolve([]) : fetchIpRightStageChoices(dataService, current.ipType),
-        fetchIpClosedReasonChoices(dataService),
-      ]);
-      if (!run.live) return;
-      setLoaded({
-        current,
-        stages: stages.status === 'fulfilled' ? stages.value : [],
-        stagesError: stages.status === 'rejected' ? messageOf(stages.reason, 'The stages could not be loaded') : null,
-        reasons: reasons.status === 'fulfilled' ? reasons.value : [],
-        reasonsError:
-          reasons.status === 'rejected' ? messageOf(reasons.reason, 'The closed reasons could not be loaded') : null,
-      });
-      setStageForm({ stageId: current.stage.id, closedReasonId: current.closedReason.id });
-      setDatesForm(currentDates(current));
-      setKeysForm(currentKeyFields(current));
+      if (run.live) show(next);
     })();
     return () => {
       run.live = false;
     };
-  }, [open, rightId, dataService, loadCount]);
+  }, [open, rightId, dataService, loadCount, show]);
 
   const current = loaded?.current ?? null;
+
+  // ── A right closed as lapsed: its first section reinstates it, or corrects its closed reason ───────────────────────────
+  const lapsed = current !== null && loaded !== null && isLapsedRight(current, loaded.reasons);
+  const reinstating = lapsed && tab === 'stage' && lapsedChoice === 'reinstate';
+  const stageChoices = lapsed
+    ? loaded.stages.filter(s => s.lifecycle === IP_LIFECYCLE.Closed)
+    : (loaded?.stages ?? NO_STAGES);
+
+  // The stage change was refused because the right is closed as lapsed: read it again, and offer the reinstatement when it is.
+  const [lapsedNow, setLapsedNow] = React.useState<ILoaded | null>(null);
+  const refusedAsLapsed = problem?.code === IP_REINSTATEMENT_CODES.required;
+  const currentId = current?.id ?? '';
+  React.useEffect(() => {
+    setLapsedNow(null);
+    if (!refusedAsLapsed || !currentId) return undefined;
+    let live = true;
+    loadRight(dataService, currentId).then(
+      next => {
+        if (live && isLapsedRight(next.current, next.reasons)) setLapsedNow(next);
+      },
+      // Not read: the refusal stays on screen without the offer.
+      () => undefined
+    );
+    return () => {
+      live = false;
+    };
+  }, [refusedAsLapsed, currentId, dataService]);
 
   // ── The BFF lookups for the key fields (the create wizard's lists) ─────────────────────────────────────────────────
   const ipType = current?.ipType ?? null;
@@ -307,7 +375,7 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
   );
 
   // ── The body the current section would send (null = nothing to send) ───────────────────────────────────────────────
-  const stageBody = current && loaded ? buildStageChange(current, stageForm, loaded.stages) : null;
+  const stageBody = current && loaded ? buildStageChange(current, stageForm, stageChoices) : null;
   const datesBody = current ? buildBaseDateChange(current, datesForm) : null;
   const keysBody = current && keysForm ? buildKeyFieldChange(current, keysForm) : null;
   const body = tab === 'stage' ? stageBody : tab === 'dates' ? datesBody : keysBody;
@@ -338,14 +406,39 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     onClose();
   }, [current, busy, tab, stageBody, datesBody, keysBody, authenticatedFetch, bffBaseUrl, onChanged, onClose]);
 
+  /** Sends a reinstatement (the form's, or the one whose answer was lost); its refusal is the reinstatement's own state. */
+  const sendReinstatement = async (send: () => Promise<boolean>) => {
+    if (busy) return;
+    setBusy(true);
+    let reinstated = false;
+    try {
+      reinstated = await send();
+    } finally {
+      setBusy(false);
+    }
+    if (!reinstated) return;
+    onChanged?.();
+    onClose();
+  };
+  const submit = () => void (reinstating ? sendReinstatement(reinstatement.submit) : apply());
+
+  const showReinstatement = (next: ILoaded) => {
+    setProblem(null);
+    show(next);
+  };
+
   const reload = React.useCallback(() => {
     setProblem(null);
     setLoadCount(n => n + 1);
   }, []);
 
+  const outcomeUnknown = reinstatement.lost !== null;
   const guardedClose = React.useCallback(() => {
-    if (!busy) onClose();
-  }, [busy, onClose]);
+    if (busy) return;
+    // The right may have been reinstated: what is behind the dialog has to be read again.
+    if (outcomeUnknown) onChanged?.();
+    onClose();
+  }, [busy, outcomeUnknown, onChanged, onClose]);
 
   // ── Body ────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const errorArea = problem && (
@@ -357,8 +450,9 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
           <div>The right changed since this dialog read it. Reload to see its current values.</div>
         )}
       </MessageBarBody>
-      {(problem.status === 409 || (problem.code === 'ip_base_date_required' && tab === 'stage')) && (
+      {(problem.status === 409 || lapsedNow || (problem.code === 'ip_base_date_required' && tab === 'stage')) && (
         <MessageBarActions>
+          {lapsedNow && <Button onClick={() => showReinstatement(lapsedNow)}>Reinstate this right</Button>}
           {problem.status === 409 && <Button onClick={reload}>Reload</Button>}
           {problem.code === 'ip_base_date_required' && tab === 'stage' && (
             <Button onClick={() => selectTab('dates')}>Set dates</Button>
@@ -389,20 +483,53 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
         <TabList
           selectedValue={tab}
           onTabSelect={(_, data) => selectTab(data.value as IpRightActionsTab)}
-          disabled={busy}
+          // While it is not known whether the right was reinstated, its other values may be old.
+          disabled={busy || reinstatement.lost !== null}
         >
           {(Object.keys(TAB_LABELS) as IpRightActionsTab[]).map(t => (
             <Tab key={t} value={t}>
-              {TAB_LABELS[t]}
+              {t === 'stage' && lapsed ? LAPSED_TAB_LABEL : TAB_LABELS[t]}
             </Tab>
           ))}
         </TabList>
-        {errorArea}
-        {tab === 'stage' && (
+        {reinstating ? (
+          <ReinstatementProblem
+            reinstatement={reinstatement}
+            busy={busy}
+            onRetry={() => void sendReinstatement(reinstatement.retry)}
+            onReload={reload}
+            onSetDates={() => selectTab('dates')}
+          />
+        ) : (
+          errorArea
+        )}
+        {tab === 'stage' && lapsed && (
+          <LapsedChoice
+            value={lapsedChoice}
+            onChange={next => {
+              setLapsedChoice(next);
+              setProblem(null);
+            }}
+            disabled={busy || reinstatement.lost !== null}
+          />
+        )}
+        {reinstating && (
+          <ReinstateSection
+            reinstatement={reinstatement}
+            onReload={reload}
+            stagesError={loaded.stagesError}
+            disabled={busy || reinstatement.lost !== null}
+          />
+        )}
+        {tab === 'stage' && !reinstating && (
           <StageSection
             current={current}
-            stages={{ items: loaded.stages, loading: false, error: loaded.stagesError }}
-            reasons={{ items: loaded.reasons, loading: false, error: loaded.reasonsError }}
+            stages={{ items: stageChoices, loading: false, error: loaded.stagesError }}
+            reasons={{
+              items: lapsed ? loaded.reasons.filter(r => r.code !== IP_LAPSED_REASON_CODE) : loaded.reasons,
+              loading: false,
+              error: loaded.reasonsError,
+            }}
             form={stageForm}
             onChange={setStageForm}
             disabled={busy}
@@ -433,7 +560,8 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     );
   }
 
-  const applyDisabled = !current || body === null;
+  const applyDisabled = reinstating ? !reinstatement.canSubmit : !current || body === null;
+  const applyLabel = tab === 'stage' && lapsed ? LAPSED_APPLY_LABELS[lapsedChoice] : APPLY_LABELS[tab];
 
   if (embedded) {
     if (!open) return null;
@@ -446,11 +574,11 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
           </Button>
           <Button
             appearance="primary"
-            onClick={() => void apply()}
+            onClick={submit}
             disabled={busy || applyDisabled}
             icon={busy ? <Spinner size="tiny" /> : undefined}
           >
-            {APPLY_LABELS[tab]}
+            {applyLabel}
           </Button>
         </div>
       </div>
@@ -461,9 +589,9 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     <FormModal
       open={open}
       onClose={guardedClose}
-      onSubmit={() => void apply()}
+      onSubmit={submit}
       title="Right actions"
-      submitLabel={APPLY_LABELS[tab]}
+      submitLabel={applyLabel}
       submitDisabled={applyDisabled}
       busy={busy}
       uiScale={uiScale}
