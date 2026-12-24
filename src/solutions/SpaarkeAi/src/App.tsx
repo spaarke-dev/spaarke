@@ -176,28 +176,33 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // its docblock for the FIX 3 root-cause writeup) so the shell can render
   // auth-aware UI; it does NOT store the token string in React state, which
   // was the root cause of the 401-after-idle bug (audit §H-5).
-  const { isAuthenticated, exhausted, retry } = useAuthProbe();
+  const { isAuthenticated, signInDue, retry } = useAuthProbe();
   // #4110: silent sign-in failed for good (incognito, third-party cookies blocked, no cached
   // account) — the shell would sit on "Initializing…" forever, so offer the one thing that can
-  // open a sign-in popup: a click.
-  const needsSignIn = exhausted && !isAuthenticated;
+  // open a sign-in popup: a click. The probe asks for it early and keeps trying behind the prompt
+  // (#4627); a late silent success brings the shell back.
+  const needsSignIn = signInDue && !isAuthenticated;
 
   // After a successful sign-in: reload once, so main.tsx's once-per-load bootstrap (notifications,
   // Ontology admin gate) starts signed in. If this load already came from that reload, the page
   // could not find the account again (cookie / cache not shared when embedded cross-site): a
   // second reload would loop, so re-probe in place instead. The token is in the provider's cache,
   // so the shell renders; only that bootstrap stays down until the next reload.
+  const reloading = React.useRef(false);
   const handleSignedIn = React.useCallback(() => {
     if (hasReloadedForSignIn() || !markReloadForSignIn()) {
       retry();
       return;
     }
+    reloading.current = true;
     reloadPage();
   }, [retry]);
 
-  // Any load that authenticates ends the loop guard: a later sign-in may reload again.
+  // Any load that authenticates ends the loop guard: a later sign-in may reload again. Except the
+  // load that is about to reload: a probe attempt that was running at the click shares its token, so
+  // `isAuthenticated` flips here too, and the reloaded page still needs the flag.
   React.useEffect(() => {
-    if (isAuthenticated) clearReloadForSignIn();
+    if (isAuthenticated && !reloading.current) clearReloadForSignIn();
   }, [isAuthenticated]);
 
   const bffBaseUrl = (() => {

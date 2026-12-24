@@ -4,7 +4,7 @@ import type { AuthStrategy, InteractiveTokenResult } from './AuthStrategy';
 /** Buffer (ms) before token expiry to consider it stale. Matches config.TOKEN_EXPIRY_BUFFER_MS. */
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
 
-/** How long a user-initiated sign-in waits for an in-flight acquisition before answering 'busy'. */
+/** How long a user-initiated sign-in waits for an in-flight acquisition before going ahead or answering 'busy'. */
 const INTERACTIVE_WAIT_MS = 1000;
 
 /**
@@ -49,7 +49,9 @@ function decodeJwtExpMs(jwt: string): number {
  *
  * A popup the strategy calls 'replaceable' (msal-browser 5, which does not notice a closed popup) is
  * not waited for: the click takes over. The replaced acquisition's late outcome is ignored, and
- * everyone waiting on it gets the new acquisition's result instead of waiting for its timeout.
+ * everyone waiting on it gets the new acquisition's result instead of waiting for its timeout. Silent
+ * steps that outlast the bounded wait are replaced the same way (#4627): they may run for a minute,
+ * and a click must not be refused for them.
  *
  * `clearCache()` cascades to the inner strategy (use on logout / dispose).
  * It also detaches any in-flight acquisition, whose result is then returned to
@@ -89,10 +91,11 @@ export class InMemoryCache implements AuthStrategy {
    * User-initiated sign-in (#4110): run the inner strategy's interactive path. Call it from a
    * click handler. Resolves with `failure: 'unsupported'` when the inner strategy has none.
    *
-   * Waits (at most INTERACTIVE_WAIT_MS, then `failure: 'busy'`) for any in-flight acquisition
-   * first, so it never opens a popup beside another one, and returns the cached token when that
-   * acquisition produced one. With nothing in flight, or with a replaceable popup, it awaits nothing
-   * before the popup opens, so the click's user activation is still valid.
+   * Waits (at most INTERACTIVE_WAIT_MS) for any in-flight acquisition first, and returns the cached
+   * token when that acquisition produced one. If it is still running, the click goes ahead when no
+   * popup is open, else answers `failure: 'busy'`, so it never opens a popup beside another one. With
+   * nothing in flight, or with a replaceable popup, it awaits nothing before the popup opens, so the
+   * click's user activation is still valid.
    *
    * A second call while the first one's popup is replaceable opens a second popup: a caller that
    * wants to guard against a double click must do so itself (the Console's SignInPrompt does).
@@ -102,11 +105,15 @@ export class InMemoryCache implements AuthStrategy {
     if (!interactive) return { accessToken: '', expiresOn: 0, failure: 'unsupported' };
 
     // Another acquisition may start between two waits; loop until none is in flight. The wait is
-    // bounded: a button that never answers is worse than "busy, try again".
+    // bounded: a button that never answers is worse than "busy, try again", and the click's user
+    // activation lasts only a few seconds.
     const deadline = Date.now() + INTERACTIVE_WAIT_MS;
     while (this._inFlight && this._inner.popupInProgress?.() !== 'replaceable') {
       const left = deadline - Date.now();
-      if (left <= 0 || !(await this._idleWithin(left))) return { accessToken: '', expiresOn: 0, failure: 'busy' };
+      if (left > 0 && (await this._idleWithin(left))) continue;
+      const popup = this._inner.popupInProgress?.();
+      if (popup === null || popup === 'replaceable') break;
+      return { accessToken: '', expiresOn: 0, failure: 'busy' };
     }
     if (this._cached && this._isFresh(this._cached)) return this._cached;
 

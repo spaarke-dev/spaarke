@@ -401,6 +401,46 @@ describe('InMemoryCache.acquireInteractive (#4110)', () => {
       expect(cache.getCachedToken()).toBe(token);
     });
 
+    it('silent steps running (#4627): waits about 1 s, then goes ahead; their late token does not overwrite the new one', async () => {
+      jest.useFakeTimers();
+      try {
+        const strategy = new PopupStrategy('blocking');
+        const cache = new InMemoryCache(strategy);
+        void cache.acquire();
+        await jest.advanceTimersByTimeAsync(0);
+        strategy.popup = null; // no popup: ssoSilent is waiting for its iframe
+
+        const click = cache.acquireInteractive();
+        await jest.advanceTimersByTimeAsync(900);
+        expect(strategy.acquireInteractive).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(200);
+        expect(strategy.acquireInteractive).toHaveBeenCalledTimes(1);
+
+        const token = freshJwt();
+        strategy.open[1].resolve(fresh(token));
+        expect((await click).accessToken).toBe(token);
+        strategy.open[0].resolve(fresh(makeJwt(Math.floor(Date.now() / 1000) + 7200)));
+        await jest.advanceTimersByTimeAsync(0);
+        expect(cache.getCachedToken()).toBe(token);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('a silent run that finishes within the wait signs in without a popup', async () => {
+      const strategy = new PopupStrategy('blocking');
+      const cache = new InMemoryCache(strategy);
+      void cache.acquire();
+      await flush();
+      strategy.popup = null;
+      const click = cache.acquireInteractive();
+      const token = freshJwt();
+      strategy.open[0].resolve(fresh(token));
+
+      expect((await click).accessToken).toBe(token);
+      expect(strategy.acquireInteractive).not.toHaveBeenCalled();
+    });
+
     it("blocking (msal-browser 3/4): waits, answers 'busy', and opens nothing beside the popup", async () => {
       jest.useFakeTimers();
       try {

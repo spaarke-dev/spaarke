@@ -33,18 +33,35 @@
 import * as React from "react";
 import { getAuthProvider } from "@spaarke/auth";
 
-/** Bounded retry delays (ms). ~10s total budget across 5 attempts. */
+/**
+ * Bounded retry delays (ms) between the 5 attempts: 10 s in all. The attempts come on top: a silent
+ * sign-in that gets no answer takes about 10 s to time out, so the whole probe can run for a minute.
+ */
 export const AUTH_PROBE_RETRY_DELAYS_MS = [500, 1500, 3000, 5000];
+
+/**
+ * How long the page waits for auth initialisation (which runs the first silent sign-in) before it
+ * renders anyway (`main.tsx`). Together with {@link SIGN_IN_PROMPT_AFTER_MS} this keeps the Sign in
+ * button within 15 s when silent sign-in gets no answer (#4627). Initialisation carries on, and the
+ * probe's first attempt joins it.
+ */
+export const AUTH_INIT_RENDER_LIMIT_MS = 4000;
+
+/** How long after mount the probe asks for a sign-in click while its attempts continue. */
+export const SIGN_IN_PROMPT_AFTER_MS = 9000;
 
 /** What the probe reports; see {@link useAuthProbe}. */
 export interface AuthProbeState {
   /** A token was acquired: the shell can render auth-aware UI. */
   isAuthenticated: boolean;
-  /** Every retry failed and no token was acquired: the user must sign in with a click. */
-  exhausted: boolean;
+  /**
+   * Offer the user a sign-in click: there is no token after {@link SIGN_IN_PROMPT_AFTER_MS}, or every
+   * attempt has failed. The remaining attempts continue, so `isAuthenticated` can still become true.
+   */
+  signInDue: boolean;
   /**
    * Check again, in place, after a user-initiated sign-in cached a token: one attempt, no backoff.
-   * Flips `isAuthenticated` to true when the token is there; otherwise `exhausted` goes back to true.
+   * Flips `isAuthenticated` to true when the token is there; otherwise `signInDue` goes back to true.
    */
   retry: () => void;
 }
@@ -56,11 +73,15 @@ export interface AuthProbeState {
  * yields a non-empty token; it stays `false` once retries are exhausted (a
  * subsequent remount — e.g. a page reload — starts a fresh probe).
  *
- * `exhausted` flips to `true` when the last attempt has failed (#4110). Silent
+ * `signInDue` flips to `true` when the last attempt has failed (#4110) or after
+ * SIGN_IN_PROMPT_AFTER_MS, whichever is first (#4627). Silent
  * sign-in can fail for good (incognito, third-party cookies blocked, no cached
  * account), and the library's own popup fallback runs from this mount-time
  * probe, not from a click, so the browser blocks it. The caller then shows a
- * sign-in button (`SignInPrompt`), the only thing that can open a popup.
+ * sign-in button (`SignInPrompt`), the only thing that can open a popup. The
+ * attempts go on behind the button: they rescue a slow first load, and one that
+ * succeeds replaces it. A click does not wait for them (`@spaarke/auth` lets it
+ * take over).
  *
  * UI-gating flag only — NEVER the token itself. Downstream BFF calls MUST
  * continue to acquire fresh tokens per-request via `authenticatedFetch` /
@@ -69,28 +90,31 @@ export interface AuthProbeState {
  */
 export function useAuthProbe(): AuthProbeState {
   const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(false);
-  const [exhausted, setExhausted] = React.useState<boolean>(false);
+  const [signInDue, setSignInDue] = React.useState<boolean>(false);
   // 0 = the mount probe (full backoff); each retry() starts one more run with a single attempt.
   const [run, setRun] = React.useState<number>(0);
 
   const retry = React.useCallback(() => {
-    setExhausted(false);
+    setSignInDue(false);
     setRun(n => n + 1);
   }, []);
 
   React.useEffect(() => {
     let cancelled = false;
     const delays = run === 0 ? AUTH_PROBE_RETRY_DELAYS_MS : [];
+    const promptTimer = setTimeout(() => setSignInDue(true), SIGN_IN_PROMPT_AFTER_MS);
 
     const probeAuth = async (): Promise<void> => {
       for (let attempt = 0; attempt <= delays.length; attempt++) {
         if (cancelled) return;
         try {
           // Inside the try: a provider that failed to initialise throws here, and must still end
-          // in `exhausted` (the sign-in prompt) rather than an unhandled rejection and a spinner.
+          // in `signInDue` (the sign-in prompt) rather than an unhandled rejection and a spinner.
           const accessToken = await getAuthProvider().getAccessToken();
           if (cancelled) return;
           if (accessToken) {
+            clearTimeout(promptTimer);
+            setSignInDue(false);
             setIsAuthenticated(true);
             return;
           }
@@ -109,7 +133,7 @@ export function useAuthProbe(): AuthProbeState {
           "[SpaarkeAi] Auth probe exhausted all retries — no token acquired. isAuthenticated remains false."
         );
         setIsAuthenticated(false);
-        setExhausted(true);
+        setSignInDue(true);
       }
     };
 
@@ -117,8 +141,9 @@ export function useAuthProbe(): AuthProbeState {
 
     return () => {
       cancelled = true;
+      clearTimeout(promptTimer);
     };
   }, [run]);
 
-  return { isAuthenticated, exhausted, retry };
+  return { isAuthenticated, signInDue, retry };
 }

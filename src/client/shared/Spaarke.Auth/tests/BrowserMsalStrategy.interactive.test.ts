@@ -424,6 +424,47 @@ describe('replacing a sign-in popup (#3891)', () => {
     }
   });
 
+  it.each<[string, () => void]>([
+    ['fails', () => mockMsal.ssoSilent.mockRejectedValue(new Error('timed out'))],
+    ['succeeds late as another account', () => mockMsal.ssoSilent.mockResolvedValue(ok(jwt(OID_A), A))],
+  ])(
+    'a click during silent sign-in, which then %s: one popup, and the click decides the account (#4627)',
+    async (_n, arrange) => {
+      const popups = heldPopups();
+      arrange();
+      const silentAnswer = mockMsal.ssoSilent.getMockImplementation()!;
+      let release!: () => void;
+      const held = new Promise<void>(resolve => (release = resolve));
+      mockMsal.ssoSilent.mockImplementation(async () => {
+        await held;
+        return silentAnswer();
+      });
+      config.requireSilentOnly = false;
+      try {
+        const strategy = load();
+        const background = strategy.acquire();
+        await flush();
+        expect(strategy.popupInProgress()).toBeNull();
+        const click = strategy.acquireInteractive();
+        await flush();
+
+        release();
+        expect(await background).toEqual({ accessToken: '', expiresOn: 0 });
+        popups[0].resolve(ok(jwt(OID_B), B));
+        expect((await click).accessToken).toBe(jwt(OID_B));
+
+        expect(mockMsal.acquireTokenPopup).toHaveBeenCalledTimes(1);
+        // The page's account is the one the user signed in with, not the late silent one.
+        mockMsal.getAllAccounts.mockReturnValue([A, B]);
+        mockMsal.acquireTokenSilent.mockResolvedValue(ok(jwt(OID_B), B));
+        await strategy.acquire();
+        expect(mockMsal.acquireTokenSilent).toHaveBeenCalledWith(expect.objectContaining({ account: B }));
+      } finally {
+        config.requireSilentOnly = true;
+      }
+    }
+  );
+
   it('a replaced click that ends late as another user: account dropped, but the newer sign-in and its account stay', async () => {
     mockVersion = '5.6.2';
     inDataverseAs(OID_B);

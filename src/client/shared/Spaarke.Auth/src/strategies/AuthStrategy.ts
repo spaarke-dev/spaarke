@@ -80,9 +80,10 @@ export interface AuthStrategy {
   /**
    * OPTIONAL. The sign-in popup the running `acquire()` or `acquireInteractive()` is waiting for, or
    * `null` when none is open. InMemoryCache asks when a click arrives while an acquisition is running:
-   * on 'replaceable' it calls `acquireInteractive()` again at once. The strategy must then discard the
-   * replaced acquisition's late outcome: no change to its account state, no token. A strategy that
-   * leaves this undefined is never asked to replace anything.
+   * on 'replaceable' it calls `acquireInteractive()` again at once; on `null` (silent steps are running)
+   * it does so after a short wait. The strategy must then discard the replaced acquisition's late
+   * outcome (no change to its account state, no token), and that acquisition must not open a popup of
+   * its own any more. A strategy that leaves this undefined is never asked to replace anything.
    */
   popupInProgress?(): PopupInProgress | null;
 

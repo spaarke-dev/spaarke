@@ -195,7 +195,10 @@ export class BrowserMsalStrategy implements AuthStrategy {
     const msal = await this._ensureInitialized();
     if (!msal) return { accessToken: '', expiresOn: 0 };
 
+    // A sign-in click that arrives meanwhile replaces this run: its outcome is then ignored, and it must not open a popup.
     const clicks = this._clicks;
+    const replaced = (): boolean => clicks !== this._clicks;
+    const none: TokenResult = { accessToken: '', expiresOn: 0 };
     const scopes = [this._scope];
     // #1656: inside Dataverse, the signed-in user's Entra object id (null = unreadable -> fail closed).
     const expectedOid = await this._expectedUserOid();
@@ -206,6 +209,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
       console.info('[BrowserMsalStrategy] cached account:', account ? 'yes' : 'none', 'scope:', this._scope);
       if (account) {
         const result = await msal.acquireTokenSilent({ scopes, account });
+        if (replaced()) return none;
         const token = this._accept(result, expectedOid);
         if (token) return token;
       }
@@ -216,10 +220,12 @@ export class BrowserMsalStrategy implements AuthStrategy {
     // 2. ssoSilent with UPN hint. Inside Dataverse with the user's id unreadable (expectedOid
     //    === null) there is NO hint at all — not even Xrm's userPrincipalName: the call falls
     //    closed to the browser's own Entra session (ADR-028 A7, #1656).
+    if (replaced()) return none;
     const loginHint = expectedOid === null ? undefined : resolveLoginHint(account);
     try {
       console.info('[BrowserMsalStrategy] ssoSilent', loginHint ? `hint=${loginHint}` : '(no hint)');
       const result = await msal.ssoSilent({ scopes, loginHint });
+      if (replaced()) return none;
       const token = this._accept(result, expectedOid);
       if (token) return token;
     } catch (err) {
@@ -238,7 +244,11 @@ export class BrowserMsalStrategy implements AuthStrategy {
       console.info(
         '[BrowserMsalStrategy] silent acquisition exhausted; acquireTokenPopup suppressed (requireSilentOnly=true)'
       );
-      return { accessToken: '', expiresOn: 0 };
+      return none;
+    }
+    if (replaced()) {
+      console.info('[BrowserMsalStrategy] silent acquisition exhausted; a sign-in click has already opened a popup');
+      return none;
     }
 
     try {
@@ -246,9 +256,9 @@ export class BrowserMsalStrategy implements AuthStrategy {
       // Same wait as a clicked popup: the limit is one setting per MSAL instance, and 60 s would cut off MFA on pages
       // where this popup is the only way in. If it is stuck, a sign-in click replaces it (`popupInProgress`).
       const result = await this._acquireByPopup(msal, { scopes, loginHint });
-      if (clicks !== this._clicks) {
+      if (replaced()) {
         console.info('[BrowserMsalStrategy] popup result ignored: a sign-in click has replaced it');
-        return { accessToken: '', expiresOn: 0 };
+        return none;
       }
       const token = this._accept(result, expectedOid);
       if (token) return token;
@@ -256,7 +266,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
       console.warn('[BrowserMsalStrategy] acquireTokenPopup failed:', err);
     }
 
-    return { accessToken: '', expiresOn: 0 };
+    return none;
   }
 
   /**
@@ -305,6 +315,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
       );
       return failed('user_unverified');
     }
+    if (click !== this._clicks) return failed('failed'); // a newer click got here first: one popup, not two
     const account = this._pickAccount(msal, expectedOid);
     const loginHint = resolveLoginHint(account);
     const request = {

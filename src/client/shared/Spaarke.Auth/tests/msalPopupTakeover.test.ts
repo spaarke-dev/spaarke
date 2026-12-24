@@ -266,6 +266,46 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
     if (V5) expect(await pageLoad).toBe(accessTokenFor(USER)); // the waiting request gets the token too
   });
 
+  it('a click while silent sign-in is still running opens the popup after about a second; the silent run opens none (#4627)', async () => {
+    const strategy = new BrowserMsalStrategy(config);
+    const provider = new SpaarkeAuthProvider(config, strategy);
+    // The silent iframe stays on the (cross-origin) sign-in page; jsdom would show it as an empty same-origin page.
+    const crossOrigin = {
+      get location() {
+        throw new Error('cross-origin');
+      },
+    } as unknown as Window;
+    jest.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockReturnValue(crossOrigin);
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      await (strategy as unknown as { _ensureInitialized(): Promise<unknown> })._ensureInitialized();
+      const ssoSilent = jest.spyOn(strategy.getMsalInstance()!, 'ssoSilent');
+      const background = provider.getAccessToken(); // the real ssoSilent: its hidden iframe never answers
+      await until(() => document.querySelectorAll('iframe').length > 0, 'the silent iframe');
+
+      const click = provider.signInInteractive();
+      await until(() => !!popups[0]?.url, "the click's popup");
+      // ssoSilent gives up after about 10 s; acquire()'s own popup must not open.
+      const gaveUp = settled(ssoSilent.mock.results[0].value);
+      for (let i = 0; i < 60 && !gaveUp(); i++) {
+        jest.advanceTimersByTime(1000);
+        // eslint-disable-next-line no-await-in-loop
+        await jest.advanceTimersByTimeAsync(0);
+      }
+      expect(gaveUp()).toBe(true);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(popups).toHaveLength(1);
+      expect(popups[0].closed).toBe(false);
+      completeSignIn(popups[0], USER);
+
+      expect(await click).toEqual({ ok: true });
+      expect(await background).toBe(accessTokenFor(USER));
+      expect(popups).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   onV5(
     'three clicks: the abandoned second popup, which MSAL no longer cancels, signs nobody in when it ends late',
     async () => {

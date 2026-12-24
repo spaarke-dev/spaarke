@@ -1,8 +1,8 @@
 /**
  * SignInPrompt — the Console's "Sign in to Spaarke" screen (#4110).
  *
- * Shown by `AppWithAuth` once the mount-time auth probe has exhausted its retries without a
- * token. Silent sign-in can fail for good (incognito, third-party cookies blocked, no cached
+ * Shown by `AppWithAuth` when the mount-time auth probe has no token after a few seconds, or has
+ * exhausted its retries (#4627). Silent sign-in can fail for good (incognito, third-party cookies blocked, no cached
  * MSAL account, no device SSO), and the library's own popup fallback runs from that probe, not
  * from a click, so the browser blocks it. A popup may open only on a user action
  * (spaarke-sso-binding INV-10); this button is that action.
@@ -22,7 +22,7 @@
  *
  * Fluent v9, semantic tokens only (ADR-021), so it follows light and dark themes.
  *
- * @see hooks/useAuthProbe.ts — supplies `exhausted` and `retry`
+ * @see hooks/useAuthProbe.ts — supplies `signInDue` and `retry`
  * @see App.tsx — AppWithAuth renders this in place of the shell
  */
 import * as React from "react";
@@ -72,8 +72,9 @@ export const SIGN_IN_MISMATCH_MESSAGE =
   "That account is not the one signed in to Dynamics. Sign in with the same account.";
 /** The signed-in Dynamics user could not be read, so no account can be checked (#1656). */
 export const SIGN_IN_UNVERIFIED_MESSAGE = "We couldn't confirm your Dynamics 365 user. Reload the page and try again.";
-/** Another sign-in step was still running. */
-export const SIGN_IN_BUSY_MESSAGE = "Sign-in is busy. Try again.";
+/** A sign-in window this prompt did not open is in the way, e.g. the one a page load may open by itself. */
+export const SIGN_IN_BUSY_MESSAGE =
+  "Sign-in is busy: a Microsoft sign-in window is already open. Finish signing in there, or close it and try again.";
 
 /** How long after a click the button stays disabled: enough to stop a double click opening two windows. */
 export const SIGN_IN_AGAIN_AFTER_MS = 5000;
