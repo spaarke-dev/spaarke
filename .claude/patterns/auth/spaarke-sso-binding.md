@@ -17,7 +17,7 @@ These were confirmed with the product owner on 2026-05-12 and remain non-negotia
 4. **Single shared auth service.** Every component reuses the same provider instance via `getAuthProvider()`. Zero per-component prompts. Tabs share via `localStorage`.
 5. **Multi-account browsers:** when the user has multiple Edge profiles or accounts, the tenant-specific authority MUST auto-select the work account without prompting.
 
-## MSAL Configuration Invariants (INV-1..INV-8)
+## MSAL Configuration Invariants (INV-1..INV-10)
 
 `SpaarkeAuthProvider` constructs MSAL with these values. Deviating from any of them is a regression:
 
@@ -44,6 +44,7 @@ These were confirmed with the product owner on 2026-05-12 and remain non-negotia
 | **INV-7** | All consumers share ONE `PublicClientApplication` instance via `@spaarke/auth`'s `getAuthProvider()` | Direct `new PublicClientApplication(...)` in a consumer = isolated MSAL cache = silent SSO failure |
 | **INV-8** | **Bundling Reality** — every consumer of `@spaarke/auth` MUST be rebuilt + redeployed when the library version changes | TypeScript libraries are bundled at consumer build time. Skipping a consumer = it bundles the OLD library = popup-firing regression |
 | **INV-9** | Inside Dataverse the MSAL `redirectUri` is a redirect **page** under `/WebResources/`, never the org root: `sprk_authredirect.html` (empty) for msal-browser 3.x/4.x, `sprk_authbridge.html` (`broadcastResponseToMainFrame`) for 5.x. `BrowserMsalStrategy` replaces a bare same-origin `redirectUri` with the right page by the bundled msal version (`src/redirectPage.ts`); an explicit page path is kept | Dynamics redirects the org root to `/main.aspx` and drops the `#code=…` hash, so a silent iframe or popup on the root never returns a response (cold-start `monitor_window_timeout` / `timed_out`, #3691). Both page URLs must be registered as SPA redirect URIs (H3 does this for new stamps) and both web resources deployed BEFORE any page built with this library reaches an environment |
+| **INV-10** | Sign-in a user can rely on is **started by an explicit user action** (a click handler). A surface whose silent sign-in can fail MUST offer a sign-in action that calls `getAuthProvider().signInInteractive()` from the click; the result is `{ ok, failure }` and fails closed when the Dataverse user cannot be read or the account does not match (#1656). A popup the user did not start is only a last resort: `BrowserMsalStrategy.acquire()` step 3, which browsers block unless pop-ups are allowed for the site, and which `requireSilentOnly` suppresses. Never add a new load-time, mount-time or background popup | Browsers block a popup that no user action opened, so a load-time popup only works where pop-ups are allowed for the site; without a click-driven action a user with no cached account and blocked third-party cookies is stuck (#4110, #4113) |
 
 ## v2 Token Acquisition Model (simplified — supersedes 6-strategy cascade)
 

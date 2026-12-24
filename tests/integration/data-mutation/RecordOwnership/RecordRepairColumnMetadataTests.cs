@@ -93,6 +93,7 @@ public sealed class RecordRepairColumnMetadataTests
     [InlineData("sprk_hometenantid")]
     [InlineData("sprk_homeobjectidkey")] // a user's home-object uniqueness mirror
     [InlineData("sprk_vendororg")]
+    [InlineData("sprk_isinternalonly")]
     public async Task AnUnsecuredAccessModelSourceColumn_IsNotCopied_AndItsRuleIsNamed(string accessColumn)
     {
         const string AccessTarget = "sprk_description";
@@ -100,6 +101,7 @@ public sealed class RecordRepairColumnMetadataTests
             RepairWorld.Expression(CreateTimeFieldMapping.MappingTypeTemplate, "{" + accessColumn + "}", AccessTarget, 1),
             RepairWorld.Expression(CreateTimeFieldMapping.MappingTypeTemplate, "{sprk_clientname}", "sprk_clientname", 2));
         _world.Directory.Row("sprk_matter", RepairWorld.Matter)[accessColumn] = "not-to-be-copied";
+        _world.ColumnOverrides[("sprk_matter", "sprk_clientname")] = Secured("sprk_clientname"); // a field-secured business column
         var id = _world.EventUnderTheMatter(clientName: null, practiceArea: "Tax", priority: "Urgent");
 
         var outcome = await _world.RepairAsync("sprk_event", id);

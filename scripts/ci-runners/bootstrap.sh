@@ -20,6 +20,8 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 INSTALL_DIR=/opt/spaarke-ci
 DOTNET_DIR=$INSTALL_DIR/tools/dotnet
 TOOLCACHE=$INSTALL_DIR/tools/toolcache
+# Where hosted runners keep the tool cache. The Python builds have this path compiled in as their library path.
+HOSTED_TOOLCACHE=/opt/hostedtoolcache
 CONFIG=/etc/spaarke-ci/slots.env
 RUNNER_ENV=/etc/spaarke-ci/runner.env
 # One runner application per slot. Root-owned: a job that could write here could add a .env (which overrides the hook
@@ -271,6 +273,8 @@ install_python() {
 
 install_pythons() {
     local spec specs
+    [[ -L $HOSTED_TOOLCACHE || ! -e $HOSTED_TOOLCACHE ]] || die "$HOSTED_TOOLCACHE exists and is not a link"
+    ensure_link "$TOOLCACHE" "$HOSTED_TOOLCACHE"
     specs=$(python_specs "$1")
     for spec in $specs; do
         install_python "$spec"

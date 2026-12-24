@@ -4007,9 +4007,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // bytes are at risk, so Replace is the ORIGINAL, still-correct semantics for "this name is mine
             // to use." Never reached for an owned collision — that always returns the refusal below.
             _logger.LogInformation(
-                "Name collision on '{FileName}' resolved to an unreferenced item (no owning document); " +
+                "Name collision (extension {Extension}) in drive {DriveId} resolved to an unreferenced item (no owning document); " +
                 "reclaiming it rather than refusing.",
-                fileName);
+                UploadSessionManager.ExtensionOf(fileName), collidedUpload.DriveId);
 
             // The stream was already read once by the collided attempt (Fail still sends the PUT body;
             // Graph rejects only after receiving it) — rewind before reusing it, or the reclaim would
@@ -4046,9 +4046,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 // rewind matters: Fail still sends the PUT body, so the stream was consumed, and reading
                 // it for the comparison above consumed it again.
                 _logger.LogInformation(
-                    "Name collision on '{FileName}' resolved to document {ExistingDocumentId}, whose file already "
+                    "Name collision (extension {Extension}) resolved to document {ExistingDocumentId}, whose file already "
                     + "holds exactly these bytes; continuing as a content duplicate rather than refusing.",
-                    fileName, collidingDocumentId);
+                    UploadSessionManager.ExtensionOf(fileName), collidingDocumentId);
 
                 if (contentStream.CanSeek)
                 {
@@ -4061,9 +4061,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             }
 
             _logger.LogWarning(
-                "Name collision refused: '{FileName}' is already held by document {ExistingDocumentId}, whose file "
+                "Name collision refused: the name (extension {Extension}) is already held by document {ExistingDocumentId}, whose file "
                 + "{State}. Nothing was uploaded, so that document's file is untouched.",
-                fileName, collidingDocumentId,
+                UploadSessionManager.ExtensionOf(fileName), collidingDocumentId,
                 holdsSameContent == false
                     ? "holds different content — this is a different capture that happens to share the name"
                     : "could not be read to confirm its content (fail-safe: an unknown is never 'identical')");
@@ -4071,8 +4071,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         else
         {
             _logger.LogInformation(
-                "Name collision refused: a file named '{FileName}' already exists (existing document {ExistingDocumentId}).",
-                fileName, collidingDocumentId);
+                "Name collision refused: a file of this name (extension {Extension}) already exists (existing document {ExistingDocumentId}).",
+                UploadSessionManager.ExtensionOf(fileName), collidingDocumentId);
         }
 
         // ══ TASK 055 (#1005 / ISS-006) — the version retry is offered ONLY when the colliding document is
@@ -4102,9 +4102,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         if (isEditable && !associationMatches)
         {
             _logger.LogInformation(
-                "Collision refusal for '{FileName}': the owning document {ExistingDocumentId} is not filed to "
+                "Collision refusal (extension {Extension}): the owning document {ExistingDocumentId} is not filed to "
                 + "the record this save targets, so no version retry is offered.",
-                fileName, collidingDocumentId);
+                UploadSessionManager.ExtensionOf(fileName), collidingDocumentId);
         }
 
         // ══ TASK 088 (UAT-5) — the identity travels on EVERY owned collision; the version retry is a FLAG.
@@ -5223,8 +5223,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         }
 
         _logger.LogInformation(
-            "Create To Do completed: Id={TodoId}, Name={Name}, Regarding={RegardingType}",
-            todoId, name, request.RegardingEntityType ?? "(none)");
+            "Create To Do completed: Id={TodoId}, Regarding={RegardingType}",
+            todoId, request.RegardingEntityType ?? "(none)");
 
         return new CreateTodoResponse { TodoId = todoId, Name = name };
     }

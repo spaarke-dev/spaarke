@@ -105,6 +105,40 @@ Describe 'Deploy-EbillingProcedureRibbon: the script and the checked-in diff agr
         $Superseded[$RuleId] -contains (& $canonical $good.Replace('State="Create"', 'State="ReadOnly"')) | Should -BeFalse
     }
 
+    It '<table>: -Verify passes only when the effective ribbon is right and the app serves the checked-in rule' -ForEach @(@{ table = 'sprk_procedure' }, @{ table = 'sprk_procedureversion' }) {
+        # Runs the script's own -Verify block in a child process, with a stand-in for scripts/Test-RibbonAppFeed.ps1 that records what it was asked.
+        $block = ($script:Ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.IfStatementAst] -and $_.Clauses[0].Item1.Extent.Text -eq '$Verify' } | Select-Object -First 1).Extent.Text
+        $repo = Join-Path $TestDrive "repo-$table"
+        New-Item -ItemType Directory -Path (Join-Path $repo 'scripts') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $repo 'scripts' 'Test-RibbonAppFeed.ps1') -Value 'param($Entity, $Rules, $EnvironmentUrl) "ASKED $Entity $($Rules.Keys) $($Rules.Values) $EnvironmentUrl"; exit [int]$env:FEED_EXIT'
+        $run = {
+            param($Problem, $FeedExit)
+            $file = Join-Path $repo 'run.ps1'
+            Set-Content -LiteralPath $file -Value @"
+`$Verify = `$true; `$problem = '$Problem'; `$repo = '$repo'; `$Table = '$table'; `$BaseUrl = 'https://example.invalid'; `$FunctionName = 'fn'; `$env:FEED_EXIT = '$FeedExit'
+`$RuleId = 'sprk.$table.FormExisting.DisplayRule'
+[xml]`$diffXml = Get-Content -LiteralPath '$(Join-Path $script:Root 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' $table 'RibbonDiff.xml')' -Raw
+`$sourceRule = `$diffXml.SelectSingleNode("//RuleDefinitions/DisplayRules/DisplayRule[@Id='`$RuleId']")
+$block
+exit 99
+"@
+            $text = (& pwsh -NoProfile -File $file) -join "`n"
+            @{ Text = $text; Exit = $LASTEXITCODE }
+        }
+        $ok = & $run '' 0
+        $ok.Exit | Should -Be 0
+        $ok.Text | Should -Match ([regex]::Escape("ASKED $table sprk.$table.FormExisting.DisplayRule True https://example.invalid"))
+        $ok.Text | Should -Match 'VERIFY PASS'
+        $oldApp = & $run '' 1
+        $oldApp.Exit | Should -Be 1
+        $oldApp.Text | Should -Match 'the app still serves an older copy'
+        $oldApp.Text | Should -Not -Match 'VERIFY PASS'
+        $oldRibbon = & $run 'button missing' 0
+        $oldRibbon.Exit | Should -Be 1
+        $oldRibbon.Text | Should -Match 'VERIFY FAIL: button missing'
+        $oldRibbon.Text | Should -Not -Match 'ASKED'
+    }
+
     It 'refuses (exit 2, nothing changed) on a library without the function, a missing icon, a missing page, a missing group, stored drift and lost rows' {
         foreach ($needle in @('REFUSED: the web resource', 'REFUSED: the icon web resource', 'REFUSED: the Procedures page web resource', 'REFUSED: the target group', "REFUSED: dev's stored ribbon", 'REFUSED: $Table carries stored ribbon customizations')) {
             $i = $script:ScriptText.IndexOf($needle)

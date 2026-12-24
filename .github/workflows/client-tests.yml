@@ -81,7 +81,7 @@ jobs:
   # --------------------------------------------------------------------------
   discover:
     name: Discover client packages
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     outputs:
       matrix: ${{ steps.find.outputs.matrix }}
       count: ${{ steps.find.outputs.count }}
@@ -141,7 +141,7 @@ jobs:
   test:
     name: ${{ matrix.package }}
     needs: discover
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -414,7 +414,7 @@ jobs:
     name: Baseline summary
     needs: [discover, test]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     steps:
       - name: Download all results
         uses: actions/download-artifact@v4
@@ -491,7 +491,7 @@ jobs:
     name: Quality alert (client-tests)
     needs: [discover, test, summarize]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 5
     permissions:
       contents: read

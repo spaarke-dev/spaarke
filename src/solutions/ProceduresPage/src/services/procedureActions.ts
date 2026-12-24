@@ -175,6 +175,14 @@ export const PROCEDURE_NOT_RELOADED_LINE = 'The Procedure could not be reloaded,
 export const RELOAD_LABEL = 'Reload';
 
 /**
+ * What Retry does in a form dialog: it submits what the form holds now. The page's own retry holds the values of the failed attempt, so after
+ * an edit or a new file it would send the old ones. A notice that offers Reload keeps the page's action. The
+ * dialogs pass no `onRetry` while a write runs, so a second click cannot send it twice.
+ */
+export const dialogRetryAction = (notice: Notice, onRetry: (() => void) | undefined, submit: () => void): (() => void) | undefined =>
+  onRetry && notice.retryLabel !== RELOAD_LABEL ? submit : onRetry;
+
+/**
  * The notice of a failed write, once the reload it asked for has been tried. When that reload failed, the notice must not claim the
  * Procedure was reloaded: the sentence is replaced and the action offered is Reload, not a resend of the write.
  */
@@ -594,9 +602,11 @@ export interface PublishRatesCheck {
   draftNames: string[];
   /** The version has no Published card (and none is hidden), so it cannot be published yet. */
   ratesMissing: boolean;
+  /** The version's document. Every import replaces it, so it may hold rates that were not published; it is fixed once the version is published (#4602). */
+  document: string | null;
 }
 
-export const NO_RATES_CHECK: PublishRatesCheck = { hidden: false, draftNames: [], ratesMissing: false };
+export const NO_RATES_CHECK: PublishRatesCheck = { hidden: false, draftNames: [], ratesMissing: false, document: null };
 
 /**
  * What the Publish dialog says about a version's rates. Nothing for a Procedure that is not a Rate card. The visible Draft cards are named.
@@ -606,16 +616,21 @@ export const NO_RATES_CHECK: PublishRatesCheck = { hidden: false, draftNames: []
 export function publishRatesCheck(view: Pick<ProcedureView, 'type' | 'rateCardsHidden'>, version: ProcedureVersionView): PublishRatesCheck {
   if (view.type !== 'RateCard') return NO_RATES_CHECK;
   const hidden = view.rateCardsHidden === true;
+  const document = version.fileId ? (version.fileName ?? 'the attached document') : null;
   const cards = version.rateCards;
-  if (!Array.isArray(cards)) return { ...NO_RATES_CHECK, hidden };
+  if (!Array.isArray(cards)) return { ...NO_RATES_CHECK, hidden, document };
   return {
     hidden,
     draftNames: cards.filter(c => c.status === 'Draft').map(rateCardName),
     ratesMissing: !hidden && !cards.some(c => c.status === 'Published'),
+    document,
   };
 }
 
 export const PUBLISH_RATES_FIRST = "Publish this version's rates first.";
+/** Billing reads the published rates, not the document; people read the document. */
+export const checkDocumentLine = (document: string): string =>
+  `This version's document is ${document}. Check that it holds the published rates: it can't be replaced after you publish.`;
 export const draftLeftOutLine = (name: string): string => `Draft rates '${name}' won't be used for billing.`;
 
 export const publishRatesMessage = (card: Pick<RateCardView, 'name'>): string =>
@@ -661,16 +676,19 @@ export function versionCreatedNotice(created: { version: ProcedureVersionView; c
 
 /**
  * The publish result (ontology-r1 points 2, 3): counts, not ids. `reloaded` is the Procedure as read after the publish, so the superseded
- * version is named by its number with its new end date; when the reload failed it is not named.
+ * version is named by its number with its new end date; when the reload failed it is not named. A Rate card version without rules is not
+ * "nothing": it is published only with rates, and billing uses them (#4590).
  */
-export function publishResultNotice(published: ProcedureVersionPublished, reloaded: ProcedureView | null): Notice {
+export function publishResultNotice(published: ProcedureVersionPublished, reloaded: ProcedureView | null, type?: string): Notice {
   const v = published.version;
   const total = published.rules.length;
   const replacing = published.rules.filter(r => r.supersededVersionId !== null).length;
   const from = v.effectiveFrom ? ` from ${v.effectiveFrom}` : '';
   const lines: string[] = [];
 
-  if (total === 0) {
+  if (total === 0 && type === 'RateCard') {
+    lines.push(`Version ${v.versionNumber} is in force${from} with its published rates.`);
+  } else if (total === 0) {
     lines.push(`Version ${v.versionNumber} is in force${from} with no rules, so nothing is checked against it.`);
   } else {
     lines.push(`Version ${v.versionNumber} is in force${from}: ${plural(total, 'rule', 'rules')} in force, ${replacing} replacing an earlier version.`);

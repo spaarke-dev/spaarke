@@ -539,6 +539,7 @@ jobs:
             scripts/ci
             scripts/common
             tests/scripts
+            .github/workflows
 
       # Auth-V4-Operator-Script-Gates.Tests.ps1 (#4538): the secret-free gate in scripts/common and source guards
       # on three operator scripts directly under scripts/ (cone mode includes a parent directory's files). `az` is
@@ -553,7 +554,7 @@ jobs:
           if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
-      # an unreadable diff fails closed (#1821). Temp git repos, no network. Also the fix-status column of the
+      # an unreadable diff fails closed (#1821), and scripts/ci/mutation-scope.py: split, cap and carry-over. Temp git repos, no network. Also the fix-status column of the
       # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network. And the
       # runner-minutes report (scripts/ci/runner-minutes.py, tests/test_runner_minutes.py): `gh` is faked.
       - name: scripts/ci controls (unittest)
@@ -593,7 +594,7 @@ jobs:
         run: |
           set -euo pipefail
           shellcheck --severity=error scripts/ci-runners/*.sh scripts/ci-runners/hooks/*.sh scripts/ci-runners/tests/*.sh
-          python3 scripts/ci-runners/tests/test_build_cloud_init.py
+          python3 -m unittest discover -s scripts/ci-runners/tests
           bash scripts/ci-runners/tests/test_hooks.sh
 
       - name: CI runner deploy and redeploy scripts (Pester, az mocked)
@@ -756,6 +757,7 @@ jobs:
             scripts/quality
             scripts/worktree
             scripts/ai-cost
+            scripts/deploy
             .github/workflows
             tests/scripts
 
@@ -774,7 +776,8 @@ jobs:
         shell: pwsh
         run: python -m unittest discover -s scripts/quality/tests -v
 
-      # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25), Clean-DevMachine and the external SPA deploy-ref guard (G-28).
+      # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25), Clean-DevMachine, the external SPA deploy-ref guard (G-28)
+      # and the production deploy window (az mocked).
       - name: Script guards (Pester)
         shell: pwsh
         run: |
@@ -782,7 +785,7 @@ jobs:
           # installed the newest; Pester 6.2.0 fails these files at load on at least one dev machine.)
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Clean-DevMachine.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Clean-DevMachine.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1, tests/scripts/Open-ProdDeployWindow.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------

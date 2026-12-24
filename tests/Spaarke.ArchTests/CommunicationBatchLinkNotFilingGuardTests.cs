@@ -265,12 +265,13 @@ public class CommunicationBatchLinkNotFilingGuardTests
 
     /// <summary>
     /// Shared files holding code that moved out of the guarded folders (data-onboarding task 015 slice 4d-2: the core-ancestor
-    /// lists and the private-message columns), relative to the repository. A missing one fails the read.
+    /// lists and the private-message columns; slice 4d-4: the ownership parents and citations), relative to the repository. A missing one fails the read.
     /// </summary>
     private static readonly string[] GuardedSharedFiles =
     [
         "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
         "src/server/shared/Spaarke.Dataverse/PrivateContextReference.cs",
+        "src/server/shared/Spaarke.Dataverse/Invariants/OwnershipParents.cs",
     ];
 
     /// <summary>The identifiers and literals that mean "the batch link": the table, and the constants that name the column and its table.</summary>
