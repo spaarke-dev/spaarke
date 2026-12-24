@@ -501,6 +501,20 @@ public partial class FieldMappingPushFamilyContractTests
     }
 
     [Fact]
+    public async Task Ip_WhenThePersonCanSeeNeitherValue_TheAnswerIsTheSame_WhateverTheFamilyHolds()
+    {
+        var rights = OnlyB(Own, Before);
+        rights.SecuredForThePerson.Add(Column);
+
+        var preview = await PreviewIp(rights, hiddenSource: true);
+        var other = await PreviewIp(rights, "SOMETHING-ELSE", hiddenSource: true);
+
+        preview.ConfirmItems.Should().HaveCount(3).And.OnlyContain(c =>
+            c.Old == FieldMappingPushFamilyValues.HiddenOldValue && c.New == FieldMappingPushFamilyValues.HiddenValue);
+        JsonSerializer.Serialize(preview).Should().Be(JsonSerializer.Serialize(other), "no part of the answer depends on the value");
+    }
+
+    [Fact]
     public async Task Ip_AConfirmation_CountsOnlyForTheSourceRecordItWasGivenFor()
     {
         var rights = OnlyB(Own, Before);
