@@ -7,8 +7,9 @@
 
 - **Where:** worktree `C:\wt083`, branch `fix/ebilling-4489-fault-not-missing-right`, from master 3e7d9158e6. A question Dataverse did not answer is `system_failure`, never a missing right.
 - **Agreed with uac-r2:** 403 `system_failure` for both questions (it replaces its 503 of 2026-12-15 on #4351; note that on the issue). It reviews the exact head once CI is clean.
-- **Done:** code, tests, one independent Opus review (findings 1 to 5 fixed). An earlier run: 22,340 passed, 2 failed, both fixed since.
-- **NEXT, in order:** read the last server run and the two page runs (Invoice Review, Procedures); run ArchTests in turn; measure publish size against a fresh master build; merge master in; push; open the PR (list the clients that change their text; name the create catch in `StoredFileService` left as is on purpose); bind it; send uac-r2 the head when CI is clean; after the merge close the three issues, note on #4351 that `RecordRouteAccessAuthorizationFilter`, `PlaybookAuthorizationFilter` and our `SubmissionOverrideService` / `EbillingOverridePrivilege` still ask the yes/no question; remove `C:\wt083` with the safe script; give the coordinator a deploy request (BFF, `sprk_invoicereview`, `sprk_procedurespage`).
+- **PR #4642 is OPEN**, head 60c6dfb0c0b2c29a30c82a896460844f47f550ec. All review and re-check findings fixed; ArchTests 3,927 passed; publish size unchanged. #4351 has the note and STAYS OPEN.
+- **NEXT, in order:** when CI is clean, read the job logs for "Failed!" and send uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`) the exact head with each test project's numbers; tell ontology-r1 (review of ebilling PRs); merge on AGREE at the head (`gh pr merge 4642 --merge --match-head-commit <sha>`); remove `C:\wt083` with the safe script; deploy request to the coordinator (BFF, `sprk_invoicereview`, `sprk_procedurespage`).
+- **Follow-up of ours on #4351:** `SubmissionOverrideService` and `EbillingOverridePrivilege` still ask the yes/no question.
 - **Commits in `C:\wt083`** need the formatter on PATH: `PATH=/c/code_files/spaarke-wt-ebilling-r1/node_modules/.bin:$PATH git commit`.
 - **For the owner to run (the app blocks it):** delete the leftover folders `C:\sz83`, `C:\wt196f`, `C:\wt207` (checked: repo files only).
 
