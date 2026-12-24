@@ -3,14 +3,12 @@
 > **Last Updated:** 2026-12-24 (context-handoff)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
-## ACTIVE NOW (2026-12-24): PR for #4489 + #4351 + #4484
+## ACTIVE NOW (2026-12-24): PR #4642 is MERGED
 
-- **Where:** worktree `C:\wt083`, branch `fix/ebilling-4489-fault-not-missing-right`, from master 3e7d9158e6. A question Dataverse did not answer is `system_failure`, never a missing right.
-- **Agreed with uac-r2:** 403 `system_failure` for both questions (it replaces its 503 of 2026-12-15 on #4351; note that on the issue). It reviews the exact head once CI is clean.
-- **PR #4642 is OPEN**, head 60c6dfb0c0b2c29a30c82a896460844f47f550ec. All review and re-check findings fixed; ArchTests 3,927 passed; publish size unchanged. #4351 has the note and STAYS OPEN.
-- **NEXT, in order:** when CI is clean, read the job logs for "Failed!" and send uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`) the exact head with each test project's numbers; tell ontology-r1 (review of ebilling PRs); merge on AGREE at the head (`gh pr merge 4642 --merge --match-head-commit <sha>`); remove `C:\wt083` with the safe script; deploy request to the coordinator (BFF, `sprk_invoicereview`, `sprk_procedurespage`).
-- **Follow-up of ours on #4351:** `SubmissionOverrideService` and `EbillingOverridePrivilege` still ask the yes/no question.
-- **Commits in `C:\wt083`** need the formatter on PATH: `PATH=/c/code_files/spaarke-wt-ebilling-r1/node_modules/.bin:$PATH git commit`.
+- **PR #4642** (#4489, #4484 closed; finance part of #4351) merged as 0a1a13b4f72f4b34523ee90da3778bc61eac85e6; uac-r2 and ontology-r1 AGREE. A question Dataverse did not answer is 403 `system_failure`, never a missing right.
+- **NEXT:** dev deploy requested from the coordinator (BFF, `sprk_invoicereview`, `sprk_procedurespage`); when it reports the build, check in the browser that both pages load and work. `C:\wt083` is being removed with the safe script.
+- **#4351 stays open.** Ours there: `SubmissionOverrideService` and `EbillingOverridePrivilege` still ask the yes/no question, so a fault answers as a missing right. The record-route and playbook filters are uac-r2's.
+- **When `FinanceAuthorizationFilter` is next touched:** add a test for the caller's cancellation at step 0 (uac-r2 asked).
 - **For the owner to run (the app blocks it):** delete the leftover folders `C:\sz83`, `C:\wt196f`, `C:\wt207` (checked: repo files only).
 
 ## Quick Recovery (READ THIS FIRST)
@@ -22,7 +20,7 @@
 | **Status** | Build 100 (437893234b) and `sprk_procedurespage` (437893234b) are LIVE on dev. Checked in the browser and passed: #4506 (rate cards; #4465 and #4466 closed 2026-12-24), #4583 (form messages), #4567, #4573 (with and without a Draft version). #4584 has automated tests only. PR #4570's ribbons are imported but the app still serves the old ones |
 | **Next Action** | The page check of #4604 and #4606 on dev PASSED 2026-12-24 14:16-14:20Z and is reported to the coordinator; nothing was published. The #4602 reminder was shown with a read answer changed in the browser only; Retry is covered by automated tests only. Left on "TEST AT Rate card 2026-12-23": draft version 2 (7d19337a-3813-4a8c-9506-5121290846d7) with draft card 69aac8fc-54fb-4496-b28c-cd34f3bd195c. The owner confirmed 2026-12-24: publish, retire and delete of our own marked test records on dev need no ask; check environment and ownership first. NEXT: on the coordinator's message that the app ribbon feed is right: the #4570 checks in the Step row, then close 196 |
 
-**Uncommitted:** see ACTIVE NOW.
+**Uncommitted:** nothing. No open PR of this session.
 
 ## Open work
 
