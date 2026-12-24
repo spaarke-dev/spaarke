@@ -37,23 +37,24 @@ Panel rollback: see the deploy log.
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
 | PCF | 24 controls, own versions; newest CommunicationConversationPanel 1.18.19 (`31c3b40c7d`) and CommunicationMessageActions 1.0.14 (`b6e96807ac`) | Previous solution version |
 
-## Waiting for the first master BFF build
+## Build 99: `d5723217e0` (asked ~03:05Z)
 
-#4540 (uac-r2), #4507 (data onboarding), #4515 (word-add-in), #4463 #4450 #4534 #4550 (intake), #4480 #4535 #4513 (rules engine), #4549 (messaging), #4568 `1e60f7f28e` and #4572 `d10f535eb7` (field-mapping), #4569 (word-add-in), #4397 (contracts-r2). Pages for #4534 and #4549 are already live.
-Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control plane), #4499 (workflow file only).
+| Project | Answer |
+|---|---|
+| ebilling, field-mapping, data-onboarding (their own requests); provisioning (standing) | OK |
+| uac-r2 (access review), rules-engine, intake, contracts-r2, word-add-in, messaging, ontology, ai-consolidation | waiting |
+
+intake decides whether build 99 may go before the owner's Front Door NDA test. rules-engine: confirm nothing reads the missing `sprk_docketreminder` at start-up.
 
 ## Merges and the next build
 
 Holds for #4397 are released. **Merge rule for the waiting PRs (next build):** first ready merges first; #4566, #4555 and #4579 have no pairwise text conflict (02:05Z). After another lands, run RouteAuthorizationGuardTests on the combined tree; no new CI round if it passes. Also in the next build: #4559. **Merged for the next build:** #4578 `062ad7bfae` (field-mapping; no settings, schema or re-seed); #4525 `5d32d5dde5` (rre-412; ships off, routes answer 503 while off; its table on dev and the switch each need the owner's go); #4577 `e40b871bcc` (data-onboarding; shared library only); #4506 `d5723217e0` (ebilling; no setting, schema or role step on dev). **After that BFF build, never before:** web resource `sprk_procedurespage` from the same commit or later (`src/solutions/ProceduresPage`); then ebilling checks import, publish and delete.
 
-## Then: the BFF deploy
+## Steps for each BFF build
 
-1. Read uac-r2's records and copy its gate query (paths in `notes/lessons.md`).
-2. Fix the SHA on master; check Router on it; send it to uac-r2 (access review) and intake; collect OKs from every project in the waiting list.
-3. Snapshot build 97 (fresh, after the 22:05Z key rotation); run the gates; check by name that `Rules:IpRenewals:Enabled`, `Rules:MissSweep:Enabled`, `Rules:ReminderSweep:Enabled` and `ContractAgents__EngineOperations__Enabled` are off.
-4. Deploy, read back, watch 30 minutes, log, then notices.
+Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed: 0" in every CI job log (count the logs), four switches absent by name (`Rules:IpRenewals`, `Rules:MissSweep`, `Rules:ReminderSweep`, `ContractAgents:EngineOperations`), no `sprk_processingjob` with `sprk_jobtype` 7 and `sprk_status` 0 or 1 from the last hour, "before" notices to word-add-in and intake, watch with `notes/gate-bff-dev.ps1`. Build plus deploy took 21 minutes.
 
-**Notices owed after it:** contracts-r2 (dev is free for its read-only check of profile routes and the MCP tool list; the build first brings `7b8aa47543`); intake (non-internal reader view, and #4550); messaging (#4501); word-add-in (timing comparison); rules engine including rre-414; uac-r2 (#4530 refused-share code).
+**Owed for build 98 (peers' checks, each needs the owner):** intake: non-internal reader view and the Front Door NDA test; messaging: #4501 with a test message. uac-r2: a refused share write (#4530) has not occurred yet.
 
 ## Conditions for later builds (peers' information)
 
