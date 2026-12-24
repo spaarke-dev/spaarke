@@ -3,6 +3,7 @@ import type { IAuthConfig, TokenResult } from '../types';
 import type { AuthStrategy, InteractiveSignInFailure, InteractiveTokenResult } from './AuthStrategy';
 import { isDataverseHost, normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
 import { resolveRedirectUri } from '../redirectPage';
+import { beforeMsal5, isMsal5OrLater, popupTimeoutOptions } from '../msalCompat';
 import { dataverseUserObjectId, normalizeObjectId, peekDataverseUserObjectId } from '../dataverseUser';
 
 /** How long a sign-in click waits for the Dataverse user lookup before treating the user as unverified. */
@@ -129,7 +130,7 @@ function accountObjectId(account: AccountInfo): string | null {
  *
  * Regression invariants (preserved by literal MSAL config lift from SpaarkeAuthProvider:44-68):
  *   - INV-1: cacheLocation 'localStorage'   — survives tab/browser close
- *   - INV-2: storeAuthStateInCookie true    — see the note at the cache config below
+ *   - INV-2: storeAuthStateInCookie true    — msal-browser 3/4 only; see the note in `_ensureInitialized`
  *   - INV-3: tenant-specific authority      — config.authority comes from resolveConfig(), which
  *            never yields a non-tenant authority inside a Dataverse host (#1453)
  *
@@ -157,6 +158,8 @@ export class BrowserMsalStrategy implements AuthStrategy {
   /** After a sign-in as the wrong user: the next popup asks Entra for its account picker. */
   private _selectAccountNext = false;
   private _instance: PublicClientApplication | null = null;
+  /** The redirect URI MSAL uses, set only when the loaded msal-browser is 5.x (its logout popup needs the bridge page). */
+  private _bridgeRedirectUri: string | null = null;
   private _initPromise: Promise<void> | null = null;
 
   constructor(config: Required<IAuthConfig>) {
@@ -168,10 +171,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
       },
       cache: {
         cacheLocation: 'localStorage', // INV-1 — MUST be localStorage
-        // INV-2 — MUST stay true (pinned in spaarke-sso-binding.md). Per the MSAL docs it stores the
-        // auth request state needed to validate auth flows in cookies as well; it does not by itself
-        // make ssoSilent succeed (that depends on the tenant-specific authority, INV-3).
-        storeAuthStateInCookie: true,
+        // INV-2 (`storeAuthStateInCookie: true`) is added in _ensureInitialized, once the msal-browser major is known.
       },
       system: {
         loggerOptions: {
@@ -383,7 +383,12 @@ export class BrowserMsalStrategy implements AuthStrategy {
 
     const account = this._pickAccount(msal, await this._expectedUserOid()) ?? undefined;
     try {
-      await msal.logoutPopup({ account });
+      // msal-browser 5: the popup reports back through the redirect bridge, so the post-logout page must run it; the
+      // default (the current page) does not, and the popup would only end by timeout. The redirect URI is such a page.
+      // msal-browser 3/4 get no extra argument, as before.
+      await msal.logoutPopup(
+        this._bridgeRedirectUri ? { account, postLogoutRedirectUri: this._bridgeRedirectUri } : { account }
+      );
     } catch (err) {
       console.warn(
         '[BrowserMsalStrategy] logoutPopup failed; falling back to clearCache. Entra session may persist.',
@@ -519,7 +524,20 @@ export class BrowserMsalStrategy implements AuthStrategy {
           if (redirectUri !== configuredRedirect) {
             console.info('[BrowserMsalStrategy] redirect page:', redirectUri);
           }
-          const instance = new PCA({ ...this._msalConfig, auth: { ...this._msalConfig.auth, redirectUri } });
+          // INV-2 — `storeAuthStateInCookie: true` MUST stay on msal-browser 3 and 4 (pinned in spaarke-sso-binding.md).
+          // Per the MSAL docs it keeps the auth request state in cookies as well; it does not by itself make ssoSilent
+          // succeed (that depends on the tenant-specific authority, INV-3). msal-browser 5 removed the option (its type
+          // rejects it and it is ignored at runtime), so it is passed only to the majors that honour it.
+          const msalVersion = (msalModule as { version?: unknown }).version;
+          const cache = { ...this._msalConfig.cache, ...beforeMsal5(msalVersion, { storeAuthStateInCookie: true }) };
+          this._bridgeRedirectUri = isMsal5OrLater(msalVersion) && redirectUri ? redirectUri : null;
+          const instance = new PCA({
+            ...this._msalConfig,
+            cache,
+            auth: { ...this._msalConfig.auth, redirectUri },
+            // Covers every popup this instance opens: acquire()'s last resort, acquireInteractive() and logout (#4088).
+            system: { ...this._msalConfig.system, ...popupTimeoutOptions(msalVersion) },
+          });
           await instance.initialize();
           // handleRedirectPromise() can reject without the instance being unusable: with the
           // auth state kept in cookies, a leftover `msal.interaction.status` lock (a popup that

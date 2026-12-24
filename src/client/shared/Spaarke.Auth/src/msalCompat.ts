@@ -1,0 +1,50 @@
+/**
+ * msal-browser major-version compatibility: one source tree for MSAL 3.30, 4.28+ and 5.x (#3891).
+ *
+ * `@spaarke/auth` is built into consumers that resolve different msal-browser majors, so the code cannot assume one
+ * option shape. MSAL 5 removed several config options that MSAL 3 and 4 still honour (`storeAuthStateInCookie`,
+ * `supportsNestedAppAuth`, `navigateToLoginRequestUrl`), and its types reject them (TS2353). Rather than drop them,
+ * the strategies read the `version` that msal-browser exports and add the legacy options only when the loaded major
+ * is older than 5.
+ *
+ * An UNREADABLE version counts as "not 5": the legacy options are then passed, which MSAL 5 ignores at runtime, while
+ * leaving them out would silently change MSAL 3/4 behaviour. (`redirectPage.redirectWebResourceFor` takes the opposite
+ * default for the same reason: its failure mode is a missing redirect page.)
+ *
+ * @module msalCompat
+ */
+
+import { msalMajorVersion } from './redirectPage';
+
+/** True only when `version` (msal-browser's exported `version`) is readable and its major is 5 or later. */
+export function isMsal5OrLater(version: unknown): boolean {
+  const major = msalMajorVersion(version);
+  return major !== null && major >= 5;
+}
+
+/**
+ * `options` when the loaded msal-browser is older than 5, else `{}`. Spread it into a config object:
+ * `cache: { cacheLocation: 'localStorage', ...beforeMsal5(version, { storeAuthStateInCookie: true }) }`.
+ * A spread is not excess-property checked, so the same line type-checks against every major's `Configuration`.
+ */
+export function beforeMsal5<T extends object>(version: unknown, options: T): T | Record<string, never> {
+  return isMsal5OrLater(version) ? {} : options;
+}
+
+/**
+ * How long msal-browser 5 waits for a sign-in or sign-out popup to report back, in ms (#4088).
+ *
+ * MSAL 5 starts this clock when the popup opens, however far the user has got, and its default of 60 s is too short for
+ * MFA, a password reset or an account picker. The cost of a longer wait: MSAL 5 does not notice a popup the user closed
+ * (Entra may sever the window link, so `closed` says nothing), so a closed popup is reported only when this runs out.
+ */
+export const POPUP_BRIDGE_TIMEOUT_MS = 5 * 60 * 1000;
+
+/**
+ * The `system` option that sets the popup wait on msal-browser 5 (`system.popupBridgeTimeout`, present in every stable
+ * 5.x), else `{}`: msal-browser 3 and 4 have no such option and no clock while the popup is on the sign-in page.
+ * It does not touch `iframeBridgeTimeout`, so silent sign-in still fails as fast as before.
+ */
+export function popupTimeoutOptions(version: unknown): { popupBridgeTimeout?: number } {
+  return isMsal5OrLater(version) ? { popupBridgeTimeout: POPUP_BRIDGE_TIMEOUT_MS } : {};
+}

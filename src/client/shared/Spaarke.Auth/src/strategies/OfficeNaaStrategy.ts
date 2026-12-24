@@ -8,6 +8,7 @@ import type {
 import type { IAuthConfig, TokenResult } from '../types';
 import type { AuthStrategy } from './AuthStrategy';
 import { normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
+import { beforeMsal5, isMsal5OrLater, popupTimeoutOptions } from '../msalCompat';
 
 /** Buffer (ms) before token expiry to consider it stale. Matches config.TOKEN_EXPIRY_BUFFER_MS. */
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
@@ -32,8 +33,29 @@ function accountTenant(account: AccountInfo): string {
 /** MSAL `LogLevel.Info` — the level of the line that says whether the NAA bridge came up. */
 const MSAL_LOG_LEVEL_INFO = 2;
 
-/** The MSAL line (`NestedAppOperatingContext.initialize`) that reports whether the Office NAA bridge is available. */
+/**
+ * The MSAL line (`NestedAppOperatingContext.initialize`) that reports whether the Office NAA bridge is available.
+ * Read on msal-browser 3 and 4 only: msal-browser 5 logs hashed codes instead, and is asked through `pcaFactory`.
+ */
 const BRIDGE_AVAILABLE_LINE = /Nested App Auth Bridge available: (true|false)/;
+
+/**
+ * `createNestablePublicClientApplication` as every stable msal-browser 5.x (5.0.1 and later) declares it. The third argument is called only when
+ * the Office bridge is available (with the NAA controller, which the factory hands to the client constructor); when it
+ * is not, MSAL returns a standard client and never calls it. msal-browser 3 and 4 declare one parameter, so the
+ * function is called through this type only on 5.x.
+ */
+type CreateNestableV5 = (
+  configuration: Configuration,
+  correlationId?: string,
+  pcaFactory?: (configuration: Configuration, controller: unknown) => IPublicClientApplication
+) => Promise<IPublicClientApplication>;
+
+/** The `PublicClientApplication` constructor with the optional controller msal-browser 5 accepts (and 3/4 also take). */
+type PcaWithController = new (configuration: Configuration, controller?: unknown) => IPublicClientApplication;
+
+/** `handleRedirectPromise` takes a hash string on msal-browser 3/4 and an options object on 5. */
+type HandleRedirectPromiseV5 = (options?: { navigateToLoginRequestUrl?: boolean }) => Promise<unknown>;
 
 /**
  * Whether an NAA interactive failure shows that NAA cannot serve this app on this host, so the standard popup client
@@ -199,11 +221,17 @@ async function detectNaaSupport(): Promise<boolean> {
  *   - `cacheLocation: 'sessionStorage'` — Office Add-ins live in an iframe and
  *     `localStorage` is unavailable / unstable across host suspensions; session
  *     storage matches the documented Add-in storage guidance.
- *   - `storeAuthStateInCookie: false` — Add-ins don't share an Entra session
+ *   - `storeAuthStateInCookie: false` (msal-browser 3/4; 5 removed the option) — Add-ins don't share an Entra session
  *     cookie with the host; NAA broker handles state.
- *   - `supportsNestedAppAuth: true` + `navigateToLoginRequestUrl: false` —
- *     required when using `createNestablePublicClientApplication`.
+ *   - `supportsNestedAppAuth: true` (msal-browser 3/4; 5 removed the option).
+ *   - `navigateToLoginRequestUrl: false` on msal-browser 3/4 (a config option there); on 5 it moved to the argument of
+ *     `handleRedirectPromise`, passed in `_drainRedirectIfAny`. No redirect flow starts here, so it only states intent.
+ *   - `popupBridgeTimeout` on msal-browser 5 only: see `popupTimeoutOptions` (#4088).
  *   - `allowRedirectInIframe: true` — fallback PCA path; harmless under NAA.
+ *
+ * NAA detection by major: msal-browser 3/4 log "Nested App Auth Bridge available: …", which is read from a logger
+ * callback; msal-browser 5 logs hashed codes, so there the `pcaFactory` argument of `createNestablePublicClientApplication`
+ * (called only when the bridge is up) reports it. See `_createNaaClient`.
  */
 export class OfficeNaaStrategy implements AuthStrategy {
   readonly name = 'office-naa';
@@ -214,6 +242,8 @@ export class OfficeNaaStrategy implements AuthStrategy {
   private _initPromise: Promise<void> | null = null;
   private _fallbackPromise: Promise<IPublicClientApplication | null> | null = null;
   private _isNaaActive = false;
+  /** Set only when the loaded msal-browser is 5.x: the popup redirect page, which its logout popup needs as bridge page. */
+  private _bridgeRedirectUri: string | null = null;
   /** The error of the last interactive attempt (null when it succeeded); decides whether NAA can serve this app. */
   private _lastPopupError: unknown = null;
   /** `requireSilentOnly`: `acquire()` never calls an interactive API (#1571). */
@@ -412,9 +442,12 @@ export class OfficeNaaStrategy implements AuthStrategy {
         try {
           console.warn('[OfficeNaaStrategy] NAA token request failed; switching to the standard popup client');
           const msalModule = await import('@azure/msal-browser');
-          const pca: PublicClientApplication = new msalModule.PublicClientApplication(this._buildFallbackConfig());
+          const msalVersion = (msalModule as { version?: unknown }).version;
+          const pca: PublicClientApplication = new msalModule.PublicClientApplication(
+            this._buildFallbackConfig(msalVersion)
+          );
           await pca.initialize();
-          await this._drainRedirectIfAny(pca);
+          await this._drainRedirectIfAny(pca, msalVersion);
           this._instance = pca;
           this._isNaaActive = false;
           return pca;
@@ -484,7 +517,11 @@ export class OfficeNaaStrategy implements AuthStrategy {
     }
 
     try {
-      await msal.logoutPopup({ account });
+      // msal-browser 5: the post-logout page must run the redirect bridge, or the popup ends only by timeout; the popup
+      // redirect page is such a page. msal-browser 3/4 get no extra argument, as before.
+      await msal.logoutPopup(
+        this._bridgeRedirectUri ? { account, postLogoutRedirectUri: this._bridgeRedirectUri } : { account }
+      );
     } catch (err) {
       console.warn(
         '[OfficeNaaStrategy] logoutPopup failed; falling back to clearCache. Entra session may persist.',
@@ -651,18 +688,20 @@ export class OfficeNaaStrategy implements AuthStrategy {
           // at runtime based on host capability.
           const msalModule = await import('@azure/msal-browser');
 
+          const msalVersion = (msalModule as { version?: unknown }).version;
+          this._bridgeRedirectUri = isMsal5OrLater(msalVersion) ? this._fallbackRedirectUri() || null : null;
+
           if (useNaa) {
-            // MSAL has no public "is this the NAA controller?" API; it logs whether the bridge came up, and
-            // falls back to a standard client silently when it did not. Read that line to know which path runs.
-            let bridgeAvailable = false;
-            const instance = await msalModule.createNestablePublicClientApplication(
-              this._buildNaaConfig(available => {
-                bridgeAvailable = available;
-              })
+            // MSAL has no public "is this the NAA controller?" API, and falls back to a standard client silently when
+            // the bridge did not come up; `_createNaaClient` finds out which path ran, by the major's own means.
+            const { instance, bridgeAvailable } = await this._createNaaClient(
+              msalModule.createNestablePublicClientApplication,
+              msalModule.PublicClientApplication,
+              msalVersion
             );
             // createNestablePublicClientApplication returns an already-initialized
             // instance; no extra .initialize() call required.
-            await this._drainRedirectIfAny(instance);
+            await this._drainRedirectIfAny(instance, msalVersion);
             this._instance = instance;
             this._isNaaActive = bridgeAvailable;
             console.info(
@@ -671,9 +710,11 @@ export class OfficeNaaStrategy implements AuthStrategy {
                 : '[OfficeNaaStrategy] NAA bridge not available; initialized via standard popup client'
             );
           } else {
-            const pca: PublicClientApplication = new msalModule.PublicClientApplication(this._buildFallbackConfig());
+            const pca: PublicClientApplication = new msalModule.PublicClientApplication(
+              this._buildFallbackConfig(msalVersion)
+            );
             await pca.initialize();
-            await this._drainRedirectIfAny(pca);
+            await this._drainRedirectIfAny(pca, msalVersion);
             this._instance = pca;
             this._isNaaActive = false;
             console.info('[OfficeNaaStrategy] initialized via fallback PCA (no NAA)');
@@ -690,40 +731,78 @@ export class OfficeNaaStrategy implements AuthStrategy {
   }
 
   /**
+   * Create the client for the NAA path and report whether the Office bridge actually came up (MSAL falls back to a
+   * standard client, silently, when it did not).
+   *   - msal-browser 5: MSAL calls `pcaFactory` only when the bridge is available, so the factory is the signal.
+   *     The factory builds the client the way MSAL would (`new PublicClientApplication(config, controller)`).
+   *   - msal-browser 3 and 4 (and an unreadable version): no such argument; the Info log line is read from a logger
+   *     callback, as before.
+   * Takes the two exports, not the module: handing the module object on keeps every MSAL export in a webpack bundle
+   * (+47 KB in the add-ins).
+   */
+  private async _createNaaClient(
+    createNestable: typeof import('@azure/msal-browser').createNestablePublicClientApplication,
+    pcaClass: typeof PublicClientApplication,
+    msalVersion: unknown
+  ): Promise<{ instance: IPublicClientApplication; bridgeAvailable: boolean }> {
+    let bridgeAvailable = false;
+    if (isMsal5OrLater(msalVersion)) {
+      const create = createNestable as unknown as CreateNestableV5;
+      const Pca = pcaClass as unknown as PcaWithController;
+      const instance = await create(this._buildNaaConfig(msalVersion), undefined, (configuration, controller) => {
+        bridgeAvailable = true;
+        return new Pca(configuration, controller);
+      });
+      return { instance, bridgeAvailable };
+    }
+    const instance = await createNestable(
+      this._buildNaaConfig(msalVersion, available => {
+        bridgeAvailable = available;
+      })
+    );
+    return { instance, bridgeAvailable };
+  }
+
+  /**
    * MSAL config for the NAA path. Distinguishing from BrowserMsalStrategy:
    *   - redirectUri: the https fallback redirect, NEVER `brk-multihub://…`. Over the bridge MSAL does not use it (the
    *     Office host supplies the broker redirect, which stays registered in Entra as a SPA redirect). Without the
    *     bridge, `createNestablePublicClientApplication` builds a standard client from this same config, and a standard
    *     popup with a `brk-` redirect is refused (AADSTS7000471, the 2026-09-03 web failure).
-   *   - supportsNestedAppAuth: true — read by MSAL's controller factory for NAA
-   *   - navigateToLoginRequestUrl: false — NAA broker handles redirect; we never navigate
+   *   - navigateToLoginRequestUrl: false (msal-browser 3/4; on 5 it is an argument of `handleRedirectPromise`) — NAA
+   *     broker handles redirect; we never navigate
    *   - cacheLocation: 'sessionStorage' — Add-in iframe storage guidance
-   *   - storeAuthStateInCookie: false — no Entra cookie shared with host
-   *   - a logger at Info whose only job is to report the "Nested App Auth Bridge available" line; nothing is printed
+   *   - storeAuthStateInCookie: false and supportsNestedAppAuth: true on msal-browser 3/4 only (see the class comment)
+   *   - on msal-browser 3/4 a logger at Info whose only job is to report the "Nested App Auth Bridge available" line;
+   *     nothing is printed. `onBridge` is not used on 5, which reports the bridge through `pcaFactory`.
    */
-  private _buildNaaConfig(onBridge: (available: boolean) => void): Configuration {
+  private _buildNaaConfig(msalVersion: unknown, onBridge?: (available: boolean) => void): Configuration {
     return {
       auth: {
         clientId: this._config.clientId,
         authority: this._config.authority,
         redirectUri: this._fallbackRedirectUri(),
-        supportsNestedAppAuth: true,
-        navigateToLoginRequestUrl: false,
+        ...beforeMsal5(msalVersion, { supportsNestedAppAuth: true, navigateToLoginRequestUrl: false }),
       },
       cache: {
         cacheLocation: 'sessionStorage',
-        storeAuthStateInCookie: false,
+        ...beforeMsal5(msalVersion, { storeAuthStateInCookie: false }),
       },
       system: {
-        loggerOptions: {
-          logLevel: MSAL_LOG_LEVEL_INFO,
-          piiLoggingEnabled: false,
-          loggerCallback: (_level: number, message: string) => {
-            const match = BRIDGE_AVAILABLE_LINE.exec(message);
-            if (match) onBridge(match[1] === 'true');
-          },
-        },
+        ...(onBridge
+          ? {
+              loggerOptions: {
+                logLevel: MSAL_LOG_LEVEL_INFO,
+                piiLoggingEnabled: false,
+                loggerCallback: (_level: number, message: string) => {
+                  const match = BRIDGE_AVAILABLE_LINE.exec(message);
+                  if (match) onBridge(match[1] === 'true');
+                },
+              },
+            }
+          : {}),
         allowRedirectInIframe: true,
+        ...popupTimeoutOptions(msalVersion),
       },
     };
   }
@@ -737,17 +816,17 @@ export class OfficeNaaStrategy implements AuthStrategy {
   }
 
   /** MSAL config for the fallback PCA path (Office host without NAA support). */
-  private _buildFallbackConfig(): Configuration {
+  private _buildFallbackConfig(msalVersion: unknown): Configuration {
     return {
       auth: {
         clientId: this._config.clientId,
         authority: this._config.authority,
         redirectUri: this._fallbackRedirectUri(),
-        navigateToLoginRequestUrl: false,
+        ...beforeMsal5(msalVersion, { navigateToLoginRequestUrl: false }),
       },
       cache: {
         cacheLocation: 'sessionStorage',
-        storeAuthStateInCookie: false,
+        ...beforeMsal5(msalVersion, { storeAuthStateInCookie: false }),
       },
       system: {
         loggerOptions: {
@@ -755,6 +834,7 @@ export class OfficeNaaStrategy implements AuthStrategy {
           piiLoggingEnabled: false,
         },
         allowRedirectInIframe: true,
+        ...popupTimeoutOptions(msalVersion),
       },
     };
   }
@@ -764,9 +844,17 @@ export class OfficeNaaStrategy implements AuthStrategy {
    * BrowserMsalStrategy's handleRedirectPromise() call — fire-and-forget; failures
    * here are non-fatal (the next `acquire()` will pick up a cached account if any).
    */
-  private async _drainRedirectIfAny(instance: IPublicClientApplication): Promise<void> {
+  private async _drainRedirectIfAny(instance: IPublicClientApplication, msalVersion: unknown): Promise<void> {
     try {
-      await instance.handleRedirectPromise();
+      if (isMsal5OrLater(msalVersion)) {
+        // msal-browser 5 moved `navigateToLoginRequestUrl` from the config to this call (default true); the options
+        // object is not part of the 3/4 signature (a hash string), hence the cast.
+        await (instance as unknown as { handleRedirectPromise: HandleRedirectPromiseV5 }).handleRedirectPromise({
+          navigateToLoginRequestUrl: false,
+        });
+      } else {
+        await instance.handleRedirectPromise();
+      }
     } catch (err) {
       console.warn('[OfficeNaaStrategy] handleRedirectPromise failed:', err);
     }
