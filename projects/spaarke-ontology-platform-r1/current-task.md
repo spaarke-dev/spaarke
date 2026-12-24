@@ -30,9 +30,11 @@
 ## Open reviews and waits
 
 - **ebilling #4470**: the Billing Administrator role step is in uac-r2's session, on the owner's go.
-- **IP module writer profile**: agreed in design; #4551 is merged and we have not checked it against our conditions: Read and Update, no
-  Create, on `sprk_stageid`, `sprk_lifecycle`, `sprk_closedreasonid`, `sprk_keychangebyid` of `sprk_ipright`; only the writer as member; a
-  test ties the list to `IpStageChange.NonRoutineCloseColumns`; profile and member exist before the columns are secured.
+- **IP module writer profile (#4551)**: checked by reading, 2026-12-24. The merged part is right: fixed id, no rows, guard allows Read and
+  Update only on the four `sprk_ipright` columns. On master the guard's column list is typed in; the tie to
+  `IpStageChange.NonRoutineCloseColumns` (`IpFieldSecurityTargetsGuardTests`) and the script that checks the member first are on
+  `work/spaarke-ip-module-r1` (`33cf7d048f`) and come with that merge. Open: provisioning step H7b does not add this member and refuses a
+  writer that holds the profile until #4559 merges. The columns are not secured in the source.
 - **Data onboarding** (verify): their PRs 041, 045, 046 and 036a come to us before merge; conditions are in the archive (D-240 to D-242).
 - **Older ebilling and mcp-r1 sign-off conditions** (verify, before relying on one): in the archive under "Open items".
 
