@@ -682,6 +682,28 @@ Order on DEV: onboarding's yes, then both live steps in one session on the owner
 
 **Lookup ids, follow-up (uac-r2, optional):** a guard that fails when an IP rule reads a lookup through `Id(...)` that is neither in `IpLookupIdCheck.ColumnsByTable` nor in a short list of rules that require it themselves. Take it with the one-history slice.
 
+**DEF-40: column security of the IP tables, the script (2026-12-23; repo only, nothing applied).** `scripts/Set-IpFieldSecurity.ps1 -Target ...` is the named entry point over the one mechanism, `scripts/Set-DocumentPointerFieldSecurity.ps1`. The columns are in `scripts/common/IpRenewalExpectedSecuredColumns.psd1`, one block per target, pinned both ways to `RecordTableRules` by `IpFieldSecurityTargetsGuardTests`. Everyone who can read a record keeps Read.
+
+| # | Target | Columns | Needs first | Confirmation switch (with `-Apply`) |
+|---|---|---|---|---|
+| 1 | `IpRenewalRow` | 15 on `sprk_iprenewal`, and `sprk_nextrenewaldate` on `sprk_ipright` | build with bb3a7fb971; the key `sprk_iprenewal_rightperiod` removed; `Set-IpRenewalSchema.ps1 -CheckRowIds` = 0 | `-BffWritesRenewalRowAsApp` |
+| 2 | `IpRenewalInstruction` | 6 on `sprk_ipright`, the same 6 on `sprk_ipfamily` | build with bb3a7fb971; a go that says nobody can set a renewal instruction there until 064c ships | `-BffRefusesGenericInstructionWrites` |
+| 3 | `IpRightStatus` | stage, lifecycle, closed reason on `sprk_ipright` | build with 7be44e7caf; the Ontology writer's own profile (below) | `-BffStageChangeWritesAsApp` |
+| 4 | `IpRightLastChangedBy` | `sprk_keychangebyid` on `sprk_ipright` | build with ff27cade44; the Ontology writer's own profile (below) | `-BffWritesKeyChangePersonAsApp` |
+
+- **Profiles:** the members of the BFF's writer profile are the BFF's application users and nobody else, for every target. The Ontology writer writes targets 3 and 4 through its own profile, `Spaarke Ontology Writer IP Right Writers` (fixed id, ships in SpaarkeMaster): its one member is the Ontology writer, and it holds Read and Update, never Create, on the columns of a non-routine close that a target secures (stage, closed reason, lifecycle, last changed by). The script grants those columns as it secures them, checks the rest, and never changes a member.
+- **While a column is secured** only a System Administrator reads it for a few seconds. `-Apply` needs that role on every BFF application user, or `-BffStoppedDuringApply`: the operator's statement that the BFF is stopped for the run.
+- **Independent:** each target has its own go and can be applied, verified and reverted alone, in any order once its "Needs first" column holds. A run that stops part way keeps the columns it finished: run `-Apply` again, or `-Revert -Apply`.
+- **A live run needs:** the owner's go for that target and environment, an operator who is System Administrator there, the application ids of the BFF (`-BffApplicationIds`) and, for targets 3 and 4, of the Ontology writer (`-OntologyWriterApplicationId`), and a quiet moment.
+- **Steps:** dry run with every precondition OK -> go -> `-Apply` with the switch -> `-Verify`. Run `-Verify` again after every SpaarkeMaster import.
+- **What `-Apply` is for:** the development environment, and repair. A managed SpaarkeMaster import removes profile rows that a script added, so an environment that gets SpaarkeMaster by managed import receives the column security and the rows from the package (DEF-51), with `-Verify` afterwards.
+- **The dry run** lists every form, view, flow, workflow, business rule and web resource that writes one of the columns. A web resource, or an active flow, workflow, action or business rule, must be changed first: `-Apply` refuses. A web resource or an active process that cannot be read refuses too. Its output holds counts and column names, never people, teams or units.
+- **`-Verify`** also proves Read for the application, for IP User and for IP Administrator with the platform's own answer, so each role needs at least one enabled holder who is not a System Administrator. It fails when a column that a change compares with the caller's own read is secured.
+- **Rollback:** `-Revert -Apply` for the target first, then the older BFF. It also removes the reverted columns' rows from the Ontology writer's profile. A revert that did not finish ends in FAIL and says to run it again.
+- **Not in a target, with the reason in the guard:** columns of an alternate key (source id and system, normalised reference numbers, filing batch and member key), because Dataverse does not allow column security on them; the other landing and reference number columns; `sprk_localfields`, which a target takes only once every writer of it writes as the application. The other columns of the renewal writer (basis date and kind, instruction deadline, original due date, rule reference and version) join target 1 once `RecordTableRules` names them writer-only, with their own sign-off.
+- **Solution source:** it keeps `IsSecured` 0 for these columns (`IpStageChangeFieldSecurityGuardTests`; def40-c-stage-change-shape.md section 11), so an environment is never locked ahead of its BFF.
+- **No target:** `sprk_ipclosedreason_ref.sprk_code` is seeded reference data; requirement 4 above decides it.
+
 ## DEF-46: a checked way to correct a renewal record the daily check reports (https://github.com/spaarke-dev/spaarke/issues/4474)
 
 Asked by rules-engine-r1, 2026-12-22; it reports that uac-r2 agrees IP owns it. For a period whose record is not the application's, or a history that can't be read. No route exists today. Required before a customer relies on renewals; not for DEV. A short shape goes to uac-r2 first, after the one-history slice.
@@ -702,6 +724,13 @@ Read only, on DEV, in uac-r2's session, on the owner's go (uac-r2, 2026-12-22). 
 3. A read of one column answers the row version (`versionnumber`), and which fault each case gives: a version mismatch, an id that is taken, a row that is not there, a time-out.
 
 **Before the switch (uac-r2, 2026-12-23).** W3 renews the right's lease just before each transaction: built on ip-r1/renewal-lease-confirm, agreed at f5f37046ba. The daily check shows a right with two open periods. Field security on `sprk_officetimezone` is live (DEF-40).
+
+**Field security, renewal row, second step (uac-r2, 2026-12-23).** `sprk_basisdate`, `sprk_basiskind`, `sprk_instructiondeadline`, `sprk_originalduedate`, `sprk_engineruleref` and `sprk_engineruleversion` join target `IpRenewalRow`.
+- Required before `Rules:IpRenewals:Enabled` goes on in any environment: in the target, applied and verified there (a live step of its own, on its own go). They may follow the target's first live step on DEV.
+- Required before a customer environment uses the module: `IsSecured` 1 and their rows in the SpaarkeMaster source (DEF-51).
+- Code: a test that pins the refusal of the six on the generic create and update. `IpRenewalRules` and `GenericCreateOnlyRefused` already refuse them, so `RecordTableRules` needs no change for that.
+
+**Field security, `sprk_ipright.sprk_localfields` (uac-r2, 2026-12-23).** Not in a target yet. First the application writes the marks, after the check of the caller's own access (`ChildRecordEndpoints`, and the field-mapping push); then the column is secured. The shape goes to uac-r2 before the code.
 
 **Later, each before the code that needs it (uac-r2, 2026-12-23).**
 - With engine 405s: the test with a read that times out as a cancellation, for the would-create path.
@@ -730,3 +759,23 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - **Requirement:** a "View" or "New" button that cannot open what it names shows a message; the created record is named as created.
 - **Shape:** make `IpRightSuccessActions` (`CreateIpRightWizard.tsx`) a shared component and use it in the event, matter, project, report card, work assignment and summarize-files wizards; `WorkspaceGrid.openCreateWizard` reports a failed open as `ip.registration.ts` does.
 - **When:** not an IP piece; next change to the shared wizards.
+
+## DEF-51 (#4554): IP field security ships in the SpaarkeMaster source
+
+**Deadline: before any customer environment uses the IP module** (uac-r2, 2026-12-23).
+
+**What a release requires:** the IP columns that `scripts/Set-IpFieldSecurity.ps1` secures are field-secured in the SpaarkeMaster source, together with their profile rows, before any customer environment uses the IP module.
+
+- **Per target:** `IsSecured` 1 and the rows of the reader, writer and Ontology writer profiles go into the source once the BFF build that the target needs is on master and in every environment that takes that SpaarkeMaster version. The guards that keep `IsSecured` 0 today change in the same PR.
+- **Until then, on the development environment** (the only one where the script applies a target), a SpaarkeMaster import is one step with the script's `-Verify` and, if needed, `-Apply`, with no users working in between. The import is finished only when `-Verify` passes. `Rules:IpRenewals:Enabled` is off for that time.
+- `-Verify` names both cases an import can leave, each with what to run: a column that is no longer field-secured, and a column that is still field-secured while a profile has no row on it (users read it as empty, and the application's writes can fail).
+- **Guard:** a column of a target that the source secures has its rows in the source too: the reader's, the writer's and, where it applies, the Ontology writer's (`IpFieldSecurityTargetsGuardTests`).
+- **Done when:** the source holds the security for all four targets, the guards require it, and `-Verify` passes after an import without an `-Apply`.
+
+**Tested 2026-12-23 on the development environment:** a field-security profile without rows imports. A later managed import (stage and upgrade, overwrite unmanaged customizations, as a release does) removes profile rows that were added in the environment.
+
+**So a release requires, in every environment that gets SpaarkeMaster by managed import:**
+- The security of the IP columns comes from the package: `IsSecured` 1 plus the rows of every profile concerned, the Ontology writer's own profile included.
+- Order: the BFF build that the target needs, the SpaarkeMaster version with the profile and an H7b run that adds its member, the SpaarkeMaster version with the security, then `-Verify`.
+- The script's `-Apply` is for the development environment and for repair. Until the source holds the security, such an environment does not use the IP module.
+- `-Verify` names both cases after an import: the column is not secured; the column is secured but profile rows are absent.

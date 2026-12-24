@@ -1,0 +1,161 @@
+#!/usr/bin/env pwsh
+<#
+.SYNOPSIS
+    Field-level security for the IP columns that only the application writes, one target at a time (spaarke-ip-module-r1
+    DEF-40, #4405). Everyone who can read the record keeps reading the columns. Dry run by default; -Apply writes; -Verify checks;
+    -Revert takes one target back.
+
+.DESCRIPTION
+    This is the named entry point; the ONE mechanism is scripts/Set-DocumentPointerFieldSecurity.ps1: the two profiles of
+    scripts/Set-RecordCreatorPersonSchema.ps1 ("Spaarke BFF-Managed Field Readers" on every business unit's default team but the
+    reserved units', "Spaarke BFF-Managed Field Writers" on the BFF's application users only), the same preconditions, and the same steps:
+    secure a column, grant the profiles at once, read it back, and make the column unsecured again if any of that fails.
+
+    THE ONTOLOGY WRITER has its own profile, "Spaarke Ontology Writer IP Right Writers" (fixed id, from SpaarkeMaster, shipped without
+    rows): Read and Update, no Create, on the columns of the list's OntologyWriterProfile block. IpRightStatus and IpRightLastChangedBy
+    grant it their columns as they secure them. -Apply refuses, and -Verify fails, unless it exists under its id, has the Ontology writer's
+    application user as its one member, and holds nothing else; and while the Ontology writer holds the BFF's writer profile. Its member
+    comes first; this script changes no membership. The other two targets need nothing for the Ontology writer.
+
+    THE COLUMNS: scripts/common/IpRenewalExpectedSecuredColumns.psd1, one block per target, pinned both ways to the BFF's
+    writer-only columns by tests/Spaarke.ArchTests/IpFieldSecurityTargetsGuardTests.cs.
+
+    TARGETS, each its own live step on its own go:
+      IpRenewalRow          15 columns of sprk_iprenewal, and sprk_ipright.sprk_nextrenewaldate, which the same writer keeps. Needs
+                            -BffWritesRenewalRowAsApp (build with bb3a7fb971). Refuses while the retired alternate key
+                            sprk_iprenewal_rightperiod exists, and while Set-IpRenewalSchema.ps1 -CheckRowIds does not answer 0.
+      IpRenewalInstruction  the six renewal instruction columns of sprk_ipright and of sprk_ipfamily. Needs
+                            -BffRefusesGenericInstructionWrites (build with bb3a7fb971). NOBODY CAN SET A RENEWAL INSTRUCTION in the
+                            environment until the typed instruction path (task 064c) ships there; the go must say so.
+      IpRightStatus         stage, lifecycle and closed reason of sprk_ipright. Needs -BffStageChangeWritesAsApp (build with
+                            7be44e7caf) and -OntologyWriterApplicationId.
+      IpRightLastChangedBy  sprk_ipright.sprk_keychangebyid. Needs -BffWritesKeyChangePersonAsApp (build with ff27cade44) and
+                            -OntologyWriterApplicationId.
+
+    THE DRY RUN lists every form, view, flow, workflow, business rule and web resource that writes one of the target's columns. A web
+    resource, or an active flow, workflow, action or business rule, is a FAIL that -Apply refuses on; so is one that was read without its
+    content or definition. Forms, views and business process flows are listed as information: they show a secured column read-only. The
+    output holds counts, column names and the technical names or ids of components; it never names a person, a team or a business unit.
+
+    -VERIFY fails unless: every column is secured; the reader and writer profiles hold exactly their permissions; no other profile
+    grants create or update; each writer profile is held by its named application users and nobody else; the platform answers that the
+    writer application users and every holder of Spaarke IP User and Spaarke IP Administrator can read each column; and every column
+    that a change compares with the caller's own read (ComparedOnTheCallersRead in the list) is not secured. Each of the two roles needs at
+    least one enabled holder who is not a System Administrator.
+
+    ORDER, per target: deploy the build the target needs -> dry run, every precondition OK -> the owner's go -> -Apply with the
+    confirmation switch -> -Verify. IpRenewalRow comes after the key removal. While a column is being secured, only a System Administrator
+    reads it until its grants are made: every BFF application user holds that role, or the BFF is stopped for the run
+    (-BffStoppedDuringApply).
+
+    WHERE -APPLY IS FOR: the development environment, and repair. An environment that gets SpaarkeMaster by managed import receives the
+    column security and the profile rows from the package (DEF-51), with -Verify afterwards. A managed import removes profile rows that a
+    script added.
+
+    AFTER EVERY SPAARKEMASTER IMPORT: run -Verify again for each target that the environment holds. It names two cases, each with the
+    command to run:
+      NOT SECURED                  the column is no longer field-secured: a person with Write on the record can change it.
+      SECURED WITHOUT PERMISSIONS  the column is still field-secured, but a profile has no row on it: users read it as empty, and the
+                                   application's writes can fail.
+
+    ROLLBACK, per target: -Revert -Apply FIRST, then deploy the older BFF.
+
+    A RUN THAT STOPS: -Apply makes the column it was working on unsecured again, or says RECOVERY REQUIRED with the steps. Re-run -Apply: it
+    does only what is left. A -Revert that ends with REVERT INCOMPLETE is re-run the same way.
+
+.PARAMETER EnvironmentUrl
+    e.g. https://spaarkedev1.crm.dynamics.com
+
+.PARAMETER Target
+    IpRenewalRow, IpRenewalInstruction, IpRightStatus or IpRightLastChangedBy.
+
+.PARAMETER BffApplicationIds
+    Application (client) ids of the BFF's Dataverse application users. Per-customer input, never hard-coded.
+
+.PARAMETER OntologyWriterApplicationId
+    Application (client) id of the Ontology writer's Dataverse application user. It writes the right's status and the person who
+    changed it when a close needs a Decision Record, so IpRightStatus and IpRightLastChangedBy require it with -Apply and -Verify; the other
+    targets do not take it. It is another identity than the BFF's, and the one member of its own profile.
+
+.PARAMETER SolutionUniqueName
+    The unmanaged solution carrying the profiles and the IP tables. Default SpaarkeMaster.
+
+.PARAMETER BffWritesRenewalRowAsApp
+    IpRenewalRow: confirms that the build it needs is deployed. Required with -Apply.
+
+.PARAMETER BffRefusesGenericInstructionWrites
+    IpRenewalInstruction: confirms that the build it needs is deployed. Required with -Apply.
+
+.PARAMETER BffStageChangeWritesAsApp
+    IpRightStatus: confirms that the build it needs is deployed. Required with -Apply.
+
+.PARAMETER BffWritesKeyChangePersonAsApp
+    IpRightLastChangedBy: confirms that the build it needs is deployed. Required with -Apply.
+
+.PARAMETER BffStoppedDuringApply
+    States that the BFF is stopped while -Apply runs. -Apply needs it unless every BFF application user holds System Administrator.
+
+.PARAMETER Apply
+    Write mode. Without it the script never writes.
+
+.PARAMETER Verify
+    Read-only check with a pass/fail exit code (1 names each gap). Cannot be combined with -Apply or -Revert.
+
+.PARAMETER Revert
+    Makes this target's columns, and no others, not field-secured again, and publishes. A dry run unless -Apply is also passed. The
+    profiles and their members stay, and so do the permission rows of the two BFF profiles, as far as Dataverse keeps them. The Ontology
+    writer's profile ends without rows for the reverted columns.
+
+.EXAMPLE
+    .\Set-IpFieldSecurity.ps1 -EnvironmentUrl <org url> -Target IpRenewalRow -BffApplicationIds <ids>
+    Dry run: every precondition, everything that writes one of the columns, and each step's state; zero writes.
+
+.EXAMPLE
+    .\Set-IpFieldSecurity.ps1 -EnvironmentUrl <org url> -Target IpRightStatus -BffApplicationIds <ids> `
+        -OntologyWriterApplicationId <id> -BffStageChangeWritesAsApp -Apply
+
+.EXAMPLE
+    .\Set-IpFieldSecurity.ps1 -EnvironmentUrl <org url> -Target IpRightStatus -BffApplicationIds <ids> -Revert -Apply
+
+.NOTES
+    projects/spaarke-ip-module-r1/notes/defer-issues.md, DEF-40. Live -Apply and -Revert -Apply = owner-approved steps. Auth: the
+    operator's own az CLI identity (System Administrator in the environment). No secrets.
+#>
+
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$EnvironmentUrl,
+    [Parameter(Mandatory)][ValidateSet('IpRenewalRow', 'IpRenewalInstruction', 'IpRightStatus', 'IpRightLastChangedBy')][string]$Target,
+    [Parameter(Mandatory)][string[]]$BffApplicationIds,
+    [string]$OntologyWriterApplicationId,
+    [string]$SolutionUniqueName = 'SpaarkeMaster',
+    [switch]$BffWritesRenewalRowAsApp,
+    [switch]$BffRefusesGenericInstructionWrites,
+    [switch]$BffStageChangeWritesAsApp,
+    [switch]$BffWritesKeyChangePersonAsApp,
+    [switch]$BffStoppedDuringApply,
+    [switch]$Apply,
+    [switch]$Verify,
+    [switch]$Revert
+)
+
+$ErrorActionPreference = 'Stop'
+$engine = Join-Path $PSScriptRoot 'Set-DocumentPointerFieldSecurity.ps1'
+$arguments = @{
+    EnvironmentUrl     = $EnvironmentUrl
+    BffApplicationIds  = $BffApplicationIds
+    Target             = $Target
+    SolutionUniqueName = $SolutionUniqueName
+}
+if ($OntologyWriterApplicationId) { $arguments.OntologyWriterApplicationId = $OntologyWriterApplicationId }
+if ($BffWritesRenewalRowAsApp) { $arguments.BffWritesRenewalRowAsApp = $true }
+if ($BffRefusesGenericInstructionWrites) { $arguments.BffRefusesGenericInstructionWrites = $true }
+if ($BffStageChangeWritesAsApp) { $arguments.BffStageChangeWritesAsApp = $true }
+if ($BffWritesKeyChangePersonAsApp) { $arguments.BffWritesKeyChangePersonAsApp = $true }
+if ($BffStoppedDuringApply) { $arguments.BffStoppedDuringApply = $true }
+if ($Apply) { $arguments.Apply = $true }
+if ($Verify) { $arguments.Verify = $true }
+if ($Revert) { $arguments.Revert = $true }
+
+& $engine @arguments
+exit $LASTEXITCODE
