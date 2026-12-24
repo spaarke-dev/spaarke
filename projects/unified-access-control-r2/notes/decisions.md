@@ -3152,3 +3152,4 @@ Build 92 = 80ad7015c0 (884d3aa147 + master 9b1ac1975b; the FeatureRolePrivilegeG
 - 2026-12-23 ebilling #4573 MERGED 7252a4c725f8b4a485e0b63415730ec5a016ea42, same tree as a clean merge of the agreed head.
 - 2026-12-23 field-mapping #4575 (read-only role check after every solution import, #2612) at 190d99c64f0e799e9ce56248b028cdf5f69aceba: CHANGES, one fix: the sign-in must be shown to hold System Administrator, else exit 2. 6/6 Pester on an export. New head: the difference only.
 - 2026-12-23 onboarding 4e-1 (#4577, 81890db8e243b3812b1b62e6531e705479e0a31e, base 668569bc6b): one Opus pass started; complete run accepted. Five stated differences from the design to rule on with the result (local_88c89de6).
+- 2026-12-23 field-mapping #4575: AGREE at d979d4ae346a9fa97944781e4022bee90340571d (difference read). They merge on clean CI and send the merge commit.
