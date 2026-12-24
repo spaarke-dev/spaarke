@@ -1,18 +1,21 @@
 name: Environment Promotion
+# The production deploy window (scripts/deploy/Open-ProdDeployWindow.ps1) reads this title to learn which build a run
+# ships: keep the two in step (tests/scripts/Open-ProdDeployWindow.Tests.ps1).
+run-name: "Promote to ${{ inputs.target_environment }}: artifact ${{ inputs.artifact_sha || inputs.artifact_run_id || 'latest' }}"
 
 # Promotes a deployment through environments: dev → staging → prod.
 # - dev → staging: automatic after successful dev deployment + smoke tests
-# - staging → prod: requires manual approval via GitHub environment protection rules
+# - staging → prod: needs a production deploy window opened by the owner (scripts/deploy/Open-ProdDeployWindow.ps1)
 #
 # Prerequisites:
 #   1. GitHub environments configured: dev, staging, prod
-#   2. prod environment has "Required reviewers" protection rule
+#   2. The `production` environment's deploy identity exists (docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md section 2.1)
 #   3. OIDC federated credentials configured for each environment
 #   4. Environment-specific secrets set (see .github/ENVIRONMENTS.md)
 #
 # Usage:
 #   - Artifacts: `deployment-packages` from ci-standalone-checks.yml (release-build job)
-#   - Manual dispatch to promote a specific artifact version
+#   - Manual dispatch to promote a specific artifact version. Production requires artifact_sha, the build's commit
 #   - Can target a single environment (skip earlier stages)
 
 on:
@@ -26,8 +29,12 @@ on:
           - dev
           - staging
           - production
+      artifact_sha:
+        description: 'PRODUCTION ONLY, required: full SHA of the master commit whose build is deployed. An earlier commit puts that build back.'
+        required: false
+        type: string
       artifact_run_id:
-        description: 'Run ID of a MASTER push run of ci-standalone-checks.yml (has deployment-packages). Blank = the latest completed master push run of that workflow that carries the artifact.'
+        description: 'Run ID of a MASTER push run of ci-standalone-checks.yml (has deployment-packages). Blank = the build of artifact_sha (production), or the latest completed master push run of that workflow that carries the artifact.'
         required: false
         type: string
       skip_smoke_tests:
@@ -75,11 +82,19 @@ jobs:
       promotion_path: ${{ steps.plan.outputs.promotion_path }}
 
     steps:
+      # Inputs reach a run: block through env: only, never as an expression inside the script, here and in every deploy
+      # workflow (tests/scripts/Open-ProdDeployWindow.Tests.ps1).
       - name: Determine promotion path
         id: plan
+        env:
+          TARGET: ${{ github.event.inputs.target_environment || 'dev' }}
+          ARTIFACT_RUN: ${{ github.event.inputs.artifact_run_id || github.event.workflow_run.id }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          TARGET="${{ github.event.inputs.target_environment || 'dev' }}"
-          ARTIFACT_RUN="${{ github.event.inputs.artifact_run_id || github.event.workflow_run.id }}"
+          if ! [[ "$ARTIFACT_RUN" =~ ^[0-9]*$ ]]; then
+            echo "::error::artifact_run_id must be a number, or blank."
+            exit 1
+          fi
 
           echo "artifact_run_id=${ARTIFACT_RUN}" >> $GITHUB_OUTPUT
 
@@ -88,10 +103,10 @@ jobs:
           # chain). Each target deploys ONLY to that single environment.
           # Rationale: dev / staging / production are operationally independent App Services
           # in different resource groups. The original chain assumed a single artifact promoted
-          # through gates, but in practice the build artifact is the same in all three; the gates
-          # we want are the GitHub Environment protection rules (reviewer approval on production),
-          # not workflow-internal chaining. Direct targeting also unblocks ad-hoc production
-          # deploys without an unnecessary dev/staging re-deploy.
+          # through gates, but in practice the build artifact is the same in all three; the gate
+          # we want is the one on production itself (the owner's deploy window, and the environment's
+          # reviewer while the repository is public), not workflow-internal chaining. Direct targeting
+          # also unblocks ad-hoc production deploys without an unnecessary dev/staging re-deploy.
           case "$TARGET" in
             dev)
               echo "deploy_dev=true" >> $GITHUB_OUTPUT
@@ -111,10 +126,14 @@ jobs:
               echo "deploy_prod=true" >> $GITHUB_OUTPUT
               echo "promotion_path=production" >> $GITHUB_OUTPUT
               ;;
+            *)
+              echo "::error::target_environment must be dev, staging or production."
+              exit 1
+              ;;
           esac
 
           # For automatic triggers (workflow_run), only deploy to dev
-          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
             echo "deploy_dev=true" >> $GITHUB_OUTPUT
             echo "deploy_staging=false" >> $GITHUB_OUTPUT
             echo "deploy_prod=false" >> $GITHUB_OUTPUT
@@ -126,7 +145,7 @@ jobs:
           echo "|---------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Target | ${TARGET} |" >> $GITHUB_STEP_SUMMARY
           echo "| Artifact Run | ${ARTIFACT_RUN} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Trigger | ${{ github.event_name }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Trigger | ${EVENT_NAME} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================================================
   # Stage 1: Deploy to Dev (automatic)
@@ -135,7 +154,8 @@ jobs:
     name: Deploy to Dev
     runs-on: ubuntu-latest
     needs: plan
-    if: needs.plan.outputs.deploy_dev == 'true'
+    # Each deploy job also reads the input itself, so that no output of an earlier job can choose the environment alone.
+    if: needs.plan.outputs.deploy_dev == 'true' && inputs.target_environment == 'dev'
     environment:
       name: dev
 
@@ -227,7 +247,7 @@ jobs:
     needs: [plan]
     # 2026-06-02 (D-12 refactor): dropped `deploy-dev` from needs; each env deploys
     # independently per target_environment input (no sequential chain).
-    if: needs.plan.outputs.deploy_staging == 'true'
+    if: needs.plan.outputs.deploy_staging == 'true' && inputs.target_environment == 'staging'
     environment:
       name: staging
 
@@ -327,7 +347,7 @@ jobs:
           echo "| CORS preflight | HTTP ${CORS_CHECK} |" >> $GITHUB_STEP_SUMMARY
 
   # ============================================================================
-  # Stage 3: Deploy to Production (requires manual approval)
+  # Stage 3: Deploy to Production (needs an open deploy window)
   # ============================================================================
   deploy-prod:
     name: Deploy to Production
@@ -335,11 +355,12 @@ jobs:
     needs: [plan]
     # 2026-06-02 (D-12 refactor): dropped `deploy-staging` from needs; production
     # is now triggerable directly without dev/staging re-deploy.
-    if: needs.plan.outputs.deploy_prod == 'true'
+    if: needs.plan.outputs.deploy_prod == 'true' && inputs.target_environment == 'production'
 
-    # The 'production' GitHub Environment MUST have "Required reviewers" protection rule.
-    # This creates the manual approval gate: staging → production.
-    # Deployment will pause here until an authorized reviewer approves.
+    # Production gate (ci-self-hosting-r1 task 026): this job signs in as the `production` environment's deploy identity
+    # (variable PROD_DEPLOY_CLIENT_ID), which holds no Azure role until the owner opens a deploy window with
+    # scripts/deploy/Open-ProdDeployWindow.ps1. Open it first (-Workflow deploy-promote.yml -Commit <artifact_sha>), then dispatch:
+    # this job starts within a minute. While the variable is unset, the job signs in as before.
     # OIDC subject claim: repo:spaarke-dev/spaarke:environment:production (see D-11).
     environment:
       name: production
@@ -348,33 +369,41 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
-      - name: Pre-deployment checklist
+      # The stored build's commit, not the commit this workflow is dispatched on, is what production gets. The owner
+      # confirms that commit when opening the window, so a run that would ship any other build stops here, before the
+      # sign-in. It is not compared with github.sha: production accepts dispatches from master only, so that would make
+      # it impossible to put an earlier build back.
+      - name: Check which build is deployed
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ARTIFACT_SHA: ${{ inputs.artifact_sha }}
+          RUN_ID: ${{ inputs.artifact_run_id }}
         run: |
-          echo "### Pre-Deployment Checklist" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "This deployment was **manually approved** for production." >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Validation | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|-----------|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Dev deployment | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| Staging deployment | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| Staging smoke tests | Passed |" >> $GITHUB_STEP_SUMMARY
-          echo "| Manual approval | Granted |" >> $GITHUB_STEP_SUMMARY
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$ARTIFACT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "A production run needs artifact_sha: the full SHA of the master commit whose build is deployed."
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh api "repos/$REPO/actions/workflows/ci-standalone-checks.yml/runs?head_sha=$ARTIFACT_SHA&event=push&branch=master&per_page=1" --jq '.workflow_runs[0].id // empty')
+            [ -n "$RUN_ID" ] || fail "No master push run of ci-standalone-checks.yml exists for commit $ARTIFACT_SHA, so there is no build of it."
+          fi
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || fail "artifact_run_id must be a number."
+          actual=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '[.head_sha, .event, .head_branch, (.path | split("@")[0])] | join(" ")')
+          [ "$actual" = "$ARTIFACT_SHA push master .github/workflows/ci-standalone-checks.yml" ] || fail "Run $RUN_ID is not the master build of commit $ARTIFACT_SHA (it is: $actual)."
+          # head_branch is only a name. This asks whether the commit is part of the branch master; no answer is a no.
+          on_master=$(gh api "repos/$REPO/compare/$ARTIFACT_SHA...refs/heads/master?per_page=1" --jq .status) || fail "GitHub did not say whether commit $ARTIFACT_SHA is on master, so nothing is deployed."
+          [[ "$on_master" =~ ^(ahead|identical)$ ]] || fail "Commit $ARTIFACT_SHA is not on master (compare: $on_master)."
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "**Build deployed:** commit \`$ARTIFACT_SHA\`, run $RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Download deployment artifacts
         uses: dawidd6/action-download-artifact@v14
         with:
           workflow: ci-standalone-checks.yml  # was sdap-ci.yml (retired by CICD-077); its release-build job publishes deployment-packages
-          run_id: ${{ needs.plan.outputs.artifact_run_id }}
-          # Blank run id: the latest COMPLETED push run on master that carries the artifact.
-          # branch must be empty when run_id is set (the action rejects both), hence the expression.
-          # workflow_conclusion 'completed' matches any finished run: the default 'success' would skip
-          # a master run whose release-build passed but an unrelated standalone job was red, and so
-          # silently pick an older build; search_artifacts then takes the first run that has one.
-          branch: ${{ needs.plan.outputs.artifact_run_id == '' && 'master' || '' }}
+          run_id: ${{ steps.build.outputs.run_id }}  # always set here: the check above stops the job otherwise
           event: push
           workflow_conclusion: completed
-          search_artifacts: true
           name: deployment-packages
           path: ./artifacts
           # 'error' is not a value of this input (fail | warn | ignore): it fell through to 'ignore',
@@ -382,11 +411,23 @@ jobs:
           if_no_artifact_found: fail
 
       - name: Azure Login (OIDC)
+        id: login
         uses: azure/login@v2
         with:
-          client-id: ${{ env.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.PROD_DEPLOY_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ env.AZURE_TENANT_ID }}
-          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+          subscription-id: ${{ vars.PROD_DEPLOY_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Explain a refused sign-in
+        if: failure() && steps.login.outcome == 'failure'
+        env:
+          PROD_CLIENT_ID: ${{ vars.PROD_DEPLOY_CLIENT_ID }}
+        run: |
+          if [ -z "$PROD_CLIENT_ID" ]; then
+            echo "::error::The variable PROD_DEPLOY_CLIENT_ID is not set in the 'production' environment, so this job tried to sign in as the shared app. Opening a deploy window does not help. Set the variable (docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md section 2.1)."
+          else
+            echo "::error::Azure refused the production deploy identity. If the message above is 'No subscriptions found', it has no role: no deploy window is open, or Azure has not applied it yet (a few minutes). The owner opens one with scripts/deploy/Open-ProdDeployWindow.ps1 (docs/procedures/production-release.md). Any other message is a sign-in problem, not the window."
+          fi
 
       - name: Deploy API to Production
         uses: azure/webapps-deploy@v2
@@ -453,25 +494,31 @@ jobs:
 
     steps:
       - name: Generate summary
+        env:
+          PROMOTION_PATH: ${{ needs.plan.outputs.promotion_path }}
+          ARTIFACT_RUN: ${{ needs.plan.outputs.artifact_run_id }}
+          DEV_RESULT: ${{ needs.deploy-dev.result || 'skipped' }}
+          STAGING_RESULT: ${{ needs.deploy-staging.result || 'skipped' }}
+          PROD_RESULT: ${{ needs.deploy-prod.result || 'skipped' }}
         run: |
           echo "## Environment Promotion Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Promotion Path:** ${{ needs.plan.outputs.promotion_path }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Artifact Run:** ${{ needs.plan.outputs.artifact_run_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Promotion Path:** ${PROMOTION_PATH}" >> $GITHUB_STEP_SUMMARY
+          echo "**Artifact Run:** ${ARTIFACT_RUN}" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Environment | Status | Protection |" >> $GITHUB_STEP_SUMMARY
           echo "|-------------|--------|------------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Dev | ${{ needs.deploy-dev.result || 'skipped' }} | None (auto-deploy) |" >> $GITHUB_STEP_SUMMARY
-          echo "| Staging | ${{ needs.deploy-staging.result || 'skipped' }} | None (auto after dev) |" >> $GITHUB_STEP_SUMMARY
-          echo "| Prod | ${{ needs.deploy-prod.result || 'skipped' }} | Required reviewers |" >> $GITHUB_STEP_SUMMARY
+          echo "| Dev | ${DEV_RESULT} | None (auto-deploy) |" >> $GITHUB_STEP_SUMMARY
+          echo "| Staging | ${STAGING_RESULT} | None (auto after dev) |" >> $GITHUB_STEP_SUMMARY
+          echo "| Prod | ${PROD_RESULT} | Deploy window (Azure) |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
 
           # Overall status
-          if [ "${{ needs.deploy-prod.result }}" = "success" ]; then
+          if [ "$PROD_RESULT" = "success" ]; then
             echo "**Result:** Production deployment completed successfully." >> $GITHUB_STEP_SUMMARY
-          elif [ "${{ needs.deploy-staging.result }}" = "success" ]; then
-            echo "**Result:** Staging deployment completed. Production requires manual approval." >> $GITHUB_STEP_SUMMARY
-          elif [ "${{ needs.deploy-dev.result }}" = "success" ]; then
+          elif [ "$STAGING_RESULT" = "success" ]; then
+            echo "**Result:** Staging deployment completed. Production requires an open deploy window." >> $GITHUB_STEP_SUMMARY
+          elif [ "$DEV_RESULT" = "success" ]; then
             echo "**Result:** Dev deployment completed." >> $GITHUB_STEP_SUMMARY
           else
             echo "**Result:** Deployment pipeline had failures. Check individual stages." >> $GITHUB_STEP_SUMMARY

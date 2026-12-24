@@ -321,7 +321,7 @@ function buildHelpText(config?: IFileValidationConfig): string {
     .map(e => e.replace('.', '').toUpperCase())
     .join(', ');
   const maxSize = config?.maxFileSizeBytes ?? DEFAULT_MAX_FILE_SIZE_BYTES;
-  return `Supported: ${extList} (max ${formatBytes(maxSize)} each)`;
+  return Number.isFinite(maxSize) ? `Supported: ${extList} (max ${formatBytes(maxSize)} each)` : `Supported: ${extList}`;
 }
 
 // ---------------------------------------------------------------------------

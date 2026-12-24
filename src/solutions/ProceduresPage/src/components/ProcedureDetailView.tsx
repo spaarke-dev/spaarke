@@ -170,6 +170,8 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
   const [names, setNames] = React.useState<Record<string, string>>({});
   const viewRef = React.useRef<ProcedureView | null>(null);
   const retryRef = React.useRef<(() => void) | null>(null);
+  // The open dialog's retry, apart from the page's: a page notice must never resend what was started in a dialog and then cancelled (#4590).
+  const dialogRetryRef = React.useRef<(() => void) | null>(null);
   // One ticket per reload: a reload that was overtaken by a later one is dropped (its state would overwrite the newer read).
   const reloadGuard = React.useRef(createLatestGuard());
   const mounted = React.useRef(true);
@@ -244,11 +246,16 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     };
   }, [view, lookups]);
 
-  const closeDialog = () => {
-    setDialog({ kind: 'none' });
+  const clearDialogAnswer = () => {
+    dialogRetryRef.current = null;
     setDialogNotice(null);
     setFieldErrors([]);
     setRowErrors([]);
+  };
+
+  const closeDialog = () => {
+    setDialog({ kind: 'none' });
+    clearDialogAnswer();
   };
 
   /** One failed write: the decision of `afterWriteFailure`, then the reload and what changed. */
@@ -273,14 +280,16 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     if (!mounted.current) return;
     // A reload that failed must not be reported as done: the notice then says so and offers Reload, not a resend of the write.
     const shown: Notice = afterReload({ ...decision.notice, lines }, reloaded);
-    retryRef.current = shown.retry ? (shown.retryLabel === RELOAD_LABEL ? () => void reload() : retry) : null;
+    const action = shown.retry ? (shown.retryLabel === RELOAD_LABEL ? () => void reload() : retry) : null;
     setFieldErrors(decision.fieldErrors);
     // Only the form dialogs show a notice; a confirmation (retire) closes and the notice shows on the page.
     const formDialog = dialog.kind === 'edit' || dialog.kind === 'addVersion' || dialog.kind === 'changeDates' || dialog.kind === 'upload' || dialog.kind === 'publish' || dialog.kind === 'importRates';
     if (decision.keepDialog && formDialog && !decision.readOnly) {
+      dialogRetryRef.current = action;
       setDialogNotice(shown);
     } else {
       closeDialog();
+      retryRef.current = action;
       setNotice(shown);
     }
   };
@@ -442,7 +451,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
     if (result.ok) {
       closeDialog();
       const after = await reload();
-      setNotice(publishResultNotice(result.value, after));
+      setNotice(publishResultNotice(result.value, after, viewRef.current?.type));
     } else {
       // Never a blind retry: an unknown outcome reloads and shows the state; Retry is offered only for a refusal made before anything
       // was written (a non-billing-admin 403), as afterWriteFailure decides.
@@ -548,9 +557,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
   };
 
   const openRatesDialog = (next: Dialog) => {
-    setDialogNotice(null);
-    setFieldErrors([]);
-    setRowErrors([]);
+    clearDialogAnswer();
     setDialog(next);
   };
 
@@ -623,8 +630,8 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
   const stale = load.kind === 'failed';
   const writeAccess = accessWhileStale(access, stale);
   const controls = procedureControls(writeAccess, view);
-  // The form dialogs' Retry sends the same submit again (set by `fail` only when afterWriteFailure offers Retry).
-  const dialogRetry = retryRef.current ? () => retryRef.current?.() : undefined;
+  // The form dialogs' Retry; the dialog submits what it holds now, dialogRetryAction (set by `fail` only when afterWriteFailure offers Retry).
+  const dialogRetry = dialogRetryRef.current ? () => dialogRetryRef.current?.() : undefined;
   // The version as last read, not as it was when the dialog opened.
   const publishCheck =
     dialog.kind === 'publish' ? publishRatesCheck(view, view.versions.find(v => v.id === dialog.version.id) ?? dialog.version) : NO_RATES_CHECK;
@@ -664,7 +671,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
           notice={notice}
           onDismiss={() => setNotice(null)}
           onOpenRules={view.ruleSetId ? () => void openRules() : undefined}
-          onRetry={retryRef.current ? () => retryRef.current?.() : undefined}
+          onRetry={!busy && retryRef.current ? () => retryRef.current?.() : undefined}
         />
       )}
 
@@ -734,6 +741,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         notice={dialogNotice}
         onRetry={dialogRetry}
         onClose={closeDialog}
+        onFileChosen={clearDialogAnswer}
         onUpload={f => dialog.kind === 'upload' && void upload(dialog.version, f)}
       />
       <RateImportModal
@@ -744,6 +752,7 @@ export const ProcedureDetailView: React.FC<ProcedureDetailViewProps> = ({
         notice={dialogNotice}
         onRetry={dialogRetry}
         onClose={closeDialog}
+        onFileChosen={clearDialogAnswer}
         onImport={(name, file) => dialog.kind === 'importRates' && void importRates(dialog.version, name, file)}
         onDownloadTemplate={() => void downloadTemplate()}
       />
