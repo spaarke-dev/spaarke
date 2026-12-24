@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated**: 2026-12-23
+> **Last Updated**: 2026-12-24
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target <= 10 KB.
 
@@ -10,52 +10,66 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5), through PR [#4566](https://github.com/spaarke-dev/spaarke/pull/4566) |
-| **Step** | All build tasks are done (001-003, 010-013, 020-030, 040-044). PR open; reviews requested 2026-12-23 (receipt confirmed in all four transcripts). Nothing is deployed. |
-| **Status** | GitHub head 0f06529fd1 (#4397 merged; uac-r2 AGREE on it) fails Arch Tests and so Router: `Choice` in UpdateRecordTool matched a new Services/Ai type name. Fixed locally: 67dd07eef2 (one-word rename), then c4917f8c21 merges master 062ad7bfae (#4578, no conflicts). NOT pushed: the combined version is under test (task bi174mj52; logs c49-*.log in $TEMP/r3full-0f0652). |
-| **Next Action** | (1) When c49-arch-routes and c49-mcp-records pass, push. Any new failure goes to uac-r2 first. (2) Send uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`) the head, the arch failure and the rename; it asked to see any other failure before the merge. (3) Order (release coordinator): whoever is ready first merges. If another PR lands before ours, run RouteAuthorizationGuardTests on the combination locally; if it passes and nothing conflicts, no new CI round. (4) Merge without asking on clean CI, Router pass included (owner rule 2026-12-23), pinned to the checked head; tell the owner and uac-r2 the merge commit. (5) Send the release coordinator (`local_3e41986c-c4c9-45e5-8384-395a824ad1c3`) the merge SHA and the DEV deploy request, with the deploy order (BFF before any rebuilt wizard bundle) and the DEV Redis sizing question (drafts up to about 42 MB, 4 h). (6) Live checks 019/039/049, then 080 and 090. |
+| **Task** | Three fixes in ONE new PR (owner, 2026-12-24: "Yes, fix them"): #4621 Chat loop, #4622 new-record lookup, #4623 same-name files. Branch `task/mcp-r3-live-check-fixes` from master. Live checks for 019/039/049 continue after it is on DEV. |
+| **Step** | Code and tests done; two adversarial reviews done and every finding fixed (one known limit: a Graph 5xx after the file was stored can leave a second stored copy). Before the merge of master 03ee285b00: server groups MCP records / documents / MCP / creation+ownership / communication 12,156 passed, client 651 + 108 passed. Still to do on the merged tree: ArchTests, publish size, CVE list. |
+| **Next Action** | (1) ArchTests (take turns), publish size against fresh master, CVE list; push. Commit hook needs prettier: put `/c/code_files/spaarke/node_modules/.bin` on PATH for the commit; never skip the hook. (2) Open the PR, bind it, send the diff to mcp-r2 and uac-r2; uac-r2 agrees on the exact head; tell the release coordinator BEFORE merging (shared client code republishes the Console; BFF first). (3) After the DEV deploy retest Chat, new-record lookup, same-name files. (4) Checks left: refusals (6 files, 12 MB, .zip), light theme, keyboard, ambiguous title, Assigned To change, Console update; large files (message the coordinator first); routing eval with the owner. (5) #4624, 080 docs, 090 wrap-up. |
 
-### Reviews requested (answer: AGREE or changes, on the head read)
+## How to run the live checks
+- The owner signed in (24 December) in the built-in browser. Console: `https://spaarkedev1.crm.dynamics.com/main.aspx?pagetype=webresource&webresourceName=sprk_spaarkeai` (inside the app; the bare web resource has no Xrm). Copilot: `https://copilot.cloud.microsoft/chat`, tab "tab-2"; Chat / Cowork switch is under the message box.
+- Test data: root `CLAUDE.md` section 6, "Test data on dev needs no approval" (own records, clearly marked, DEV only). Name everything `MCP R3 TEST ...`. Never choose "Always allow" in Copilot.
+- The upload tool cannot reach inside the app's inner frame: set the file with a DataTransfer on the wizard's `input[type=file]` whose accept has `.xlsx`.
+- Logs: PowerShell, `az monitor app-insights query --app 6a76b012-46d9-412f-b4ab-4905658a9559`, single-quoted KQL literals.
 
-| Session | Part | Message |
-|---|---|---|
-| uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a` | access control, ported gates, 4 h cached values | abfeb056 |
-| mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108` | AppOnlyTools, ledger, 48 MiB limit, widgets | 27162e5f |
-| ai-consolidation-r1 `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f` | pre-fill entry point and job | 7b194748 |
-| field-mapping-r1 `local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b` | shared create wizards | b6c34445 |
+## Results so far (2026-12-24)
+| Check | Result |
+|---|---|
+| Console matter, pre-fill from a DOCX | PASS. MAT-000126 (`dca62b2d-8edc-42b9-a23d-5864e7d3b683`), pre-fill 3.8 s, file saved and summarised. Practice Area stayed empty: DEV has no "Litigation" practice area. |
+| Console project, linked and pre-filled | PASS. PRJ-000051 (`eba133db-bc3a-4aae-adee-4ff13447404c`), pre-fill 3.4 s, N:N link 204, filed under MAT-000126 (`sprk_regardingrecordid`, `sprk_accessinheritance`), file saved. About 15 s from Finish to done. |
+| Copilot Chat, show matter | PASS (card right, dark theme). Routing: "Show matter MAT-000126 in Spaarke" picked `spaarke_find_records` once and `spaarke_show_record` once. |
+| Copilot Chat, create | **FAIL, 3 of 3.** After "Allow once" the server answers ok and the form shows for a few seconds; then Copilot asks to run `spaarke_create_record` again with a NEW idempotencyKey and hides the form. Cancel leaves an empty reply; a reload shows an empty reply. No record is created, one unused draft is left per try. |
+| Cowork, create from text | PASS. MAT-000127 (`8138ace8-4fc1-408a-9d65-a7bd99f8b0fb`), created once, creator = the owner, commit 1.8 s. Copilot says "press Create"; the button says "Finish". |
+| Cowork, update | PASS by id: card shows old and new, unticked change turns Save off, "Saved." and the row changed. |
+| Cowork, concurrent change | PASS. "The record changed; ask again.", Save off, the newer text kept. |
+| Cowork, assigned attorney | PASS. Copilot declines and offers Assigned To; no tool call. |
+| Cowork, project from a file | Record PASS: PRJ-000052 (`13b9bf86-4b0d-439c-9209-b672f88405e0`); the whole file arrived (36,856 bytes), pre-fill 4.4 s. File NOT saved: same name already used on PRJ-000051 (#4623). The AI title replaced the requested one (#4624). |
+| Cowork, update from a file | PASS on MAT-000127: file question unanswered keeps Save off; description and file saved (document `72bd9de7-dc67-4607-b906-61d17b88614e`), unticked title left alone. Found by number about 24 minutes after the create. |
+| Copilot Chat, update | **FAIL**, same loop as create. |
+| New record by number or title | **FAIL.** `record.not_found` 1.5 and 3 minutes after the create: `RecordToolSupport.ResolveAsync` looks only in the search index; an id is read directly and works. |
 
-### Review answers
-- mcp-r2: AGREE on 2ae95ce0c3. Settle #4242 (memory, concurrent large bodies) before any environment beyond DEV. Report the real 5-file/30 MB commit time (039). Test merge with contracts-r2 (47b2ac7756) conflicts in McpToolAuthorization.cs ModelCallableWrites and RouteAuthorizationGuardTests.Mcp.cs area list: keep both sides.
-- field-mapping-r1: AGREE on c4f21ed40c. Deploy condition (now in the PR text): BFF live before any rebuilt wizard bundle.
-- ai-consolidation-r1: CHANGES on 2ae95ce0c3, fixed locally (AI off = not configured). Send the new head to `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`; it re-checks that diff only. Its lock suggestion does not cover a redelivery with the same job id: say so. DEV checks: Console routes hold all uploads in memory (#4242); the widget stops polling at 55 s.
-- uac-r2: CHANGES at 2ae95ce0c3; create half fixed (04685f186d), K3 accepted. The caller path, link rights, the port and the 4 h proposal cache are accepted (the cache on condition of fix 2). Commit and PR wording stays neutral: say what the code does now.
-  - Fix 1 (done), `RecordUpdateService.ApplyAsync`: when the PATCH outcome is unknown (MayHaveLanded) or the PATCH throws, still run the after-write steps with CancellationToken.None, then return unknown or rethrow: `_restamp.AfterWriteAsync`, `_rootFiling.SecureAfterWriteAsync`, `AssignedAccessMaterializer.RunAfterWriteAsync`. Read 2026-12-23: all three work from the row's current state. Never PATCH again. Tests: status 0, 504 and a thrown PATCH, each with the row changed and unchanged. Chat path too if the frozen-bytes tests stay green; otherwise tell uac-r2 (it files privately, no public issue).
-  - Fix 2 (done), `GetRecordDraftTool.RunAsync`: for Kind == Update, decide Read on the record as the caller (`RecordToolSupport.ResolveAsync` with `CallerRecordAccessProbe`, as `GetRecordCardTool`) before the body or file lookups; no Read = NotFound, cannot answer = Unavailable. Correct the GetRecordDraftTool text in `RouteAuthorizationGuardTests.Mcp.RecordsCreate.cs`. Test: Read lost after staging gives no record value.
-  - Small (done): pass the caller's oid as grantorOid on the Copilot path (null today).
-- CI at c4f21ed40c: 11 compile failures (harness in tests/integration/Shared, moved) and client lint (stale suppressions, pruned): fixed locally.
-- The complete run must name every test project, and CI must be clean at the pushed head.
+**Chat loop, corrected (see the comment on #4621):** mcp-r2 saw run_playbook ask, run once and not loop on 2026-12-10, so permission + window alone does not explain it. The older reasoning follows.
 
-### Checks (2026-12-23)
-- 20c90e683d: ArchTests 3,673 passed; MCP/record/email-document/writer-only tests 16,590 passed, 8 skipped; conformance passed; widgets 202 + 108 passed; size 43.61 to 43.78 MB; no vulnerable packages.
-- ea2aef2ea2 fixes a Save whose Dataverse answer is lost (was "nothing was saved", now outcome unknown). On 2ae95ce0c3: 1,501 MCP/record tests and 312 guards passed; the full suites were not repeated.
+**Chat loop, first reasoning:** `spaarke_run_playbook` (write + window) and `spaarke_create_task` (write, no window) ran in Chat with NO permission request and did not loop (the account probably has them on "Always allow"; not confirmed). The loop was seen only after "Allow once" on a tool that opens a window. Best explanation: Copilot Chat replays the turn after "Allow once" when the tool opens a window. Not proven: the direct test is "Always allow" on one of our two tools (owner's account setting). Marking the two tools read-only, as `spaarke_compose_email` is, would remove the request: a looser control, owner decides.
 
-### Deploy route (changed 2026-12-23)
-- `docs/procedures/release-coordination.md`: only the release coordinator (`local_3e41986c-c4c9-45e5-8384-395a824ad1c3`) deploys DEV, and only from master. It does not need the owner's go for DEV. The older per-SHA goes for 412bcb7c7b and 7d1f79547d are superseded.
+**One unexplained save:** 2026-12-24T16:36:34Z, `spaarke_save_record_changes` on MAT-000127 (description). Checked: (a) the owner thought completing a decision may have done it; it does not fit, because the write came through the record card's own save tool, no server code for decisions writes a matter description, and no decision call is logged between 16:20Z and 16:45Z; (b) this session's only click in that window was Approve at 16:36:25Z, then waits; (c) in the code only the Save button's onClick sends it; one repeat did not save. The audit shows the owner's account, which this session's browser also uses, so it cannot tell who pressed. Still unexplained: watch for it in the next checks.
 
-### After the deploys
-- Live checks per POML 019/039/049: tool list, Copilot Chat and Cowork end to end, routing eval by hand, NFR-01 30 s with a 30 MB 5-file commit (039), 20-page pre-fill timing, #4242 memory. Ask whether DEV Redis is sized for drafts (up to ~42 MB each, 4 h).
-- 080 docs (main session, touches `.claude/`; include 043's reason codes), then 090 wrap-up (fix project CLAUDE.md section 2: the `Mcp.Records.cs` ledger is now split into partials).
+Other test records: task `91d3d155-58b8-41eb-89e4-1c6116bee677` on MAT-000126, one Document Summary run `44ebdb07-...`.
+Issues filed: #4621 Chat loop, #4622 new-record lookup, #4623 same file name, #4624 usability.
+Cowork file attach: use the FIRST `input[type=file]` (`upload-file-button`), before opening the + menu; the labelled one leaves "Remove attachments to send".
+Browser: set the viewport to 1280x900 first; at the pane's own size clicks inside the window do not land.
 
-### Open
-- Issues: #4242, #4250, #4251, #4258, #4270, #4272 (pre-fill re-runs and overwrites edits), #4273, #4274, #4275. gh `project` scope for Board #2.
-- Gotcha: widgets compiling UIC sources must build in a clean checkout with only the widget's own npm install. Measure publish size in fresh worktrees with no widget pages built on either side.
+## Other findings to file
+- The matter lookup in the wizard searches and shows the matter NUMBER only (`Quick Find Active Matters`, `Matter Lookup View` on DEV): a view setting, not our code.
+- The bare Console page cannot get a BFF token on a first visit (silent sign-in times out, pop-up blocked); inside the app it works.
 
-## Blockers
+## Open owner questions
+- Keep DEV's cache (Redis) size for the large-file test? Issue #4586; recommendation: keep.
 
-Reviews, CI, and #4397 landing first.
+## Coordination
+- Release coordinator `local_3e41986c-c4c9-45e5-8384-395a824ad1c3`: tell it before the large file set, before merging anything that touches `src/solutions/SpaarkeAi` or `src/client/shared`, and send it the test result, good or bad. No heavy load (owner's NDA test).
+- mcp-r2 `local_78d748ef-bf3a-4c12-8666-8435eaf67108`: owns `Api/Mcp/**` until its 090; wants the real 30 MB commit time; #4242 before any environment beyond DEV.
+- uac-r2 `local_94feedd9-4df1-43b0-b64b-8f530ca3626a`: reviews caller-path changes. Keep commit and PR wording neutral. ai-consolidation-r1 `local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`: Services/Workspace and Services/Records/Jobs.
+- One local ArchTests run at a time on this PC (system monitor).
+
+## After the checks
+- Large set (30 MB in 5 files, 30 s limit), 20-page pre-fill timing, #4242 memory, widget polling stop at 55 s, routing eval with the owner.
+- Client fixes: #4588 with #4272 (before customers use this).
+- 080 docs (main session, touches `.claude/`; include 043's reason codes), then 090 wrap-up (`/test-diet`; project CLAUDE.md section 2 names the old single `Mcp.Records.cs` ledger).
+- Open issues: #4242, #4250, #4251, #4258, #4270, #4272, #4273, #4274, #4275, #4586, #4588. gh `project` scope for Board #2.
+
+## Gotchas
+- PR 4566 is merged: new code goes on a new branch from fresh `origin/master`. This branch has master merged in as of 2026-12-24 and carries project notes only.
+- Widgets that compile UIC sources must build in a clean checkout with only the widget's own npm install.
 
 ---
-
-## Quick Reference
 
 - **Project**: spaarkeai-mcp-bff-api-r3 - `CLAUDE.md` - `tasks/TASK-INDEX.md`

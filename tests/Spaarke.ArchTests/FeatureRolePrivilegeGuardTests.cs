@@ -2548,18 +2548,15 @@ public class FeatureRolePrivilegeGuardTests
     /// G5 (the Billing Administrator's Procedure grants from ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff, raised against
     /// 1.3.7.0) is carried by 1.3.8.0 (Create, Read and Write on sprk_procedure and Read on sprk_procedureversion, all Global) and left the
     /// list. NOTIFICATIONOUTBOX-4177 (#4177: Basic User's Read on sprk_notificationoutbox at Basic), raised against 1.3.9.0, is carried by
-    /// 1.4.0.0 with NOTIFICATIONOUTBOX-4168 and left the list. Pending now, both raised against 1.4.0.1 and waiting for the next release:
-    /// CR2-AGENTPROFILE (specialist-legal-agents-contracts-r2 task 040, owner 2026-12-07 "User/Basic"): Core User and Basic User Read on
-    /// sprk_agentprofile and sprk_agentprofileversion at Basic (first raised against 1.3.8.0; 1.3.8.0 through 1.4.0.1 were all cut from
-    /// master before that branch merged); the first release that ships the two tables carries it in both roles' present lists. ISS-084
-    /// (#4466): the Billing Administrator's Create on the three rate card tables at Basic. Core User's Read on the Procedure tables is NOT
+    /// 1.4.0.0 with NOTIFICATIONOUTBOX-4168 and left the list. CR2-AGENTPROFILE
+    /// (specialist-legal-agents-contracts-r2 task 040, owner 2026-12-07 "User/Basic": Core User and Basic User Read on sprk_agentprofile and
+    /// sprk_agentprofileversion at Basic) and ISS-084 (#4466: the Billing Administrator's Create on the three rate card tables at Basic), both
+    /// raised against 1.4.0.1, are carried by 1.5.0.0 and left the list. None now. Core User's Read on the Procedure tables is NOT
     /// in the role source and not in the expectations (uac-r2 e0d6279d0a, option A): Deploy-EbillingBillingAdminRole.ps1 applies it per
     /// environment after every release import.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
-            ["CR2-AGENTPROFILE"] = new Version(1, 4, 0, 1),
-            ["ISS-084"] = new Version(1, 4, 0, 1),
         };
 
     /// <summary>One expectations file: its version and its roles.</summary>

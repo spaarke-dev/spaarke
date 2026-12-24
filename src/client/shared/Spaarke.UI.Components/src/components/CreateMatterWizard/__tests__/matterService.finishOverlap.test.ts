@@ -16,7 +16,14 @@ import type { IComposedEmail } from '../../EmailComposer/composeOnlySend';
 import type { ICreateMatterFormState } from '../formTypes';
 import type { IUploadedFile } from '../wizardTypes';
 import type { IDataService } from '../../../types/serviceInterfaces';
-import { finishBff, finishFile, finishRoutes, heldFetch, settle } from '../../../__tests__/helpers/heldFetch';
+import {
+  finishBff,
+  finishFile,
+  finishRoutes,
+  heldFetch,
+  settle,
+  uploadName,
+} from '../../../__tests__/helpers/heldFetch';
 
 const BFF = 'https://bff.example.test';
 const MATTER_ID = '0b5c1a2e-0000-4000-8000-00000000a001';
@@ -140,7 +147,7 @@ describe('MatterService Finish overlaps its steps (bff-performance-r1 FR-03)', (
     });
     await settle();
     for (const name of ['c.pdf', 'b.pdf', 'a.pdf']) {
-      http.release(url => url.endsWith(`/${name}`));
+      http.release(url => finishRoutes.upload(url) && uploadName(url) === name);
       await settle();
     }
     http.hold(() => false);
