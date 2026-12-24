@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
@@ -22,7 +23,8 @@ namespace Spaarke.Dataverse.Invariants;
 /// loaded, not readable, not proven readable or read from different versions is undecided, and the row is refused.</para>
 /// <para><b>One bad rule costs one column.</b> A target a load may not fill is left out with its reason before the values are proposed,
 /// so no later rule refuses the row for it.</para>
-/// <para><b>One version.</b> The source, its stamps and its level carry the same row version where they are loaded.</para>
+/// <para><b>One version.</b> The source, and the stamps and the level the row takes from it, carry the same row version. What is loaded
+/// about the source and the row does not use is not compared.</para>
 /// <para><b>Facts are asked before any derivation</b>, about the source of the row as handed in. When a derivation changes which record
 /// that is, nothing was loaded for the new one, and the row is undecided.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: Repair's mapping step, whose decisions are the shared members this
@@ -40,8 +42,6 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
     private const string IdColumn = RecordColumnSets.RegardingPairIdColumn;
 
-    private const string LevelColumn = RecordColumnSets.AccessPermissionColumn;
-
     /// <summary>The tables a pair may name that own nothing and are no fault: a load maps nothing from them.</summary>
     private static readonly FrozenSet<string> PartyTables =
         new[] { "contact", "sprk_organization" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -57,6 +57,10 @@ internal sealed class FieldMappingFromFilingParentJudgment
     private readonly string _table;
     private readonly OwnerJudgment _owner;
     private readonly bool _holdsPair;
+    private readonly InheritedAccessPermissionJudgment _level;
+
+    /// <summary>The stamp rule of a stamped table; null for a document, which carries no stamp.</summary>
+    private readonly CoreAncestorStampJudgment? _stamps;
 
     /// <summary>What decides the filing of a stamped table; empty for a document.</summary>
     private readonly IReadOnlyList<string> _filing;
@@ -65,6 +69,10 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
     /// <summary>The derivation as the registry knows it, to ask what it may propose. Made when first asked: it holds a judgment too.</summary>
     private readonly Lazy<IRowDerivation> _proposer;
+
+    /// <summary>The registry's answer about each rule target, asked once: it depends on the table and the column only. Rows are judged at
+    /// the same time.</summary>
+    private readonly ConcurrentDictionary<string, string?> _refusals = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The columns no rule fills on a load, whatever the row. What the registry refuses from this derivation is added per
     /// rule target.</summary>
@@ -82,9 +90,11 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
         _owner = new OwnerJudgment(_table);
         _holdsPair = RecordColumnSets.R1RegardingPairTables.Contains(_table);
-        _filing = RecordColumnSets.R1CoreAncestorColumns.TryGetValue(_table, out var stamps)
-            ? new CoreAncestorStampJudgment(_table, stamps).FilingColumns
-            : [];
+        _level = new InheritedAccessPermissionJudgment(_table);
+        _stamps = RecordColumnSets.R1CoreAncestorColumns.TryGetValue(_table, out var stamps)
+            ? new CoreAncestorStampJudgment(_table, stamps)
+            : null;
+        _filing = _stamps?.FilingColumns ?? [];
         _parties = CoreAncestorTaxonomy.PartyRegardingColumns.TryGetValue(_table, out var parties)
             ? parties.Select(p => p.Column).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
             : FrozenSet<string>.Empty;
@@ -143,7 +153,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             return unread!;
         }
 
-        if (FindSource(filed, refs, out var source) is { } settled)
+        if (FindSource(row, filed, refs, out var source) is { } settled)
         {
             return settled;
         }
@@ -158,7 +168,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             return unowned;
         }
 
-        return ReadSource(filed, source, plan, refs, out var read) is { } unusable
+        return ReadSource(row, filed, source, plan, refs, out var read) is { } unusable
             ? unusable
             : Apply(row, context, refs, filed, source, plan, read, rowOwner);
     }
@@ -175,6 +185,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
             return null;
         }
 
+        var merged = Merge(row);
         var pair = default(RegardingPair);
         if (_holdsPair)
         {
@@ -190,12 +201,23 @@ internal sealed class FieldMappingFromFilingParentJudgment
                 return null;
             }
 
+            if (!RegardingPair.TryIdText(id, out var text))
+            {
+                unread = Undecided(IdColumn, $"'{IdColumn}' is not text");
+                return null;
+            }
+
+            if (merged.Contains(IdColumn))
+            {
+                merged[IdColumn] = text;
+            }
+
             pair = RegardingPair.Of(type, id);
         }
 
-        var merged = Merge(row);
-
-        // The stamps of a row filed under an intermediate are copies of that record's root, not filings of their own.
+        // A row filed under an intermediate is mapped from that record. Every core-ancestor lookup is dropped from its parents, whoever set
+        // it: the stamp derivation, the stored row, or the load itself on a row that also names the core record. The stamp rule (row 4)
+        // judges that such a lookup is the intermediate's root, and refuses the row when it is not.
         var copies = CoreAncestorTaxonomy.ClassifyStampSource(_table, merged, _parties).Kind == StampSourceKind.Source
             ? CoreAncestorTaxonomy.CoreAncestorLookups.Select(l => l.LookupAttribute).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : [];
@@ -226,7 +248,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
         MappingSourcePrecedence.Decide(null, null, filed.Row.Attributes, filed.Parents, type);
 
     /// <summary>The row's one source; or the outcome when there is none to map from.</summary>
-    private FilingParentFill? FindSource(Filed filed, IReferenceSnapshot refs, out MappingSourceRecord source)
+    private FilingParentFill? FindSource(InvariantRow row, Filed filed, IReferenceSnapshot refs, out MappingSourceRecord source)
     {
         source = default;
         RecordTypeAnswer? type = null;
@@ -244,7 +266,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
         switch (answer.Kind)
         {
             case MappingSourceAnswerKind.None:
-                return FilingParentFill.Nothing(LoadedMappingReason.NoParent);
+                return ThreadOf(row) ?? FilingParentFill.Nothing(LoadedMappingReason.NoParent);
             case MappingSourceAnswerKind.Unclear:
                 return FilingParentFill.Nothing(LoadedMappingReason.SourceUnclear);
             case MappingSourceAnswerKind.RegardingPair or MappingSourceAnswerKind.TypedParent when answer.Source is { } found:
@@ -265,6 +287,22 @@ internal sealed class FieldMappingFromFilingParentJudgment
             : FilingParentFill.Refused(FilingParentFillState.NotAFilingSource, TypeColumn,
                 $"The regarding type ('{TypeColumn}') of this {_table} names a kind of record a {_table} is not filed under, so nothing says "
                 + "which record its values come from. It is not written; name the record it is filed under.", source);
+    }
+
+    /// <summary>The outcome of a message nothing but a thread files, or whose thread was not read; null when it is in no thread. A load
+    /// cannot ask what a thread gives, so this is not told, which is not the same as filed under nothing. The owner rules refuse such a row
+    /// first (<see cref="OwnerCheck.UndecidedCode"/>).</summary>
+    private FilingParentFill? ThreadOf(InvariantRow row)
+    {
+        if (_owner.ThreadColumn is not { } column)
+        {
+            return null;
+        }
+
+        var isRead = InheritedAccessPermissionJudgment.TryMerge(row, column, out var thread);
+        return isRead && thread is null
+            ? null
+            : Undecided(column, isRead ? $"it belongs to a thread ('{column}')" : $"the stored value of '{column}' was not read");
     }
 
     /// <summary>The rules from the source's table; or the outcome when there are none, or they could not be told.</summary>
@@ -301,13 +339,13 @@ internal sealed class FieldMappingFromFilingParentJudgment
             : null;
     }
 
-    /// <summary>Whether the source's metadata holds the columns its table is known to have that decide who sees it: without them a
-    /// Secure or Restricted source would read as an open one.</summary>
+    /// <summary>Whether the source's metadata holds the columns that decide who sees a record of its table: the Secure flag of a secure
+    /// root, and the Access Permission of a table that has one. Nothing is mapped from a source without them.</summary>
     private static bool DescribesItsAccess(MappingPlan plan) =>
         plan.SourceColumns.Count > 0
         && (!SecureRoots.Contains(plan.SourceTable!) || plan.SourceColumns.ContainsKey(RecordColumnSets.SecureFlagColumn))
         && ((!SecureRoots.Contains(plan.SourceTable!) && !RecordFilingLookups.ByTable.ContainsKey(plan.SourceTable!))
-            || plan.SourceColumns.ContainsKey(LevelColumn));
+            || plan.SourceColumns.ContainsKey(RecordColumnSets.AccessPermissionColumn));
 
     // ── Whose values may be copied ────────────────────────────────────────────────────────────────────────────────────
 
@@ -337,7 +375,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
     /// <summary>The source as read, every column the rules need of it proven readable and from one version; or the refusal.</summary>
     private FilingParentFill? ReadSource(
-        Filed filed, MappingSourceRecord source, MappingPlan plan, IReferenceSnapshot refs, out MappingParent read)
+        InvariantRow row, Filed filed, MappingSourceRecord source, MappingPlan plan, IReferenceSnapshot refs, out MappingParent read)
     {
         read = MappingParent.Undetermined;
         var copyable = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns);
@@ -354,14 +392,14 @@ internal sealed class FieldMappingFromFilingParentJudgment
             return Undecided(null, $"the {source.Table} it is filed under was not loaded", source);
         }
 
-        if (!IsOneRead(filed, source, found.RowVersion, refs))
+        if (!IsOneRead(row, source, found.RowVersion, refs))
         {
             return Undecided(null, $"the {source.Table} it is filed under was not read from one version of that record", source);
         }
 
         var needed = columns
             .Concat(MappingSourceCopyRule.SourceColumns(SecureRoots.Contains(source.Table)))
-            .Concat(plan.SourceColumns.ContainsKey(LevelColumn) ? [LevelColumn] : []);
+            .Concat(plan.SourceColumns.ContainsKey(RecordColumnSets.AccessPermissionColumn) ? [RecordColumnSets.AccessPermissionColumn] : []);
         if (needed.FirstOrDefault(column => !found.IsReadable(column)) is { } unproven)
         {
             return Undecided(null, $"the column '{unproven}' of the {source.Table} it is filed under is not proven readable", source);
@@ -371,8 +409,12 @@ internal sealed class FieldMappingFromFilingParentJudgment
         return null;
     }
 
-    /// <summary>Whether the source's stamps and its level, where they were loaded, come from <paramref name="version"/> of it.</summary>
-    private static bool IsOneRead(Filed filed, MappingSourceRecord source, string? version, IReferenceSnapshot refs)
+    /// <summary>Whether the level and the stamps the row takes from the source, as their own rules find them, come from
+    /// <paramref name="version"/> of it. One that states no version does not.</summary>
+    /// <remarks>The stamps are a second barrier. Every table a stamp is copied from is a filing parent of the row, so the level rule
+    /// compares the two first and refuses the row (<see cref="InheritedAccessPermissionCheck.UndecidedCode"/>). It is kept for
+    /// <see cref="FieldMappingFromFilingParentDerivation.PlanFor"/>, which runs without that rule.</remarks>
+    private bool IsOneRead(InvariantRow row, MappingSourceRecord source, string? version, IReferenceSnapshot refs)
     {
         if (string.IsNullOrWhiteSpace(version))
         {
@@ -381,14 +423,10 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
         bool Same(bool isLoaded, string? other) => !isLoaded || string.Equals(version, other, StringComparison.Ordinal);
 
-        var stamps = refs.Lookup(CoreAncestorStampCheck.IntermediateRow, CoreAncestorStampCheck.IntermediateKey(source.Table, source.RecordId));
-        var level = refs.Lookup(InheritedPermission.Fact, InheritedPermissionKey.OfRecord(source.Table, source.RecordId));
-        var pairLevel = filed.Pair.Shape == RegardingPairShape.Whole
-            ? refs.Lookup(InheritedPermission.Fact, InheritedPermissionKey.OfPair(filed.Pair.TypeId, filed.Pair.RecordId))
-            : FactLookup<InheritedPermission>.NotLoaded;
-        return Same(stamps.IsLoaded, stamps.TryGetValue(out var row) ? row.RowVersion : null)
-               && Same(level.IsLoaded, level.TryGetValue(out var given) ? given.RowVersion : null)
-               && Same(pairLevel.IsLoaded, pairLevel.TryGetValue(out var paired) ? paired.RowVersion : null);
+        var level = _level.AnswerFrom(row, source.Table, source.RecordId, refs);
+        var stamps = _stamps?.AnswerFrom(row, source.Table, source.RecordId, refs) ?? FactLookup<CoreAncestorRowDerivation>.NotLoaded;
+        return Same(level.IsLoaded, level.TryGetValue(out var given) ? given.RowVersion : null)
+               && Same(stamps.IsLoaded, stamps.TryGetValue(out var root) ? root.RowVersion : null);
     }
 
     // ── Applying the rules ────────────────────────────────────────────────────────────────────────────────────────────
@@ -416,18 +454,20 @@ internal sealed class FieldMappingFromFilingParentJudgment
                 + "it and the row is not written; load the row again when both agree.", source);
         }
 
-        var access = MappingSourceAccessRule.AccessOf(plan.SourceColumns.ContainsKey(LevelColumn), read.Row);
-        var levelIsKnown = InheritedAccessPermissionJudgment.TryMerge(row, LevelColumn, out var level);
+        var access = MappingSourceAccessRule.AccessOf(plan.SourceColumns.ContainsKey(RecordColumnSets.AccessPermissionColumn), read.Row);
+        var levelIsKnown = InheritedAccessPermissionJudgment.TryMerge(row, RecordColumnSets.AccessPermissionColumn, out var level);
         var isRestricted = level is OptionSetValue { Value: AccessPermissionLevels.Restricted };
         var mayCopy = MappingSourceAccessRule.MayCopyInto(access, isRestricted);
         if (!mayCopy && access == MappingSourceAccess.Unreadable)
         {
-            return Undecided(LevelColumn, $"the Access Permission of the {source.Table} it is filed under is no known level", source);
+            return Undecided(RecordColumnSets.AccessPermissionColumn,
+                $"the Access Permission of the {source.Table} it is filed under is no known level", source);
         }
 
         if (!mayCopy && !levelIsKnown)
         {
-            return Undecided(LevelColumn, $"the stored value of '{LevelColumn}' was not read", source);
+            return Undecided(RecordColumnSets.AccessPermissionColumn,
+                $"the stored value of '{RecordColumnSets.AccessPermissionColumn}' was not read", source);
         }
 
         var isNew = row.Operation.Kind == InvariantOperationKind.Create;
@@ -465,16 +505,25 @@ internal sealed class FieldMappingFromFilingParentJudgment
             : WithoutWhatChangesTheRow(row, filed, source, result);
     }
 
-    /// <summary>The rule targets a load leaves alone on this row, each with its reason. On an Update the environment's
-    /// access-conferring columns and every assigned column are among them, except an empty one <paramref name="refill"/> allows.</summary>
+    /// <summary>The rule targets a load leaves alone on this row, each with its reason. What the source supplies is first, read from the
+    /// row as handed in, so both readings of the row agree. On an Update the environment's access-conferring columns and every assigned
+    /// column are among them, except an empty one <paramref name="refill"/> allows.</summary>
     private Dictionary<string, string> ColumnsALoadNeverFills(InvariantRow row, MappingPlan plan, SameBatchRefill? refill)
     {
         var never = new Dictionary<string, string>(_neverFilled, StringComparer.OrdinalIgnoreCase);
         var isUpdate = row.Operation.Kind == InvariantOperationKind.Update;
+        var handed = OwnerJudgment.AsHandedIn(row);
         foreach (var target in plan.Rules.Select(r => r.TargetField).Where(t => !string.IsNullOrEmpty(t)))
         {
+            // A value the shared rules read as none, a reference by alternate key, is still the source's.
+            if (InheritedAccessPermissionJudgment.Supplies(handed, target) || handed.SuppliedColumns?.Contains(target) == true)
+            {
+                never[target] = LoadedMappingReason.SuppliedBySource;
+                continue;
+            }
+
             // The registry's own judgment of a derived column, so a rule onto one it refuses costs that column and not the row.
-            if (RecordInvariantRegistry.RefusalOfProposing(_proposer.Value, _table, target) is { } refused)
+            if (_refusals.GetOrAdd(target, column => RecordInvariantRegistry.RefusalOfProposing(_proposer.Value, _table, column)) is { } refused)
             {
                 never.TryAdd(target, refused == ColumnSupplyCheck.NotFromDerivationCode
                     ? LoadedMappingReason.SuppliedElsewhere
@@ -499,7 +548,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
             // A party on an Update that names no filing would have the stamp rules judge a filing the load did not touch.
             if (_parties.Contains(target)
-                && !_filing.Any(column => InheritedAccessPermissionJudgment.Supplies(OwnerJudgment.AsHandedIn(row), column)))
+                && !_filing.Any(column => InheritedAccessPermissionJudgment.Supplies(handed, column)))
             {
                 never.TryAdd(target, LoadedMappingReason.DecidesFiling);
             }

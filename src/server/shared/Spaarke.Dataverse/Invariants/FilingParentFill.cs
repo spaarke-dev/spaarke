@@ -82,6 +82,9 @@ public static class LoadedMappingReason
     /// <summary>No active profile maps from the source's table, or it has no active rule.</summary>
     public const string NoRules = "loaded_mapping.no_rules";
 
+    /// <summary>The source supplies the column, by a value or by its declaration (<see cref="InvariantRow.SuppliedColumns"/>).</summary>
+    public const string SuppliedBySource = "loaded_mapping.supplied_by_source";
+
     /// <summary>Another writer supplies the column (<see cref="RecordColumnSupply"/>).</summary>
     public const string SuppliedElsewhere = "loaded_mapping.supplied_elsewhere";
 

@@ -20,7 +20,8 @@ public class FieldMappingParityWithRepairTests
     /// <param name="Values">The parent's columns.</param>
     /// <param name="Rules">The rules.</param>
     /// <param name="Expected">What both fill.</param>
-    /// <param name="OnlyTheLoad">What the load fills and Repair does not: the assigned people and firms.</param>
+    /// <param name="OnlyTheLoad">What the load fills and Repair does not: the assigned people and firms. That a create fills the same is
+    /// <c>RecordCreationServiceMappingSeamTests.LoadParity_AnAssignedColumn_IsFilledAlikeByACreateAndALoad</c>.</param>
     public sealed record Case(
         string Name,
         (string Column, object Value)[] Values,
@@ -172,6 +173,64 @@ public class FieldMappingParityWithRepairTests
         Mapped(repair, "sprk_x").Should().BeNull();
         decision.Code.Should().BeNull();
         decision.DerivedValues.Should().NotContainKey("sprk_x");
+    }
+
+    [Fact]
+    public async Task ACommunicationUnderAMatter_IsMappedAlikeByBoth()
+    {
+        FieldMappingRuleEntity[] rules =
+        [
+            Copy("sprk_clientname", "sprk_x"), Expression(MappingTypeTemplate, "For {sprk_clientname}", "sprk_y"),
+            Copy("sprk_person", "sprk_assignedtoexternal", FieldTypeLookup), Copy("sprk_clientname", "sprk_accesspermission"),
+        ];
+        var repair = new RepairWorld();
+        repair.Map(Matter, Message, rules);
+        repair.Directory.Row(Matter, RepairWorld.Matter)["sprk_person"] = Ref("contact", PersonId);
+        await repair.RepairAsync(Message, repair.UnderTheMatter(Message));
+
+        var load = new FieldMappingFixture { Rules = [.. rules] };
+        load.Parent["sprk_clientname"] = RepairWorld.MatterClient;
+        load.Parent["sprk_person"] = Ref("contact", PersonId);
+        var decision = await load.Decide(NewUnderTheMatter(Message));
+
+        decision.Code.Should().BeNull(decision.Reason);
+        Mapped(repair, "sprk_x").Should().Be(RepairWorld.MatterClient);
+        foreach (var column in new[] { "sprk_x", "sprk_y", "sprk_assignedtoexternal" })
+            Mapped(repair, column).Should().NotBeNull(column).And.Be(decision.DerivedValues[column]);
+        Mapped(repair, "sprk_accesspermission").Should().BeNull();
+        load.Target("sprk_accesspermission").State.Should().NotBe(MappedTargetState.Filled);
+    }
+
+    /// <summary>A pair that names a person: nothing is mapped from the person by either.</summary>
+    [Fact]
+    public async Task ARowWhosePairNamesAPerson_IsMappedByNeither()
+    {
+        var rule = Copy("fullname", "sprk_x");
+        var repair = new RepairWorld();
+        repair.Map("contact", Event, rule);
+        repair.Directory.WithRecord("sprk_recordtype_ref", PartyType, null,
+            extra: new Dictionary<string, object> { ["sprk_recordlogicalname"] = "contact" });
+        repair.Directory.WithRecord("contact", PersonId, Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.ChildBu,
+            extra: new Dictionary<string, object> { ["fullname"] = "A person" });
+        var outcome = await repair.RepairAsync(Event, repair.RowOf(
+            Event, Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.ChildBu, new Dictionary<string, object>
+            {
+                ["ownerid"] = Ref("systemuser", RepairWorld.PersonInChild),
+                [RecordColumnSets.RegardingPairTypeColumn] = Ref("sprk_recordtype_ref", PartyType),
+                [RecordColumnSets.RegardingPairIdColumn] = PersonId.ToString("D"),
+                ["sprk_regardingcontact"] = Ref("contact", PersonId),
+            }));
+
+        var load = new FieldMappingFixture { Parent = new Entity("contact", PersonId) { ["fullname"] = "A person" }, Rules = [rule] };
+        var decision = await load.Decide(New(Event,
+            (RecordColumnSets.RegardingPairTypeColumn, Ref("sprk_recordtype_ref", PartyType)),
+            (RecordColumnSets.RegardingPairIdColumn, PersonId.ToString("D")), ("sprk_regardingcontact", Ref("contact", PersonId))));
+
+        Mapped(repair, "sprk_x").Should().BeNull();
+        outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping).Which.State.Should().Be(RecordRepairFieldState.Skipped);
+        decision.Code.Should().BeNull(decision.Reason);
+        decision.DerivedValues.Should().NotContainKey("sprk_x");
+        load.Outcome!.Reason.Should().Be(LoadedMappingReason.PairNamesAParty);
     }
 
     /// <summary>The differences on a document: a load never fills a link of the document's, nor marks an ordinary document as an

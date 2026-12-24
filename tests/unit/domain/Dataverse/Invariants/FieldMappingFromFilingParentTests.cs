@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
@@ -90,6 +91,44 @@ public class FieldMappingFromFilingParentTests
         world.Target("sprk_clientname").State.Should().Be(MappedTargetState.AlreadyPresent);
     }
 
+    /// <summary>A reference by alternate key is a value the file gives, on a new row and where a load may fill the column of a stored
+    /// one.</summary>
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AFilesPersonNamedByKey_Stays_WhenTheParentNamesAnother(string table)
+    {
+        var column = AssignedColumn(table);
+        var world = Unreleased(WithAnAttorney(table));
+        foreach (var row in new Func<EntityReference, InvariantRow>[]
+                 {
+                     person => NewUnderTheMatter(table, (column, person)),
+                     person => OfThisBatch(StoredUnderTheMatter(table, [(column, person)])),
+                 })
+        {
+            var person = new EntityReference("contact", "emailaddress1", "someone@example.com");
+            person.Id.Should().BeEmpty("premise");
+
+            var decision = await world.Decide(row(person));
+
+            decision.Code.Should().BeNull(decision.Reason);
+            decision.DerivedValues.Should().NotContainKey(column).And.ContainKey("sprk_clientname");
+            world.Target(column).Should().Be(
+                new MappedTargetOutcome(column, MappedTargetState.LeftOut, LoadedMappingReason.SuppliedBySource));
+        }
+    }
+
+    [Fact]
+    public async Task AColumnTheSourceDeclares_IsLeftOut_AlsoWhenTheRowHoldsNoValue()
+    {
+        var world = WithAnAttorney();
+
+        var decision = await world.Decide(NewUnderTheMatter(Event) with { SuppliedColumns = new[] { "SPRK_ClientName" }.ToFrozenSet() });
+
+        decision.Code.Should().BeNull(decision.Reason);
+        decision.DerivedValues.Should().NotContainKey("sprk_clientname").And.ContainKey(Attorney);
+        world.Target("sprk_clientname").Reason.Should().Be(LoadedMappingReason.SuppliedBySource);
+    }
+
     [Theory]
     [MemberData(nameof(PairTables))]
     public async Task ARowThatNamesItsMatterByThePairOnly_IsMappedFromThatMatter(string table)
@@ -132,6 +171,50 @@ public class FieldMappingFromFilingParentTests
         world.Outcome!.Source!.Value.Table.Should().Be("sprk_invoice");
     }
 
+    /// <summary>A pair's id may come as a <see cref="Guid"/>: beside a lookup to an intermediate it is read as its text is.</summary>
+    [Theory]
+    [MemberData(nameof(PairTables))]
+    public async Task APairsIdGivenAsAGuid_BesideTheLookupItNames_IsReadAsItsTextIs(string table)
+    {
+        var world = UnderTheInvoice();
+        foreach (var id in new object[] { InvoiceId.ToString("D"), InvoiceId })
+        {
+            var decision = await world.Decide(New(table, ("sprk_regardinginvoice", Ref("sprk_invoice", InvoiceId)),
+                (RecordColumnSets.RegardingPairTypeColumn, Ref("sprk_recordtype_ref", InvoiceType)), (RecordColumnSets.RegardingPairIdColumn, id)));
+
+            decision.Code.Should().BeNull($"{id.GetType().Name}: {decision.Reason}");
+            decision.DerivedValues["sprk_clientname"].Should().Be("The invoice's");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(PairTables))]
+    public void APairsIdOfAnotherKind_IsUndecided(string table)
+    {
+        var row = New(table, ("sprk_regardinginvoice", Ref("sprk_invoice", InvoiceId)),
+            (RecordColumnSets.RegardingPairTypeColumn, Ref("sprk_recordtype_ref", InvoiceType)), (RecordColumnSets.RegardingPairIdColumn, 7));
+
+        var plan = new FieldMappingFromFilingParentDerivation(table).PlanFor(row, new FieldMappingFixture().Context, ReferenceSnapshot.Empty);
+
+        (plan.State, plan.Column).Should().Be((FilingParentFillState.Undecided, RecordColumnSets.RegardingPairIdColumn));
+    }
+
+    /// <summary>A world whose parent is an invoice under the matter, with one column to copy.</summary>
+    private static FieldMappingFixture UnderTheInvoice()
+    {
+        var world = new FieldMappingFixture
+        {
+            Parent = new Entity("sprk_invoice", InvoiceId)
+            {
+                ["ownerid"] = OwnerFixture.Team(OwnerFixture.OwnerTeam),
+                ["sprk_clientname"] = "The invoice's",
+            },
+            Rules = [Copy("sprk_clientname", "sprk_clientname")],
+        };
+        world.SourceOverrides["sprk_accesspermission"] = null;
+        return world;
+    }
+
     [Fact]
     public void ALookupOnlyTheSecureDecisionReads_IsNoParent()
     {
@@ -148,6 +231,61 @@ public class FieldMappingFromFilingParentTests
         Parents(alone).Should().BeEmpty();
         derivation.PlanFor(alone, context, ReferenceSnapshot.Empty).Reason.Should().Be(LoadedMappingReason.NoParent);
     }
+
+    /// <summary>A service request gives no level and is no intermediate, so what is loaded about it says nothing of the row, and carries
+    /// no version.</summary>
+    [Theory]
+    [InlineData(Event, true)]
+    [InlineData(Event, false)]
+    [InlineData(Message, true)]
+    [InlineData(Message, false)]
+    public async Task ARowThatNamesAServiceRequestByThePair_IsMappedFromIt(string table, bool definite)
+    {
+        const string request = "sprk_servicerequest";
+        var world = new FieldMappingFixture
+        {
+            Parent = new Entity(request, ProjectId)
+            {
+                ["ownerid"] = OwnerFixture.Team(OwnerFixture.OwnerTeam),
+                ["sprk_clientname"] = "The request's",
+            },
+            Rules = [Copy("sprk_clientname", "sprk_clientname")],
+            LevelAnswer = definite ? InheritedPermission.NoParent : InheritedPermission.Undetermined,
+        };
+        world.SourceOverrides["sprk_issecure"] = null;
+        world.SourceOverrides["sprk_accesspermission"] = null;
+
+        var decision = await world.Decide(New(table, Pair(ServiceRequestType, ProjectId)));
+
+        decision.Code.Should().BeNull(decision.Reason);
+        decision.DerivedValues["sprk_regardingservicerequest"].Should().Be(Ref(request, ProjectId));
+        decision.DerivedValues["sprk_clientname"].Should().Be("The request's");
+    }
+
+    // ── A message in a thread ─────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>What a message in a thread gets is not told, so a report never says it is filed under nothing. The row itself is refused by
+    /// the owner rules, before the mapping's own check.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AStoredMessage_InAThreadOnly_OrWhoseThreadWasNotRead_IsUndecided(bool read)
+    {
+        const string thread = "sprk_communicationthread";
+        var world = WithAnAttorney(Message);
+        var row = read
+            ? Stored(Message, [("sprk_subject", "s")], [(thread, Ref(thread, ProjectId))])
+            : Stored(Message, [("sprk_subject", "s")], [], unread: [thread]);
+
+        var decision = await world.Decide(row);
+
+        (decision.Code, decision.Column).Should().Be((OwnerCheck.UndecidedCode, thread));
+        (world.Outcome!.State, world.Outcome.Column).Should().Be((FilingParentFillState.Undecided, thread));
+    }
+
+    [Fact]
+    public async Task AStoredMessage_ReadToBelongToNoThread_IsFiledUnderNothing() =>
+        await GetsNothing(WithAnAttorney(Message), Stored(Message, [("sprk_subject", "s")], []), LoadedMappingReason.NoParent);
 
     // ── A definite nothing: the row is accepted ───────────────────────────────────────────────────────────────────────
 
@@ -343,6 +481,51 @@ public class FieldMappingFromFilingParentTests
         var again = await world.Decide(New(table, ("sprk_regardinginvoice", Ref("sprk_invoice", InvoiceId))));
         again.Code.Should().BeNull(again.Reason);
         again.DerivedValues["sprk_clientname"].Should().Be("x");
+    }
+
+    /// <summary>A pair's level is loaded under the pair and is the answer the row's level comes from: it is of the version the values
+    /// were read at.</summary>
+    [Theory]
+    [InlineData(Event, "7002")]
+    [InlineData(Event, null)]
+    [InlineData(Message, "7002")]
+    [InlineData(Message, null)]
+    public async Task ALevelLoadedByThePair_AtAnotherVersionOfTheParent_RefusesTheRow(string table, string? version)
+    {
+        var world = WithAnAttorney(table);
+        (await world.Decide(New(table, Pair(MatterType, MatterId)))).Code.Should().BeNull("premise");
+        world.LevelVersion = version;
+
+        await Refused(world, New(table, Pair(MatterType, MatterId)));
+        world.Outcome!.State.Should().Be(FilingParentFillState.Undecided);
+    }
+
+    /// <summary>The level rule refuses such a row first, so the mapping's own answer is read here.</summary>
+    [Theory]
+    [MemberData(nameof(PairTables))]
+    public async Task AStampAtAnotherVersion_WithTheLevelAtTheRightOne_IsUndecidedByTheMappingToo(string table)
+    {
+        var world = UnderTheInvoice();
+        world.StampVersion = "7002";
+
+        var decision = await world.Decide(New(table, ("sprk_regardinginvoice", Ref("sprk_invoice", InvoiceId))));
+
+        decision.Code.Should().Be(InheritedAccessPermissionCheck.UndecidedCode);
+        world.Outcome!.State.Should().Be(FilingParentFillState.Undecided);
+    }
+
+    /// <summary>A stored row that holds its matter in the pair only has no ownership lookup to compare, so the source itself must be one of
+    /// the records the owner was decided over.</summary>
+    [Theory]
+    [MemberData(nameof(PairTables))]
+    public async Task AnAnswerDecidedOverNoRecord_DoesNotCoverTheOneAStoredPairNames(string table)
+    {
+        var world = WithAnAttorney(table);
+        var row = Stored(table, [("sprk_description", "d")], Pair(MatterType, MatterId));
+        world.Answer = _ => OwnerAnswer.Owned(OwnerFixture.OwnerTeam, []);
+
+        await Refused(world, row);
+        world.Outcome!.State.Should().Be(FilingParentFillState.Undecided);
     }
 
     [Theory]

@@ -28,12 +28,14 @@ public enum MappingParentState
 /// <see cref="RecordColumnSets.AccessPermissionColumn"/> when it has the column.</item>
 /// <item><c>readableColumns</c> names a column only when the read asked for it AND the reading identity is proven able to read it. A
 /// field-secured column it may not read comes back absent, as an empty one does, so each mapped field-secured source column needs its
-/// own proof. A column that is not named is undecided, never empty.</item>
+/// own proof. Beside the mapped columns it names <c>ownerid</c>, the Secure flag when the table is a secure root, and the Access
+/// Permission when the table has the column. A column that is not named is undecided, never empty.</item>
 /// <item><c>rowVersion</c> is the version all of it was read from. The record's stamps
-/// (<see cref="CoreAncestorStampCheck.IntermediateRow"/>) and its level (<see cref="InheritedPermission"/>) carry the same one, so
-/// one read serves all three.</item>
-/// <item><c>secureOwnerTeam</c> is the environment's Secure Record owner team. Null is "not asked", which is undecided where the copy
-/// rule needs it (<see cref="MappingSourceCopyRule.NeedsSecureOwnerTeam"/>).</item>
+/// (<see cref="CoreAncestorStampCheck.IntermediateRow"/>) and its level (<see cref="InheritedPermission"/>) carry the same one where a
+/// row takes them from the record, so one read serves all three.</item>
+/// <item><c>secureOwnerTeam</c> is always supplied: the answer about the environment's Secure Record owner team, one that says there is
+/// none or that it could not be told included. Null is "not asked", which is undecided where the copy rule needs it
+/// (<see cref="MappingSourceCopyRule.NeedsSecureOwnerTeam"/>), and a loader cannot tell where that is.</item>
 /// <item>For a key that names a record type, the row's table is the one <see cref="RegardingRecordUrlCheck.RecordTypeTable"/> gives.</item>
 /// <item>The read is of this chunk, never kept from an earlier one.</item>
 /// </list>
@@ -70,8 +72,9 @@ public sealed class MappingParent : IEquatable<MappingParent>
 
     /// <summary>The record as read.</summary>
     /// <param name="row">The row, with its table, id, columns and labels.</param>
-    /// <param name="readableColumns">The columns that were asked for and are proven readable.</param>
-    /// <param name="secureOwnerTeam">The Secure Record owner team; null when it was not asked.</param>
+    /// <param name="readableColumns">The columns that were asked for and are proven readable: the mapped ones, the owner, the Secure flag
+    /// and the Access Permission.</param>
+    /// <param name="secureOwnerTeam">The answer about the Secure Record owner team, always given; null reads as not asked.</param>
     /// <param name="rowVersion">The version the row was read at.</param>
     public static MappingParent Found(
         Entity row, IEnumerable<string> readableColumns, SecureOwnerTeamAnswer? secureOwnerTeam, string? rowVersion)

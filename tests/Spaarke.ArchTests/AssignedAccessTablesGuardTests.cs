@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
@@ -11,8 +12,9 @@ namespace Spaarke.ArchTests;
 /// there, so the two places that turn an assignment into access cover exactly the three tables.
 /// </summary>
 /// <remarks>Two source readings: the tables every principal is composed for in <c>CallerPrincipalResolver.cs</c>, on both planes, and the
-/// tables <c>AssignedAccessMaterializer.TryParseRootLogicalName</c> takes. Both name the tables through constants or literals; any other
-/// form reads as an unknown table and fails.</remarks>
+/// tables <c>AssignedAccessMaterializer.TryParseRootLogicalName</c> takes. Every use of a compose method is read, through <c>.</c> or
+/// <c>?.</c> and with any number of arguments, and the parser is read in one form, a switch over literal names. Any other form reads as an
+/// unknown table and fails.</remarks>
 public sealed class AssignedAccessTablesGuardTests
 {
     private const string Resolver = "src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/CallerPrincipalResolver.cs";
@@ -61,26 +63,64 @@ public sealed class AssignedAccessTablesGuardTests
         Assert.NotEqual(Expected, Composed(three + " s.ComposeAsync(p, \"sprk_event\", ct);"));
         Assert.NotEqual(Expected, Composed(three + " foreach (var t in tables) s.ComposeAsync(p, t, ct);"));
 
+        // Conditional access, another number of arguments, and a call or a delegate the table cannot be read from.
+        Assert.NotEqual(Expected, Composed(three + " s?.ComposeAsync(p, EventEntity, ct);"));
+        Assert.NotEqual(Expected, Composed(three + " x.S?.ComposeAsync(p, EventEntity, ct);"));
+        Assert.NotEqual(Expected, Composed(three + " s.ComposeAsync(p, EventEntity);"));
+        Assert.NotEqual(Expected, Composed(three + " s.ComposeAsync(p, EventEntity, null, ct);"));
+        Assert.NotEqual(Expected, Composed(three + " s.ComposeAsync(EventEntity);"));
+        Assert.NotEqual(Expected, Composed(three + " s.ComposeAsync(p, ct: ct, entityType: EventEntity);"));
+        Assert.NotEqual(Expected, Composed(three + " Func<P, string, T> f = s.ComposeAsync;"));
+        Assert.NotEqual(Expected, Composed(three + " ComposeAsync(p, EventEntity, ct);"));
+        Assert.Equal(Expected, Composed(three.Replace("s.Compose", "s?.Compose")));
+        Assert.Equal(Expected, ComposedTables(
+            "class C { void M() { " + three + " ComposeAsync(s, p, null, null, ct); } static T ComposeAsync(S s, P p, string a, string b, CT ct) => null; }")
+            ["ComposeAsync"]); // a strategy's own method, which holds such calls
+
         string Parser(string extra) =>
-            "class C { bool TryParseRootLogicalName(string n) { switch (n) { case \"sprk_project\": case \"sprk_matter\": " +
-            "case \"sprk_workassignment\": return true; " + extra + " default: return false; } } }";
+            "class C { bool TryParseRootLogicalName(string n, out R r) { r = default; switch (n?.Trim().ToLowerInvariant()) { " +
+            "case \"sprk_project\": r = R.P; return true; case \"sprk_matter\": case \"sprk_workassignment\": return true; " + extra +
+            " default: return false; } } }";
         Assert.Equal(Expected, MaterializedTables(Parser("")));
         Assert.NotEqual(Expected, MaterializedTables(Parser("case \"sprk_event\": return true;")));
         Assert.NotEqual(Expected, MaterializedTables(Parser("case EventTable: return true;")));
         Assert.NotEqual(Expected, MaterializedTables(Parser("case { Length: 10 }: return true;")));
         Assert.NotEqual(Expected, MaterializedTables(Parser("").Replace("return false", "return other")));
-        Assert.Empty(MaterializedTables("class C { }"));
+        Assert.NotEqual(Expected, MaterializedTables(Parser("").Replace("return false", "return n == \"sprk_event\"")));
+        Assert.NotEqual(Expected, MaterializedTables(Parser("").Replace("default: return false; }", "} return true;")));
+        Assert.NotEqual(Expected, MaterializedTables(Parser("").Replace("switch", "if (n == \"sprk_event\") return true; switch")));
+        Assert.NotEqual(Expected, MaterializedTables(Parser("").Replace("n?.Trim()", "Renamed(n)")));
+        Assert.NotEqual(Expected, MaterializedTables(Parser("").Replace("r = R.P; return true;", "return n.Length > 3;")));
+        Assert.NotEqual(Expected, MaterializedTables(
+            "class C { bool TryParseRootLogicalName(string n) => n is \"sprk_project\" or \"sprk_matter\" or \"sprk_workassignment\" or \"sprk_event\"; }"));
+        Assert.NotEqual(Expected, MaterializedTables(
+            "class C { bool TryParseRootLogicalName(string n) { return n switch { \"sprk_project\" => true, _ => Other(n) }; } }"));
+        Assert.NotEqual(Expected, MaterializedTables(Parser("") + Parser("").Replace("class C", "class D")));
+        Assert.NotEqual(Expected, MaterializedTables("class C { }"));
     }
 
-    /// <summary>Per compose method, the tables its calls on the accessible-record set name, in ordinal order.</summary>
+    /// <summary>Per compose method, the tables every use of it names, in ordinal order.</summary>
     private static Dictionary<string, string[]> ComposedTables(string source) =>
-        CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>()
-            .Select(call => (Call: call, Name: (call.Expression as MemberAccessExpressionSyntax)?.Name.Identifier.ValueText))
-            // The three-argument call takes (subject, table, token); a strategy's own ComposeAsync takes no table.
-            .Where(c => c.Name is not null && ComposeMethods.Contains(c.Name) && c.Call.ArgumentList.Arguments.Count == 3)
-            .GroupBy(c => c.Name!)
-            .ToDictionary(g => g.Key, g => g.Select(c => TableOf(c.Call.ArgumentList.Arguments[1].Expression))
-                .Distinct().Order(StringComparer.Ordinal).ToArray());
+        CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<SimpleNameSyntax>()
+            .Where(name => ComposeMethods.Contains(name.Identifier.ValueText) && !IsItsOwnMethod(name))
+            .GroupBy(name => name.Identifier.ValueText)
+            .ToDictionary(g => g.Key, g => g.Select(ComposedTable).Distinct().Order(StringComparer.Ordinal).ToArray());
+
+    /// <summary>A strategy's own method of the name, called without a receiver: it takes no table, and its body holds the calls read here.</summary>
+    private static bool IsItsOwnMethod(SimpleNameSyntax name) =>
+        name.Parent is InvocationExpressionSyntax
+        && name.Ancestors().OfType<TypeDeclarationSyntax>().First().Members.OfType<MethodDeclarationSyntax>()
+            .Any(m => m.Identifier.ValueText == name.Identifier.ValueText);
+
+    /// <summary>The table one use names: the second argument (subject, table, token), given by position. Anything else is unknown.</summary>
+    private static string ComposedTable(SimpleNameSyntax name)
+    {
+        var called = name.Parent is MemberAccessExpressionSyntax or MemberBindingExpressionSyntax ? name.Parent : name;
+        return called.Parent is InvocationExpressionSyntax { ArgumentList.Arguments: { Count: > 1 } arguments }
+               && arguments.All(a => a.NameColon is null)
+            ? TableOf(arguments[1].Expression)
+            : $"unknown: {called.Parent}";
+    }
 
     private static string TableOf(ExpressionSyntax expression)
     {
@@ -93,23 +133,43 @@ public sealed class AssignedAccessTablesGuardTests
         return TableConstants.TryGetValue(name, out var table) ? table : $"unknown: {name}";
     }
 
-    /// <summary>The tables the materializer's parser takes: its literal cases, and an unknown one for any other way to answer true.</summary>
+    /// <summary>The tables the materializer's parser takes. It is read in one form: one method that sets its result, then switches over
+    /// the given name; each case is a literal and answers true, the default answers false. Any other part is an unknown table.</summary>
     private static string[] MaterializedTables(string source)
     {
-        var parser = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
-            .SingleOrDefault(m => m.Identifier.ValueText == "TryParseRootLogicalName");
-        if (parser is null)
-            return [];
+        var parsers = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>()
+            .Where(m => m.Identifier.ValueText == "TryParseRootLogicalName").ToList();
+        if (parsers is not [{ Body: { } body } parser] || body.Statements.Count(s => s is SwitchStatementSyntax) != 1)
+            return ["unknown: the parser is not one method with one switch"];
 
-        return parser.DescendantNodes().OfType<SwitchLabelSyntax>()
-            .Select(label => label switch
-            {
-                CaseSwitchLabelSyntax { Value: LiteralExpressionSyntax literal } => literal.Token.ValueText,
-                DefaultSwitchLabelSyntax { Parent: SwitchSectionSyntax { Statements: [ReturnStatementSyntax { Expression: { } answer }] } }
-                    when answer.ToString() == "false" => null,
-                _ => $"unknown: {label}",
-            })
-            .OfType<string>().Order(StringComparer.Ordinal).ToArray();
+        static bool Answers(SyntaxList<StatementSyntax> statements, string answer) =>
+            statements.LastOrDefault() is ReturnStatementSyntax { Expression: { } value } && value.ToString() == answer
+            && statements.SkipLast(1).All(IsAssignment);
+
+        static bool IsAssignment(StatementSyntax statement) =>
+            statement is ExpressionStatementSyntax { Expression: AssignmentExpressionSyntax { Left: IdentifierNameSyntax } };
+
+        IEnumerable<string?> Read(StatementSyntax statement) => statement switch
+        {
+            SwitchStatementSyntax over when IsTheGivenName(over.Expression, parser) => over.Sections.SelectMany(section => section.Labels.Select(label =>
+                label switch
+                {
+                    CaseSwitchLabelSyntax { Value: LiteralExpressionSyntax literal } when Answers(section.Statements, "true") => literal.Token.ValueText,
+                    DefaultSwitchLabelSyntax when Answers(section.Statements, "false") => null,
+                    _ => $"unknown: {label}",
+                })),
+            _ when IsAssignment(statement) => [],
+            _ => [$"unknown: {statement}"],
+        };
+
+        return body.Statements.SelectMany(Read).OfType<string>().Order(StringComparer.Ordinal).ToArray();
+    }
+
+    /// <summary>The parser's first parameter as given, trimmed and in lower case at most.</summary>
+    private static bool IsTheGivenName(ExpressionSyntax over, MethodDeclarationSyntax parser)
+    {
+        var text = over.ToString().Replace("?.", ".").Replace(".Trim()", "").Replace(".ToLowerInvariant()", "");
+        return parser.ParameterList.Parameters.FirstOrDefault()?.Identifier.ValueText == text;
     }
 
     private static string Read(string path) =>

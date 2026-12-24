@@ -1557,6 +1557,17 @@ internal sealed partial class RepairWorld
         return id;
     }
 
+    /// <summary>A row of <paramref name="table"/> filed under the matter, owned by the child unit's team.</summary>
+    public Guid UnderTheMatter(string table)
+    {
+        var id = Guid.NewGuid();
+        Directory.WithRecord(table, id, Directory.ChildBu, owningTeam: Directory.ChildTeam, extra: new Dictionary<string, object>
+        {
+            [table == "sprk_document" ? "sprk_matter" : "sprk_regardingmatter"] = new EntityReference("sprk_matter", Matter),
+        });
+        return id;
+    }
+
     /// <summary>A document filed under the matter, owned by the child unit's team, with the search-index values given.</summary>
     public Guid DocumentUnderTheMatter(string? indexName, Guid? index)
     {

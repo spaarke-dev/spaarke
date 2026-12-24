@@ -29,6 +29,8 @@ public sealed class FieldMappingFixture
     public static readonly Guid MatterType = Guid.Parse("f6000000-0000-0000-0000-00000000000f");
     public static readonly Guid PartyType = Guid.Parse("f7000000-0000-0000-0000-00000000000f");
     public static readonly Guid AccountType = Guid.Parse("f8000000-0000-0000-0000-00000000000f");
+    public static readonly Guid InvoiceType = Guid.Parse("f6100000-0000-0000-0000-00000000000f");
+    public static readonly Guid ServiceRequestType = Guid.Parse("f6200000-0000-0000-0000-00000000000f");
     public static readonly Guid SecureTeam = Guid.Parse("f9000000-0000-0000-0000-00000000000f");
     public static readonly Guid Batch = Guid.Parse("fa000000-0000-0000-0000-00000000000f");
     public static readonly Guid StoredId = Guid.Parse("fb000000-0000-0000-0000-00000000000f");
@@ -39,6 +41,8 @@ public sealed class FieldMappingFixture
         [MatterType] = Matter,
         [PartyType] = "contact",
         [AccountType] = "account",
+        [InvoiceType] = "sprk_invoice",
+        [ServiceRequestType] = "sprk_servicerequest",
     };
 
     /// <summary>The parent's columns, by default those the owner, Secure and Restricted rules read.</summary>
@@ -79,6 +83,9 @@ public sealed class FieldMappingFixture
 
     /// <summary>The level the parent gives, which the level rule reads on its own.</summary>
     public int Level { get; set; } = AccessPermissionLevels.Standard;
+
+    /// <summary>Instead of <see cref="Level"/> at <see cref="LevelVersion"/>, for every key.</summary>
+    public InheritedPermission? LevelAnswer { get; set; }
 
     public Func<OwnerQuestion, OwnerAnswer>? Answer { get; set; }
 
@@ -137,7 +144,7 @@ public sealed class FieldMappingFixture
 
     private IReferenceFactLoader[] Loaders()
     {
-        var level = InheritedPermission.FromTops([Level]) with { RowVersion = LevelVersion };
+        var level = LevelAnswer ?? InheritedPermission.FromTops([Level]) with { RowVersion = LevelVersion };
         return
         [
             RecordNumberFixture.NoNumberTaken,
@@ -189,6 +196,11 @@ public sealed class FieldMappingFixture
         return new InvariantRow(Payload(table, payload), InvariantOperation.Update(loaded, read)) { MappedCreatorId = OwnerFixture.Creator };
     }
 
+    /// <summary>As <see cref="StoredUnderTheMatter"/>, with the matter lookup empty: filed by <paramref name="stored"/> only.</summary>
+    public static InvariantRow Stored(
+        string table, (string Column, object? Value)[] payload, (string Column, object? Value)[] stored, string[]? unread = null) =>
+        StoredUnderTheMatter(table, payload, [(MatterLookup(table), null), .. stored], unread);
+
     /// <summary>The row said to be one this batch created, sent on the version that was read.</summary>
     public static InvariantRow OfThisBatch(InvariantRow row) => row with { CreatedByBatchId = Batch, ConditionalRowVersion = StoredVersion };
 
@@ -200,12 +212,16 @@ public sealed class FieldMappingFixture
         return row;
     }
 
-    /// <summary>Through every registered entry, as the writer hands a row in. <see cref="Outcome"/> is what the mapping derivation saw.</summary>
+    /// <summary>Through every registered entry, as the writer hands a row in: declared are the columns the row says, else all it holds.
+    /// <see cref="Outcome"/> is what the mapping derivation saw.</summary>
     public async Task<InvariantRowDecision> Decide(InvariantRow row, params InvariantEntry[] extra)
     {
         Outcome = null;
         var table = row.Row.LogicalName;
-        var handed = row with { SuppliedColumns = row.Row.Attributes.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase) };
+        var handed = row with
+        {
+            SuppliedColumns = row.SuppliedColumns ?? row.Row.Attributes.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
+        };
         if (row.Operation.Kind == InvariantOperationKind.Create)
             handed = RecordNumberFixture.WithOwnerBind(RecordNumberFixture.WithLegacyNumber(handed));
         var entries = RecordInvariants.Entries.Concat(extra)

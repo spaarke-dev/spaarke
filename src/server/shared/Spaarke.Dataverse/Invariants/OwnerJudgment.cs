@@ -30,7 +30,7 @@ internal sealed class OwnerJudgment
     private const string IdColumn = RecordColumnSets.RegardingPairIdColumn;
 
     /// <summary>The lookup to a message's thread; null on a table that has none.</summary>
-    private readonly string? _threadColumn;
+    internal string? ThreadColumn { get; }
 
     private readonly bool _holdsPair;
 
@@ -44,7 +44,7 @@ internal sealed class OwnerJudgment
             ? lookups
             : throw new ArgumentException($"'{table}' is not a table whose owner a load asks for.", nameof(table));
         _holdsPair = RecordColumnSets.R1RegardingPairTables.Contains(Table);
-        _threadColumn = RecordFilingLookups.ByTable.TryGetValue(Table, out var filing)
+        ThreadColumn = RecordFilingLookups.ByTable.TryGetValue(Table, out var filing)
             ? filing.FirstOrDefault(l => l.Target == RecordFilingLookups.ThreadTable).Column
             : null;
     }
@@ -109,7 +109,7 @@ internal sealed class OwnerJudgment
             return fault;
         }
 
-        if (_threadColumn is { } threadColumn)
+        if (ThreadColumn is { } threadColumn)
         {
             if (!InheritedAccessPermissionJudgment.TryMerge(asked, threadColumn, out var thread))
             {
