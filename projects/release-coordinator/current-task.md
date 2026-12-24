@@ -62,7 +62,6 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 ## Small items
 
 - **CommunicationConversationPanel 1.18.19:** #4574 merged (`31c3b40c7d`); building in `C:\wtpcf-31c3b40c`; then import, verify by bundle sha256, tell field-mapping and messaging.
-- **#4573 (ebilling, Rule Review, `7252a4c725`):** building in `C:\wtrr-7252a4c7`; then deploy `sprk_rulereviewpage`, tell ebilling.
 - Tell word-add-in-r1 and provisioning-r1 that deploy requests and CI questions come here.
 - Fix `code-page-deploy`'s single-page guidance once `Deploy-WizardCodePages.ps1 -Name` is on master (arrives with #4397).
 

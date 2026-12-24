@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — `sprk_rulereviewpage` at master `7252a4c725` (#4573)
+
+- **Asked by:** ebilling-r1. ontology-r1 and uac-r2 agreed at the merged head (reported by ebilling). No BFF, schema, form or role change.
+- **Build:** detached worktree `C:\wtrr-7252a4c7`. Marker `publish-in-procedures` in the build, absent from the old page. The new read (`sprk_procedureversion.sprk_status`) works on dev.
+- **Read-back:** modified 00:44:11Z, 1,339,798 bytes, sha256 `f8cbc4f9…20ea2004` = the build.
+- **Check after deploy:** ebilling's, in its own session.
+- **Rollback target:** `C:\code_files\spaarke-restore-points\dev\webresources\sprk_rulereviewpage-20261223T230348Z.html`.
+
 ## 2026-12-24 — `sprk_communicationconversationpage.html` at master `668569bc6b` (#4565)
 
 - **Asked by:** field-mapping-r1. messaging-r4 (page owner) agreed, dev only.
