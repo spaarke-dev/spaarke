@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.FieldMapping;
+using Spaarke.Dataverse.Invariants;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping;
@@ -388,6 +389,36 @@ public class FilingParentMappingTests
     private sealed class Unprintable
     {
         public override string ToString() => throw new InvalidOperationException("simulated value that cannot be read");
+    }
+
+    // ───────────────────────────── names in another form ─────────────────────────────
+
+    [Fact]
+    public void ATargetInAnotherCase_IsTheRowsOwnColumn_AndItsValueIsKept()
+    {
+        var setup = new Setup { Rules = [Rule(" NAME ", " Held ")], Source = { ["name"] = "Alpha" } };
+        setup.Row["held"] = "kept";
+
+        var result = Map(setup);
+
+        result.Fill.Should().BeEmpty();
+        result.Targets.Should().Equal(new MappedTargetOutcome("held", MappedTargetState.AlreadyPresent));
+    }
+
+    [Theory]
+    [InlineData("sprk_event")]
+    [InlineData(" SPRK_Event ")]
+    public void ATableInAnotherForm_HasTheSameFloor(string table)
+    {
+        var result = Map(new Setup
+        {
+            Table = table,
+            Rules = [Rule("name", RecordColumnSets.EventSourceColumn)],
+            Source = { ["name"] = "Alpha" },
+        });
+
+        result.Fill.Should().BeEmpty();
+        result.Targets.Should().Equal(LeftOut(RecordColumnSets.EventSourceColumn, FieldMappingReason.NoValue));
     }
 
     private sealed class Setup

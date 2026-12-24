@@ -2,6 +2,12 @@
 
 Newest first. Date, what happened, what to do next time, and where it was enforced (guard, script, procedure line) once it was.
 
+## 2026-12-24: "nothing waiting" for the add-ins was wrong
+
+I judged the Office add-ins by the paths in `deploy-office-addins.yml` and planned an upload as a rehearsal without content. The add-ins also bundle parts of `Spaarke.UI.Components`, which those paths leave out, so two messaging fixes had been waiting since 2026-12-23 and no merge had uploaded them. Comparing the built files with the live site showed it before anything went out.
+
+**Next time:** decide what waits for a surface from its built output (source maps list every input), not from a workflow's `paths:`. Not enforced yet; asked word-add-in to add the missing path.
+
 ## 2026-12-23 — `projects/INDEX.md` is the conflict file; check every merge, not only the ones asked about
 
 I ordered merges around #4397 by checking the open PRs I knew of. #4545 (planning files, another family's PR) merged without a check and conflicted #4397 in `projects/INDEX.md`, costing it another CI round and another uac-r2 agreement. Next time, while a large PR is waiting to merge: list every open PR that edits `projects/INDEX.md` (`gh api --paginate repos/<owner>/<repo>/pulls/<n>/files`), ask each to wait, and re-run the list when a new PR opens. Check a suspected conflict with `git merge-tree --write-tree --name-only origin/master <head>` (no checkout needed). Candidate guard: every project adds a row to the same table, so a `merge=union` attribute for that file, or one file per project, would remove the conflict class; propose to the owner of `projects/INDEX.md`.
@@ -36,7 +42,7 @@ uac-r2 runs no more dev deploys and sends requesters here. It stays the reviewer
 ## 2026-12-23 — The live dev BFF is not a master commit
 
 The read-back showed ProductVersion `edd015abb0`. `git merge-base --is-ancestor edd015abb0 origin/master` exits 1: the commit is the tip of `deploy/build97`, a chain of "dev candidate" merges (builds 83 to 97) of master into `work/specialist-legal-agents-contracts-r2` (PR 4397, open, conflicting). So for at least ten days dev has run master plus that project's unmerged work, and "deploy master" would take that work off dev.
-Next time: after every BFF read-back, run the ancestor check against `origin/master` before planning anything. Not enforced yet; candidate: add the check to `scripts/Test-BffDevDeployReadback.ps1`.
+Next time: after every BFF read-back, run the ancestor check against `origin/master` before planning anything. Enforced by: `scripts/Test-BffDevDeployReadback.ps1`, which exits 1 when the live commit is not on `origin/master`.
 
 ## 2026-12-23 — Gate 6 settings count in the procedure is stale
 
@@ -57,4 +63,35 @@ Next time: after every BFF read-back, run the ancestor check against `origin/mas
 ## 2026-12-23 — The PCF registry row is not evidence of a deploy
 
 After a good import, `customcontrols.version` stayed at the old value for both messaging controls. I re-imported the first one before finding that this is known: `scripts/lib/Publish-SolutionComponents.ps1` (type 66 comment) and `projects/bff-performance-r1/notes/lessons-learned.md` both say so. A scoped publish does not refresh that row.
-**Next time:** verify a PCF deploy by the solution version, the import job, and the sha256 of the live `cc_<namespace>.<control>/bundle.js` against the local build. Ignore the row, and do not read a control's live version from it either (the read-back method above lists `customcontrols`: use the bundle). Candidate: add the bundle check to `pcf-deploy` Step 6.
+**Next time:** verify a PCF deploy by the solution version, the import job, and the sha256 of the live `cc_<namespace>.<control>/bundle.js` against the local build. Ignore the row, and do not read a control's live version from it either (the read-back method above lists `customcontrols`: use the bundle). Enforced by: `pcf-deploy` Step 6 has the bundle check.
+
+## 2026-12-23 — A button in the effective ribbon can still be hidden
+
+#4562's version-form button passed `-Verify` and my own effective-ribbon check, but users did not see it: its display rule is false on a read-only form, and that same deploy made the form read-only.
+**Next time:** report a ribbon read-back as "defined", never "visible", and read the command's display and enable rules against the form's state, above all when the same change locks the form.
+
+## 2026-12-24 — Ribbon commands and rules lag for hours, server by server
+
+After the #4570 import, repeated reads of the effective ribbon returned three states: the new rule, the previous import's rule, and no command at all. The stored rows were right. I republished the table, which did nothing. Already recorded in `projects/spaarke-intake-pipeline-r1/notes/018-record-decisions.md` and `projects/spaarke-mda-darkmode-theme-r3/notes/deploy-041-theme-ribbon.md`: servers converge about 5 hours after the last import; publishing, regenerating and identical re-imports do not help, and a re-import restarts the wait. The app reads a further cache (`GetClientMetadata`), so users can see the change later still.
+**Next time:** judge a ribbon import by the stored `ribbonrules`, `ribboncommands` and `ribbondiffs` rows and the import job. Import all related ribbons together, tell the requester to wait, and recheck with 8 reads after about 7.5 hours (measured on #4570: imports 00:00Z and 00:13Z, still 5 of 8 and 2 of 8 at 05:25Z, 8 of 8 at 07:34Z). The "about 75 s" in the deploy scripts' comments is too short; `ribbon-edit` is corrected.
+**Recurring pattern:** twice in one day (PCF registry row, ribbon lag) another project had already written the answer down. Search `projects/*/notes` for the surface before a deploy, and before reacting to an odd read-back.
+
+## 2026-12-24 — I called a ribbon ready while the app still served the old one
+
+`-Verify` reads `RetrieveEntityRibbon` and passed 16 of 16, so I told ebilling and the owner that the #4570 buttons were live. The app reads `GetClientMetadata`, which still had the old rules more than 7 hours after the import. Two projects had already written this down, in notes I had cited for the lag.
+**Next time:** a ribbon is live only when `scripts/Test-RibbonAppFeed.ps1` passes and someone has seen it in the app. After a ribbon import, ask the owner for Command checker (`&ribbondebug=true`) > Regenerate ribbon metadata right away, instead of waiting hours; then check the app feed; then clear the browser cache or use a private window.
+
+## 2026-12-24 — A failed folder lookup made `npm install` run at the repo root
+
+A script looked up the page folder, got `.`, and installed at the root of a temporary worktree, which runs husky and writes the git hooks setting shared by all worktrees. The value is `.husky/_`, the tracked folder; I had not recorded it beforehand.
+**Next time:** stop when a looked-up path is empty or `.`.
+
+## 2026-12-24 — A zero from a check that did not run is not a pass
+
+Reading CI logs for "Failed!", `grep -P` refused the locale in Git Bash, no log was downloaded, and the count still printed 0. I noticed only because the same output said "logs 0".
+**Next time:** print how many inputs a check read, and require the positive evidence too (each shard's "Failed: 0, Passed: N"). Use `awk -F'\t'` instead of `grep -P` in Git Bash.
+
+## 2026-12-24 — The Console publishes itself on merge, so a "BFF first" order is broken at the merge
+
+#4566 said "BFF before any rebuilt Create Matter or Create Project bundle". Its merge published the Console (which bundles both dialogs) before any BFF with the new route could go out, and I found it only by listing the runs on the commit.
+**Next time:** before telling a session to merge, check whether the PR touches `src/solutions/SpaarkeAi`, `src/client/shared` or the workflow, and whether that code needs a server route dev lacks. If so, hold the merge until the BFF build is ready, or plan the restore. After every such merge, read back `sprk_spaarkeai`.

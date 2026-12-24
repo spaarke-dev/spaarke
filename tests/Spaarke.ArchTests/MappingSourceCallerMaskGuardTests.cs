@@ -226,12 +226,20 @@ public class MappingSourceCallerMaskGuardTests
         var name = local.Identifier.ValueText;
         var declared = scope.DescendantNodes().OfType<VariableDeclaratorSyntax>().Where(v => v.Identifier.ValueText == name).ToList();
         return declared is [{ Initializer.Value: { } value }]
-               && value.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any(i => LastName(i.Expression) == RepairNeverFillSet)
+               && IsWholeNeverFillSet(value)
                // Afterwards the local only grows: it is read, or a column is added with TryAdd.
                && scope.DescendantNodes().OfType<IdentifierNameSyntax>()
                    .Where(i => i.Identifier.ValueText == name && i != local)
                    .All(i => i.Parent is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "TryAdd" } m && m.Expression == i);
     }
+
+    /// <summary>The set itself, or a dictionary copied from exactly it: a filtered or projected set is not the whole one.</summary>
+    private static bool IsWholeNeverFillSet(ExpressionSyntax value) =>
+        IsNeverFillCall(value)
+        || (value is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: [{ Expression: { } first }, ..] } && IsNeverFillCall(first));
+
+    private static bool IsNeverFillCall(ExpressionSyntax value) =>
+        value is InvocationExpressionSyntax call && LastName(call.Expression) == RepairNeverFillSet;
 
     private const string RepairFile = "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs";
 
@@ -267,6 +275,8 @@ public class MappingSourceCallerMaskGuardTests
         { "an empty never-fill set", RepairFile,
             RepairLike("FilingParentMapping.Map(new FilingParentMappingInput { AlsoNeverFill = new Dictionary<string, string>() }, w, l);") },
         { "a set built from something else", RepairFile, RepairLike(SanctionedMapCall.Replace("ColumnsRepairNeverMaps(table)", "Other(table)")) },
+        { "a filtered copy of the set", RepairFile,
+            RepairLike(SanctionedMapCall.Replace("ColumnsRepairNeverMaps(table)", "ColumnsRepairNeverMaps(table).Where(c => c.Value != r)")) },
         { "a column taken out again", RepairFile, RepairLike(SanctionedMapCall.Replace("never.TryAdd(c, r);", "never.Remove(c);")) },
         { "an input built elsewhere", RepairFile, RepairLike("var never = ColumnsRepairNeverMaps(table); FilingParentMapping.Map(input, w, l);") },
     };

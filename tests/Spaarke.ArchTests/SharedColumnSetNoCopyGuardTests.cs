@@ -70,7 +70,7 @@ public sealed class SharedColumnSetNoCopyGuardTests
         ["src/server/shared/Spaarke.Dataverse/FieldMapping/AccessModelSourceColumns.cs | BffOwnedDocumentColumns"] =
             "Exact: the field-mapping SOURCE refusal (access-model columns may not be mapped from), spanning several tables",
         ["src/server/shared/Spaarke.Dataverse/FieldMapping/AccessModelSourceColumns.cs | SecureRootColumns"] =
-            "Exact: the field-mapping SOURCE refusal; it names two secure-root columns, not the set",
+            "Exact: the field-mapping SOURCE refusal; it names three secure-root columns, not the set",
         ["src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs | BffOwnedDocumentColumns"] =
             "AccessColumns[sprk_communicationattachment]: an attachment's drive and item, another table whose columns share the names",
         ["src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Mapping.cs | BffOwnedDocumentColumns"] =

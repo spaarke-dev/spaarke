@@ -28,8 +28,8 @@ namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
 /// <c>sprk_sourcetype</c>;
 /// <c>AccessModelSourceColumns.Exact</c> names every member of <see cref="RecordColumnSets.ContactAccessColumns"/> ∪
 /// <see cref="RecordColumnSets.OrganizationAccessColumns"/> but six (the five identity-collision columns, which its
-/// <c>IdentityCollisionPrefix</c> covers, and <c>sprk_externalobjectidkey</c>, which nothing in it covers), two of the five
-/// <see cref="RecordColumnSets.SecureRootColumns"/> (<c>sprk_issecure</c>, <c>sprk_accessinheritance</c>), and nine columns of
+/// <c>IdentityCollisionPrefix</c> covers, and <c>sprk_externalobjectidkey</c>, which nothing in it covers), three of the five
+/// <see cref="RecordColumnSets.SecureRootColumns"/> (<c>sprk_issecure</c>, <c>sprk_accessinheritance</c>, <c>sprk_accesspermission</c>), and ten columns of
 /// its own (a source refusal spanning several tables).</para>
 /// <para>Pure data, no I/O: <c>tests/unit/domain/**</c> (ADR-038 §2 path 6).</para>
 /// </remarks>
@@ -46,8 +46,15 @@ public class SharedSetCopyPinTests
     }
 
     [Fact]
-    public void RecordCreationRepairs_AccessColumnsNeverMapped_EqualsTheSecureRootColumns() =>
-        Lower(RecordCreationService.AccessColumnsNeverMapped).Should().BeEquivalentTo(Lower(RecordColumnSets.SecureRootColumns));
+    public void RecordCreationRepairs_AccessColumnsNeverMapped_IsTheSharedSet_NotACopy() =>
+        RecordCreationService.AccessColumnsNeverMapped.Should().BeSameAs(RecordColumnSets.SecureRootColumns);
+
+    [Fact]
+    public void TheEmailDocumentRulesMarkerColumns_AreTheColumnsTheBffReads() =>
+        EmailDocumentMappingRule.MarkerColumns.Should().BeEquivalentTo(
+            ExternalDocumentNarrowing.EmailArchiveField,
+            ExternalDocumentNarrowing.RelatedCommunicationAttribute,
+            ExternalDocumentNarrowing.ParentDocumentAttribute);
 
     [Fact]
     public void TheEmailDocumentWriteGatesIdentityLinkColumns_AreTheDocumentLinkColumns_PlusExactlyTheEmailAndArchiveFlag() =>
@@ -60,7 +67,7 @@ public class SharedSetCopyPinTests
             extras: ["sprk_sourcetype"]);
 
     [Fact]
-    public void TheAccessModelSourceColumnsExact_NamesEveryContactAndOrganizationAccessColumn_TheSystemUserSet_AndTwoSecureRootColumns()
+    public void TheAccessModelSourceColumnsExact_NamesEveryContactAndOrganizationAccessColumn_TheSystemUserSet_AndThreeSecureRootColumns()
     {
         var exact = Lower(AccessModelSourceColumns.Exact);
         var access = Lower(RecordColumnSets.ContactAccessColumns.Concat(RecordColumnSets.OrganizationAccessColumns));
@@ -71,9 +78,9 @@ public class SharedSetCopyPinTests
         access.Except(exact).Should().BeEmpty("#4412 builds Exact from RecordColumnSets.ContactAccessColumns");
         access.Where(c => !AccessModelSourceColumns.Contains(c)).Should().BeEmpty();
 
-        exact.Intersect(secureRoot).Order(StringComparer.Ordinal).Should().Equal("sprk_accessinheritance", "sprk_issecure");
+        exact.Intersect(secureRoot).Order(StringComparer.Ordinal).Should().Equal("sprk_accessinheritance", "sprk_accesspermission", "sprk_issecure");
 
-        // Its own members beyond the shared sets: the systemuser access columns (#4412, which now hold sprk_homeobjectid, sprk_hometenantid and sprk_primarycontact) and exactly nine more.
+        // Its own members beyond the shared sets: the systemuser access columns (#4412, which now hold sprk_homeobjectid, sprk_hometenantid and sprk_primarycontact) and exactly ten more.
         var systemUser = Lower(InheritedAccessPermission.AccessColumns[RecordContainerResolver.SystemUserEntity]);
         exact.Except(access).Except(secureRoot).Except(systemUser).Order(StringComparer.Ordinal).Should().Equal(
             "adx_identity_logonenabled",
@@ -83,6 +90,7 @@ public class SharedSetCopyPinTests
             "sprk_graphdriveid",
             "sprk_graphitemid",
             "sprk_graphitemidbound",
+            "sprk_isinternalonly",
             "sprk_restrictedbysubmission",
             "sprk_vendororg");
         exact.Should().Contain(systemUser, "#4412 adds the whole systemuser access set");

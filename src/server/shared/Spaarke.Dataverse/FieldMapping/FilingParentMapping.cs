@@ -19,7 +19,8 @@ public sealed record FilingParentMappingInput
     /// <summary>The source row as read, with at least the plan's copyable columns (<see cref="FilingParentMapping.PlanSource"/>).</summary>
     public required Entity Source { get; init; }
 
-    /// <summary>The profile's active rules, each in normal form (<see cref="MappingColumnRules.NormalizedRule"/>).</summary>
+    /// <summary>The profile's active rules. <see cref="FilingParentMapping.Map"/> puts each in normal form
+    /// (<see cref="MappingColumnRules.NormalizedRule"/>).</summary>
     public required IReadOnlyList<FieldMappingRuleEntity> Rules { get; init; }
 
     /// <summary>The source table's column metadata.</summary>
@@ -163,6 +164,13 @@ public static class FilingParentMapping
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(warnings);
         ArgumentNullException.ThrowIfNull(logger);
+
+        // Names are compared with the row's and the floor's, so they are put in their logical form here, whoever calls.
+        input = input with
+        {
+            Table = input.Table.Trim().ToLowerInvariant(),
+            Rules = [.. input.Rules.Select(MappingColumnRules.NormalizedRule)],
+        };
 
         var columns = input.Rules
             .Select(r => r.TargetField?.Trim())

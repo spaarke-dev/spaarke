@@ -1,5 +1,6 @@
 # Workflow Incident Response
 
+> **Last Reviewed**: 2026-12-24 (only the `deploy-office-addins.yml` row)
 > **Last updated**: 2026-10-14 — retired `sdap-ci.yml` (task CICD-077): workflow-set table and `gh run list` examples now name `ci-router.yml` / `ci-standalone-checks.yml`. Earlier: 2026-09-10 — corrected required-status-check claims (live ruleset 21824191 requires exactly ONE check, `Router`; the "4 contexts" classic-branch-protection description was stale); added `office-addins-tests.yml`, `client-tests.yml`, `css-reset-gate.yml` to the workflow-set table. Originally 2026-06-01 (github-actions-rationalization-r1)
 > **Purpose**: Runbook for responding to a failed GitHub Actions workflow run
 > **Audience**: On-call operator / Platform engineer
@@ -31,7 +32,7 @@ This runbook is **specific to GitHub Actions workflow failures**. For broader pr
 | `adr-audit.yml` | ADR architecture audit | weekly + manual |
 | `deploy-bff-api.yml` | BFF API staging-slot deploy | push to `master` (api paths) + manual |
 | `deploy-infrastructure.yml` | "Validate Bicep Infrastructure" — Bicep lint + compile only; deploys nothing (what-if/deploy retired by task 249, 2026-10-02) | PR/push to `master` (infra paths) + manual |
-| `deploy-office-addins.yml` | Office Add-ins to Azure Static Web App | push to `master` (add-in paths) + manual |
+| `deploy-office-addins.yml` | Office Add-ins to Azure Static Web App | push to `master` (add-in paths): build only; upload: manual (`commit_sha`, release coordinator) |
 | `deploy-promote.yml` | dev → staging → prod promotion | manual (`workflow_dispatch` only) |
 | `workflows-validate.yml` | actionlint on `.github/workflows/**` | PR/push touching workflows |
 | `report-workflow-health.yml` | Weekly CI health snapshot issue | schedule (Mon 09:00 UTC) + manual |
