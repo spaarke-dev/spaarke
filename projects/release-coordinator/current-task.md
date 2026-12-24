@@ -17,7 +17,7 @@
 
 Panel rollback: see the deploy log.
 
-**Browser checks still to come:** ebilling for #4604 and #4606 (page live 14:14Z) and for #4570; field-mapping for #4565 (needs the owner's sign-in to dev in that session, and the owner's go for the rename step).
+**Browser checks still to come:** ebilling for #4570; field-mapping for #4565 (needs the owner's sign-in to dev in that session, and the owner's go for the rename step).
 
 ## Pull request
 

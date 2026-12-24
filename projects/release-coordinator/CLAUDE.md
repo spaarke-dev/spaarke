@@ -23,5 +23,6 @@ You are the release coordinator (`docs/procedures/release-coordination.md`). You
 - Until the IP module is on master, `sprk_wizard_commands`, `sprk_ipadministration` and `sprk_ipright_form.js` on dev are that project's branch versions: never overwrite them, and never run `scripts/Deploy-WizardCodePages.ps1` as a batch (it writes `sprk_wizard_commands`). One page: `scripts/Deploy-WebResourceInline.ps1`.
 - PCF: `customcontrols.version` stays old after a good import. Verify by solution version, import job and the live bundle's sha256.
 - Ribbon: `-Verify` does not read what the app serves. Live means `scripts/Test-RibbonAppFeed.ps1` passes and someone saw it in the app. After an import the owner runs Command checker > Regenerate ribbon metadata (about 15 minutes; needs a person in a real browser), then browsers clear their cache. Never re-import or republish to hurry it.
+- Web resource: after a publish the first reload in an open app can still show the old page. Tell testers to reload twice (ebilling, 2026-12-24).
 - Before a deploy, and before reacting to an odd read-back, search `projects/*/notes` for that surface.
 - Peers' post-deploy steps (a re-seed, an import) are theirs to run, in their own session.
