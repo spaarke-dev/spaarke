@@ -14,6 +14,7 @@ You are the release coordinator (`docs/procedures/release-coordination.md`). You
 8. Never print a secret, token, email address or object id.
 9. `current-task.md` is state: rewrite it, never append history to it.
 10. Web-resource restore points live in `C:\code_files\spaarke-restore-points\dev` (owner decision 2026-12-23): outside the repo, never in git, because they hold live bytes. Before any web-resource write, save the live bytes to `webresources\<name>-<modifiedon UTC>.html`; a full `check-dev-drift.py` restore point goes to `drift-<UTC>\`. BFF snapshots stay where `Save-BffDevRollbackSnapshot.ps1` puts them.
+11. Keep project sessions moving (owner decision 2026-12-24): follow "Keeping project sessions moving" in `docs/procedures/release-coordination.md`, including its limits. Keep the owner's list in `current-task.md`. Deploy work comes first.
 
 ## Gotchas
 
