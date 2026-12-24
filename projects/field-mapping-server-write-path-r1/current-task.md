@@ -20,9 +20,9 @@
 ## After those
 
 3. Other open issues: #2540 (needs ebilling-r1), #2485, #2479, #2652, #2701.
-4. Design #4343 (DI-068) with uac-r2. Details are in the side-session notes folder, not the repo.
+4. Design #4343 (DI-068) with uac-r2. It changes `Mapping.cs`: wait until 4d-4 PR 1 is merged. Details are in the side-session notes folder, not the repo.
 5. When the IP branch merges: name `sprk_regardingipright` and `sprk_regardingipfamily` in `DirectMessageOwnerStepPrivateFilingTests`.
-6. Review data-onboarding-r1's 4d-4 (mapping) PR; 4d-3/4e only if they touch this project's files.
+6. data-onboarding-r1's 4d-4 (field mappings on a bulk load): design at c2cfcdb14f AGREED 2026-12-24 with conditions (F0 to F3, sent by message). Review its PR 1 at the exact head: no behaviour change in Repair, create or push. 4d-3/4e only if they touch this project's files.
 
 ## Peers
 
