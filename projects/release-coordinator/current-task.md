@@ -64,9 +64,9 @@ Panel rollback: see the deploy log.
 - Console: in #4581, cleared at `4cee5f1100` once its checks are green (approved by the owner; difference from `ee4bfcb9d8` read, one line). A merge then only builds. Publish with `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. After the merge: check that the push run only built and the live Console is unchanged.
 - Office add-ins (`deploy-office-addins.yml`): still upload on a push to master. word-add-in AGREES to the change (~06:20Z) and reviews the PR; its conditions are with ci-self-hosting (build and package stay on merge; upload by hand for a named commit on master; docs and skills updated; direct SWA CLI upload restricted to the coordinator). Send word-add-in the PR number.
 - Checked, left as they are: `deploy-infrastructure.yml` only validates; the engine image, sidecar and ARM template workflows publish artifacts only.
-- #4587 cleared at `b8c011bc65`, after `WorkflowRunnerPolicyGuardTests` passes on the tree merged with master.
+- #4587 merged `53d8b14e25`: CI files only, nothing to deploy. A new CI job needs the runner expression or an entry in `WorkflowRunnerPolicyGuardTests`; #4589 was told.
 
-First ready merges first. After another PR lands, run `RouteAuthorizationGuardTests` and `TestShardFilterSyncGuardTests` on the combined tree; no new CI round if they pass. **Before clearing a merge, check whether it touches the Console workflow or its paths** (`notes/lessons.md`, 2026-12-24): master's Console needs build 100. Open: #4559 (provisioning, draft), #4587 (ci-self-hosting task 024, CI files only by its account; asks me first), #4581 (below).
+First ready merges first. After another PR lands, run `RouteAuthorizationGuardTests` and `TestShardFilterSyncGuardTests` on the combined tree; no new CI round if they pass. **Before clearing a merge, check whether it touches the Console workflow or its paths** (`notes/lessons.md`, 2026-12-24): master's Console needs build 100. Open: #4559 (provisioning, draft), #4581 (below).
 
 In build 99 but off: the reminder feature (#4525). Its table `sprk_docketreminder` on dev and `Rules:ReminderSweep:Enabled` each need the owner's go; until then its routes answer 503 `rules.reminder.off`.
 
