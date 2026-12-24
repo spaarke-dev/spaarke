@@ -18,7 +18,7 @@
 
 Panel rollback: see the deploy log.
 
-**Browser checks still to come:** ebilling for #4573 and #4570; field-mapping for #4565 (needs the owner's sign-in to dev in that session, and the owner's go for the rename step).
+**Browser checks still to come:** ebilling for #4570; field-mapping for #4565 (needs the owner's sign-in to dev in that session, and the owner's go for the rename step).
 
 ## Pull request
 
@@ -74,7 +74,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 
 Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed: 0" in every CI job log (count the logs), four switches absent by name (`Rules:IpRenewals`, `Rules:MissSweep`, `Rules:ReminderSweep`, `ContractAgents:EngineOperations`), no `sprk_processingjob` with `sprk_jobtype` 7 and `sprk_status` 0 or 1 from the last hour, "before" notices to word-add-in and intake, watch with `notes/gate-bff-dev.ps1`. Build plus deploy took 21 minutes.
 
-**Owed peers' checks (each needs the owner):** ebilling: publishing rates, deleting a draft, publishing the version (cannot be undone); intake: non-internal reader view and the Front Door NDA test; messaging: #4501 with a test message. uac-r2: a refused share write (#4530) has not occurred yet.
+**Owed peers' checks (each needs the owner):** intake: non-internal reader view and the Front Door NDA test; messaging: #4501 with a test message. uac-r2: a refused share write (#4530) has not occurred yet.
 
 ## Conditions for later builds (peers' information)
 
