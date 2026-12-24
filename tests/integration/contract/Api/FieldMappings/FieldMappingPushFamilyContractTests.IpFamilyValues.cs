@@ -96,6 +96,11 @@ public partial class FieldMappingPushFamilyContractTests
         /// <summary>Columns the person's own read returns as empty (field security).</summary>
         public HashSet<string> SecuredForThePerson { get; } = [];
 
+        /// <summary>What the metadata says of a column's field security; null: it says nothing.</summary>
+        public Func<string, bool?>? IsSecured { get; set; }
+
+        public bool MetadataFaults { get; set; }
+
         public List<string?> PersonQueries { get; } = [];
 
         public List<Guid> ApplicationReads { get; } = [];
@@ -146,7 +151,15 @@ public partial class FieldMappingPushFamilyContractTests
             IEnumerable<Dictionary<string, object?>> rows;
             if (entitySetName == "EntityDefinitions(LogicalName='sprk_ipright')/Attributes")
             {
-                rows = [new() { ["LogicalName"] = Column, ["AttributeType"] = "String", ["IsValidODataAttribute"] = true }];
+                if (MetadataFaults)
+                    return Task.FromException<IReadOnlyList<Dictionary<string, JsonElement>>>(new HttpRequestException("x"));
+                rows = new[] { Column, "sprk_title", "sprk_other" }.Select(name =>
+                {
+                    var row = new Dictionary<string, object?> { ["LogicalName"] = name, ["AttributeType"] = "String", ["IsValidODataAttribute"] = true };
+                    if ((IsSecured is null ? SecuredForThePerson.Contains(name) : IsSecured(name)) is { } secured && odataQuery!.Contains("IsSecured", StringComparison.Ordinal))
+                        row["IsSecured"] = secured;
+                    return row;
+                });
             }
             else
             {
@@ -200,18 +213,20 @@ public partial class FieldMappingPushFamilyContractTests
         MappingType = "Copy",
     };
 
-    private static FieldMappingPushSourceGate GateOf(RightsWorld rights, string source) => new(
-        rights.Application.Object, source, source == "sprk_ipfamily" ? FamilyId : MatterId,
+    private static FieldMappingPushSourceGate GateOf(RightsWorld rights, string source, Guid? id = null) => new(
+        rights.Application.Object, source, id ?? (source == "sprk_ipfamily" ? FamilyId : MatterId),
         _ => Task.FromResult<(Guid? TeamId, string? Refusal)>((null, null)));
 
-    private static Task<PushFieldMappingsResponse> PreviewIp(RightsWorld rights, string value = Given, string source = "sprk_ipfamily") =>
+    private static Task<PushFieldMappingsResponse> PreviewIp(
+        RightsWorld rights, string value = Given, string source = "sprk_ipfamily", bool hiddenSource = false, Guid? sourceId = null) =>
         FieldMappingPushFamily.PreviewAsync(
             new FieldMappingPushFamily.PreviewInput(
                 "sprk_ipright",
                 [.. new[] { ChildA, ChildB, ChildC }.Select((id, i) => new RecordFamilyMember(
                     "sprk_ipright", id, $"Right {(char)('A' + i)}", null, null, null, RecordFamilyEdges.FamilyKind.Filing, null, null, 1))],
                 false, [RuleFor(Column)], new Dictionary<string, object?> { [Column] = value },
-                new Dictionary<FieldMappingRuleDto, LookupBindPlan>(), 0, (_, _) => false, SourceGate: GateOf(rights, source)),
+                new Dictionary<FieldMappingRuleDto, LookupBindPlan>(), 0, (_, _) => false, SourceGate: GateOf(rights, source, sourceId),
+                HiddenSourceFields: hiddenSource ? new HashSet<string> { Column } : null),
             "token", CallerSystemUserId, new FamilyProbe(writable: [ChildA, ChildB, ChildC]), rights, rights.Application.Object, null,
             CancellationToken.None, rights);
 
@@ -222,7 +237,7 @@ public partial class FieldMappingPushFamilyContractTests
     private static async Task<IpApplied> ApplyIp(
         RightsWorld rights, IEnumerable<PushConfirmItem>? confirmed = null, string value = Given, string source = "sprk_ipfamily",
         bool withCallerQuery = true, Action<Guid>? afterValues = null, Guid[]? writable = null, string[]? columns = null, CancellationToken ct = default,
-        Action<Guid>? beforeValues = null, bool rightsFault = false)
+        Action<Guid>? beforeValues = null, bool rightsFault = false, bool hiddenSource = false, Guid? sourceId = null)
     {
         var writes = new Dictionary<Guid, Dictionary<string, object?>>();
         var writer = new Mock<IFieldMappingDataverseService>();
@@ -245,7 +260,7 @@ public partial class FieldMappingPushFamilyContractTests
         columns ??= [Column];
         writable ??= [ChildA, ChildB, ChildC];
         var (updated, failed, skipped, errors, results) = await FieldMappingEndpoints.ApplyMappingsToChildRecordsAsync(
-            GateOf(rights, source),
+            GateOf(rights, source, sourceId),
             writer.Object,
             new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper,
             [.. columns.Select(RuleFor)],
@@ -261,7 +276,8 @@ public partial class FieldMappingPushFamilyContractTests
                 ? Task.FromException<IReadOnlyCollection<Guid>>(new HttpRequestException("no answer"))
                 : Task.FromResult<IReadOnlyCollection<Guid>>([.. ids.Intersect(writable)]),
             confirmedOverwrites: confirmed?.Select(c => new PushConfirmedOverwrite { RecordId = c.RecordId, Column = c.Column, Token = c.Token }).ToArray(),
-            confirmItems: confirmList);
+            confirmItems: confirmList,
+            hiddenSourceFields: hiddenSource ? new HashSet<string> { Column } : null);
         return new IpApplied(updated, failed, skipped, errors, results, writes, confirmList);
     }
 
@@ -375,26 +391,136 @@ public partial class FieldMappingPushFamilyContractTests
         var unconfirmed = await ApplyIp(rights);
 
         preview.Changes.Should().BeEmpty();
-        preview.ConfirmItems.Should().ContainSingle().Which.Old.Should().Be(FieldMappingPushFamilyValues.HiddenValue);
+        preview.ConfirmItems.Should().HaveCount(3).And.OnlyContain(c => c.Old == "Empty, or a value you can't see" && c.New == Given);
         unconfirmed.Writes.Should().BeEmpty();
         unconfirmed.Confirm.Should().BeEquivalentTo(preview.ConfirmItems);
         JsonSerializer.Serialize(new { preview, unconfirmed.Confirm, unconfirmed.Results }).Should().NotContain(Own);
         rights.Log.Should().NotContain(l => l.Contains(Own, StringComparison.Ordinal));
 
-        (await ApplyIp(rights, preview.ConfirmItems)).Writes.Keys.Should().Equal(ChildB);
+        var confirmed = await ApplyIp(rights, preview.ConfirmItems);
+        confirmed.Writes.Keys.Should().BeEquivalentTo([ChildA, ChildB, ChildC]);
+        (confirmed.Updated, confirmed.Skipped).Should().Be((3, 0));
     }
 
-    [Fact]
-    public async Task Ip_AValueThePersonCannotSee_ThatFollowsTheFamily_IsWritten_AndListedWithoutItsOldValue()
+    [Theory]
+    [InlineData(false)] // the metadata says that the column is secured
+    [InlineData(true)] // it doesn't say
+    public async Task Ip_AFieldThePersonCannotSee_GivesOneAnswer_WhateverItHolds(bool metadataIsSilent)
     {
-        var rights = OnlyB(Before, Before);
-        rights.SecuredForThePerson.Add(Column);
+        var answers = new List<string>();
+        foreach (var (holds, given) in new (string?, string?)[]
+                 {
+                     (Given, Given), (Given, Before), (Before, Before), (Own, Before), (null, Before), (null, null), ("12.50", "12.50"),
+                 })
+        {
+            foreach (var recorded in new[] { true, false })
+            {
+                var rights = OnlyB(holds, given);
+                if (!recorded)
+                    rights.Set(ChildB, IpFamilyValues.Column, null);
+                rights.SecuredForThePerson.Add(Column);
+                rights.IsSecured = _ => metadataIsSilent ? null : true;
+
+                var preview = await PreviewIp(rights);
+                var asked = await ApplyIp(rights);
+                asked.Confirm.Should().BeEquivalentTo(preview.ConfirmItems);
+                var confirmed = await ApplyIp(rights, preview.ConfirmItems!.Where(c => c.RecordId == ChildB));
+                rights[ChildB, Column].Should().Be(Given);
+
+                answers.Add(JsonSerializer.Serialize(new object[]
+                {
+                    preview,
+                    new object[] { asked.Updated, asked.Failed, asked.Skipped, asked.Errors, asked.Results, asked.Confirm },
+                    new object[] { confirmed.Updated, confirmed.Failed, confirmed.Skipped, confirmed.Errors, confirmed.Results, confirmed.Confirm },
+                }));
+            }
+        }
+
+        answers.Distinct().Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(false, "written")]
+    [InlineData(true, "confirm")]
+    [InlineData(null, "confirm")]
+    public async Task Ip_AnEmptyField_IsShownAsEmpty_OnlyWhenTheMetadataSaysItIsNotSecured(bool? secured, string expected)
+    {
+        var rights = OnlyB(null, null);
+        rights.IsSecured = _ => secured;
 
         var preview = await PreviewIp(rights);
         var applied = await ApplyIp(rights);
 
-        preview.Changes.Should().ContainSingle().Which.From.Should().Be(FieldMappingPushFamilyValues.HiddenValue);
-        applied.Writes.Keys.Should().Equal(ChildB);
+        preview.Changes!.Select(c => (c.RecordId, c.From)).Should().Equal(expected == "written" ? [(ChildB, null)] : []);
+        preview.ConfirmItems!.Select(c => (c.RecordId, c.Old)).Should().Equal(expected == "confirm" ? [(ChildB, FieldMappingPushFamilyValues.HiddenOldValue)] : []);
+        applied.Writes.Keys.Should().Equal(expected == "written" ? [ChildB] : []);
+    }
+
+    [Fact]
+    public async Task Ip_WhenTheTargetsMetadataCannotBeRead_NoRightIsWritten()
+    {
+        var rights = OnlyB(Before, Before);
+        rights.MetadataFaults = true;
+
+        var applied = await ApplyIp(rights);
+
+        applied.Writes.Should().BeEmpty();
+        applied.Failed.Should().Be(3);
+        applied.Errors.Should().OnlyContain(e => e.Error == FieldMappingPushFamilyValues.UnreadableMessage);
+    }
+
+    [Theory]
+    [InlineData(Before, Before, "written")]
+    [InlineData(Given, Given, "written")] // equal, and listed like any other
+    [InlineData(null, null, "written")]
+    [InlineData(Own, Before, "confirm")]
+    [InlineData(Given, Before, "confirm")] // equal, and asked about like any other
+    [InlineData(null, Before, "confirm")]
+    public async Task Ip_AFamilyValueThePersonCannotSee_IsNeverShown_AndDecidesNothing(string? holds, string? given, string expected)
+    {
+        var rights = OnlyB(holds, given);
+        var value = holds == Given ? Given : "NOT-FOR-THEM";
+
+        var preview = await PreviewIp(rights, value, hiddenSource: true);
+        var other = await PreviewIp(rights, "SOMETHING-ELSE", hiddenSource: true);
+        var applied = await ApplyIp(rights, value: value, hiddenSource: true);
+
+        JsonSerializer.Serialize(preview).Should().Be(JsonSerializer.Serialize(other), "no part of the answer depends on the value");
+        preview.Changes!.Where(c => c.RecordId == ChildB).Select(c => (c.From, c.To))
+            .Should().Equal(expected == "written" ? [(holds, FieldMappingPushFamilyValues.HiddenValue)] : []);
+        preview.ConfirmItems!.Where(c => c.RecordId == ChildB).Select(c => (c.Old, c.New))
+            .Should().Equal(expected == "confirm" ? [(holds, FieldMappingPushFamilyValues.HiddenValue)] : []);
+        applied.Confirm.Should().BeEquivalentTo(preview.ConfirmItems);
+        applied.Writes.Keys.Should().BeEquivalentTo(expected == "written" ? new[] { ChildA, ChildB, ChildC } : new[] { ChildA, ChildC });
+        (applied.Updated, applied.Skipped).Should().Be(expected == "written" ? (3, 0) : (2, 1));
+
+        var confirmed = await ApplyIp(rights, preview.ConfirmItems, value, hiddenSource: true);
+        rights[ChildB, Column].Should().Be(value);
+        (JsonSerializer.Serialize(new { preview, applied.Confirm, applied.Results, applied.Errors, r = confirmed.Results, e = confirmed.Errors })
+         + string.Concat(rights.Log)).Should().NotContain("NOT-FOR-THEM");
+    }
+
+    [Fact]
+    public async Task Ip_AConfirmation_CountsOnlyForTheSourceRecordItWasGivenFor()
+    {
+        var rights = OnlyB(Own, Before);
+
+        var applied = await ApplyIp(rights, (await PreviewIp(rights, sourceId: MatterId)).ConfirmItems);
+
+        applied.Writes.Should().BeEmpty();
+        applied.Confirm.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Ip_AConfirmationOfAFieldThePersonCannotSee_StillNeedsTheFamilysValueTheyWereShown()
+    {
+        var rights = OnlyB(Own, Before);
+        rights.SecuredForThePerson.Add(Column);
+
+        var applied = await ApplyIp(rights, (await PreviewIp(rights)).ConfirmItems, value: "NEXT");
+
+        applied.Writes.Should().BeEmpty();
+        applied.Confirm.Should().HaveCount(3);
     }
 
     [Fact]
@@ -868,7 +994,8 @@ public partial class FieldMappingPushFamilyContractTests
         rights.Recorded(ChildB, holds, holds, column);
 
         Task<FieldMappingPushFamilyValues.Gate> Gate(object sent) => FieldMappingPushFamilyValues.GateAsync(
-            rights, rights.Application.Object, "sprk_ipright", ChildB, new Dictionary<string, object?> { [key] = sent }, null, CallerSystemUserId, default);
+            rights, rights.Application.Object, "sprk_ipright", ChildB, new Dictionary<string, object?> { [key] = sent }, null, CallerSystemUserId,
+            new HashSet<string>(), _ => Task.FromResult<IReadOnlySet<string>>(new HashSet<string> { column }), "source", default);
 
         (await Gate(same)).SameKeys.Should().Equal(key);
         (await Gate(same)).Give.Should().BeEmpty("it is recorded already");
@@ -877,7 +1004,7 @@ public partial class FieldMappingPushFamilyContractTests
         rights.Set(ChildB, IpFamilyValues.Column, null);
         var asked = await Gate(other);
         asked.KeptKeys.Should().Equal(key);
-        asked.Confirm.Single().Old.Should().NotBeNullOrEmpty().And.NotBe(FieldMappingPushFamilyValues.HiddenValue);
+        asked.Confirm.Single().Old.Should().NotBeNullOrEmpty().And.NotBe(FieldMappingPushFamilyValues.HiddenOldValue);
     }
 
     [Fact]

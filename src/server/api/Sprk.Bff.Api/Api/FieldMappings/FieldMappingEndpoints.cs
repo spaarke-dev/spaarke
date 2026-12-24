@@ -788,7 +788,7 @@ public static class FieldMappingEndpoints
             // exactly its mapped columns except the access-model columns, which keep the caller's value. Every other push reads
             // only as the caller.
             // A preview returns only what the caller's own read returned (callerValues): a lifted value is written to the
-            // children by the apply, never shown in any response. liftedFields are the source fields whose value the caller's
+            // children by the apply, never shown in any response (into an IP right the preview says that there is one). liftedFields are the source fields whose value the caller's
             // read did not return and the app-only read did (C7 logs them, after the write).
             var callerValues = new Dictionary<string, object?>(sourceValues, sourceValues.Comparer);
             var liftedFields = new HashSet<string>(StringComparer.Ordinal);
@@ -902,8 +902,11 @@ public static class FieldMappingEndpoints
             {
                 var preview = await FieldMappingPushFamily.PreviewAsync(
                     new FieldMappingPushFamily.PreviewInput(
-                        request.TargetEntity, familyChildren, familyTruncated, rules, callerValues, lookupBinds,
-                        skippedRuleCount, isAssignedToColumn, sourceGate, refusedChildIds),
+                        request.TargetEntity, familyChildren, familyTruncated, rules,
+                        // DEF-31: into an IP right a value the caller can't see is listed with a fixed text, as the apply writes it.
+                        IpFamilyValues.Tracks(request.TargetEntity) ? sourceValues : callerValues, lookupBinds,
+                        skippedRuleCount, isAssignedToColumn, sourceGate, refusedChildIds,
+                        HiddenSourceFields: IpFamilyValues.Tracks(request.TargetEntity) ? liftedFields : null),
                     TokenHelper.ExtractBearerTokenOrNull(httpContext),
                     callerSystemUserId.Value,
                     probe,
@@ -977,6 +980,7 @@ public static class FieldMappingEndpoints
                 // Task 035: the overwrites the person confirmed, and where the fields kept are reported.
                 confirmedOverwrites: request.ConfirmedOverwrites,
                 confirmItems: confirmList,
+                hiddenSourceFields: liftedFields,
                 budget: budget,
                 renewals: httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>());
 
@@ -1649,6 +1653,7 @@ public static class FieldMappingEndpoints
         Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null,
         IReadOnlyCollection<PushConfirmedOverwrite>? confirmedOverwrites = null,
         IList<PushConfirmItem>? confirmItems = null,
+        IReadOnlySet<string>? hiddenSourceFields = null,
         PushChildBudget? budget = null,
         Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
     {
@@ -1701,6 +1706,12 @@ public static class FieldMappingEndpoints
             }
         }
 
+        // DEF-31: the target's columns that are not field-secured, read as the person once, when a right is first decided on.
+        IReadOnlySet<string>? notSecured = null;
+        async Task<IReadOnlySet<string>> NotSecuredAsync(CancellationToken token) =>
+            notSecured ??= FieldMappingPushLookups.ColumnsNotSecured(await callerQuery!.QueryAsync(
+                FieldMappingPushLookups.AttributeMetadataPath(targetEntity), FieldMappingPushLookups.SourceAttributeMetadataQuery, callerSystemUserId, token));
+
         // DEF-31: a right that changed between its decision and its mark is started again from its first step; how often this one was.
         var (startedChild, starts) = (-1, 0);
         for (var childIndex = 0; childIndex < childRecordIds.Length; childIndex++)
@@ -1739,6 +1750,7 @@ public static class FieldMappingEndpoints
                 var updatePayload = new Dictionary<string, object?>();
                 var recordFieldResults = new List<FieldMappingResultDto>();
                 var mappedRules = new List<FieldMappingRuleDto>();
+                var hiddenKeys = new HashSet<string>(StringComparer.Ordinal);
 
                 foreach (var rule in rules.OrderBy(r => r.Priority))
                 {
@@ -1844,7 +1856,16 @@ public static class FieldMappingEndpoints
                     var fieldResult = ApplyMappingRule(rule, sourceValues, updatePayload, lookupBinds, logger);
                     recordFieldResults.Add(fieldResult);
                     if (fieldResult.Status == FieldMappingStatus.Mapped)
+                    {
                         mappedRules.Add(rule);
+
+                        // The rule that writes a key last decides whether the person can see its value.
+                        var writtenKey = lookupBinds?.GetValueOrDefault(rule)?.BindKey ?? rule.TargetField;
+                        if (hiddenSourceFields?.Contains(rule.SourceField) == true)
+                            hiddenKeys.Add(writtenKey);
+                        else
+                            hiddenKeys.Remove(writtenKey);
+                    }
                 }
 
                 // Task 039 (FR-38) safety net: the bind plans (lookupBinds) are built from the target's metadata, apart from the rule's
@@ -1877,7 +1898,7 @@ public static class FieldMappingEndpoints
                 {
                     familyValues = await FieldMappingPushFamilyValues.GateAsync(
                         callerQuery, appOnlyEntities, targetEntity, childRecordId, updatePayload, confirmedOverwrites,
-                        callerSystemUserId, ct, logger);
+                        callerSystemUserId, hiddenKeys, NotSecuredAsync, sourceGate.SourceRecord, ct, logger);
                     if (familyValues.Failure is { } unreadable)
                     {
                         failed++;

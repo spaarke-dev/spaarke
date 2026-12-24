@@ -142,15 +142,16 @@ public record PushConfirmItem
     /// <summary>The column's logical name.</summary>
     public string Column { get; init; } = string.Empty;
 
-    /// <summary>What the field holds now, as text; null when empty. A fixed text says so when the caller can't see the value.</summary>
+    /// <summary>What the field holds now, as text; null when empty. A field the caller can't see has one fixed text, whatever it holds.</summary>
     public string? Old { get; init; }
 
-    /// <summary>What the family would write, as text; null when it would be cleared.</summary>
+    /// <summary>What the family would write, as text; null when it would be cleared. A fixed text when the caller can't see it.</summary>
     public string? New { get; init; }
 
     /// <summary>
-    /// Opaque. Echo it back with the confirmation: it binds the confirmation to exactly these old and new values. A stale-confirm
-    /// guard only (an unkeyed hash of record, column, old and new value): it is not a credential and grants nothing, since the
+    /// Opaque. Echo it back with the confirmation: it binds the confirmation to the source record, the record, the column and the old
+    /// and new value the caller was shown (a value they can't see counts as such, whatever it is). A stale-confirm
+    /// guard only (an unkeyed hash): it is not a credential and grants nothing, since the
     /// overwrite is written as the caller and Dataverse checks their Write.
     /// </summary>
     public string Token { get; init; } = string.Empty;

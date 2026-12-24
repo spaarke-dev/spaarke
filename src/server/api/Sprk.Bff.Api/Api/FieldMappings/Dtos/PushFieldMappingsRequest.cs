@@ -66,6 +66,6 @@ public record PushConfirmedOverwrite
     /// <summary>The column's logical name.</summary>
     public string Column { get; init; } = string.Empty;
 
-    /// <summary>The item's <see cref="PushConfirmItem.Token"/>, unchanged: it binds the confirmation to the old and new values shown.</summary>
+    /// <summary>The item's <see cref="PushConfirmItem.Token"/>, unchanged: it binds the confirmation to the source record and to what was shown.</summary>
     public string Token { get; init; } = string.Empty;
 }

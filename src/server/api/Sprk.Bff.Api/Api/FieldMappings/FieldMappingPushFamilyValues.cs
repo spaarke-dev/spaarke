@@ -18,6 +18,10 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// <para><b>Never silent.</b> A field that may have been changed on the right is kept unless the person confirmed it: the confirmation names the
 /// record, the column and the <see cref="PushConfirmItem.Token"/> of the item they were shown, so a value that changed since the preview is
 /// asked about again (a stale-confirm guard, not an authorization: see <see cref="TokenFor"/>).</para>
+/// <para><b>Nothing the person can't read is told.</b> A field they can't see is always a Confirm item with one fixed text
+/// (<see cref="HiddenOldValue"/>), whether it is the family's value, another one or empty; a value of the family's they can't see is
+/// <see cref="HiddenValue"/> everywhere, and never decides what is listed. Stated limit: a family column they can't see and that is empty is
+/// not listed, as a push writes nothing from an empty one.</para>
 /// <para><b>Who reads and writes (ADR-002).</b> The person's own query decides which rights are looked at and which old values may be shown. The
 /// values compared, and the record of what the family gave, are read AS THE APPLICATION (<see cref="IpFamilyValueWriter"/>), for those rights
 /// only: a value the person can't see is never taken for an empty one. The values are written by the push's own write as the person. Around
@@ -37,8 +41,14 @@ internal static class FieldMappingPushFamilyValues
     /// <summary>The fixed text on a result for a field kept because it may have been changed on the record.</summary>
     internal const string KeptMessage = "Kept: this field may have been edited on this record; confirm to overwrite it with the family's value.";
 
-    /// <summary>Shown for an old value that the person's own read did not return.</summary>
+    /// <summary>Shown for what a field holds when the person can't see the field: the same whatever it holds, also nothing.</summary>
+    internal const string HiddenOldValue = "Empty, or a value you can't see";
+
+    /// <summary>Shown for a value of the family's that the person's own read of the family did not return.</summary>
     internal const string HiddenValue = "A value you can't see";
+
+    /// <summary>What stands for a side the person can't see in the token. No canonical form of a value reads like it.</summary>
+    private const string HiddenInToken = "?";
 
     private const string BindSuffix = "@odata.bind";
 
@@ -49,38 +59,67 @@ internal static class FieldMappingPushFamilyValues
     internal static bool IsBind(string key) => key.EndsWith(BindSuffix, StringComparison.Ordinal);
 
     /// <summary>
-    /// The confirmation token of one value: it binds record, column, the value the field holds now (as the application reads it) and the
-    /// value the push would write, both in their canonical form. Opaque to the client.
+    /// The confirmation token of one value: it binds the push's source record, the right, the column, the value the field holds now and the
+    /// value the push would write, both in their canonical form. A side the person can't see is a fixed marker, so the token is the same
+    /// whatever that side holds. Opaque to the client.
     /// </summary>
     /// <remarks>
     /// <b>What the token is, and is not (uac-r2 review of task 035).</b> It is an UNKEYED hash (SHA-256, no secret); it is not a signature
     /// and not a credential. It grants nothing: a confirmed overwrite is written as the CALLER (the push's own write), so Dataverse still
     /// checks the caller's Write on the record and the column, and the person could write the value without a token. Its one job is to be
-    /// a STALE-CONFIRM guard: a confirmation counts only while the field still holds the old value and the family still gives the new
-    /// value, so a value that changed since the preview is asked about again. Do not rely on it for authorization, and do not add a
-    /// secret to it: nothing here is a trust boundary.
+    /// a STALE-CONFIRM guard: a confirmation counts only for the source record it was given for, and only while each value the person was
+    /// shown is still there: a shown value that changed since the preview is asked about again. A side they can't see is confirmed as such,
+    /// whatever it holds by then. Do not rely on it for authorization, and do not add a secret or a row version to it: nothing here is a
+    /// trust boundary.
     /// </remarks>
-    private static string TokenFor(Guid recordId, string column, string? held, string? next)
+    private static string TokenFor(string source, Guid recordId, string column, string? held, string? next)
     {
-        var text = $"{recordId:D}\n{column}\n{held}\n{next}";
+        var text = $"{source}\n{recordId:D}\n{column}\n{held}\n{next}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..24];
     }
 
     // ── The decision, for the preview and the apply ───────────────────────────────────────────────────────────────────
 
+    /// <summary>What a push does with one field of one right.</summary>
+    internal enum Step
+    {
+        /// <summary>It holds the family's value already, and the person can see both: not listed and not written.</summary>
+        Same,
+
+        /// <summary>It is written.</summary>
+        Write,
+
+        /// <summary>It is a Confirm item: written only when the person confirmed it.</summary>
+        Ask,
+    }
+
     /// <summary>What one payload entry is to one right.</summary>
-    /// <param name="Old">What the field holds now, as text the person may see: <c>null</c> when empty, <see cref="HiddenValue"/> when their own
-    /// read did not return it.</param>
-    internal sealed record Decided(string Key, string Column, object? Wire, IpFamilyValues.State State, string? Old, string Token, bool Recorded);
+    /// <param name="Old">What the field holds now, as text the person may see: <c>null</c> when empty, <see cref="HiddenOldValue"/> when they
+    /// can't see the field.</param>
+    /// <param name="NewIsHidden">The person can't see the family's value: <see cref="HiddenValue"/> is shown for it.</param>
+    internal sealed record Decided(
+        string Key, string Column, object? Wire, Step Step, string? Old, bool NewIsHidden, string Token, bool Recorded);
 
     /// <summary>
     /// Decides every entry of <paramref name="payload"/> for one right: the ONE place the preview and the apply ask
     /// <see cref="IpFamilyValues.Decide"/>.
+    /// <list type="bullet">
+    /// <item>A field the person can't see is always asked about. They can see one when their own read returned the value it holds, or when it is
+    /// empty and the metadata says that it is not field-secured (<paramref name="notSecured"/>).</item>
+    /// <item>A family's value they can't see (<paramref name="hiddenKeys"/>) is never compared: the right's own entry and value decide.</item>
+    /// </list>
     /// </summary>
     /// <param name="callerRow">The right as the person's own query returned it: only for what may be shown.</param>
     /// <param name="right">The right as the application read it: what is compared.</param>
+    /// <param name="source">The push's source record (<see cref="FieldMappingPushSourceGate.SourceRecord"/>).</param>
     internal static IReadOnlyList<Decided> DecideAll(
-        Guid rightId, Dictionary<string, JsonElement> callerRow, IpFamilyValueWriter.Right right, IReadOnlyDictionary<string, object?> payload)
+        Guid rightId,
+        Dictionary<string, JsonElement> callerRow,
+        IpFamilyValueWriter.Right right,
+        IReadOnlyDictionary<string, object?> payload,
+        IReadOnlySet<string> hiddenKeys,
+        IReadOnlySet<string> notSecured,
+        string source)
     {
         var decided = new List<Decided>(payload.Count);
         foreach (var (key, wire) in payload)
@@ -89,21 +128,27 @@ internal static class FieldMappingPushFamilyValues
             var stored = right.Values.GetValueOrDefault(column);
             var held = IpFamilyValues.Canonical(stored);
             var kind = IpFamilyValues.KindOf(stored) ?? IpFamilyValues.Kind.Text;
-            var next = IpFamilyValues.Canonical(wire, kind);
 
-            string? old = null;
-            if (held != IpFamilyValues.Empty)
-            {
-                var property = IsBind(key) ? FieldMappingPushLookups.LookupValueProperty(column) : column;
-                var seen = held is not null && callerRow.TryGetValue(property, out var value) && IpFamilyValues.Canonical(value, kind) == held;
-                old = !seen ? HiddenValue
-                    : IsBind(key) ? FieldMappingPushFamily.CurrentLookup(callerRow, column, null).From
-                    : FieldMappingPushFamily.Current(callerRow, column, wire).From;
-            }
+            var property = IsBind(key) ? FieldMappingPushLookups.LookupValueProperty(column) : column;
+            var returned = callerRow.TryGetValue(property, out var value) ? IpFamilyValues.Canonical(value, kind) : IpFamilyValues.Empty;
+            var seen = held is not null && returned == held && (held != IpFamilyValues.Empty || notSecured.Contains(column));
+            var old = !seen ? HiddenOldValue
+                : held == IpFamilyValues.Empty ? null
+                : IsBind(key) ? FieldMappingPushFamily.CurrentLookup(callerRow, column, null).From
+                : FieldMappingPushFamily.Current(callerRow, column, wire).From;
 
+            var newIsHidden = hiddenKeys.Contains(key);
+            var next = newIsHidden ? null : IpFamilyValues.Canonical(wire, kind);
             var state = IpFamilyValues.Decide(rightId, column, right.Entries, held, next);
+            var step = !seen ? Step.Ask
+                : state == IpFamilyValues.State.AlreadyTheSame ? Step.Same
+                : IpFamilyValues.FollowsTheFamily(state) ? Step.Write
+                : Step.Ask;
+
+            // The new value of a field the person can't see is told without the kind of what the field holds.
+            var nextInToken = newIsHidden ? HiddenInToken : seen ? next : FieldMappingPushFamily.TextOf(wire);
             decided.Add(new Decided(
-                key, column, wire, state, old, TokenFor(rightId, column, held, next),
+                key, column, wire, step, old, newIsHidden, TokenFor(source, rightId, column, seen ? held : HiddenInToken, nextInToken),
                 Recorded: held is not null && right.Entries.TryGetValue(column, out var entry)
                                            && entry == IpFamilyValues.Fingerprint(rightId, column, held)));
         }
@@ -143,6 +188,8 @@ internal static class FieldMappingPushFamilyValues
     /// application. With no reader, an unreadable right or a failed read the answer is <see cref="Gate.Failed"/>: the right is not written
     /// (a push never overwrites what it could not check).
     /// </summary>
+    /// <param name="hiddenKeys">Payload keys whose value the person's own read of the source did not return.</param>
+    /// <param name="notSecured">The target's columns that are not field-secured, from its metadata; a fault leaves the right unwritten.</param>
     internal static async Task<Gate> GateAsync(
         IImpersonatedCommunicationQuery? query,
         IGenericEntityService? entities,
@@ -151,6 +198,9 @@ internal static class FieldMappingPushFamilyValues
         IReadOnlyDictionary<string, object?> payload,
         IReadOnlyCollection<PushConfirmedOverwrite>? confirmed,
         Guid callerSystemUserId,
+        IReadOnlySet<string> hiddenKeys,
+        Func<CancellationToken, Task<IReadOnlySet<string>>> notSecured,
+        string source,
         CancellationToken ct,
         Microsoft.Extensions.Logging.ILogger? logger = null)
     {
@@ -159,6 +209,7 @@ internal static class FieldMappingPushFamilyValues
 
         Dictionary<string, JsonElement>? row;
         IpFamilyValueWriter.Right? right;
+        IReadOnlySet<string> open;
         try
         {
             var idColumn = $"{targetEntity}id";
@@ -181,6 +232,8 @@ internal static class FieldMappingPushFamilyValues
             var rights = await IpFamilyValueWriter.ReadAsync(entities, [childId], payload.Keys.Select(ColumnOfKey), ct).ConfigureAwait(false);
             if (!rights.TryGetValue(childId, out right))
                 return Gate.Failed;
+
+            open = await notSecured(ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -196,9 +249,9 @@ internal static class FieldMappingPushFamilyValues
         var same = new List<string>();
         var confirm = new List<PushConfirmItem>();
         var give = new List<IpFamilyValues.Candidate>();
-        foreach (var item in DecideAll(childId, row, right, payload))
+        foreach (var item in DecideAll(childId, row, right, payload, hiddenKeys, open, source))
         {
-            if (item.State == IpFamilyValues.State.AlreadyTheSame)
+            if (item.Step == Step.Same)
             {
                 same.Add(item.Key);
                 if (!item.Recorded)
@@ -206,8 +259,8 @@ internal static class FieldMappingPushFamilyValues
                 continue;
             }
 
-            // Only a confirmation that echoes the token of what is there NOW counts: a changed value is asked about again.
-            if (!IpFamilyValues.FollowsTheFamily(item.State) && confirmed?.Any(c => c.RecordId == childId
+            // Only a confirmation that echoes the token of what is there NOW counts: a shown value that changed is asked about again.
+            if (item.Step == Step.Ask && confirmed?.Any(c => c.RecordId == childId
                     && string.Equals(c.Column.Trim(), item.Column, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(c.Token, item.Token, StringComparison.Ordinal)) != true)
             {
@@ -218,7 +271,8 @@ internal static class FieldMappingPushFamilyValues
                     Name = name,
                     Column = item.Column,
                     Old = item.Old,
-                    New = IsBind(item.Key) ? FieldMappingPushFamily.LookupIdOf(item.Wire as string)?.ToString("D") : FieldMappingPushFamily.TextOf(item.Wire),
+                    New = item.NewIsHidden ? HiddenValue
+                        : IsBind(item.Key) ? FieldMappingPushFamily.LookupIdOf(item.Wire as string)?.ToString("D") : FieldMappingPushFamily.TextOf(item.Wire),
                     Token = item.Token,
                 });
                 continue;
