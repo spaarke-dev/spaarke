@@ -1005,7 +1005,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// nothing was stored. Thread resolution (task 040) and enrichment are best-effort / non-fatal (NFR-02): a failure there never fails
     /// a persisted message, with one exception: a message its own sender could not read. An outbound send filed under no record that
     /// joined no thread (#4114, owner 2026-12-12), whose thread could not be stamped (#4212), or that its sender turns out not to be
-    /// able to read (#4211) fails with the same 503 <see cref="MessageNotSavedCode"/> after what it stored is undone. No token or admin capability is returned to the caller (NFR-04/NFR-05).
+    /// able to read (#4211) fails with the same 503 <see cref="MessageNotSavedCode"/> after what it stored is undone; one whose named
+    /// thread refused it (#4318) with the 409 <see cref="ThreadRefusedMessageCode"/>. No token or admin capability is returned to the caller (NFR-04/NFR-05).
     /// </summary>
     private async Task<SendCommunicationResponse> SendMessageAsync(
         SendCommunicationRequest request,
@@ -1142,7 +1143,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             // under no record, its pair's Direct thread (task 054a piece 2b) or a new Direct thread; else the record's default
             // thread. Non-fatal (NFR-02) for a send filed under a record: the record's team can read it. #4114 (owner, 2026-12-12):
             // a send filed under no record that is filed into no thread has no grant, so nobody could read it, not even its sender.
-            // That send FAILS: what it stored is undone and the sender gets the 503, before any enrichment, participant index, owner
+            // That send FAILS: what it stored is undone and the sender gets the 503 (#4318: the 409 when the thread refused it), before any enrichment, participant index, owner
             // step or notification. #4212: the same holds when the thread it names, or its pair's thread, could not be stamped.
             var sent = await ResolveSentMessageThreadAsync(
                 communicationId, request, preparedRecord, senderParticipant.RecordId, correlationId, afterSendCt);
@@ -2178,7 +2179,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         string correlationId, CancellationToken ct)
     {
         var deferOwner = new List<Access.DirectOwnerJoin>(1);
-        var stampFaults = new List<Exception>(1); // #4318: why a named or pair thread was not stamped
+        var stampFaults = new List<Exception>(1); // #4318: why a named thread was not stamped
         var outboundDirect = IsOutboundDirectSend(request, preparedRecord);
         string? notRoutedReason = null;
         if (outboundDirect)
@@ -2192,11 +2193,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     // #4212: a stamp fault that is not a refusal files and grants nothing (null), so nobody could read the message.
                     var paired = await AssignExplicitThreadAsync(
                         communicationId, pair.ThreadId, correlationId, ct, filing: "outbound Direct pair thread",
-                        expected: new Access.ExpectedDirectPair(senderSystemUserId, pair.Recipient), deferOwner: deferOwner, faults: stampFaults);
+                        expected: new Access.ExpectedDirectPair(senderSystemUserId, pair.Recipient), deferOwner: deferOwner);
                     return paired is null
-                        ? new SentMessageThread(
-                            null, null, RecipientsNotReached: null, SenderOnly: false, NotFiled: true,
-                            ThreadRefused: stampFaults.Any(IsThreadRefusal))
+                        ? new SentMessageThread(null, null, RecipientsNotReached: null, SenderOnly: false, NotFiled: true)
                         : new SentMessageThread(deferOwner.LastOrDefault(), paired, RecipientsNotReached: null, SenderOnly: false, PairRouted: true);
                 }
                 catch (Access.DirectPairFilingRefusedException refused)
@@ -5868,7 +5867,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// pointer's container is one its record may use (<see cref="RecordContainerResolver.IsDocumentPointerContainerAllowedAsync"/>),
     /// SPE reports the file, the file is within <see cref="AttachmentSourceCaps.MaxBytesPerFile"/> and has an allowed content type
     /// (both only when set), and the running total of reported sizes stays within <see cref="AttachmentSourceCaps.MaxTotalBytes"/>.
-    /// No file bytes are read here: the size and name come from the SPE metadata read.
+    /// No file bytes are read here: the size and type come from the SPE metadata read, the name from <see cref="AttachmentNameOf"/>.
     /// </summary>
     /// <param name="onChecked">
     /// Optional. Called for each document as soon as it passes, BEFORE the next document is checked, with the
@@ -6294,7 +6293,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// The Message send's materialize step (messaging-communication-app-r4 task 004, FR-06/FR-07), after the message row exists:
     /// for each pre-flighted source, reads its bytes through <see cref="ReadAttachmentSourceAsync"/> (SpeFileStore, ADR-007) and
     /// hands them to <see cref="MessageAttachmentMaterializer.MaterializeAsync"/>, the only writer of the message's attachment
-    /// rows (ADR-002). Both are resolved through one scope, as the check step resolves its Scoped services.
+    /// rows (ADR-002). Both are resolved through a scope of the file's own (#4504: up to <see cref="MaxMessageAttachmentsInFlight"/> at once).
     /// </summary>
     /// <remarks>
     /// Never throws: the message is already sent. A file whose read or materialize fails is logged with the correlation id and
@@ -6327,6 +6326,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         async Task<(MessageAttachmentReference? Stored, AttachmentNotAttached? NotAttached)> StoreAsync(
             CheckedAttachmentSource source, string storedName)
         {
+            MessageAttachmentReference? stored = null;
             try
             {
                 // A scope per file: the materializer and what it resolves are Scoped and are not shared between files in flight.
@@ -6352,12 +6352,22 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ct);
 
                 if (result.Succeeded)
-                    return (result.Reference!, null);
+                {
+                    stored = result.Reference!;
+                    return (stored, null);
+                }
 
                 var reason = result.Problem?.Extensions.TryGetValue("errorCode", out var code) == true && code is string errorCode
                     ? errorCode
                     : AttachmentNotAttached.NotStored;
                 return (null, NotAttached(source, reason, null));
+            }
+            catch (Exception ex) when (stored is not null)
+            {
+                _logger.LogWarning(
+                    ex, "Closing the scope of a stored message attachment failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
+                    communicationId, correlationId);
+                return (stored, null);
             }
             catch (SdapProblemException ex)
             {
@@ -6409,9 +6419,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// them, then the <c>sprk_communication</c> row,
     /// then <paramref name="emptyThreadId"/> when no other message is filed into it (<see cref="DeleteThreadIfEmptyAsync"/>).
     /// Best-effort with <see cref="CancellationToken.None"/>: a delete that fails is logged as an Error naming what is left for manual
-    /// cleanup and never replaces the 503. Known limit (two faults, logged): a message row that cannot be deleted keeps whatever its
+    /// cleanup and never replaces the answer. Known limit (two faults, logged): a message row that cannot be deleted keeps whatever its
     /// join granted. For a reply into a Direct thread its other participants may already hold Read, so they can read a message its
-    /// sender was told was not saved; nobody else can. Returns the 503 <see cref="MessageNotSavedCode"/> problem for the caller to throw.
+    /// sender was told was not saved; nobody else can. Returns the problem for the caller to throw: the 503 <see cref="MessageNotSavedCode"/>, or the 409 of <paramref name="threadRefused"/>.
     /// </summary>
     /// <param name="why">What left it unreadable, for the log.</param>
     /// <param name="emptyThreadId">The new thread the message joined (#4211), deleted with it when it holds nothing else.</param>

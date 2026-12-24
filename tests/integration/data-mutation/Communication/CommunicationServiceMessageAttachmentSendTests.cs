@@ -452,6 +452,23 @@ public class CommunicationServiceMessageAttachmentSendTests
             .Should().BeEquivalentTo("2.pdf", "3.pdf", "5.pdf");
     }
 
+    /// <summary>
+    /// #4504: a file that was stored stays stored (so a later failure can undo it) when closing its scope faults afterwards.
+    /// MUTATION: removing the <c>stored is not null</c> catch of the store step reports the file as not attached.
+    /// </summary>
+    [Fact]
+    public async Task SendMessage_WhenClosingAStoredFilesScopeFaults_StillReportsTheFileAsAttached()
+    {
+        _failTheStoreScopeDisposal = true;
+        var doc = await SeedAsync("Contract.pdf");
+
+        var response = await Service().SendAsync(WithAttachments(doc), Caller(), CancellationToken.None);
+
+        response.AttachmentCount.Should().Be(1);
+        response.AttachmentsNotAttached.Should().BeNullOrEmpty();
+        _log.Entries.Should().Contain(e => e.Exception is ObjectDisposedException, "the fault is logged");
+    }
+
     [Fact]
     public async Task SendMessage_WhenTheRecordCreateFails_Is503MessageNotSaved_AndAttachesNothing()
     {
@@ -778,6 +795,10 @@ public class CommunicationServiceMessageAttachmentSendTests
             new OwnerStepLog(_events),
             recordShares: _shares.Object);
 
+        var scopes = SpeScopeFactoryStub.Create(
+            _spe.Object, SpeScopeFactoryStub.NonSecureContainerResolver(), SourceWorld(),
+            messageAttachmentMaterializer: materializer, documentNarrowing: NothingNarrowed);
+
         return new CommunicationService(
             dispatcher,
             senderValidator,
@@ -792,9 +813,7 @@ public class CommunicationServiceMessageAttachmentSendTests
             ownership,
             _log,
             new Mock<IThreadResolver>(MockBehavior.Strict).Object, // the pair route files the message; the resolver is not reached
-            scopeFactory: SpeScopeFactoryStub.Create(
-                _spe.Object, SpeScopeFactoryStub.NonSecureContainerResolver(), SourceWorld(),
-                messageAttachmentMaterializer: materializer, documentNarrowing: NothingNarrowed),
+            scopeFactory: _failTheStoreScopeDisposal ? new FaultingStoreScopes(scopes) : scopes,
             directThreadAccess: _directAccess.Object,
             participantIndexer: _indexAndOwnerStepRead
                 ? new CommunicationParticipantIndexer(
@@ -804,6 +823,36 @@ public class CommunicationServiceMessageAttachmentSendTests
             recordShares: _shares.Object,
             contactIdentities: Directory(),
             directMessageOwnerStep: ownerStep);
+    }
+
+    private bool _failTheStoreScopeDisposal;
+
+    /// <summary>Scopes whose disposal faults once they have handed out the materializer (the store step's scopes, no other).</summary>
+    private sealed class FaultingStoreScopes(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory inner)
+        : Microsoft.Extensions.DependencyInjection.IServiceScopeFactory
+    {
+        public Microsoft.Extensions.DependencyInjection.IServiceScope CreateScope() => new Scope(inner.CreateScope());
+
+        private sealed class Scope(Microsoft.Extensions.DependencyInjection.IServiceScope inner)
+            : Microsoft.Extensions.DependencyInjection.IServiceScope, IServiceProvider
+        {
+            private bool _stores;
+
+            public IServiceProvider ServiceProvider => this;
+
+            public object? GetService(Type serviceType)
+            {
+                _stores |= serviceType == typeof(MessageAttachmentMaterializer);
+                return inner.ServiceProvider.GetService(serviceType);
+            }
+
+            public void Dispose()
+            {
+                inner.Dispose();
+                if (_stores)
+                    throw new ObjectDisposedException("simulated fault while closing the scope");
+            }
+        }
     }
 
     /// <summary>
