@@ -17,7 +17,7 @@ This guide explains the full CI/CD workflow for Spaarke development. The pipelin
 - **Local quality gates** run before commits (code-review, adr-check, lint)
 - **`CI / Router`** (`ci-router.yml`) is the required status check on every PR to `master` — it dispatches a blocking Tier 1 and an advisory Tier 2. The ruleset also requires `Client lint (type-aware ratchet)` (`client-lint.yml`)
 - Several other workflows report on PRs (actionlint, `css-reset-gate.yml`, `office-addins-tests.yml`, path-scoped gates) but are **not** in the required-check list, so a red there does not by itself block merge
-- **Deployment is operator-driven**: every deploy workflow in this repo is either `workflow_dispatch`-only, or auto-deploys only to a non-production target (dev slot). Production always takes a manual trigger and the **production gate**: the owner's deploy window, and the reviewer of the GitHub environment while the repository is public ([when each applies](production-release.md#production-deploy-window-github-workflows))
+- **Deployment is operator-driven**: every deploy workflow in this repo deploys only on a manual start (`workflow_dispatch`); a push to `master` at most builds. Production always takes a manual trigger and the **production gate**: the owner's deploy window, and the reviewer of the GitHub environment while the repository is public ([when each applies](production-release.md#production-deploy-window-github-workflows))
 - The legacy monolithic pipeline (`sdap-ci.yml` + its `sdap-ci-docs-only.yml` fallback) was **retired on 2026-10-14** (ci-cd-unit-test-remediation-r1 task 077) and archived at `docs/archive/workflows/`. Its checks with no Router equivalent moved to `ci-standalone-checks.yml` (advisory); where each job went: `projects/ci-cd-unit-test-remediation-r1/notes/sdap-ci-retirement.md`
 - **CI failures are never silent**: see [How CI problems are surfaced](#how-ci-problems-are-surfaced)
 - **Actions minutes are billed** since the repo went private (2026-12-08). Owner-approved trim, 2026-12-09:
@@ -133,9 +133,9 @@ Closing an alert by hand does not silence the check: the next failing run reopen
                               │ (merge to master)
                               ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│         MASTER — path-triggered auto-deploy / auto-publish           │
+│         MASTER — path-triggered build / auto-publish                 │
 │                                                                      │
-│  deploy-office-addins.yml → builds + deploys the Static Web App      │
+│  deploy-office-addins.yml → builds + packages (uploads nothing)      │
 │  publish-provisioning-arm-artifacts.yml → Bicep → ARM JSON artifact  │
 │  build-provisioning-sidecar.yml → builds, scans, pushes sidecar image│
 │  ci-standalone-checks.yml → advisory checks + quality alerts         │
@@ -152,6 +152,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 │  deploy-promote.yml        — direct-target dev / staging / production│
 │  deploy-infrastructure.yml — dispatch re-runs validation only (no    │
 │                               deploy; customer stamps = L2 H2a)      │
+│  deploy-office-addins.yml  — build a master commit → upload to SWA   │
 │  deploy-teams-app.yml      — packages + publishes a GitHub artifact  │
 │                               (admin uploads to the org catalog)     │
 │  deploy-external-spa.yml   — deploy the external SPA to an SWA       │
@@ -184,7 +185,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-bff-api.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `deploy-promote.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `deploy-infrastructure.yml` | PR/push (bicep paths), manual dispatch | n/a | Reports only — not in the required-check list (lint + compile; deploys nothing) |
-| `deploy-office-addins.yml` | Push to `master`/`work/SDAP-outlook-office-add-in` (paths), dispatch | n/a | N/A (auto-deploys) |
+| `deploy-office-addins.yml` | Push to `master` (paths): build only; manual dispatch: upload | n/a | N/A (dev: the release coordinator starts it) |
 | `deploy-spaarke-ai.yml` | Push to `master` (paths): build only; manual dispatch: deploy | n/a | N/A (dev: the release coordinator starts it; production needs the production gate; see its section below) |
 | `deploy-teams-app.yml` | Manual dispatch | n/a | N/A (builds, packages, publishes an artifact — not a live deploy) |
 | `deploy-external-spa.yml` | Manual dispatch | n/a | N/A (deploy) |
@@ -214,7 +215,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-bff-api.yml` | Deploy BFF API | Manual deploy | Build, test, publish a versioned artifact to blob storage (H9), deploy to staging slot, verify, swap to production, verify, auto-rollback |
 | `deploy-external-spa.yml` | Deploy External SPA (Static Web App) | Manual deploy | Build + deploy the external Secure Project Workspace SPA to Azure Static Web Apps |
 | `deploy-infrastructure.yml` | Validate Bicep Infrastructure | PR/push (scoped) / dispatch; reports only | Lint every Bicep file, compile `customer.bicep` + remaining `stacks/*.bicep`. Deploys nothing — customer stamps are deployed only by the L2 control plane (H2a) |
-| `deploy-office-addins.yml` | Deploy Office Add-ins to Azure Static Web App | Auto deploy (push) | Build the Outlook + Word add-ins (plus the unified Outlook+Word app package on `master`) and deploy to an Azure Static Web App |
+| `deploy-office-addins.yml` | Deploy Office Add-ins to Azure Static Web App | Manual deploy to dev (release coordinator) | Build the Outlook + Word add-ins plus the unified Outlook+Word app package, and upload the site to an Azure Static Web App |
 | `deploy-promote.yml` | Environment Promotion | Manual deploy | Direct-target deploy to dev/staging/production with smoke tests; production needs the [production gate](production-release.md#production-deploy-window-github-workflows) |
 | `deploy-spaarke-ai.yml` | Deploy SpaarkeAi | Manual deploy to dev (release coordinator); manual + production gate to prod | Build the single-file HTML bundle, deploy it as the `sprk_spaarkeai` Dataverse web resource |
 | `deploy-teams-app.yml` | Deploy Teams App Package | Manual | Build the external-spa Teams surface as a sanity gate, package the Teams manifest, publish it as a GitHub artifact |
@@ -677,9 +678,9 @@ target were retired by task 249, 2026-10-02.)*
 
 #### `deploy-office-addins.yml` — Deploy Office Add-ins to Azure Static Web App
 
-**Triggers**: `push` → `master` or `work/SDAP-outlook-office-add-in`, paths: `src/client/office-addins/**`, `src/client/shared/Spaarke.Auth/**`, one `provenance.ts` leaf file, or the workflow file itself; also `workflow_dispatch`
+**Triggers**: `push` → `master`, paths: `src/client/office-addins/**`, `src/client/shared/Spaarke.Auth/**`, one `provenance.ts` leaf file, the `InvoiceAttachmentMarking/**` folder, or the workflow file itself: builds and packages, uploads nothing. `workflow_dispatch` (required `commit_sha`: the full 40-character SHA of a commit on `master`): builds that commit and uploads it. The release coordinator publishes to dev with `gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>`, after the BFF routes the add-ins need are live. A merged change to the add-ins reaches the site only then
 
-One job (`build_and_deploy`) builds `@spaarke/auth` from source first (its `dist/` is gitignored, so a fresh CI checkout needs it built before the add-in install resolves the `file:` dependency), installs and builds the Office Add-ins bundle, **packages the unified Outlook+Word Microsoft 365 app manifest** via `scripts/Package-OfficeAddinUnified.ps1` and uploads it as the `spaarke-addin-unified-package` artifact (merges the two previously-separate host manifests into one package id, schema 1.30), then deploys the webpack `dist/` to the Azure Static Web App. **Secrets**: `AZURE_STATIC_WEB_APPS_API_TOKEN`.
+`build` refuses a manual start whose `commit_sha` is not on `master` (the SHA is shown in the run summary), then builds `@spaarke/auth` from source first (its `dist/` is gitignored, so a fresh CI checkout needs it built before the add-in install resolves the `file:` dependency), installs and builds the Office Add-ins bundle, **packages the unified Outlook+Word Microsoft 365 app manifest** via `scripts/Package-OfficeAddinUnified.ps1` and uploads it as the `spaarke-addin-unified-package` artifact (merges the two previously-separate host manifests into one package id, schema 1.30), and keeps the webpack `dist/` as the `spaarke-addin-static-site` artifact. `deploy` (manual start only, `environment: dev`) uploads that artifact to the Azure Static Web App; rollback is a dispatch with an earlier `commit_sha`. **Secrets**: `AZURE_STATIC_WEB_APPS_API_TOKEN`.
 
 #### `deploy-promote.yml` — Environment Promotion
 
@@ -934,19 +935,18 @@ If PR-time AI review is reintroduced, author a new workflow rather than resurrec
 
 ## Deployment Pipeline
 
-### Dev/Staging Deployment (Automatic, push-triggered)
+### Dev Deployment (Manual, release coordinator)
 
-One workflow auto-deploys on a `master` push to a non-production target:
+No push to `master` deploys anything. A push builds the Console and the Office add-ins; the release coordinator publishes them:
 
+```powershell
+gh workflow run deploy-spaarke-ai.yml -f environment=dev
+gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>
 ```
-deploy-office-addins.yml — push to master (office-addins paths) → build → deploy to Azure Static Web App
-```
-
-The Console is started by hand: `gh workflow run deploy-spaarke-ai.yml -f environment=dev` (release coordinator only).
 
 (Plugin deployment step removed 2026-09-25 — Spaarke ships no plugins, ADR-002.)
 
-**Monitor an auto-deploy:**
+**Monitor a deployment:**
 ```powershell
 # View recent runs
 gh run list --workflow=deploy-spaarke-ai.yml
