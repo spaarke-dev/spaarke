@@ -80,4 +80,12 @@ CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 li
 
 **Why no screen can do it on dev:** the fix applies to a Direct message the Direct team does not own, such as an unfiled send with no thread to two addresses. Every screen names a thread; the matter panel lists only that matter's threads.
 
-**Proposed check (needs the owner's go):** one reply from the Message form addressed to Test User 1 and the owner, with a text file; the thread is removed and the document added to the request in the browser. Only the sender can read such a message. Read the shares on the attachment row and document, not the sender's effective rights: the owner's account already has full rights. The same send shows the #4502 notice from a real server answer.
+**Second check (owner's go), 2026-12-24 13:48:38Z to 13:49:24Z.** One reply from the Message form to Test User 1 and the owner; the thread was removed and the file added to the request in the browser. Message bc52a2b3-a0ff-f111-a2cf-002248359bb2, owned by the BFF's user, no Direct recipient.
+
+| Check | Result |
+|---|---|
+| Sender's access to the file | PASS: an explicit Read share on the message, the attachment row and the document |
+| Shares for anyone else | None on any of the three rows |
+| #4502 notice from a real server answer | PASS: names both addresses and the reason |
+
+Observation: the notice also names the sender's own address when the sender is one of the recipients. An access observation from this check is recorded outside the repo and reported to the owner.
