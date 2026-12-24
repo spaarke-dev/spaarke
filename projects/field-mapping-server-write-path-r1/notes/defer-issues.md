@@ -706,3 +706,15 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Class** | Fix in this project (owner "Fix it here", 2026-12-21) |
 | **Rule** | `RecordTableRule.AutonumberColumn` (matter, project, event, budget number) is set by the platform at create. Create refuses it already; `RecordTableRules.RefuseFixedAfterCreateColumns`, which every generic update path asks (Push Updates included), now refuses it too. |
 | **Status** | Done 2026-12-22: PR #4417 merged ba6be44292 (uac-r2 AGREE, owner go); #4416 closed. Dev: 0 of 57 rules target a number column. |
+
+## DI-070 — Record panel PCF: package-lock.json does not match its package files
+
+| Field | Value |
+|---|---|
+| **Urgency** | someday |
+| **Filed** | 2026-12-24 |
+| **Source** | Standard rebuild of panel 1.18.20 (PR #4637); the Release coordinator's build showed the same |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4638 |
+| **Failure** | The standard install rewrites `src/client/pcf/CommunicationConversationPanel/package-lock.json` (154 lines added, 115 removed): it records `@spaarke/ui-components` 2.3.0 (is 3.3.0) and Fluent `react-components` 9.74.4, while every standard build ships 9.68.0. An audit or `npm ci` reads other versions than the published ones. |
+| **Fix** | Commit the lock as the standard install leaves it with the panel's next version, after checking that the bundle stays the same; check the other PCF controls for the same drift. |
+| **Status** | Open. |
