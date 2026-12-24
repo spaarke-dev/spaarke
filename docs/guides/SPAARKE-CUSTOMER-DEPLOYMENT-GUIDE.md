@@ -1634,6 +1634,10 @@ role loses a privilege the release removed only on a stage-and-upgrade, so a lef
 privilege added by hand. A leftover Signal Write or Decision Record Create lets callers bypass the BFF commit route. Add
 an expectations file for every release that changes roles (the owning project supplies the list).
 
+**After every solution import, in every environment**, also run `scripts/Test-SignalWriterRoles.ps1 -EnvironmentUrl <url>`
+(read-only; exit 0 = both rules hold). It checks that only the allow-listed roles can create or write Signals and Decision
+Records, and that the service roles among them are held by application users only, never by a person or a team.
+
 **eBilling stamps: after every SpaarkeMaster import**, run `scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1
 -EnvironmentUrl <stamp>` (ebilling-r1 task 121; unified-access-control-r2 agreement e0d6279d0a). Spaarke Core User's Read on
 the Procedure tables is not in the role source, so no release carries it; this script is the only thing that applies it, and
