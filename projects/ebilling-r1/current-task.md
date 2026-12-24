@@ -3,6 +3,15 @@
 > **Last Updated:** 2026-12-24 (context-handoff)
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
+## ACTIVE NOW (2026-12-24): PR for #4489 + #4351 + #4484
+
+- **Where:** worktree `C:\wt083`, branch `fix/ebilling-4489-fault-not-missing-right`, from master 3e7d9158e6. A question Dataverse did not answer is `system_failure`, never a missing right.
+- **Agreed with uac-r2:** 403 `system_failure` for both questions (it replaces its 503 of 2026-12-15 on #4351; note that on the issue). It reviews the exact head once CI is clean.
+- **Done:** code, tests, one independent Opus review (findings 1 to 5 fixed). An earlier run: 22,340 passed, 2 failed, both fixed since.
+- **NEXT, in order:** read the last server run and the two page runs (Invoice Review, Procedures); run ArchTests in turn; measure publish size against a fresh master build; merge master in; push; open the PR (list the clients that change their text; name the create catch in `StoredFileService` left as is on purpose); bind it; send uac-r2 the head when CI is clean; after the merge close the three issues, note on #4351 that `RecordRouteAccessAuthorizationFilter`, `PlaybookAuthorizationFilter` and our `SubmissionOverrideService` / `EbillingOverridePrivilege` still ask the yes/no question; remove `C:\wt083` with the safe script; give the coordinator a deploy request (BFF, `sprk_invoicereview`, `sprk_procedurespage`).
+- **Commits in `C:\wt083`** need the formatter on PATH: `PATH=/c/code_files/spaarke-wt-ebilling-r1/node_modules/.bin:$PATH git commit`.
+- **For the owner to run (the app blocks it):** delete the leftover folders `C:\sz83`, `C:\wt196f`, `C:\wt207` (checked: repo files only).
+
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
@@ -12,7 +21,7 @@
 | **Status** | Build 100 (437893234b) and `sprk_procedurespage` (437893234b) are LIVE on dev. Checked in the browser and passed: #4506 (rate cards; #4465 and #4466 closed 2026-12-24), #4583 (form messages), #4567, #4573 (with and without a Draft version). #4584 has automated tests only. PR #4570's ribbons are imported but the app still serves the old ones |
 | **Next Action** | The page check of #4604 and #4606 on dev PASSED 2026-12-24 14:16-14:20Z and is reported to the coordinator; nothing was published. The #4602 reminder was shown with a read answer changed in the browser only; Retry is covered by automated tests only. Left on "TEST AT Rate card 2026-12-23": draft version 2 (7d19337a-3813-4a8c-9506-5121290846d7) with draft card 69aac8fc-54fb-4496-b28c-cd34f3bd195c. The owner confirmed 2026-12-24: publish, retire and delete of our own marked test records on dev need no ask; check environment and ownership first. NEXT: on the coordinator's message that the app ribbon feed is right: the #4570 checks in the Step row, then close 196 |
 
-**Uncommitted:** nothing. No open PR of this session.
+**Uncommitted:** see ACTIVE NOW.
 
 ## Open work
 
