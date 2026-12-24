@@ -35,7 +35,9 @@ public sealed class UndoServiceTests
     // The run is read by the real RunRecorder (uac-r2 access review F1: who wrote the row is part of the answer).
     private readonly Mock<IGenericEntityService> _runRows = new();
 
-    private Entity _action = EventOutcomeTestData.EngineRow(Completion, (UndoService.CreatedByColumn, new EntityReference("systemuser", App)));
+    private Entity _action = EventOutcomeTestData.EngineRow(Completion,
+        (UndoService.CreatedByColumn, new EntityReference("systemuser", App)),
+        (EngineEventColumns.SourceAction, SourceDeletedTestData.Reference(SourceDeletedTestData.Source)));
     private readonly List<Entity> _created = [];
     private Entity? _run = RunRow(RulesRunStatus.Completed);
 
@@ -173,7 +175,7 @@ public sealed class UndoServiceTests
         decision.Rows.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "405h must-fire: a completion Action that does not match its seal is refused with the seal code, and names no row")]
+    [Fact(DisplayName = "405h must-fire: a completion Action that does not match its seal is refused with the seal code, and names no row; one with its source link has no text of its own")]
     public async Task ACompletionActionThatIsNotVerified_IsRefused()
     {
         _action[EngineEventColumns.MemberKey] = "another-member";
@@ -181,6 +183,19 @@ public sealed class UndoServiceTests
 
         (await Service().DecideAsync(Completion, Right, CancellationToken.None))
             .Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [], Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused));
+    }
+
+    [Fact(DisplayName = "405h must-fire: a completion Action whose source link is empty is refused with a code and a text of its own, and no source Action is asked for")]
+    public async Task ACompletionActionWithoutItsSourceLink_IsRefusedInPlainWords()
+    {
+        _action = SourceDeletedTestData.CompletionAction(Completion, Right, App);
+        _created.Add(Untouched(NextRenewal));
+
+        var decision = await Service().DecideAsync(Completion, Right, CancellationToken.None);
+
+        decision.Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [], UndoCodes.SourceActionDeleted, UndoCodes.SourceActionDeletedDetail));
+        decision.Detail.Should().Contain("deleted").And.Contain("can't be undone here").And.Contain("one by one").And.NotContainEquivalentOf("missed");
+        _dataverse.Verify(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]

@@ -309,7 +309,7 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         ReadsOf(rig, Source).Should().Be(0);
     }
 
-    [Fact(DisplayName = "405h must-not-fire: every other reader refuses the very Action the evaluation takes: the check, the Action's right, a closed row's right, a reader with a right of its own, undo")]
+    [Fact(DisplayName = "405h must-not-fire: every other reader refuses the very Action the evaluation takes: the check, the Action's right, a reader with a right of its own, undo; the right check of a close compares its right only")]
     public async Task EveryOtherReader_RefusesIt()
     {
         var rig = await EvaluationRig.CreateAsync();
@@ -330,7 +330,7 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         task[EngineEventColumns.SourceAction] = new EntityReference("sprk_event", row.Id);
         task.Sealed();
         rig.Rows.Mock.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection([row]));
-        (await ClosureRight.Over(rig.Rows.Service)(task, row.Id, Right, app, CancellationToken.None)).Should().Be(ClosureRightCheck.LinkMismatch);
+        (await ClosureRight.Over(rig.Rows.Service)(task, row.Id, Right, app, CancellationToken.None)).Should().Be(ClosureRightCheck.Matches);
     }
 
     [Fact(DisplayName = "405h: the reasons and the code fit their columns, and the job's read of the Action selects its provenance")]

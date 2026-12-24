@@ -78,4 +78,31 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
         members.Should().Equal("period:1", "period:2", "period:2/due");
     }
+
+    [Theory(DisplayName = "405h (uac-r2 2026-12-23) must-fire, the whole way to the period after the next: the next period's Task is closed as paid, or IP records it paid elsewhere, IP's raise ends with one completion Action, that one plans the period after, and its Task is closed too; as when the source Action is there")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ThePeriodsAfter_ArePlannedClosedAndRecorded(bool deleted, bool closedByAPerson)
+    {
+        var (row, _, job) = await ThePaidPeriodsActionAsync();
+        if (deleted)
+            row["sprk_sourceaction"] = row["sprk_regardingevent"] = null;
+        var before = row.Attributes.Where(a => a.Key is not ("createdby" or "versionnumber")).ToDictionary(a => a.Key, a => a.Value);
+
+        var steps = await DoNotRenewExecutionTests.TheTwoPeriodsAfterAsync(row, job, closedByAPerson);
+
+        steps.Should().Equal(
+        [
+            "evaluate period 1: Completed",
+            .. closedByAPerson ? ["close period:2/due: Enqueued", "raise period 2: AlreadyRecorded"] : new[] { "raise period 2: Enqueued" },
+            "period:2/due is completed",
+            "evaluate period 2: Completed",
+            "close period:3/due: Enqueued",
+            "period:3/due is completed",
+            "completion Actions of period 3: 1",
+        ]);
+        row.Attributes.Where(a => a.Key is not ("createdby" or "versionnumber")).ToDictionary(a => a.Key, a => a.Value).Should().BeEquivalentTo(before, "the completion Action is left as it is");
+    }
 }

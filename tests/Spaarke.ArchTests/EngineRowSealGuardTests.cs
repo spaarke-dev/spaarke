@@ -188,11 +188,21 @@ public sealed class EngineRowSealGuardTests
             Rules + "Execution.SourceDeletedAction.IsAbout", Rules + "Execution.SourceDeletedAction.AskAsync",
         ],
 
-        // The answer "verified, source deleted": given by one question, asked only for the evaluation of that very Action.
+        // The answer "verified, source deleted": given by one question. Asked for the evaluation of that very Action, and by the right check of a close or
+        // confirm and of IP's completion intake, each through a call of its own, only to compare its right with the row's own.
         [Rules + "Execution.SourceDeletedAction..ctor"] = [Rules + "Execution.SourceDeletedAction.AskAsync"],
-        [Rules + "Execution.SourceDeletedAction.AskAsync"] = [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync"],
+        [Rules + "Execution.SourceDeletedAction.AskAsync"] =
+        [
+            Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Closures.ClosureRight.SourceDeletedProblemAsync",
+            Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
+        ],
         [Rules + "Execution.SourceDeletedAction.RightId"] =
-            [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Events.CompletionRegarding.ResolveAsync"],
+        [
+            Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Events.CompletionRegarding.ResolveAsync",
+            Rules + "Closures.ClosureRight.SourceDeletedProblemAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
+        ],
+        [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync"] = [Rules + "Closures.ClosureRight.CheckAsync"],
+        [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync"] = [Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.RaiseAsync"],
         [Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync"] =
             [Rules + "Evaluation.EvaluateActionJobHandler.RunAsync", Rules + "Evaluation.RenewalInputsReader.ReadAsAsync"],
 
@@ -468,6 +478,46 @@ public sealed class EngineRowSealGuardTests
         Assert.DoesNotContain(typeof(SourceDeletedAction).GetMethods(all), m => m.ReturnType == typeof(VerifiedEngineRow) || m.ReturnType == typeof(EngineSealVerdict));
     }
 
+    [Theory(DisplayName = "405h must-not-call: the right of an Action as every other reader takes it, and the path of a Task whose date passed, never lead to that question")]
+    [InlineData("Execution.Outcomes.Events.CompletionActionEnqueuer.RecordMissAsync")]
+    [InlineData("Execution.Outcomes.Events.CompletionActionEnqueuer.ConfirmedRightOfAsync")]
+    [InlineData("Evaluation.EvaluateActionJobHandler.ActionRightOfAsync")]
+    [InlineData("Execution.Outcomes.Events.UndoService.DecideAsync")]
+    public void NoOtherPath_LeadsToTheQuestion(string method)
+    {
+        Assert.Contains(BffUses.Value, u => u.Method == Rules + method);
+        Assert.DoesNotContain(Question, CalledFrom(BffUses.Value, Rules + method));
+    }
+
+    [Fact(DisplayName = "405h controls: the question is found through the calls in between, in the BFF and in a probe; the path of a Task whose date passed does take the right of its Action")]
+    public void ThePathsToTheQuestion_AreFound()
+    {
+        Assert.Contains(Question, CalledFrom(BffUses.Value, Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.RaiseAsync"));
+        Assert.Contains(Question, CalledFrom(BffUses.Value, Rules + "Closures.ClosureRight.CheckAsync"));
+        var probes = UsesIn(IlCallScan.WithNested(typeof(SealUseProbes)));
+        Assert.Contains(Question, CalledFrom(probes, typeof(SealUseProbes).FullName + "." + nameof(SealUseProbes.AsksThroughAnother)));
+        Assert.DoesNotContain(Question, CalledFrom(probes, typeof(SealUseProbes).FullName + "." + nameof(SealUseProbes.TakesTheRightAsAlways)));
+        Assert.Contains(Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ConfirmedRightOfAsync",
+            CalledFrom(BffUses.Value, Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.RecordMissAsync"));
+    }
+
+    private const string Question = Rules + "Execution.SourceDeletedAction.AskAsync";
+
+    /// <summary>Every member <paramref name="method"/> uses, directly or through the methods it calls. A call through an interface or a delegate ends there.</summary>
+    private static HashSet<string> CalledFrom(IReadOnlyList<Use> uses, string method)
+    {
+        var next = uses.Where(u => u.Member is not null).ToLookup(u => u.Method, u => u.Member!, StringComparer.Ordinal);
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        var open = new Stack<string>([method]);
+        while (open.TryPop(out var current))
+        {
+            foreach (var member in next[current].Where(found.Add))
+                open.Push(member);
+        }
+
+        return found;
+    }
+
     [Fact(DisplayName = "405h: a verified row is made only by the check: its one constructor is private and it has no other way in")]
     public void AVerifiedRow_IsMadeOnlyByTheCheck()
     {
@@ -595,9 +645,12 @@ internal static class SealUseProbes
     /// <summary>MUST FIRE: a read that selects who made the row and not the seal.</summary>
     internal static string[] SelectsTheCreator() => EngineTaskRow.CreatorColumns;
 
-    /// <summary>MUST FIRE: a second reader that asks for the answer "verified, source deleted".</summary>
+    /// <summary>MUST FIRE: another reader that asks for the answer "verified, source deleted".</summary>
     internal static async Task<bool> AsksAboutADeletedSource(IGenericEntityService entities, Entity row, CancellationToken ct) =>
         (await SourceDeletedAction.AskAsync(entities, row, ct)).Action is not null;
+
+    /// <summary>Leads to that question through another method.</summary>
+    internal static Task<bool> AsksThroughAnother(IGenericEntityService entities, Entity row, CancellationToken ct) => AsksAboutADeletedSource(entities, row, ct);
 
     /// <summary>MUST FIRE: a second reader that takes the right the run takes.</summary>
     internal static Task<EvaluateActionJobHandler.RunActionRight> TakesTheRunsRight(IGenericEntityService entities, Entity row, Guid right, CancellationToken ct) =>

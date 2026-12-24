@@ -835,6 +835,9 @@ public sealed partial class DoNotRenewExecutionTests
         /// <summary>The one renewal row, as stored.</summary>
         public Entity Renewal => _renewals.Values.Single();
 
+        /// <summary>The stored renewal row of <paramref name="period"/>.</summary>
+        public Entity RenewalOf(int period) => _renewals.Values.Single(r => r.GetAttributeValue<int>("sprk_periodnumber") == period);
+
         /// <summary>The right's renewal rows as the engine reads them (task 405n).</summary>
         public IReadOnlyList<(int Period, IpRenewalDecisionRow Row)> TrustedRenewals() =>
             IpRenewalRowReader.ReadRightAsync(Entities.Object, Right, CancellationToken.None).GetAwaiter().GetResult();

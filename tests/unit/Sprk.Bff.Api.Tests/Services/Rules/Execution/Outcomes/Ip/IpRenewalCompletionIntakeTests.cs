@@ -31,7 +31,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 /// writer, completion enqueuer and miss sweep) and IP's own renewal rows (<see cref="IpRows"/>). With a real Task close it runs over
 /// <see cref="RenewalClosureTestRig"/>. "Nothing written" is asserted on the rows, the Actions and the job queue, never on a call.
 /// </summary>
-public sealed class IpRenewalCompletionIntakeTests
+public sealed partial class IpRenewalCompletionIntakeTests
 {
     private const int N = 3;
     private static readonly Guid Right = MissWorld.Right;
