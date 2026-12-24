@@ -1,0 +1,204 @@
+# gitleaks configuration (ci-self-hosting-r1 task 021, FR-09).
+#
+# Read by scripts/quality/secret-scan.sh: the husky hooks, the blocking `secret-scan` job (ci-router.yml)
+# and the nightly `secret-scan-history` job (nightly-health.yml).
+# Scan the whole history locally: gitleaks git --redact --config .gitleaks.toml --ignore-gitleaks-allow .
+#
+# RULES FOR THIS FILE
+#   - The default gitleaks rules stay on. No rule is disabled.
+#   - Never add an entry for a real secret or an expired token. Rotate it (root CLAUDE.md §9).
+#     A real finding in history keeps the nightly scan failing until the owner has dealt with it.
+#   - Every entry is for a test value, a placeholder, a public identifier or a false positive, is as
+#     narrow as it can be (an exact value, a named-setting shape, or a shape inside named paths) and
+#     says why. No directory broader than a fixtures folder and no file type is excluded.
+#   - A path pattern that starts at the root starts `^(?:b/)?`: the merge-commit pass of secret-scan.sh reports
+#     paths with git's "b/" prefix.
+#   - This file is the only allow-list: secret-scan.sh fails on a .gitleaksignore.
+#   - gitleaks does not report findings in this file (its default allow-list covers gitleaks.toml),
+#     so keep real values out of it.
+
+title = "Spaarke"
+
+[extend]
+useDefault = true
+
+# ---------------------------------------------------------------------------
+# The one excluded folder
+# ---------------------------------------------------------------------------
+
+[[allowlists]]
+description = "Dedicated fixtures folder for made-up credential patterns used to test secret scanning"
+paths = ['''^(?:b/)?tests/fixtures/secret-scanning/''']
+
+# ---------------------------------------------------------------------------
+# Public identifiers: ids that are visible to any client or are Azure constants
+# ---------------------------------------------------------------------------
+
+[[allowlists]]
+description = "Exact public GUIDs: app registration client ids, App Insights instrumentation keys, Azure built-in role and policy ids, two Dataverse record ids"
+targetRules = ["generic-api-key"]
+regexes = [
+  # Entra app registration (client) ids.
+  '''^1e40baad-e065-4aea-a8d4-4b7ab273458c\.?$''',
+  '''^170c98e1-d486-4355-bcbe-170454e0207c\.?$''',
+  '''^4a4d5126-91b0-4865-8e3a-134b7209013e\.?$''',
+  # Application Insights instrumentation keys (shipped to browsers).
+  '''^09a9beed-0dcd-4aad-84bb-3696372ed5d1\.?$''',
+  '''^bbbe0468-93b9-451c-9e78-9dfc675005f1\.?$''',
+  # Azure built-in role definition ids (same in every tenant).
+  '''^4633458b-17de-408a-b874-0445c86b69e6$''',
+  '''^b86a8fe4-44ce-4948-aee5-eccb2c155cd7$''',
+  # Azure built-in policy definition ids (same in every tenant).
+  '''^12d4fa5e-1f9f-4c21-97a9-b99b3c6611b5$''',
+  '''^0b60c0b2-2dc2-4e1c-b5c9-abbed971de53$''',
+  # Dataverse record ids (a test value and a note).
+  '''^8a6ce34c-6055-4681-8f87-2f4f9f921c06$''',
+  '''^08032feb-bfc1-f111-a05c-0022482913fc$''',
+]
+
+[[allowlists]]
+description = "Dataverse primary key of a *map table (sprk_approlemodulemapid, entitymapid): 'mAPId' trips the api keyword"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''(?i)^[\w.-]*mapid["'\x60]?\s*[:=]\s*["'\x60]?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:[^\w.=~-]|$)''']
+
+[[allowlists]]
+description = "Entra client-secret key id: the identifier of a secret, never its value (a Vault secret_id does not match)"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''^[Ss]ecret(?:Id| ID)["'\x60]?\s*[:=]\s*["'\x60]?[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?:[^\w.=~-]|$)''']
+
+[[allowlists]]
+description = "Certificate thumbprint quoted from an Entra error message"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''^key used by client: '[0-9A-F]{40}'$''']
+
+[[allowlists]]
+description = "Teams / Copilot auth configuration id (an identifier that ships in the agent manifest, base64)"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''(?i)^[\w.-]*(?:auth_?config_?id|auth\.reference_id)["'\x60]?\s*[,:=]\s*["'\x60]?[A-Za-z0-9+/]{20,}={0,2}(?:[^\w+/=]|$)''']
+
+# ---------------------------------------------------------------------------
+# Placeholders and published sample values
+# ---------------------------------------------------------------------------
+
+[[allowlists]]
+description = "Placeholder bearer tokens in documentation curl examples"
+targetRules = ["curl-auth-header"]
+regexes = ['''^(?:YOUR_TOKEN(?:_HERE)?|invalid-token(?:-12345)?|invalid\.token\.here|expired\.token\.here)$''']
+
+[[allowlists]]
+description = "Truncated sample tokens in documentation: a JWT header only, ending in '...', and one made-up alphabet string"
+targetRules = ["generic-api-key"]
+regexes = [
+  '''^eyJ[\w-]+\.{3}$''',
+  '''^a1b2c3d4e5f6g7[\w]*\.{3}$''',
+]
+
+[[allowlists]]
+description = "Sample access token published in Microsoft's on-behalf-of flow documentation (a Microsoft tenant, expired 2017)"
+targetRules = ["jwt"]
+regexes = ['''^eyJ0eXAiOiJKV1QiLCJub25jZSI6IkFRQUJBQUFBQUFCbmZpRy1tQTZOVGFlN0NkV1c3UWZkQ0NDYy0tY0hGa18wZE50MVEtc2loVzRM''']
+
+[[allowlists]]
+description = "Azurite / Azure Storage emulator account key, published by Microsoft"
+targetRules = ["generic-api-key"]
+regexes = ['''^Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==$''']
+
+# ---------------------------------------------------------------------------
+# Test fixtures: made-up values, only inside test code
+# ---------------------------------------------------------------------------
+
+[[allowlists]]
+description = "Made-up secrets, keys and tokens that tests assert are redacted, rejected or passed through"
+targetRules = ["generic-api-key", "jwt"]
+condition = "AND"
+paths = [
+  '''^(?:b/)?tests/''',
+  '''^(?:b/)?src/server/services/Sprk\.Provisioning\.ControlPlane\.Tests/''',
+]
+regexes = [
+  # base64 of "test-key-for-integration-testing".
+  '''^dGVzdC1rZXktZm9yLWludGVncmF0aW9uLXRlc3Rpbmc=$''',
+  '''^testkey123456789012345678901234567890123456789012$''',
+  '''^test-api-key-12345$''',
+  '''^SECRET-1511-(?:insights|merger-price-42m)$''',
+  '''^SECRET-INV-7731$''',
+  '''^ZQ-SUBJECT-7731$''',
+  '''^FOCUS-SECRET-038-indemnity$''',
+  '''^tok-SECRET-030-9f1c$''',
+  '''^ACME-PRIVILEGED-CORP-9999$''',
+  '''^h14-acme-prerecorded-key$''',
+  '''^iss025-idempotency-key$''',
+  '''^transient-key-(?:dedup-001|dedup-denied-171|selfheal-001)$''',
+  '''^0b8a1f5e-2d4c-4e6b-9a7f-1c2d3e4f5a6b\.?$''',
+  # The sample token from jwt.io (subject 1234567890).
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U$''',
+]
+
+# ---------------------------------------------------------------------------
+# False positives: not a credential at all
+# ---------------------------------------------------------------------------
+
+[[allowlists]]
+description = "Minified rich-text editor code in built bundles: <x>.anchor.key,<y>=<x>.focus.key"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = ['''^[\w$]\.anchor\.key,[\w$]=[\w$]\.focus\.key;''']
+
+[[allowlists]]
+description = "e-billing evaluation reference data: law-firm lookup keys"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^(?:b/)?projects/ebilling-r1/notes/evaluation-set/guidelines/reference-data/RS-0\d\.json$''']
+regexes = ['''^key": "rs-0\d-[a-z0-9-]+"$''']
+
+[[allowlists]]
+description = "Docketing golden cases and demo data: record keys made of lower-case words"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = [
+  '''^(?:b/)?content/docketing/golden/''',
+  '''^(?:b/)?scripts/demo-data/demo-records\.json$''',
+]
+regexes = ['''^key": "[a-z0-9]+(?:-[a-z0-9]+)+"$''']
+
+[[allowlists]]
+description = "Docketing rule identifiers (ruleKey)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^(?:b/)?content/docketing/''']
+regexes = ['''^ruleKey"\s*:\s*"(?:US|AD)(?:-[A-Z0-9]+)+"$''']
+
+[[allowlists]]
+description = "Prose in notes and task files: lower-case words joined by slashes (ownership/cascade)"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''\.(?:md|poml)$''']
+regexes = ['''^[a-z]+(?:-[a-z]+)*(?:/[a-z]+(?:-[a-z]+)*)+$''']
+
+[[allowlists]]
+description = "Exact code identifiers, error codes, storage keys, paging cursors and one logged idempotency key"
+targetRules = ["generic-api-key", "linkedin-client-id"]
+regexes = [
+  '''^h13-stamp-keyless(?:-infra-fault)?$''',
+  '''^ReviewDecision$''',
+  '''^sprk_assignedattorney1$''',
+  '''^IPLIT_2024_AcmeCorp$''',
+  '''^041f3c7ff68445f38ea3706d2afae358$''',
+  '''^spaarke\.docs\.colwidths\.v[23]$''',
+  '''^adr-028-exception$''',
+  '''^Generate_DefaultLength_Returns16Characters$''',
+  '''^a03-office-addins\.$''',
+  '''^a08-other-identities\.$''',
+  '''^_this12\._tabster\.deloser$''',
+  '''^u=e\.childrens$''',
+  # base64 of a paging cursor: {"skip":100} and a timestamp.
+  '''^eyJza2lwIjoxMDB9$''',
+  '''^MjAyNi0wNy0xOFQwOTowMDowMC4wMDBa$''',
+]
