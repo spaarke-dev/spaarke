@@ -316,7 +316,7 @@ GET {org}/api/data/v9.2/importjobs?$select=solutionname,progress,data&$filter=so
 
 A `progress` below 100 means the import failed; the `data` XML holds the `result="failure"` text.
 
-Then compare the live bundle with the one you packed. Do not judge by `customcontrols.version`: it stays at the old value after a good import.
+Then compare the live bundle with the one you packed. Run this in the `Solution` folder, where Step 4 left you. Do not judge by `customcontrols.version`: it stays at the old value after a good import.
 
 ```powershell
 $org = 'https://<org>.crm.dynamics.com'; $wr = 'cc_<Namespace>.<Control>/bundle.js'   # the name in ControlManifest.xml
@@ -326,7 +326,7 @@ if (@($row).Count -ne 1) { throw "$wr not found" }
 # CRLF is folded to LF on both sides: a Windows checkout changes the leading license comment.
 function Get-BundleHash([byte[]]$Bytes) { $l = [Text.Encoding]::Latin1; [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($l.GetBytes($l.GetString($Bytes).Replace("`r`n", "`n")))) }
 $live = Get-BundleHash ([Convert]::FromBase64String($row[0].content))
-$local = Get-BundleHash ([IO.File]::ReadAllBytes((Resolve-Path 'Solution/Controls/*/bundle.js').Path))
+$local = Get-BundleHash ([IO.File]::ReadAllBytes((Resolve-Path 'Controls/*/bundle.js').Path))
 "live $live"; "local $local"; "match: $($live -eq $local)"
 ```
 
