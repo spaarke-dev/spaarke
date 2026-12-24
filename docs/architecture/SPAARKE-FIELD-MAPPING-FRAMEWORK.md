@@ -223,7 +223,8 @@ The request has three optional members. **`preview: true`** writes nothing and r
   - `adx_identity_passwordhash` and `adx_identity_logonenabled`;
   - the external-invite columns `sprk_externalinvitecodehash`, `sprk_externalinvitedemailhash`, `sprk_externalinvitedtenantid` and `sprk_externalinvitedon`;
   - the identity columns `sprk_externalobjectid`, its uniqueness mirror `sprk_externalobjectidkey`, `sprk_externaltenantid`, `sprk_identityplane`, `sprk_externalaccessremovedon`, and a user's `sprk_hometenantid`, `sprk_homeobjectid`, their mirrors `sprk_hometenantidkey` and `sprk_homeobjectidkey`, `azureactivedirectoryobjectid` and `sprk_isexternal`;
-  - the grant and secure-root columns (`sprk_standinggrant`, `sprk_accesspermissiongrant`, `sprk_issecure`, `sprk_accessinheritance`);
+  - the grant and secure-root columns (`sprk_standinggrant`, `sprk_accesspermissiongrant`, `sprk_issecure`, `sprk_accessinheritance`, `sprk_accesspermission`);
+  - a communication's internal-only flag (`sprk_isinternalonly`);
   - a document's submission marker and file binding (`sprk_restrictedbysubmission`, `sprk_graphdriveid`, `sprk_graphitemid`, `sprk_graphitemidbound`);
   - an invoice's firm and firm hold (`sprk_vendororg`, `sprk_firmhold`: they decide which firm's contacts see it) and a user's own contact (`sprk_primarycontact`);
   - every column whose name starts with `sprk_identitycollision`.
