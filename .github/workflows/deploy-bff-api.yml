@@ -12,6 +12,11 @@
 # Rollback:      Auto swap-back if production health check fails (NFR-06).
 # Health check:  /healthz endpoint (ADR-001).
 #
+# Production gate (ci-self-hosting-r1 task 026): every job that writes to the production App Service, its staging
+# slot and the rollback included, runs in the GitHub environment `production` and signs in as that environment's deploy
+# identity (variable PROD_DEPLOY_CLIENT_ID). The identity holds no Azure role until the owner opens a deploy window
+# with scripts/deploy/Open-ProdDeployWindow.ps1. While the variable is unset, the jobs sign in as before.
+#
 # Audit trail: All runs logged in GitHub Actions history (NFR-05).
 #
 # H9 customer artifact: published by publish-bff-artifact.yml (T186 L42), NOT by this workflow. Task 116 had
@@ -243,7 +248,7 @@ jobs:
       always() &&
       needs.build.result == 'success' &&
       (needs.test.result == 'success' || needs.test.result == 'skipped')
-    environment: staging  # Auto-approve for staging
+    environment: production  # The staging slot belongs to the production App Service, so it has the production gate
 
     env:
       RESOURCE_GROUP: rg-spaarke-platform-prod
@@ -261,11 +266,23 @@ jobs:
           path: ./publish
 
       - name: Azure Login
+        id: login
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.PROD_DEPLOY_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          subscription-id: ${{ vars.PROD_DEPLOY_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Explain a refused sign-in
+        if: failure() && steps.login.outcome == 'failure'
+        env:
+          PROD_CLIENT_ID: ${{ vars.PROD_DEPLOY_CLIENT_ID }}
+        run: |
+          if [ -z "$PROD_CLIENT_ID" ]; then
+            echo "::error::The variable PROD_DEPLOY_CLIENT_ID is not set in the 'production' environment, so this job tried to sign in as the shared app. Opening a deploy window does not help. Set the variable (docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md section 2.1)."
+          else
+            echo "::error::Azure refused the production deploy identity. If the message above is 'No subscriptions found', it has no role: no deploy window is open, or Azure has not applied it yet (a few minutes). The owner opens one with scripts/deploy/Open-ProdDeployWindow.ps1 (docs/procedures/production-release.md). Any other message is a sign-in problem, not the window."
+          fi
 
       - name: Create deployment package
         run: |
@@ -350,13 +367,13 @@ jobs:
           fi
 
   # ──────────────────────────────────────────────────────────────────────────
-  # Job 5: Swap Staging → Production (requires approval)
+  # Job 5: Swap Staging → Production (needs an open deploy window)
   # ──────────────────────────────────────────────────────────────────────────
   swap-production:
     name: Swap to Production
     runs-on: ubuntu-latest
     needs: verify-staging
-    environment: production  # FR-09: requires reviewer approval
+    environment: production
 
     env:
       RESOURCE_GROUP: rg-spaarke-platform-prod
@@ -365,11 +382,23 @@ jobs:
 
     steps:
       - name: Azure Login
+        id: login
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.PROD_DEPLOY_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          subscription-id: ${{ vars.PROD_DEPLOY_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Explain a refused sign-in
+        if: failure() && steps.login.outcome == 'failure'
+        env:
+          PROD_CLIENT_ID: ${{ vars.PROD_DEPLOY_CLIENT_ID }}
+        run: |
+          if [ -z "$PROD_CLIENT_ID" ]; then
+            echo "::error::The variable PROD_DEPLOY_CLIENT_ID is not set in the 'production' environment, so this job tried to sign in as the shared app. Opening a deploy window does not help. Set the variable (docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md section 2.1)."
+          else
+            echo "::error::Azure refused the production deploy identity. If the message above is 'No subscriptions found', it has no role: no deploy window is open, or Azure has not applied it yet (a few minutes). The owner opens one with scripts/deploy/Open-ProdDeployWindow.ps1 (docs/procedures/production-release.md). Any other message is a sign-in problem, not the window."
+          fi
 
       - name: Swap staging → production
         run: |
@@ -448,8 +477,11 @@ jobs:
   rollback:
     name: Rollback (Swap Back)
     runs-on: ubuntu-latest
-    needs: verify-production
-    if: failure()
+    needs: [swap-production, verify-production]
+    # Only after a completed swap. A bare failure() is also true when an earlier job failed (build, staging health, a
+    # sign-in refused without a deploy window), and the "rollback" would then swap an unverified slot INTO production.
+    if: failure() && needs.swap-production.result == 'success'
+    environment: production
 
     env:
       RESOURCE_GROUP: rg-spaarke-platform-prod
@@ -459,11 +491,23 @@ jobs:
 
     steps:
       - name: Azure Login
+        id: login
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.PROD_DEPLOY_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          subscription-id: ${{ vars.PROD_DEPLOY_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Explain a refused sign-in
+        if: failure() && steps.login.outcome == 'failure'
+        env:
+          PROD_CLIENT_ID: ${{ vars.PROD_DEPLOY_CLIENT_ID }}
+        run: |
+          if [ -z "$PROD_CLIENT_ID" ]; then
+            echo "::error::The variable PROD_DEPLOY_CLIENT_ID is not set in the 'production' environment, so this job tried to sign in as the shared app. Opening a deploy window does not help. Set the variable (docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md section 2.1)."
+          else
+            echo "::error::Azure refused the production deploy identity. If the message above is 'No subscriptions found', it has no role: no deploy window is open, or Azure has not applied it yet (a few minutes). The owner opens one with scripts/deploy/Open-ProdDeployWindow.ps1 (docs/procedures/production-release.md). Any other message is a sign-in problem, not the window."
+          fi
 
       - name: Swap back — rollback to previous version
         run: |

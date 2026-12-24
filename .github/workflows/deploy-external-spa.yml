@@ -10,11 +10,15 @@ name: Deploy External SPA (Static Web App)
 # NO environment-specific identifier, URL or scope is written in this file (owner rule 2026-10-08: baked dev values
 # cannot be part of the package). Every VITE_* value is a GitHub environment VARIABLE (`vars.*`, resolved against the
 # job's environment, so the same name carries the dev value in `external-spa-dev` and the prod value in
-# `external-spa-prod`). The SWA deployment token is a secret. The variables/secrets the owner must create are listed
+# `external-spa-prod`). The dev SWA deployment token is a secret. The variables/secrets the owner must create are listed
 # in projects/spaarke-SPA-external-access-platform-r3/notes/task-043-notes.md.
 #
-# MANUAL-ONLY (workflow_dispatch). The prod run is a deliberate human act: put required reviewers on the
-# `external-spa-prod` environment. Production go-live itself (task 073) is gated on T240c/T240d and DNS.
+# Production gate (ci-self-hosting-r1 task 026): the PROD deployment token is not a GitHub secret. The prod run signs in
+# as the `external-spa-prod` deploy identity and reads the token from Key Vault. That identity can read it only while
+# the owner holds a deploy window open (scripts/deploy/Open-ProdDeployWindow.ps1, role "Key Vault Secrets User" on that
+# one secret). Never store the prod token in GitHub: that would go round the window.
+#
+# MANUAL-ONLY (workflow_dispatch). Production go-live itself (task 073) is gated on T240c/T240d and DNS.
 on:
   workflow_dispatch:
     inputs:
@@ -40,6 +44,9 @@ jobs:
     runs-on: ubuntu-latest
     name: Build and deploy external-spa (${{ inputs.environment }})
     environment: ${{ inputs.environment == 'prod' && 'external-spa-prod' || 'external-spa-dev' }}
+    permissions:
+      contents: read
+      id-token: write  # prod only: sign-in as the external-spa-prod deploy identity
     steps:
       # A REST/gh dispatch can pass a value the UI choice list would refuse. Anything but dev|prod would otherwise
       # resolve to the dev GitHub environment (and, with no matching deploy step, end as a green no-op).
@@ -170,8 +177,8 @@ jobs:
         run: cp staticwebapp.config.json dist/staticwebapp.config.json
 
       # The deployment token selects the target SWA. dev keeps its existing secret name (a repository or an
-      # `external-spa-dev` environment secret); prod uses an `external-spa-prod` ENVIRONMENT secret and has no
-      # fall-back to the dev token (an empty prod token makes the deploy action fail).
+      # `external-spa-dev` environment secret); prod reads its token from Key Vault below and has no fall-back to the
+      # dev token.
       - name: Deploy to Azure Static Web Apps (dev)
         if: ${{ inputs.environment == 'dev' }}
         uses: Azure/static-web-apps-deploy@v1
@@ -183,11 +190,46 @@ jobs:
           skip_app_build: true
           output_location: ""
 
+      - name: Check the production deploy variables
+        if: ${{ inputs.environment == 'prod' }}
+        env:
+          CLIENT_ID: ${{ vars.PROD_DEPLOY_CLIENT_ID }}
+          VAULT: ${{ vars.PROD_DEPLOY_KEY_VAULT }}
+          SECRET: ${{ vars.PROD_DEPLOY_SWA_TOKEN_SECRET }}
+        run: |
+          if [ -z "$CLIENT_ID" ] || [ -z "$VAULT" ] || [ -z "$SECRET" ]; then
+            echo "::error::Set PROD_DEPLOY_CLIENT_ID, PROD_DEPLOY_KEY_VAULT and PROD_DEPLOY_SWA_TOKEN_SECRET as variables of the external-spa-prod environment (docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md section 2.1)."
+            exit 1
+          fi
+
+      # No subscription: the identity's only role is on one secret, and only while a window is open.
+      - name: Azure Login (prod)
+        if: ${{ inputs.environment == 'prod' }}
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.PROD_DEPLOY_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Read the production deployment token from Key Vault
+        id: swa_token
+        if: ${{ inputs.environment == 'prod' }}
+        env:
+          VAULT: ${{ vars.PROD_DEPLOY_KEY_VAULT }}
+          SECRET: ${{ vars.PROD_DEPLOY_SWA_TOKEN_SECRET }}
+        run: |
+          if ! token=$(az keyvault secret show --vault-name "$VAULT" --name "$SECRET" --query value -o tsv) || [ -z "$token" ]; then
+            echo "::error::The production deployment token could not be read. Without an open production deploy window Key Vault answers 'Forbidden': the owner opens one with scripts/deploy/Open-ProdDeployWindow.ps1. Azure can take a few minutes to apply it."
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
       - name: Deploy to Azure Static Web Apps (prod)
         if: ${{ inputs.environment == 'prod' }}
         uses: Azure/static-web-apps-deploy@v1
         with:
-          azure_static_web_apps_api_token: ${{ secrets.AZURE_SWA_TOKEN_EXTERNAL_SPA_PROD }}
+          azure_static_web_apps_api_token: ${{ steps.swa_token.outputs.token }}
           action: upload
           app_location: src/client/external-spa/dist
           skip_app_build: true

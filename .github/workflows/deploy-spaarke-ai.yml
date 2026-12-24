@@ -250,7 +250,7 @@ jobs:
 
   # ──────────────────────────────────────────────────────────────────────────
   # Job 3: Deploy to Dataverse production (manual dispatch only, gated)
-  #         - Requires `environment: production` reviewer approval
+  #         - Runs in `environment: production` as the production deploy identity
   #         - Never runs automatically on push (intentional — Dataverse
   #           web resources have no slot-swap rollback; production is a
   #           one-way push and must be human-gated).
@@ -260,7 +260,11 @@ jobs:
     runs-on: windows-latest
     needs: build
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production'
-    environment: production  # Requires reviewer approval
+    # Production gate (ci-self-hosting-r1 task 026): signs in as the `production` deploy identity. The deploy window
+    # (scripts/deploy/Open-ProdDeployWindow.ps1) controls that identity's AZURE roles only. It does not control
+    # DATAVERSE, which has its own user and roles: do not make the identity an application user of a production
+    # Dataverse environment, and do not set SPAARKE_DATAVERSE_PROD_URL, until the window covers Dataverse too.
+    environment: production
 
     env:
       # TODO(spaarke-infra): replace with the production Dataverse URL once
@@ -287,11 +291,24 @@ jobs:
           }
 
       - name: Azure Login (OIDC)
+        id: login
         uses: azure/login@v2
         with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          client-id: ${{ vars.PROD_DEPLOY_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          subscription-id: ${{ vars.PROD_DEPLOY_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Explain a refused sign-in
+        if: failure() && steps.login.outcome == 'failure'
+        shell: bash
+        env:
+          PROD_CLIENT_ID: ${{ vars.PROD_DEPLOY_CLIENT_ID }}
+        run: |
+          if [ -z "$PROD_CLIENT_ID" ]; then
+            echo "::error::The variable PROD_DEPLOY_CLIENT_ID is not set in the 'production' environment, so this job tried to sign in as the shared app. Opening a deploy window does not help. Set the variable (docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md section 2.1)."
+          else
+            echo "::error::Azure refused the production deploy identity. If the message above is 'No subscriptions found', it has no role: no deploy window is open, or Azure has not applied it yet (a few minutes). The owner opens one with scripts/deploy/Open-ProdDeployWindow.ps1 (docs/procedures/production-release.md). Any other message is a sign-in problem, not the window."
+          fi
 
       - name: Check sign-in redirect pages exist (#3691)
         shell: pwsh
