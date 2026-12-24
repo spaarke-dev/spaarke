@@ -80,6 +80,40 @@ The local disk is wiped on redeploy and deallocate.
 - Docker group membership is root on the host. No slot has it unless `DOCKER_SLOTS` in `/etc/spaarke-ci/slots.env` names it.
 - Before you enable Docker (`DOCKER_SLOTS`): a container action can leave root-owned files in the slot's workspace. `cleanup-slot.sh` cannot remove them, so it refuses the slot's start until an administrator removes them. It fails closed: the slot shows as offline.
 
+## Benchmark
+
+`benchmark.sh` times the real CI commands on a VM without a registered runner, alone and 4, 6 and 8 at a time, and `analyze_benchmark.py` compares the results with hosted runners and simulates the queue. It needs no credential and registers nothing. Its header describes the options, the passes and the output files; `hosted-medians.json` holds the hosted times and the list of commands. A trial is `--one arch-tests`; `--dry-run` shows the plan, also on another machine (on Windows with `PYTHON=python`).
+
+The VM needs as many heavy slots as the highest parallelism, so 8 for the default list. A run-command ends after 90 minutes and shows only the last 4 KB, so start the benchmark as a systemd unit. Give each block below to `az vm run-command invoke --command-id RunShellScript --scripts '<block>'`. `<ref>` is a branch or tag with these scripts, `<sha>` the commit to measure.
+
+```bash
+# 1. Prepare and start
+/opt/spaarke-ci/bootstrap.sh --heavy 8
+git clone -q --depth 1 --sparse --branch <ref> https://github.com/spaarke-dev/spaarke /root/benchmark
+git -C /root/benchmark sparse-checkout set scripts/ci-runners .github/workflows
+systemd-run --unit=spaarke-ci-benchmark --property=TimeoutStopSec=10min bash /root/benchmark/scripts/ci-runners/benchmark.sh <sha> --output /var/lib/spaarke-ci/benchmark/run1
+
+# 2. Progress (the unit is `active` while it runs)
+systemctl is-active spaarke-ci-benchmark; tail -n 20 /var/lib/spaarke-ci/benchmark/run1/progress.log
+
+# 3. Stop early: ends the runs, cleans the slots and keeps the results so far
+systemctl stop spaarke-ci-benchmark
+
+# 4. Summary; then pack the results as text and print the number of characters
+cd /var/lib/spaarke-ci/benchmark/run1 && cat summary.txt
+tar -cz results.jsonl failed-tests.jsonl environment.json summary.txt | base64 -w0 > results.b64; wc -c < results.b64
+
+# 5. Fetch it in parts of 3,000 characters (+1, +3001, +6001, ...), join them, then: base64 -d | tar -xz
+tail -c +1 /var/lib/spaarke-ci/benchmark/run1/results.b64 | head -c 3000
+
+# 6. Back to the normal number of slots, if the VM is kept
+/opt/spaarke-ci/bootstrap.sh --heavy 6
+```
+
+The results are on the OS disk and survive a deallocation. `logs/` and `machine.jsonl` stay on the VM: they are large.
+
+`memory_peak_bytes` is the cgroup's `memory.peak` and includes file cache that the kernel can drop; `anon_peak_bytes` (sampled every 5 seconds) does not. Size the VM on the second.
+
 ## Test
 
 CI runs these in `ci-standalone-checks.yml` (job `verdict-script-tests`). None registers a runner or signs in to Azure.
@@ -87,6 +121,6 @@ CI runs these in `ci-standalone-checks.yml` (job `verdict-script-tests`). None r
 | Test | When |
 |---|---|
 | `Build-CloudInit.py --check` | Always: the tool pins also come from the workflow files |
-| shellcheck; `tests/test_build_cloud_init.py`; `bash scripts/ci-runners/tests/test_hooks.sh` (needs Docker); `tests/scripts/Deploy-CiRunners.Tests.ps1`; `tests/Redeploy-CiRunner.Tests.ps1` | When these scripts, the Pester file, `global.json` or `.nvmrc` change |
+| shellcheck; `tests/test_*.py`; `bash scripts/ci-runners/tests/test_hooks.sh` (needs Docker); `tests/scripts/Deploy-CiRunners.Tests.ps1`; `tests/Redeploy-CiRunner.Tests.ps1` | When these scripts, the Pester file, `global.json` or `.nvmrc` change |
 
-The container test replaces the large downloads (PowerShell, .NET, Node, Python, Pester, runner application) with stand-ins. `test_hooks.sh --full` uses the real ones; CI does not run it, so run it by hand after changing how `bootstrap.sh` installs a tool. Neither runs systemd, a real runner, a real disk or NuGet: check on the first VM that a slot takes a second job after the first, that `findmnt /mnt` shows `nosuid,nodev`, that a reboot brings the runners back, and that parallel cold restores work.
+The container test replaces the large downloads (PowerShell, .NET, Node, Python, Pester, runner application) with stand-ins. `test_hooks.sh --full` uses the real ones; CI does not run it, so run it by hand after changing how `bootstrap.sh` installs a tool. It covers `benchmark.sh` only up to its refusals and `--dry-run`. Neither runs systemd, a real runner, a real disk or NuGet: check on the first VM that a slot takes a second job after the first, that `findmnt /mnt` shows `nosuid,nodev`, that a reboot brings the runners back, and that parallel cold restores work.
