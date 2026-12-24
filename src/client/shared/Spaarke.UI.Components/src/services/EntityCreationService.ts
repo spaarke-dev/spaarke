@@ -42,7 +42,7 @@
 import { createChildRecordViaBff, isBffChildCreateTable } from '../utils/adapters/bffChildWriteAdapter';
 import type { IWebApiLike, IWebApiWithCreate } from '../types/WebApiLike';
 import type { IUploadedFile } from '../components/FileUpload/fileUploadTypes';
-import { SdapApiClient, type ConflictBehaviorOption, type DriveItem } from './sdap';
+import { SdapApiClient, type DriveItem } from './sdap';
 import { cleanGuid } from '../utils/guid';
 import type { ResponseFetchFn } from '../utils/fetchTypes';
 // PolymorphicResolverService not needed — document records use canonical field set only
@@ -92,6 +92,8 @@ export interface IFileUploadResult {
 export interface ISpeFileMetadata {
   id: string;
   name: string;
+  /** The name the user gave the file, when the server stored it under another free name. */
+  requestedName?: string;
   size: number;
   webUrl?: string;
   /**
@@ -457,10 +459,7 @@ export class EntityCreationService {
 
     return await this._uploadEach(
       files,
-      // `conflictBehavior` is deliberately OMITTED so the BFF applies its non-destructive `fail`
-      // default: a same-named file returns 409 with the stored file untouched, rather than
-      // silently overwriting it.
-      file => this._getSdapClient().uploadFileForRecord(entityLogicalName, cleanRecordId, file),
+      file => this._uploadForRecord(entityLogicalName, cleanRecordId, file),
       onProgress
     );
   }
@@ -484,20 +483,12 @@ export class EntityCreationService {
    *
    * Note this is still NOT a client-named container: the client supplies nothing, and a caller can
    * only ever write into their own BU's container, which they are entitled to anyway.
-   *
-   * @param options `conflictBehavior`: what the server does when the name is taken. Omitted, it refuses the file and
-   *   leaves the stored one untouched. With `rename` the returned `name` is the stored name, not the file's own.
    */
   async uploadFilesWithoutRecord(
     files: IUploadedFile[],
-    onProgress?: (progress: IUploadProgress) => void,
-    options?: { conflictBehavior?: ConflictBehaviorOption }
+    onProgress?: (progress: IUploadProgress) => void
   ): Promise<IFileUploadResult> {
-    return await this._uploadEach(
-      files,
-      file => this._getSdapClient().uploadFileWithoutRecord(file, options),
-      onProgress
-    );
+    return await this._uploadEach(files, file => this._uploadWithoutRecord(file), onProgress);
   }
 
   /**
@@ -542,11 +533,9 @@ export class EntityCreationService {
     const uploadOne = upload
       ? (() => {
           const cleanRecordId = EntityCreationService._cleanGuid(upload.recordId);
-          // `conflictBehavior` omitted, as in uploadFilesToSpe: a same-named file is refused, never overwritten.
-          return (file: File) =>
-            this._getSdapClient().uploadFileForRecord(upload.entityLogicalName, cleanRecordId, file);
+          return (file: File) => this._uploadForRecord(upload.entityLogicalName, cleanRecordId, file);
         })()
-      : (file: File) => this._getSdapClient().uploadFileWithoutRecord(file);
+      : (file: File) => this._uploadWithoutRecord(file);
 
     // A promise nobody has awaited yet must not surface as an unhandled rejection; each create awaits it itself.
     const navigationProperty = Promise.resolve(link.navigationProperty);
@@ -575,6 +564,20 @@ export class EntityCreationService {
         : Promise.resolve();
 
     return { upload: uploadResult, documents, documentProfile };
+  }
+
+  /**
+   * One record-keyed upload that keeps both files when the name is taken. The records of a business unit share one flat
+   * container, so the name may belong to ANOTHER record's file; refusing it would drop the user's file (GitHub #4623).
+   * `rename` never overwrites: the server stores the file under a free name.
+   */
+  private _uploadForRecord(entityLogicalName: string, recordId: string, file: File): Promise<DriveItem> {
+    return this._getSdapClient().uploadFileForRecord(entityLogicalName, recordId, file, { conflictBehavior: 'rename' });
+  }
+
+  /** One upload with no owning record yet, into the business unit's same shared container: both files are kept too. */
+  private _uploadWithoutRecord(file: File): Promise<DriveItem> {
+    return this._getSdapClient().uploadFileWithoutRecord(file, { conflictBehavior: 'rename' });
   }
 
   /**
@@ -660,6 +663,7 @@ export class EntityCreationService {
           uploaded: {
             id: item.id,
             name: item.name,
+            requestedName: file.name,
             size: item.size ?? 0,
             webUrl: item.webUrl,
             driveId: item.driveId,
@@ -689,7 +693,7 @@ export class EntityCreationService {
 
     // Files that share a name (SharePoint compares names case-insensitively) upload one after another in the order the
     // user chose them, so — as with the old one-by-one loop — the first one keeps the name and a later one gets the
-    // server's name-conflict refusal. Run concurrently, which of them won would depend on network timing.
+    // server's answer to a taken name. Run concurrently, which of them won would depend on network timing.
     const groups = new Map<string, number[]>();
     files.forEach((file, i) => {
       const key = file.name.toLowerCase();
@@ -858,7 +862,7 @@ export class EntityCreationService {
       // (and without `sprk_hasfile` / `sprk_filepath`, which the BFF writes WITH the pointer so "has a file" and
       // "points at a file" never disagree), then {@link attachUploadedFile} asks the BFF to verify and stamp them.
       const documentEntity: Record<string, unknown> = {
-        sprk_documentname: file.name,
+        sprk_documentname: file.requestedName ?? file.name,
         sprk_filename: file.name,
         sprk_filesize: file.size ?? null,
       };
@@ -884,7 +888,7 @@ export class EntityCreationService {
       // than silently overwriting an already-set bind.
       for (const bind of options?.additionalBinds ?? []) {
         if (usedNavProps.has(bind.navProp)) {
-          const msg = `Skipped duplicate additionalBinds nav-prop "${bind.navProp}" for "${file.name}" — a bind for this nav-prop was already set on the payload.`;
+          const msg = `Skipped duplicate additionalBinds nav-prop "${bind.navProp}" for "${file.requestedName ?? file.name}" — a bind for this nav-prop was already set on the payload.`;
           console.warn(`[EntityCreationService] ${msg}`);
           fileWarnings.push(msg);
           continue;
@@ -920,7 +924,7 @@ export class EntityCreationService {
       const errObj = err as any;
       const message = errObj?.message || (err instanceof Error ? err.message : 'Unknown error');
       console.error('[EntityCreationService] createDocumentRecord failed:', message, err);
-      fileWarnings.push(`Failed to create document record for "${file.name}": ${message}`);
+      fileWarnings.push(`Failed to create document record for "${file.requestedName ?? file.name}": ${message}`);
       return { documentId: undefined, warnings: fileWarnings };
     }
   }
