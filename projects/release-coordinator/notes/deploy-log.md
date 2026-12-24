@@ -2,6 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — PCF CommunicationTimeline 1.0.14 and CommunicationTimelineRegarding 1.0.12 at master `45996df8f8`: LIVE
+
+- **Asked by:** the daily quality-alert session (#4611). **Contents:** version bumps and rebuilt bundles; they bring in the shared-library changes since 2026-12-10, mainly #4385 (switching threads mid-load). No server change.
+- **Checks before:** PR checks 33 passed, 12 skipped, 0 failed; a fresh build in a clean worktree equals the committed bundles; dev served the previously committed bundles exactly; messaging agreed, for dev only.
+- **Import (scoped publish):** 15:47:46Z and 15:48:36Z. Both solutions at the new version, import jobs 100, no failure in the job data.
+- **Read-back:** live bundles identical to the build: `7b925673…` (15:48:25Z) and `8cab47b1…` (15:49:04Z).
+- **Not checked yet:** a browser. Messaging asks for a Message form: the timeline loads, shows the new version, and threads can be switched mid-load.
+- **Rollback target:** solutions 1.0.13 and 1.0.11, packed from the commit before `45996df8f8`. Live files saved in `C:\code_files\spaarke-restore-points\dev\pcf\20261224T152138Z-timeline`.
+
 ## 2026-12-24 — `sprk_procedurespage` at master `6b3637be4d`: LIVE
 
 - **Asked by:** ebilling. **Contents since `437893234b`:** #4604 (#4590), #4606 (#4602), and #4598 (a refactor that does not change this page). No server change.

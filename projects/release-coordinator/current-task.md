@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-24 ~14:45Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-24 ~16:00Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -38,7 +38,7 @@ Panel rollback: see the deploy log.
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
-| PCF | 24 controls, own versions; newest CommunicationConversationPanel 1.18.19 (`31c3b40c7d`) and CommunicationMessageActions 1.0.14 (`b6e96807ac`) | Previous solution version |
+| PCF | 24 controls, own versions; newest CommunicationTimeline 1.0.14 and CommunicationTimelineRegarding 1.0.12 (`45996df8f8`, 15:49Z; browser check asked of the quality-alert session), CommunicationConversationPanel 1.18.19 (`31c3b40c7d`) and CommunicationMessageActions 1.0.14 (`b6e96807ac`) | Previous solution version |
 
 ## Build 100: conditions still running
 
@@ -90,22 +90,23 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (read-only survey of the sessions, ~14:40Z)
+## Open for the owner (survey of the sessions, ~15:55Z)
 
 The owner answers in the session that asked. Test data on dev: PR #4610 (root `CLAUDE.md` §6) would allow a session its own marked test records; use it only once it is on master, and only inside its limits.
 
-1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build.
-2. mcp-r3: sign in to the dev Console in its browser pane; OK for about two test matters and two test projects.
-3. uac-r2: lock "Created By (Person)" on the IP Renewal table on dev?
-4. ci-self-hosting: benchmark VM as `Standard_D16ads_v6`?
-5. messaging: pass its private access note to uac-r2? (details stay out of git)
-6. field-mapping: fix the late unread marks now? (paging of #4565/#4574 checked OK on dev. Server log: 52 unread-count requests hung 47-240 s after a Dataverse 500; likely the limit on simultaneous requests, not proven; evidence sent to field-mapping.)
-7. rre-414: a question is open on its screen (not read here).
+1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build. It also asks to submit one synthetic NDA first, on the current engine (recommend yes; #4610 would cover it).
+2. mcp-r3: sign in to the dev Console in its browser pane; OK for about two test matters and two test projects (#4610 would cover the records).
+3. field-mapping: make both fixes now (mapping: needs uac-r2 and a BFF build; unread marks: page only)? Recommend both.
+4. ci-self-hosting: open the PR with the VM setup fix now or after the benchmark? Recommend now. The benchmark runs ~5.5 h: PC awake, app open.
+5. system-monitor: delete all 38 old worktrees or only the 35 clean ones? Recommend the 35.
+6. messaging: archive the project? Recommend yes, after the timeline browser check.
+7. word-add-in: time one test save and one Change on Acme?
 8. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 9. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
 10. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later").
 
-Working or finishing on their own then: ebilling, provisioning, data-onboarding, rules-engine, ip-module, word-add-in (#4608). Nothing to do: ontology, contracts-r2 (`specialist-legal-agents-r1`), ai-consolidation (a matter and project pre-fill, not urgent).
+Nudged ~15:56Z, once: word-add-in (merge #4608), the parent session (merge #4610).
+Working or nothing to do: uac-r2, ip-module, data-onboarding (#4614), provisioning (release PR being built), rules-engine, rre-414 (waits for IP's data source and tables), mutation-gaps (#4612, unit tests queued, then uac-r2), ebilling (waits for #4610), ontology, contracts-r2, ai-consolidation. rre-408b: the owner said leave it; do not raise 408b-2 again.
 
 ## Later: self-hosted CI runners
 
