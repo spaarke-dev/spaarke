@@ -7,6 +7,7 @@
 # are small stand-ins and only the packages the scripts themselves use are installed; users, permissions, hooks,
 # registration and cleanup are the real scripts. It registers nothing and contacts no repository API: curl, systemctl
 # and config.sh are stubbed where register-runners.sh would use them. SYS_ADMIN and no AppArmor profile: one case mounts.
+# SYS_PTRACE: root on a VM can read where another user's process works, which is how the runner service is recognised.
 # Only a real VM shows systemd running the units, the runner's --once, the disk and cloud-init's mount, and NuGet itself.
 set -uo pipefail
 
@@ -14,7 +15,7 @@ if [[ ${1:-} != --inside ]]; then
     [[ $# -eq 0 || $* == --full ]] || { echo "usage: test_hooks.sh [--full]" >&2; exit 2; }
     command -v docker >/dev/null || { echo "test_hooks.sh: Docker is required" >&2; exit 2; }
     repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && { pwd -W 2>/dev/null || pwd; })
-    MSYS_NO_PATHCONV=1 exec docker run --rm --cap-add NET_ADMIN --cap-add SYS_ADMIN --security-opt apparmor=unconfined \
+    MSYS_NO_PATHCONV=1 exec docker run --rm --cap-add NET_ADMIN --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt apparmor=unconfined \
         --tmpfs /mnt:rw,exec,size=400m,mode=0755 \
         --env GITHUB_TOKEN --volume "$repo:/repo:ro" ubuntu:24.04 bash /repo/scripts/ci-runners/tests/test_hooks.sh --inside "$@"
 fi
@@ -595,6 +596,9 @@ refute "cleanup-slot refuses a user that is not a slot" bash "$OPT/cleanup-slot.
 # --- Between two jobs: what the unit runs as root before it starts the next listener ----------------------------------
 mkdir -p /root/precious
 echo keep >/root/precious/file
+# A new one: registering ci-heavy-2 above ended that slot's processes, as it should.
+"${S2[@]}" sleep 300 &
+other=$!
 dirty_slot
 fake_listener
 "${S1[@]}" bash -c '
@@ -603,6 +607,7 @@ fake_listener
 mount -t tmpfs none "/mnt/ci/ci-heavy-1/work/left mount"
 check "something is mounted in the slot's work directory" mountpoint -q "/mnt/ci/ci-heavy-1/work/left mount"
 sleep 1
+check "another slot's process runs before the cleanup" alive "$other"
 check "the cleanup before a start succeeds" bash "$OPT/cleanup-slot.sh" --pre-start ci-heavy-1
 for pid in "$leftover" "$detached" "$listener"; do
     refute "no process of the slot is left" alive "$pid"
