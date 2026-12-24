@@ -790,5 +790,5 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 ## DEF-52: IP writes finish what follows a write when the caller disconnects (https://github.com/spaarke-dev/spaarke/issues/4595)
 
 - **Requirement:** an IP change that has begun to write is finished when the caller disconnects, with the steps after it. Reference: the stage change, the recorded close and the reinstatement.
-- **Order:** the move to another family (`IpKeyFieldChange`, with unified-access-control-r2), the family wizard's run, the numbering definition, then the log lines of the base-date, link and party changes.
-- **When:** the family move before customers go live; the others with the next change to each file.
+- **Order:** the move to another family (`IpKeyFieldChange`: pass no request token to the re-file; no change in `ReparentAsync` needed), the family wizard's run, the numbering definition, then the log lines of the base-date, link and party changes.
+- **When:** the family move before the IP module reaches master, as its own small commit with one uac-r2 pass; the others with the next change to each file.
