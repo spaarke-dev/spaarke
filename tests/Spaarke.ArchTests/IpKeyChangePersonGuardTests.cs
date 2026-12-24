@@ -163,13 +163,17 @@ public class IpKeyChangePersonGuardTests
     /// <summary>The compared columns that may be field-secured: the stage change compares them with the application's own read first.</summary>
     private static readonly string[] ComparedWithTheApplicationsRead = ["sprk_closedreasonid", "sprk_lifecycle", "sprk_stageid"];
 
+    /// <summary>The columns that <see cref="IpKeyChangePerson.Changes"/> judges on the caller's own read. The field-security script names a secured one
+    /// (<see cref="IpFieldSecurityTargetsGuardTests"/> keeps its list equal).</summary>
+    internal static IReadOnlyList<string> ComparedOnTheCallersRead { get; } = IpStageChange.StageChangeColumns.Concat(IpBaseDateRule.BaseDateColumns)
+        .Except([IpKeyChangePerson.Column, .. ComparedWithTheApplicationsRead], StringComparer.OrdinalIgnoreCase).ToList();
+
     /// <summary>
     /// The columns that <see cref="IpKeyChangePerson.Changes"/> judges on the caller's read and that <paramref name="entityXml"/> marks as secured. A
     /// secured column comes back empty to a caller without its profile, so clearing it would look like no change.
     /// </summary>
     internal static List<string> SecuredAndComparedOnTheCallersRead(string entityXml) =>
-        IpStageChangeFieldSecurityGuardTests.SecuredColumns(entityXml, IpStageChange.StageChangeColumns.Concat(IpBaseDateRule.BaseDateColumns)
-            .Except([IpKeyChangePerson.Column, .. ComparedWithTheApplicationsRead], StringComparer.OrdinalIgnoreCase));
+        IpStageChangeFieldSecurityGuardTests.SecuredColumns(entityXml, ComparedOnTheCallersRead);
 
     /// <summary>The watched columns that <paramref name="entityXml"/> does not mark as audited.</summary>
     internal static List<string> NotAudited(string entityXml)
