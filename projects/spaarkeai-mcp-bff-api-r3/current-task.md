@@ -12,8 +12,8 @@
 |-------|-------|
 | **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5), through PR [#4566](https://github.com/spaarke-dev/spaarke/pull/4566) |
 | **Step** | All build tasks are done (001-003, 010-013, 020-030, 040-044). PR open; reviews requested 2026-12-23 (receipt confirmed in all four transcripts). Nothing is deployed. |
-| **Status** | uac-r2's two fixes are committed (8c3ee82de8) and master is merged (af3a74e189). NOT pushed; everything goes out as ONE head after the full local run. ArchTests take turns on this PC: start only when no other session runs them (after 30 min, when 12 GB is free). |
-| **Next Action** | Read the full run (logs in $TEMP/r3full-af3a74), push once, send uac-r2 and ai-consolidation-r1 the SHA and the diff from 2ae95ce0c3. Tell uac-r2 which chat paths fix 1 does not cover (re-file, project filing, locked invoice write). Merge the PR only on the owner's yes, and not before the release coordinator says #4397 is on master. After the merge, ask the release coordinator for the DEV deploy. |
+| **Status** | Pushed 2026-12-23 as one head, 34eea58922 (review and CI fixes, both uac-r2 fixes, master merged). Our diff since the first review: `git diff 2ae95ce0c3 8c3ee82de8`. Sent to all four reviewers; answers and CI pending. ArchTests take turns on this PC: start only when no other session runs them (after 30 min, when 12 GB is free). |
+| **Next Action** | Act on CI, uac-r2 and ai-consolidation-r1 (both re-check their diff). HOLD the merge until the release coordinator says #4397 is on master (also covers src/server and ArchTests), then ask the owner for the yes. After the merge, ask the release coordinator for the DEV deploy. |
 
 ### Reviews requested (answer: AGREE or changes, on the head read)
 
