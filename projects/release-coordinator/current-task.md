@@ -1,13 +1,13 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-24 ~17:50Z (after the desktop app crashed; nothing lost, dev healthy, schedule survived). State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-24 ~18:00Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Intake's synthetic NDA RQST-0030 reached Awaiting approval on image `81b77e8e` (16:27Z, its report); no engine job is running. RQST-0029 failed because of its hand-built file (#4617, low priority, also in the new image). The owner was told the NDA test can go ahead. Nothing is deploying. Dev: BFF build 100 `437893234b`, Console `3442e94243`, `sprk_procedurespage` `6b3637be4d`, add-ins `95ed14b0dc` |
+| **Active** | **Preparing a page deploy from master `2e832e1017`** (field-mapping's #4618, plus #4118: sign-in button, `@spaarke/auth` 2.1.0): Console `sprk_spaarkeai` (workflow, builds master's head: re-check the head right before the dispatch) and `sprk_communicationconversationpage.html` (built in `C:\wtpage-2e832e1017`, deploy with `Deploy-WebResourceInline.ps1`). Before publishing: master CI run 51637486595 green with "Failed: 0"; agreement of #4118's session; live bytes saved; heads-up to intake. Then read back, log, tell field-mapping, remove the worktree. NOT in this deploy: the panel PCF (field-mapping sends 1.18.20), `sprk_/scripts/bff_auth.js` (rebuilt by #4118; ask its session). Dev now: BFF build 100 `437893234b`, Console `3442e94243`, `sprk_procedurespage` `6b3637be4d`, add-ins `95ed14b0dc`; intake's synthetic NDA passed on engine image `81b77e8e`; the owner was told their NDA test can go ahead |
 | **Next action** | (1) Keep project sessions moving: approved by the owner in this session, 2026-12-24 ~14:39Z (rule: `docs/procedures/release-coordination.md`). The check runs every two hours at :17 plus an offset, from a schedule that lives only in this session (CronList; ends after 30 days; set it again after a restart). (2) Wait for the owner's look at the add-ins' Email tab, mcp-r3's live checks, and the owner's NDA test. **No dev BFF restart before intake reports that test, except a rollback.** When it passes: the engine image swap (approved, steps below), then the next BFF build |
 | **Console** | Only the coordinator publishes it, once the server it needs is live: `gh workflow run deploy-spaarke-ai.yml -f environment=dev`. A merge only builds (checked on #4581's merge run 51592604394: both deploy jobs skipped, live Console unchanged) |
 | **Ribbons (#4570)** | NOT live in the app (feed still old at 13:08Z). The owner answered "later" (2026-12-24) on Regenerate ribbon metadata: do not ask again unprompted. When they say it is done: `scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedureversion -Rules @{ 'sprk.sprk_procedureversion.FormExisting.DisplayRule'=$true; 'sprk.sprk_procedure.FormExisting.DisplayRule'=$true }`, then ebilling checks in a browser without saved data |
@@ -66,6 +66,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 |---|---|---|
 | Console | `3442e94243` | Nothing |
 | Office add-ins | `95ed14b0dc` (2026-12-24 13:45Z) | Nothing |
+| BFF | `437893234b` | #4619 `be28ba564b` (filing parents in create and Repair; uac-r2 agreed; +430 bytes; nothing to run after) |
 | BFF | `437893234b` | #4608 `5663dfd408` (no file names in Office save logs); word-add-in agrees |
 | BFF | `437893234b` | #4607 `1a08045aec` (two access columns never copied between records); uac-r2 and field-mapping agreed to it, notices for the build still to be asked |
 | BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): order does not matter; the field lock is live on dev (read 13:20Z), run by uac-r2 on the owner's go. rules-engine OK, no rules switch changes. No BFF restart before the owner's NDA test |
