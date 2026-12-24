@@ -33,6 +33,8 @@
 | B8 | **Documents that come from an email or a message.** Marked by any email column, a source or document type the schema names Email or Message, any relationship type, or a named communication (`EmailDocumentLinkCheck`, 015 slice 4d-3). Who may see one depends on its communication, which no source row may name. | **Email document stage:** the communications load first, in an earlier chunk; the communication column gets its own supplier rule; the communication counts among the document's parents. Until it exists, preflight counts these documents and tells the planner, and the load leaves them out and lists them. | shape to uac-r2 before 4f; 034 and 037 report them | **GAP, PRIORITY** (uac-r2, 2026-12-23: filed emails are common in exports of document systems, so most customers need it) |
 | B9 | **Documents under another document** (`sprk_parentdocument`), such as attachments | With B8, parents before children. Left out and listed until then. | with B8 | **GAP** |
 
+**Field mappings (D-ON-27, 2026-12-24):** the load fills them in its one write. A row that a stage above loads gets them in that stage. Verify (061) checks every row of the batch, and nothing is released while a mapped field is missing.
+
 An `.eml` or `.msg` file with none of B8's marks loads as an ordinary document, as a hand upload does (uac-r2 ruling, 2026-12-23).
 
 **Load order (uac-r2, 2026-12-22):** parents load before children, in separate chunks, because a row is judged against its parent as stored before the chunk. After a re-file of a parent, the reconciliation job restamps its children.

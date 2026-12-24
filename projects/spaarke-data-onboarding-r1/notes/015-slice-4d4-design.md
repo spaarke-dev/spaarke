@@ -10,14 +10,38 @@ Paths:
 - `Repair.cs` = `RC/RecordCreationService.Repair.cs`
 - `Mapping.cs` = `RC/RecordCreationService.Mapping.cs`
 
-## 0. Scope is an open owner question (2026-12-24)
+## 0. Decided 2026-12-24 (D-ON-27): a finished import has its mapped fields filled
 
-Checked in the code: every seeded rule onto matter, project and event targets an access-conferring column, which Repair never fills. The seeder has no profile onto communication or document. So with the seeded profiles, "same as Repair" fills nothing on a load. Not checked: profiles that people added in an environment.
+The owner: "When an import is completed it must have whatever field mapping fields completed. Whether this happens in one step (the import completes it) or two steps that is a matter of what is most efficient technically."
 
-- **Small (recommended).** No values are copied. A row whose filing parent has an active rule Repair would fill, for a column the row leaves empty, is refused with its own code that names the column. The data file supplies it. No code moves, no exemption, no read on mapped secured columns. The full design below stays for when a customer needs it.
-- **Full.** Sections 1 to 9 below.
+This replaces the small version, and it widens D-ON-26: the assigned people and firms are filled too. **Where this section and a later one differ, this section wins.** Nothing is built before uac-r2 and field-mapping-r1 agree.
 
-Either way the assigned people of a loaded event come from the source file (owner question 1, section 10).
+**How it is done: values in the load, checks and access work after it.**
+
+| Step | What | Why there |
+|---|---|---|
+| 1. Load | The row is sent once, with its mapped values in it | The parent rows are already read once per chunk for stamp and level. A separate fill step would write every filled row a second time: about 2,000 more calls of 500 for one million rows, and each row would be listed as changed again for the external-access pass (staging plan, "Post-load reconcile capacity"). Arithmetic, not a measurement |
+| 2. Access work after the load | As planned already (staging plan B6): assigned-access jobs for matters and projects, and the membership reconcile | This is the slow part, and it stays out of the load's calls |
+| 3. Verify (061) | Asks the same shared mapping member, check-only, whether any row of the batch still lacks a mapped value. The batch is not released while one does | Makes "completed" a checked fact |
+
+If the pacing trial shows the load cannot carry it, the same shared member can run as a separate fill step over the batch. The rules would not change.
+
+**Rules**
+
+- The source file wins. Only an empty column is filled.
+- Assigned columns are filled on Create only. On Update an Assigned change stays refused (contract, row 12), as a normal save maps at create only.
+- The source is the row's own filing parent, and every gate of sections 1 and 5 stands: Secure source, Restricted source, unknown metadata, access-model columns.
+- Repair does not change: it still never fills assigned columns. The shared member takes the set of columns its caller may not fill, and only the load's set leaves the assigned columns out.
+- Display copies, the secure flag, the Access Permission, the inheritance record, the security unit and the container are never filled.
+- Rows a later stage loads (staging plan B1, B2, B4, B8, B9) get their mapped values in that stage, and Verify asks about them too. A project filed under a record is one of these: its mapping runs when it is re-filed, not in the load.
+
+**What changes in the later sections**
+
+- Section 3: the `MappingPlan` fact no longer needs the conferring list in order to leave those columns out.
+- Section 4: "never overwritten" and "may be filled" stand, with the Create-only rule above for assigned columns.
+- Section 6: "Conferring columns are never mapped" no longer holds for the load. `RecordColumnSupply` names this derivation as a second supplier of the assigned columns of event, communication and document.
+- Section 9, PR 3: the owner-answers contract stays as it is, if uac-r2 agrees (U3). "Later (061)": a plan-only Repair cannot see assigned columns, so 061 asks the shared member with the load's set.
+- Parity corpus: assigned columns are compared with a normal create, all others with Repair.
 
 ## Summary
 
@@ -235,6 +259,8 @@ One million rows at the default chunk of 500 (`BulkWriterOptions.cs:15-22`) is 2
 
 ### Owner
 
+**Question 1 is answered (D-ON-27): (b), subject to uac-r2.** Question 2 is still open; it is part of the import account's access, approved before the first load.
+
 1. **Assigned people on loaded events.** Saving an event in Spaarke copies the matter's assigned people to it; Repair does not, so neither will a load.
    - (a) Keep "same as Repair": the source file must hold them.
    - (b) Have the load copy them, which grants access and needs a new uac-r2 ruling.
@@ -250,11 +276,13 @@ One million rows at the default chunk of 500 (`BulkWriterOptions.cs:15-22`) is 2
 - **U2. Columns Repair fills and `RecordColumnSupply` bars** (section 6).
   - (a) Name this derivation as their supplier, still subject to the bound conferring list.
   - (b) Leave them out as a stated difference.
-  - **Recommend (a)** for parity. Until ruled, build (b), the closed choice. Under (b), Verify's plan-only Repair would report these rows, so 061 needs the same exception.
-- **U3. Conferring columns on the owner-answers response;** missing means undecided. **Recommend yes.**
+  - **Recommend (a).** Since D-ON-27, (b) does not meet the goal.
+- **U3. Conferring columns on the owner-answers response;** missing means undecided. Since D-ON-27 the load fills these columns, so the list has no use left. **Recommend dropping it.**
+- **U4. The load fills assigned people and firms from the filing parent** (D-ON-27), under the rules of section 0. What access follows for the people named on a loaded event, communication or document, and does any of it need a post-load step beyond B6? Contract row 12 lists only matter and project.
 
 ### field-mapping-r1
 
+- **F0. One shared member with a caller-given "never fill" set** (section 0): Repair passes today's set unchanged, the load passes the smaller one. **Recommend yes.**
 - **F1. A pair naming a contact or organization.** Contract row 3 refuses it (`invariant.I-3.non_filing_source`); Repair maps nothing.
   - (a) Map nothing and report. (b) Refuse the row.
   - **Recommend (a)**, per D-ON-26, and correct the contract.
