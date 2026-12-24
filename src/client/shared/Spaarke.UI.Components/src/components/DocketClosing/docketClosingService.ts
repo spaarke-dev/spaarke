@@ -167,7 +167,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
   'rules.closure.no_task_type': "This Task has no type, so it can't be closed here.",
   'rules.closure.member_unknown': "How this Task closes isn't known, so it can't be closed here.",
   'rules.closure.block_mismatch': "How this Task closes isn't known, so it can't be closed here.",
-  'rules.closure.stamp_mismatch': "This item doesn't match the record it came from, so it can't be changed here.",
+  'rules.closure.stamp_mismatch':
+    "This item couldn't be verified against the record it came from, so it can't be changed here. Ask an administrator to check it.",
   'rules.closure.block_plan_untrusted': "This Task's group couldn't be checked, so it can't be closed here.",
   'rules.closure.write_refused': "This item can't be changed right now.",
   // Access
@@ -457,6 +458,39 @@ export function messageForBulkItem(item: DocketBulkItemResult): string {
   return messageForFailure(item.status, code, code);
 }
 
+/**
+ * Why related Tasks were not closed, by `siblingsNotClosedCode`. The code is the first reason that applies, so with several Tasks the sentence says only
+ * what is true of at least one of them.
+ */
+const NOT_CLOSED_NOTES: Readonly<Record<string, { one: string; some: string }>> = {
+  'rules.exec.seal_refused': {
+    one: '1 related Task was left open because it could not be verified. Ask an administrator to check it.',
+    some: 'At least one of them could not be verified. Ask an administrator to check them.',
+  },
+  'rules.closure.sibling_not_found': {
+    one: '1 related Task was not closed because it is no longer in the group. It may have been deleted.',
+    some: 'At least one of them is no longer in the group. It may have been deleted.',
+  },
+  'rules.closure.sibling_not_in_plan': {
+    one: '1 related Task was left open because it was not planned in the same group.',
+    some: 'At least one of them was not planned in the same group.',
+  },
+  'rules.closure.sibling_right_mismatch': {
+    one: '1 related Task was left open because it could not be confirmed that it is about the same right.',
+    some: 'For at least one of them it could not be confirmed that it is about the same right.',
+  },
+};
+
+function notClosedNote(count: number, code: string): string {
+  if (Object.prototype.hasOwnProperty.call(NOT_CLOSED_NOTES, code)) {
+    const { one, some } = NOT_CLOSED_NOTES[code];
+    return count === 1 ? one : `${count} related Tasks were not closed. ${some}`;
+  }
+  return count === 1
+    ? '1 related Task was left open because it could not be checked.'
+    : `${count} related Tasks were left open because they could not be checked.`;
+}
+
 /** Notes on a successful close a person should read (siblings, a retry), or an empty list. */
 export function closeNotes(close: DocketCloseResult): string[] {
   const notes: string[] = [];
@@ -481,12 +515,7 @@ export function closeNotes(close: DocketCloseResult): string[] {
         : `${close.siblingsAwaitingConfirmation} related Tasks were left open until they are confirmed.`
     );
   }
-  if ((close.siblingsNotClosed ?? 0) > 0) {
-    notes.push(
-      close.siblingsNotClosed === 1
-        ? '1 related Task was left open because it could not be checked.'
-        : `${close.siblingsNotClosed} related Tasks were left open because they could not be checked.`
-    );
-  }
+  const notClosed = close.siblingsNotClosed ?? 0;
+  if (notClosed > 0) notes.push(notClosedNote(notClosed, close.siblingsNotClosedCode ?? ''));
   return notes;
 }

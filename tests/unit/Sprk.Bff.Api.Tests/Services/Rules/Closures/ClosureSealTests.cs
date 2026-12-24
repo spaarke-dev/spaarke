@@ -99,7 +99,9 @@ public sealed class ClosureSealTests
             : (await CloseAsync()).Refusal!;
 
         (refusal.Status, refusal.ReasonCode).Should().Be((StatusCodes.Status422UnprocessableEntity, ExecutorCodes.SealRefused));
-        refusal.Detail.Should().NotContain("another-value");
+        refusal.Detail.Should().Be(confirm
+            ? "The item's rules marking could not be verified, so it cannot be confirmed here. Ask an administrator to check the item."
+            : "The Task's rules marking could not be verified, so it cannot be closed here. Ask an administrator to check the Task.", "no value, and a next step");
         NothingWritten();
     }
 
@@ -130,27 +132,30 @@ public sealed class ClosureSealTests
 
     // ── The group close ──
 
-    [Theory(DisplayName = "405h: a group close with one sibling that is not verified closes the rest and reports that one, whether or not the changed stamp is one the block is read by")]
-    [InlineData("member key")]
-    [InlineData("block id")]
-    [InlineData("no seal")]
-    public async Task AGroupClose_ClosesTheRest_AndReportsTheOther(string how)
+    [Theory(DisplayName = "405h: a group close with one sibling it cannot close closes the rest and reports that one: not verified, or no longer among the block's rows (deleted, or it names another block)")]
+    [InlineData("member key", "rules.exec.seal_refused")]
+    [InlineData("no seal", "rules.exec.seal_refused")]
+    [InlineData("block id", "rules.closure.sibling_not_found")]
+    [InlineData("deleted", "rules.closure.sibling_not_found")]
+    public async Task AGroupClose_ClosesTheRest_AndReportsTheOther(string how, string code)
     {
         var sibling = _rig.Rows[ClosureTestRig.SiblingB];
         switch (how)
         {
             case "member key": sibling[EngineEventColumns.MemberKey] = "another"; break;
             case "block id": sibling[EngineEventColumns.BlockId] = "another"; break;
+            case "deleted": _rig.Rows.Remove(ClosureTestRig.SiblingB, out _); break;
             default: sibling.Attributes.Remove(EngineEventColumns.EngineSeal); break;
         }
 
         var result = await CloseAsync();
 
         result.Refusal.Should().BeNull();
-        (result.Value!.SiblingsClosed, result.Value.SiblingsNotClosed, result.Value.SiblingsNotClosedCode).Should().Be((0, 1, ExecutorCodes.SealRefused));
+        (result.Value!.SiblingsClosed, result.Value.SiblingsNotClosed, result.Value.SiblingsNotClosedCode).Should().Be((0, 1, code));
         _rig.Writes.Should().ContainSingle().Which.Select(w => w.Id).Should().Equal(ClosureTestRig.TaskA);
         _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Completed);
-        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
+        if (how != "deleted")
+            _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
     }
 
     [Fact(DisplayName = "405h must-not-fire: the same group untouched closes whole, reports nothing, and both rows still match their seals")]

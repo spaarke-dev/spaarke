@@ -38,8 +38,8 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// field-secured. So before (3), and after the caller's check, the Task's link to its source Action is re-derived from what a person cannot set (<see cref="EngineTaskOrigin"/>:
 /// the Task's creator and its intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
 /// plan of the Task's run names it (a run that is not trusted: 422 <see cref="ClosureCodes.BlockPlanUntrusted"/>; no plan: the Task alone,
-/// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>; one
-/// that is not trusted to be about the Task's right: left open, <see cref="ClosureCodes.SiblingRightMismatch"/>).</para>
+/// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>; a
+/// member the plan names that the block does not hold now: reported, <see cref="ClosureCodes.SiblingNotFound"/>; one that is not trusted to be about the Task's right: left open, <see cref="ClosureCodes.SiblingRightMismatch"/>).</para>
 /// <para><b>A deleted source Action (task 405b).</b> The check in (2) needs that Action, so a Task whose Action was deleted is refused before anything is
 /// written, with its own answer: 422 <see cref="ClosureCodes.SourceActionDeleted"/>. It is given to a caller who may write the Task (the route
 /// filters), from the Task's own row, or, for an Action deleted after the caller's check in (2) passed, from the origin check.</para>
@@ -185,7 +185,7 @@ internal sealed partial class ClosureService
 
             // Task 405h: the Task is not verified, so nothing is closed, its group included.
             if (EngineTaskOrigin.Reasons.IsSeal(stampRefusal))
-                return ClosureResult.Refused(SealRefusal(taskId, stampRefusal, "close", "The Task's rules marking could not be verified, so it cannot be closed here."));
+                return ClosureResult.Refused(SealRefusal(taskId, stampRefusal, "close", "The Task's rules marking could not be verified, so it cannot be closed here. Ask an administrator to check the Task."));
 
             _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its link to its source Action is not the engine's ({Reason}); nothing written.", taskId, stampRefusal);
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
@@ -460,11 +460,12 @@ internal sealed partial class ClosureService
                     if (notFound > 0)
                     {
                         _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its block's plan names {Count} member(s) that its block does not hold ({Code}); reported as not closed.",
-                            taskId, notFound, ExecutorCodes.SealRefused);
+                            taskId, notFound, ClosureCodes.SiblingNotFound);
                     }
 
                     // One code for several reasons: the first of these that applies.
-                    notClosedCode = unverified + notFound > 0 ? ExecutorCodes.SealRefused
+                    notClosedCode = unverified > 0 ? ExecutorCodes.SealRefused
+                        : notFound > 0 ? ClosureCodes.SiblingNotFound
                         : unplanned > 0 ? ClosureCodes.SiblingNotInPlan
                         : notClosed > 0 ? ClosureCodes.SiblingRightMismatch
                         : null;

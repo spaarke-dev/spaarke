@@ -111,7 +111,7 @@ internal sealed partial class ClosureService
         {
             // Task 405h: the item is not verified, so nothing is confirmed.
             if (EngineTaskOrigin.Reasons.IsSeal(stampRefusal))
-                return ConfirmResult.Refused(SealRefusal(itemId, stampRefusal, "confirm", "The item's rules marking could not be verified, so it cannot be confirmed here."));
+                return ConfirmResult.Refused(SealRefusal(itemId, stampRefusal, "confirm", "The item's rules marking could not be verified, so it cannot be confirmed here. Ask an administrator to check the item."));
 
             _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its link to its source Action is not the engine's ({Reason}); nothing written.", itemId, stampRefusal);
             return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
