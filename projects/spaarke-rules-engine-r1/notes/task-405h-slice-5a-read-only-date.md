@@ -12,10 +12,9 @@ Counting, refusal codes and events on the server are the other part of slice 5. 
 
 ## Live step (owner's go; not done here)
 
-- Web resource: `sprk_event_sidepane_form.js` (upload 1.31.0 and publish).
-- On each of the four forms, add an OnLoad handler: library `sprk_event_sidepane_form.js`, function `Spaarke.EventSidePaneForm.onLoadBaseDateLock`, pass execution context: yes.
+Each of the four forms gets an OnLoad handler: library `sprk_event_sidepane_form.js`, function `Spaarke.EventSidePaneForm.onLoadBaseDateLock`, pass execution context: yes. `scripts/Register-EventBaseDateLockOnForms.ps1` does this; the solution source already holds it (the script's `-UpdateSource`).
 
-| Form | Id | Loads the library today |
+| Form | Id | Loads the library without this change |
 |---|---|---|
 | Event Assign Work main form | `835b8ee8-ba1d-f111-88b3-7ced8d1dc988` | No, add the library |
 | Event modal form | `90d2eff7-6703-f111-8407-7ced8d1dc988` | No, add the library |
@@ -23,6 +22,48 @@ Counting, refusal codes and events on the server are the other part of slice 5. 
 | Event main form | `eaf22dcb-9aff-f011-8406-7c1e525abd8b` | No, add the library |
 
 The library column is read from the solution source in the repository.
+
+### Order
+
+The live steps run only after this code is on `master`, so that the web resource that `master` deploys has the function the forms call. The owner's go is for one exact commit.
+
+1. Deploy and publish the web resource, through the Release coordinator:
+
+   ```powershell
+   pwsh -File scripts/Deploy-WebResourceInline.ps1 -DataverseUrl <environment> -WebResourceName sprk_event_sidepane_form.js -FilePath src/client/webresources/js/sprk_event_sidepane_form.js -WebResourceType 3
+   ```
+
+2. `pwsh -File scripts/Register-EventBaseDateLockOnForms.ps1 -EnvironmentUrl <environment>` (dry run; review the plan).
+3. Compare the unpublished and the published XML of each form (read-only). The script reads the published XML, so an unpublished edit of a form would be replaced by its write. Every line must say `same`; if one says `DIFFERS`, stop and find out whose edit it is.
+
+   ```powershell
+   $e = '<environment>'; $h = @{ Authorization = "Bearer $(az account get-access-token --resource $e --query accessToken -o tsv)" }
+   foreach ($i in '835b8ee8-ba1d-f111-88b3-7ced8d1dc988', '90d2eff7-6703-f111-8407-7ced8d1dc988', 'c4c2a2ba-c302-f111-8407-7c1e520aa4df', 'eaf22dcb-9aff-f011-8406-7c1e525abd8b') {
+       $p = Invoke-RestMethod "$e/api/data/v9.2/systemforms($i)?`$select=formxml" -Headers $h -ErrorAction Stop
+       $u = Invoke-RestMethod "$e/api/data/v9.2/systemforms($i)/Microsoft.Dynamics.CRM.RetrieveUnpublished()?`$select=formxml" -Headers $h -ErrorAction Stop
+       "$i $(if ($p.formxml -and $p.formxml -ceq $u.formxml) { 'same' } else { 'DIFFERS' })"
+   }
+   ```
+
+   The publish of the next step covers the whole `sprk_event` table: any other unpublished change of that table, by anyone, goes live with it. Ask before going on.
+4. The same script with `-Apply`. It writes a snapshot under `scripts/logs/`, patches the forms, publishes `sprk_event` and reads back. If it stops before the publish, run `-Apply` again, not `-RestoreFrom`: until the publish the script reads the old published XML, so a restore would skip those forms while their unpublished change stays.
+5. The same with `-Verify` (must exit 0).
+6. The browser checks below.
+
+No other form XML writer may run against the environment at the same time.
+
+### Undo
+
+The same script with `-RestoreFrom scripts/logs/event-base-date-lock-snapshot-<stamp>.json`. It puts the written forms back and publishes `sprk_event`; it refuses (`FORM_CHANGED`) when a form changed after the apply. The web resource can stay: without the handler nothing calls the function.
+
+### Browser checks (on each of the four forms)
+
+| # | Check | Expected |
+|---|---|---|
+| 1 | Open an Event written by the rules engine | Base Date is read-only, also in the header if the form shows it there |
+| 2 | Open an Event a person made | Base Date can be edited |
+| 3 | On the same open form, go from one to the other and back | Each keeps its own behaviour: read-only on the engine event, editable on the person's |
+| 4 | Start a new Event, then save it for the first time | Base Date can be edited before and after the save |
 
 ## Seeds (one change each, the named suite run, then restored)
 
@@ -153,5 +194,31 @@ Type check (`tsc --noEmit`):
 ESLint: `client-lint.mjs check` for `communication-components` and for `ui-components`: `ok`. The pane and the web resources have no ESLint configuration.
 
 Prettier: the changed files of the two shared packages pass. The web resource did not pass before this change and was not reformatted. `src/solutions/` is in `.prettierignore`.
+
+## Form registration (script and solution source)
+
+- `scripts/Register-EventBaseDateLockOnForms.ps1 -UpdateSource` wrote the eight form source files (lines added only); a second run reports nothing to do.
+- `-SelfTest`: `SELF-TEST PASS: 236 check(s).` Seeds (one rule changed at a time in a scratch copy of the script, `-SelfTest` run on the copy):
+
+| Seed | A failing check |
+|---|---|
+| Duplicate / disabled / other-library / no-context handler accepted | refuses the handler twice / disabled / from another library / without the execution context |
+| Managed form changed | apply refuses a managed form to change |
+| Form of another table accepted | apply refuses a form of another table |
+| Missing web resource, or one without the function, accepted | apply refuses a missing web resource / one without the function |
+| No change check before the PATCH, or before a source write | refuses a form (file) changed before its write |
+| Transform skips the parsed comparison, or the completeness check | the transform refuses its own result when it adds a node that is not ours / is incomplete |
+| Parsed comparison accepts anything | parsed comparison rejects a changed attribute (and five more) |
+| Insertion without its line break; line ends always LF; byte order mark dropped | every original line is kept; CRLF only; reproduces the repository files byte for byte |
+| Handler written without the execution context | the result is incomplete |
+| Ids not stable; same handler id on every form | identical XML from the same original; reproduces the repository files byte for byte |
+| Library added although there | the result added a node that is not ours |
+| Self-closing parent not opened | self-closing `<Handlers/>` |
+| Handler put in the first event, whatever it is | no onload event |
+| Dry run writes; apply does not publish | dry run writes nothing; apply writes the four forms, then publishes |
+| Verify ignores other forms, a differing web resource or a missing target form; counts line ends | the matching verify check |
+| Custom control binding not seen | a custom control parameter bound to sprk_basedate shows it |
+| Restore accepts another environment, overwrites a changed form, does not skip an unwritten one, or takes a missing snapshot | the matching restore check |
+| `-UpdateSource` does not check the library | refuses without the checked-in web resource |
 
 rework: none task 405h
