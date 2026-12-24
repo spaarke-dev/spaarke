@@ -141,6 +141,9 @@ jest.setTimeout(30000);
 async function openTypeFilter() {
   fireEvent.click(await screen.findByTestId('header-cell-content-trigger-sprk_iptype', {}, SLOW));
   fireEvent.click(await screen.findByTestId('header-cell-content-menu-filter-sprk_iptype', {}, SLOW));
+  // The popover focuses its first control when it opens. jsdom has no layout, so that finds nothing to focus and the focus trap then
+  // marks the popover aria-hidden. Focus it here, as a browser does.
+  (await screen.findByTestId('header-cell-content-filter-close-sprk_iptype', {}, SLOW)).focus();
 }
 
 async function chooseTrademark() {
