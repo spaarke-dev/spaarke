@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`.
 
-> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 100 437893234b** (started 2026-12-24T05:28:30Z; watch to 05:58Z). The Console follows. Rollback is with the coordinator.
+> **Last Updated**: 2026-12-23 (uac-r2). **LIVE 100 437893234b** (started 2026-12-24T05:28:30Z; watch passed). The Console follows. Rollback is with the coordinator.
 >
 > **Environment:** az device-code sign-in, subscription 484bc857 (dev). Prepend `C:\nvm\v22.18.0` to PATH for every commit (husky). Never `--no-verify`. Scratchpad S = `C:/Users/ralph/AppData/Local/Temp/claude/s/848510169873/scratchpad`. PC busy: pushes can time out.
 
