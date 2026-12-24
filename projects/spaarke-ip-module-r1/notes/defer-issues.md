@@ -786,10 +786,15 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 2. whether a change of owner on the right changes `modifiedby` on its Decision Records;
 3. the form against a real BFF, with a lost answer if one can be produced.
 
+**Per environment, before a build with contract 1.9.0 runs engine jobs (uac-r2, 2026-12-24):** the Ontology writer's identity is configured and resolves; every fact document needs it. Existing reinstatement records are handled before that identity is ever replaced (`notes/renewal-history.md`, operating notes).
+
+**Held for 405d:** with the fee PAID or NOT_APPLICABLE and an open period counted as lapsed, one lasting review item names the period, its due date and its last payable date and says how a person gets it handled; a test for each fee answer, with a period in its grace time.
+
 **Owner question before customers go live:** should a correction of a lapsed right's closed reason be refused when the reinstatement preview would find a lapsed period? Today each correction is logged with ids and codes once the reinstatement work lands.
 
 ## DEF-52: IP writes finish what follows a write when the caller disconnects (https://github.com/spaarke-dev/spaarke/issues/4595)
 
 - **Requirement:** an IP change that has begun to write is finished when the caller disconnects, with the steps after it. Reference: the stage change, the recorded close and the reinstatement.
-- **Order:** the move to another family (`IpKeyFieldChange`: pass no request token to the re-file; no change in `ReparentAsync` needed), the family wizard's run, the numbering definition, then the log lines of the base-date, link and party changes.
-- **When:** the family move before the IP module reaches master, as its own small commit with one uac-r2 pass; the others with the next change to each file.
+- **Done:** the move to another family (ae344c6a34, on the work branch with 8180d658d1).
+- **Order of the rest:** the family wizard's run, the numbering definition, then the log lines of the base-date, link and party changes.
+- **When:** with the next change to each file.
