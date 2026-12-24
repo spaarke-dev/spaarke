@@ -221,10 +221,18 @@ internal sealed class RightsProbe : CallerRecordAccessProbe
 
     public List<(string EntitySet, Guid Id)> Asked { get; } = [];
 
-    public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+    /// <summary>When true, a check does not answer until its token is cancelled (a slow Dataverse).</summary>
+    public bool Hangs { get; set; }
+
+    public override async Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
     {
         Asked.Add((entitySet, recordId));
-        return Task.FromResult(
+        if (Hangs)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+
+        return (
             !string.IsNullOrEmpty(callerBearerToken) && Rights.TryGetValue((entitySet, recordId), out var rights) ? rights : AccessRights.None);
     }
 }

@@ -62,6 +62,12 @@ internal static class RecordToolSupport
     /// <summary>How many search hits are read to find an exact number or title (the route's own default page, twice).</summary>
     internal const int SearchPageSize = 20;
 
+    /// <summary>
+    /// The most time the Dataverse lookup by number or title takes, its Read checks included: a slow or throttled Dataverse answers "could
+    /// not check" well inside the host's 30 s, with room left for the search before it and the card read after it.
+    /// </summary>
+    internal static readonly TimeSpan LookupBudget = TimeSpan.FromSeconds(10);
+
     /// <summary><c>reasonCode</c> of a record that does not exist or that the caller may not read: one answer for both (NFR-07, ADR-028 A10).</summary>
     internal const string NotFoundReasonCode = "record.not_found";
 
@@ -164,7 +170,7 @@ internal static class RecordToolSupport
     /// </summary>
     internal static async Task<RecordResolution> ResolveAsync(
         HttpContext http, CallerRecordAccessProbe probe, IDataverseUserClient user, RecordFieldSet set, string record, ILogger logger,
-        CancellationToken cancellationToken, string retryTool = ShowRecordTool.ToolName)
+        CancellationToken cancellationToken, string retryTool = ShowRecordTool.ToolName, TimeSpan? lookupBudget = null)
     {
         if (TryReadId(record) is { } id)
         {
@@ -198,6 +204,7 @@ internal static class RecordToolSupport
         // match (or a second exact match). It is decided once, below, after the exact matches are counted.
         var withheld = response.Metadata.Warnings?.Any(w => w.Code == SearchWarningCode.AccessCheckUnavailable) == true;
 
+        var budget = lookupBudget ?? LookupBudget;
         var wanted = RecordFieldSets.Normalize(record);
         var exact = response.Results
             .Where(r => string.Equals(r.RecordType, set.Table, StringComparison.Ordinal)
@@ -216,7 +223,7 @@ internal static class RecordToolSupport
 
         if (exact.Count == 0)
         {
-            return await ResolveInDataverseAsync(http, probe, user, set, record, null, logger, cancellationToken, retryTool);
+            return await ResolveInDataverseAsync(http, probe, user, set, record, null, logger, budget, cancellationToken, retryTool);
         }
 
         if (exact.Count > 1)
@@ -227,7 +234,7 @@ internal static class RecordToolSupport
         var match = TryReadId(exact[0].RecordId)!.Value;
         return exact[0].ReferenceNumbers?.Any(n => RecordFieldSets.Normalize(n) == wanted) == true
             ? new RecordResolution(match, null, null)
-            : await ResolveInDataverseAsync(http, probe, user, set, record, (match, CandidateOf(exact[0])), logger, cancellationToken, retryTool);
+            : await ResolveInDataverseAsync(http, probe, user, set, record, (match, CandidateOf(exact[0])), logger, budget, cancellationToken, retryTool);
     }
 
     /// <summary>
@@ -235,11 +242,12 @@ internal static class RecordToolSupport
     /// matched by the same rule as the search. Each match is then decided by the caller's Read right on the record, the decision an id gets
     /// (<see cref="ResolveIdAsync"/>), before its number or title can appear in an answer. Several readable matches are ambiguous, counting
     /// <paramref name="known"/> (the one match the search has, already checked as the caller). A read that could not answer is
-    /// <see cref="Unavailable"/>, never "not found". Logs carry no number and no title.
+    /// <see cref="Unavailable"/>, never "not found". At most <see cref="MaxCandidates"/> records are checked, within <paramref name="budget"/>
+    /// for the whole lookup; a match left unchecked counts as a check that did not answer. Logs carry no number and no title.
     /// </summary>
     private static async Task<RecordResolution> ResolveInDataverseAsync(
         HttpContext http, CallerRecordAccessProbe probe, IDataverseUserClient user, RecordFieldSet set, string record,
-        (Guid Id, RecordCandidate Candidate)? known, ILogger logger, CancellationToken cancellationToken, string retryTool)
+        (Guid Id, RecordCandidate Candidate)? known, ILogger logger, TimeSpan budget, CancellationToken cancellationToken, string retryTool)
     {
         if (!EntityAccessFilter.TryResolveEntitySet(set.Table, out var entitySet))
         {
@@ -257,13 +265,16 @@ internal static class RecordToolSupport
             .Select(DataverseContactIdentityStore.Literal)
             .Select(literal => $"{numberColumn} eq '{literal}' or {titleColumn} eq '{literal}'"));
 
+        using var budgeted = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budgeted.CancelAfter(budget);
+
         DataverseUserResponse response;
         try
         {
             response = await user.GetAsync(
                 $"{entitySet}?$select={idColumn},{numberColumn},{titleColumn}"
                 + $"&$filter={filter}&$orderby=createdon desc&$top={SearchPageSize}",
-                cancellationToken);
+                budgeted.Token);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
@@ -292,7 +303,9 @@ internal static class RecordToolSupport
 
         var wanted = RecordFieldSets.Normalize(record);
         List<(Guid Id, RecordCandidate Candidate)> readable = known is { } first ? [first] : [];
-        var refused = false;
+        // A match that was not checked, or rows past a full page, may be the record or a second one.
+        var incomplete = rows.GetArrayLength() >= SearchPageSize;
+        var attempts = 0;
         foreach (var row in rows.EnumerateArray())
         {
             var (number, title) = (TextOf(row, numberColumn), TextOf(row, titleColumn));
@@ -303,10 +316,26 @@ internal static class RecordToolSupport
                 continue;
             }
 
-            if (!(await ResolveIdAsync(http, probe, set, id, logger, cancellationToken)).Resolved)
+            if (attempts == MaxCandidates || budgeted.IsCancellationRequested)
             {
-                refused = true;
-                continue;
+                incomplete = true;
+                break;
+            }
+
+            attempts++;
+            try
+            {
+                if (!(await ResolveIdAsync(http, probe, set, id, logger, budgeted.Token)).Resolved)
+                {
+                    incomplete = true;
+                    continue;
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // The budget ran out, not the client's request.
+                incomplete = true;
+                break;
             }
 
             readable.Add((id, new RecordCandidate(
@@ -321,9 +350,9 @@ internal static class RecordToolSupport
         return readable.Count switch
         {
             // Dataverse returned a match to the caller, so they can read it, yet its Read decision refused (it answers a fault as a refusal):
-            // neither "not found" nor "the only one" is known. The answer the search gives for a withheld match. A record the caller cannot
-            // read is not in the rows at all, so it stays "not found".
-            0 or 1 when refused => new RecordResolution(Guid.Empty, FindRecordsTool.AccessCheckUnavailable, null),
+            // neither "not found" nor "the only one" is known. The same holds for a match that was not checked. It is the
+            // answer the search gives for a withheld match. A record the caller cannot read is not in the rows at all, so it stays "not found".
+            0 or 1 when incomplete => new RecordResolution(Guid.Empty, FindRecordsTool.AccessCheckUnavailable, null),
             0 => new RecordResolution(Guid.Empty, NotFound, null),
             1 => new RecordResolution(readable[0].Id, null, null),
             _ => new RecordResolution(Guid.Empty, AmbiguousError(set, [.. readable.Select(r => r.Candidate)], retryTool), null),

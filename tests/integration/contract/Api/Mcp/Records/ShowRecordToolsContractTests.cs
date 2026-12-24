@@ -6,6 +6,8 @@
 
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Sprk.Bff.Api.Api.Mcp;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
@@ -217,6 +219,60 @@ public sealed class ShowRecordToolsContractTests
 
         Code(result).Should().Be("record.ambiguous");
         Structured(result).GetProperty("partial").GetProperty("candidates").GetArrayLength().Should().Be(5);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ShowRecord_WhenManyRecordsShareTheTitle_ChecksAtMostFive_AndAnUncheckedMatchIsNeverAUniqueCard(int readable)
+    {
+        await using var host = await RecordToolsHost.StartAsync();
+        foreach (var i in Enumerable.Range(1, 7))
+        {
+            var id = Guid.Parse($"e1b2c3d4-0000-4000-8000-00000000000{i}");
+            host.User.Rows[(RecordToolsHost.Matters, id)] = MatterRow(number: $"N-{i}", title: "NDA review");
+            host.User.RightsCheckFaulted.Add(id);
+            if (i <= readable)
+            {
+                host.Grant(RecordToolsHost.Matters, id);
+            }
+        }
+
+        var result = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "NDA review" });
+
+        Code(result).Should().Be("ACCESS_CHECK_UNAVAILABLE");
+        host.Probe.Asked.Should().HaveCount(5, "a throttled check waits, so the checks attempted are bounded, not only the answers listed");
+    }
+
+    [Fact]
+    public async Task ShowRecord_WhenTheChecksOutlastTheLookupBudget_IsAccessCheckUnavailable_NotACancelledCall()
+    {
+        await using var host = await RecordToolsHost.StartAsync();
+        host.User.Rows[(RecordToolsHost.Matters, MatterId)] = MatterRow();
+        host.Grant(RecordToolsHost.Matters, MatterId);
+        host.Probe.Hangs = true;
+
+        var resolution = await RecordToolSupport.ResolveAsync(
+            host.DirectContext(), host.Probe, host.User, RecordFieldSets.Get("matter")!, "2026-0142", NullLogger.Instance,
+            CancellationToken.None, lookupBudget: TimeSpan.FromMilliseconds(100));
+
+        resolution.Error!.ReasonCode.Should().Be("ACCESS_CHECK_UNAVAILABLE");
+        RecordToolSupport.LookupBudget.Should().BeLessThan(McpLongRunning.Budget / 2, "the search and the card read share the tool's 30 s");
+    }
+
+    [Fact]
+    public async Task ShowRecord_WhenTheDataverseLookupFillsItsPageWithoutAMatch_IsAccessCheckUnavailable_NotNotFound()
+    {
+        await using var host = await RecordToolsHost.StartAsync();
+        host.User.LookupAnswer = DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(new
+        {
+            value = Enumerable.Range(0, RecordToolSupport.SearchPageSize)
+                .Select(i => new { sprk_matterid = Guid.NewGuid(), sprk_matternumber = $"N-{i}", sprk_mattername = "Sm\u00edth estate" }),
+        }));
+
+        var result = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "Smith estate" });
+
+        Code(result).Should().Be("ACCESS_CHECK_UNAVAILABLE", "rows past the page may hold the match");
     }
 
     [Fact]
