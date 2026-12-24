@@ -594,7 +594,8 @@ public sealed class CoreAncestorRestamper
         if (!root.Succeeded)
         {
             throw new CoreAncestorStampUnderivableException(
-                $"the root of its {decision.Source.Intermediate} could not be derived: {root.Error}", root.IsPermanent, root.RefusalKind);
+                $"the root of its {decision.Source.Intermediate} could not be derived: {root.Error}", root.IsPermanent, root.RefusalKind,
+                root.Fault);
         }
 
         return PlanStamp(row, CoreAncestorResolver.CarriableRootTypes(decision.Source.Intermediate), root.Stamps, host);
@@ -1010,8 +1011,9 @@ internal sealed record ClearedSource(ClearedSourceOutcome Outcome, string? Inter
 /// <remarks>Component justification (CLAUDE.md §11): Existing — the planner threw a bare <see cref="InvalidOperationException"/>;
 /// Extension — this derives from it, so every existing catch (Repair) is unchanged; Cost of doing nothing — the create could not
 /// tell a 400 (the data will not change) from a 503 (try again).</remarks>
-internal sealed class CoreAncestorStampUnderivableException(string message, bool isPermanent, CoreAncestorRefusalKind? refusalKind)
-    : InvalidOperationException(message)
+internal sealed class CoreAncestorStampUnderivableException(
+    string message, bool isPermanent, CoreAncestorRefusalKind? refusalKind, Exception? fault = null)
+    : InvalidOperationException(message, fault)
 {
     /// <summary>True for a data condition a retry does not change.</summary>
     public bool IsPermanent { get; } = isPermanent;

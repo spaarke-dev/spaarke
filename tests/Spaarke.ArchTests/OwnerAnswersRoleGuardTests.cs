@@ -1,0 +1,129 @@
+using System.Security.Claims;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Sprk.Bff.Api.Api.Filters;
+using Xunit;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// spaarke-data-onboarding-r1 task 015 slice 4e-2: the app role of the owner-answers route is that route's alone. No other route accepts
+/// it, the filter that accepts it is attached to one route, and it admits by the app-only token test, which refuses a delegated token.
+/// </summary>
+/// <remarks>Reads the syntax of <c>src/server/api/Sprk.Bff.Api</c>, and asks the token test itself. Not seen: a role name built from
+/// parts, and reflection. Enforced by: this guard (ArchTests in CI and the Stop hook).</remarks>
+public class OwnerAnswersRoleGuardTests
+{
+    private const string Role = OwnerAnswersAuthorizationFilter.AppRoleValue;
+    private const string Filter = "OwnerAnswersAuthorizationFilter";
+    private const string Attach = "Add" + Filter;
+    private const string FilterFile = "src/server/api/Sprk.Bff.Api/Api/Filters/OwnerAnswersAuthorizationFilter.cs";
+    private const string RouteFile = "src/server/api/Sprk.Bff.Api/Api/Onboarding/OwnerAnswersEndpoints.cs";
+    private const string Route = "/api/onboarding/batches/{batchId:guid}/owner-answers";
+
+    private static SyntaxNode Parse(string source) =>
+        CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Latest)).GetRoot();
+
+    /// <summary>Whether the source names the role: its text, or the filter's constant, by any reference.</summary>
+    internal static bool NamesTheRole(string source) => Parse(source).DescendantTokens().Any(token =>
+        token.Kind() is SyntaxKind.StringLiteralToken or SyntaxKind.SingleLineRawStringLiteralToken or SyntaxKind.MultiLineRawStringLiteralToken
+            or SyntaxKind.InterpolatedStringTextToken && token.ValueText.Contains(Role, StringComparison.OrdinalIgnoreCase)
+        || token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == "AppRoleValue" && token.Parent?.Parent is MemberAccessExpressionSyntax access
+           && access.Expression.ToString().Split('.').Last() == Filter
+        || token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == Filter
+           && token.Parent?.FirstAncestorOrSelf<UsingDirectiveSyntax>() is not null);
+
+    /// <summary>The path of every map call the filter is attached to; "(no path)" for a group or an attachment not on a map call.</summary>
+    internal static IEnumerable<string> RoutesWithTheFilter(string source) => Parse(source).DescendantNodes()
+        .OfType<SimpleNameSyntax>()
+        .Where(name => (name.Identifier.ValueText == Attach && name.FirstAncestorOrSelf<MethodDeclarationSyntax>()?.Identifier.ValueText != Attach)
+                       || (name.Identifier.ValueText == Filter
+                           && name.FirstAncestorOrSelf<GenericNameSyntax>() is { Identifier.ValueText: "AddEndpointFilter" or "AddEndpointFilterFactory" }))
+        .Select(name => (name.FirstAncestorOrSelf<MemberAccessExpressionSyntax>()?.Expression.DescendantNodesAndSelf() ?? [])
+            .OfType<InvocationExpressionSyntax>()
+            .Where(call => call.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "MapPost" or "MapGet" or "MapPut" or "MapPatch" or "MapDelete" })
+            .Select(call => (call.ArgumentList.Arguments.FirstOrDefault()?.Expression as LiteralExpressionSyntax)?.Token.ValueText)
+            .FirstOrDefault() ?? "(no path)");
+
+    /// <summary>Whether the filter admits only through the app-only token test, asked for its own role and nothing before it.</summary>
+    internal static bool AdmitsByTheAppOnlyTest(string source)
+    {
+        var invoke = Parse(source).DescendantNodes().OfType<ClassDeclarationSyntax>().FirstOrDefault(c => c.Identifier.ValueText == Filter)
+            ?.Members.OfType<MethodDeclarationSyntax>().FirstOrDefault(m => m.Identifier.ValueText == "InvokeAsync");
+        var refusal = invoke?.Body?.Statements.OfType<IfStatementSyntax>().FirstOrDefault(statement =>
+            statement.Condition is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression, Operand: InvocationExpressionSyntax call }
+            && call.Expression.ToString() == "AppOnlyRoleToken.IsAdmitted"
+            && call.ArgumentList.Arguments is [.., { Expression: IdentifierNameSyntax { Identifier.ValueText: "AppRoleValue" } }]
+            && statement.Statement.DescendantNodesAndSelf().OfType<ReturnStatementSyntax>().Any());
+        var next = invoke?.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(c => c.Expression.ToString() == "next").ToList();
+        return refusal is not null && next is [var only] && only.SpanStart > refusal.Span.End;
+    }
+
+    private static List<(string File, string Text)> Sources() => SourceScan.ServerSourceFiles()
+        .Select(file => (File: SourceScan.Relative(file).Replace('\\', '/'), Text: SourceScan.ReadText(file)))
+        .Where(s => s.Text.Contains(Role, StringComparison.OrdinalIgnoreCase) || s.Text.Contains(Filter, StringComparison.Ordinal))
+        .ToList();
+
+    [Fact(DisplayName = "Slice 4e-2: only the owner-answers filter names the owner-answers app role")]
+    public void OnlyTheFilter_NamesTheRole() =>
+        Assert.Equal([FilterFile], Sources().Where(s => NamesTheRole(s.Text)).Select(s => s.File));
+
+    [Fact(DisplayName = "Slice 4e-2: the owner-answers filter is attached to the owner-answers route and to no other")]
+    public void TheFilter_IsOnOneRoute() =>
+        Assert.Equal([$"{RouteFile}: {Route}"], Sources().SelectMany(s => RoutesWithTheFilter(s.Text).Select(route => $"{s.File}: {route}")));
+
+    [Fact(DisplayName = "Slice 4e-2: the owner-answers filter admits by the app-only token test alone")]
+    public void TheFilter_AdmitsByTheAppOnlyTest() =>
+        Assert.True(AdmitsByTheAppOnlyTest(SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, FilterFile))));
+
+    [Theory(DisplayName = "Slice 4e-2: the token test refuses every token that acts for a person, the role included")]
+    [InlineData(true, "idtyp", "app")]
+    [InlineData(true, "idtyp", null)]
+    [InlineData(false, "idtyp", "user")]
+    [InlineData(false, "scp", "user_impersonation")]
+    [InlineData(false, "http://schemas.microsoft.com/identity/claims/scope", "user_impersonation")]
+    public void ADelegatedToken_IsRefused(bool admitted, string claim, string? value)
+    {
+        List<Claim> claims = [new("tid", "t"), new("aud", "api://c"), new("roles", Role)];
+        if (value is not null)
+            claims.Add(new Claim(claim, value));
+
+        Assert.Equal(admitted, AppOnlyRoleToken.IsAdmitted(new ClaimsPrincipal(new ClaimsIdentity(claims, "test")), "t", "c", Role));
+    }
+
+    [Fact(DisplayName = "Slice 4e-2 guard controls: what must and must not fire")]
+    public void Controls()
+    {
+        // Names the role.
+        Assert.True(NamesTheRole("class A { const string R = \"Onboarding.OwnerAnswers\"; }"));
+        Assert.True(NamesTheRole("class A { bool M(P u) => u.IsInRole(OwnerAnswersAuthorizationFilter.AppRoleValue); }"));
+        Assert.True(NamesTheRole("class A { bool M(P u) => u.IsInRole(Filters.OwnerAnswersAuthorizationFilter.AppRoleValue); }"));
+        Assert.True(NamesTheRole("using static Sprk.Bff.Api.Api.Filters.OwnerAnswersAuthorizationFilter; class A { }"));
+        Assert.True(NamesTheRole("class A { string R(string x) => $\"{x},Onboarding.OwnerAnswers\"; }"));
+        // Does not: a comment, another filter's constant, another member of this one.
+        Assert.False(NamesTheRole("/// <summary>Onboarding.OwnerAnswers</summary>\nclass A { } // Onboarding.OwnerAnswers"));
+        Assert.False(NamesTheRole("class A { string R = KeylessProofAuthorizationFilter.AppRoleValue; }"));
+        Assert.False(NamesTheRole("class A { object R(H h) => OwnerAnswersAuthorizationFilter.CallerOf(h); }"));
+
+        // Attached.
+        string Body(string statement) => $"class E {{ void Map(IEndpointRouteBuilder app) {{ {statement} }} }}";
+        Assert.Equal(["/a"], RoutesWithTheFilter(Body("app.MapGet(\"/a\", H).RequireAuthorization().AddOwnerAnswersAuthorizationFilter();")));
+        Assert.Equal(["/a"], RoutesWithTheFilter(Body("app.MapPost(\"/a\", H).AddEndpointFilter<OwnerAnswersAuthorizationFilter>();")));
+        Assert.Equal(["(no path)"], RoutesWithTheFilter(Body("app.MapGroup(\"/a\").AddOwnerAnswersAuthorizationFilter();")));
+        Assert.Equal(["/a", "/b"], RoutesWithTheFilter(Body(
+            "app.MapGet(\"/a\", H).AddOwnerAnswersAuthorizationFilter(); app.MapGet(\"/b\", H).AddOwnerAnswersAuthorizationFilter();")));
+        // Not attached: another filter, a comment, the extension method's own declaration.
+        Assert.Empty(RoutesWithTheFilter(Body("app.MapGet(\"/a\", H).AddKeylessProofAuthorizationFilter(); // AddOwnerAnswersAuthorizationFilter()")));
+        Assert.Empty(RoutesWithTheFilter("class E { static T AddOwnerAnswersAuthorizationFilter<T>(T b) => b; }"));
+
+        // Admits by the app-only test.
+        string FilterOf(string body) => $"class OwnerAnswersAuthorizationFilter {{ async ValueTask<object> InvokeAsync(C c, D next) {{ {body} }} }}";
+        const string test = "if (!AppOnlyRoleToken.IsAdmitted(u, t, c, AppRoleValue)) { return No(); }";
+        Assert.True(AdmitsByTheAppOnlyTest(FilterOf($"{test} return await next(c);")));
+        Assert.False(AdmitsByTheAppOnlyTest(FilterOf($"if (u.IsInRole(AppRoleValue)) return await next(c); {test} return await next(c);")));
+        Assert.False(AdmitsByTheAppOnlyTest(FilterOf("if (!u.IsInRole(AppRoleValue)) { return No(); } return await next(c);")));
+        Assert.False(AdmitsByTheAppOnlyTest(FilterOf("if (!AppOnlyRoleToken.IsAdmitted(u, t, c, Other)) { return No(); } return await next(c);")));
+        Assert.False(AdmitsByTheAppOnlyTest(FilterOf("if (!AppOnlyRoleToken.IsAdmitted(u, t, c, AppRoleValue)) { Log(); } return await next(c);")));
+    }
+}

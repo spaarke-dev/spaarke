@@ -48,17 +48,7 @@ internal static class ApplicationUserCheck
                 return null;
             }
 
-            if (!row.Contains(ApplicationIdAttribute) || row[ApplicationIdAttribute] is null)
-            {
-                return false;
-            }
-
-            return row[ApplicationIdAttribute] switch
-            {
-                Guid g => g != Guid.Empty,
-                string s => Guid.TryParse(s, out var parsed) && parsed != Guid.Empty,
-                _ => true,
-            };
+            return NamesAnApplication(row);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -72,6 +62,26 @@ internal static class ApplicationUserCheck
                 systemUserId);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Whether a <c>systemuser</c> row read WITH <see cref="ApplicationIdAttribute"/> is an application user: the test of
+    /// <see cref="IsApplicationUserAsync"/>, for a caller that reads other columns of the row in the same query.
+    /// </summary>
+    public static bool NamesAnApplication(Entity row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (!row.Contains(ApplicationIdAttribute) || row[ApplicationIdAttribute] is null)
+        {
+            return false;
+        }
+
+        return row[ApplicationIdAttribute] switch
+        {
+            Guid g => g != Guid.Empty,
+            string s => Guid.TryParse(s, out var parsed) && parsed != Guid.Empty,
+            _ => true,
+        };
     }
 
     /// <summary>

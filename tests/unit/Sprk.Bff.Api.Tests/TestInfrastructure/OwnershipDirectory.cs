@@ -695,6 +695,9 @@ internal sealed class OwnershipDirectory
                 {
                     ["businessunitid"] = new EntityReference("businessunit", u.BusinessUnit),
                 };
+                // Only when asked for, as Dataverse answers it (data-onboarding slice 4e-2: a caller that decides on the column itself).
+                if (columns.AllColumns || columns.Columns.Contains("isdisabled", StringComparer.OrdinalIgnoreCase))
+                    row["isdisabled"] = u.Disabled;
                 // Only when asked for, as Dataverse answers: a resolver that forgot the column reads it blank (not flagged).
                 if ((columns.AllColumns || columns.Columns.Contains("sprk_isexternal", StringComparer.OrdinalIgnoreCase))
                     && _externalFlags.TryGetValue(u.SystemUserId, out var flagged))

@@ -41,6 +41,9 @@ public static class OnboardingAdminModule
         // Task 048: the one creator of import batches and writer of their trigger policy request (scoped: the resolver it takes is).
         services.AddScoped<OnboardingBatchCreateService>();
 
+        // Task 015 slice 4e-2: the owner answers. Scoped: one instance answers one call and keeps its lookups for it only.
+        services.AddScoped<OwnerAnswersService>();
+
         // Task 063: the batch signal sender (Released; task 062 calls it). A concrete (ADR-010); the queue name is the one setting, validated at
         // start. It sends through the existing JobSubmissionService, so there is no new package and no new background work.
         services.AddOptions<OnboardingSignalOptions>()

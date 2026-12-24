@@ -2030,6 +2030,19 @@ owns. Business Unit (Local) is deliberately not used: on `sprk_storedfile` it wo
 unit (uac-r2: agreed Basic, refused Local, 2026-12-09), and the Spaarke guard (`ProcedureRolePrivilegeGuardTests`) allows exactly that
 role, privilege and depth on the Stored File and nothing else. `scripts/onboarding/Deploy-OnboardingApproverRole.ps1 -Verify` checks it in an environment. Assign the role to the approver team **before** any batch is created: Dataverse refuses a team as the owner of a row unless the team itself holds Read on that table (error 0x80040299), so batch creation, stage runs and the report copy fail until it does. Allow a minute after the assignment (the owner check lagged about 15 s on DEV).
 
+**Release order for a BFF that contains spaarke-data-onboarding-r1 task 015 slice 4e-2 (owner answers for an import).**
+`POST /api/onboarding/batches/{batchId}/owner-answers` tells the import job which team owns each row it is about to write. It answers
+nothing until both of these exist, so the BFF may be deployed before them:
+
+1. **Schema first.** `sprk_importbatch` holds the lookup `sprk_loadedby` to `systemuser` (task 049): the identity that claimed the batch.
+   Without the column every call answers 503 `ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`; it is never read as an empty one.
+2. **Then the app role.** Define the application role `Onboarding.OwnerAnswers` (allowed member types: Applications) on the BFF's app
+   registration and assign it to the migration identity **only**. No other route accepts it, and this route accepts no person's token.
+   The migration identity must also be exactly one enabled application user in the environment. Until then every call answers 403.
+
+No new setting. The rows' mapped creators are accepted only when they are enabled people in the business units under
+`ExternalAccess__CustomerBusinessUnitId`; when that setting is empty every one of them is refused, and the BFF logs an error naming it.
+
 **Release order for a BFF that contains #4478 (decision answers that may leave a written record unnamed).** The pages that
 bundle the Decision wizard, `sprk_spaarkeai` and `sprk_recorddecisions`, go first; the BFF second. The wizard from #4478 works
 with an earlier BFF, but an earlier wizard stops with an error on a written record without an entity.

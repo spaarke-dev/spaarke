@@ -309,7 +309,7 @@ Worktree `C:\code_files\spaarke-wt-onboarding-015-derivations`, branch `work/onb
 
 **4d-1: registry conditions, NEW-7, NEW-8.** No code moves.
 - `DerivedKeyRefusal` also runs `AppOnlyColumnRule.FirstRefusal` and refuses `RecordColumnSets.SearchIndexColumns` (4b K1, 4c K). A declared column (`DerivesServerOwnedColumns`) is exempt from the app-only arm exactly as from row 1; the search-index columns can never be declared. K2: a declaration that is not canonical faults the row.
-- NEW-7 becomes a CHECK, not a derivation: a derivation cannot clear a supplied value. A regarding type with no id is refused `invariant.NEW-7.type_only_pair` (event, communication, project). The single path clears the pair and warns; on a load it is a mapping error, so refusing tells the customer. Stated difference, outside the parity corpus.
+- NEW-7 becomes a CHECK, not a derivation: a derivation cannot clear a supplied value. A regarding type with no id is refused `invariant.NEW-7.type_only_pair` (event, communication, project). The single path clears the pair and warns; on a load it is a mapping error, so refusing tells the customer: complete the pair from the source record and do not drop it; a person decides when the source has only half. Stated difference, outside the parity corpus.
 - NEW-8: a check that a supplied `sprk_regardingrecordurl` is exactly the canonical relative URL of the pair's record. The type's table comes from a `RecordTypeTable` fact (`sprk_recordtype_ref`). Refused `invariant.NEW-8.record_url_mismatch`; unloaded fact `...undecided`. An absent URL stays absent, as on the single path. No canonicalising rewrite: the supplied text must already be canonical.
 
 **4d-2: core-ancestor stamp (row 4)** for event and communication.

@@ -663,6 +663,12 @@ public partial class RouteAuthorizationGuardTests
             + "Task 260 (ISS-014) adds the stamp's read-only secure-record isolation census behind the same role: it reads the "
             + "security directory (business units, roles, users, teams) as the BFF and returns only the scheduled job's result "
             + "(status, verdict, findings) — no business record is read or returned, nothing is written."),
+        new GovernedFile("Api/Onboarding/OwnerAnswersEndpoints.cs", Scope.RouteLevelGate,
+            "POST /api/onboarding/batches/{batchId}/owner-answers (spaarke-data-onboarding-r1 task 015 slice 4e-2): the import job asks "
+            + "which team owns the rows it is about to write, behind AddOwnerAnswersAuthorizationFilter (an application role of its own "
+            + "on an app-only token, and one enabled application user), then the batch must be one that identity claimed, or a Staged "
+            + "one nobody else claimed; every other batch is one 404. Reads only; answers a team id or a code, never a person or the "
+            + "Secure team."),
         new GovernedFile("Api/ExternalAccess/PersonAccessAdministrationEndpoints.cs", Scope.RouteLevelGate,
             "POST /api/v1/external-access/remove-person and /reinstate-person: person-level removal and reinstatement of external "
             + "access, behind AddExternalAccessAdministratorAuthorizationFilter (membership of the standing-grant administrators "
@@ -1487,7 +1493,10 @@ public partial class RouteAuthorizationGuardTests
     // AddRecordRouteAccessAuthorizationFilter(sprk_events, taskId): "read" for snooze, "write" for the other two). Classified by GovernedFiles.
     // 170 -> 171 (2026-12-23, merge of master into spaarke-data-onboarding-r1): the onboarding OnboardingAdminEndpoints.cs (+1 above) with
     // master's 170.
-    private const int ExpectedEndpointFileCount = 171;
+    // 171 -> 172 (2026-12-23, spaarke-data-onboarding-r1 task 015 slice 4e-2). Net +1: Api/Onboarding/OwnerAnswersEndpoints.cs ADDED --
+    // POST /api/onboarding/batches/{batchId:guid}/owner-answers. Classified by GovernedFiles (RouteLevelGate), AdminMechanism
+    // (AddOwnerAnswersAuthorizationFilter), AdminOnlyRoutes and ClaimOnlyFilters; the role's own guard is OwnerAnswersRoleGuardTests.
+    private const int ExpectedEndpointFileCount = 172;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1736,6 +1745,11 @@ public partial class RouteAuthorizationGuardTests
             "The Provisioning.KeylessProof APPLICATION role on an app-only token (KeylessProofAuthorizationFilter.cs IsAdmitted: "
             + "no scp, idtyp absent or 'app') — a machine credential H3 assigns only to the L2 Worker identity "
             + "(allowedMemberTypes Application, so no user can hold it). Customer-provisioning task 230b."),
+        new AdminMechanism("AddOwnerAnswersAuthorizationFilter",
+            "The Onboarding.OwnerAnswers APPLICATION role on an app-only token of this tenant for this API (AppOnlyRoleToken.IsAdmitted, "
+            + "the keyless filter's test), whose object id names exactly one enabled application user (OwnerAnswersAuthorizationFilter.cs "
+            + "ApplicationUserOfAsync); none, two, a disabled one or a person is 403, a failed read 503. A machine credential the "
+            + "migration identity alone holds. spaarke-data-onboarding-r1 task 015 slice 4e-2."),
         new AdminMechanism("AddImportBatchAuthorizationFilter",
             "Membership of the configured onboarding batch approver team (OnboardingCapabilityAuthority): the caller's systemuserid "
             + "from WhoAmI over their own token, the team resolved as the ownership resolver resolves it (one non-default Owner team in "
@@ -2079,6 +2093,7 @@ public partial class RouteAuthorizationGuardTests
     private const string KeylessProofRole = "AddKeylessProofAuthorizationFilter";
     private const string ExternalAccessAdministrator = "AddExternalAccessAdministratorAuthorizationFilter";
     private const string OnboardingBatchApprover = "AddImportBatchAuthorizationFilter";
+    private const string OwnerAnswersRole = "AddOwnerAnswersAuthorizationFilter";
 
     private static readonly IReadOnlyList<AdminOnlyGroup> AdminOnlyRoutes = new[]
     {
@@ -2173,6 +2188,15 @@ public partial class RouteAuthorizationGuardTests
             {
                 "POST /api/platform/keyless-proof",
                 "POST /api/platform/secure-record-isolation-census",
+            }),
+        new AdminOnlyGroup("Api/Onboarding/OwnerAnswersEndpoints.cs", OwnerAnswersRole,
+            "ONBOARDING IMPORT JOB behind the Onboarding.OwnerAnswers application role (no user acts; spaarke-data-onboarding-r1 task 015 "
+            + "slice 4e-2): who owns the rows a batch is about to write. The handler then checks the batch with one read: Loading, claimed "
+            + "by this identity, under an approval that holds, or Staged and claimed by nobody else. Answers team ids and codes only; no "
+            + "record's content, no person, never the Secure team's id. Tests: tests/integration/auth/Onboarding/OwnerAnswersRouteAuthTests.cs.",
+            new[]
+            {
+                "POST /api/onboarding/batches/{batchId:guid}/owner-answers",
             }),
         new AdminOnlyGroup("Api/ExternalAccess/PersonAccessAdministrationEndpoints.cs", ExternalAccessAdministrator,
             "PERSON-LEVEL external-access administration: remove a person (marker, revoke every grant, evict caches, clear the "
@@ -3204,6 +3228,10 @@ public partial class RouteAuthorizationGuardTests
                 "Provisioning acceptance surface (task 230b). Decides from the token's claims — the Provisioning.KeylessProof "
                 + "application role on an app-only token (no scp; idtyp absent or 'app') — one of the admin mechanisms. The "
                 + "route reads no record; it returns per-service status and timing only.",
+            ["OwnerAnswersAuthorizationFilter"] =
+                "The import job's door (spaarke-data-onboarding-r1 task 015 slice 4e-2). Decides from the token's claims (the "
+                + "Onboarding.OwnerAnswers application role, app-only) and from one read of the caller's own systemuser row — one of the "
+                + "admin mechanisms. Which batch it may ask about is the endpoint's own check (OwnerAnswersEndpoints.Decide).",
             ["ReportingAuthorizationFilter"] =
                 "Power BI embed surface. Decides from role claims checked against configuration — a module role, not a record "
                 + "decision; it earns no Rule A credit (NonDecidingAttachments).",

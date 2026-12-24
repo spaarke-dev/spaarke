@@ -49,6 +49,12 @@ public sealed record ImportBatchTransitionResult(ImportBatchTransitionOutcome Ou
     };
 }
 
+/// <summary>A batch and the identity that loads it, from one read (<see cref="ImportBatchStore.ReadWithLoaderAsync"/>).</summary>
+/// <param name="Batch">The batch.</param>
+/// <param name="LoaderId">The <c>systemuser</c> that claimed the batch; null when none did, or when the value is not readable.</param>
+/// <param name="LoaderIsReadable">False when the column holds something other than a reference to a <c>systemuser</c>.</param>
+public sealed record ImportBatchLoaderRead(ImportBatchSnapshot Batch, Guid? LoaderId, bool LoaderIsReadable);
+
 /// <summary>
 /// A batch row as the store read it, with the row version a later conditional write is conditioned on.
 /// </summary>
@@ -303,6 +309,10 @@ public class ImportBatchStore
     /// <summary><c>sprk_rolledbackby</c>: written only from the acting person of a move into Rolled back.</summary>
     public const string RolledBackByColumn = "sprk_rolledbackby";
 
+    /// <summary><c>sprk_loadedby</c> (task 049): the identity that claimed the batch for loading. Read only by
+    /// <see cref="ReadWithLoaderAsync"/>, never by <see cref="ReadAsync"/>: an environment without the column still serves every other read.</summary>
+    public const string LoadedByColumn = "sprk_loadedby";
+
     /// <summary>The table a person column points at.</summary>
     private const string PersonTable = "systemuser";
 
@@ -403,22 +413,47 @@ public class ImportBatchStore
     {
         var extras = (extraColumns ?? []).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.Ordinal).ToList();
         var columns = CoreColumns.Concat(extras.Where(c => !CoreColumns.Contains(c, StringComparer.Ordinal))).ToArray();
+        return await ReadRowAsync(batchId, columns, ct).ConfigureAwait(false) is { } row ? SnapshotOf(batchId, row, extras) : null;
+    }
 
-        Entity row;
+    /// <summary>
+    /// The batch and who loads it (<see cref="LoadedByColumn"/>), in ONE read, for the owner-answers route (slice 4e-2). Null when the
+    /// batch does not exist; any other fault propagates, one naming a column that does not exist included. Dataverse leaves an empty
+    /// column out of a row it returns, so a row without the column holds no loader.
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11): Existing — <see cref="ReadAsync"/>. Extension — its extra columns come back as
+    /// bare ids, so the table a lookup names cannot be told; this shares its row read and its snapshot. Cost of doing nothing — a value
+    /// that is no user reference would be compared as if it were one.</remarks>
+    public virtual async Task<ImportBatchLoaderRead?> ReadWithLoaderAsync(Guid batchId, CancellationToken ct)
+    {
+        if (await ReadRowAsync(batchId, [.. CoreColumns, LoadedByColumn], ct).ConfigureAwait(false) is not { } row)
+        {
+            return null;
+        }
+
+        var held = row.Contains(LoadedByColumn) ? row[LoadedByColumn] : null;
+        var loader = held is EntityReference reference
+                     && string.Equals(reference.LogicalName, PersonTable, StringComparison.OrdinalIgnoreCase)
+                     && reference.Id != Guid.Empty
+            ? reference.Id
+            : (Guid?)null;
+        return new ImportBatchLoaderRead(SnapshotOf(batchId, row, []), loader, LoaderIsReadable: held is null || loader is not null);
+    }
+
+    private async Task<Entity?> ReadRowAsync(Guid batchId, string[] columns, CancellationToken ct)
+    {
         try
         {
-            row = await _entities.RetrieveAsync(EntityName, batchId, columns, ct).ConfigureAwait(false);
+            return await _entities.RetrieveAsync(EntityName, batchId, columns, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (IsRecordNotFound(ex))
         {
             return null;
         }
+    }
 
-        if (row is null)
-        {
-            return null;
-        }
-
+    private static ImportBatchSnapshot SnapshotOf(Guid batchId, Entity row, IReadOnlyCollection<string> extras)
+    {
         var statusValue = row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value;
         return new ImportBatchSnapshot
         {

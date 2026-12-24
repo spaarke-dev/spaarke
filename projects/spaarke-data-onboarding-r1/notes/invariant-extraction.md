@@ -50,7 +50,7 @@ Classes are those in contract §4: E extracted, B BFF-asked, R reconcile-only, X
 | NEW-4 | server-set filing lookup guard | **borderline** | On the bulk path the mapping supplies the filing parent from the staged parent key, so the writer acts as "the server". Proposal: allow the filing lookup only when the mapping derives it from the staged parent; reject a raw value. |
 | NEW-5 | system create of a project filed under a record (403) | **borderline** | Migration is not the system principal. Approved: refused on the bulk path, loaded unfiled, then filed by the automated re-file pass (staging plan B2). |
 | NEW-6 | reference-lookup drop | N/A | References are caller-only; the bulk path has none. |
-| NEW-7 | type-only regarding pair | E derivation | Mirrors the system path, which clears the pair. |
+| NEW-7 | type-only regarding pair | E derivation | Mirrors the system path, which clears the pair. On a load, half a pair is refused instead: complete the pair from the source record and do not drop it; a person decides when the source has only half. |
 | NEW-8 | regarding record URL | E derivation over the parent fact | Twin: `KeepRegardingRecordUrlAsync`. Confirm in step 3 that its inputs are ids plus catalog facts only. |
 | NEW-9 | step-5 caller checks | N/A, replaced | Replaced by the migration role plus the batch approver (§3; uac-r2 conditions). |
 | NEW-10 | pre-write rules | N/A | None of the 7 tables registers one; the registry refuses a table that does (fail closed). |

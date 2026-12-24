@@ -1,0 +1,115 @@
+using System.Text.Json;
+using FluentAssertions;
+using Spaarke.Dataverse.Invariants;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
+
+/// <summary>
+/// The one reading of the owner-answers route's response (<see cref="OwnerAnswersContract"/>, data-onboarding task 015 slice 4e-2): an
+/// answer that was not given while the batch loads is never written from, and what the response does not say plainly is undecided.
+/// </summary>
+public class OwnerAnswersContractTests
+{
+    private static readonly Guid Asked = Guid.Parse("f1000000-0000-0000-0000-00000000000f");
+    private static readonly Guid Team = Guid.Parse("f2000000-0000-0000-0000-00000000000f");
+    private static readonly Guid Matter = Guid.Parse("f3000000-0000-0000-0000-00000000000f");
+    private static readonly OwnerAnswerParent[] Parents = [new("sprk_matter", Matter)];
+
+    private static readonly OwnerAnswerItem Owned = new(Asked, "owned", Team, null, Parents);
+    private static readonly OwnerAnswerItem Secure = new(Asked, "secure", null, null, Parents);
+    private static readonly OwnerAnswerItem Refused = new(Asked, "refused", null, "code", []);
+
+    private static OwnerAnswer Read(string? status, OwnerAnswerUse use, params OwnerAnswerItem?[] answers) =>
+        OwnerAnswersContract.Read(new OwnerAnswersResponse(status, answers!), [Asked], use)[Asked];
+
+    [Theory]
+    [InlineData(OwnerAnswerUse.Write)]
+    [InlineData(OwnerAnswerUse.Preview)]
+    public void AnAnswerGivenWhileLoading_IsRead(OwnerAnswerUse use)
+    {
+        Read("loading", use, Owned).Should().Be(OwnerAnswer.Owned(Team, [("sprk_matter", Matter)]));
+        Read("loading", use, Secure).Should().Be(OwnerAnswer.Secure([("sprk_matter", Matter)]));
+        Read("loading", use, Refused).Should().Be(OwnerAnswer.Refused("code", []));
+    }
+
+    [Theory]
+    [InlineData("staged")]
+    [InlineData("Loading")]
+    [InlineData("loaded")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void AnAnswerNotGivenWhileLoading_IsNeverWrittenFrom(string? status)
+    {
+        foreach (var answer in new[] { Owned, Secure, Refused })
+            Read(status, OwnerAnswerUse.Write, answer).Should().Be(OwnerAnswer.Undecided);
+    }
+
+    [Fact]
+    public void AStagedAnswer_IsReadForAPreviewOnly()
+    {
+        Read("staged", OwnerAnswerUse.Preview, Owned).State.Should().Be(OwnerAnswerState.Owned);
+        Read("validated", OwnerAnswerUse.Preview, Owned).Should().Be(OwnerAnswer.Undecided);
+        default(OwnerAnswerUse).Should().Be(OwnerAnswerUse.Write, "a caller that does not say reads for a write");
+    }
+
+    public static TheoryData<string> Unclear() => new()
+    {
+        "no response", "no answers", "none for the question", "two for the question", "unknown state", "no state", "owned, no team",
+        "owned, all-zero team", "owned, with a code", "secure, with a team", "refused, no code", "refused, blank code", "refused, with a team",
+        "no parents", "a parent with no table", "a parent with an all-zero id", "a null parent", "a null answer",
+    };
+
+    [Theory]
+    [MemberData(nameof(Unclear))]
+    public void WhatTheResponseDoesNotSayPlainly_IsUndecided(string shape)
+    {
+        OwnerAnswerItem?[]? answers = shape switch
+        {
+            "no answers" => null,
+            "none for the question" => [Owned with { Id = Matter }],
+            "two for the question" => [Owned, Owned],
+            "unknown state" => [Owned with { State = "Owned" }],
+            "no state" => [Owned with { State = null }],
+            "owned, no team" => [Owned with { TeamId = null }],
+            "owned, all-zero team" => [Owned with { TeamId = Guid.Empty }],
+            "owned, with a code" => [Owned with { Code = "code" }],
+            "secure, with a team" => [Secure with { TeamId = Team }],
+            "refused, no code" => [Refused with { Code = null }],
+            "refused, blank code" => [Refused with { Code = " " }],
+            "refused, with a team" => [Refused with { TeamId = Team }],
+            "no parents" => [Owned with { Parents = null }],
+            "a parent with no table" => [Owned with { Parents = [new(" ", Matter)] }],
+            "a parent with an all-zero id" => [Owned with { Parents = [new("sprk_matter", Guid.Empty)] }],
+            "a null parent" => [Owned with { Parents = [null!] }],
+            "a null answer" => [null],
+            _ => [Owned],
+        };
+        var response = shape == "no response" ? null : new OwnerAnswersResponse("loading", answers!);
+
+        foreach (var use in Enum.GetValues<OwnerAnswerUse>())
+            OwnerAnswersContract.Read(response, [Asked], use).Should().Equal(new Dictionary<Guid, OwnerAnswer> { [Asked] = OwnerAnswer.Undecided });
+    }
+
+    [Fact]
+    public void EveryQuestionAsked_HasAnEntry()
+    {
+        var read = OwnerAnswersContract.Read(new OwnerAnswersResponse("loading", [Owned]), [Asked, Matter, Asked], OwnerAnswerUse.Write);
+
+        read.Keys.Should().BeEquivalentTo([Asked, Matter]);
+        read[Matter].Should().Be(OwnerAnswer.Undecided);
+    }
+
+    [Fact]
+    public void TheResponse_IsReadBackFromItsOwnJson_AndNamesATeamOnlyWhenOwned()
+    {
+        var other = Guid.Parse("f4000000-0000-0000-0000-00000000000f");
+        var json = JsonSerializer.Serialize(new OwnerAnswersResponse("loading", [Owned, Secure with { Id = other }]));
+
+        json.Should().Be(
+            $$"""{"batchStatus":"loading","answers":[{"id":"{{Asked}}","state":"owned","teamId":"{{Team}}","parents":[{"table":"sprk_matter","id":"{{Matter}}"}]},{"id":"{{other}}","state":"secure","parents":[{"table":"sprk_matter","id":"{{Matter}}"}]}]}""");
+        var read = OwnerAnswersContract.Read(JsonSerializer.Deserialize<OwnerAnswersResponse>(json), [Asked, other], OwnerAnswerUse.Write);
+        read[Asked].TeamId.Should().Be(Team);
+        read[other].State.Should().Be(OwnerAnswerState.Secure);
+    }
+}
