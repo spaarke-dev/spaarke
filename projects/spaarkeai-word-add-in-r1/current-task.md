@@ -11,7 +11,7 @@
 | **Status** | in progress |
 | **Next Action** | 168: the review found four real gaps; fixes are written but UNCOMMITTED in `C:\wt168` (worker's selected-names line, numbered stored name, email subject, indexing enqueuer, To Do and quick-create names, wider guard, two test cases). When the first full run (task `b7coor79w`) ends, run scratchpad `fix168.ps1`, then commit, `size168.ps1`, PR, merge under the merge rule. 169: wait for the owner's choice |
 
-Also open: a small CI PR from `task/wai-addin-build-paths` (`C:\wt170`): Spaarke.UI.Components/src added to the push paths of deploy-office-addins.yml; merge under the merge rule. Release coordinator has our content OK to upload the add-ins from 95ed14b0dc; it will send a file comparison, then the owner can check the Email tab (.md attachment; remove a file during upload, then Send).
+Also open: PR #4605 from `task/wai-addin-build-paths` (`C:\wt170`): Spaarke.UI.Components/src added to the push paths of deploy-office-addins.yml; merge under the merge rule. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
 ### Files modified (168, committed, all in `C:\wt168`)
 - `src/server/api/Sprk.Bff.Api/`: `Services/Office/{OfficeStorageUploader,OfficeEmailEnricher,OfficeDocumentPersistence,OfficeService}.cs`, `Api/Office/OfficeEndpoints.cs`, `Workers/Office/UploadFinalizationWorker.cs`, `Services/Documents/ContentDedupDetector.cs`, `Services/Email/AttachmentFilterService.cs`: ids + extension instead of names.
