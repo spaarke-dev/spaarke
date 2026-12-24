@@ -7,9 +7,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 170 (HTML email body text, #4448; owner 2026-12-24 "Yes, fix it"). 169 waits for an Acme update |
-| **Step** | 170: worktree `C:\wt170`, branch `task/wai-170-html-body-text`, base 2e832e1017. Tests written; next the change in CommunicationService (ReconstructEnvelopeAsync, BuildOutboundEnvelope) and AsCaptured |
+| **Step** | 170: worktree `C:\wt170`, branch `task/wai-170-html-body-text`, base 2e832e1017, fix committed (not pushed). 5 new tests fail on the old code; 5,035 related tests pass with the fix. One Opus review running |
 | **Status** | in progress |
-| **Next Action** | 170: apply the change, review, full run, publish size, PR. BEFORE MERGING ask the owner: sent HTML emails filed to a record will start producing AI suggestions, and follow-up tasks with no due date are created without anyone approving, as plain-text sent emails do today. 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A |
+| **Next Action** | 170: fix review findings, full run, publish size, PR, merge under the merge rule. 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
@@ -36,6 +36,7 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 7. #4453 item 2: tell the user when the first "already saved?" check fails? (recommended: message + Retry, saving still possible)
 
 ## Owner decisions
+- 2026-12-24 ("Yes, sent too", 170): the AI also reads the text of sent HTML emails; undated follow-ups found there become tasks without approval, as for plain-text sent emails.
 - 2026-12-23 ("Yes both merges"): merge our own PRs without asking when checks are green, the test logs show no failure, and uac-r2 agrees at the exact head where access, ownership, roles or BFF authorization are touched. Fix a failing test that still matters in the same PR; delete one whose subject is gone, with the reason. Deploys, dev data and test emails still need a separate yes.
 - 2026-12-22: fix the slow save and Change here; remove "Save again" for emails (Word keeps its own).
 
