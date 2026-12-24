@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -184,6 +185,27 @@ public sealed class IpReinstatementReaderTests
 
         answer.Should().Be(new IpLastingReinstatement.Unavailable());
         FluentActions.Invoking(() => answer.SkippedThroughPeriod).Should().Throw<InvalidOperationException>("not read is not none");
+    }
+
+    /// <summary>A record that cannot be checked because no BFF identity has a user in the environment is logged with a code of its own; a look-up that
+    /// failed is not, because a retry may answer it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NoBffIdentity_IsLoggedWithItsOwnCode_AndAFailedLookUpIsNot(bool looked)
+    {
+        ChangedByTheBff(Add(5, "2026-12-01", "2026-12-02", "1"));
+        _answer = query => query.EntityName != "systemuser" ? Answer(query) : looked ? new EntityCollection() : throw new TimeoutException();
+
+        var answer = await ReadAsync();
+        var logger = new Mock<ILogger>();
+        IpReinstatementReader.LogNotUsed(logger.Object, Right, answer);
+
+        answer.Should().Be(new IpLastingReinstatement.Unavailable(looked ? "application_decision_record.no_bff_identity" : null));
+        var lines = logger.Invocations.Select(i => (Level: (LogLevel)i.Arguments[0], Text: i.Arguments[2].ToString()!)).ToList();
+        lines.Where(l => l.Level == LogLevel.Error).Select(l => l.Text).Should().BeEquivalentTo(
+            looked ? new[] { $"[IP-REINSTATE] record not checked | RightId: {Right} | Code: application_decision_record.no_bff_identity" } : []);
+        lines.Should().ContainSingle(l => l.Level == LogLevel.Warning && l.Text.EndsWith("Code: ip_renewal.reinstatement_unavailable"));
     }
 
     [Fact]

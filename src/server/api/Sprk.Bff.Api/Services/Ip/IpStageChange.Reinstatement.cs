@@ -25,9 +25,12 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// (<see cref="IpReinstatementRules.LapsedPeriod"/>) and must be the one the request says was shown; otherwise nothing is written.</para>
 /// <para><b>A repeat.</b> The record's id comes from the right and the version the caller sends, not the version stored now. So the same request sent
 /// again finds the record its first try wrote, although that try moved the version. The record is used only when
-/// <see cref="IpReinstatementRecord.ReadAsync"/> trusts it. Same person and same answers: success, and both raises again (each is idempotent).
-/// Anything else is a conflict. Known limit: a repeat sent after the right has lapsed a second time still answers success, for the reinstatement it
+/// <see cref="IpReinstatementRecord.ReadAsync"/> trusts it. Same person and same answers: success, and both raises again (each is idempotent),
+/// unless the right is Closed again: then nothing is raised, because the reinstatement it repeats no longer stands. Anything else is a conflict. Known limit: a repeat sent after the right has lapsed a second time still answers success, for the reinstatement it
 /// names.</para>
+/// <para><b>The date of the office's decision</b> is not before the date the right starts from (<see cref="BeforeTheRightRefusalAsync"/>) and not before
+/// the due date of the lapsed period found (<see cref="LapsedPeriodAsync"/>): one rule for the preview and the reinstatement. The same day is
+/// allowed, and a date the right or the row does not have sets no bound.</para>
 /// <para><b>Dates.</b> A date is in the future when it is after today in every time zone; nobody's "today" is refused.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> Existing: <see cref="ApplyAsync"/>. Extension: this is a part of the same type and uses
 /// its checks and its move rules; the stage route's body has no place for the office's date or the fee, and its write records no decision for a
@@ -161,8 +164,8 @@ internal static partial class IpStageChange
         if (on > LatestToday((clock ?? TimeProvider.System).GetUtcNow()))
             return Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid, "'reinstatedOn' cannot be in the future.", logger, traceId);
 
-        var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(IpFamilyInvariant.RightTable, id, user, logger, ReinstateTag, traceId, ct)
-            .ConfigureAwait(false);
+        var (stored, readFailure) = await IpKeyFieldChange.ReadStoredAsync(
+            IpFamilyInvariant.RightTable, id, user, logger, ReinstateTag, traceId, ct, IpBaseDateRule.BaseDateColumns).ConfigureAwait(false);
         if (readFailure is not null)
             return readFailure;
         var (_, notHeld) = await CallerOnRight.CheckRightAsync(id, stored!, access, user, entities, logger, traceId, ct).ConfigureAwait(false);
@@ -170,13 +173,14 @@ internal static partial class IpStageChange
             return notHeld;
         if (await NotLapsedRefusalAsync(id, stored!, user, entities, logger, traceId, ct).ConfigureAwait(false) is { } notLapsed)
             return notLapsed;
+        if (await BeforeTheRightRefusalAsync(id, stored!, on, user, logger, traceId, ct).ConfigureAwait(false) is { } beforeTheRight)
+            return beforeTheRight;
 
-        var (history, unreadable) = await RenewalHistoryAsync(id, entities, logger, traceId, ct).ConfigureAwait(false);
-        if (unreadable is not null)
-            return unreadable;
-        var lapsed = IpReinstatementRules.LapsedPeriod(history!, on);
+        var (lapsed, noPeriod) = await LapsedPeriodAsync(id, on, entities, logger, traceId, ct).ConfigureAwait(false);
+        if (noPeriod is not null)
+            return noPeriod;
         return Results.Ok(new ReinstatementPreview(
-            lapsed.Period, lapsed.DueDate is { } due ? IpReinstatementFacts.Text(due) : null, lapsed.StillOpen, lapsed.HasDesignItemRows,
+            lapsed!.Period, lapsed.DueDate is { } due ? IpReinstatementFacts.Text(due) : null, lapsed.StillOpen, lapsed.HasDesignItemRows,
             stored!.Version.ToString(CultureInfo.InvariantCulture)));
     }
 
@@ -235,7 +239,14 @@ internal static partial class IpStageChange
             }
         }
 
-        // ── After the commit, for the first try and for a repeat: neither raise can change the answer ──────────────────────────
+        // ── After the commit, for the first try and for a repeat: neither raise can change the answer. A repeat on a right that is Closed again
+        // raises nothing: the reinstatement it repeats no longer stands ─────────────────────────────────────────────────────────────
+        if (repeat.Done && IsClosed(stored))
+        {
+            logger.LogInformation("{Tag} {Id}: the right is closed again, so the repeat raises nothing (traceId={TraceId})", ReinstateTag, id, traceId);
+            return Results.NoContent();
+        }
+
         await Engine.IpCreatingActionRaiser.AfterStageMoveHookAsync(
             confirmed?.ResolveRaiser, id, onRight.ActingUser, user, confirmed?.CallerBearerToken, logger).ConfigureAwait(false);
         await Engine.IpReinstatementRaise.AfterReinstatementAsync(
@@ -268,17 +279,18 @@ internal static partial class IpStageChange
         var stage = status!.Stage!;
         if (await BaseDateRefusalAsync(id, stored, user, logger, traceId, ct).ConfigureAwait(false) is { } baseDateRefusal)
             return baseDateRefusal;
+        if (await BeforeTheRightRefusalAsync(id, stored, answers.ReinstatedOn, user, logger, traceId, ct).ConfigureAwait(false) is { } beforeTheRight)
+            return beforeTheRight;
         var (write, refused) = await CheckedWrite.CheckLookupsAsync(onRight, StatusFields(stage, reason: null, status.Derived!), user, logger, traceId, ct)
             .ConfigureAwait(false);
         if (refused is not null)
             return refused;
 
         // ── The lapsed period, from the right's renewal history: the one shown, or nothing is written ───────────────────────────
-        var (history, unreadable) = await RenewalHistoryAsync(id, entities, logger, traceId, ct).ConfigureAwait(false);
-        if (unreadable is not null)
-            return unreadable;
-        var lapsed = IpReinstatementRules.LapsedPeriod(history!, answers.ReinstatedOn);
-        if (lapsed.Period != answers.LapsedPeriod)
+        var (lapsed, noPeriod) = await LapsedPeriodAsync(id, answers.ReinstatedOn, entities, logger, traceId, ct).ConfigureAwait(false);
+        if (noPeriod is not null)
+            return noPeriod;
+        if (lapsed!.Period != answers.LapsedPeriod)
         {
             return Refuse(id, StatusCodes.Status409Conflict, IpErrorCodes.ReinstatementPeriodChanged,
                 "The lapsed renewal period is not the one you were shown, so nothing was changed. Look again and check it before you reinstate the right.",
@@ -353,8 +365,14 @@ internal static partial class IpStageChange
                     ? Refuse(id, StatusCodes.Status500InternalServerError, IpErrorCodes.ReinstatementBlockedByExistingRecord,
                         "An existing Decision Record blocks this reinstatement, so nothing was changed. Ask an administrator to resolve it.", logger, traceId)
                     : Refuse(id, StatusCodes.Status409Conflict, IpErrorCodes.ChangeConflict, ConflictDetail, logger, traceId));
-            default:
+            case var unavailable:
                 // Not read, or who wrote or changed it could not be checked now: not used, and a retry may answer.
+                if (unavailable is IpReinstatementTrust.Unavailable { LogCode: { } code })
+                {
+                    logger.LogError("{Tag} {Id}: Decision Record {RecordId} was not checked: {Code} (traceId={TraceId})",
+                        ReinstateTag, id, recordId, code, traceId);
+                }
+
                 return (false, Refuse(id, StatusCodes.Status503ServiceUnavailable, IpErrorCodes.ReinstatementRecordUnreadable,
                     "Whether this right is already reinstated could not be checked, so nothing was changed. Try again in a few minutes.", logger, traceId));
         }
@@ -411,12 +429,57 @@ internal static partial class IpStageChange
                 "Only a right that is closed as lapsed can be reinstated.", logger, traceId));
     }
 
+    /// <summary>Whether the stored right is Closed.</summary>
+    private static bool IsClosed(IpKeyFieldChange.StoredRow stored) =>
+        stored.Values.TryGetValue(IpStatusRules.LifecycleColumn, out var lifecycle) && lifecycle is IpStatusRules.ClosedLifecycle;
+
+    /// <summary>
+    /// The refusal of a date of the office's decision that is before the date the right starts from; <c>null</c>: allowed.
+    /// <see cref="IpBaseDateRule.StartDateColumnOf"/> chooses that date from the filing type's creating-action code, read as the caller.
+    /// A date the right does not have sets no bound; a code or a date that cannot
+    /// be read is 500 <see cref="IpErrorCodes.CheckFailed"/>.
+    /// </summary>
+    private static async Task<IResult?> BeforeTheRightRefusalAsync(
+        Guid id, IpKeyFieldChange.StoredRow stored, DateOnly reinstatedOn, IDataverseUserClient user, ILogger logger, string traceId, CancellationToken ct)
+    {
+        var (_, code, readFailure) = await CallerCreatingActionCodeAsync(id, stored.Values, user, logger, ReinstateTag, traceId, ct).ConfigureAwait(false);
+        if (readFailure is not null)
+            return readFailure;
+
+        var column = IpBaseDateRule.StartDateColumnOf(code);
+        if (!stored.Row.TryGetProperty(column, out var value) || !TryDate(value, out var starts))
+        {
+            logger.LogError("{Tag} {Id}: {Column} was not read (traceId={TraceId})", ReinstateTag, id, column, traceId);
+            return CheckFailed("A check could not be completed, so nothing was changed.", traceId);
+        }
+
+        return reinstatedOn < starts
+            ? Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid,
+                $"'reinstatedOn' cannot be before the right's {IpBaseDateRule.DateName(column)}.", logger, traceId)
+            : null;
+    }
+
+    /// <summary>The lapsed period for a decision of the office on <paramref name="reinstatedOn"/>, or the refusal: a renewal history that cannot be read
+    /// (retryable), or a date before the due date of the period found. A period without a due date, or none, sets no bound.</summary>
+    private static async Task<(IpLapsedPeriod? Lapsed, IResult? Refusal)> LapsedPeriodAsync(
+        Guid id, DateOnly reinstatedOn, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
+    {
+        var (history, unreadable) = await RenewalHistoryAsync(id, entities, logger, traceId, ct).ConfigureAwait(false);
+        if (unreadable is not null)
+            return (null, unreadable);
+        var lapsed = IpReinstatementRules.LapsedPeriod(history!, reinstatedOn);
+        return reinstatedOn < lapsed.DueDate
+            ? (null, Refuse(id, StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid,
+                "'reinstatedOn' cannot be before the due date of the lapsed renewal period.", logger, traceId))
+            : (lapsed, null);
+    }
+
     /// <summary>The code of the closed reason the stored right is closed for, read as the caller; <c>null</c> when the right is not Closed, or is Closed
     /// with no reason. A reason that cannot be read is 500 <see cref="IpErrorCodes.CheckFailed"/>.</summary>
     private static async Task<(string? Code, IResult? Failure)> StoredClosedReasonAsync(
         Guid id, IpKeyFieldChange.StoredRow stored, IDataverseUserClient user, IGenericEntityService entities, ILogger logger, string traceId, CancellationToken ct)
     {
-        if (!stored.Values.TryGetValue(IpStatusRules.LifecycleColumn, out var lifecycle) || lifecycle is not IpStatusRules.ClosedLifecycle
+        if (!IsClosed(stored)
             || !stored.Values.TryGetValue(IpStatusRules.ClosedReasonColumn, out var reason) || reason is not Guid reasonId)
         {
             return (null, null);

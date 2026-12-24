@@ -173,18 +173,28 @@ public sealed class ApplicationDecisionRecordTests
             .Should().Be(ApplicationDecisionRecordAnswer.CreatedOnBehalf, "the row alone decides that");
     }
 
+    /// <summary>None configured, or none with a user in the environment, is told apart from a look-up that failed; neither is ever trusted.</summary>
     [Theory]
-    [InlineData("not configured")]
-    [InlineData("fault")]
-    [InlineData("absent")]
-    public async Task WithNoBffIdentityKnown_OnlyTheWritersLastChangeIsJudged(string why)
+    [InlineData("not configured", nameof(ApplicationDecisionRecordAnswer.NoBffIdentity))]
+    [InlineData("fault", nameof(ApplicationDecisionRecordAnswer.Unavailable))]
+    [InlineData("absent", nameof(ApplicationDecisionRecordAnswer.NoBffIdentity))]
+    public async Task WithNoBffIdentityKnown_OnlyTheWritersLastChangeIsJudged(string why, string expected)
     {
         var applications = why == "not configured" ? None : Both;
         _users[RegistrationApp] = _users[ManagedApp] = why;
 
         (await Check(Record(), applications)).Should().Be(ApplicationDecisionRecordAnswer.Trusted);
-        (await Check(Record(Registration), applications)).Should().Be(ApplicationDecisionRecordAnswer.Unavailable);
-        (await Check(Record(Person), applications)).Should().Be(ApplicationDecisionRecordAnswer.Unavailable);
+        (await Check(Record(Registration), applications)).ToString().Should().Be(expected);
+        (await Check(Record(Person), applications)).ToString().Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task OneIdentityWithNoUser_AndOneNotLookedUp_IsAFailedLookUp()
+    {
+        _users[RegistrationApp] = "absent";
+        _users[ManagedApp] = "fault";
+
+        (await Check(Record(Person))).Should().Be(ApplicationDecisionRecordAnswer.Unavailable);
     }
 
     [Theory]

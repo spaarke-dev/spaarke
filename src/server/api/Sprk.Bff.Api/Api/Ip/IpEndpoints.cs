@@ -5,6 +5,7 @@ using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
+using static Sprk.Bff.Api.Api.Rules.RulesEndpoints;
 
 namespace Sprk.Bff.Api.Api.Ip;
 
@@ -18,7 +19,8 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <see cref="IpKeyFieldChange"/>). <c>PATCH /api/ip/rights/{id}/stage</c>: the typed stage change (task 023, FR-14;
 /// <see cref="IpStageChange"/>). <c>PATCH /api/ip/rights/{id}/base-date</c>: the typed base-date change (B4;
 /// <see cref="IpBaseDateChange"/>). <c>GET /api/ip/rights/{id}/reinstatement</c> and <c>POST /api/ip/rights/{id}/reinstate</c>: the reinstatement of a
-/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>). Later IP tasks add their routes to this group.</para>
+/// lapsed right and its preview (task 064; <see cref="IpStageChange"/>), for internal users only (<see cref="RequireInternalCallerAsync"/>, the one shared
+/// filter). Later IP tasks add their routes to this group.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>ChildRecordEndpoints</c> (the create and re-file of child
 /// records). Extension: its update core is the generic path the owner locked the key fields out of, so the typed change cannot
 /// live there without becoming the second update pipeline the owner rejected (E1, option A3). Cost of doing nothing: no route
@@ -114,12 +116,14 @@ public static class IpEndpoints
             .ProducesProblem(StatusCodes.Status500InternalServerError)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
-        // Task 064 slice R1a: the reinstatement of a right closed as lapsed, and its preview.
+        // Task 064 slice R1a: the reinstatement of a right closed as lapsed, and its preview. Internal users only, on these two routes.
         group.MapGet("/rights/{id:guid}/reinstatement", PreviewReinstatementAsync)
+            .AddEndpointFilter(RequireInternalCallerAsync)
             .WithName("PreviewIpRightReinstatement")
             .WithSummary("What a reinstatement of a lapsed IP right would record")
-            .WithDescription("For a right that is closed as lapsed (400 ip_reinstatement.not_lapsed otherwise). Query: reinstatedOn, the date of the " +
-                "office's decision (yyyy-MM-dd, not in the future). Answers the lapsed renewal period (null when none is found), its due date, " +
+            .WithDescription("Internal users only. For a right that is closed as lapsed (400 ip_reinstatement.not_lapsed otherwise). Query: reinstatedOn, the date of the " +
+                "office's decision (yyyy-MM-dd; not in the future, not before the right's filing date or national-phase entry date, and not before the " +
+                "due date of the lapsed period: 400 ip_reinstatement.invalid). Answers the lapsed renewal period (null when none is found), its due date, " +
                 "whether it is still open, whether the right has renewal rows for design items, and the right's row version. Writes nothing. The " +
                 "caller's Write and Append on the right are confirmed as the caller first (403 record_creation.denied). A renewal history that " +
                 "cannot be read is 503 ip_reinstatement.history_unreadable.")
@@ -133,10 +137,11 @@ public static class IpEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         group.MapPost("/rights/{id:guid}/reinstate", ReinstateAsync)
+            .AddEndpointFilter(RequireInternalCallerAsync)
             .WithName("ReinstateIpRight")
             .WithSummary("Reinstate a lapsed IP right")
-            .WithDescription("Puts a right that is closed as lapsed back in an active stage and records the decision, both in one transaction. Body: " +
-                "stageId (an active stage, not Will lapse), reinstatedOn, fee (PAID, NOT_PAID or NOT_APPLICABLE), feeDate (the paid date with PAID; " +
+            .WithDescription("Internal users only. Puts a right that is closed as lapsed back in an active stage and records the decision, both in one transaction. Body: " +
+                "stageId (an active stage, not Will lapse), reinstatedOn (as for the preview), fee (PAID, NOT_PAID or NOT_APPLICABLE), feeDate (the paid date with PAID; " +
                 "the date to pay by or follow up with NOT_PAID), feeDateKind (PAY_BY or FOLLOW_UP, with NOT_PAID only), shownLapsedPeriod (the " +
                 "period the preview answered, null when none was found) and rowVersion (the version the preview answered). Every check of the stage " +
                 "change runs first, as the caller. A lapsed period that is no longer the one shown is 409 ip_reinstatement.period_changed, and a right " +

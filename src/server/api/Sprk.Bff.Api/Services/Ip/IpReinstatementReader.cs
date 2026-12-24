@@ -45,8 +45,10 @@ internal abstract record IpLastingReinstatement
         internal override int? SkippedThroughPeriod => null;
     }
 
-    /// <summary>It could not be read or checked now; a retry may answer.</summary>
-    internal sealed record Unavailable : IpLastingReinstatement
+    /// <summary>It could not be read or checked now: not used.</summary>
+    /// <param name="LogCode">What is logged beside the general code when the reason is the server's configuration
+    /// (<see cref="IpReinstatementTrust.Unavailable"/>); null for a read or a look-up that failed.</param>
+    internal sealed record Unavailable(string? LogCode = null) : IpLastingReinstatement
     {
         internal override int? SkippedThroughPeriod =>
             throw new InvalidOperationException("The right's reinstatement was not read; the renewal history cannot be judged.");
@@ -118,11 +120,15 @@ internal sealed class IpReinstatementReader
         return answers;
     }
 
-    /// <summary>One Warning for a reinstatement that is not used, and for each older record that is not: ids and a code; nothing for the other answers.</summary>
+    /// <summary>One Warning for a reinstatement that is not used, and for each older record that is not: ids and a code; nothing for the other answers.
+    /// When the reason is the server's configuration, one Error with that code as well.</summary>
     internal static void LogNotUsed(ILogger logger, Guid rightId, IpLastingReinstatement reinstatement)
     {
         foreach (var (recordId, older) in (reinstatement as IpLastingReinstatement.Found)?.OlderNotTrusted ?? [])
             logger.LogWarning("[IP-REINSTATE] older record not used | RightId: {RightId} | RecordId: {RecordId} | Code: {Code}", rightId, recordId, older);
+
+        if (reinstatement is IpLastingReinstatement.Unavailable { LogCode: { } configuration })
+            logger.LogError("[IP-REINSTATE] record not checked | RightId: {RightId} | Code: {Code}", rightId, configuration);
 
         var code = reinstatement switch
         {
@@ -159,7 +165,10 @@ internal sealed class IpReinstatementReader
         if (records.Count == 0)
             return new IpLastingReinstatement.None();
         if (records.Any(r => r.Trust is IpReinstatementTrust.Unavailable))
-            return new IpLastingReinstatement.Unavailable();
+        {
+            return new IpLastingReinstatement.Unavailable(
+                records.Select(r => (r.Trust as IpReinstatementTrust.Unavailable)?.LogCode).FirstOrDefault(code => code is not null));
+        }
 
         static DateTime? CreatedOn(Entity row) => row.GetAttributeValue<DateTime?>(CreatedOnColumn);
         var latest = records.Where(r => r.Trust is IpReinstatementTrust.Trusted)

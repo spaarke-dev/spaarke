@@ -531,8 +531,9 @@ internal sealed class IpRenewalDecisionWriter
     /// <summary>
     /// Whether exactly ONE intact standing do-not-renew record pairs with the row's current decision. The record table has no renewal column
     /// (the renewal is in the fact snapshot), so the query is by the right, the action code, the decided-on and the record writer as creator,
-    /// and each row is checked and matched to the renewal in code (<see cref="IpRenewalDecisionRules.IsStandingAbandonRecordOf"/>). None, several, or a full
-    /// page is false. A fault propagates (Unavailable).
+    /// and each row is matched to the renewal in code (<see cref="IpRenewalDecisionRules.IsStandingAbandonRecordOf"/>) and then checked: who wrote a row
+    /// that is not about this decision is never asked, so such a row cannot make the answer unavailable. None, several, or a full page is false. A fault
+    /// propagates (Unavailable).
     /// </summary>
     private async Task<bool> HasOneStandingAbandonRecordAsync(IpRenewalDecisionRow row, Guid rightId, CancellationToken ct)
     {
@@ -554,7 +555,8 @@ internal sealed class IpRenewalDecisionWriter
         var matching = 0;
         foreach (var record in found)
         {
-            if (IpRenewalDecisionRules.IsStandingAbandonRecordOf(row, await RecordFactsOfAsync(record, ct).ConfigureAwait(false), rightId))
+            if (IpRenewalDecisionRules.IsStandingAbandonRecordOf(row, RecordFactsOf(record, writtenByTheApplication: true), rightId)
+                && IpRenewalDecisionRules.IsStandingAbandonRecordOf(row, await RecordFactsOfAsync(record, ct).ConfigureAwait(false), rightId))
                 matching++;
         }
 
@@ -704,13 +706,25 @@ internal sealed class IpRenewalDecisionWriter
     private async Task<IpRenewalDecisionRecordFacts> RecordFactsOfAsync(Entity e, CancellationToken ct)
     {
         var written = await ApplicationDecisionRecord.CheckAsync(e, _entities, _recordWriterIdentity, _bffApplicationIds, ct).ConfigureAwait(false);
+        if (written == ApplicationDecisionRecordAnswer.NoBffIdentity)
+        {
+            _logger.LogError("[IP-RENEWAL-DECISION] record not checked | RecordId: {RecordId} | Code: {Code}", e.Id, ApplicationDecisionRecord.NoBffIdentityCode);
+            throw new InvalidOperationException("Who wrote the Decision Record cannot be checked now.");
+        }
+
         if (written == ApplicationDecisionRecordAnswer.Unavailable)
             throw new InvalidOperationException("Who wrote the Decision Record cannot be checked now.");
 
+        return RecordFactsOf(e, written == ApplicationDecisionRecordAnswer.Trusted);
+    }
+
+    /// <summary>The record's facts as read, with <paramref name="writtenByTheApplication"/> as the caller states it. Pure.</summary>
+    private static IpRenewalDecisionRecordFacts RecordFactsOf(Entity e, bool writtenByTheApplication)
+    {
         var (prior, priorOn) = IpRenewalDecisionRules.TransitionFactsOf(e.GetAttributeValue<string>(RecordFactSnapshotColumn));
         return new IpRenewalDecisionRecordFacts(
             e.Id,
-            written == ApplicationDecisionRecordAnswer.Trusted,
+            writtenByTheApplication,
             e.GetAttributeValue<EntityReference>(RecordRightColumn)?.Id,
             e.GetAttributeValue<string>(RecordActionCodeColumn),
             e.GetAttributeValue<EntityReference>(RecordConfirmedByColumn)?.Id)

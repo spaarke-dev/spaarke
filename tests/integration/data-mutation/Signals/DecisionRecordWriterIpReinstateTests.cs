@@ -175,6 +175,44 @@ public sealed class DecisionRecordWriterIpReinstateTests(Xunit.Abstractions.ITes
         h.Created.Should().BeEmpty();
     }
 
+    /// <summary>The record's owner is the resolver's answer, in the create as it is sent; a Secure Record Owners team is read back once it is written.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Commit_CreatesTheRecordWithTheResolversOwner_AndReadsASecureTeamBack(bool secure)
+    {
+        var (h, writer) = World();
+        var team = Guid.NewGuid();
+        h.ReadBackTeam = team;
+        h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RecordOwnerResolution.Owned(team) with { IsSecureOwner = secure });
+        ExecuteTransactionRequest? sent = null;
+        h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<OrganizationRequest, CancellationToken>((r, _) => sent = (ExecuteTransactionRequest)r)
+            .ReturnsAsync(new ExecuteTransactionResponse());
+
+        var record = await writer.BuildIpReinstateDecisionAsync(Facts(), Person, Now, default);
+        await writer.CommitIpReinstateAsync(record, Opening(), default);
+
+        sent!.Requests.OfType<CreateRequest>().Should().ContainSingle().Which.Target
+            .GetAttributeValue<EntityReference>("ownerid").Should().Be(new EntityReference("team", team));
+        h.Org.Verify(o => o.RetrieveAsync("sprk_decisionrecord", record.RecordId, It.Is<Microsoft.Xrm.Sdk.Query.ColumnSet>(c => c.Columns.Contains("owningteam")),
+            It.IsAny<CancellationToken>()), secure ? Times.Once() : Times.Never());
+        h.Log.Entries.Should().NotContain(e => e.EventId == DecisionRecordEvents.SecureOwnerMismatch);
+    }
+
+    [Fact]
+    public async Task AnOwnerThatIsRefused_StopsTheBuild_AndNothingIsSent()
+    {
+        var (h, writer) = World();
+        h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RecordOwnerResolution.Refused(RecordOwnerRefusal.SecureOwnerTeamUnresolved, "scripted"));
+
+        (await writer.Invoking(w => w.BuildIpReinstateDecisionAsync(Facts(), Person, Now, default)).Should().ThrowAsync<DecisionRecordRefusedException>())
+            .Which.Reason.Should().Be(DecisionRecordRefusalReason.OwnerRefused);
+        NothingSent(h);
+    }
+
     [Theory]
     [InlineData(unchecked((int)0x80040237), DecisionRecordRefusalReason.IpReinstateAlreadyRecorded)]
     [InlineData(unchecked((int)0x80060882), DecisionRecordRefusalReason.IpReinstateRightChanged)]

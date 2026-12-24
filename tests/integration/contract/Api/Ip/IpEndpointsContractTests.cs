@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
@@ -19,6 +20,8 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
@@ -41,7 +44,28 @@ public class IpEndpointsContractTests
     private static readonly Guid Right = Guid.Parse("a0210000-0000-4000-8000-0000000000c1");
     private readonly IpHostFixture _factory;
 
-    public IpEndpointsContractTests(IpHostFixture factory) : base(factory) => _factory = factory;
+    public IpEndpointsContractTests(IpHostFixture factory) : base(factory)
+    {
+        _factory = factory;
+        CallerIs("internal");
+    }
+
+    /// <summary>Who the signed-in caller is, for the shared internal-caller filter: internal unless a test says otherwise.</summary>
+    private void CallerIs(string kind)
+    {
+        var me = Guid.Parse("a0210000-0000-4000-8000-0000000000b1");
+        var callers = new Mock<ICallerSystemUserResolver>(MockBehavior.Strict);
+        callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>())).Returns(() => kind switch
+        {
+            "contact" => Task.FromResult(CallerSystemUserResolution.Unresolved("no-matching-systemuser")),
+            "not known" => Task.FromException<CallerSystemUserResolution>(new TimeoutException("scripted")),
+            _ => Task.FromResult(CallerSystemUserResolution.Resolved(me.ToString("D"))),
+        });
+        var identities = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
+        identities.Setup(i => i.IsExternalAsync(me, It.IsAny<CancellationToken>())).ReturnsAsync(kind == "flagged external");
+        _factory.WhoSlot.Set(callers.Object);
+        _factory.IdentitySlot.Set(identities.Object);
+    }
 
     /// <summary>One BFF host for the class. The caller's client and the application's Dataverse are slots a test sets (a call to one that is not set
     /// throws, so a test that sets neither also shows that nothing was read); the access probe is the host's own unless a test sets one.</summary>
@@ -53,6 +77,8 @@ public class IpEndpointsContractTests
             CallerSlot = SharedHost.CreateSlot<IDataverseUserClient>();
             ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
             AppSlot = SharedHost.CreateSlot<IGenericEntityService>();
+            WhoSlot = SharedHost.CreateSlot<ICallerSystemUserResolver>();
+            IdentitySlot = SharedHost.CreateSlot<ISystemUserIdentityResolver>();
         }
 
         public SharedHostFixture SharedHost { get; }
@@ -62,6 +88,10 @@ public class IpEndpointsContractTests
         public Slot<CallerRecordAccessProbe> ProbeSlot { get; }
 
         public Slot<IGenericEntityService> AppSlot { get; }
+
+        public Slot<ICallerSystemUserResolver> WhoSlot { get; }
+
+        public Slot<ISystemUserIdentityResolver> IdentitySlot { get; }
 
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
@@ -75,6 +105,10 @@ public class IpEndpointsContractTests
                 services.AddScoped(_ => CallerSlot.Proxy);
                 services.RemoveAll<IGenericEntityService>();
                 services.AddSingleton(AppSlot.Proxy);
+                services.RemoveAll<ICallerSystemUserResolver>();
+                services.AddSingleton(WhoSlot.Proxy);
+                services.RemoveAll<ISystemUserIdentityResolver>();
+                services.AddSingleton(IdentitySlot.Proxy);
             });
         }
     }
@@ -159,6 +193,46 @@ public class IpEndpointsContractTests
         (await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new { stageId = Guid.NewGuid() })).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    /// <summary>Both routes are for internal users. No Dataverse slot is set, so a read or a write would be a 500; the requests are complete, so an
+    /// internal caller's would read.</summary>
+    [Theory]
+    [InlineData("contact")]
+    [InlineData("flagged external")]
+    [InlineData("not known")]
+    public async Task Reinstatement_ForACallerWhoIsNotAnInternalUser_Returns403_OnBothRoutes_AndNothingIsReadOrWritten(string caller)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+        var dataverse = new Mock<IDataverseUserClient>(MockBehavior.Strict);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        _factory.CallerSlot.Set(dataverse.Object);
+        _factory.AppSlot.Set(application.Object);
+        CallerIs(caller);
+
+        async Task<(HttpStatusCode Preview, HttpStatusCode Reinstate)> Send() => (
+            (await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement?reinstatedOn=2020-12-01")).StatusCode,
+            (await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new
+            {
+                stageId = Guid.NewGuid(),
+                reinstatedOn = "2020-12-01",
+                fee = "NOT_APPLICABLE",
+                shownLapsedPeriod = (int?)null,
+                rowVersion = "7",
+            })).StatusCode);
+
+        (await Send()).Should().Be((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden));
+        dataverse.Invocations.Should().BeEmpty();
+        application.Invocations.Should().BeEmpty();
+
+        // The control: the same requests from an internal user reach the caller's read of the right, on both routes.
+        CallerIs("internal");
+        var asked = new IpKeyFieldChangeTests.ScriptedCaller();
+        asked.Denied.Add($"sprk_iprights({Right:D})");
+        _factory.CallerSlot.Set(asked);
+        (await Send()).Should().Be((HttpStatusCode.NotFound, HttpStatusCode.NotFound));
+        asked.Reads.Should().HaveCount(2);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("?reinstatedOn=1%20December")]
@@ -207,6 +281,7 @@ public class IpEndpointsContractTests
             ["_sprk_stageid_value"] = stage.ToString("D"),
             ["sprk_lifecycle"] = 659490003L,
             ["_sprk_closedreasonid_value"] = lapsed.ToString("D"),
+            ["sprk_filingdate"] = null,
             ["versionnumber"] = 7L,
         };
         caller.Rows["WhoAmI()"] = new() { ["UserId"] = Guid.NewGuid().ToString("D") };
