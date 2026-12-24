@@ -1559,7 +1559,8 @@ public class DirectThreadAccessServiceTests
         else
             users.Flags[Other] = true; // no root to decide by: the exemption is a pair's
 
-        await DirectTeamSut(users: users, scopes: Scopes(NoRootDirectMessage().Seam)).GrantMessageAccessAsync(CommunicationId, _send);
+        // probe: the Restricted bar can read the message, so it clears a user flagged external and the visibility predicate decides.
+        await DirectTeamSut(users: users, probe: true, scopes: Scopes(NoRootDirectMessage().Seam)).GrantMessageAccessAsync(CommunicationId, _send);
 
         VerifyNeverGranted(Other);
         VerifyReaders(Caller, ThirdUser);

@@ -157,6 +157,24 @@ public partial class DirectMessageRecipientStampTests
         SentMessageCreate().GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId);
     }
 
+    /// <summary>A Message filed only under a record that owns nothing (a contact) is filed: it does not become the Direct team's, and
+    /// its create names no owner, so it keeps its creator.</summary>
+    [Fact]
+    public async Task ASendFiledOnlyUnderAContact_KeepsItsCreatorAsOwner()
+    {
+        await Service(Join(DirectThread), ownerStep: OwnerStep(new DirectMessageOwnerTeamDouble().WithDirectTeam(Guid.NewGuid()).Lookup()))
+            .SendAsync(
+                MessageRequest() with
+                {
+                    Associations = new[] { new CommunicationAssociation { EntityType = "contact", EntityId = Guid.NewGuid(), EntityName = "C-1" } },
+                },
+                Caller(), CancellationToken.None);
+
+        var create = SentMessageCreate();
+        create.GetAttributeValue<EntityReference>("sprk_regardingperson").Should().NotBeNull("the premise: it is filed under the contact");
+        create.Contains("ownerid").Should().BeFalse();
+    }
+
     // ── The refusal of a reply: the same check, whatever the thread's shape ─────────────────────────────────────────────
 
     /// <summary>The Console's reply: a Message into a thread, with no addressee (<c>{ communicationType, threadId, body }</c>).</summary>

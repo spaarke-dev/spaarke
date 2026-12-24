@@ -1270,6 +1270,23 @@ public class DirectMessageParticipantSharesTests
         ReadersAre(rows, Caller);
     }
 
+    /// <summary>One content row whose answer is not known yet: its share stays, the other rows are settled, and the message is retried.</summary>
+    [Fact]
+    public async Task Unpaired_AnUnknownAnswerOnOneContentRow_KeepsItsShare_AndIsRetried()
+    {
+        var (message, rows) = UnpairedMessage(Caller);
+        HoldsEveryRow(rows, Outsider);
+        _users.Flags[Outsider] = true;
+        var document = rows.Single(r => r.Table == "sprk_document").Id;
+        var stub = new ExternalVisibilitySeamStub().Set("sprk_document", document, VUndecided, Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibilityReason.ReadFailed);
+
+        var outcome = await Reconciler198(stub.Seam).AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse();
+        Revokes().Should().Be(0);
+        ReadersAre(rows, Caller, Outsider);
+    }
+
     [Fact]
     public async Task Unpaired_AMessageReownedBeforeTheRemoval_KeepsEveryShare_AndIsRetried()
     {

@@ -266,6 +266,46 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
         messages.Should().OnlyContain(m => Owner(Communication, m) == DirectTeam);
     }
 
+    /// <summary>Messages that cannot be moved never hold back a later one: the next run goes on after the last one it looked at.</summary>
+    [Fact]
+    public async Task AFullListingOfMessagesThatCannotBeMoved_DoesNotHoldBackTheNextOne()
+    {
+        for (var i = 1; i <= Job.MaxUnownedMessagesPerRun; i++)
+            Message(readers: [], content: false, id: new Guid(i, 0, 0, new byte[8]));
+        var (movable, _) = Message(readers: [Sender], content: false, id: Guid.Parse("ffffffff-0000-4000-8000-000000000001"));
+        var job = NewJob();
+
+        var first = await RunAsync(job);
+        Int(first, "unownedUnshared").Should().Be(Job.MaxUnownedMessagesPerRun);
+        Owner(Communication, movable).Should().BeNull();
+
+        _time.Advance(TimeSpan.FromMinutes(2));
+        await RunAsync(job);
+
+        Owner(Communication, movable).Should().Be(DirectTeam);
+    }
+
+    /// <summary>What a run looks at here is taken off its budget: the changed messages get less, and the sweep keeps its reserve.</summary>
+    [Fact]
+    public async Task TheMessagesLookedAt_AreTakenOffTheRunsBudget()
+    {
+        for (var i = 0; i < Job.MaxUnownedMessagesPerRun; i++)
+            Message(readers: [], content: false);
+        for (var i = 0; i < Job.MaxDirectMessagesPerRun * 2; i++)
+        {
+            var (message, rows) = Message(readers: [Sender], content: false);
+            MoveAllToTheDirectTeam(message, rows);
+            _world.Set(Communication, message, "modifiedon", (T0 - TimeSpan.FromMinutes(5)).UtcDateTime);
+        }
+
+        var run = await RunAsync(NewJob());
+
+        Int(run, "unowned").Should().Be(Job.MaxUnownedMessagesPerRun);
+        Int(run, "swept").Should().Be(Job.DirectSweepReserve);
+        Int(run, "carried").Should().Be(
+            Job.MaxDirectMessagesPerRun * 2 - (Job.MaxDirectMessagesPerRun - Job.DirectSweepReserve - Job.MaxUnownedMessagesPerRun));
+    }
+
     [Fact]
     public async Task WithoutTheOwnerStep_NothingIsListed_AndTheRunIsGreen()
     {
@@ -281,14 +321,15 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
 
     /// <summary>A Message with no stamped pair, owned by the application user, shared with <paramref name="readers"/>, in a Direct
     /// thread the Sender owns and shares with <see cref="ThreadOnly"/>, with one content row per table of the same owner.</summary>
-    private (Guid Message, IReadOnlyList<(string Table, Guid Id)> Rows) Message(Guid[] readers, int ageMinutes = 60, bool content = true)
+    private (Guid Message, IReadOnlyList<(string Table, Guid Id)> Rows) Message(
+        Guid[] readers, int ageMinutes = 60, bool content = true, Guid? id = null)
     {
         var thread = Guid.NewGuid();
         _world.Add(Thread, thread, ("ownerid", new EntityReference("systemuser", Sender)),
             ("sprk_threadtype", new OptionSetValue(100000001)), ("sprk_isdefaultthread", false));
         _shares.Seed(Thread, thread, DataversePrincipalRef.User(ThreadOnly), Read);
 
-        var message = Guid.NewGuid();
+        var message = id ?? Guid.NewGuid();
         _world.Add(Communication, message,
             ("sprk_communicationtype", new OptionSetValue((int)CommunicationType.Message)),
             (Thread, new EntityReference(Thread, thread)),
@@ -302,12 +343,12 @@ public class SecureChildShareReconciliationJobUnownedMessagesTests
         var rows = new List<(string Table, Guid Id)>();
         foreach (var table in content ? ContentTables : [])
         {
-            var id = Guid.NewGuid();
-            _world.Add(table, id,
+            var row = Guid.NewGuid();
+            _world.Add(table, row,
                 (table == "sprk_document" ? "sprk_relatedcommunication" : "sprk_communication", new EntityReference(Communication, message)),
                 ("versionnumber", 1L));
-            OwnedByUser(table, id, AppUser);
-            rows.Add((table, id));
+            OwnedByUser(table, row, AppUser);
+            rows.Add((table, row));
         }
 
         return (message, rows);
