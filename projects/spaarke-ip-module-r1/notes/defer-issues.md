@@ -22,6 +22,7 @@
 | DEF-16 | Deploy steps for the family as a core record (task 030) | to file | OPEN: IP release (main session with the owner) |
 | DEF-39 | A walled IP family aborted the secure-child reconciliation run (task 063); fixed in source on ip-r1/def-31-walled-family, live apply pending | IP module; uac-r2 reviews the reconciler change. Blocks the module merge | #4398 |
 | DEF-46 | A checked way to correct a renewal record the daily check reports | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4474 |
+| DEF-55 | The family window shows the questions about changed fields and sends the person's confirmations. **Required before customers use the family push** | IP module main session | [#4613](https://github.com/spaarke-dev/spaarke/issues/4613) | OPEN |
 | DEF-54 | A family push writes a value to a right only when the right has not changed since it was checked | IP module; decide and build before customers use the family push | #4600 |
 | DEF-47 | Record a renewal period as Not payable or Cancelled | IP module; shape to uac-r2 first. Before a customer relies on renewals | #4475 |
 | DEF-48 | IP writes other than stage, base date and key fields: say when a change could not be confirmed; own answer on a read timeout; one approver on a create at every stage | IP module. Before the first customer | #4491 |
@@ -831,3 +832,8 @@ data-onboarding's slice 4d-4, PR 1, moves the body of `RepairMappingAsync` into 
 - The emptied columns of a right (DEF-31) go into its required "also never fill" map (column to reason), per row, with their own reason code.
 - An ArchTest there pins that Repair passes the `ColumnsRepairNeverMaps` set. If this rule needs a line in it, uac-r2 sees that change.
 - Open for onboarding 4f or task 070: whether an import writes the `sprk_familyvalues` entries of the rights it loads. Without them the first family push asks about each field that differs.
+
+## DEF-55: the family window and the questions of a family push (https://github.com/spaarke-dev/spaarke/issues/4613)
+
+
+The server returns `confirmItems` for fields changed on a right; `RecordFamilyModal` neither shows them nor sends `confirmedOverwrites`. Until it does, such a field is kept. Required behaviour: in the issue. Needs its own task after the family values land.
