@@ -617,6 +617,75 @@ describe('a lost answer', () => {
     expect(previews()).toHaveLength(1);
   });
 
+  test.each([
+    ['ip_reinstatement.record_unreadable', 503],
+    ['ip_check_failed', 500],
+  ])('a repeat answered %s stays unknown, and does not say that nothing was changed', async (code, httpStatus) => {
+    const { posts } = renderDialog({
+      changes: [noConnection, async () => refusal(httpStatus, code, 'It failed, so nothing was changed.')],
+    });
+    await fill();
+    fireEvent.click(button('Reinstate'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    await waitFor(() => expect(button('Try again')).toBeEnabled());
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('It is not known whether the right was reinstated');
+    expect(alert).not.toHaveTextContent(/nothing was changed/i);
+  });
+
+  test("the server's own words are shown when it says that it could not confirm the reinstatement", async () => {
+    renderDialog({
+      changes: [async () => refusal(500, 'ip_reinstatement.not_confirmed', 'The right may already be reinstated.')],
+    });
+    await fill();
+    fireEvent.click(button('Reinstate'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The right may already be reinstated.');
+    expect(button('Try again')).toBeEnabled();
+  });
+
+  test('a record that blocks the reinstatement settles it: its text is shown, and no repeat is offered', async () => {
+    const detail = 'An existing Decision Record blocks this. Ask an administrator to resolve it.';
+    const { posts } = renderDialog({
+      changes: [noConnection, async () => refusal(500, 'ip_reinstatement.blocked_by_existing_record', detail)],
+    });
+    await fill();
+    fireEvent.click(button('Reinstate'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(screen.queryByText('It is not known whether the right was reinstated')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    expect(posts()).toHaveLength(2);
+  });
+
+  test.each([
+    ['as a dialog', false],
+    ['as a page', true],
+  ])('closed %s while it is not known: what is behind it is told, before the close', async (_name, embedded) => {
+    const { onChanged, onClose } = renderDialog({ changes: [noConnection], embedded });
+    await fill();
+    fireEvent.click(button('Reinstate'));
+    await screen.findByRole('button', { name: 'Try again' });
+    expect(onChanged).not.toHaveBeenCalled();
+    fireEvent.click(button('Cancel'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onChanged.mock.invocationCallOrder[0]).toBeLessThan(onClose.mock.invocationCallOrder[0]);
+  });
+
+  test('must not fire: closed without a request, or after a refusal, nothing behind it is told of a change', async () => {
+    const { onChanged, onClose } = renderDialog({
+      changes: [async () => refusal(400, 'ip_reinstatement.invalid', 'Not accepted.')],
+    });
+    await fill();
+    fireEvent.click(button('Cancel'));
+    fireEvent.click(button('Reinstate'));
+    await screen.findByText('Not accepted.');
+    fireEvent.click(button('Cancel'));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
   test('a refusal by a rule settles it: the refusal is shown and the form is open again', async () => {
     const { previews } = renderDialog({
       changes: [noConnection, async () => refusal(409, 'ip_change_conflict', 'The record changed.')],

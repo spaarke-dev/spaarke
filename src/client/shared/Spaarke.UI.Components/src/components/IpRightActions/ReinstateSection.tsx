@@ -106,7 +106,8 @@ export const ReinstatementProblem: React.FC<IReinstatementProblemProps> = ({
           <MessageBarTitle>It is not known whether the right was reinstated</MessageBarTitle>
           The server gave no clear answer. Try again to find out: it sends the same request, and a right that is already
           reinstated is not reinstated twice.
-          {lost.status > 0 && lost.detail && <div>{lost.detail}</div>}
+          {/* Any other answer may say that nothing was changed, and that is about the repeat only: the first request may have landed. */}
+          {lost.code === IP_REINSTATEMENT_CODES.notConfirmed && lost.detail && <div>{lost.detail}</div>}
         </MessageBarBody>
         <MessageBarActions>
           <Button onClick={onRetry} disabled={busy}>

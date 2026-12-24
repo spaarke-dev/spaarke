@@ -102,7 +102,7 @@ export interface IIpRightActionsDialogProps {
   embedded?: boolean;
   /** The host's `--sprk-ui-scale`, forwarded to the modal (non-embedded only). */
   uiScale?: number;
-  /** Called after a change succeeds, before `onClose`. */
+  /** Called before `onClose` after a change succeeds, and when the dialog is closed while it is not known whether one did. */
   onChanged?: () => void;
 }
 
@@ -432,9 +432,13 @@ const IpRightActionsDialog: React.FC<IIpRightActionsDialogProps> = ({
     setLoadCount(n => n + 1);
   }, []);
 
+  const outcomeUnknown = reinstatement.lost !== null;
   const guardedClose = React.useCallback(() => {
-    if (!busy) onClose();
-  }, [busy, onClose]);
+    if (busy) return;
+    // The right may have been reinstated: what is behind the dialog has to be read again.
+    if (outcomeUnknown) onChanged?.();
+    onClose();
+  }, [busy, outcomeUnknown, onChanged, onClose]);
 
   // ── Body ────────────────────────────────────────────────────────────────────────────────────────────────────────────
   const errorArea = problem && (

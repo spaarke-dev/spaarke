@@ -72,9 +72,12 @@ interface IUseIpReinstatementOptions {
 /** The refusals after which the shown preview is no longer right. */
 const PREVIEW_IS_OLD: readonly string[] = [IP_REINSTATEMENT_CODES.periodChanged, IP_REINSTATEMENT_CODES.changeConflict];
 
-/** Whether an answer to a repeated request settles what the first one did: a refusal by a rule of ours, not a failed check. */
+/**
+ * Whether an answer to a repeated request settles what the first one did: a refusal by a rule of ours, not a failed check. A record
+ * that blocks the reinstatement is a 500, but it is an answer too: the right was not reinstated, and no repeat can change that.
+ */
 function settles(problem: IIpActionProblem): boolean {
-  return problem.code !== undefined && problem.status < 500;
+  return problem.code === IP_REINSTATEMENT_CODES.blocked || (problem.code !== undefined && problem.status < 500);
 }
 
 export function useIpReinstatement({

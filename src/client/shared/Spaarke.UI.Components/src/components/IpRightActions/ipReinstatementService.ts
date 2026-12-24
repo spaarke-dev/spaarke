@@ -52,6 +52,7 @@ export const IP_REINSTATEMENT_CODES = {
   alreadyReinstated: 'ip_reinstatement.already_reinstated',
   changeConflict: 'ip_change_conflict',
   notConfirmed: 'ip_reinstatement.not_confirmed',
+  blocked: 'ip_reinstatement.blocked_by_existing_record',
 } as const;
 
 /** The one text for a server that does not have the two routes yet. */
