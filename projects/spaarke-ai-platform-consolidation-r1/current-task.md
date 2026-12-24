@@ -9,10 +9,10 @@
 |---|---|
 | **Task** | 026 (D7-4, one NDA review-rule list) in progress; 015 (three AI documents) written and reviewed. Owner 2026-12-24: "let's continue with substantive work". |
 | **026 state** | Files: `src/accelerators/core/shared-references/nda-review-rules.md` (20 rules), `tests/Spaarke.ArchTests/D7ReviewRuleListGuardTests.cs`, `notes/026-d7-4-rule-inventory.md`. Builds; a separate script found all 52 quotes. Its ArchTests run was queued behind another session's run (testhost of `C:\code_files\wt-4203`). **Do not merge** before intake and acclerator-r1 agree the list and settle the five differences in the note §"Differences nobody had recorded". Intake was asked on 2026-12-24; acclerator-r1's session is offline. |
-| **Next action** | (1) Run `dotnet test tests/Spaarke.ArchTests --no-build --filter "FullyQualifiedName~D7"` in the ArchTests turn, then commit 026. (2) Read intake's two replies (063c on a branch now; the rule list). (3) Finish the check below on unrecorded chat runs. (4) 044 and 034 evidence. No pull request without the owner's word. |
+| **Next action** | (1) Run `dotnet test tests/Spaarke.ArchTests --no-build --filter "FullyQualifiedName~D7"` in the ArchTests turn, then commit 026. (2) Read intake's two replies (063c on a branch now; the rule list). (3) 044 and 034 evidence. No pull request without the owner's word. |
 | **063c** | Blocked on intake's "Phase 1 closed". Left: the owner signs in as the external test contact for (1) a fresh Front Door NDA with email updates on and (2) the requester view of RQST-0025; then record 018 closes with intake's 029. Done: the non-NDA triage check and record 008. Asked intake whether 063c may be written on a branch now and merged after. Keep unchanged through the move: `HoldUnsentRunAsync(..., isSameSubmission)`, `IsThisRequestsRun`, the renamed pin test, the concurrent-submit test. 063g rebases over #4534. |
 | **034 / 044 on dev** | Read-only check 2026-12-24: run-row columns exist (`sprk_triggersource`, `sprk_onbehalfofuser`, `sprk_triggeredby` optional). `RecordSync__Enabled` = true. The catch-up job and `SystemRunRecordsEnabled` are not set (off by default); switching either on needs the owner's go through the release coordinator. Reading the search indexes gives 403 for this sign-in: do not work around it. RecordSync run times: Log Analytics workspace `spe-logs-dev-67e2xz`, table AppTraces (query API works; the CLI extension is not installed). |
-| **To verify** | The 015 review says chat dispatch (Click, Text) and event runs write no `sprk_playbookrun` row, although ADR-039 says every AI run must. Writers found: `PlaybookOrchestrationService`, `AppOnlyAnalysisService`, `DetachedPlaybookRunner`, the contract engine. Confirm in `Services/Ai/Chat/SessionDispatchOrchestrator.cs`; if true, file it (`defer-issues.md` and a GitHub issue). |
+| **Filed 2026-12-24** | #4635 (chat dispatch runs leave no AI Run record; confirmed in code) and #4636 (restored tabs return saved data without a fresh access check). Record sync keeps its run history in memory: `sprk_backgroundjobruns` is empty on dev and its Information logs do not reach the workspace, so 044's run times must come from the admin job page. |
 
 ## Open owner questions
 
@@ -22,7 +22,6 @@
 
 ## Small items
 
-- To file: a tab's widgetData is restored without a fresh access check.
 - ADR-039 still says "Schema extension pending" for the run record; the columns exist (`.claude/` edit, main session).
 - `docs/guides/COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md:8` points at the retired per-customer steps; #3173 (provisioning-r1) owns the removal.
 - "Only routing surface" wording remains in `AI-ARCHITECTURE.md` and `playbook-architecture.md`.
