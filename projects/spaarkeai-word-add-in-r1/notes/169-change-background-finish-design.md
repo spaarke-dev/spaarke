@@ -1,6 +1,7 @@
 # Task 169: finish part of a Change in the background (design only)
 
-Owner, 2026-12-24: "Yes design it". Nothing is built. A build needs the owner's go and uac-r2's agreement.
+Owner, 2026-12-24: "Yes design it". Nothing is built. A build needs the owner's go.
+**uac-r2 ruled on 2026-12-24: option C first, B is out, A only with the added conditions below.** That is a ruling on the design, not agreement to code.
 Code read at master `3d6231a1c1`. "Change" is `PATCH /api/communications/{id}/filing`.
 
 ## Result
@@ -37,7 +38,9 @@ The work on the email's document (9.4 s on build 94) is owner, Access Permission
 **When it applies.** All of these, read in the request. Any doubt or fault means everything runs inline, exactly as today:
 1. The email was not in a Secure record before and is not now, and the re-file carries no Secure exit permission.
 2. The email's owner team is the same before and after, and its thread (if any) already belongs to that team.
-3. No row in the family has a direct share for anyone, and none is owned by a user. The listing finished: no fault, not stopped at its 100-row cap.
+3. No row in the family has a direct share for anyone, and none is owned by a user. The listing finished: no fault, not stopped at its 100-row cap. The email itself counts as a row, and a row missing from the answer counts as shared (uac-r2).
+4. The email has a thread, and it is still filed after the change (uac-r2). Without a thread, the join can file it under another record; unfiling takes it out of the old record's thread.
+5. The thread it will end in is known before the answer and reads explicitly Open (uac-r2). The thread step can move an email into a thread that is not Open, which narrows who may read it. My first version missed this.
 
 Emails on records shared with outside users will usually fail condition 3 and gain nothing.
 
@@ -46,6 +49,10 @@ Emails on records shared with outside users will usually fail condition 3 and ga
 **The job.** `IJobHandler`, type `CommunicationRefileCompletion`, on the existing job queue (ADR-004, ADR-052).
 - Payload: the communication id and the ids of the matter it left, for the signal. No names, no subject, no user rights.
 - It calls the existing `SecureChildReconciler.AfterRefileAsync` for the email, then `RefileCompletionStep.SignalAsync`. One implementation, same order: thread, own shares, walk, Restricted check, gate records.
+- It runs the whole step, not only the thread part: the Restricted check, Direct participants and gate records must see where the email ends and run after the new grants (uac-r2).
+- It writes neither the association status nor any regarding column of the email. To be shown by the build (uac-r2).
+- A refusal or fault is never reported as done. A dead-lettered job raises an error log and the normal job alert, because nothing else repairs the thread (uac-r2).
+- It sits behind a switch that is off by default. Switching it on is a separate step with the owner's go (uac-r2).
 - It acts for nobody (`secureExitCaller: null`). If the email has become Secure meanwhile, the thread step refuses to move it out, so it fails closed.
 - It reads the current state, never the state at the time of the request. Two quick Changes give two jobs; the later one finds nothing left to do. The idempotency key is the communication id plus the request id, so a redelivery is recognised but a second Change is not dropped.
 
@@ -58,16 +65,18 @@ Emails on records shared with outside users will usually fail condition 3 and ga
 | Job dead-letters | Shares are repaired by the share job. The thread is not: its sweep is registered disabled, and writes nothing until it is switched to apply |
 | Queue is slow | The email is filed; it appears on the new record's Messages panel later |
 
-**What the user sees.** "Done" sooner. The email shows on the record at once; the Messages panel can lag by a few seconds. No new message in the pane. The pane confirms the email right after a Change, so that request can overlap the job; this needs a test.
+**What the user sees.** "Done" sooner. The email shows on the record at once; the Messages panel can lag until the job runs, normally seconds (not measured). Until then the email still shows under the old record's panel, only to people who may read the email, and people who get access only through the new record's members wait. uac-r2 accepts both as known limits. No new message in the pane. The pane confirms the email right after a Change, so that request can overlap the job; this needs a test.
 
 **Component justification (CLAUDE.md §11).** Existing: `CoreAncestorRestampJobHandler` is the same shape for one step; the share job repairs shares only. Extension: neither can run the thread step or the signal. Cost of doing nothing: a Change keeps the user waiting about 4 s longer for work that cannot affect who loses access. Placement: BFF, beside `RefileCompletionStep`; no package, endpoint or schedule.
 
 **Tests a build needs.**
 - For a move into, out of and between Secure records, across owner teams, with a shared row, with a user-owned row, and with each check faulting: no job, and the same writes in the same order as today.
+- One test per condition 1 to 5: when it alone fails, everything runs inline.
 - For a move that qualifies: every write that takes access away happens before the answer; after the job, the end state equals today's.
-- Queue refuses: inline. Job run twice, two Changes in a row, and a confirm during the job: same end state.
+- Queue refuses: inline. Job run twice, a second Change before the first job runs, and a confirm before, during and after the job: same owners, shares, thread and document filing as the all-inline route.
 - The email becomes Secure before the job runs: nothing is granted or moved out.
-- `RefileWriterAfterRefileGuardTests` must accept the new caller by name.
+- `RefileWriterAfterRefileGuardTests` must name the job as a caller.
+- Review: two Opus passes on the finished head, then uac-r2's read.
 
 ## Option B
 
@@ -82,10 +91,10 @@ Same job, but the re-stamp and the whole walk also move for ordinary moves. A pe
 
 ## Questions
 
-**uac-r2:** (1) Do the three conditions of option A keep every removal before the answer, or is a removal missed? (2) May the job call `AfterRefileAsync` acting for nobody? (3) Is the overlap with the pane's confirm request safe? (4) Do you agree that option B is out?
+**uac-r2 (answered 2026-12-24):** (1) one removal was missed; conditions 4 and 5 cover it. (2) Yes, the job may act for nobody. (3) Not called safe yet; the build must show it with the tests above. (4) B is out.
 
-**Owner:** confirm the Dataverse region and look at option C first?
+**Owner (open):** confirm the Dataverse region and look at option C first? uac-r2 and this project both recommend it. If C reaches the target, A is not built. A region change goes through the Release coordinator.
 
 ## Limits of this design
 
-Read from code and one timed Change; nothing was run. The timings come from one email with one document on dev. How often real emails meet condition 3 is not known.
+Read from code and one timed Change; nothing was run. The timings come from one email with one document on dev. How often real emails meet all five conditions is not known.

@@ -7,9 +7,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 168 (no file names in Office save logs) and 169 (DESIGN ONLY: finish part of a Change in the background). Owner 2026-12-24: "1. Yes design it 2. Yes remove them" |
-| **Step** | 168: committed as dfc913ba79 on `task/wai-168-office-log-file-names`; new tests pass, and fail on the old code. Full suites and one review running. 169: design written, sent to uac-r2 |
+| **Step** | 168: committed as dfc913ba79 on `task/wai-168-office-log-file-names`; new tests pass, and fail on the old code. Full suites and one review running. 169: design written; uac-r2 ruled (C first, B out, A with extra conditions, all in the note) |
 | **Status** | in progress |
-| **Next Action** | 168: read the results (logs in scratchpad `r168/`), fix review findings, run the size check (`size168.ps1`), open the PR, merge under the merge rule. 169: wait for uac-r2's answer and the owner's choice |
+| **Next Action** | 168: read the results (logs in scratchpad `r168/`), fix review findings, run the size check (`size168.ps1`), open the PR, merge under the merge rule. 169: wait for the owner's choice |
 
 Also open: a small CI PR from `task/wai-addin-build-paths` (`C:\wt170`): Spaarke.UI.Components/src added to the push paths of deploy-office-addins.yml; merge under the merge rule. Release coordinator has our content OK to upload the add-ins from 95ed14b0dc; it will send a file comparison, then the owner can check the Email tab (.md attachment; remove a file during upload, then Send).
 
