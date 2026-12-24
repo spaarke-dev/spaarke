@@ -102,8 +102,8 @@ public class EmailToEmlConverter : IEmailToEmlConverter
             var message = MimeMessage.Load(emlStream);
 
             _logger.LogInformation(
-                "[ExtractDebug] Loaded MimeMessage. Body type: {BodyType}, Subject: {Subject}",
-                message.Body?.GetType().Name ?? "null", message.Subject);
+                "[ExtractDebug] Loaded MimeMessage. Body type: {BodyType}",
+                message.Body?.GetType().Name ?? "null");
 
             var partCount = 0;
             var skippedParts = 0;

@@ -168,6 +168,7 @@ for version in $(grep -hE '^[^#]*python-version:' /repo/.github/workflows/*.yml 
     check "Python $version is where setup-python looks" compgen -G "$OPT/tools/toolcache/Python/$version.*/x64.complete"
 done
 check "at least one Python was looked for" test -n "${version:-}"
+check "the library path compiled into those Pythons leads to the tool cache" test /opt/hostedtoolcache/Python -ef "$OPT/tools/toolcache/Python"
 for slot in ci-heavy-1 ci-heavy-2 ci-light-1; do
     check "$slot has a runner application" test -x "$RUNNERS/$slot/bin/Runner.Listener"
     check "$slot has a work directory" test -d "/mnt/ci/$slot/work"

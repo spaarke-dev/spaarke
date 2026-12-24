@@ -4,7 +4,7 @@
 
 ## Where things stand
 
-The coordinator now also keeps project sessions moving (owner's yes, 2026-12-24): `docs/procedures/release-coordination.md`. The PR from branch `docs/coordinator-keeps-sessions-moving` carries that rule. All earlier PRs of this session are merged.
+PR 4609 (coordinator keeps project sessions moving) is merged. The owner's standing permission for test data on dev (2026-12-24) is in root `CLAUDE.md` §6, on branch `docs/dev-test-data-permission`.
 
 ## Sessions this one started
 
@@ -18,7 +18,7 @@ This session relays their notes to the owner. It does not repeat their work.
 1. Benchmark VM type (CI session).
 2. The NDA test on dev; the next BFF build and the intake engine update wait for it.
 3. The Office add-ins attachment check, and Regenerate ribbon metadata.
-4. A standing test-data permission on dev for project sessions: asked, not granted. The yes of 2026-12-24 did not cover it.
+4. Turning on the coordinator's "keep sessions moving" duty: it wants the owner's yes in its own session.
 5. The security follow-up items. Details are only in the private folder outside the repo.
 6. Two other sunsets that expired 2026-11-23 (ADR-028:227; `SPAARKE-AUTH-ARCHITECTURE.md:282`): extend or review.
 
