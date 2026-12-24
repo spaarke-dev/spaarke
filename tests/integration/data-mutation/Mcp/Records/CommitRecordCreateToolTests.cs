@@ -474,7 +474,8 @@ public sealed class CommitRecordCreateToolTests
 
         rig.Creates.Should().ContainSingle("a draft is created once, however the presses interleave");
         results.Count(r => !IsError(r)).Should().BeGreaterThanOrEqualTo(1);
-        results.Where(IsError).Should().OnlyContain(r => Code(r) == McpIdempotency.KeyInProgressReasonCode);
+        // Both may succeed: the second press then got the replay. (OnlyContain fails on an empty collection.)
+        results.Where(IsError).Should().NotContain(r => Code(r) != McpIdempotency.KeyInProgressReasonCode);
     }
 
     // ---- fix round 2: the commit's deadline -------------------------------------------------------------------------------------
