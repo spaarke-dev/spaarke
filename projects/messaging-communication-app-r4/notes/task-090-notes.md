@@ -70,3 +70,14 @@ CommunicationMessageActions 1.0.14 and CommunicationConversationPanel 1.18.18 li
 | Notice, send blocked in the browser and answered in the server's format | PASS: warning names the address and the reason, stays after the form refresh |
 | Real reply (owner's go) in the Direct conversation with Test User 1 | PASS: "Reply sent."; message 1bea60f0-1eff-f111-a2cf-002248359bb2, owner Direct team, Test User 1 has Read |
 | Notice from a real server answer | Not seen: needs a Message with no thread and no record; dev has none, and every other screen names a thread |
+
+## Dev check of #4501, 2026-12-24 (BFF build 100, 437893234b)
+
+| Check | Result |
+|---|---|
+| Text file in the Direct conversation with Test User 1 (owner's go), conversation page | PASS: message ccec26a8-9bff-f111-a2cf-002248359bb2, one attachment, owner Direct team; Test User 1 has Read on the message, the attachment row and the document; Jessica Broyles has none; the sender opens the file |
+| The code changed for #4501 | **Not reached.** A message to one person in that conversation goes to the Direct team, and `GrantMessageAttachmentAccessAsync` returns at once for it. The check above would have passed before the fix |
+
+**Why no screen can do it on dev:** the fix applies to a Direct message the Direct team does not own, such as an unfiled send with no thread to two addresses. Every screen names a thread; the matter panel lists only that matter's threads.
+
+**Proposed check (needs the owner's go):** one reply from the Message form addressed to Test User 1 and the owner, with a text file; the thread is removed and the document added to the request in the browser. Only the sender can read such a message. Read the shares on the attachment row and document, not the sender's effective rights: the owner's account already has full rights. The same send shows the #4502 notice from a real server answer.
