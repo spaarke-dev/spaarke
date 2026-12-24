@@ -678,8 +678,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                 DropCompletedRegarding(identityCode);
         }
 
-        // 5. Evaluate. Every rule of the release goes in: the evaluator selects versions and applies scope itself, and the rules of
-        //    blocks and derivations are not all reachable by trigger (the index's lookup is not the evaluator's input).
+        // 5. Evaluate with every rule this Action and these open blocks can reach: the same plan as with the whole release (issue #4435).
         OutcomePlan plan;
         try
         {
@@ -693,7 +692,7 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
                     Regarding = regarding,
                 },
                 Facts = snapshot.Facts,
-                Rules = content.Rules,
+                Rules = index.RulesForAction(action.TypeCode!, openBlocks.Blocks),
                 Calendars = content.Calendars,
                 Parameters = content.Parameters,
 

@@ -1339,7 +1339,32 @@ describe('what the route says it closed', () => {
     expect(button('Next open item')).toBeInTheDocument();
   });
 
-  it('an inquiry that was sent leaves the item open: the bar says so', async () => {
+  it('an inquiry that was sent leaves the item open: the bar, the finish screen and Confirm say so', async () => {
+    const u = user();
+    const { service } = setup([pathBItem]);
+    service.commit.mockResolvedValueOnce(commitResult({ signals: [{ signalId: PATH_B_ID, state: 'InquirySent' }] }));
+    await loaded();
+    await next(u);
+    await screen.findByTestId('step-action-send-budget-inquiry');
+    await fillInquiry(u);
+    await next(u);
+    for (let i = 0; i < 2; i++) await u.click(await screen.findByRole('button', { name: /^skip$/i }));
+    await next(u);
+    await screen.findByTestId('step-confirm');
+    await u.click(button('Record decision'));
+    const bar = await screen.findByTestId('status-bar');
+    expect((service.commit.mock.calls[0][1] as DecisionReview).actions[0]).toMatchObject({
+      code: 'send-budget-inquiry',
+      taken: true,
+    });
+    expect(bar).toHaveAttribute('data-state', 'Open');
+    expect(bar).toHaveTextContent('Inquiry sent, still open');
+    expect(await screen.findByTestId('decision-finish')).toHaveTextContent('The inquiry was sent');
+    await u.click(button('Review decision'));
+    expect(await screen.findByTestId('left-open')).toHaveTextContent('The inquiry was sent');
+  });
+
+  it('an item left open by another action does not say an inquiry was sent (#4478)', async () => {
     const u = user();
     const { service } = setup([thresholdItem]);
     service.commit.mockResolvedValueOnce(commitResult({ signals: [{ signalId: THRESHOLD_ID, state: 'InquirySent' }] }));
@@ -1347,11 +1372,12 @@ describe('what the route says it closed', () => {
     await u.click(button('Record decision'));
     const bar = await screen.findByTestId('status-bar');
     expect(bar).toHaveAttribute('data-state', 'Open');
-    expect(bar).toHaveTextContent('Inquiry sent, still open');
-    // The finish screen says the item stays open, and so does the Confirm step behind Review decision.
-    expect(await screen.findByTestId('decision-finish')).toHaveTextContent(/open/i);
+    expect(bar).toHaveTextContent('Decision recorded, still open');
+    expect(await screen.findByTestId('decision-finish')).toHaveTextContent('This item is still open.');
     await u.click(button('Review decision'));
-    expect(await screen.findByTestId('left-open')).toBeInTheDocument();
+    expect(await screen.findByTestId('left-open')).toHaveTextContent(
+      'The decision was recorded. This item is still open.'
+    );
   });
 
   it('an item recorded here is no longer listed as another open item on the item that named it', async () => {

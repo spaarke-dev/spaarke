@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
@@ -215,6 +216,24 @@ public class OpenBlockHandOffTests
         result.Plan.Should().BeNull();
         result.Code.Should().Be(ActionEvaluationCodes.RightRunUntrusted);
         rig.Rows.OpenBlockReads.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "4435 recalculation: an open block whose rule is in the release but not triggered by the Action is evaluated with its rule, not reported as absent")]
+    public async Task Recalculation_ABlockOfAnUntriggeredRule_IsEvaluatedWithItsRule()
+    {
+        var rig = await RecalcRigAsync();
+        var index = (await rig.Evaluator.LoadReleaseAsync(CancellationToken.None)).Index!;
+        var triggered = index.RulesForAction(ActionPlanEvaluatorTests.Rig.Seed(Right, ActionPlanEvaluator.TrustedPassKey).ActionTypeCode!, []);
+        var rule = index.Content.Rules.First(r => r.Document.RuleType == RuleType.DeadlineFamily && triggered.All(t => t.Document.RuleKey != r.Document.RuleKey)).Document;
+        var createdOn = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        Add(rig.Rows, EngineOpenBlockReaderTests.Member(Guid.NewGuid(), right: Right, ruleKey: rule.RuleKey, version: rule.Version, createdBy: RunRowsFake.AppIdentity, createdOn: createdOn));
+        Add(rig.Rows, OpenMember(Guid.NewGuid(), createdOn: createdOn));
+
+        var result = await rig.EvaluateAsync();
+
+        result.Code.Should().BeNull();
+        var absent = result.Plan!.Diagnostics.Where(d => d.Message.Contains("not in the release", StringComparison.Ordinal)).Select(d => d.RuleKey);
+        absent.Should().Equal([AbsentRule], "the blocks reached the evaluation (the control: the absent rule is reported), and the release's own rule was found");
     }
 
     [Fact(DisplayName = "411c S4 recalculation condition 4 (must-fire): a read fault is a passing code (retried, nothing stored), never an evaluation with none")]

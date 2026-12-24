@@ -53,7 +53,8 @@ name: CI Standalone Checks
 #                                                                 core/engines/tests): the packaging lints, the
 #                                                                 contract catalogues, golden sets and key-term
 #                                                                 columns, and the review engines (#3772).
-#   trivy-fs                Security Scan (Trivy, SARIF)           Per-change Security-tab updates; reports only.
+#   trivy-fs                Security Scan (Trivy, SARIF)           Per-change findings (job summary + artifact);
+#                                                                 reports only.
 #
 # NOT REQUIRED. The master ruleset requires `Router` and `Client lint (type-aware ratchet)`
 # only; nothing here is added to it. A red job here never blocks a merge. That is why no job
@@ -257,6 +258,28 @@ jobs:
       - name: Publish BFF (Release)
         run: dotnet publish src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj -c Release -o ./publish/api --no-restore
 
+      # BFF package size (root CLAUDE.md section 10, .claude/rules/bff-hygiene.md item 4): 55 MB or more
+      # warns (architecture review), 60 MB or more fails. Measured as the zip of the publish
+      # folder, PDBs included, like scripts/Deploy-BffApi.ps1. Added 2026-12-23: until then the
+      # limit was prose only and nothing failed above it. The per-task delta against a fresh
+      # master build stays a task-execute duty; this is the absolute backstop.
+      - name: BFF package size (fail at 60 MB)
+        shell: bash
+        run: |
+          files=$(find ./publish/api -type f | wc -l)
+          (cd ./publish/api && zip -qr "$RUNNER_TEMP/bff-package.zip" .)
+          bytes=$(stat -c %s "$RUNNER_TEMP/bff-package.zip")
+          mb=$(awk "BEGIN { printf \"%.2f\", $bytes / 1048576 }")
+          echo "BFF package: $mb MB zipped, $files files" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$files" -lt 100 ]; then
+            echo "::error::BFF publish has only $files files: the publish is incomplete, so the size means nothing"; exit 1
+          fi
+          if [ "$bytes" -ge $((60 * 1048576)) ]; then
+            echo "::error::BFF package is $mb MB, at or above the 60 MB hard stop. Roll back or extract the addition, or get an ADR-029 amendment approved first (.claude/rules/bff-hygiene.md item 4)."; exit 1
+          elif [ "$bytes" -ge $((55 * 1048576)) ]; then
+            echo "::warning::BFF package is $mb MB, at or above 55 MB: architecture review required (.claude/rules/bff-hygiene.md item 4)."
+          fi
+
       # Master pushes only, so a pull request never carries a promotable build. sdap-ci.yml also
       # uploaded on PRs; deploy-promote.yml's blank `artifact_run_id` now searches master push runs
       # only (branch: master, event: push) and fails loudly when none carries the artifact.
@@ -351,6 +374,7 @@ jobs:
           name: compose-client-jest-results
           path: src/client/shared/Spaarke.Compose.Components/compose-client-jest-results.json
           if-no-files-found: warn
+          retention-days: 7
 
   # --------------------------------------------------------------------------
   # Client typecheck — the type-checking half of sdap-ci.yml's Client Quality job
@@ -503,19 +527,25 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci
+            scripts/common
             tests/scripts
 
+      # Auth-V4-Operator-Script-Gates.Tests.ps1 (#4538): the secret-free gate in scripts/common and source guards
+      # on three operator scripts directly under scripts/ (cone mode includes a parent directory's files). `az` is
+      # replaced by a function; no Azure login, no network. A suite that does not load is counted in
+      # FailedContainersCount, not in FailedCount, so both are checked.
       - name: Pester
         shell: pwsh
         run: |
           Install-Module Pester -MinimumVersion 5.5.0 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -MinimumVersion 5.5.0
-          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1 -Output Detailed -PassThru
-          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
+          $r = Invoke-Pester -Path tests/scripts/Master-Ci-Verdict.Tests.ps1, tests/scripts/Select-BlockingFailures.Tests.ps1, tests/scripts/Unit-Test-Verdict.Tests.ps1, tests/scripts/Auth-V4-Operator-Script-Gates.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.FailedContainersCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
       # an unreadable diff fails closed (#1821). Temp git repos, no network. Also the fix-status column of the
-      # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network.
+      # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network. And the
+      # runner-minutes report (scripts/ci/runner-minutes.py, tests/test_runner_minutes.py): `gh` is faked.
       - name: scripts/ci controls (unittest)
         run: python3 -m unittest discover -s scripts/ci/tests -v
 
@@ -531,6 +561,7 @@ jobs:
   # Set-FeatureRolePrivileges.Tests.ps1 (field-mapping-server-write-path-r1 task 046b) runs scripts/Set-FeatureRolePrivileges.ps1 whole in a child
   # pwsh against a test double of az and Invoke-RestMethod (tests/scripts/Set-FeatureRolePrivileges.Harness.ps1): no network, no token.
   # Check-TaskStatusDrift.Tests.ps1 (ebilling-r1 ISS-047 / iss015): the task-completion drift gate scripts/check-task-status-drift.ps1 and its id grammar, run in a child pwsh over a temp repo; no network.
+  # Test-SignalWriterRoles.Tests.ps1 (field-mapping-server-write-path-r1 #2612) reads the allow-list out of the real guard test, so tests/Spaarke.ArchTests is checked out too.
   # --------------------------------------------------------------------------
   ontology-script-tests:
     needs: start-delay
@@ -548,6 +579,7 @@ jobs:
             scripts
             config
             tests/scripts
+            tests/Spaarke.ArchTests
             src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse
             src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup
 
@@ -556,7 +588,7 @@ jobs:
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Apply-DoLanePolicies.Tests.ps1, tests/scripts/Seed-BillingSystemPolicy.Tests.ps1, tests/scripts/Invoke-OntologyStampBackfill.Tests.ps1, tests/scripts/Deploy-Release.OntologyConfig.Tests.ps1, tests/scripts/Deploy-EbillingInvoiceReviewDetailColumn.Tests.ps1, tests/scripts/Set-FeatureRolePrivileges.Tests.ps1, tests/scripts/Set-BffDecisionRecordReaderRole.Tests.ps1, tests/scripts/Deploy-EbillingRolePrivileges.Tests.ps1, tests/scripts/Deploy-EbillingBillingAdminRole.Tests.ps1, tests/scripts/Check-TaskStatusDrift.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Apply-DoLanePolicies.Tests.ps1, tests/scripts/Seed-BillingSystemPolicy.Tests.ps1, tests/scripts/Invoke-OntologyStampBackfill.Tests.ps1, tests/scripts/Deploy-Release.OntologyConfig.Tests.ps1, tests/scripts/Deploy-EbillingInvoiceReviewDetailColumn.Tests.ps1, tests/scripts/Set-FeatureRolePrivileges.Tests.ps1, tests/scripts/Set-BffDecisionRecordReaderRole.Tests.ps1, tests/scripts/Deploy-EbillingRolePrivileges.Tests.ps1, tests/scripts/Deploy-EbillingBillingAdminRole.Tests.ps1, tests/scripts/Check-TaskStatusDrift.Tests.ps1, tests/scripts/Test-SignalWriterRoles.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -750,16 +782,15 @@ jobs:
         run: python -B -m unittest discover -s tests -v
 
   # --------------------------------------------------------------------------
-  # trivy-fs: the per-change repository-filesystem scan from sdap-ci.yml's Security Scan job,
-  # so the Security tab keeps updating per PR and per master push (settings copied from
-  # docs/archive/workflows/sdap-ci.yml). It REPORTS, it never gates: the findings backlog is
-  # known (nightly-health.yml trivy-fs counts it), so exit-code is 0 and the job fails only
-  # when the scan itself errors. That is also the only case that raises an alert.
+  # trivy-fs: the per-change repository-filesystem scan from sdap-ci.yml's Security Scan job
+  # (settings copied from docs/archive/workflows/sdap-ci.yml). It REPORTS, it never gates: the
+  # findings backlog is known (nightly-health.yml trivy-fs counts it), so exit-code is 0 and no
+  # finding fails the job. It fails when the scan, or keeping its report, errors, and only then
+  # raises an alert.
   #
-  # The SARIF category is the one the legacy job published under, so existing code-scanning
-  # alerts continue as one series and are closed by the next scan instead of going stale.
-  # Uploading needs security-events: write, which fork and Dependabot PRs do not get: the upload
-  # step is continue-on-error and warns, so a missing permission is not a red check.
+  # The findings are listed in the job summary and the SARIF report is kept as a run artifact.
+  # Nothing is sent to the Security tab: code scanning is not available to a private repository
+  # on a personal account (ci-self-hosting-r1 FR-10).
   # --------------------------------------------------------------------------
   trivy-fs:
     needs: start-delay
@@ -767,9 +798,6 @@ jobs:
     name: Trivy filesystem scan (SARIF)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions:
-      contents: read
-      security-events: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -789,18 +817,20 @@ jobs:
           skip-dirs: 'knowledge'
           trivyignores: '.trivyignore'
 
-      - name: Upload Trivy scan results to GitHub Security tab
-        id: upload
-        uses: github/codeql-action/upload-sarif@v4
-        if: always()
-        continue-on-error: true
-        with:
-          sarif_file: 'trivy-results.sarif'
-          category: '.github/workflows/sdap-ci.yml:security-scan'
+      # Reporting only: a table that cannot be built warns and does not change the job's result.
+      - name: Write Trivy findings table to the job summary
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        shell: bash
+        run: |
+          python3 scripts/ci/trivy-sarif-summary.py trivy-results.sarif >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not build the Trivy findings table; the report is in the run artifact."
 
-      - name: Warn when the upload failed
-        if: always() && steps.upload.outcome == 'failure'
-        run: echo "::warning::Trivy SARIF upload failed (fork and Dependabot PRs cannot write security-events). The scan itself ran."
+      - name: Keep Trivy SARIF as a run artifact
+        uses: actions/upload-artifact@v6
+        if: always() && hashFiles('trivy-results.sarif') != ''
+        with:
+          name: trivy-fs-results
+          path: trivy-results.sarif
+          retention-days: 7
 
   # --------------------------------------------------------------------------
   # One table of every job's result, so a PR shows what failed without opening each job.
@@ -880,7 +910,7 @@ jobs:
             job: agent-guard-tests
           - check: ci-standalone/accelerator-tests
             job: accelerator-tests
-          # Alerts only when the SCAN errors (the job is red); findings never turn it red.
+          # Alerts only when the job is red (the scan or keeping its report errored); findings never turn it red.
           - check: ci-standalone/trivy-fs
             job: trivy-fs
     steps:

@@ -9,16 +9,15 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.Tokens;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
-using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Ai;
-using Sprk.Bff.Api.Tests.Api.Mcp.Briefing;
-using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
 using Sprk.Bff.Api.Api.Events.Dtos;
 using Sprk.Bff.Api.Api.Mcp;
+using Sprk.Bff.Api.Api.Mcp.LegalOperations.Agreements;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Analysis;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Decisions;
 using Sprk.Bff.Api.Api.Mcp.LegalOperations.Documents;
@@ -36,11 +35,14 @@ using Sprk.Bff.Api.Services.Ai.Narrators;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Tests.Api.Mcp;
+using Sprk.Bff.Api.Tests.Api.Mcp.Briefing;
 using Sprk.Bff.Api.Tests.Api.Mcp.Documents;
 using Sprk.Bff.Api.Tests.Api.Mcp.Playbooks;
+using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
 using Sprk.Bff.Api.Tests.Api.Mcp.Search;
 using Sprk.Bff.Api.Tests.Api.Mcp.Tasks;
 using Sprk.Bff.Api.Tests.Auth.Events;
+using AgentProfileCompiler = Sprk.Bff.Api.Services.Ai.AgentProfiles.AgentProfileCompiler;
 using ApiCreateEventRequest = Sprk.Bff.Api.Api.Events.Dtos.CreateEventRequest;
 
 namespace Sprk.Bff.Api.Tests.Regression.Mcp;
@@ -389,6 +391,74 @@ internal static class McpSizeMeasurement
             RecordTopicReadState.Fresh, Enumerable.Range(0, RecordTopicReader.MaxTldrPoints).Select(_ => new string('語', RecordTopicReader.TldrPointMaxChars)).ToArray(), new string('語', 2000), now, CanGenerate: true);
         add("spaarke_get_matter_summary", "fresh: the reader's maximum (3 TL;DR points of 500 + a 2,000-character summary, all non-ASCII)", GetMatterSummaryTool.ResultOfFresh(summaryRead), string.Empty);
         add("spaarke_get_matter_summary", "in flight: worst-case run view with the stale summary", GetMatterSummaryTool.RunResult(summaryRead, worst with { Phase = PlaybookRunPhase.Running }, Env + "/" + new string('a', 2_000), inFlight: true), string.Empty);
+
+        // specialist-legal-agents-contracts-r2 task 020: the general contract review's start (a 2,000-character link, a 200-character type and side) and its
+        // status (the positions ceiling the profile compiler enforces for one type, topic ids at the agent-positions schema's longest, non-ASCII outcome
+        // text the model could not make it say). The count is the compiler's constant, so the measured worst case moves with the ceiling.
+        const int maxPositions = AgentProfileCompiler.MaxPositionsPerType;
+        add(
+            "spaarke_review_agreement", "worst-case start (2,000-character link)",
+            ReviewAgreementTool.ResultOf(
+                new ReviewAgreementTool.RetryEntry(
+                    Guid.NewGuid(), "spk-rv-" + Guid.NewGuid().ToString("N"), "SPK-C-ZZZZ", "⟨SPK·C·ZZZZ⟩", "licensing", "licensor", Env + "/" + new string('a', 2_000), "fp"),
+                replayed: true),
+            string.Empty);
+        add(
+            "spaarke_get_agreement_review", $"completed: {maxPositions} positions (the compiler's ceiling), longest topic ids",
+            GetAgreementReviewTool.StatusResult(new ContractReviewView
+            {
+                RunId = Guid.NewGuid(),
+                ReviewId = "spk-rv-" + Guid.NewGuid().ToString("N"),
+                RouteCode = "SPK-C-ZZZZ",
+                RouteCodeDisplay = "⟨SPK·C·ZZZZ⟩",
+                ContractType = "licensing",
+                Side = "licensor",
+                State = ContractReviewState.Completed,
+                Outcomes = Enumerable.Range(0, maxPositions)
+                    .Select(i => new ContractReviewPositionOutcome("lic." + new string('t', 60) + i.ToString("D3"), AgreementPositionOutcomeCodes.MeetsClauseAbsent))
+                    .ToList(),
+            }),
+            string.Empty);
+
+        // specialist-legal-agents-contracts-r2 task 021: the redline summary's start (the same body as the review's) and its status read at the
+        // facade's own ceilings (AgreementRedlineLimits: the most substantive changes, every member at its longest: the clause at 6 bytes a character (the default
+        // encoder's worst), the summary at its wire-byte bound, the topic at the longest id the store holds, the most format-only changes listed). The counts are
+        // the constants, so the measured worst case moves with them.
+        add(
+            "spaarke_summarize_redline", "worst-case start (2,000-character link)",
+            SummarizeRedlineTool.ResultOf(
+                new SummarizeRedlineTool.RetryEntry(
+                    Guid.NewGuid(), "spk-rv-" + Guid.NewGuid().ToString("N"), "SPK-C-ZZZZ", "⟨SPK·C·ZZZZ⟩", "licensing", "licensor", Env + "/" + new string('a', 2_000), "fp"),
+                replayed: true),
+            string.Empty);
+        add(
+            "spaarke_get_agreement_review",
+            $"completed redline summary: {AgreementRedlineLimits.MaxSubstantiveChanges} changes, {AgreementRedlineLimits.MaxFormatOnlyListed} format-only changes and every reader warning code, every member at its longest (non-ASCII text)",
+            GetAgreementReviewTool.StatusResult(new ContractReviewView
+            {
+                RunId = Guid.NewGuid(),
+                ReviewId = "spk-rv-" + Guid.NewGuid().ToString("N"),
+                RouteCode = "SPK-C-ZZZZ",
+                RouteCodeDisplay = "⟨SPK·C·ZZZZ⟩",
+                ContractType = "licensing",
+                Side = "licensor",
+                State = ContractReviewState.Completed,
+                Function = ContractReviewFunction.RedlineSummary,
+                Redline = new ContractRedlineView
+                {
+                    Items = Enumerable.Range(1, AgreementRedlineLimits.MaxSubstantiveChanges)
+                        .Select(i => new ContractRedlineItem(
+                            "c" + (1_000_000 + i), new string('語', AgreementRedlineLimits.MaxClauseChars), "lic." + new string('t', AgreementRedlineLimits.MaxTopicChars - 4),
+                            AgreementRedlineRatings.NoPosition, new string('語', AgreementRedlineLimits.MaxSummaryJsonBytes / 6)))
+                        .ToList(),
+                    FormatOnlyCount = 4_000,
+                    FormatOnly = Enumerable.Range(1, AgreementRedlineLimits.MaxFormatOnlyListed)
+                        .Select(i => new ContractRedlineFormatOnlyChange("c" + (2_000_000 + i), new string('語', AgreementRedlineLimits.MaxClauseChars)))
+                        .ToList(),
+                    Warnings = AgreementRedlineWarnings.All,
+                },
+            }),
+            string.Empty);
     }
 
     // ---- briefing: the real Program host, the composite answering a worst-case briefing --------------------------------------

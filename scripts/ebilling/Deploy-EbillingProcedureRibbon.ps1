@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-    ebilling-r1 task 196: adds the "Manage in Procedures page" form command on sprk_procedure, which opens the Procedures page on that procedure.
+    ebilling-r1 task 196: adds the "Manage in Procedures page" form command on sprk_procedure (or, with -Table, sprk_procedureversion), which opens the Procedures page on that procedure.
     DRY RUN by default (zero writes); -Apply imports; -Verify checks.
 
 .DESCRIPTION
@@ -9,9 +9,11 @@
     Procedure form. It calls
     Spaarke.ApExport.Ribbon.openProceduresPage in the web resource sprk_/scripts/apexport_ribbon.js, so that web resource must be on the environment
     first: the dry run and -Apply refuse while the live copy has no openProceduresPage, and while sprk_procedurespage is not on the environment.
+    -Table sprk_procedureversion does the same for the Procedure Version form (step 6): its command calls openProceduresPageFromVersion, which opens
+    the page on the version's procedure; its shell is ProcedureVersionRibbons, and its checked-in diff also holds the three Assign hides (task 051).
 
     WHAT. The checked-in source of truth is src/dataverse/solutions/SpaarkeMaster/Entities/sprk_procedure/RibbonDiff.xml (one CustomAction, one
-    command, one display rule, two labels; no hides). This script packs it into the dedicated ribbon-only solution ProcedureRibbons (the shell
+    command, one display rule, two labels, and the hides of the platform New buttons: the form is locked, so a new record could not be filled in there). This script packs it into the dedicated ribbon-only solution ProcedureRibbons (the shell
     infrastructure/dataverse/ribbon/ProcedureRibbons holds the sprk_procedure root component with behavior 2 = no subcomponents; the RibbonDiff.xml
     is copied in at pack time, so there is one copy). The import REPLACES the table's RibbonDiffXml, so the dry run REFUSES (exit 2) while dev's
     stored ribbon for the table holds anything the checked-in diff does not contain, or holds a different definition of one of its ids. Scoped
@@ -25,21 +27,25 @@
                  (component types, pending collateral on the entity; read-only) and prints the PublishXml ParameterXml.
       -Apply     The same checks, then pac solution import --environment <url> (no publish), then the scoped PublishXml, then the -Verify check with
                  a bounded retry (the effective ribbon lags the publish by up to about 75 s).
-      -Verify    Read-only. Exit 0 when the effective ribbon has the Manage in Procedures page button AND its command calls openProceduresPage in apexport_ribbon.js,
+      -Verify    Read-only. Exit 0 when the effective ribbon has the Manage in Procedures page button, its command calls openProceduresPage in apexport_ribbon.js,
+                 its display rule is the checked-in one and the platform buttons the diff hides are gone,
                  exit 1 otherwise.
 
-    OPERATOR-RUN ONLY for -Apply (the main session; a live write, on the owner's typed go plus uac-r2 notices before and after). Needs pac CLI and
+    OPERATOR-RUN ONLY for -Apply: the release coordinator session (docs/procedures/release-coordination.md). Needs pac CLI and
     the operator's own az CLI identity. No secrets.
 
 .EXAMPLE
     pwsh -File scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1
     pwsh -File scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Apply
     pwsh -File scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Verify
+    pwsh -File scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table sprk_procedureversion
 #>
 
 [CmdletBinding()]
 param(
     [string]$EnvironmentUrl = 'https://spaarkedev1.crm.dynamics.com',
+    [ValidateSet('sprk_procedure', 'sprk_procedureversion')]
+    [string]$Table = 'sprk_procedure',
     [switch]$Apply,
     [switch]$Verify
 )
@@ -49,16 +55,21 @@ $repo = Join-Path $PSScriptRoot '..' '..'
 . (Join-Path $repo 'scripts' 'lib' 'Publish-SolutionComponents.ps1')
 if ($Apply -and $Verify) { throw '-Apply and -Verify are separate modes (-Apply verifies itself).' }
 $BaseUrl = $EnvironmentUrl.TrimEnd('/')
-$Table = 'sprk_procedure'
-$SolutionName = 'ProcedureRibbons'
+# One entry per form that carries the command: its ribbon-only shell and the function its command calls.
+$Targets = @{
+    sprk_procedure        = @{ Solution = 'ProcedureRibbons'; Function = 'openProceduresPage' }
+    sprk_procedureversion = @{ Solution = 'ProcedureVersionRibbons'; Function = 'openProceduresPageFromVersion' }
+}
+$SolutionName = $Targets[$Table].Solution
+$FunctionShort = $Targets[$Table].Function
 $ShellFolder = Join-Path $repo 'infrastructure' 'dataverse' 'ribbon' $SolutionName
 $SourceDiff = Join-Path $repo 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' $Table 'RibbonDiff.xml'
 
-$ButtonId = 'sprk.sprk_procedure.Form.ManageProcedures.Button'
-$CommandId = 'sprk.sprk_procedure.Form.ManageProcedures.Command'
-$TargetGroup = 'Mscrm.Form.sprk_procedure.MainTab.Actions.Controls'
+$ButtonId = "sprk.$Table.Form.ManageProcedures.Button"
+$CommandId = "sprk.$Table.Form.ManageProcedures.Command"
+$TargetGroup = "Mscrm.Form.$Table.MainTab.Actions.Controls"
 $Library = 'sprk_/scripts/apexport_ribbon.js'
-$FunctionName = 'Spaarke.ApExport.Ribbon.openProceduresPage'
+$FunctionName = "Spaarke.ApExport.Ribbon.$FunctionShort"
 $Icon = 'sprk_/icons/cmd/document-viewer.svg'
 $Page = 'sprk_procedurespage'
 
@@ -83,12 +94,34 @@ if (-not $sourceFn -or $sourceFn.GetAttribute('FunctionName') -ne $FunctionName 
     throw "$SourceDiff command $CommandId does not call $FunctionName in $Library."
 }
 
-# The button is in the effective ribbon and its command calls the function in the library. An empty or wrong payload never passes.
+# Canonical form: attributes sorted, whitespace-only text dropped, so formatting and attribute order never count as a difference.
+function ConvertTo-Canonical([System.Xml.XmlNode]$Node) {
+    if ($Node.NodeType -eq [System.Xml.XmlNodeType]::Text) { return [System.Security.SecurityElement]::Escape($Node.Value.Trim()) }
+    if ($Node.NodeType -ne [System.Xml.XmlNodeType]::Element) { return '' }
+    $attrs = @($Node.Attributes | Where-Object { $_.Name -notlike 'xmlns*' } | Sort-Object Name | ForEach-Object { "$($_.Name)=`"$($_.Value)`"" }) -join ' '
+    $kids = @($Node.ChildNodes | ForEach-Object { ConvertTo-Canonical $_ }) -join ''
+    "<$($Node.LocalName) $attrs>$kids</$($Node.LocalName)>"
+}
+# What the checked-in diff owns beside the button: the display rule (which form states show it) and the platform buttons it hides.
+$RuleId = "sprk.$Table.FormExisting.DisplayRule"
+$sourceRule = $diffXml.SelectSingleNode("//RuleDefinitions/DisplayRules/DisplayRule[@Id='$RuleId']")
+if (-not $sourceRule) { throw "$SourceDiff has no display rule $RuleId." }
+$HiddenIds = @($diffXml.SelectNodes('//CustomActions/HideCustomAction') | ForEach-Object { $_.GetAttribute('Location') })
+# Our own earlier definitions of an id, which an import may replace. State="Existing" (first release, 2026-12-23) is false on a form the user can
+# only read, so nobody saw the button on a version.
+$Superseded = @{ $RuleId = @("<DisplayRule Id=`"$RuleId`"><FormStateRule State=`"Existing`"></FormStateRule></DisplayRule>") }
+
+# The button is in the effective ribbon, its command calls the function in the library, its display rule is the checked-in one, and every platform
+# button the diff hides is gone. An empty or wrong payload never passes.
 function Test-Applied([xml]$Ribbon) {
     if (-not $Ribbon.SelectSingleNode("//*[@Id='$ButtonId']")) { return "button $ButtonId not in the effective ribbon" }
     $fn = $Ribbon.SelectSingleNode("//CommandDefinition[@Id='$CommandId']//JavaScriptFunction")
     if (-not $fn) { return "command $CommandId not in the effective ribbon" }
     if ($fn.GetAttribute('FunctionName') -ne $FunctionName -or $fn.GetAttribute('Library') -notlike "*$Library") { return "command $CommandId calls $($fn.GetAttribute('FunctionName')) in $($fn.GetAttribute('Library'))" }
+    $rule = $Ribbon.SelectSingleNode("//RuleDefinitions/DisplayRules/DisplayRule[@Id='$RuleId']")
+    if (-not $rule -or (ConvertTo-Canonical $rule) -ne (ConvertTo-Canonical $sourceRule)) { return "display rule $RuleId in the effective ribbon is not the checked-in one" }
+    $shown = @($HiddenIds | Where-Object { $Ribbon.SelectSingleNode("//Button[@Id='$_']") })
+    if ($shown.Count -gt 0) { return "still in the effective ribbon, though the checked-in diff hides it: $($shown -join ', ')" }
     $null
 }
 
@@ -111,11 +144,11 @@ function Get-WebResource([string]$Name) {
 }
 $lib = Get-WebResource $Library
 $libText = if ($lib -and $lib.content) { [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($lib.content)) } else { '' }
-if ($libText -notmatch '\bopenProceduresPage\b') {
-    Write-Host "REFUSED: the web resource $Library on $BaseUrl does not define openProceduresPage (modified $($lib.modifiedon)). Deploy it from master first (via uac-r2: sprk_/scripts/apexport_ribbon.js, web resource id a20517ef-dd2a-4461-822b-f80c1d735e69), then run this again. Nothing was changed." -ForegroundColor Red
+if ($libText -notmatch "\b$FunctionShort\b") {
+    Write-Host "REFUSED: the web resource $Library on $BaseUrl does not define $FunctionShort (modified $($lib.modifiedon)). Deploy it from master first (through the release coordinator: sprk_/scripts/apexport_ribbon.js, web resource id a20517ef-dd2a-4461-822b-f80c1d735e69), then run this again. Nothing was changed." -ForegroundColor Red
     exit 2
 }
-Write-Host "Web resource ${Library}: defines openProceduresPage (modified $($lib.modifiedon))."
+Write-Host "Web resource ${Library}: defines ${FunctionShort} (modified $($lib.modifiedon))."
 if (-not (Get-WebResource $Icon)) {
     Write-Host "REFUSED: the icon web resource $Icon is not on $BaseUrl. Nothing was changed." -ForegroundColor Red
     exit 2
@@ -123,7 +156,7 @@ if (-not (Get-WebResource $Icon)) {
 
 # The page the button opens must be on the environment, so the button never opens nothing.
 if (-not (Get-WebResource $Page)) {
-    Write-Host "REFUSED: the Procedures page web resource $Page is not on $BaseUrl, so the button would open nothing. Deploy the page first (via uac-r2). Nothing was changed." -ForegroundColor Red
+    Write-Host "REFUSED: the Procedures page web resource $Page is not on $BaseUrl, so the button would open nothing. Deploy the page first (through the release coordinator). Nothing was changed." -ForegroundColor Red
     exit 2
 }
 Write-Host "Web resource ${Page}: on the environment."
@@ -153,14 +186,6 @@ $ribbon.Save((Join-Path $rollbackDir "$Table-effective-ribbon.xml"))
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $rollbackDir "$Table-stored-ribbon.json") -Encoding utf8
 Write-Host "Rollback copy of dev's ribbon for ${Table}: $rollbackDir (effective ribbon XML + stored diff, command and rule rows)."
 
-# Canonical form: attributes sorted, whitespace-only text dropped, so formatting and attribute order never count as a difference.
-function ConvertTo-Canonical([System.Xml.XmlNode]$Node) {
-    if ($Node.NodeType -eq [System.Xml.XmlNodeType]::Text) { return [System.Security.SecurityElement]::Escape($Node.Value.Trim()) }
-    if ($Node.NodeType -ne [System.Xml.XmlNodeType]::Element) { return '' }
-    $attrs = @($Node.Attributes | Where-Object { $_.Name -notlike 'xmlns*' } | Sort-Object Name | ForEach-Object { "$($_.Name)=`"$($_.Value)`"" }) -join ' '
-    $kids = @($Node.ChildNodes | ForEach-Object { ConvertTo-Canonical $_ }) -join ''
-    "<$($Node.LocalName) $attrs>$kids</$($Node.LocalName)>"
-}
 # The DEFINITION of an id, never a reference to it (a command names its rules by Id too).
 function Find-SourceNode([string]$Id, [string]$Kind) {
     switch ($Kind) {
@@ -172,7 +197,7 @@ function Find-SourceNode([string]$Id, [string]$Kind) {
 $drift = @()
 foreach ($d in $storedDiffs) { $s = Find-SourceNode $d.diffid 'diff'; if ($s) { [xml]$x = $d.rdx; if ((ConvertTo-Canonical $x.DocumentElement) -ne (ConvertTo-Canonical $s)) { $drift += "ribbondiff $($d.diffid)" } } }
 foreach ($c in $storedCommands) { $s = Find-SourceNode $c.command 'command'; if (-not $s) { $drift += "command $($c.command) (not in the checked-in diff)" } else { [xml]$x = $c.commanddefinition; if ((ConvertTo-Canonical $x.DocumentElement) -ne (ConvertTo-Canonical $s)) { $drift += "command $($c.command)" } } }
-foreach ($r in $storedRules) { $s = Find-SourceNode $r.ruleid 'rule'; if (-not $s) { $drift += "rule $($r.ruleid) (not in the checked-in diff)" } else { [xml]$x = $r.ruledefinition; if ((ConvertTo-Canonical $x.DocumentElement) -ne (ConvertTo-Canonical $s)) { $drift += "rule $($r.ruleid)" } } }
+foreach ($r in $storedRules) { $s = Find-SourceNode $r.ruleid 'rule'; if (-not $s) { $drift += "rule $($r.ruleid) (not in the checked-in diff)" } else { [xml]$x = $r.ruledefinition; $stored = ConvertTo-Canonical $x.DocumentElement; if ($stored -ne (ConvertTo-Canonical $s) -and $Superseded[$r.ruleid] -notcontains $stored) { $drift += "rule $($r.ruleid)" } } }
 Write-Host "Stored definitions compared by content: $($storedDiffs.Count) diff rows, $($storedCommands.Count) commands, $($storedRules.Count) rules; differing from the checked-in diff: $($drift.Count)"
 if ($drift.Count -gt 0) {
     Write-Host "REFUSED: dev's stored ribbon for $Table differs from the checked-in diff, and the import would replace it: $($drift -join '; '). Merge dev's version into $SourceDiff first (the rollback copy has it). Nothing was changed." -ForegroundColor Red
@@ -206,7 +231,7 @@ Write-Host "Packed: $zip"
 $context = Get-DataverseApiContext -EnvironmentUrl $BaseUrl
 if (-not $Apply) {
     # Read-only: the component-type check and the pending-collateral check the import would run, and the publish it would send.
-    $info = Invoke-ImportPreflight -Context $context -ZipPath $zip -SolutionUniqueName $SolutionName -RerunCommand "pwsh scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Apply"
+    $info = Invoke-ImportPreflight -Context $context -ZipPath $zip -SolutionUniqueName $SolutionName -RerunCommand "pwsh scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table $Table -Apply"
     Write-Host "Zip: unique name $($info.UniqueName); root entities: $($info.RootEntities -join ', '); fully owned entities: $(@($info.FullEntities).Count); unknown parts: $(@($info.UnknownParts).Count)"
     Write-Host "PublishXml ParameterXml that -Apply would send (scoped to this entity, never a tenant-wide publish):"
     Write-Host (New-PublishParameterXml -Entities $info.RootEntities)

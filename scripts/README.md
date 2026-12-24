@@ -320,7 +320,7 @@ is always refused). AI seed data, chart definitions, SPE upload, AI Search index
 
 **Creates:**
 - `spaarke-bff-api-prod` — BFF API with Graph + Dynamics CRM delegated permissions (this app registration is also the single Dataverse Application User)
-- Key Vault secrets: TenantId, BFF-API-ClientId, BFF-API-Audience — **and, unless you pass `-SkipClientSecret`, a 24-month `BFF-API-ClientSecret`**
+- Key Vault secrets: TenantId, BFF-API-ClientId, BFF-API-Audience. **No client secret** (see the note below)
 
 **SPE topology mode** (added 2026-08-30, task 213.4; trimmed by task 227a — creates the Model 1 container-type OWNING app-reg per [SPAARKE-SPE-CONTAINER-TYPE-TOPOLOGY.md §3A](../docs/architecture/SPAARKE-SPE-CONTAINER-TYPE-TOPOLOGY.md#3A)). Per-customer BFF app-regs are created by H3 (`spaarke-bff-api-{customerId}`) and granted container-type access by H8 — there is no shared-tier BFF app (D-12/D-13):
 
@@ -339,16 +339,11 @@ Topology-mode behavior (idempotent; safe to re-run):
 - Not combinable with `-CreateFederatedCredential` / `-FicOnly` / `-AllowClientSecretMint` (throws with actionable message).
 - Bypasses the default `spaarke-bff-api-prod` flow (implicit `-SkipBffApi`) + Key Vault pre-flight.
 
-> 🔴 **Pass `-SkipClientSecret` for any new registration (2026-08-24, `spaarke-auth-v4-dataverse-MI` task 033).**
-> The BFF identity is **secret-free** per ADR-028 **A4**: it authenticates as a confidential client using a
-> federated credential issued to its user-assigned managed identity. `BFF-API-ClientSecret` and its lowercase
-> duplicate were deleted from Key Vault on 2026-08-24.
->
-> Without the switch, COMBINED mode (`-CreateFederatedCredential` **without** `-FicOnly`) still mints a client
-> secret unconditionally — which would re-introduce a per-customer secret on every onboarding. ADR-028 exception
-> **E-3** is transitional and explicitly *does not license expansion*. The switch is **opt-in, not the default**,
-> because flipping the default would silently change behaviour for every existing caller of an identity-provisioning
-> script (notably `customer-provisioning-orchestration-r1` Wave G-3).
+> 🔴 **No client secret is created by default.** The BFF identity is **secret-free** per ADR-028 **A4**: it authenticates with a
+> federated credential issued to its user-assigned managed identity. Leaving the switches out, or passing `-SkipClientSecret`,
+> both skip the secret. Only `-AllowClientSecretMint -MintReason '<why>'` creates one, and that is only for an older environment
+> that has not moved to the federated credential, **never for a new environment**
+> ([deployment guide §6.0](../docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#60-what-a-new-environment-contains-and-does-not-contain)).
 >
 > Provision the credential instead:
 > `-CreateFederatedCredential -UamiResourceId <resourceId>` — subject is the UAMI's **principalId**, *not* its
@@ -427,7 +422,7 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 > managed-identity federated credential cannot be exercised from a workstation (no route to IMDS). To verify the
 > live credential, look for `Ordered credential selection active: ManagedIdentityFederated.` in the app's startup
 > logs. The suite also now asserts the **inverse**: `BFF-API-ClientSecret` must stay **absent** from Key Vault —
-> a re-appearance means a provisioning run without `-SkipClientSecret`.
+> a re-appearance means a provisioning run with `-AllowClientSecretMint`.
 
 ---
 

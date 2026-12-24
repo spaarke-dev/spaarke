@@ -127,11 +127,11 @@ Usage: `<tags>bff-api, refactoring, services</tags>` · `<tags>pcf, react, front
 | `auth`, `oauth`, `authorization` | `.claude/constraints/auth.md` | `.claude/patterns/auth/spaarke-sso-binding.md` (canonical v2), `.claude/patterns/auth/obo-flow.md`, `.claude/patterns/auth/oauth-scopes.md` | `.claude/adr/ADR-028-spaarke-auth-architecture.md`, `docs/guides/auth-deployment-setup.md` |
 | `cache`, `redis`, `caching` | `.claude/constraints/data.md` | `.claude/patterns/caching/distributed-cache.md` | — |
 | `ai`, `azure-openai`, `document-intelligence` | `.claude/constraints/ai.md` | `.claude/patterns/ai/streaming-endpoints.md` | — |
-| `deploy` | — | — | `.claude/skills/dataverse-deploy/SKILL.md`, `docs/guides/PCF-DEPLOYMENT-GUIDE.md` |
+| `deploy` | — | — | the deploy skill for the surface: `pcf-deploy` (PCF), `code-page-deploy`, `bff-deploy`, `dataverse-deploy` (solutions, web resources) |
 | `testing`, `unit-test`, `integration-test` | `.claude/constraints/testing.md` | `.claude/patterns/testing/unit-test-structure.md`, `.claude/patterns/testing/mocking-patterns.md` | — |
 | `worker`, `job`, `background` | `.claude/constraints/jobs.md` | `.claude/patterns/api/background-workers.md` (queue), `.claude/patterns/api/scheduled-jobs.md` (schedule) | `.claude/adr/ADR-052-workload-placement.md` (where it runs) |
 
-**PCF tasks MUST reference `docs/guides/PCF-DEPLOYMENT-GUIDE.md`.** It holds the mandatory version bump: every location in the `pcf-deploy` skill's version table, plus the footer version. Skipping it ships stale deployments.
+**PCF tasks that deploy reference the `pcf-deploy` skill**, the only PCF build and deploy procedure (it holds the mandatory version bump). `docs/guides/PCF-DEPLOYMENT-GUIDE.md` is reference material for the files it touches.
 
 ```
 FOR each task:
@@ -178,7 +178,7 @@ The value is a documented hint, not an inference: `task-execute` may override it
 
 ### Step 3.5.5b: Assign Execution Model Tier + Effort (REQUIRED)
 
-**Model strategy (binding):** planning (`design-to-spec`, `project-pipeline` Steps 0–3) runs on the top tier (Opus / Fable); task **execution defaults to Sonnet 5**. Flag only the minority of tasks that genuinely need top-tier reasoning back up via `<model-tier>`, and set an explicit `<effort>` on every task.
+**Model strategy (binding):** planning (`design-to-spec`, `project-pipeline` Steps 0–3) runs on the top tier (Opus / Fable); task **execution defaults to Sonnet**. Flag only the minority of tasks that genuinely need top-tier reasoning back up via `<model-tier>`, and set an explicit `<effort>` on every task.
 
 ```
 MODEL TIER = opus (or fable) IF ANY:
@@ -198,7 +198,7 @@ More reason examples (rigor and tier): examples/examples.md Example 6.
 
 `project-pipeline` Step 5 dispatches each task's agent with model = `<model-tier>`; `task-execute` declares the tier and escalates if the session model is lower. This keeps the expensive tier on the tasks that need it.
 
-**Effort rubric (REQUIRED — `<effort>` on every task).** Sonnet 5 respects effort strictly. Route on how hard the *reasoning* is, given a complete spec. Blanket `xhigh` is not free — at `xhigh` Sonnet cost approaches Opus.
+**Effort rubric (REQUIRED — `<effort>` on every task).** Sonnet respects effort strictly. Route on how hard the *reasoning* is, given a complete spec. Blanket `xhigh` is not free — at `xhigh` Sonnet cost approaches Opus.
 
 ```
 EFFORT = xhigh  (sonnet tasks) for brownfield debugging / root-cause / race-condition work, or a complex
@@ -210,17 +210,17 @@ Cost guardrail: a sonnet task that needs sustained xhigh probably belongs on <mo
 ADD to <metadata>:  <effort>{low | medium | high | xhigh}</effort>
 ```
 
-**Authoring for literal execution (EVERY task, all tiers).** Sonnet 5 follows instructions literally and does not infer unstated intent; under-specified tasks degrade it more than Opus. Author each POML so a literal executor cannot go wrong:
+**Authoring for literal execution (EVERY task, all tiers).** Sonnet follows instructions literally and does not infer unstated intent; under-specified tasks degrade it more than Opus. Author each POML so a literal executor cannot go wrong:
 
 - **Explicit scope everywhere.** Name the **exact files** to touch (not "the follow-on components"); **point at the canonical reference implementation to copy** (e.g. `workAssignmentService.ts`) instead of describing it; state the **exact contract** (e.g. the ADR-024 resolver's 5 fields + mutual exclusion). A `<constraint>` without a scope clause is a defect — write "Every endpoint added or modified in this task applies `DocumentAuthFilter`", not "use endpoint filters for auth".
 - **Acceptance criteria are a CLOSED SET.** The executor treats every `<criterion>` as mandatory and anything unlisted as out of scope. Make them exhaustive, not illustrative — include the negative and authorization cases (the 401, the empty input, the unauthorized user), not only the happy path.
-- **"Above and beyond" must be requested.** If a task should include opportunistic improvements (e.g. "also fix adjacent lint violations in touched files"), say so. Do NOT add anti-laziness scaffolding ("be exhaustive", "double-check everything"); Sonnet 5 over-triggers on it and burns effort on ritual verification.
+- **"Above and beyond" must be requested.** If a task should include opportunistic improvements (e.g. "also fix adjacent lint violations in touched files"), say so. Do NOT add anti-laziness scaffolding ("be exhaustive", "double-check everything"); Sonnet over-triggers on it and burns effort on ritual verification.
 - **Test-scope clause.** For any task that adds or modifies tests, state in `<acceptance-criteria>` which behaviours and edge cases are in scope for test coverage, as intent: *"Cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes."* Without it, "write tests" is an open instruction inside a closed contract, and the result is padding (near-identical happy-path variants that each pass ADR-038 §7 yet verify nothing new). It also gives `/test-diet` something to check a MAINTAIN classification against. **Do NOT state a numeric test count** — a number invites satisfying the number.
 - **Seeding proofs only where a silent test would be dangerous.** A seeding proof breaks a guard, confirms the named test fails, then restores the code. **Request one** for a guard whose failure would be a security, tenant-isolation, fail-open or data-loss outcome, and for an architecture/guard test whose only purpose is catching a regression — one seed per guard, not per branch. **Don't** request one for minor branches, UI behaviour or happy paths (known-limit class K3, `task-execute` Step 9.5). Why: by 2026-10, 62 of `unified-access-control-r2`'s 167 POMLs asked for seeds, each a break-run-restore-rerun cycle on a suite 6.5× larger than in March; applied to every branch, the cost outran the protection.
 - **Task size.** A task is one reviewable change; target ≤ 15 KB of POML. Above ~25 KB, split it or move background prose into a design/notes file referenced by path — `<context>` points at files, it does not restate them. **Don't write fix-round history into the POML**: round results go in the task's notes file; new scope becomes a new task. Why: POMLs grew from 2–5 KB to 10–28 KB on average (up to 156 KB), mostly restated `<context>` and `<constraints>`, all reloaded at Step 1 of every execution and fix round.
 - **Step mode and escalation triggers** (Step 3.5.5c) are the other two literal-execution levers — set them deliberately per task.
 - **Frontend tasks need concrete visual direction** (Step 3.65). "Clean and modern" is not a spec.
-- **Knowledge curation.** The 1M context window is headroom for genuinely cross-cutting tasks, not licence to load the full ADR corpus. Load what the task needs via Step 3.4; reference the rest by path (the Sonnet-5 tokenizer yields ~30% more tokens for the same text).
+- **Knowledge curation.** The 1M context window is headroom for genuinely cross-cutting tasks, not licence to load the full ADR corpus. Load what the task needs via Step 3.4; reference the rest by path (the current Sonnet tokenizer yields ~30% more tokens for the same text).
 
 ### Step 3.5.5c: Choose Step Mode + Escalation Triggers (REQUIRED)
 
@@ -288,7 +288,7 @@ Place deployment tasks at the END of each phase (after implementation + tests), 
 
 Applies to every task tagged `pcf`, `frontend`, `fluent-ui` or `e2e-test`.
 
-**Concrete visual direction (MUST).** Sonnet 5 settles into a fixed default house style on open-ended frontend briefs, and generic adjustments ("cleaner", "more modern") only shift it to a *different* fixed palette. Anchor the look via ONE of: a `<knowledge><patterns>` reference to an existing Fluent v9 component to mirror, an explicit spec (tokens/spacing/layout), or a referenced design artifact. If the plan gives only "clean and modern", add a concrete anchor from an existing component (e.g. mirror `RecordHeaderShell`) or flag the task as needing design input.
+**Concrete visual direction (MUST).** Sonnet settles into a fixed default house style on open-ended frontend briefs, and generic adjustments ("cleaner", "more modern") only shift it to a *different* fixed palette. Anchor the look via ONE of: a `<knowledge><patterns>` reference to an existing Fluent v9 component to mirror, an explicit spec (tokens/spacing/layout), or a referenced design artifact. If the plan gives only "clean and modern", add a concrete anchor from an existing component (e.g. mirror `RecordHeaderShell`) or flag the task as needing design input.
 
 **`<ui-tests>` section (MUST).** Tests specific to the component being built; a console-error check for every PCF control; an ADR-021 dark-mode test for any Fluent UI work; `{placeholder}` syntax for environment values (`{org}`, `{app-id}`). `task-execute` Step 9.7 runs them through the `ui-test` skill when Chrome integration is on.
 

@@ -61,7 +61,7 @@ The scheduled workflows (`nightly-health.yml`, `client-tests.yml`, `mutation-nig
 - The open list `label:quality-alert is:open` ([issues](https://github.com/spaarke-dev/spaarke/issues?q=is%3Aissue+is%3Aopen+label%3Aquality-alert)) is the same information.
 - **Claude Code** shows the open alerts in its session-start banner, so every session starts knowing what is red. Each line also names an open PR that mentions the alert (`#<n>` in its title or body) or, failing that, a claim comment from the last 24 hours.
 
-**Who fixes them.** One owner: the daily desktop scheduled task `quality-alert-triage` (05:00 local, after `mutation-nightly` and `client-tests` have reported). Each run:
+**Who fixes them.** One owner: the daily desktop scheduled task `quality-alert-triage` (05:00 local; on US Eastern time that is before the day's `mutation-nightly` (09:30 UTC) and `client-tests` (10:00 UTC) runs report, so it works from the previous day's results). Each run:
 
 1. Skips an alert that already has an open fix PR or a fresh claim.
 2. Posts a claim comment containing `<!-- quality-alert-claim -->`.
@@ -161,11 +161,11 @@ Closing an alert by hand does not silence the check: the next failing run reopen
                               ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │                          SCHEDULED                                    │
-│  mutation-nightly.yml (daily, 05:00 UTC; max_files cap a night)       │
+│  mutation-nightly.yml (daily, 09:30 UTC; max_files cap a night)       │
 │  issues-dashboard.yml (every 6h + issue events)                       │
-│  nightly-health.yml (daily, 06:00 UTC; jscpd sweep Mon 07:00 UTC)     │
-│  client-tests.yml (nightly, 07:00 UTC)                                │
-│  pcf-build-prod-nightly.yml (daily, 08:00 UTC)                        │
+│  nightly-health.yml (daily, 09:40 UTC; jscpd sweep Mon 10:40 UTC)     │
+│  client-tests.yml (nightly, 10:00 UTC)                                │
+│  pcf-build-prod-nightly.yml (daily, 10:20 UTC)                        │
 │  adr-audit.yml / report-workflow-health.yml (weekly, Mon 09:00 UTC)   │
 └────────────────────────────────────────────────────────────────────┘
 ```
@@ -180,7 +180,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | actionlint (`workflows-validate.yml`) | Every PR, no path filter | ~17s | Reports only — not in the required-check list (see note below) |
 | `css-reset-gate.yml` | PR/push touching Code Page `index.html` | sub-second | Reports only — not in the required-check list |
 | `office-addins-tests.yml` | PR/push touching office-addins + related server/test paths | gated-jest ~16s; other jobs vary | Reports only — not in the required-check list |
-| `build-provisioning-sidecar.yml` | PR/push touching the sidecar; dispatch | n/a | Blocking for its own scope (fixable HIGH/CRITICAL Trivy finding hard-fails); push leg also publishes the image |
+| `build-provisioning-sidecar.yml` | PR/push touching the sidecar; dispatch | n/a | Blocking for its own scope (a fixable Trivy finding of any severity hard-fails today; the intent is HIGH/CRITICAL, tracked in #4552); push leg also publishes the image |
 | `deploy-bff-api.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `deploy-promote.yml` | Manual dispatch | n/a | N/A (deploy) |
 | `deploy-infrastructure.yml` | PR/push (bicep paths), manual dispatch | n/a | Reports only — not in the required-check list (lint + compile; deploys nothing) |
@@ -191,8 +191,8 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `publish-provisioning-arm-artifacts.yml` | Push to `master` (bicep paths), dispatch | n/a | N/A (publish) |
 | `publish-dataverse-solutions-manifest.yml` | Manual dispatch (release-time); PR dry run on the SpaarkeMaster source | n/a | N/A (publish) |
 | `adr-audit.yml` | Weekly (Mon 09:00 UTC), dispatch | ~5 min | No (advisory; tracking issue) |
-| `nightly-health.yml` | Daily (06:00 UTC); weekly duplication sweep (Mon 07:00 UTC); dispatch | per-job timeouts 5-45 min | No (advisory; one quality alert per check) |
-| `client-tests.yml` | Nightly (07:00 UTC), dispatch | n/a | No (advisory baseline over 40 client packages) |
+| `nightly-health.yml` | Daily (09:40 UTC); weekly duplication sweep (Mon 10:40 UTC); dispatch | per-job timeouts 5-45 min | No (advisory; one quality alert per check) |
+| `client-tests.yml` | Nightly (10:00 UTC), dispatch | n/a | No (advisory baseline over 40 client packages) |
 | `report-workflow-health.yml` | Weekly (Mon 09:00 UTC), dispatch | n/a | No (advisory; tracking issue) |
 | `ci-standalone-checks.yml` | Push to `master` / PR (`paths-ignore`: docs/**, **.md, `.claude/**`, …), dispatch | per-job timeouts 15-30 min | No (advisory; quality alerts on master) |
 | `master-ci-alert.yml` | `workflow_run` when `CI` completes on master, dispatch | 10 min | No (raises/clears quality alerts) |
@@ -220,7 +220,7 @@ Closing an alert by hand does not silence the check: the next failing run reopen
 | `deploy-teams-app.yml` | Deploy Teams App Package | Manual | Build the external-spa Teams surface as a sanity gate, package the Teams manifest, publish it as a GitHub artifact |
 | `issues-dashboard.yml` | issues-dashboard | Scheduled + issue events / advisory | Regenerates the pinned Issues & Quality Dashboard issue (see Quality alerts) |
 | `master-ci-alert.yml` | Master CI Alert | `workflow_run` / advisory | Raises or clears the `router-master` and `tier2-master/full-unit-tests` quality alerts when `CI` completes on a master push |
-| `mutation-nightly.yml` | mutation-nightly | Schedule (daily 05:00 UTC) + dispatch / advisory | Stryker.NET mutation run over the allowlisted security/contract BFF files changed in the last 24h; raises the `mutation-nightly` quality alert |
+| `mutation-nightly.yml` | mutation-nightly | Schedule (daily 09:30 UTC) + dispatch / advisory | Stryker.NET mutation run over the allowlisted security/contract BFF files changed in the last 24h; raises the `mutation-nightly` quality alert |
 | `nightly-health.yml` | nightly-health | Scheduled / advisory | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy filesystem scan, dependency audit, Graph app-role parity; weekly jscpd duplication sweep; one quality alert per check + rolling tracking issue |
 | `office-addins-tests.yml` | Office Add-ins Tests (Gate) | PR/push (scoped); reports only | Gated jest ratchet (56 of 56 suites), production-only TypeScript typecheck, office-scope C# server suites, ESLint |
 | `publish-dataverse-solutions-manifest.yml` | Publish Dataverse Solutions Manifest | Manual publish (release-time); PR dry run | Packs SpaarkeMaster managed + unmanaged from `src/dataverse/solutions/SpaarkeMaster`, checks both, and publishes them with the `dataverse-solutions-latest.json` manifest H6 reads (T218d) |
@@ -508,7 +508,7 @@ Before merging any PR to master, verify all of the following:
 - [ ] **`CI / Router` green** — `gh pr checks` shows `CI / Router` passing. It is one of two required status checks (with `Client lint (type-aware ratchet)`); it is skipped entirely (and still reports pass) on a docs-only diff, i.e. one in which every changed file is documentation.
 - [ ] **Tier 1 (blocking) jobs pass** — compile (whole solution, Debug), the full NetArchTest ArchTests suite, changed-surface integration smoke (conditional on changed BFF paths), auth smoke (conditional on auth-path changes), the golden-utterance eval gate, the I1–I5 tenant-isolation invariants, the Compose fidelity corpus round-trip, and the Xrm capability guard (conditional on client/solution/workflow changes)
 - [ ] **Tier 2 (advisory) results reviewed** — format, lint, the full unit-test suite, ADR compliance, markdown-link validation, Last-Reviewed stamp, and plugin size are posted as one deduplicated "Tier 2 Advisory Report" PR comment; only a unit-test verdict of `fail` blocks, but address every real failure
-- [ ] **Path-scoped gates reviewed if touched** — `office-addins-tests.yml` (office-addins + related server/test paths), `css-reset-gate.yml` (Code Page `index.html`), `build-provisioning-sidecar.yml` (sidecar paths, hard-fails on a fixable HIGH/CRITICAL Trivy finding), `deploy-infrastructure.yml`'s `validate` job (bicep paths; lint + compile) — none of these are in the required-check list, but each reports a real pass/fail
+- [ ] **Path-scoped gates reviewed if touched** — `office-addins-tests.yml` (office-addins + related server/test paths), `css-reset-gate.yml` (Code Page `index.html`), `build-provisioning-sidecar.yml` (sidecar paths, hard-fails on a fixable Trivy finding of any severity today; intended HIGH/CRITICAL, #4552), `deploy-infrastructure.yml`'s `validate` job (bicep paths; lint + compile) — none of these are in the required-check list, but each reports a real pass/fail
 - [ ] **actionlint clean** — `workflows-validate.yml` lints every workflow YAML file on every PR
 
 ### Manual Checks (Reviewer Responsibility)
@@ -624,7 +624,7 @@ One job runs `node scripts/check-html-css-reset.mjs --all`, verifying every Code
 
 **Triggers**: `push` → `master` (sidecar paths), `pull_request` (same paths), `workflow_dispatch`
 
-Builds the Exchange-policy provisioning sidecar image, runs Trivy (`scan-type: image`, `severity: HIGH,CRITICAL`, `ignore-unfixed: true`, `exit-code: 1` — hard-fails on any **fixable** HIGH/CRITICAL finding), verifies the compressed image size stays under 250 MB, then (on `push`/`workflow_dispatch` only, never on a PR) logs into Azure via OIDC and pushes the image to the platform ACR with both a SHA tag and a date-versioned semver tag (never `latest`). **Required secrets/vars**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC), repo variable `SIDECAR_ACR_LOGIN_SERVER`. As of authoring, the push leg fails with `AADSTS700213` on every master push because the Entra federated identity credential for the `ref:refs/heads/master` subject does not yet exist — build/Trivy/size still run and pass.
+Builds the Exchange-policy provisioning sidecar image, runs Trivy (`scan-type: image`, `severity: HIGH,CRITICAL`, `ignore-unfixed: true`, `exit-code: 1` — hard-fails on any **fixable** finding of any severity, not only HIGH/CRITICAL, because with SARIF output and no `limit-severities-for-sarif` trivy-action v0.36.0 drops the severity filter; tracked as a defect; see the issue linked from `projects/ci-self-hosting-r1/notes/defer-issues.md`), verifies the compressed image size stays under 250 MB, then (on `push`/`workflow_dispatch` only, never on a PR) logs into Azure via OIDC and pushes the image to the platform ACR with both a SHA tag and a date-versioned semver tag (never `latest`). **Required secrets/vars**: `AZURE_CLIENT_ID`/`AZURE_TENANT_ID`/`AZURE_SUBSCRIPTION_ID` (OIDC), repo variable `SIDECAR_ACR_LOGIN_SERVER`. As of authoring, the push leg fails with `AADSTS700213` on every master push because the Entra federated identity credential for the `ref:refs/heads/master` subject does not yet exist — build/Trivy/size still run and pass.
 
 ### Deploy Workflows
 
@@ -715,7 +715,7 @@ The checks from `sdap-ci.yml` that have no Router or nightly equivalent, run in 
 - `pcf-eslint` — `eslint .` in `src/client/pcf` (Tier 2 `lint` runs it only on SpaarkeAi/BFF changes and `client-lint.yml` does not cover PCF).
 - `verdict-script-tests` — Pester must-fire controls for `scripts/ci/master-ci-verdict.ps1` (fake `gh`, no network), and unittest controls for `scripts/ci/summarize-mutation-report.py` (the mutation-nightly verdict counts only mutants on changed lines).
 - `ontology-script-tests` — Pester controls for `scripts/Apply-DoLanePolicies.ps1` (policy lint, apply order, drift) `scripts/Invoke-OntologyStampBackfill.ps1` and the worklist-configuration phase (2b) of `scripts/Deploy-Release.ps1`; no Dataverse.
-- `trivy-fs` — the legacy per-change repository scan: Trivy `fs`, SARIF to the Security tab under the legacy category (`.github/workflows/sdap-ci.yml:security-scan`, so existing code-scanning alerts continue as one series). Reports only; it never fails on findings (the backlog is known), and raises `ci-standalone/trivy-fs` only if the scan itself errors. The upload step warns instead of failing on fork and Dependabot PRs, which cannot write `security-events`.
+- `trivy-fs` — the legacy per-change repository scan: Trivy `fs`. Findings are listed in the job summary and the SARIF report is kept as a run artifact; nothing is sent to the Security tab. Reports only; it never fails on findings (the backlog is known), and raises `ci-standalone/trivy-fs` only if the scan, or keeping its report, errors.
 
 `Summary` writes one results table to the run's summary. On a push to master, `alerts` raises or clears one quality alert per job (`ci-standalone/<job>`). No job uses `continue-on-error`: a failure must show as a failure, and a `continue-on-error` job reads as `success` to the alerts job.
 
@@ -746,12 +746,12 @@ Seven workflows run on a `schedule:` trigger (`mutation-nightly.yml` was re-enab
 | Workflow | Schedule | What it reports | Blocking |
 |---|---|---|---|
 | `issues-dashboard.yml` | Every 6 hours (also on issue open/close/label events and on a triage claim comment) | Regenerates the pinned `📊 Issues & Quality Dashboard` issue: open quality alerts and their fix status, last result of each nightly, new / stale issues, totals | No — edits one issue body in place, never comments |
-| `mutation-nightly.yml` | Daily 05:00 UTC (+ dispatch) | Stryker.NET mutation run over the allowlisted security/contract BFF files that changed in the last 24h (Stryker since-mode also re-tests code a changed test covers; the alert counts only mutants on changed lines, #1821) | No — quality alert `mutation-nightly` + `mutation-report` artifact |
-| `nightly-health.yml` | Daily, 06:00 UTC; Mondays 07:00 UTC (duplication sweep only) | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy fs scan, dependency audit, Graph app-role parity; weekly jscpd duplication sweep | No — one quality alert per check + rolling tracking issue |
-| `client-tests.yml` | Nightly, 07:00 UTC | test baseline (jest, vitest, node:test) across the client packages (pass/fail/install-failed/deps-build-failed table) | No — quality alert `client-tests` + job summary + `client-test-baseline` artifact |
+| `mutation-nightly.yml` | Daily 09:30 UTC (+ dispatch) | Stryker.NET mutation run over the allowlisted security/contract BFF files that changed in the last 24h (Stryker since-mode also re-tests code a changed test covers; the alert counts only mutants on changed lines, #1821) | No — quality alert `mutation-nightly` + `mutation-report` artifact |
+| `nightly-health.yml` | Daily, 09:40 UTC; Mondays 10:40 UTC (duplication sweep only) | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation, Trivy fs scan, dependency audit, Graph app-role parity; weekly jscpd duplication sweep | No — one quality alert per check + rolling tracking issue |
+| `client-tests.yml` | Nightly, 10:00 UTC | test baseline (jest, vitest, node:test) across the client packages (pass/fail/install-failed/deps-build-failed table) | No — quality alert `client-tests` + job summary + `client-test-baseline` artifact |
 | `adr-audit.yml` | Weekly, Monday 09:00 UTC | Full ADR NetArchTest compliance | No — tracking issue (see [above](#weekly-adr-audit)) |
 | `report-workflow-health.yml` | Weekly, Monday 09:00 UTC | Rolling 7-day per-workflow success rate across every `.github/workflows/*.yml` | No — tracking issue |
-| `pcf-build-prod-nightly.yml` | Daily, 08:00 UTC | `npm run build:prod` for every PCF control, judged by the build output (pcf-scripts exits 0 on a failed build) | No — advisory; job summary + artifact |
+| `pcf-build-prod-nightly.yml` | Daily, 10:20 UTC | `npm run build:prod` for every PCF control, judged by the build output (pcf-scripts exits 0 on a failed build) | No — advisory; job summary + artifact |
 
 `redis-key-rotation.yml` was removed on 2026-10-05 (task 242b): every Spaarke Redis is Azure Managed Redis with access keys disabled, so there is no key to rotate, and every scheduled run had failed.
 
@@ -769,7 +769,7 @@ Seven workflows run on a `schedule:` trigger (`mutation-nightly.yml` was re-enab
 | `graph-app-role-parity` | Compares a customer UAMI service principal's Graph app roles against `GraphAppRoles.cs`; its steps (not the job) are `continue-on-error`, and a `verdict` step exposes the job output `failed` that the alerts leg reads; **self-skips today** because the four `NIGHTLY_*` secrets it needs (`NIGHTLY_GRAPH_READER_CLIENT_ID`, `NIGHTLY_AZURE_TENANT_ID`, `NIGHTLY_SUBSCRIPTION_ID`, `NIGHTLY_UAMI_SP_OBJECT_ID`) have never been populated | n/a |
 | `report` | Legacy log: appends a comment to the rolling issue "Nightly Health — {date}". **Off by default** (the alerts and the [dashboard](#quality-alerts) replaced it; rolling issue #408 is to be closed with a pointer to the dashboard right after this change merges; closing it earlier would let the next master run open a fresh one). Restore with `-f post_tracking_comment=true` | 10 min |
 | `alerts` | One [quality alert](#quality-alerts) per check above (matrix); a job that is cancelled, timed out or skipped is a failing check | 5 min |
-| `duplication-sweep` | **Weekly** (Mon 07:00 UTC cron) and on every dispatch. Runs `jscpd@5.4.2` via `npx` over `src/` (TS, TSX, C#) with the shared `.jscpd.json` (excludes `node_modules`, build output, generated code, tests and `.claude/worktrees/agent-*`), exit 0; uploads the `jscpd-report` artifact (JSON + Markdown, jscpd defaults 50 tokens / 5 lines); raises its own `weekly/duplication-sweep` alert. Observation only: it never fails the workflow. The daily jobs, `report` and `alerts` are skipped on the weekly cron (`if: github.event.schedule != '0 7 * * 1'`) | 20 min |
+| `duplication-sweep` | **Weekly** (Mon 10:40 UTC cron) and on every dispatch. Runs `jscpd@5.4.2` via `npx` over `src/` (TS, TSX, C#) with the shared `.jscpd.json` (excludes `node_modules`, build output, generated code, tests and `.claude/worktrees/agent-*`), exit 0; uploads the `jscpd-report` artifact (JSON + Markdown, jscpd defaults 50 tokens / 5 lines); raises its own `weekly/duplication-sweep` alert. Observation only: it never fails the workflow. The daily jobs, `report` and `alerts` are skipped on the weekly cron (`if: github.event.schedule != '40 10 * * 1'`) | 20 min |
 
 **Manual dispatch**: `gh workflow run nightly-health.yml -f update_baseline=true` (commits the current bundle sizes as the new baseline). Other inputs: `dry_run_alerts=true` (print the alert decisions instead of posting them), `post_tracking_comment=true` (restore the legacy per-night comment) and `duplication_sweep_only=true` (run only the duplication sweep, as the weekly cron does). Run jscpd locally with the same config: `npx --yes jscpd@5.4.2 --config .jscpd.json` (report in `jscpd-report/`, gitignored).
 

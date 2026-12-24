@@ -1,5 +1,49 @@
 import { THREAD_PRIVACY_PRIVATE } from '@spaarke/communication-components/logic/pcf-host';
-import { resolveMessageTarget, resolveInternalOnlySeed, COMMUNICATION_TYPE_MESSAGE } from '../hostContext';
+import {
+  describeSendOutcome,
+  resolveMessageTarget,
+  resolveInternalOnlySeed,
+  COMMUNICATION_TYPE_MESSAGE,
+} from '../hostContext';
+
+describe('describeSendOutcome (#4502)', () => {
+  it('says sent only when everyone was reached and every file went along', () => {
+    expect(describeSendOutcome('respond', {})).toEqual({ kind: 'success', message: 'Reply sent.' });
+    expect(describeSendOutcome('thread', { recipientsNotReached: [], attachmentsNotAttached: [] })).toEqual({
+      kind: 'success',
+      message: 'Message sent.',
+    });
+  });
+
+  it('names every recipient the message did not reach, with each reason once', () => {
+    const detail = 'A message filed under no record reaches one person.';
+    expect(
+      describeSendOutcome('respond', {
+        recipientsNotReached: [
+          { address: 'a@b.co', detail },
+          { address: 'c@d.co', detail },
+        ],
+      })
+    ).toEqual({
+      kind: 'warning',
+      message: `The message was saved, but it did not reach a@b.co, c@d.co. ${detail}`,
+    });
+  });
+
+  it('names the files that were not attached, alone and beside an unreached recipient without a reason text', () => {
+    const attachmentsNotAttached = [{ fileName: 'Lease.pdf' }, { fileName: '' }];
+    expect(describeSendOutcome('thread', { attachmentsNotAttached })).toEqual({
+      kind: 'warning',
+      message: 'Sent, but not attached: Lease.pdf, A file.',
+    });
+    expect(
+      describeSendOutcome('respond', {
+        attachmentsNotAttached,
+        recipientsNotReached: [{ address: 'a@b.co', detail: '' }],
+      }).message
+    ).toBe('The message was saved, but it did not reach a@b.co. Not attached: Lease.pdf, A file.');
+  });
+});
 
 describe('resolveMessageTarget', () => {
   it('placed on sprk_communicationthread → mode "thread", threadId = the host record id', () => {

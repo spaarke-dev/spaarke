@@ -1,3 +1,7 @@
+---
+description: Report the status of all projects under projects/ (or one named project) and the recommended next step
+---
+
 # /project-status
 
 Check the status of all projects and get recommendations for next steps.

@@ -269,7 +269,7 @@ pac solution list | grep -i "{SolutionName}"
 
 Then in Power Apps maker portal, open the solution and verify the component count is > 0.
 
-**If solution imports but shows 0 components**: `Customizations.xml` has empty component sections. Use `pac pcf push --publisher-prefix sprk` as fallback.
+**If solution imports but shows 0 components**: `Customizations.xml` has empty component sections. Add the `<CustomControl>` entry and redeploy through the `pcf-deploy` skill (its Troubleshooting table). Never `pac pcf push`.
 
 ### Step 2: Publish Customizations
 
@@ -408,7 +408,7 @@ curl https://spe-api-dev-67e2xz.azurewebsites.net/ping
 | PCF changes not visible despite rebuild | Shared lib `dist/` is stale | Recompile shared lib: `cd src/client/shared/Spaarke.UI.Components && npm run build` |
 | Code page dialog shows blank white page | `build-webresource.ps1` not run -- HTML references external `bundle.js` | Run inline step, re-upload |
 | Code page shows old version | Vite/Webpack cache stale | `rm -rf dist/ node_modules/.vite/ .vite/` then rebuild |
-| Solution imports but shows 0 components | Empty `<CustomControls />` in Customizations.xml | Use `pac pcf push --publisher-prefix sprk` fallback |
+| Solution imports but shows 0 components | Empty `<CustomControls />` in Customizations.xml | Add the `<CustomControl>` entry, redeploy through `pcf-deploy` |
 | Bicep deployment fails with `AuthorizationFailed` | Missing Contributor role | Verify role assignment on subscription |
 | App Service returns 500 after deploy | DI scope mismatch or missing config | Check `/healthz` response body; review Application Insights logs |
 | CORS errors in browser | Missing allowed origin in App Settings | Add origin to `Cors:AllowedOrigins:N` via `az webapp config appsettings set` |

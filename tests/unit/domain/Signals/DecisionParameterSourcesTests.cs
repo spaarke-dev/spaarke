@@ -691,6 +691,70 @@ public class DecisionParameterSourcesTests
     private static ResolvedDecisionPlan PlanOf(params string[] codes) =>
         new(codes.Select(c => { DecisionActionCatalog.TryGet(c, out var d); return d; }).ToList(), [], []);
 
+    /// <summary>#4478: a resolved internal caller, as <c>NarrowedCaller.Narrowed</c> answers for one.</summary>
+    private static Lazy<Task<bool>> Internal() => new(() => Task.FromResult(false));
+
+    /// <summary>A matter whose business unit has a currency, with every option list readable.</summary>
+    private static CurrencyWorld WorldWithADefaultAndItsOptions()
+    {
+        var world = new CurrencyWorld(BuCurrencyId, BaseCurrencyId, (BuCurrencyId, "EUR"));
+        world.User.Response = Picklist((100000000, "Fees", false));
+        world.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "transactioncurrency" && q.Criteria.Conditions.All(c => c.AttributeName != "transactioncurrencyid")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<Entity> { Currency(BuCurrencyId, "Euro", "EUR") }));
+        return world;
+    }
+
+    [Fact(DisplayName = "4478: a narrowed caller has no currency default, nothing is read for one, and the options are the same")]
+    public async Task ForPlan_ANarrowedCaller_HasNoCurrencyDefault_AndTheSameOptions()
+    {
+        var world = WorldWithADefaultAndItsOptions();
+        var asked = 0;
+
+        var facts = await Build(world.User, world.Entities).ForPlanAsync(
+            Http(), PlanOf("create-budget"), MatterId, new(() => { asked++; return Task.FromResult(true); }), CancellationToken.None);
+
+        facts.DefaultsBySource.Should().BeEmpty();
+        facts.OptionsBySource.Should().HaveCount(3);
+        facts.OptionsBySource[DecisionParameterSources.ActiveCurrencies].Select(o => o.Label).Should().Equal("Euro (EUR)");
+        asked.Should().Be(1);
+        world.User.Gets.Should().NotContain(g => g.Contains("_owningbusinessunit_value"));
+        world.Entities.Verify(e => e.RetrieveAsync("businessunit", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
+        world.Entities.Verify(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "businessunit" || q.EntityName == "organization"), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "4478: the tenant's option cache holds the lists alone, whichever caller filled it")]
+    public async Task ForPlan_TheOptionCache_IsTheSame_WhicheverCallerFilledIt()
+    {
+        var alone = await PlanAfterAsync();
+        var after = await PlanAfterAsync(narrowedFirst: true);
+
+        after.Facts.Should().BeEquivalentTo(alone.Facts, "a narrowed caller's plan read changes nothing for the next caller");
+        after.Facts.DefaultsBySource.Should().ContainKey(DecisionParameterSources.MatterCurrencyDefault);
+        after.Stored.Should().Be(alone.Stored);
+
+        static async Task<(DecisionParameterFacts Facts, string Stored)> PlanAfterAsync(bool narrowedFirst = false)
+        {
+            var world = WorldWithADefaultAndItsOptions();
+            var (cache, store) = Cache();
+            var sources = Build(world.User, world.Entities, cache);
+            if (narrowedFirst)
+                await sources.ForPlanAsync(Http(), PlanOf("create-budget"), MatterId, new(() => Task.FromResult(true)), CancellationToken.None);
+            var facts = await sources.ForPlanAsync(Http(), PlanOf("create-budget"), MatterId, Internal(), CancellationToken.None);
+            return (facts, System.Text.Json.JsonSerializer.Serialize(store.OrderBy(kv => kv.Key, StringComparer.Ordinal)));
+        }
+    }
+
+    [Fact(DisplayName = "4478: a plan with no currency default asks nothing about the caller")]
+    public async Task ForPlan_WithNoCurrencyDefault_AsksNothingAboutTheCaller()
+    {
+        var asked = 0;
+
+        await Build(new FakeUser(), new Mock<IGenericEntityService>()).ForPlanAsync(
+            Http(), PlanOf("revise-budget", "approve-variance"), MatterId, new(() => { asked++; return Task.FromResult(true); }), CancellationToken.None);
+
+        asked.Should().Be(0);
+    }
+
     [Fact]
     public async Task ForPlan_CreateBudget_ResolvesBothOptionLists_AndTheCurrencyDefault()
     {
@@ -700,7 +764,7 @@ public class DecisionParameterSourcesTests
         world.Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "transactioncurrency" && q.Criteria.Conditions.All(c => c.AttributeName != "transactioncurrencyid")), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(new List<Entity> { Currency(BuCurrencyId, "Euro", "EUR") }));
 
-        var facts = await Build(user, world.Entities).ForPlanAsync(Http(), PlanOf("create-budget", "approve-variance"), MatterId, CancellationToken.None);
+        var facts = await Build(user, world.Entities).ForPlanAsync(Http(), PlanOf("create-budget", "approve-variance"), MatterId, Internal(), CancellationToken.None);
 
         facts.OptionsBySource.Keys.Should().BeEquivalentTo(
             "metadata:sprk_budget.sprk_budgetcategory", "metadata:sprk_budget.sprk_budgetperiod", DecisionParameterSources.ActiveCurrencies);
@@ -715,7 +779,7 @@ public class DecisionParameterSourcesTests
         entities.Setup(e => e.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException());
 
-        var facts = await Build(new FakeUser(), entities).ForPlanAsync(Http(), PlanOf("create-budget"), MatterId, CancellationToken.None);
+        var facts = await Build(new FakeUser(), entities).ForPlanAsync(Http(), PlanOf("create-budget"), MatterId, Internal(), CancellationToken.None);
 
         facts.OptionsBySource.Values.Should().OnlyContain(v => v.Count == 0);
         facts.DefaultsBySource.Should().BeEmpty();
@@ -727,7 +791,7 @@ public class DecisionParameterSourcesTests
         var user = new FakeUser();
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
 
-        var facts = await Build(user, entities).ForPlanAsync(Http(), PlanOf("revise-budget", "approve-variance", "send-reminder"), MatterId, CancellationToken.None);
+        var facts = await Build(user, entities).ForPlanAsync(Http(), PlanOf("revise-budget", "approve-variance", "send-reminder"), MatterId, Internal(), CancellationToken.None);
 
         facts.OptionsBySource.Should().BeEmpty();
         facts.DefaultsBySource.Should().BeEmpty();
@@ -741,7 +805,7 @@ public class DecisionParameterSourcesTests
         var entities = new Mock<IGenericEntityService>();
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection());
 
-        var facts = await Build(user, entities).ForPlanAsync(Http(), PlanOf("create-budget"), null, CancellationToken.None);
+        var facts = await Build(user, entities).ForPlanAsync(Http(), PlanOf("create-budget"), null, Internal(), CancellationToken.None);
 
         facts.DefaultsBySource.Should().BeEmpty();
         entities.Verify(e => e.RetrieveAsync("sprk_matter", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -779,7 +843,7 @@ public class DecisionParameterSourcesTests
     private static Task<DecisionParameterFacts> InquiryFactsAsync(
         FakeUser user, Guid? matterId = null, ILogger<DecisionParameterSources>? logger = null, Mock<IGenericEntityService>? entities = null) =>
         Build(user, entities ?? new Mock<IGenericEntityService>(MockBehavior.Strict), logger: logger)
-            .ForPlanAsync(Http(), PlanOf("send-budget-inquiry", "approve-variance"), matterId ?? MatterId, CancellationToken.None);
+            .ForPlanAsync(Http(), PlanOf("send-budget-inquiry", "approve-variance"), matterId ?? MatterId, Internal(), CancellationToken.None);
 
     [Fact]
     public async Task ForPlan_BudgetInquiry_ReturnsTheApprovedSubjectAndMessage_ReadAsTheCaller_D224()
@@ -886,7 +950,7 @@ public class DecisionParameterSourcesTests
         var user = InquiryUser();
 
         var facts = await Build(user, new Mock<IGenericEntityService>(MockBehavior.Strict))
-            .ForPlanAsync(Http(), PlanOf("send-budget-inquiry"), matterId: null, CancellationToken.None);
+            .ForPlanAsync(Http(), PlanOf("send-budget-inquiry"), matterId: null, Internal(), CancellationToken.None);
 
         facts.DefaultsBySource.Should().BeEmpty();
         user.Gets.Should().BeEmpty();
@@ -898,7 +962,7 @@ public class DecisionParameterSourcesTests
         var user = InquiryUser();
 
         var facts = await Build(user, new Mock<IGenericEntityService>(MockBehavior.Strict))
-            .ForPlanAsync(Http(), PlanOf("send-reminder"), MatterId, CancellationToken.None);
+            .ForPlanAsync(Http(), PlanOf("send-reminder"), MatterId, Internal(), CancellationToken.None);
 
         facts.DefaultsBySource.Should().BeEmpty();
         user.Gets.Should().BeEmpty();

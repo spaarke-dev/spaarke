@@ -53,8 +53,8 @@ on:
       - 'scripts/ci/rules-content-reference/**'
       - '.github/workflows/rules-content-ci.yml'
   schedule:
-    # Nightly Stryker run. mutation-nightly is 05:00 UTC and nightly-health 06:00, so this runs first.
-    - cron: '0 3 * * *'
+    # Nightly Stryker run. 11:00 UTC, after mutation-nightly (09:30) and nightly-health (09:40) have started.
+    - cron: '0 11 * * *'
   workflow_dispatch:
     inputs:
       run_stryker:

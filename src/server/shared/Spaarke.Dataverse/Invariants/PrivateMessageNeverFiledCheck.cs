@@ -13,9 +13,9 @@ namespace Spaarke.Dataverse.Invariants;
 /// <para><b>Judged</b> on a Create, and on an Update whose payload supplies a private reference column or a filing column, over the
 /// payload's value else the stored one. So a filing added to a stored private message is refused, and so is a stored filed message
 /// marked private. An Update naming neither is not judged.</para>
-/// <para><b>Undecided</b> (<see cref="UndecidedCode"/>) when a needed private reference or filing column was not read, or a
-/// private reference is bound by alternate key (the shared rule reads that as none). A row that already shows both is refused as
-/// filed; a row known to hold no filing is accepted whatever its reference says.</para>
+/// <para><b>Undecided</b> (<see cref="UndecidedCode"/>) when a needed private reference or filing column was not read. A row that
+/// already shows both (a reference bound by alternate key counts as one) is refused as filed; a row known to hold no filing is
+/// accepted whatever its reference says.</para>
 /// <para><b>Code.</b> The BFF's own, <see cref="PrivateContextReference.NotFileableCode"/>. The reason names no value.</para>
 /// <para><b>Order.</b> <see cref="Order"/> 270, after the core ancestor stamp (260). A payload that names a private reference
 /// column has already been refused by contract rows 1 (200) and 2 (210), so through the registry a row reaches this rule as
@@ -65,7 +65,7 @@ public sealed class PrivateMessageNeverFiledCheck : IRowCheck
         foreach (var column in ReferenceColumns)
         {
             var merged = Merge(row, column);
-            if (merged.Unread || merged.Value is EntityReference { KeyAttributes.Count: > 0 } byKey && byKey.Id == Guid.Empty)
+            if (merged.Unread)
             {
                 unreadMarker ??= column;
             }

@@ -82,6 +82,21 @@ public sealed class AssociationStatusMapper
         _logger = logger;
     }
 
+    /// <summary>The metadata-only signals among <paramref name="matches"/> (a category, no record to file to), as the trail stores
+    /// them. Also used for rung 5's labels when they are added after the decision (word-add-in-r1 task 167).</summary>
+    internal static List<SignalTrace> SignalsOf(IEnumerable<RungMatch> matches) =>
+        matches
+            .Where(m => (m.Target is null || m.RegardingFieldName is null) && m.Category is not null)
+            .Select(m => new SignalTrace
+            {
+                Category = m.Category!,
+                Confidence = Clamp(m.Confidence),
+                Provenance = m.Provenance,
+                Obligations = m.Obligations,
+                TriageCategory = m.TriageCategory,
+            })
+            .ToList();
+
     /// <summary>
     /// Apply the ladder to the aggregated rung matches for one communication.
     /// </summary>
@@ -103,17 +118,7 @@ public sealed class AssociationStatusMapper
 
         // Metadata-only structural signals (rung 3 category/obligations, no target) — recorded regardless
         // of the association decision (carry-forward #3: always-run detector pass).
-        var signals = matches
-            .Where(m => (m.Target is null || m.RegardingFieldName is null) && m.Category is not null)
-            .Select(m => new SignalTrace
-            {
-                Category = m.Category!,
-                Confidence = Clamp(m.Confidence),
-                Provenance = m.Provenance,
-                Obligations = m.Obligations,
-                TriageCategory = m.TriageCategory,
-            })
-            .ToList();
+        var signals = SignalsOf(matches);
 
         // Writable matches: a real regarding target. Group by field → per distinct target reinforce.
         var writable = matches

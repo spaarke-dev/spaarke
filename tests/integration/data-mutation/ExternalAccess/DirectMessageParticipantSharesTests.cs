@@ -22,7 +22,7 @@ namespace Sprk.Bff.Api.Tests.DataMutation.ExternalAccess;
 
 /// <summary>
 /// unified-access-control-r2 task 198 Part C: the participants of a Direct 1:1 message owned by the Direct-message owner team
-/// (fm 054a) hold Read on it and on its content rows, and nobody else holds a direct user share on the message. Driven over the REAL
+/// (fm 054a) hold Read on it and on its content rows, and nobody else holds a direct user share on the message or its files. Driven over the REAL
 /// <see cref="SecureChildShareReconciliationJob"/> (the scheduled backstop and retry), the REAL <see cref="SecureChildReconciler"/>
 /// (its <c>AfterRefileAsync</c>, the step after an unfile or a secure exit), the REAL <see cref="DirectMessageOwnerTeam"/> lookup,
 /// one in-memory Dataverse (<see cref="SecureChildShareWorld"/>) and the strict share double (<see cref="FakeRecordShareTable"/>).
@@ -737,6 +737,106 @@ public class DirectMessageParticipantSharesTests
             Holds(table, id, Caller).Should().BeTrue($"a participant keeps {table}");
             Holds(table, id, Other).Should().BeTrue($"a participant keeps {table}");
         }
+    }
+
+    /// <summary>#4501: a Direct-team-owned message (the pair Caller and Other) whose document is typed Message Attachment, or not;
+    /// the three of them hold Read on the message and on every content row.</summary>
+    private (Guid Message, Guid Attachment, Guid Document) SharedWithAThirdReader(int? documentType)
+    {
+        var (message, rows) = DirectMessage();
+        var document = rows.Single(r => r.Table == "sprk_document").Id;
+        if (documentType is { } type)
+            _world.Set("sprk_document", document, "sprk_sourcetype", new OptionSetValue(type));
+        foreach (var (table, id) in rows)
+        {
+            foreach (var user in new[] { Caller, Other, Outsider })
+                _shares.Seed(table, id, DataversePrincipalRef.User(user), Read);
+        }
+
+        return (message, rows.Single(r => r.Table == "sprk_communicationattachment").Id, document);
+    }
+
+    private const int MessageAttachmentType = 659490007;
+
+    /// <summary>Would fail if a reader the files were shared with kept them after the message moved to the Direct team.</summary>
+    [Fact(DisplayName = "#4501 must-fire: a third reader loses the message, its attachment and its document; both participants keep theirs")]
+    public async Task Refile_AThirdReader_LosesTheMessageAndItsFiles_AndTheParticipantsKeepThem()
+    {
+        var (message, attachment, document) = SharedWithAThirdReader(MessageAttachmentType);
+
+        var outcome = await Reconciler198().AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeTrue();
+        outcome.FilesRevoked.Should().BeEquivalentTo(new[]
+        {
+            ("sprk_communicationattachment", attachment, Outsider), ("sprk_document", document, Outsider),
+        });
+        foreach (var (table, id) in new[] { ("sprk_communication", message), ("sprk_communicationattachment", attachment), ("sprk_document", document) })
+        {
+            Holds(table, id, Outsider).Should().BeFalse(table);
+            Holds(table, id, Caller).Should().BeTrue(table);
+            Holds(table, id, Other).Should().BeTrue(table);
+        }
+    }
+
+    [Theory(DisplayName = "#4501 must-not-fire: a linked document of another type, or of none, keeps its shares")]
+    [InlineData(659490001)]
+    [InlineData(null)]
+    public async Task Refile_AHandLinkedDocument_KeepsItsShares(int? type)
+    {
+        var (message, attachment, document) = SharedWithAThirdReader(type);
+
+        await Reconciler198().AfterRefileAsync(message, CancellationToken.None);
+
+        Holds("sprk_document", document, Outsider).Should().BeTrue();
+        Holds("sprk_communicationattachment", attachment, Outsider).Should().BeFalse("the attachment row is the message's own");
+    }
+
+    [Fact(DisplayName = "#4501 must-not-fire: a message re-owned before the file revokes removes nothing more, and is retried")]
+    public async Task Refile_AMessageReownedBeforeTheFileRevokes_WritesNothing_AndIsRetried()
+    {
+        var (message, attachment, document) = SharedWithAThirdReader(MessageAttachmentType);
+        // Only the files carry the third reader, so the first revoke this could make is a file's.
+        await _shares.RevokeAccessAsync("sprk_communications", message, DataversePrincipalRef.User(Outsider), CancellationToken.None);
+        var before = _shares.WriteLog.Count;
+        // The message is still the Direct team's when its rows are listed; it moves right before the revoke's own check.
+        _world.AfterQueriesOf("sprk_communication", 2,
+            w => w.MoveOwner("sprk_communication", message, DataversePrincipalRef.Team(SecureChildShareWorld.GeneralTeam)));
+
+        var outcome = await Reconciler198().AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse();
+        outcome.Detail.Should().Be("the message's owner changed before its revokes");
+        _shares.WriteLog.Count.Should().Be(before);
+        Holds("sprk_communicationattachment", attachment, Outsider).Should().BeTrue();
+        Holds("sprk_document", document, Outsider).Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "#4501: a file revoke that did not take is not reported as done, and is retried")]
+    public async Task Refile_AFileRevokeThatIsNotConfirmed_IsNotReported_AndIsRetried()
+    {
+        var (message, attachment, _) = SharedWithAThirdReader(MessageAttachmentType);
+        _shares.IgnoreWrites = true;
+
+        var outcome = await Reconciler198().AfterRefileAsync(message, CancellationToken.None);
+
+        _shares.WriteLog.Should().Contain(w => w.Action == "RevokeAccess" && w.RecordId == attachment);
+        outcome.Complete.Should().BeFalse();
+        outcome.FilesRevoked.Should().BeNullOrEmpty();
+    }
+
+    [Fact(DisplayName = "#4501 must-not-fire: a file re-owned on its own keeps its shares, and the message is retried")]
+    public async Task Refile_AFileReownedOnItsOwn_KeepsItsShares_AndIsRetried()
+    {
+        var (message, attachment, document) = SharedWithAThirdReader(MessageAttachmentType);
+        _world.AfterQueriesOf("sprk_document", 1,
+            w => w.MoveOwner("sprk_document", document, DataversePrincipalRef.Team(SecureChildShareWorld.GeneralTeam)));
+
+        var outcome = await Reconciler198().AfterRefileAsync(message, CancellationToken.None);
+
+        outcome.Complete.Should().BeFalse();
+        Holds("sprk_document", document, Outsider).Should().BeTrue();
+        Holds("sprk_communicationattachment", attachment, Outsider).Should().BeFalse();
     }
 
     [Fact(DisplayName = "198 C must-fire: a secure exit back to the Direct team leaves exactly the participants")]

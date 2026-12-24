@@ -5,7 +5,7 @@
  * Task: spaarke-ontology-platform-r1, task 058.
  */
 
-import { canRecordWithoutSending } from './decisionRecording';
+import { canRecordWithoutSending, detailsNotShown } from './decisionRecording';
 import { splitEmailParameters } from './emailActionParameters';
 import type {
   DecisionAction,
@@ -13,6 +13,7 @@ import type {
   DecisionCommitRef,
   DecisionParameter,
   DecisionPlan,
+  DecisionResolution,
   DismissalReason,
   SuppressionStatus,
 } from './decisionWizardTypes';
@@ -215,7 +216,7 @@ const ENTITY_NOUNS: Partial<Record<string, string>> = {
 
 /**
  * The writes of a failed attempt as one line each: the action they belong to ("Revise budget"), else the kind of record
- * ("Budget revision"). Never an entity name or an id.
+ * ("Budget revision"). Never an entity name or an id. A record the server does not name (#4478) is shown by the steps that wrote one.
  */
 export function describeWrites(
   refs: readonly DecisionCommitRef[],
@@ -225,10 +226,20 @@ export function describeWrites(
   const labelOf = (code: string): string | null =>
     [...plan.actions, ...plan.nextSteps].find(a => a.code === code)?.label ?? null;
   const lines: string[] = [];
-  for (const ref of refs) {
-    const step = failure.steps.find(s => [...s.written, ...s.possiblyWritten].some(w => w.id === ref.id));
-    const line = (step && labelOf(step.code)) ?? ENTITY_NOUNS[ref.entity] ?? 'A record';
+  const add = (line: string) => {
     if (!lines.includes(line)) lines.push(line);
+  };
+  for (const ref of refs) {
+    if (ref.id === undefined) {
+      const steps = failure.steps.filter(s =>
+        (refs === failure.possiblyLanded ? s.possiblyWritten : s.written).some(w => w.id === undefined)
+      );
+      steps.forEach(s => add(labelOf(s.code) ?? 'A record'));
+      if (steps.length === 0) add('A record');
+      continue;
+    }
+    const step = failure.steps.find(s => [...s.written, ...s.possiblyWritten].some(w => w.id === ref.id));
+    add((step && labelOf(step.code)) ?? (ref.entity && ENTITY_NOUNS[ref.entity]) ?? 'A record');
   }
   return lines;
 }
@@ -282,6 +293,24 @@ export function createdNextStepLabels(
   nextSteps: ReadonlyArray<{ code: string; label: string }>
 ): string[] {
   return (followOns ?? []).map(f => nextSteps.find(n => n.code === f.code)?.label ?? f.code);
+}
+
+/**
+ * What a closed item says about its Next steps when the record came without them (#4478), or null when there is nothing to say: the
+ * details were given, or the record's class or outcome means none was created (any Next step makes the record an authorized
+ * judgement). A judgement with no action taken created Next steps; which ones is not in the record as given.
+ */
+export function nextStepsNotShown(
+  resolution: DecisionResolution | null | undefined,
+  plan: DecisionPlan | null | undefined
+): string | null {
+  if (!resolution || !detailsNotShown(resolution.steps) || (resolution.followOns?.length ?? 0) > 0) return null;
+  const { recordClass, outcome } = resolution;
+  if (recordClass === 'Routine' || recordClass === 'Dismissal') return null;
+  if (outcome === 'Denied' || outcome === 'Dismissed') return null;
+  if (recordClass === 'Judgement' && outcome === 'Authorized' && !resolution.steps?.some(s => s.taken))
+    return 'This decision created Next steps. They are not shown here.';
+  return (plan?.nextSteps.length ?? 0) > 0 ? 'Any Next steps this decision created are not shown here.' : null;
 }
 
 /**
