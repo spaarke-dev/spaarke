@@ -4,6 +4,7 @@
  */
 
 import { createProcedureApi, describeFailure, isEbillingDisabled, isNotAvailable, toFailure } from '../services/procedureApi';
+import { fileFailureMessage } from '../services/fileActions';
 import { AuthError, FILE_ID, PROC_ID, RULESET_ID, V1, problem } from './testKit';
 
 const BASE = 'https://bff.example.test/';
@@ -109,6 +110,14 @@ describe('every failure is one ApiResult shape', () => {
     expect(!r404.ok && isNotAvailable(r404.failure)).toBe(true);
     expect(!r409.ok && isNotAvailable(r409.failure)).toBe(false);
     expect(!r403.ok && r403.failure.reasonCode).toBe('sdap.access.deny.insufficient_rights');
+  });
+
+  it('must-not-fire (#4489): a 403 system_failure is a check the server could not make, not "not available"', async () => {
+    const detail = 'Your permission to do this could not be checked. Try again.';
+    const r = await failing(problem(403, null, { reasonCode: 'sdap.access.error.system_failure', detail })).get(PROC_ID);
+    expect(!r.ok && isNotAvailable(r.failure)).toBe(false);
+    expect(!r.ok && fileFailureMessage(r.failure)).toMatch(/Try again/);
+    expect(!r.ok && describeFailure(r.failure)).toContain(detail);
   });
 
   it('409, 422 and 503 keep their stable codes and the server\'s message', async () => {

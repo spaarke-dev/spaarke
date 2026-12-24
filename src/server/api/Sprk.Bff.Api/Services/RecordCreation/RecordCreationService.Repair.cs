@@ -1298,6 +1298,7 @@ internal sealed partial class RecordCreationService
                     TargetColumns = targetColumns,
                     Operation = MappedValueOperation.Update,
                     AlsoNeverFill = neverFilled,
+                    Conferring = ConferringColumns.Added, // ColumnsRepairNeverMaps holds them
                     AlsoRefused = ServerOwnedRefusals(table, ruleTargets),
                     AlsoFilingColumns = ruleTargets.Where(c => IsFilingLookup(table, c)).ToHashSet(StringComparer.OrdinalIgnoreCase),
                     IsEmailDocument = EmailDocumentMappingTargets.IsEmailDocument(row), // task 080: from the row as read (every column)

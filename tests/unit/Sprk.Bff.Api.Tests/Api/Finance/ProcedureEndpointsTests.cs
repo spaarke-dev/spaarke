@@ -390,6 +390,38 @@ public sealed class ProcedureEndpointsTests
         host.VerifyNothingReached();
     }
 
+    [Theory(DisplayName = "#4489 must-fire: when Dataverse does not answer the first question, the rights on the Procedure, the route is 403 system_failure, not a missing right")]
+    [InlineData("GET", "")]
+    [InlineData("PATCH", "")]
+    [InlineData("PUT", "file")]
+    [InlineData("POST", "draft")]
+    public async Task AnUnansweredFirstQuestion_IsSystemFailure(string method, string route)
+    {
+        await using var host = await Host.StartAsync();
+        host.Access.Grant(ProcedureSet, ProcedureId, AccessRights.None);
+        host.Access.Fault(ProcedureSet, ProcedureId);
+        var url = route switch { "file" => FileUrl, "draft" => DraftUrl, _ => $"{Base}/{ProcedureId}" };
+
+        var response = await host.Client.SendAsync(Req(method, url, content: method == "GET" ? null : route == "file" ? FileBody(10) : BodyFor(method, url)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.VerifyNothingReached();
+    }
+
+    [Fact(DisplayName = "#4351 must-fire: an unanswered table-privilege question on create is 403 system_failure, so no page takes it for a lost billing administrator right")]
+    public async Task Create_AnUnansweredPrivilegeQuestion_IsSystemFailure()
+    {
+        await using var host = await Host.StartAsync();
+        host.Probe.FaultFor.Add(BillingAdminAuthorization.CreateProcedurePrivilege);
+
+        var response = await host.Client.SendAsync(Req("POST", Base, content: BodyFor("POST")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Json(response))["reasonCode"]!.GetValue<string>().Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
+        host.VerifyNothingReached();
+    }
+
     [Theory]
     [MemberData(nameof(WriteRoutes))]
     public async Task EveryWriteRoute_WhenThePrivilegeProbeFaults_Returns403(string method, string url)

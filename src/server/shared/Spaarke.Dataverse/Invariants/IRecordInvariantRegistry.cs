@@ -216,13 +216,14 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     /// <summary>
     /// The columns the SOURCE supplied: the writer's declaration, matched in any case. It is a declaration, not a filter: it
     /// can only ADD columns to what contract row 1 judges (<see cref="JudgedColumns"/>), never hide a key <see cref="Row"/>
-    /// carries. Its one other effect is the Create seam's owner bind: on a Create whose declaration names no form of
+    /// carries. Field mapping fills no declared column (<see cref="LoadedMappingReason.SuppliedBySource"/>), a blank one included. Its
+    /// one other effect is the Create seam's owner bind: on a Create whose declaration names no form of
     /// <c>ownerid</c>, the row key <c>ownerid</c> (ordinal) is taken for the writer's own bind and not judged, provided no OTHER
     /// row key names the owner in any form (<see cref="ServerOwnedColumnsCheck"/>).
     /// <para><b>Who sets it.</b> The bulk writer computes it from the source row BEFORE it binds the owner, so the Create seam's
     /// own <c>ownerid</c> bind is not in it. The registry never changes it. Null means undeclared: on a Create, the
     /// <c>ownerid</c> bind is then judged as the source's and refused (fail closed). On an Update the payload IS
-    /// <see cref="Row"/>, so the declaration is optional there and changes nothing.</para>
+    /// <see cref="Row"/>, so the declaration is optional there and only field mapping reads it.</para>
     /// <para><b>Immutable.</b> A <see cref="FrozenSet{T}"/>. A set in another comparer is copied into
     /// <see cref="StringComparer.OrdinalIgnoreCase"/> on init; one already in that comparer is kept as given.</para>
     /// </summary>
@@ -256,6 +257,19 @@ public sealed record InvariantRow(Entity Row, InvariantOperation Operation)
     /// the row. Null when there is none.
     /// </summary>
     public Guid? MappedCreatorId { get; init; }
+
+    /// <summary>
+    /// The <c>sprk_importbatch</c> whose load CREATED the stored row, from the record of what each batch created. Not the row's own
+    /// batch column, which names the last batch that wrote it. Null is "not known", which allows nothing
+    /// (<see cref="SameBatchRefill"/>).
+    /// </summary>
+    public Guid? CreatedByBatchId { get; init; }
+
+    /// <summary>
+    /// The row version the update will be conditional on (<c>ConcurrencyBehavior.IfRowVersionMatches</c>). Null is "not conditional, or
+    /// not stated", which allows nothing (<see cref="SameBatchRefill"/>).
+    /// </summary>
+    public string? ConditionalRowVersion { get; init; }
 
     /// <summary>
     /// <see cref="Row"/> as handed to the registry, before any derivation: what the facts were asked about. Registry-owned, like
@@ -311,6 +325,10 @@ public sealed record InvariantWriteContext
     /// <summary>The <c>systemuser</c> id of the identity that writes the rows. A stored row anybody else changed last is not updated
     /// (<see cref="UnchangedSinceLoadCheck"/>); null, an Update is refused.</summary>
     public Guid? LoadingIdentityId { get; init; }
+
+    /// <summary>Whether the batch being loaded has been released to its users. Null is "not known", which allows nothing
+    /// (<see cref="SameBatchRefill"/>).</summary>
+    public bool? BatchReleased { get; init; }
 }
 
 /// <summary>
