@@ -298,6 +298,15 @@ class Scan(Base):
         code, out = repo.scan("push", stdin=f"refs/heads/main {later} refs/heads/main {head}\n")
         self.assertEqual(code, 0, out)
 
+    def test_history_must_fire_on_a_secret_typed_into_a_merge_resolution(self):
+        repo, (key, line) = self.repo(), fake_line()
+        repo.merge_resolution({"f.txt": line})
+        repo.commit("f.txt", "gone\n")
+        code, out = repo.scan("history", SECRET_SCAN_LOCATIONS="true")
+        self.assertEqual(code, 1, out)
+        self.assertIn("rule=aws-access-token", out)
+        self.assertNotIn(key, out)
+
     def test_history_withholds_locations_unless_asked(self):
         repo, (key, line) = self.repo(), fake_line()
         repo.commit("docs/notes.md", line)

@@ -153,6 +153,12 @@ case "$mode" in
     if [ "${SECRET_SCAN_LOCATIONS:-}" != "true" ]; then
       printf '%s\n' '{{ len . }} finding(s) in history. Locations are withheld from this log; list them locally with: gitleaks git --redact --verbose --config .gitleaks.toml --ignore-gitleaks-allow .' >"$template"
     fi
-    scan git
+    status=0
+    scan git || status=1
+    # The same second pass as in scan_commits: `git log -p` shows nothing of a merge commit.
+    if [ -n "$(git rev-list --all --merges --max-count=1)" ]; then
+      scan git --log-opts="--all --merges --diff-merges=remerge" || status=1
+    fi
+    exit "$status"
     ;;
 esac
