@@ -161,6 +161,26 @@ public sealed partial class RecordRepairModeTests
         _world.Directory.Row("sprk_ipright", id).Attributes.Should().NotContainKeys("sprk_title", IpFamilyValues.Column);
     }
 
+    // This case is settled in the mapping code; the test holds what Repair does with it today.
+    [Fact]
+    public async Task ARightUnderItsFamily_WithAParentRightOfAnotherFamily()
+    {
+        var (otherFamily, parentRight) = (Guid.NewGuid(), Guid.NewGuid());
+        var id = RightUnderItsFamily(values: new() { ["sprk_parentrightid"] = new EntityReference("sprk_ipright", parentRight) });
+        _world.Directory
+            .WithRecord("sprk_ipfamily", otherFamily, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.IpOwnerTeam,
+                extra: new() { ["sprk_title"] = "Another family's", ["sprk_goods"] = "Nails" })
+            .WithRecord("sprk_ipright", parentRight, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.IpOwnerTeam,
+                extra: new() { ["sprk_familyid"] = new EntityReference("sprk_ipfamily", otherFamily) });
+
+        var outcome = await _world.RepairAsync("sprk_ipright", id);
+
+        _world.Writes.Should().BeEmpty();
+        outcome.Status.Should().Be(RecordRepairStatus.NothingToRepair);
+        outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping)
+            .Which.ReasonCode.Should().Be("record_repair.mapping_source_undetermined");
+    }
+
     [Fact]
     public void AColumnThatIsNeverFilled_KeepsItsOwnReason_AlsoWhenItWasEmptied()
     {
