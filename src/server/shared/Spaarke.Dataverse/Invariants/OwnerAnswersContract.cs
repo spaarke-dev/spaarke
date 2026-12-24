@@ -96,7 +96,8 @@ public enum OwnerAnswerUse
 /// <remarks>
 /// <para><b>The loader rule.</b> The route also answers while a batch is Staged, so its rows can be counted before the approval. An
 /// answer that was not given while the batch loads is never written from: read for <see cref="OwnerAnswerUse.Write"/>, it is
-/// <see cref="OwnerAnswer.Undecided"/>. So is anything the response does not say plainly.</para>
+/// <see cref="OwnerAnswer.Undecided"/>. So is anything the response does not say plainly, and a refusal with
+/// <see cref="FaultCode"/>: the row is asked about again, not corrected.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="OwnerAnswer"/>. Extension: it is a fact and has no wire
 /// form. Cost of doing nothing: the job would read the response by rules of its own and could write from a preview.</para>
 /// </remarks>
@@ -120,10 +121,14 @@ public static class OwnerAnswersContract
     /// <summary><see cref="OwnerAnswerState.Refused"/>.</summary>
     public const string RefusedState = "refused";
 
+    /// <summary>The code of a refusal that says nothing about the row: something its question reads could not be read. Ask it again.</summary>
+    public const string FaultCode = "onboarding.owner_answers.unavailable";
+
     /// <summary>
     /// The answer to every id of <paramref name="asked"/>, for <paramref name="use"/>. Undecided: no response, a batch status that does
     /// not allow the use, no answer or more than one for the id, a state this contract does not name, an owned answer without a team or
-    /// with a code, a refusal without a code, a Secure answer that names a team, and parents that are not all named.
+    /// with a code, a refusal without a code or with <see cref="FaultCode"/>, a Secure answer that names a team, and parents that are
+    /// not all named.
     /// </summary>
     public static IReadOnlyDictionary<Guid, OwnerAnswer> Read(
         OwnerAnswersResponse? response, IEnumerable<Guid> asked, OwnerAnswerUse use)
@@ -148,6 +153,7 @@ public static class OwnerAnswersContract
         {
             { State: OwnedState, TeamId: { } team, Code: null } when team != Guid.Empty => OwnerAnswer.Owned(team, parents),
             { State: SecureState, TeamId: null, Code: null } => OwnerAnswer.Secure(parents),
+            { State: RefusedState, Code: FaultCode } => OwnerAnswer.Undecided,
             { State: RefusedState, TeamId: null, Code: { } code } when !string.IsNullOrWhiteSpace(code) => OwnerAnswer.Refused(code, parents),
             _ => OwnerAnswer.Undecided,
         };

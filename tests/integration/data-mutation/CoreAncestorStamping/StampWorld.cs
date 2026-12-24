@@ -215,13 +215,16 @@ internal sealed class StampWorld
 
         Resolver = new CoreAncestorResolver(
             Service,
-            (entity, _) => Task.FromResult<IReadOnlySet<string>>(
+            (entity, _) => ProbeFault is { } probeFault ? Task.FromException<IReadOnlySet<string>>(probeFault) : Task.FromResult<IReadOnlySet<string>>(
                 new HashSet<string>(
                     _columns.TryGetValue(entity, out var c) ? c : Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase)),
             resolverLogger ?? NullLogger<CoreAncestorResolver>.Instance);
 
         Restamper = new CoreAncestorRestamper(Service, Resolver, NullLogger<CoreAncestorRestamper>.Instance);
     }
+
+    /// <summary>Thrown by every read of a table's columns, when set.</summary>
+    public Exception? ProbeFault { get; set; }
 
     public IGenericEntityService Service { get; }
 

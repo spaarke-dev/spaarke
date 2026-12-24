@@ -63,6 +63,7 @@ internal sealed class OwnerAnswersWorld
     public static readonly Guid CanonicalDocument = Guid.Parse("4e200000-0000-4000-8000-000000000029");
     public static readonly Guid Contact = Guid.Parse("4e200000-0000-4000-8000-00000000002a");
     public static readonly Guid ServiceRequest = Guid.Parse("4e200000-0000-4000-8000-00000000002b");
+    public static readonly Guid SecureDocument = Guid.Parse("4e200000-0000-4000-8000-00000000002c");
 
     public static readonly Guid MatterType = Guid.Parse("4e200000-0000-4000-8000-000000000031");
     public static readonly Guid ContactType = Guid.Parse("4e200000-0000-4000-8000-000000000032");
@@ -99,7 +100,8 @@ internal sealed class OwnerAnswersWorld
             .WithOrdinaryRoot("sprk_project", Project)
             .WithSecureRoot("sprk_project", SecureProject)
             .WithRecord("sprk_servicerequest", ServiceRequest, Directory.CustomerChildBu, owningTeam: Directory.CustomerChildTeam)
-            .WithRecord("sprk_document", CanonicalDocument, Directory.ChildBu, owningTeam: Directory.ChildTeam);
+            .WithRecord("sprk_document", CanonicalDocument, Directory.ChildBu, owningTeam: Directory.ChildTeam)
+            .WithRecord("sprk_document", SecureDocument, Directory.SecureBu, owningTeam: Directory.SecureNamedTeam);
         InvoiceUnder(Invoice, MatterInSubUnit);
         Directory.WithRecord("sprk_invoice", SecureInvoice, Directory.SecureBu, owningTeam: Directory.SecureNamedTeam);
         Stamps.Row("sprk_invoice", SecureInvoice, [("sprk_matter", "sprk_matter", SecureMatter)]);
@@ -220,6 +222,10 @@ internal sealed class OwnerAnswersWorld
         return OwnerAnswersContract.Read(new OwnerAnswersResponse(OwnerAnswersContract.LoadingStatus, answers), [id], OwnerAnswerUse.Write)[id];
     }
 
+    /// <summary>The answer to one question as the route sends it, its code included.</summary>
+    public async Task<OwnerAnswerItem> AnswerAsync(OwnerQuestion question) =>
+        (await Answers().AnswerAsync([new AskedOwnerQuestion(Guid.NewGuid(), question)], CancellationToken.None)).Single();
+
     public IGenericEntityService Entities()
     {
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
@@ -274,8 +280,12 @@ internal sealed class OwnerAnswersWorld
         return Task.FromResult(read);
     }
 
-    public static FaultException<OrganizationServiceFault> Fault(int code) =>
-        new(new OrganizationServiceFault { ErrorCode = code }, new FaultReason("fault"));
+    public static FaultException<OrganizationServiceFault> Fault(int code, string reason = "fault") =>
+        new(new OrganizationServiceFault { ErrorCode = code, Message = reason }, new FaultReason(reason));
+
+    /// <summary>Dataverse's refusal of a read, which names the privilege that is missing.</summary>
+    public static FaultException<OrganizationServiceFault> Denied(string privilege) =>
+        Fault(unchecked((int)0x80040220), $"Principal user (Id={Loader}, type=8, roleCount=1) is missing {privilege} privilege (Id={Batch}) on OTC=1.");
 
     // ── The route ─────────────────────────────────────────────────────────────────────────────────────────────────
 

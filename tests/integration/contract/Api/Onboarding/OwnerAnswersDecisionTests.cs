@@ -43,7 +43,8 @@ public sealed class OwnerAnswersDecisionTests
 
     /// <summary>Per row: what the import job asks, and the lookups and pair of the same row as the single create gets it.</summary>
     /// <remarks>A project under a Secure matter is not here: the create gives it to the Secure team in its isolation plan, with the
-    /// creator's rights and shares, and does not reach the owner step. <see cref="SecureRows"/> pins the answer for it.</remarks>
+    /// creator's rights and shares, and does not reach the owner step. <see cref="SecureRows"/> pins the answer for it, and
+    /// <c>RecordCreationServiceSecureRootSeamTests</c> compares it with that create.</remarks>
     private static readonly Dictionary<string, (OwnerQuestion Question, (string Column, string Target, Guid Id)[] Lookups, Guid? Pair)> Rows = new()
     {
         ["contact, filed under nothing"] = (Ask(Contact), [], null),
@@ -264,6 +265,76 @@ public sealed class OwnerAnswersDecisionTests
             (await _world.AskAsync(Ask(table, actingUser: user))).RefusalCode.Should().Be("onboarding.owner_answers.acting_user_refused", table);
     }
 
+    private static readonly Guid[] UnusableUsers = [World.DisabledPerson, World.Application, World.Outsider, Guid.Parse("4e2fffff-0000-4000-8000-000000000002")];
+
+    [Fact]
+    public async Task AFiledRow_IsItsRecordsTeams_WhoeverItsActingUserIs()
+    {
+        foreach (var user in UnusableUsers)
+        {
+            (await _world.AskAsync(Ask(Event, pairType: World.MatterType, pairRecord: World.Matter, actingUser: user)))
+                .Should().Be(OwnerAnswer.Owned(Directory.ChildTeam, [(MatterTable, World.Matter)]));
+            (await _world.AskAsync(Ask(Communication, pairType: World.MatterType, pairRecord: World.MatterInSubUnit, actingUser: user)))
+                .Should().Be(OwnerAnswer.Owned(Directory.CustomerChildTeam, [(MatterTable, World.MatterInSubUnit)]));
+        }
+    }
+
+    [Fact]
+    public async Task ASecureRow_IsSecure_WhoeverItsActingUserIs()
+    {
+        foreach (var user in UnusableUsers)
+        {
+            (await _world.AskAsync(Ask(Project, pairType: World.MatterType, pairRecord: World.SecureMatter, actingUser: user)))
+                .Should().Be(OwnerAnswer.Secure([(MatterTable, World.SecureMatter)]));
+            (await _world.AskAsync(Ask(Document, [(Document, World.SecureDocument)], actingUser: user)))
+                .Should().Be(OwnerAnswer.Secure([(Document, World.SecureDocument)]));
+        }
+    }
+
+    [Fact]
+    public async Task ARowThatNamesARecordWhichDecidesNoOwner_IsRefusedForItsActingUser()
+    {
+        foreach (var user in UnusableUsers)
+        {
+            (await _world.AnswerAsync(Ask(Document, [(Document, World.CanonicalDocument)], actingUser: user)))
+                .Code.Should().Be("onboarding.owner_answers.acting_user_refused");
+            (await _world.AnswerAsync(Ask(Communication, pairType: World.ContactType, pairRecord: World.Contact, actingUser: user)))
+                .Code.Should().Be("onboarding.owner_answers.acting_user_refused");
+        }
+    }
+
+    [Fact]
+    public async Task ARefusalThatIsNotAboutTheActingUser_KeepsItsOwnCode()
+    {
+        var user = World.DisabledPerson;
+
+        (await _world.AnswerAsync(Ask(Event, pairType: World.TodoType, pairRecord: Guid.NewGuid(), actingUser: user)))
+            .Code.Should().Be("onboarding.owner_answers.pair_table_unsupported");
+        (await _world.AnswerAsync(Ask(Event, pairType: World.UnknownType, pairRecord: World.Matter, actingUser: user)))
+            .Code.Should().Be(RecordOwnerRefusal.ParentUnresolved);
+        (await _world.AnswerAsync(Ask(Event, pairType: World.MatterType, pairRecord: World.TeamlessMatter, actingUser: user)))
+            .Code.Should().Be(RecordOwnerRefusal.NoDefaultOwnerTeam);
+        _world.ResolverAnswer = new RecordOwnerResolution(RecordOwnerOutcome.Unchanged, null, null, "keeps its creator");
+        (await _world.AnswerAsync(Ask(MatterTable, actingUser: user))).Code.Should().Be("onboarding.owner_answers.keeps_creator");
+    }
+
+    [Fact]
+    public async Task AnActingUserWhoCouldNotBeRead_RefusesOnlyARowHeWouldDecide()
+    {
+        _world.Directory.BeforeAnswer = query =>
+        {
+            if (query.EntityName == "systemuser")
+                throw new TimeoutException();
+        };
+
+        (await _world.AskAsync(Ask(Event, pairType: World.MatterType, pairRecord: World.Matter, actingUser: World.Person)))
+            .Should().Be(OwnerAnswer.Owned(Directory.ChildTeam, [(MatterTable, World.Matter)]));
+        (await _world.AskAsync(Ask(Project, pairType: World.MatterType, pairRecord: World.SecureMatter, actingUser: World.Person)))
+            .State.Should().Be(OwnerAnswerState.Secure);
+        foreach (var table in new[] { MatterTable, Project, Event, Communication, Document })
+            (await _world.AnswerAsync(Ask(table, actingUser: World.Person))).Code.Should().Be("onboarding.owner_answers.unavailable", table);
+    }
+
     [Fact]
     public async Task ARowFiledUnderNothing_WithNoActingUser_HasNoOwner()
     {
@@ -341,9 +412,59 @@ public sealed class OwnerAnswersDecisionTests
                 throw new TimeoutException();
         };
 
-        (await _world.AskAsync(Ask(Event, pairType: World.MatterType, pairRecord: World.Matter))).RefusalCode
+        (await _world.AnswerAsync(Ask(Event, pairType: World.MatterType, pairRecord: World.Matter))).Code
             .Should().Be("onboarding.owner_answers.unavailable");
-        (await _world.AskAsync(Ask(Event, actingUser: World.Person))).RefusalCode.Should().Be("onboarding.owner_answers.unavailable");
+        (await _world.AnswerAsync(Ask(Event, actingUser: World.Person))).Code.Should().Be("onboarding.owner_answers.unavailable");
+        (await _world.AskAsync(Ask(Event, actingUser: World.Person))).Should().Be(OwnerAnswer.Undecided, "it is asked again");
+    }
+
+    [Fact]
+    public async Task ADeniedReadOfATablesColumns_IsAFault()
+    {
+        _world.Stamps.ProbeFault = World.Fault(unchecked((int)0x80040220));
+
+        (await _world.AnswerAsync(Ask(Event, [("sprk_invoice", World.Invoice)]))).Code.Should().Be("onboarding.owner_answers.unavailable");
+    }
+
+    private void DenyReadsOf(string table, Exception denied, Func<QueryExpression, bool>? only = null) =>
+        _world.Directory.BeforeAnswer = query =>
+        {
+            if (query.EntityName == table && (only?.Invoke(query) ?? true))
+                throw denied;
+        };
+
+    [Theory]
+    [InlineData("systemuser")]
+    [InlineData("businessunit")]
+    [InlineData("team")]
+    public async Task ADeniedReadForARowThatNamesNoRecord_IsAFault(string table)
+    {
+        DenyReadsOf(table, World.Fault(unchecked((int)0x80040220)));
+
+        foreach (var asked in new[] { MatterTable, Event, Document })
+            (await _world.AnswerAsync(Ask(asked, actingUser: World.Person))).Code.Should().Be("onboarding.owner_answers.unavailable", asked);
+    }
+
+    [Fact]
+    public async Task ADeniedReadOfTheActingUsersUnit_IsAFault_WhenTheOwnerStepAsksIt()
+    {
+        DenyReadsOf("systemuser", World.Fault(unchecked((int)0x80040220)),
+            query => query.Criteria.Conditions.Any(c => c.AttributeName == "isdisabled"));
+
+        (await _world.AnswerAsync(Ask(MatterTable, actingUser: World.Person))).Code.Should().Be("onboarding.owner_answers.unavailable");
+    }
+
+    [Theory]
+    [InlineData("team", "prvReadTeam", "onboarding.owner_answers.unavailable")]
+    [InlineData("businessunit", "prvReadBusinessUnit", "onboarding.owner_answers.unavailable")]
+    [InlineData(MatterTable, "prvReadsprk_Matter", "record_owner_parent_unresolved")]
+    [InlineData("sprk_recordtype_ref", "prvReadsprk_RecordType_Ref", "record_owner_parent_unresolved")]
+    public async Task ADeniedRead_OfAFiledRow_IsTheParentsOnlyWhenItWasOfTheParentOrItsType(string table, string privilege, string code)
+    {
+        DenyReadsOf(table, World.Denied(privilege));
+
+        (await _world.AnswerAsync(Ask(Event, pairType: World.MatterType, pairRecord: World.Matter))).Code.Should().Be(code);
+        (await _world.AnswerAsync(Ask(Project, pairType: World.MatterType, pairRecord: World.Matter))).Code.Should().Be(code);
     }
 
     [Fact]
@@ -372,6 +493,49 @@ public sealed class OwnerAnswersDecisionTests
         answers.Should().HaveCount(10).And.OnlyContain(a => a.TeamId == Directory.ChildTeam);
         _world.Directory.QueriedEntities.GroupBy(e => e).ToDictionary(g => g.Key, g => g.Count()).Should().Equal(
             new Dictionary<string, int> { [MatterTable] = 5, ["businessunit"] = 1, ["team"] = 1 });
+    }
+
+    [Fact]
+    public async Task AFurtherActingUser_CostsHisOwnRead_AndAWalkOnlyWhenHisUnitIsNew()
+    {
+        var newUnit = Guid.Parse("4e200000-0000-4000-8000-000000000042");
+        var (sameUnit, customerUnit, elsewhere) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        _world.Directory
+            .WithBusinessUnit(newUnit, "Tax", parent: Directory.ChildBu)
+            .WithTeam(Guid.NewGuid(), newUnit, isDefault: true, teamType: 0, "Tax")
+            .WithUser(sameUnit, Guid.NewGuid(), Directory.CustomerChildBu)
+            .WithUser(customerUnit, Guid.NewGuid(), Directory.ChildBu)
+            .WithUser(elsewhere, Guid.NewGuid(), newUnit);
+        var answers = _world.Answers();
+
+        // Users: his check and the owner step's own read. Units: the customer's unit and the root (2), a unit below it (3).
+        (await ReadsOf(World.Person)).Should().Be((2, 5));
+        (await ReadsOf(sameUnit)).Should().Be((2, 0));
+        (await ReadsOf(customerUnit)).Should().Be((2, 0));
+        (await ReadsOf(elsewhere)).Should().Be((2, 3));
+
+        async Task<(int Users, int Units)> ReadsOf(Guid user)
+        {
+            var (users, units) = (_world.Directory.UserKeyColumns.Count, _world.Directory.BusinessUnitIdReads);
+            var answer = (await answers.AnswerAsync([new(Guid.NewGuid(), Ask(MatterTable, actingUser: user))], CancellationToken.None)).Single();
+            answer.State.Should().Be("owned", answer.Code);
+            return (_world.Directory.UserKeyColumns.Count - users, _world.Directory.BusinessUnitIdReads - units);
+        }
+    }
+
+    [Fact]
+    public async Task ABusinessUnitThatCouldNotBeRead_IsReadAgainForTheNextActingUser()
+    {
+        var other = Guid.NewGuid();
+        _world.Directory.WithUser(other, Guid.NewGuid(), Directory.CustomerChildBu);
+        var failed = false;
+        DenyReadsOf("businessunit", new TimeoutException(), _ => !failed && (failed = true));
+
+        var answers = await _world.Answers().AnswerAsync(
+            [new(Guid.NewGuid(), Ask(MatterTable, actingUser: World.Person)), new(Guid.NewGuid(), Ask(MatterTable, actingUser: other))],
+            CancellationToken.None);
+
+        answers.Select(a => a.Code ?? a.State).Should().Equal("onboarding.owner_answers.unavailable", "owned");
     }
 
     // ── End to end: the row the job writes is accepted over the answer ────────────────────────────────────────────

@@ -91,6 +91,17 @@ public class OwnerAnswersContractTests
             OwnerAnswersContract.Read(response, [Asked], use).Should().Equal(new Dictionary<Guid, OwnerAnswer> { [Asked] = OwnerAnswer.Undecided });
     }
 
+    /// <summary>The route could not read something: that says nothing about the row, so it is asked again, never corrected.</summary>
+    [Theory]
+    [InlineData("loading", OwnerAnswerUse.Write)]
+    [InlineData("loading", OwnerAnswerUse.Preview)]
+    [InlineData("staged", OwnerAnswerUse.Preview)]
+    public void AnAnswerThatSaysSomethingCouldNotBeRead_IsUndecided(string status, OwnerAnswerUse use)
+    {
+        Read(status, use, Refused with { Code = "onboarding.owner_answers.unavailable" }).Should().Be(OwnerAnswer.Undecided);
+        Read(status, use, Refused with { Code = "onboarding.owner_answers.acting_user_refused" }).State.Should().Be(OwnerAnswerState.Refused);
+    }
+
     [Fact]
     public void EveryQuestionAsked_HasAnEntry()
     {

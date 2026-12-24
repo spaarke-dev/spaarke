@@ -2040,8 +2040,9 @@ nothing until both of these exist, so the BFF may be deployed before them:
    registration and assign it to the migration identity **only**. No other route accepts it, and this route accepts no person's token.
    The migration identity must also be exactly one enabled application user in the environment. Until then every call answers 403.
 
-No new setting. The rows' mapped creators are accepted only when they are enabled people in the business units under
-`ExternalAccess__CustomerBusinessUnitId`; when that setting is empty every one of them is refused, and the BFF logs an error naming it.
+No new setting. The rows' mapped creators are accepted only when they are enabled people whose business unit has the same top business
+unit (the unit directly below the root) as the one set in `ExternalAccess__CustomerBusinessUnitId`; when that setting is empty every one
+of them is refused, and the BFF logs an error naming it. A refused creator refuses only a row whose owner he would decide.
 
 **Release order for a BFF that contains #4478 (decision answers that may leave a written record unnamed).** The pages that
 bundle the Decision wizard, `sprk_spaarkeai` and `sprk_recorddecisions`, go first; the BFF second. The wizard from #4478 works

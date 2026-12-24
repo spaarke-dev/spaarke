@@ -1,4 +1,6 @@
+using System.ServiceModel;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
@@ -22,16 +24,19 @@ namespace Sprk.Bff.Api.Services.Onboarding;
 /// (the pair's record type, the lookup it fills, the acting user) and the words of the answer.</para>
 /// <para><b>What is never answered:</b> a person, an application user, or the Secure team's id. A row with a Secure owner is
 /// <c>secure</c> on every table, a root included.</para>
+/// <para><b>The acting user refuses a row only when he is what decides its owner.</b> One who may not act, or who could not be read, is
+/// left out of the question; his refusal is the answer only when nothing else says whose the row is.</para>
 /// <para><b>One answer</b> for a record that does not exist and one that cannot be read: <see cref="RecordOwnerRefusal.ParentUnresolved"/>,
-/// with no parents listed.</para>
+/// with no parents listed. It is said of a record the question names, or its record type, only; any other read that fails is
+/// <see cref="OwnerAnswersContract.FaultCode"/>.</para>
 /// <para><b>One instance per call.</b> The questions are answered one after another over one <see cref="RecordOwnerLookupCache"/>,
-/// which is not safe for concurrent use; the record types, acting users and answers already told are kept for the call and no
-/// longer.</para>
+/// which is not safe for concurrent use; the record types, acting users, business units and answers already told are kept for the call
+/// and no longer.</para>
 /// <para><b>Placement and component justification (CLAUDE.md §10, §11).</b> In the BFF because the owner rule and the identities it reads
 /// with are here and the import job may not reference them. Existing: the create's owner step. Extension: it decides for a create in
 /// progress and answers one row. Cost of doing nothing: every imported row is refused, because no owner exists to bind.</para>
 /// </remarks>
-internal sealed class OwnerAnswersService
+internal sealed partial class OwnerAnswersService
 {
     /// <summary>The row would keep its creator, which a load cannot do.</summary>
     internal const string KeepsCreatorCode = "onboarding.owner_answers.keeps_creator";
@@ -45,9 +50,6 @@ internal sealed class OwnerAnswersService
     /// <summary>The regarding pair names a table the row has no lookup to.</summary>
     internal const string PairTableCode = "onboarding.owner_answers.pair_table_unsupported";
 
-    /// <summary>Something this question reads could not be read. Ask it again.</summary>
-    internal const string FaultCode = "onboarding.owner_answers.unavailable";
-
     private const string RecordTypeTable = "sprk_recordtype_ref";
 
     private readonly RecordCreationService _creation;
@@ -59,6 +61,7 @@ internal sealed class OwnerAnswersService
     private readonly RecordOwnerLookupCache _ownerLookups = new();
     private readonly Dictionary<Guid, string?> _recordTypes = [];
     private readonly Dictionary<Guid, bool> _actingUsers = [];
+    private readonly Dictionary<Guid, Guid?> _topUnits = [];
     private readonly Dictionary<OwnerQuestion, Decided> _decided = [];
 
     public OwnerAnswersService(
@@ -107,14 +110,13 @@ internal sealed class OwnerAnswersService
         catch (Exception ex)
         {
             _logger.LogWarning("Owner answers: question {QuestionId} on {Table} could not be decided ({Fault})", id, question.Table, ex.GetType().Name);
-            return Decided.Refused(CodeOf(ex));
+            return Decided.Refused(CodeOf(ex, question));
         }
     }
 
     private async Task<Decided> DecideAsync(OwnerQuestion question, CancellationToken ct)
     {
-        if (question.ActingUserId is { } actingUser && !await MayActAsync(actingUser, ct).ConfigureAwait(false))
-            return Decided.Refused(ActingUserCode);
+        var (actingUser, actingUserRefusal) = await ActingUserOfAsync(question, ct).ConfigureAwait(false);
 
         var lookups = question.Parents.Select(p => new DataverseWriteItemMapper.MappedLookup(p.Column, p.Table, string.Empty, p.Id)).ToList();
         string? pairTable = null;
@@ -132,14 +134,15 @@ internal sealed class OwnerAnswersService
         }
 
         // The owner exception of a table keeps the CREATOR of a row filed under nothing. A load has no creator to keep: the person the
-        // row is created for is asked about instead (design §2, owner decision B3).
+        // row is created for is asked about instead (design §2, owner decision B3). It stays removed when he may not act: with nobody to
+        // ask about, a row filed under nothing has no owner source.
         var rule = RecordTableRules.Find(question.Table)!;
         if (question.ActingUserId is not null)
             rule = rule with { OwnershipException = null };
 
         var item = ItemOf(question, lookups);
         var step = await _creation.OwnerStepAsync(
-                question.Table, rule, item, callerObjectId: null, question.ActingUserId, requestedBy: null,
+                question.Table, rule, item, callerObjectId: null, actingUser, requestedBy: null,
                 RecordCreationService.NounOf(question.Table), ct, _ownerLookups)
             .ConfigureAwait(false);
 
@@ -147,9 +150,30 @@ internal sealed class OwnerAnswersService
         if (owner is { IsSecureOwner: true })
             return new Decided(OwnerAnswersContract.SecureState, null, null, ParentsAtTheEnd(question, pairTable, item, step.StampPlan));
 
-        return step is { Refusal: null, Owner: { IsOwned: true, OwningTeamId: { } team } }
-            ? new Decided(OwnerAnswersContract.OwnedState, team, null, ParentsAtTheEnd(question, pairTable, item, step.StampPlan))
-            : Decided.Refused(CodeOf(step.Refusal));
+        if (step is { Refusal: null, Owner: { IsOwned: true, OwningTeamId: { } team } })
+            return new Decided(OwnerAnswersContract.OwnedState, team, null, ParentsAtTheEnd(question, pairTable, item, step.StampPlan));
+
+        return Decided.Refused(
+            actingUserRefusal is not null && step.Refusal is { Code: RecordOwnerRefusal.NoOwnerSource, OwnerWouldKeepCreator: false }
+                ? actingUserRefusal
+                : CodeOf(step.Refusal, question));
+    }
+
+    /// <summary>The acting user the owner step is asked with, or none and the code that refuses a row only he would decide.</summary>
+    private async Task<(Guid? ActingUser, string? Refusal)> ActingUserOfAsync(OwnerQuestion question, CancellationToken ct)
+    {
+        if (question.ActingUserId is not { } systemUserId)
+            return (null, null);
+
+        try
+        {
+            return await MayActAsync(systemUserId, ct).ConfigureAwait(false) ? (systemUserId, null) : (null, ActingUserCode);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Owner answers: an acting user of {Table} could not be read ({Fault})", question.Table, ex.GetType().Name);
+            return (null, OwnerAnswersContract.FaultCode);
+        }
     }
 
     /// <summary>The item a create of the row would carry. Nothing is bound from it, so a parent's entity set is not needed.</summary>
@@ -257,27 +281,73 @@ internal sealed class OwnerAnswersService
             return false;
         }
 
-        var (customerTop, _) = await RestrictedContentOwnerTeam.CustomerTopBusinessUnitAsync(_dataverse, customerUnit, ct).ConfigureAwait(false);
-        var (userTop, _) = await RestrictedContentOwnerTeam.CustomerTopBusinessUnitAsync(_dataverse, businessUnitId, ct).ConfigureAwait(false);
-        return customerTop is not null && customerTop == userTop;
+        var customerTop = await TopUnitAsync(customerUnit, ct).ConfigureAwait(false);
+        return customerTop is not null && customerTop == await TopUnitAsync(businessUnitId, ct).ConfigureAwait(false);
     }
 
-    private static string CodeOf(RecordCreationRefusal? refusal) => refusal switch
+    /// <summary>The top business unit above <paramref name="businessUnitId"/>, walked once per call; a walk that faults is not kept.</summary>
+    private async Task<Guid?> TopUnitAsync(Guid businessUnitId, CancellationToken ct)
     {
-        null => FaultCode,
+        if (_topUnits.TryGetValue(businessUnitId, out var known))
+            return known;
+
+        var (top, _) = await RestrictedContentOwnerTeam.CustomerTopBusinessUnitAsync(_dataverse, businessUnitId, ct).ConfigureAwait(false);
+        return _topUnits[businessUnitId] = top;
+    }
+
+    private static string CodeOf(RecordCreationRefusal? refusal, OwnerQuestion question) => refusal switch
+    {
+        null => OwnerAnswersContract.FaultCode,
         { OwnerWouldKeepCreator: true } => KeepsCreatorCode,
         { Cause: CoreAncestorStampUnderivableException { IsPermanent: true, RefusalKind: not CoreAncestorRefusalKind.NotFound } } => refusal.Code,
-        { Cause: { } cause } => CodeOf(cause),
+        // Planning the stamp faulted before any record was read: the table's columns could not be.
+        { Code: RecordCreationRefusal.StampUnavailableCode, Cause: not CoreAncestorStampUnderivableException } => OwnerAnswersContract.FaultCode,
+        { Cause: { } cause } => CodeOf(cause, question),
         { Code: RecordOwnerRefusal.ParentUnresolved or RecordOwnerRefusal.ParentUndetermined or RecordOwnerRefusal.CommunicationFilingUnresolved } =>
             RecordOwnerRefusal.ParentUnresolved,
         _ => refusal.Code,
     };
 
-    /// <summary>A denied read, and a record that is not there, are the one code of a parent that cannot be used; the rest is a fault.</summary>
-    private static string CodeOf(Exception fault) =>
-        fault is CoreAncestorStampUnderivableException { RefusalKind: CoreAncestorRefusalKind.NotFound }
-        || SignalWriter.IsDataverseAccessDenied(fault)
-        || DataverseServiceClientImpl.IsRecordNotFound(fault)
+    /// <summary>
+    /// A denied read, and a record that is not there, are the one code of a parent that cannot be used, when the question names a record
+    /// and the read was not of a user, a team or a business unit; the rest is a fault. Dataverse names the privilege a denied read was
+    /// missing; a denial that names none is taken as the parent's when the question names one.
+    /// </summary>
+    private static string CodeOf(Exception fault, OwnerQuestion question)
+    {
+        if (!question.Parents.Any() && question.PairRecordId is null)
+            return OwnerAnswersContract.FaultCode;
+
+        if (fault is CoreAncestorStampUnderivableException underivable)
+        {
+            if (underivable.RefusalKind == CoreAncestorRefusalKind.NotFound)
+                return RecordOwnerRefusal.ParentUnresolved;
+
+            // It carries the fault of the read of the record itself; without one, something else could not be read.
+            if (underivable.InnerException is not { } read)
+                return OwnerAnswersContract.FaultCode;
+
+            fault = read;
+        }
+
+        return (SignalWriter.IsDataverseAccessDenied(fault) || DataverseServiceClientImpl.IsRecordNotFound(fault)) && !IsOfAnIdentity(fault)
             ? RecordOwnerRefusal.ParentUnresolved
-            : FaultCode;
+            : OwnerAnswersContract.FaultCode;
+    }
+
+    /// <summary>Whether the fault names the privilege to read users, teams or business units, which no question names.</summary>
+    private static bool IsOfAnIdentity(Exception fault)
+    {
+        for (Exception? e = fault; e is not null; e = e.InnerException)
+        {
+            if (IdentityReadPrivilege().IsMatch(e.Message)
+                || (e is FaultException<OrganizationServiceFault> { Detail.Message: { } detail } && IdentityReadPrivilege().IsMatch(detail)))
+                return true;
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(@"\bprvRead(User|Team|BusinessUnit)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex IdentityReadPrivilege();
 }

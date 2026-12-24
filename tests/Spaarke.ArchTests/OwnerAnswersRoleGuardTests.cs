@@ -34,17 +34,31 @@ public class OwnerAnswersRoleGuardTests
         || token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == Filter
            && token.Parent?.FirstAncestorOrSelf<UsingDirectiveSyntax>() is not null);
 
-    /// <summary>The path of every map call the filter is attached to; "(no path)" for a group or an attachment not on a map call.</summary>
-    internal static IEnumerable<string> RoutesWithTheFilter(string source) => Parse(source).DescendantNodes()
+    /// <summary>The path of every map call the filter is attached to; "(no path)" for a group, for an attachment not on a map call, and
+    /// for any other use of the filter as a type (created, resolved from services, derived from). In the filter's own file its extension
+    /// method creates it.</summary>
+    internal static IEnumerable<string> RoutesWithTheFilter(string source, bool isFilterFile = false) => Parse(source).DescendantNodes()
         .OfType<SimpleNameSyntax>()
-        .Where(name => (name.Identifier.ValueText == Attach && name.FirstAncestorOrSelf<MethodDeclarationSyntax>()?.Identifier.ValueText != Attach)
-                       || (name.Identifier.ValueText == Filter
-                           && name.FirstAncestorOrSelf<GenericNameSyntax>() is { Identifier.ValueText: "AddEndpointFilter" or "AddEndpointFilterFactory" }))
+        .Where(name => (name.Identifier.ValueText == Attach || IsTheFilterAsAType(name))
+                       && !(isFilterFile && name.FirstAncestorOrSelf<MethodDeclarationSyntax>()?.Identifier.ValueText == Attach))
         .Select(name => (name.FirstAncestorOrSelf<MemberAccessExpressionSyntax>()?.Expression.DescendantNodesAndSelf() ?? [])
             .OfType<InvocationExpressionSyntax>()
             .Where(call => call.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "MapPost" or "MapGet" or "MapPut" or "MapPatch" or "MapDelete" })
             .Select(call => (call.ArgumentList.Arguments.FirstOrDefault()?.Expression as LiteralExpressionSyntax)?.Token.ValueText)
             .FirstOrDefault() ?? "(no path)");
+
+    /// <summary>Whether the name is the filter used as a type: not the receiver of one of its static members, a <c>nameof</c>, a logger's
+    /// category, or a using directive (<see cref="NamesTheRole"/> reports that).</summary>
+    private static bool IsTheFilterAsAType(SimpleNameSyntax name)
+    {
+        if (name.Identifier.ValueText != Filter || name.FirstAncestorOrSelf<UsingDirectiveSyntax>() is not null)
+            return false;
+
+        SyntaxNode whole = name.Parent is MemberAccessExpressionSyntax qualified && qualified.Name == name ? qualified : name;
+        return !(whole.Parent is MemberAccessExpressionSyntax access && access.Expression == whole)
+               && whole.FirstAncestorOrSelf<InvocationExpressionSyntax>()?.Expression is not IdentifierNameSyntax { Identifier.ValueText: "nameof" }
+               && whole.FirstAncestorOrSelf<GenericNameSyntax>() is not { Identifier.ValueText: "ILogger" };
+    }
 
     /// <summary>Whether the filter admits only through the app-only token test, asked for its own role and nothing before it.</summary>
     internal static bool AdmitsByTheAppOnlyTest(string source)
@@ -71,7 +85,7 @@ public class OwnerAnswersRoleGuardTests
 
     [Fact(DisplayName = "Slice 4e-2: the owner-answers filter is attached to the owner-answers route and to no other")]
     public void TheFilter_IsOnOneRoute() =>
-        Assert.Equal([$"{RouteFile}: {Route}"], Sources().SelectMany(s => RoutesWithTheFilter(s.Text).Select(route => $"{s.File}: {route}")));
+        Assert.Equal([$"{RouteFile}: {Route}"], Sources().SelectMany(s => RoutesWithTheFilter(s.Text, s.File == FilterFile).Select(route => $"{s.File}: {route}")));
 
     [Fact(DisplayName = "Slice 4e-2: the owner-answers filter admits by the app-only token test alone")]
     public void TheFilter_AdmitsByTheAppOnlyTest() =>
@@ -116,6 +130,41 @@ public class OwnerAnswersRoleGuardTests
         // Not attached: another filter, a comment, the extension method's own declaration.
         Assert.Empty(RoutesWithTheFilter(Body("app.MapGet(\"/a\", H).AddKeylessProofAuthorizationFilter(); // AddOwnerAnswersAuthorizationFilter()")));
         Assert.Empty(RoutesWithTheFilter("class E { static T AddOwnerAnswersAuthorizationFilter<T>(T b) => b; }"));
+
+        // Created or resolved outside its own file, however it is written.
+        foreach (var use in new[]
+                 {
+                     "app.MapGet(\"/a\", H).AddEndpointFilter(new OwnerAnswersAuthorizationFilter(d, c, l));",
+                     "app.MapGet(\"/a\", H).AddEndpointFilter((c, n) => new Filters.OwnerAnswersAuthorizationFilter(d, x, l).InvokeAsync(c, n));",
+                     "OwnerAnswersAuthorizationFilter f = new(d, c, l);",
+                     "app.MapGet(\"/a\", H).AddEndpointFilter(ActivatorUtilities.CreateInstance<OwnerAnswersAuthorizationFilter>(s));",
+                     "var f = ActivatorUtilities.CreateInstance(s, typeof(OwnerAnswersAuthorizationFilter));",
+                     "var f = s.GetRequiredService<OwnerAnswersAuthorizationFilter>();",
+                     "var f = s.GetService(typeof(Sprk.Bff.Api.Api.Filters.OwnerAnswersAuthorizationFilter));",
+                     "services.AddScoped<OwnerAnswersAuthorizationFilter>();",
+                 })
+        {
+            Assert.Equal(["(no path)"], RoutesWithTheFilter(Body(use)));
+        }
+
+        Assert.Equal(["(no path)"], RoutesWithTheFilter("class Other : OwnerAnswersAuthorizationFilter { }"));
+        const string extension =
+            "static class X { static T AddOwnerAnswersAuthorizationFilter<T>(T b) => b.AddEndpointFilter(new OwnerAnswersAuthorizationFilter(l)); }";
+        Assert.Single(RoutesWithTheFilter(extension));
+        // Not a creation: its own extension method in its own file, its static members, its name, a logger's category, another filter.
+        Assert.Empty(RoutesWithTheFilter(extension, isFilterFile: true));
+        Assert.Single(RoutesWithTheFilter(Body("var f = new OwnerAnswersAuthorizationFilter(d, c, l);"), isFilterFile: true));
+        foreach (var other in new[]
+                 {
+                     "var c = OwnerAnswersAuthorizationFilter.CallerOf(h);",
+                     "return Filters.OwnerAnswersAuthorizationFilter.Unavailable(h);",
+                     "var n = nameof(OwnerAnswersAuthorizationFilter);",
+                     "var l = s.GetRequiredService<ILogger<OwnerAnswersAuthorizationFilter>>();",
+                     "app.MapGet(\"/a\", H).AddEndpointFilter(new KeylessProofAuthorizationFilter(l));",
+                 })
+        {
+            Assert.Empty(RoutesWithTheFilter(Body(other)));
+        }
 
         // Admits by the app-only test.
         string FilterOf(string body) => $"class OwnerAnswersAuthorizationFilter {{ async ValueTask<object> InvokeAsync(C c, D next) {{ {body} }} }}";
