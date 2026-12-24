@@ -1,7 +1,7 @@
 # Spaarke Customer Deployment Guide
 
 > **Version**: 1.0 (consolidation baseline)
-> **Last Updated**: 2026-12-23
+> **Last Updated**: 2026-12-24
 > **Status**: **Authoritative**. Supersedes the customer-provisioning content in `CUSTOMER-DEPLOYMENT-GUIDE.md`, `CUSTOMER-ONBOARDING-RUNBOOK.md`, `ENVIRONMENT-DEPLOYMENT-GUIDE.md`, `auth-deployment-setup.md`, `SPAARKE-DEPLOYMENT-GUIDE.md`, and `PRODUCTION-DEPLOYMENT-GUIDE.md`. Those files are retained as one-paragraph stubs pointing here.
 > **Audience**: Platform Operator (primary). Claude Code AI executes automated phases; a human operator holds accountability for gates, secrets, and customer communication.
 > **Applies To**: Every new Spaarke customer environment. **Model 1** = dedicated stamp in Spaarke's Azure tenant; **Model 2** = dedicated stamp in the customer's own Azure tenant (D-12, 2026-09-28).
@@ -612,7 +612,7 @@ Columns added by this project (FR-26 / design.md §6.1 — the 12 v3.3 columns, 
 - `sprk_tenantid` (populated from H0.5 or run params)
 - `sprk_bffversion`, `sprk_solutionversion`, `sprk_ClientCacheBustToken` (§14A upgrade compat)
 - `sprk_credentialmode` (T225b secret-free marker, written by H4)
-- `sprk_bffappid` (T257: the customer BFF app registration id; H13 promotes it from H3's output) and `sprk_copilotauthconfigid` (T257: the customer's Copilot agent auth config id; the operator writes it at the post-Ready Copilot gate, §7.12)
+- `sprk_bffappid` (T257: the customer BFF app registration id; H13 promotes it from H3's output) and `sprk_copilotauthconfigid` (T257: the retired per-customer Copilot agent's auth config id; no longer written, §7.12)
 
 All of them are added by `scripts/Extend-DataverseEnvironmentSchema-v3.3.ps1` (idempotent; prereq PRQ-E-14 checks them). Run it **before** deploying any control-plane build that carries the T257 H13 (it promotes `sprk_bffappid`); otherwise Dataverse rejects H13's whole promoted-columns PATCH and the registry goes stale.
 
@@ -2679,139 +2679,26 @@ BFF to run its read-only isolation census — the same code as the BFF's 15-minu
 and refuses `Ready` unless the answer is `isolated` (§7.10). Any human who reaches the `Secure Record` unit quarantines
 the run with the census findings in its error detail; fix each finding, never by moving a user into `Secure Record`.
 
-### 7.12 Phase 12 — Per-customer Copilot agent (operator, then the customer's IT; after Ready)
+### 7.12 Phase 12 — Copilot access (the per-customer agent is retired)
 
-Each customer gets its own Microsoft Copilot agent, "Spaarke AI", bound to that customer's BFF only (owner, §9 Q2,
-2026-09-28). The owner accepted the design on 2026-10-09:
-[`t257-copilot-agent-design.md`](../../projects/customer-provisioning-orchestration-r1/notes/t257-copilot-agent-design.md)
-§3 and §5.
+**Do not deploy a per-customer Copilot agent.** The "Spaarke AI" agent (T257) was retired on 2026-11-25. Its template
+workflow, package and render scripts are no longer in the repository. Skip the post-Ready Copilot gate and record it as
+retired in the run.
 
-**Where it runs.** The customer's IT installs the agent in the customer's **home** tenant, the same way they install
-the Word and Outlook add-ins. Model 1 users are guests in Spaarke's tenant, and Microsoft documents no way for a guest
-to use an agent from the tenant where they are a guest. **Never publish a customer's agent in Spaarke's own catalog.**
-That catalog holds only the agents for Spaarke's own environments (`scripts/Deploy-CopilotAgent.ps1`).
+**Current procedure.** Copilot reaches Spaarke through the "Spaarke MCP" connector and the "Spaarke" plugin package:
+[`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md). What each surface gets is in
+[`SPAARKE-AI-SURFACES-AND-PACKAGING.md`](../architecture/SPAARKE-AI-SURFACES-AND-PACKAGING.md). The runbook's values are
+the dev environment's, and it has not yet been followed from scratch (#3509). It does not yet give the steps for a
+customer whose users are guests in Spaarke's tenant: settle those with the owner before offering that customer Copilot.
 
-**How it reaches only that customer's BFF:**
-- The agent signs the user in to **Spaarke's** tenant. This is the same guest identity the add-ins use (`tid` =
-  Spaarke, `acct` = 1).
-- Sign-in uses OAuth 2.0 + PKCE through one shared client app per control-plane environment, "Spaarke Copilot Agent -
-  {Env}" (naming: `docs/architecture/AZURE-RESOURCE-NAMING-CONVENTION.md` §Entra ID App Registrations). It is a public
-  client with no secret. Dev: "Spaarke Copilot Agent - Dev", `3a36eac4-10c5-4b90-9a83-913138a466af` (created 2026-10-09).
-- The client gets a token for `api://{customerBffAppId}/user_impersonation`. H3 pre-authorizes the client on every
-  customer BFF app, so no user sees a consent prompt.
-- Each customer has its own **auth config**, which binds that scope and the BFF's base URL. A package can't reach
-  another customer's BFF.
-- What the user sees is decided by the stamp's Dataverse roles, as for every other client.
+**Leftovers in the control plane (removal tracked in #3173).** They are still in the code, so do not remove them by hand:
 
-The package has no `permissions`, `webApplicationInfo`, bot or knowledge capability. As a result:
-- it needs no Copilot licence and no metering, so users with a Microsoft 365 plan that includes Copilot Chat can use
-  it;
-- updates install without a consent prompt.
-
-**One-time platform setup (operator, Spaarke's tenant).** Each step is a live action and needs the owner's OK.
-
-1. **Create the client app "Spaarke Copilot Agent - {Env}"** (e.g. `Spaarke Copilot Agent - Dev`) in the Entra admin center
-   or through Graph (`POST /applications`, then `POST /oauth2PermissionGrants` with `consentType: AllPrincipals` for the
-   admin consent — this works where `az ad app permission admin-consent` does not):
-   - single tenant (Spaarke);
-   - platform **Single-page application**, redirect URI `https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect`;
-   - **no client secret and no certificate** (ADR-028 A4; the project's no-secret rule);
-   - API permissions: Microsoft Graph delegated `openid`, `profile` and `offline_access`, then **Grant admin consent**.
-     `az ad app permission admin-consent` fails for this (see the project gotchas).
-   - Add **no** permission for any customer BFF: H3's pre-authorization covers it.
-   - If the first live test hits `AADSTS9002327` (cross-origin SPA redemption), add the same redirect under "Mobile and
-     desktop applications" and remove the SPA one (design §2, item 3a).
-2. **Add the registry columns** on the admin environment:
-   `scripts/Extend-DataverseEnvironmentSchema-v3.3.ps1 -EnvironmentDomain <admin env host>`. The script is idempotent
-   and adds `sprk_bffappid` and `sprk_copilotauthconfigid`.
-   - Do this **before any** control-plane deploy that carries the T257 H13 (step 3, or any later L2 release). H13
-     promotes `sprk_bffappid`, and Dataverse rejects the whole promoted-columns PATCH if the column is missing.
-   - Prereq PRQ-E-14 checks all three columns before every run.
-3. **Add its id to the control plane.** Set `param copilotAgentClientAppId = '<application id>'` in
-   `infrastructure/bicep/parameters/platform-controlplane-{env}.bicepparam`. Then redeploy the control plane
-   (`scripts/provisioning/Deploy-ControlPlane.ps1`).
-   - The Worker then emits the client as the next `EntraAppRegOptions__PreAuthorizedClientAppIds__N`, and every H3 run
-     pre-authorizes it.
-   - A stamp provisioned **before** this redeploy gets the client on its next run, because H3 reconciles the list
-     exactly.
-4. **Publish the template.** Run `publish-copilot-agent-template.yml` on `master` with `publish: true`. It writes
-   `copilot-agent-template-{version}.zip` and `copilot-agent-template-latest.json` to `provisioning-artifacts`.
-
-**Per customer (after `Setup Status = Ready`; the `/provision-environment` post-Ready Copilot gate):**
-
-5. **Check the pre-authorization (read-only).**
-   `az ad app show --id <bffAppRegId> --query "api.preAuthorizedApplications[].appId"` must list the Spaarke Copilot
-   Agent client id.
-6. **Create the customer's auth config.** This is a delegated step under the operator's own Microsoft 365 sign-in; no
-   API exists for it yet (design §2, item 2). In the Teams developer portal, go to Tools → OAuth client registration →
-   **New** and set:
-   - registration name `spaarke-copilot-{customerId}`. If one with that name already exists, reuse it; never create a
-     second one;
-   - base URL: the customer's BFF, `https://{sprk_appservicename}.azurewebsites.net`;
-   - "Restrict usage by org": **Any Microsoft 365 organization**, because the agent runs in the customer's tenant;
-   - "Restrict usage by app": **Any Teams app**. The first live test (design §3, step 8) tries restricting it to the
-     customer's derived manifest id;
-   - client id: the Spaarke Copilot Agent client id. **Leave the client secret empty**;
-   - authorization endpoint `https://login.microsoftonline.com/{SpaarkeTenantId}/oauth2/v2.0/authorize`;
-   - token and refresh endpoints `https://login.microsoftonline.com/{SpaarkeTenantId}/oauth2/v2.0/token`;
-   - scope `api://{bffAppRegId}/user_impersonation offline_access`;
-   - PKCE **on**.
-
-   **The portal form cannot save these values (T186 ACME, 2026-10-28):** it marks the client secret required, and the
-   Spaarke Copilot Agent client has no secret (SPA redirect + PKCE), so a dummy value would make every sign-in fail.
-   Use the Agents Toolkit `oauth/register` instead, which takes no secret when `isPKCEEnabled: true`. Copy
-   `provisioning-runs/acme-b6941254-ac1b-42a6-8b12-dec7587090fc/copilot-auth-config/m365agents.yml` into the
-   customer's run record, change the name, base URL and scope, then run (operator's own Microsoft 365 sign-in):
-   `npm install -g @microsoft/m365agentstoolkit-cli`, `atk auth login m365 --tenant {SpaarkeTenantId}`,
-   `atk provision --env {customerId} --folder {that folder}`. The id lands in `env/.env.{customerId}` as
-   `SPAARKE_COPILOT_AUTH_CONFIG_ID` — commit that file: the toolkit skips creation only while that variable has a
-   value, so a run from a fresh folder creates a second auth config. Scope is comma-separated there; `appId` is
-   required by the driver and unused with `AnyApp`. The portal's **Client password authentication method** does not
-   apply (no secret). The portal still shows, edits and deletes the auth config. **Sign in with the Spaarke work
-   account**, not a personal Microsoft account. The same address can be both (ACME: the operator's @spaarke.com
-   address also exists as a personal account); when Microsoft asks which one, pick **Work or school account**. The
-   browser also reuses an already signed-in account, and `--tenant` stops neither. A personal account fails `oauth/register` with `Request failed with status code 401`;
-   `~/.fx/account/homeId.cache.appStudio` then ends in the consumer tenant `9188040d-6c67-4c5b-b112-36a304b66dad`.
-   Fix: `atk auth logout m365`, sign in again choosing the work account, re-run `atk provision` (safe — nothing was
-   created).
-7. **Record the id** on the customer's registry row. PATCH `sprk_copilotauthconfigid` on `sprk_dataverseenvironment`
-   with your own identity (`pac data update` or the Web API). The id is not a secret; re-renders and decommission read
-   it from the row.
-   - If the row has no `sprk_bffappid`, set it in the same PATCH. This happens for a stamp that reached Ready before
-     T257, or when H13's promoted-columns PATCH failed. The value is the run's `interStepState.bffAppRegId`, or the
-     `appId` of the stamp's BFF app registration.
-   - Without it, the render refuses the row, and `-AllActive` skips the row and exits non-zero.
-8. **Render the package.** Everything here is read-only except the local file it writes.
-   - Download `copilot-agent-template-latest.json` and the template it names (`az storage blob download --auth-mode login`).
-   - Run:
-
-     ```powershell
-     scripts/copilot-agent/Render-CopilotAgentPackage.ps1 -TemplatePath <zip> -TemplateManifestPath <latest.json> `
-         -OutputFolder <folder> -CustomerId <customerId> -AdminEnvironmentUrl <admin env URL>
-     ```
-
-   - The result is `spaarke-copilot-{customerId}-{version}.zip`. Its manifest id is UUIDv5 of the customerId, so every
-     version updates the same app in the customer's catalog.
-9. **Send the package to the customer's IT** with
-   [`COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md`](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md). They upload it in **their**
-   Microsoft 365 admin center (Agents → Upload custom agent) and assign it to the staff they invited as guests.
-10. **Verify** with one invited guest:
-    - The guest opens Copilot in their home tenant → Spaarke AI → "What are my overdue tasks?" → signs in.
-    - The BFF log shows `tid` = Spaarke, `acct` = 1, `azp` = the Spaarke Copilot Agent client and `aud` = this
-      customer's BFF app.
-    - Record the result in `runs/{runId}.md`.
-
-**Releases.** Change the agent only when its instructions or its OpenAPI surface change; tool behaviour lives in the
-BFF.
-1. Bump `version` in `src/solutions/CopilotAgent/appPackage/manifest.json`.
-2. Merge, then publish the template.
-3. Render for every active, Ready customer: `Render-CopilotAgentPackage.ps1 -AllActive -AdminEnvironmentUrl <admin env URL> ...`.
-4. Send each package to that customer's IT. Users get the update without a prompt.
-
-**Decommission.**
-1. The customer's IT removes the app.
-2. The operator deletes the auth config in the Teams developer portal, which is the only place to delete one.
-3. The registry row is deactivated, never deleted.
+- H13 still promotes `sprk_bffappid`, and prereq PRQ-E-14 still checks `sprk_copilotauthconfigid`. Keep running the
+  registry schema script in §4.5.
+- `copilotAgentClientAppId` in
+  [`platform-controlplane.bicep`](../../infrastructure/bicep/platform-controlplane.bicep) still pre-authorizes the old
+  agent's client app on each customer BFF when it is set.
+- No step writes `sprk_copilotauthconfigid` any more.
 
 ### 7.13 Phase 13 — Microsoft's Legal plugins in the customer's tenant (customer's IT; after Ready)
 
@@ -3653,7 +3540,7 @@ These are **module-scoped** deployment / build workflows — NOT customer-provis
 | PCF controls (build + push workflow) | [`PCF-DEPLOYMENT-GUIDE.md`](PCF-DEPLOYMENT-GUIDE.md) |
 | AI Document Intelligence module | [`AI-DEPLOYMENT-GUIDE.md`](AI-DEPLOYMENT-GUIDE.md) |
 | Email / Communication Service | [`COMMUNICATION-DEPLOYMENT-GUIDE.md`](COMMUNICATION-DEPLOYMENT-GUIDE.md) |
-| Per-customer Copilot agent (T257) | §7.12 above; for the customer's IT: [`COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md`](COPILOT-AGENT-CUSTOMER-IT-ONBOARDING.md) |
+| Copilot connector "Spaarke MCP" and plugin package (§7.12) | [`SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`](SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md) |
 | Office add-ins | [`office-addins-deployment-checklist.md`](office-addins-deployment-checklist.md) |
 | AI playbook deploy recipe | [`ai-guide-playbook-deploy-recipe.md`](ai-guide-playbook-deploy-recipe.md) |
 | Cross-cutting verification quick-reference | [`DEPLOYMENT-VERIFICATION-GUIDE.md`](DEPLOYMENT-VERIFICATION-GUIDE.md) |

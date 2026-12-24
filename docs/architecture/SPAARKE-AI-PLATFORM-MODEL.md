@@ -11,7 +11,7 @@
 | Layer | Owns | Does not own | Built as |
 |---|---|---|---|
 | **1. Conversation** | Understanding the request, picking a tool, collecting inputs, showing results, refining text with the attorney | Rules, positions, prompts, steps that must happen, any claim that something ran | One Spaarke plugin: one agent, plus skills for Chat and Cowork (§6) |
-| **2. Tools** | A thin, authorized door to each capability, run as the signed-in user | Business logic | MCP tools on the one Spaarke server. Work over 30 seconds starts a run and returns a run number |
+| **2. Tools** | A thin, authorized door to each capability, run as the signed-in user | Business logic | MCP tools on the one Spaarke server. Work over 30 seconds starts a run and returns a run number. One exception: `spaarke_send_email` may take up to 5 minutes in one call, because a send cannot be undone and may carry many attachments (owner, 2026-12-02) |
 | **3. Workflow** | The order of steps, waits, attorney decisions, resuming, the result | Prompts and standards | A coded workflow on one of the hosts in §0.2 |
 | **4. AI steps** | One bounded task each: read, compare, draft, review | Deciding what happens next | A prompted Action, run by `ActionRunner`, with a declared output |
 | **5. Shared services** | Search, profiles and positions, templates, engines, external sources, the run record | — | One implementation each, behind a facade |

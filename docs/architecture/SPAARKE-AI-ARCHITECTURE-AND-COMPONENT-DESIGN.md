@@ -16,7 +16,7 @@
 > Execution evidence: `projects/spaarke-ai-architecture-redesign-r1/tasks/TASK-INDEX.md`
 > + `notes/g-p*-*.md`. §0-3 unchanged from v0.2.6.
 >
-> **Last updated**: 2026-07-07 (see §9 revision log for full history); §4.2 engine row corrected 2026-12-04.
+> **Last updated**: 2026-07-07 (see §9 revision log for full history); §4.2 engine row corrected 2026-12-04; §5.11 added and §6.6 brought up to date 2026-12-24.
 >
 > **Read with**: [`SPAARKE-AI-PLATFORM-MODEL.md`](SPAARKE-AI-PLATFORM-MODEL.md) (2026-12-04) — the owner's platform rules: one platform with several orchestrators, surfaces by persona, what "playbook" means, specialist capabilities with two doors, and the known divergences (issues #3650–#3664).
 >
@@ -2463,6 +2463,57 @@ design covers the Action Engine FRs"; its novel contributions (gate taxonomy,
 template/instance/run lifecycle, scheduled dispatch, resource-registry search)
 are absorbed into T-06/T-02/T-08 and the catalog.
 
+### 5.11 Components added after the 2026-07 record
+
+| Component | What it does | Source |
+|---|---|---|
+| **Context Binder** | Resolves an Action's declared inputs into grounding context and the operand (ADR-043). Used by Click/Text dispatch and the chat context provider | [`IContextBinder.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/Context/IContextBinder.cs), [`ContextBinder.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/Context/ContextBinder.cs) |
+| **Stated profile** | Reads the caller's own `sprk_userprofile` row and practice areas; the Context Binder renders it into the grounding context | [`StatedProfileReader.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/Context/StatedProfileReader.cs), [`StatedProfileRenderer.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/Context/StatedProfileRenderer.cs) |
+| **Run record** | `sprk_playbookrun` with one `sprk_playbooknoderun` row per step (§6.6) | [`PlaybookRunRecordStore.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs) |
+| **`IPlaybookRunAi`** | The caller-bound seam for starting and reading runs from REST and MCP | [`IPlaybookRunAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPlaybookRunAi.cs), implemented by [`DetachedPlaybookRunner.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs) |
+| **`IAgreementAi`** | App-only agreement AI for background work (intake and contract review) | [`IAgreementAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgreementAi.cs) |
+| **Intake harness** | One class per request type owns the Analyse, Build and Persist steps; the intake job handler owns the other stages and the run | [`IIntakeHarness.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/IIntakeHarness.cs), [`IntakeHarnessRegistry.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/IntakeHarnessRegistry.cs), [`NdaIntakeHarness.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs), [`IntakeRunJobHandler.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunJobHandler.cs) |
+
+#### The `PublicContracts` facades (ADR-013)
+
+Source folder: [`Services/Ai/PublicContracts/`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/). Rule for this list: every interface declared in a `.cs` file in the folder is a facade or seam, except the two named after the table. Records, enums, static helpers and the implementing and `Null*` classes in the folder are not listed.
+
+| Interface (31) | Purpose |
+|---|---|
+| [`IActionSeam`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IActionSeam.cs) | Create a notification or task, or update a record, without a chat session |
+| [`IAgentProfileToolAccess`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgentProfileToolAccess.cs) | Which tools the caller's agent profile allows |
+| [`IAgreementAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAgreementAi.cs) | App-only agreement work: classify, edit and position plans, redline summary, key terms, obligations |
+| [`IAiKeylessProbe`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAiKeylessProbe.cs) | Managed-identity probe of the AI services of a stamp |
+| [`IAnalysisStartAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IAnalysisStartAi.cs) | Start (create) an analysis as the caller |
+| [`IBriefingAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IBriefingAi.cs) | Narrative text for briefings and summaries |
+| [`ICommunicationClassificationAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ICommunicationClassificationAi.cs) | Classify and extract from a communication |
+| [`ICommunicationCreateTaskAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ICommunicationCreateTaskAi.cs) | Extract task candidates from an email |
+| [`ICommunicationProposeAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ICommunicationProposeAi.cs) | Propose field updates from a communication |
+| [`ICommunicationTriageAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ICommunicationTriageAi.cs) | Email triage |
+| [`IComposeMemoryCapture`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IComposeMemoryCapture.cs) | Capture record insights from a Compose session |
+| [`IComposePdfIntakeSource`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ComposePdfIntakeSource.cs) | Structured PDF layout for Compose |
+| [`IComposeTemplateSource`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ComposeTemplateSource.cs) | Resolved Word template for Compose |
+| [`IConsumerRoutingService`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IConsumerRoutingService.cs) | Read and resolve Bindings |
+| [`IContractReviewAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IContractReviewAi.cs) | Start and read a general contract review or redline as the caller |
+| [`IDocketExtractionAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IDocketExtractionAi.cs) | Docketing field extraction |
+| [`IDocumentProfileAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IDocumentProfileAi.cs) | Profile a saved document as the caller |
+| [`IEmailDraftAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IEmailDraftAi.cs) | Short email drafting |
+| [`IFileSummarizeAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IFileSummarizeAi.cs) | Summarise workspace files |
+| [`IInsightsAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IInsightsAi.cs) | Insights Engine: answer, search, ingest, record topics |
+| [`IInvoiceAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IInvoiceAi.cs) | Invoice reading, classification, coding and billing rules |
+| [`IObservationMirror`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IObservationMirror.cs) | Mirror Insights observations to Dataverse |
+| [`IOrganizationalContextProvider`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IOrganizationalContextProvider.cs) | Microsoft 365 organisation context; only a no-op implementation ships |
+| [`IPlaybookRunAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPlaybookRunAi.cs) | Authorize, start, read and cancel a playbook or Binding run as the caller |
+| [`IPreferenceMemoryCapture`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPreferenceMemoryCapture.cs) | Capture user preference memory |
+| [`IRecordMatchingAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IRecordMatchingAi.cs) | Record matching search |
+| [`IRelocatedFileIndexing`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IRelocatedFileIndexing.cs) | Re-index a document whose file moved |
+| [`IRetrievalAccessTrim`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IRetrievalAccessTrim.cs) | Trim retrieval results to what the caller may read |
+| [`ISessionTraceReader`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ISessionTraceReader.cs) | Read a session trace from the ledger |
+| [`IUiActionAckCoordinator`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IUiActionAckCoordinator.cs) | Client acknowledgement of UI-affecting tool results |
+| [`IWorkspacePrefillAi`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IWorkspacePrefillAi.cs) | Wizard pre-fill |
+
+The folder declares two more interfaces that callers do not use to reach AI: [`IRoutingContext`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IConsumerRoutingService.cs) (the input shape passed to `IConsumerRoutingService`) and [`IDurableWorkflow`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/DurableWorkflowContract.cs) (the declaration a durable workflow implements for its host).
+
 ---
 
 ## 6. Configuration model (the manifest: Action + Binding)
@@ -2517,7 +2568,9 @@ editor) + `ScopeConfigEditor` PCF (+ Binding editor variant).
 
 ### 6.4 Single-routing-surface rule (BINDING)
 
-The Binding table is the ONLY answer to "which capability runs".
+The Binding table is the ONLY answer to "which capability runs" in the Console and chat. Callers that
+name a playbook id or a service directly (Copilot MCP tools, playbook and analysis endpoints, the
+scheduler) are listed in [`ai-guide-consumer-wiring.md`](../guides/ai-guide-consumer-wiring.md) §1.
 `LinearConsumers` appsettings maps, `Workspace.*PlaybookId` fallbacks, and
 `Insights.Playbooks.Map` all migrate to rows and delete. `ConsumerTypes.cs`
 remains compile-time constants only, boot-reconciled against rows.
@@ -2534,13 +2587,15 @@ from the table.
 
 ### 6.6 The AI-run record (`sprk_playbookrun`, decided 2026-11-25)
 
-`sprk_playbookrun` (display name "AI Run") becomes the one durable record for every AI run: node-graph engine, prompted Action and coded workflow. **Decided; schema not yet changed.** Precedent: the Binding (`sprk_playbookconsumer`) kept its table name and changed meaning. The session ledger (ADR-040) is erasable and is not the durable record. `sprk_playbooknoderun` records coded-workflow steps (`sprk_playbooknodeid` optional, plus an Action lookup, started-on and completed-on date-times, and a sequence number; also task 005). One shared writer owns the row shape and its fail-safe write rule: `PlaybookRunRecordStore` (task 005). Engine, prompted and coded runs all write through it.
+`sprk_playbookrun` (display name "AI Run") is the durable record of an AI run, and `sprk_playbooknoderun` records its steps. The table keeps its name, as the Binding (`sprk_playbookconsumer`) did. The session ledger (ADR-040) is erasable and is not the durable record. One writer owns the row shape and its fail-safe write rule: [`PlaybookRunRecordStore`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs). The columns (run kind, Action, Binding, parent run, profile version, gate decision and the rest) are in [`Entity.xml`](../../src/dataverse/solutions/SpaarkeMaster/Entities/sprk_playbookrun/Entity.xml).
 
-| Column plan | Delivered by |
+| Run kind | Written today by |
 |---|---|
-| `sprk_playbookid` made optional; run kind (engine / prompted / coded); Action lookup; Binding lookup; parent-run self-lookup; correlation/idempotency id; error code; regarding; summary | `spaarkeai-mcp-bff-api-r2` task 005 |
-| Profile-version lookup; gate-decision reference | `specialist-legal-agents-r1` Phase 1 |
-| Already present: name, status, startedon, completedon, inputcontextjson, outputsjson, errormessage, `sprk_triggeredby` | `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_playbookrun/Entity.xml` |
+| Engine | [`PlaybookOrchestrationService.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookOrchestrationService.cs) |
+| Prompted | [`AppOnlyAnalysisService.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/AppOnlyAnalysisService.cs) (document profile and email analysis), [`ContractReviewService.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/ContractEngine/ContractReviewService.cs) |
+| Coded | [`DetachedPlaybookRunner.cs`](../../src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs) (Binding runs) |
+
+Not every AI run is recorded yet: the chat dispatch and event paths write no run row, and intake keeps its run state on `sprk_processingjob` ([`IntakeRunStore.cs`](../../src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs)).
 
 Governed by the ADR-039 amendment of 2026-11-25 (MUST record every AI run here; MUST NOT add a second AI-run store).
 
