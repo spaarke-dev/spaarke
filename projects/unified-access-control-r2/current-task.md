@@ -26,7 +26,7 @@
 - Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met. A build with this branch still needs IP's live steps and a master merge I read.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
 - Intake #4534: MERGED 28fa3ef6a6. Both pages are live on dev; the BFF part comes with build 98.
-- Rules 405n part 1 LANDED 56b00c6822. 405h s2-4 AGREE c7dddb38a8 (run pending). Next: 405n part 2 (two).
+- Rules 405n part 1 LANDED 56b00c6822. 405h s2-4 LANDED 35ed3f5edb. Next: 405n part 2 (two).
 
 ## Merge heads AGREED, to land on the IP branch in this order
 LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 34f916883f landed; 405n part 1 56b00c6822. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
