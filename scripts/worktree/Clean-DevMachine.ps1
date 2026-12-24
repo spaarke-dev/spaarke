@@ -349,14 +349,16 @@ $heads = @($worktrees | ForEach-Object { $_.Head } | Where-Object { $_ -and $_ -
 $lines = @($heads + '^refs/remotes/origin/master' | & git -C $main rev-list --stdin 2>$null)
 if ($LASTEXITCODE -eq 0) { $notOnMaster = [Collections.Generic.HashSet[string]]::new([string[]]$lines) }
 
-function Test-Merged([string]$head) {
-    # $null when HEAD is on origin/master or in a merged pull request; otherwise why it is not.
-    if ($null -ne $notOnMaster -and $head -in $heads) { $onMaster = -not $notOnMaster.Contains($head) }
-    else {
-        & git -C $main merge-base --is-ancestor $head refs/remotes/origin/master 2>$null
-        $onMaster = $LASTEXITCODE -eq 0
-    }
-    if ($onMaster) { return $null }
+function Test-OnMaster([string]$head) {
+    if ($null -ne $notOnMaster -and $head -in $heads) { return -not $notOnMaster.Contains($head) }
+    & git -C $main merge-base --is-ancestor $head refs/remotes/origin/master 2>$null
+    return $LASTEXITCODE -eq 0
+}
+
+# What a look at a worktree found. One copy, run by the parallel look below and again right before a removal.
+$pullRequestLook = {
+    param($main, $head)
+    # $null when a merged pull request contains $head; otherwise why it does not count as merged
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { return 'not on origin/master (gh is not available to check pull requests)' }
     Push-Location -LiteralPath $main
     try { $json = & gh api "repos/{owner}/{repo}/commits/$head/pulls" 2>$null | Out-String; $code = $LASTEXITCODE }
@@ -364,6 +366,14 @@ function Test-Merged([string]$head) {
     if ($code -ne 0) { return 'not on origin/master; GitHub knows no pull request for it (unpushed, or GitHub unreachable)' }
     if (@($json | ConvertFrom-Json) | Where-Object { $_.merged_at }) { return $null }
     return 'not on origin/master and in no merged pull request'
+}
+$statusLook = {
+    param($path)
+    $status = @(& git -C $path status --porcelain --untracked-files=normal 2>&1)
+    if ($LASTEXITCODE -ne 0) { return 'git status failed' }
+    if ($status | Where-Object { $_ -is [Management.Automation.ErrorRecord] }) { return 'git status warned' }
+    if ($status) { return "uncommitted changes ($($status.Count))" }
+    return $null
 }
 
 function Get-IdleDays([long]$unixTime) { ([DateTimeOffset]::UtcNow - [DateTimeOffset]::FromUnixTimeSeconds($unixTime)).TotalDays }
@@ -385,7 +395,8 @@ function Get-ReflogTime([string]$worktree) {
     return $newest
 }
 
-function Get-WorktreeKeepReason([hashtable]$wt) {
+function Get-QuickKeepReason([hashtable]$wt) {
+    # The checks that need at most one git call.
     if ($wt.Prunable -or -not (Test-Path -LiteralPath $wt.Path)) { return 'folder is missing (see git worktree prune)' }
     if ($wt.Locked) { return 'locked' }
     if ($here | Where-Object { Test-AtOrUnder $_ $wt.Path }) { return 'this script is running from it' }
@@ -406,8 +417,17 @@ function Get-WorktreeKeepReason([hashtable]$wt) {
     }
     if ($idle -lt $minimum) { return "active {0:N0} day(s) ago (< {1})" -f [Math]::Floor($idle), $minimum }
 
-    $merged = Test-Merged $wt.Head
-    if ($merged) { return $merged }
+    return $null
+}
+
+function Get-WorktreeKeepReason([hashtable]$wt) {
+    # Every check, made now: this decides a removal. Only "in a merged pull request" is remembered; it cannot change back.
+    $quick = Get-QuickKeepReason $wt
+    if ($quick) { return $quick }
+    if (-not $wt.Merged -and -not (Test-OnMaster $wt.Head)) {
+        $reason = & $pullRequestLook $main $wt.Head
+        if ($reason) { return $reason }
+    }
 
     # detached: a commit made here and then left behind is held only by this worktree's own reflog
     & git -C $wt.Path symbolic-ref -q HEAD 2>$null | Out-Null
@@ -421,10 +441,8 @@ function Get-WorktreeKeepReason([hashtable]$wt) {
         }
     }
 
-    $status = @(& git -C $wt.Path status --porcelain --untracked-files=normal 2>&1)
-    if ($LASTEXITCODE -ne 0) { return 'git status failed' }
-    if ($status | Where-Object { $_ -is [Management.Automation.ErrorRecord] }) { return 'git status warned' }
-    if ($status) { return "uncommitted changes ($($status.Count))" }
+    $reason = & $statusLook $wt.Path
+    if ($reason) { return $reason }
 
     try { $local = @(Get-LocalIgnored $wt.Path $main | Select-Object -Unique) } catch { return "cannot inspect its ignored files: $($_.Exception.Message)" }
     if ($local) {
@@ -437,8 +455,37 @@ function Get-WorktreeKeepReason([hashtable]$wt) {
     return $null
 }
 
+$worktreeCandidates = [Collections.Generic.List[hashtable]]::new()
 foreach ($wt in ($worktrees | Select-Object -Skip 1)) {
     try {
+        $reason = Get-QuickKeepReason $wt
+        if ($reason) { Write-Kept "worktree $($wt.Path) : $reason"; continue }
+        $worktreeCandidates.Add(@{ Wt = $wt; OnMaster = Test-OnMaster $wt.Head })
+    }
+    catch { Write-Problem worktree $wt.Path $_.Exception.Message }
+}
+
+# The slow read-only looks, four at a time: a first `git status` in a worktree took up to 13 s, and GitHub about 1 s.
+# They only ever KEEP a worktree. One that passes them still goes through every check again below.
+$looks = @{}
+$pullRequestText = "$pullRequestLook"
+$statusText = "$statusLook"
+$worktreeCandidates | ForEach-Object -ThrottleLimit 4 -Parallel {
+    $c = $_
+    try {
+        $reason = if (-not $c.OnMaster) { & ([scriptblock]::Create($using:pullRequestText)) $using:main $c.Wt.Head }
+        $merged = -not $reason
+        if ($merged) { $reason = & ([scriptblock]::Create($using:statusText)) $c.Wt.Path }
+        @{ Path = $c.Wt.Path; Merged = $merged; Reason = $reason }
+    }
+    catch { Write-Verbose "look failed for $($c.Wt.Path): $_" }           # no answer: the checks below decide alone
+} | ForEach-Object { $looks[$_.Path] = $_ }
+
+foreach ($wt in ($worktreeCandidates | ForEach-Object { $_.Wt })) {
+    try {
+        $look = $looks[$wt.Path]
+        if ($look -and $look.Reason) { Write-Kept "worktree $($wt.Path) : $($look.Reason)"; continue }
+        $wt.Merged = [bool]($look -and $look.Merged)
         $reason = Get-WorktreeKeepReason $wt
         if ($reason) { Write-Kept "worktree $($wt.Path) : $reason"; continue }
         $a = @('-NoProfile', '-NonInteractive', '-File', $safe, '-Path', $wt.Path)

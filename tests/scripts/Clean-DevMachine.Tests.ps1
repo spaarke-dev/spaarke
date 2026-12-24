@@ -315,6 +315,31 @@ Describe 'Clean-DevMachine.ps1 project worktrees wait longer' {
     }
 }
 
+Describe 'Clean-DevMachine.ps1 worktree that changes during the run' {
+    BeforeAll {
+        $f = $script:F = New-Fixture
+        $script:Late = New-Worktree $f 'late'
+        $script:Other = New-Worktree $f 'other'
+        # git stand-in: passes everything on, and writes a file into "late" right after its first (clean) status
+        $real = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        Set-Content -LiteralPath "$($f.FakeGh)\git.ps1" -Value @"
+`$out = if (`$MyInvocation.ExpectingInput) { `$input | & '$real' @args } else { & '$real' @args }
+`$code = `$LASTEXITCODE
+if (`$args -contains 'status' -and `$args -contains '$($script:Late)') { Set-Content -LiteralPath '$($script:Late)\new.txt' -Value 'new work' }
+`$out
+exit `$code
+"@
+        $script:R = Invoke-Clean $f
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'is checked again right before removal, and kept' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Reported $script:R $script:Late 'uncommitted changes \(1\)'
+        Test-Path -LiteralPath $script:Other | Should -BeFalse -Because $script:R.Out
+    }
+}
+
 Describe 'Clean-DevMachine.ps1 size of a removed worktree' {
     BeforeAll {
         $script:F = New-Fixture
