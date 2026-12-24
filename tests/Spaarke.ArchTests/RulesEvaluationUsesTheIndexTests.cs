@@ -5,15 +5,14 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// Issue #4435 (spaarke-rules-engine-r1 piece 414a): a BFF type that evaluates an Action takes its rules from
+/// Issue #4435 (spaarke-rules-engine-r1 piece 414a): a type of the BFF or the rules job that evaluates an Action takes its rules from
 /// <see cref="CompiledRuleIndex.RulesForAction"/>. The index was built and cached for months with no host using it, and every Action was
 /// evaluated against the whole release; nothing failed, it was only slow.
 /// </summary>
 /// <remarks>
 /// <para><b>How.</b> The compiled IL (<see cref="IlCallScan"/>): each type that references <c>Evaluator.Evaluate</c> must also reference
 /// <c>CompiledRuleIndex.RulesForAction</c>. A must-fire and a must-not-fire control.</para>
-/// <para><b>Not covered:</b> a type that calls both and still passes the whole release; the rules job (piece 414b), whose assembly is added here
-/// when it exists; the timeline projector, which is in the core and narrows its rules itself.</para>
+/// <para><b>Not covered:</b> a type that calls both and still passes the whole release; the timeline projector, which is in the core and narrows its rules itself.</para>
 /// </remarks>
 public sealed class RulesEvaluationUsesTheIndexTests
 {
@@ -27,6 +26,16 @@ public sealed class RulesEvaluationUsesTheIndexTests
         Assert.True(violations.Count == 0,
             "These types call Evaluator.Evaluate without CompiledRuleIndex.RulesForAction, so each Action is evaluated against every rule of the release: "
             + string.Join(", ", violations));
+    }
+
+    [Fact(DisplayName = "4435: every rules job type that evaluates an Action takes its rules from the release index")]
+    public void EveryEvaluatingTypeOfTheRulesJobUsesTheIndex()
+    {
+        var job = System.Reflection.Assembly.Load("Sprk.Rules.Job").GetTypes();
+
+        // The job evaluates nothing yet (piece 414b), so an empty result alone would not show that it was scanned.
+        Assert.Contains(job, t => t.Name == "RunProcessor");
+        Assert.Empty(Scan(job).Violations);
     }
 
     [Fact(DisplayName = "4435: the guard fires on a type that evaluates with its own rule list, and not on one that uses the index (controls)")]

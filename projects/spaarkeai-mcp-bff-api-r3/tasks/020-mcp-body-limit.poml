@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Raise MCP request-body limit (FR-17)</title>
+    <phase>1 Create</phase>
+    <gate>Blocked until mcp-r2 gives its explicit OK for the McpEndpoints.MaxRequestBodyBytes change, recorded in notes/decisions.md (escalation trigger below).</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and api; modifies a security-relevant route limit in McpEndpoints.cs</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One constant, its XML doc and two existing contract tests; the judgment (host and IIS limits) is bounded by explicit escalation triggers</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, api, config, integration-test</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Raise McpEndpoints.MaxRequestBodyBytes from 256 KiB to 48 MiB so a 30 MB decoded file set, base64-encoded inside a JSON-RPC envelope, reaches spaarke_create_record / spaarke_update_record, and prove the route's auth, connector-token, Origin and rate-limit filters still run before the body is read.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Kestrel request limits, endpoint metadata and Azure App Service hosting limits.</role>
+  <goal>MaxRequestBodyBytes is the stated value with its arithmetic in the XML doc; the contract tests prove a body just under it reaches the tool layer and one over it gets 413 with no tool invocation; filters are unchanged; any host-level cap (Kestrel global, IIS, App Service) that would still cut the request is found and reported.</goal>
+
+  <context>
+    <background>Spec FR-17 and the owner's D-004 (C-1, C-2): files are 5 × 10 MB, 30 MB total decoded (FR-02), and must fit one call. The limit is applied through RequestSizeLimitAttribute metadata on the MapMcp route (McpEndpoints.cs:44 constant, :75 metadata). The arithmetic: 30 MiB decoded = 31,457,280 bytes; base64 = × 4/3 = 41,943,040 bytes (40 MiB); plus JSON-RPC envelope, field hints and file names headroom (2 MiB) = 42 MiB = 44,040,192 bytes. Task 001's spike (d) (notes/spikes/host-file-spikes.md) covers what Copilot/Cowork and App Service accept; read it first if it exists. Over the limit is Kestrel's 413 before any tool runs, a known limit, not an isError result (FR-17 b).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs (MaxRequestBodyBytes :44 and its XML doc; the MapMcp chain :70-78 is read, not changed)</file>
+      <file role="modify">tests/integration/contract/Api/Mcp/McpHostContractTests.cs (Request_BodyOverTheLimit_Returns413_AndTheLimitIs256KiB :128 asserts 256 KiB; Request_BodyJustUnderTheLimit_IsNotRefusedBySize :150)</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Mcp/McpTestHost.cs (probe_echo tool, MintToken)</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Mcp/McpOriginCheckTests.cs (Origin check tests to re-run unchanged)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/ComposeMountEndpoints.cs (:63, another per-route RequestSizeLimitAttribute above Kestrel's default)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Program.cs (Kestrel / host configuration — confirm no global MaxRequestBodySize; none found by grep at planning)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Spike (d) answers on host and App Service request-size limits (read if present; not a hard dependency)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Only the constant's value and its XML doc change in McpEndpoints.cs. The MapMcp chain (RequireAuthorization, RequireMcpConnectorToken, RequireMcpOriginCheck, RequireRateLimiting("mcp"), RequestSizeLimitAttribute, McpAreaMetadata, RequireMcpEnabled) keeps its members and order.</constraint>
+    <constraint source="project">The XML doc on MaxRequestBodyBytes states: why (FR-17, owner D-004), the arithmetic (30 MiB decoded × 4/3 = 40 MiB + envelope, rounded up to 48 MiB for possible host JSON escaping of base64 (owner decision 2026-12-12, spike 001)), that over-limit is Kestrel's 413 before any tool runs, and that per-file and total file limits are enforced by the tools (FR-02), not by this constant.</constraint>
+    <constraint source="ADR-008">Authentication, the connector-token filter, the Origin check and the rate limiter run before the body is read for every request to /mcp/legal-operations; this task proves it with a test, it does not change filter registration.</constraint>
+    <constraint source="project">mcp-r2 owns Api/Mcp/** until its 090 wrap-up and must explicitly OK this constant change (spec FR-17 d): message the mcp-r2 session (SendMessage to local_78d748ef-bf3a-4c12-8666-8435eaf67108) with the proposed value and arithmetic, and record its answer in notes/decisions.md before editing.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (spec "Placement &amp; New Components"); the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers architecture review; 60 MB is a hard stop); dotnet list package --vulnerable --include-transitive shows no new HIGH CVE.</constraint>
+    <constraint source="ADR-038">Tests stay in tests/integration/contract/Api/Mcp/ (KEEP path); mocks only at module boundaries; no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before starting, merge origin/master into the branch (merge, never rebase). Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+      <file>docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="Per-route body limit above Kestrel default" location="src/server/api/Sprk.Bff.Api/Api/ComposeMountEndpoints.cs">RequestSizeLimitAttribute metadata on the route group</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Merge origin/master. Message mcp-r2 with the proposed value (48 MiB) and arithmetic; wait for its explicit OK and record it in notes/decisions.md. Read notes/spikes/host-file-spikes.md (task 001) if it exists.</step>
+    <step order="2">Check every other cap that could cut a ~48 MiB request before the tool: Program.cs/Kestrel options (global MaxRequestBodySize; Kestrel's default 30,000,000 bytes is overridden per endpoint by RequestSizeLimitAttribute — confirm), the App Service OS and hosting model (IIS requestFiltering maxAllowedContentLength defaults to 30,000,000 bytes on Windows and is not overridden by Kestrel; check infrastructure/bicep and any web.config/publish settings), and whether the MCP SDK's HTTP transport buffers or limits the body. Record findings in the task notes.</step>
+    <step order="3">Change MaxRequestBodyBytes to 48 * 1024 * 1024 with the XML doc required by the constraints.</step>
+    <step order="4">Update McpHostContractTests: rename the 413 test to drop "256KiB" and assert the new value; keep the just-under negative control; add a test that an unauthenticated request whose Content-Length is over the limit gets 401, not 413 (auth before body read), and that a request from a disallowed Origin with an over-limit body gets the Origin refusal, not 413.</step>
+    <step order="5">Run the MCP contract suite (McpHostContractTests, McpOriginCheckTests, rate-limit test), ArchTests and the conformance host; measure the publish-size delta and run the CVE check.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>The owner chose 48 MiB on 2026-12-12 (notes/decisions.md, "MCP route body limit value"); mcp-r2 still gives its OK on the change. If mcp-r2 objects to 48 MiB, STOP and escalate rather than picking another value.</trigger>
+    <trigger>If mcp-r2 has not explicitly OK'd the change, STOP; do not edit McpEndpoints.cs.</trigger>
+    <trigger>If the dev App Service is Windows/IIS-hosted with a request-filtering cap below 48 MiB, or spike (d) says Copilot/Cowork rejects requests well below 42 MB, STOP and escalate (root CLAUDE.md §6): the fix is a hosting/config change or a different FR-02 limit, which is the owner's call, not this task's.</trigger>
+    <trigger>If the MCP SDK transport buffers the whole body in a way that makes a 48 MiB request a memory risk under the "mcp" rate limit, STOP and escalate with the measured allocation rather than adding streaming code.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/integration (Mcp contract suite)</tool>
+    <tool name="terminal">bash tests/integration/Mcp.Conformance.Host/run-conformance.sh; bash scripts/quality/check-changed-cs-format.sh origin/master</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs</output>
+    <output type="test">tests/integration/contract/Api/Mcp/McpHostContractTests.cs</output>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/decisions.md (mcp-r2 OK; host-limit findings)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">McpEndpoints.MaxRequestBodyBytes equals 48 * 1024 * 1024 and its XML doc states the reason, the arithmetic and the 413 known limit.</criterion>
+    <criterion testable="true">An authenticated tools/call whose body is just under the limit reaches the probe tool (its echo length equals the sent length).</criterion>
+    <criterion testable="true">An authenticated tools/call one byte over the limit gets HTTP 413 and the probe tool is invoked zero times.</criterion>
+    <criterion testable="true">Negative: an unauthenticated request with an over-limit body gets 401, not 413, and invokes no tool.</criterion>
+    <criterion testable="true">Negative: a request from a disallowed Origin gets the existing Origin refusal regardless of body size; the existing McpOriginCheckTests and the per-caller 429 rate-limit test pass unchanged.</criterion>
+    <criterion testable="true">The MapMcp filter chain in McpEndpoints.cs is unchanged except for the constant (diff review).</criterion>
+    <criterion testable="true">mcp-r2's OK and the host-limit findings (Kestrel global, IIS/App Service, SDK buffering) are recorded in notes/decisions.md; the conformance host is green; publish-size delta and CVE check recorded.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-17, assumption "Route-limit refusal". Modify-only task (no new surface): no justification element. The user-visible behaviour of a 413 in Copilot is recorded by 039's live spike (d), not here.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

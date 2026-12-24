@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Copilot host file spikes (a, b, d): research and live-check plan</title>
+    <phase>0 Foundation and proofs</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new notes file (research output); no code; tags include testing</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Platform research on fast-changing Microsoft surfaces (Copilot Chat, Cowork, MCP Apps, App Service limits) with an ambiguous evidence base; uses the researcher subagent per root CLAUDE.md §15</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Writes only notes/spikes/host-file-spikes.md; no code, no shared files with 002, 003, 010, 011, 040</parallel-reason>
+    <deps>none</deps>
+    <tags>ai, testing</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Answer spec Unresolved Questions spikes (a), (b) and (d) from documentation and the repo's knowledge base, each with a confidence level, and define the exact live checks that deploy tasks 019 and 039 run to confirm them. No code.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Microsoft 365 Copilot extensibility (MCP connectors, MCP Apps widgets, Cowork) and Azure App Service / Kestrel request limits.</role>
+  <goal>projects/spaarkeai-mcp-bff-api-r3/notes/spikes/host-file-spikes.md exists with, for each of (a), (b), (d): the question, the answer, the sources (URL or repo path), a confidence level (confirmed / documented / inferred / unknown), and the exact live check (host, prompt or action, what to observe, pass/fail rule) that 019 or 039 runs.</goal>
+
+  <context>
+    <background>Spec FR-02, FR-17 and "External Dependencies": Cowork documents base64 file parameters; Chat does not (owner Q9 accepts text-only pre-fill in Chat). The owner raised the route limit to about 42 MB for 30 MB of decoded files (D-004); spike (d) checks that Copilot/Cowork and App Service accept such a request and what the user sees on a 413. accelerator-r1 research #3257 is summarised in design.md §2.5. Questions: (a) does Copilot Chat pass a contentEncoding: base64 file parameter to an MCP tool; (b) does a plain file input / picker work inside an MCP App widget iframe in Chat and in Cowork; (d) the largest MCP request Copilot/Cowork will send and that Azure App Service (front end, Kestrel MaxRequestBodySize, any IIS/ANCM requestLimits) accepts, and what the user sees when the request is refused with 413.</background>
+    <relevant-files>
+      <file role="output">projects/spaarkeai-mcp-bff-api-r3/notes/spikes/host-file-spikes.md</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r3/design.md (§2.5, research #3257)</file>
+      <file role="canonical-reference">knowledge/mcp-apps/NOTES.md</file>
+      <file role="canonical-reference">knowledge/m365-copilot/NOTES.md</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs (MaxRequestBodyBytes :44, applied :75)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Program.cs (Kestrel / server limits, if configured)</file>
+      <file role="canonical-reference">.claude/agents/researcher.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No prerequisites</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">This task writes only notes/spikes/host-file-spikes.md. It changes no code, config, App Service setting or Copilot package, and uploads nothing to the tenant (.claude/constraints/copilot-tenant.md R1–R8 apply to any live check, which is run later by 019/039, not here).</constraint>
+    <constraint source="project">Research order per root CLAUDE.md §15: knowledge/ first (knowledge/mcp-apps/, knowledge/m365-copilot/), then Microsoft Learn and official repos via the researcher subagent (state model and effort per .claude/constraints/agent-cost.md). Every answer cites its source; an answer with no source is marked "unknown", never guessed.</constraint>
+    <constraint source="project">Live checks defined here must need no new tool or code for 019 (spikes a, b) unless marked "needs 039 build"; spike (d) live check runs in 039 after task 020 raises the limit.</constraint>
+    <constraint source="ADR-015">Live-check designs use synthetic test files only (no customer content) and log no file names or content.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/streaming-endpoints.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</file>
+      <file>docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md</file>
+      <file>.claude/constraints/copilot-tenant.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read design.md §2.5 and the knowledge/ folders; list what is already settled for (a), (b), (d).</step>
+    <step order="2">Launch the researcher subagent for the open points (Copilot Chat file parameters; file input in MCP App iframes in Chat and Cowork sandboxes; Copilot/Cowork MCP request size; App Service front-end and Kestrel/IIS request-body limits and their 413 behaviour).</step>
+    <step order="3">Read the BFF's own limits (McpEndpoints.cs :44/:75, any Kestrel/IIS setting in Program.cs, web.config or App Service config in infrastructure/) and record which limit binds first.</step>
+    <step order="4">Write notes/spikes/host-file-spikes.md: per spike the answer, sources, confidence, and the live check for 019 (a, b) or 039 (d).</step>
+    <step order="5">If (d) shows about 42 MB cannot work end to end, fire the escalation trigger before finishing.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If spike (d) finds that Copilot/Cowork or App Service cannot carry an approximately 42 MB MCP request (so 30 MB of files cannot reach the tool), STOP and escalate per root CLAUDE.md §6 with the limit found, the source and options (lower FR-02 totals, chunked staging, or accept the limit): this changes FR-17 and the owner's D-004 decision.</trigger>
+    <trigger>If research shows Cowork does not send base64 file parameters either (contradicting design.md §2.5), STOP and escalate: the Create-with-file path (FR-01) would have no host.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="agent">researcher subagent (Microsoft Learn, official repos)</tool>
+    <tool name="terminal">Read-only repo searches</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarkeai-mcp-bff-api-r3/notes/spikes/host-file-spikes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">host-file-spikes.md has one section each for (a), (b) and (d), each with an answer, at least one cited source (URL or repo path:line), and a confidence level from the set confirmed / documented / inferred / unknown.</criterion>
+    <criterion testable="true">Each section names its live check: the host (Chat or Cowork), the exact prompt or user action, what to observe (tool call arguments in App Insights, widget behaviour, HTTP status), the pass/fail rule, and the task that runs it (019 for a and b, 039 for d).</criterion>
+    <criterion testable="true">Section (d) states which limit binds first among Copilot/Cowork, the App Service front end, Kestrel MaxRequestBodySize, any IIS/ANCM limit and McpEndpoints.MaxRequestBodyBytes, and what the user sees on a 413.</criterion>
+    <criterion testable="true">Negative: no claim is made without a source; unanswerable points are marked "unknown" with the live check that will answer them.</criterion>
+    <criterion testable="true">Negative: git diff for this task touches only projects/spaarkeai-mcp-bff-api-r3/ (no src/, config or package change).</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec Unresolved Questions spikes a, b, d; FR-02, FR-17; Assumptions "Route-limit refusal". Spike (e) is task 002. The researcher subagent's findings may also be recorded in its project memory; the notes file is this task's deliverable.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -27,6 +27,10 @@ namespace Sprk.Provisioning.ControlPlane.Tests.Handlers;
 public sealed class NewEnvironmentContentsTests
 {
     private const string Guide = "docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md";
+
+    /// <summary>Switches of customer.bicep that provisioning never turns on: the intake engine and the rules engine job
+    /// (spaarke-rules-engine-r1 414b). If a run can deploy one, move it to the included list.</summary>
+    private static readonly string[] SwitchesNeverTurnedOn = ["deployIntakeEngine", "deployRulesJob"];
     private static readonly string[] RetiredSecrets = ["BFF-API-ClientSecret", "Dataverse-ClientSecret"];
 
     [Fact(DisplayName = "The guide's customer-vault list is exactly what provisioning writes")]
@@ -78,20 +82,27 @@ public sealed class NewEnvironmentContentsTests
         var template = TemplateResources();
 
         GuideRows("azure-resources").Select(r => $"{Code(r[1])} | {Code(r[2])}").ToList().Should().BeEquivalentTo(
-            template.Where(r => r.Switch != "deployIntakeEngine").Select(r => $"{r.Type} | {r.Switch}").ToList(),
+            template.Where(r => !SwitchesNeverTurnedOn.Contains(r.Switch)).Select(r => $"{r.Type} | {r.Switch}").ToList(),
             $"{Guide} section 6.0 must list every Azure resource type a new customer environment can get");
     }
 
-    [Fact(DisplayName = "The intake engine is listed as not included, and provisioning never turns it on")]
-    public void IntakeEngine_IsNotPartOfANewEnvironment()
+    [Fact(DisplayName = "The intake engine and the rules engine job are listed as not included, and provisioning never turns them on")]
+    public void JobsBehindASwitchThatStaysOff_AreNotPartOfANewEnvironment()
     {
         var template = TemplateResources();
-        var engineOnly = template.Where(r => r.Switch == "deployIntakeEngine").Select(r => r.Type)
-            .Except(template.Where(r => r.Switch != "deployIntakeEngine").Select(r => r.Type));
+        var notIncludedOnly = template.Where(r => SwitchesNeverTurnedOn.Contains(r.Switch)).Select(r => r.Type)
+            .Except(template.Where(r => !SwitchesNeverTurnedOn.Contains(r.Switch)).Select(r => r.Type));
+        var parameters = JsonNode.Parse(Read("infrastructure/bicep/customer.json"))!["parameters"]!;
+        var runner = Read("src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BicepInfraDeploy/ArmDeploymentRunner.cs");
 
-        GuideNames("azure-not-included").Should().BeEquivalentTo(engineOnly);
-        Read("src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/BicepInfraDeploy/ArmDeploymentRunner.cs")
-            .Should().NotContain("deployIntakeEngine", "if a run can deploy it, move it to the included list");
+        GuideNames("azure-not-included").Should().BeEquivalentTo(notIncludedOnly);
+        foreach (var @switch in SwitchesNeverTurnedOn)
+        {
+            template.Should().Contain(r => r.Switch == @switch, "a switch that no longer exists must leave this list");
+            ((bool)parameters[@switch]!["defaultValue"]!).Should().BeFalse($"{@switch} must be off unless someone sets it");
+            runner.Should().NotContain(@switch, "if a run can deploy it, move it to the included list");
+            Read(Guide).Should().Contain($"`{@switch}`", "section 6.0 names every switch that stays off");
+        }
     }
 
     [Fact(DisplayName = "The provisioning skill sends the operator to the list")]

@@ -520,6 +520,14 @@ public static class AnalysisServicesModule
         // promotion above (same "CRUD-only deps happen to live near AI/chat consumers" shape).
         services.AddSingleton<Sprk.Bff.Api.Services.Notifications.OutboxService>();
 
+        // spaarkeai-mcp-bff-api-r3 task 041 (FR-13) — RecordUpdateService: the ONE owner of the rules of a caller's update of an existing
+        // record, extracted from the chat update tool (DataverseUpdateRecordHandler, which composes the same service from its own
+        // dependencies) for the Copilot update tools (tasks 042/043). Concrete (ADR-010). Scoped: it holds the caller's IDataverseUserClient
+        // (OBO, ADR-028). Its dependencies — IDataverseUserClient (AddSpaarkeCore), CoreAncestorAfterWriteRestamp, IRecordOwnershipResolver
+        // and SecureRootFilingGate (AddDataverseMetadataServices → AddCoreAncestorResolver, Program.cs) — are all unconditional, so it is
+        // registered here, outside the compound AI gate (CLAUDE.md §10 F.1).
+        services.AddScoped<Sprk.Bff.Api.Services.Records.RecordUpdateService>();
+
         // spaarkeai-mcp-bff-api-r2 issue #3232 — DailyDigestPreferenceReader: the caller's saved Daily Digest preferences, read as the
         // caller through IImpersonatedCommunicationQuery (CommunicationModule, unconditional singleton). Resolved from request services by
         // DailyBriefingEndpoints.RenderForCallerAsync (the MCP briefing tool). It has no AI dependency, so it is registered here, not behind
