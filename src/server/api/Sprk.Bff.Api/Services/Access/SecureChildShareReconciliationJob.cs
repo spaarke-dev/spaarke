@@ -70,6 +70,19 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
     /// <summary>Fix round 1 R4: the part of every run's budget kept for the sweep, however many messages are carried or recent.</summary>
     internal const int DirectSweepReserve = 50;
 
+    /// <summary>The most Messages still owned by an application user one run looks at (<see cref="MoveUnownedMessagesAsync"/>), taken from
+    /// the carried and recent part of <see cref="MaxDirectMessagesPerRun"/>, never from the sweep's reserve.</summary>
+    internal const int MaxUnownedMessagesPerRun = 25;
+
+    /// <summary>How old such a Message is before this job moves it: the path that created it has finished with it by then.</summary>
+    internal static readonly TimeSpan UnownedMessageMinAge = TimeSpan.FromMinutes(10);
+
+    /// <summary>How old such a Message may be: an older one is left as it is.</summary>
+    internal static readonly TimeSpan UnownedMessageMaxAge = TimeSpan.FromDays(7);
+
+    /// <summary>The most unshared Messages remembered so each is logged once per instance; past it the record starts again.</summary>
+    internal const int MaxUnsharedRemembered = 5000;
+
     /// <summary>Task 198 Part C: the most messages carried between runs; past it the watermark is held (#2731: and the messages
     /// already finished are skipped when the held window is listed again).</summary>
     internal const int MaxDirectCarried = 1000;
@@ -102,6 +115,10 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
     private readonly Dictionary<string, Guid> _directAfterId = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<Guid> _directPending = new();
     private Guid? _directSweepCursor;
+
+    // The Messages still owned by an application user: the last id looked at, and those already logged as shared with nobody.
+    private Guid? _unownedCursor;
+    private readonly HashSet<Guid> _unsharedLogged = new();
 
     // Fix round 1 R4: per carried message, how many runs in a row it stayed incomplete, and (once backed off) when it is next tried.
     private readonly Dictionary<Guid, (int Failures, DateTimeOffset? RetryAt)> _directAttempts = new();
@@ -193,12 +210,14 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
             "hardDenyNarrowFailed={HardDenyNarrowFailed} detail={Detail} directStatus={DirectStatus} " +
             "directExamined={DirectExamined} directGranted={DirectGranted} directRevoked={DirectRevoked} " +
             "directIncomplete={DirectIncomplete} directCarried={DirectCarried} directCapReached={DirectCapReached} " +
+            "directUnowned={DirectUnowned} directUnownedMoved={DirectUnownedMoved} directUnownedKept={DirectUnownedKept} " +
             "attempt={Attempt} durationMs={DurationMs} trigger={Trigger} runId={RunId} correlationId={CorrelationId}",
             result.Status, result.ChildrenInScope, result.ChildrenUpdated, result.ChildrenUnchanged,
             result.ChildrenNotUpdated, result.ChildrenHeld, result.ChildrenOutsideSecureRoots, result.SharesGranted,
             result.SharesChanged, result.SharesRevoked, result.HardDenyWiderThanRead, result.HardDenyUnchecked,
             result.HardDenyNarrowFailed, result.Detail, direct.Status, direct.Examined, direct.Granted, direct.Revoked,
             direct.Incomplete, direct.Carried, direct.CapReached,
+            direct.Unowned.Listed, direct.Unowned.Moved, direct.Unowned.KeptOwner,
             context.Attempt, (long)duration.TotalMilliseconds, context.Trigger, context.RunId, context.CorrelationId);
 
         if (result.Status == SecureChildShareSyncStatus.Failed)
@@ -224,7 +243,8 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
                         (direct.CarryDropped > 0
                             ? $", {direct.CarryDropped} dropped from a full carry ({direct.CarryDroppedUnlisted} not listed this run)"
                             : "") +
-                        (direct.Failure is null ? "" : $" ({direct.Failure})"))
+                        (direct.Unowned.KeptOwner > 0 ? $", {direct.Unowned.KeptOwner} not moved to the Direct team" : "") +
+                        ((direct.Failure ?? direct.Unowned.Failure) is { } directFailure ? $" ({directFailure})" : ""))
                   + (external.Ok
                       ? ""
                       : $"; External team: {external.Status}, {external.Failures} row(s) carried for a fault, {external.Carried} carried in all" +
@@ -272,6 +292,12 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
                     carryDroppedUnlisted = direct.CarryDroppedUnlisted,
                     incompleteMessages = direct.IncompleteIds.Take(50).ToArray(),
                     failure = direct.Failure,
+                    // The Messages still owned by an application user (the create's backstop).
+                    unowned = direct.Unowned.Listed,
+                    unownedMoved = direct.Unowned.Moved,
+                    unownedUnshared = direct.Unowned.Unshared,
+                    unownedKept = direct.Unowned.KeptOwner,
+                    unownedFailure = direct.Unowned.Failure,
                 },
                 // Task 191c: the External Collaborators team share (planned when its writes are off, made when on).
                 externalTeam = new
@@ -347,19 +373,154 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
         public IReadOnlyList<Guid> IncompleteIds { get; init; } = [];
         public string? Failure { get; init; }
 
+        /// <summary>The Messages still owned by an application user that this run looked at, and moved to the Direct team.</summary>
+        public UnownedMessages Unowned { get; init; } = new(0, 0, 0, 0, null);
+
         /// <summary>
         /// Nothing undecided: not configured, unavailable (no lookup registered), or a pass that finished every message it tried,
-        /// listed every changed row (no capped listing), holds no backed-off message and dropped none from its carry (#2746).
+        /// listed every changed row (no capped listing), holds no backed-off message, dropped none from its carry (#2746) and moved
+        /// every shared Message it found owned by an application user.
         /// A run that is not OK reports <c>Success = false</c>; the scheduler retries only a run that throws, so the next tick
         /// is the retry.
         /// </summary>
         public bool Ok => Status is StatusNotConfigured or StatusUnavailable
-            || (Status == StatusOk && Incomplete == 0 && Failure is null && !ListingCapped && BackedOff == 0 && CarryDropped == 0);
+            || (Status == StatusOk && Incomplete == 0 && Failure is null && !ListingCapped && BackedOff == 0 && CarryDropped == 0
+                && Unowned is { KeptOwner: 0, Failure: null });
+    }
+
+    /// <summary>What <see cref="MoveUnownedMessagesAsync"/> did.</summary>
+    /// <param name="Listed">Messages looked at.</param>
+    /// <param name="Moved">Now owned by the Direct team.</param>
+    /// <param name="Unshared">Left as they are: nobody holds a direct Read share.</param>
+    /// <param name="KeptOwner">Shared, but not moved (logged); looked at again.</param>
+    /// <param name="Failure">Why the listing, or one of them, could not be read.</param>
+    internal sealed record UnownedMessages(int Listed, int Moved, int Unshared, int KeptOwner, string? Failure);
+
+    /// <summary>
+    /// The backstop of the Message create: a Message filed under no record, in a Direct thread that is not the per-user master thread,
+    /// still owned by an APPLICATION user, <see cref="UnownedMessageMinAge"/> to <see cref="UnownedMessageMaxAge"/> old. One that at
+    /// least one person holds a direct Read share on is moved to the Direct team by the owner step
+    /// (<see cref="Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.MoveSharedMessageAsync"/>); one shared with nobody
+    /// is logged once and left. At most <see cref="MaxUnownedMessagesPerRun"/> a run, by id from a per-instance cursor that starts
+    /// again after the last, so one that cannot be moved does not hold back the others. Never throws (cancellation aside); a fault is
+    /// reported and holds nothing back.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — the Direct pass lists only messages the Direct team owns.
+    /// (2) Extension — one more listing in that pass, over its budget; no new job, setting or table. (3) Cost of doing nothing — a
+    /// Message whose owner step did not run or did not land keeps its first owner.</remarks>
+    private async Task<UnownedMessages> MoveUnownedMessagesAsync(
+        IServiceProvider services, Spaarke.Dataverse.IGenericEntityService dataverse, DateTimeOffset startedAt, Guid runId, CancellationToken ct)
+    {
+        if (services.GetService<Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep>() is not { } step)
+            return new UnownedMessages(0, 0, 0, 0, null);
+
+        List<Microsoft.Xrm.Sdk.Entity> rows;
+        try
+        {
+            Guid? after;
+            lock (_directGate)
+                after = _unownedCursor;
+
+            var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(DirectMessageParticipantShares.CommunicationTable)
+            {
+                ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet("owninguser", DirectMessageParticipantShares.ThreadLookup),
+                TopCount = MaxUnownedMessagesPerRun,
+                NoLock = true,
+            };
+            query.Criteria.AddCondition("sprk_communicationtype", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal,
+                (int)Sprk.Bff.Api.Services.Communication.Models.CommunicationType.Message);
+            query.Criteria.AddCondition("createdon", Microsoft.Xrm.Sdk.Query.ConditionOperator.GreaterEqual, (startedAt - UnownedMessageMaxAge).UtcDateTime);
+            query.Criteria.AddCondition("createdon", Microsoft.Xrm.Sdk.Query.ConditionOperator.LessEqual, (startedAt - UnownedMessageMinAge).UtcDateTime);
+            foreach (var column in DirectMessageParticipantShares.FilingColumns
+                         .Union(Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.AllRegardingFields, StringComparer.OrdinalIgnoreCase))
+                query.Criteria.AddCondition(column, Microsoft.Xrm.Sdk.Query.ConditionOperator.Null);
+            if (after is { } cursor)
+                query.Criteria.AddCondition("sprk_communicationid", Microsoft.Xrm.Sdk.Query.ConditionOperator.GreaterThan, cursor);
+            query.AddOrder("sprk_communicationid", Microsoft.Xrm.Sdk.Query.OrderType.Ascending);
+            query.AddLink("systemuser", "owninguser", "systemuserid").LinkCriteria
+                .AddCondition("applicationid", Microsoft.Xrm.Sdk.Query.ConditionOperator.NotNull);
+            var thread = query.AddLink(
+                DirectMessageParticipantShares.ThreadTable, DirectMessageParticipantShares.ThreadLookup,
+                DirectMessageParticipantShares.ThreadTable + "id").LinkCriteria;
+            thread.AddCondition(DirectMessageParticipantShares.ThreadTypeColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal,
+                DirectMessageParticipantShares.ThreadTypeDirect);
+            thread.AddCondition(DirectMessageParticipantShares.DefaultThreadColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.NotEqual, true);
+
+            rows = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities.Where(e => e.Id != Guid.Empty).ToList() ?? [];
+            lock (_directGate)
+                _unownedCursor = rows.Count < MaxUnownedMessagesPerRun ? null : rows[^1].Id;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "[DIRECT-SHARES] run={RunId}: the Messages still owned by an application user could not be listed; they are " +
+                "listed again next run.", runId);
+            return new UnownedMessages(0, 0, 0, 0, "the Messages owned by an application user could not be listed");
+        }
+
+        int moved = 0, unshared = 0, kept = 0;
+        string? failure = null;
+        foreach (var row in rows)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (row.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("owninguser")?.Id is not { } owner
+                || row.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(DirectMessageParticipantShares.ThreadLookup)?.Id is not { } threadId)
+            {
+                kept++;
+                continue;
+            }
+
+            try
+            {
+                switch (await step.MoveSharedMessageAsync(row.Id, threadId, owner, ct).ConfigureAwait(false))
+                {
+                    case Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.SharedMessageMove.Moved:
+                        moved++;
+                        break;
+                    case Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep.SharedMessageMove.NoReader:
+                        unshared++;
+                        bool first;
+                        lock (_directGate)
+                        {
+                            if (_unsharedLogged.Count >= MaxUnsharedRemembered)
+                                _unsharedLogged.Clear();
+                            first = _unsharedLogged.Add(row.Id);
+                        }
+
+                        if (first)
+                        {
+                            _logger.LogInformation("[DIRECT-SHARES] run={RunId}: Message {Id} is owned by an application user and shared with " +
+                                "no person; it is left as it is.", runId, row.Id);
+                        }
+
+                        break;
+                    default:
+                        kept++;
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                kept++;
+                failure = "a Message owned by an application user could not be moved";
+                _logger.LogError(ex, "[DIRECT-SHARES] run={RunId}: Message {Id}, owned by an application user, could not be moved to the " +
+                    "Direct-message owner team; it is looked at again.", runId, row.Id);
+            }
+        }
+
+        if (moved > 0 || kept > 0)
+        {
+            _logger.Log(kept > 0 ? LogLevel.Warning : LogLevel.Information,
+                "[DIRECT-SHARES] run={RunId}: of {Listed} Message(s) owned by an application user, {Moved} moved to the Direct-message owner " +
+                "team, {Kept} kept their owner and {Unshared} are shared with nobody.", runId, rows.Count, moved, kept, unshared);
+        }
+
+        return new UnownedMessages(rows.Count, moved, unshared, kept, failure);
     }
 
     /// <summary>
     /// Task 198 Part C — the Direct-team messages: carried, recently changed (the message or a content row), then the rolling
-    /// sweep; at most <see cref="MaxDirectMessagesPerRun"/>, each through <see cref="DirectMessageParticipantShares.ReconcileAsync"/>.
+    /// sweep, and the Messages still owned by an application user (<see cref="MoveUnownedMessagesAsync"/>); at most
+    /// <see cref="MaxDirectMessagesPerRun"/> in all, each Direct-team message through <see cref="DirectMessageParticipantShares.ReconcileAsync"/>.
     /// Fix round 1 R4: the listings are ordered by <c>modifiedon</c> and a capped listing moves the watermark only to its last row
     /// (#2745: when that row is at the window's own start, keyed by its id per table, so the next listing goes on past it even at
     /// the same instant);
@@ -498,14 +659,17 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
             .Where(id => !carriedSet.Contains(id) && finishedAt.TryGetValue(id, out var at) && lastChange[id] < at - DirectOverlap)
             .ToHashSet();
 
+        // ── The Messages the Direct team should own but does not yet (its own listing; its faults hold nothing back) ──
+        var unowned = await MoveUnownedMessagesAsync(services, dataverse, startedAt, runId, ct).ConfigureAwait(false);
+
         // ── The budget: carried and recent first (all but the sweep's reserve), then the sweep ──
         var candidates = carried.Concat(recent.Where(id => !skippedFinished.Contains(id))).Where(id => id != Guid.Empty).Distinct().ToList();
         var deferred = candidates.Where(BackedOff).ToList();
         var priority = candidates.Where(id => !BackedOff(id)).ToList();
-        var work = priority.Take(MaxDirectMessagesPerRun - DirectSweepReserve).ToList();
+        var work = priority.Take(MaxDirectMessagesPerRun - DirectSweepReserve - unowned.Listed).ToList();
         var leftOver = priority.Skip(work.Count).ToList();
 
-        var sweepTake = Math.Min(DirectSweepSlice, MaxDirectMessagesPerRun - work.Count);
+        var sweepTake = Math.Min(DirectSweepSlice, MaxDirectMessagesPerRun - work.Count - unowned.Listed);
         var swept = new List<Guid>();
         var sweepPassComplete = false;
         var sweepRead = false;
@@ -558,7 +722,7 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
         {
             _logger.LogWarning("[DIRECT-SHARES] run={RunId}: {Total} carried or recent Direct messages are due, past this run's budget " +
                 "of {Budget}; {LeftOver} are carried to the next run.", runId, priority.Count,
-                MaxDirectMessagesPerRun - DirectSweepReserve, leftOver.Count);
+                MaxDirectMessagesPerRun - DirectSweepReserve - unowned.Listed, leftOver.Count);
         }
 
         // ── Reconcile each ──
@@ -739,6 +903,7 @@ public sealed partial class SecureChildShareReconciliationJob : IScheduledJob
             CarryDroppedUnlisted = unlisted,
             IncompleteIds = incomplete,
             Failure = failure,
+            Unowned = unowned,
         };
     }
 

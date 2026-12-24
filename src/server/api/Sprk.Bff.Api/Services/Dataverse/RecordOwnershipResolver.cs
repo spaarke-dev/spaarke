@@ -226,6 +226,19 @@ public enum UnfiledOwnership
     /// <see cref="KeepCreator"/>.
     /// </summary>
     UnfiledCommunication = 2,
+
+    /// <summary>
+    /// The create of a Message filed under no record (<c>CommunicationService.ResolveOutboundOwnerAsync</c>): it is owned by the
+    /// Direct message owner team from its create, and its readers are the people it is shared with. Refused when that team is not
+    /// set up, is only partly configured or fails a check (<see cref="RecordOwnerRefusal.DirectTeamUnusable"/>), or cannot be read
+    /// (<see cref="RecordOwnerRefusal.DirectTeamUnavailable"/>): the creating identity is never the fallback. A row that names a
+    /// parent never takes this branch, and a Secure-only parent decides first. An email keeps <see cref="KeepCreator"/>.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="KeepCreator"/> and
+    /// <see cref="UnfiledCommunication"/>, whose answers for a row with no parent leave the owner unset. (2) Extension — one more
+    /// value in this set, answered by the lookup this resolver already holds; no new service, setting or lookup. (3) Cost of doing
+    /// nothing — the send would have to choose a team itself, outside the one place that answers owners.</remarks>
+    DirectMessageTeam = 3,
 }
 
 /// <summary>
@@ -3074,6 +3087,9 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
                 "no parent is named; this writer's unfiled rows keep their creating identity (task 146 E1)");
         }
 
+        if (context.WhenUnfiled == UnfiledOwnership.DirectMessageTeam)
+            return await UnfiledMessageOwnerAsync(ct).ConfigureAwait(false);
+
         // fm task 054 piece 3b: a re-file asks the Direct rule first (ReparentAsync, DirectUnfileAnswerAsync). uac-r2 task 197a
         // (#2722): a communication that is not an eligible Direct message is decided in NonDirectUnfileAnswerAsync, from the facts
         // the re-file read before its change — on the first decision and on every re-derivation after the write alike. A question
@@ -5626,6 +5642,39 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         static RecordOwnerResolution UnfileUnavailable() => RecordOwnerResolution.Refused(
             RecordOwnerRefusal.DirectTeamUnavailable,
             "the Direct message owner team could not be read, so a Direct message cannot be unfiled now; nothing was written, try again");
+    }
+
+    /// <summary>
+    /// The owner of a Message created under no record (<see cref="UnfiledOwnership.DirectMessageTeam"/>): the Direct message owner
+    /// team when the one lookup (<see cref="DirectMessageOwnerTeam.ResolveDirectMessageOwnerTeamAsync"/>) resolves with no fault;
+    /// otherwise a refusal, never another owner.
+    /// </summary>
+    private async Task<RecordOwnerResolution> UnfiledMessageOwnerAsync(CancellationToken ct)
+    {
+        if (_directMessageOwnerTeam is null)
+        {
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.DirectTeamUnusable, "the Direct message owner team lookup is not available");
+        }
+
+        var direct = await _directMessageOwnerTeam.ResolveDirectMessageOwnerTeamAsync(ct).ConfigureAwait(false);
+        if (direct.Fault is not null)
+        {
+            _logger.LogWarning(direct.Fault,
+                "Refusing to resolve an owner for a Message filed under no record: the Direct message owner team could not be read ({Refusal}).",
+                direct.Refusal);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.DirectTeamUnavailable, "the Direct message owner team could not be read; try again");
+        }
+
+        if (direct.IsResolved && direct.TeamId is { } team && team != Guid.Empty)
+            return RecordOwnerResolution.Owned(team);
+
+        _logger.LogWarning(
+            "Refusing to resolve an owner for a Message filed under no record: the Direct message owner team is not usable ({Refusal}, "
+            + "missing setting {MissingSetting}).", direct.Refusal, direct.MissingSetting);
+        return RecordOwnerResolution.Refused(
+            RecordOwnerRefusal.DirectTeamUnusable, "the Direct message owner team is not set up for use");
     }
 
     /// <summary>

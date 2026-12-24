@@ -1704,9 +1704,9 @@ it; while it is set the BFF hides that communication's email documents from ever
   all be re-filed. On a stamp the column exists after the SpaarkeMaster 1.3.7.0 import; on dev, after
   `scripts/Set-DocumentFilingMarkerSchema.ps1 -Apply` and `-Verify` and then `Set-ThreadFlagFieldSecurity.ps1 -Apply` and
   `-Verify`. The order in which the release, the Worker and the BFF artifact are published is in §7.6.
-  The columns being present does **not** turn the Direct-message feature on: that stays governed by the `DirectMessage:*`
-  settings (binding rule below), which provisioning does not set. To turn the feature on for a stamp: this script's
-  `-Verify` must exit 0 there first, then the owner's Direct setup.
+  The columns being present is **not** the Direct message setup: that is the `DirectMessage:*` settings and the team they
+  name (binding rule below), which provisioning does not set. The setup is a required part of every environment. On a
+  stamp: this script's `-Verify` must exit 0 there first, then the owner's Direct setup.
 - **After every SpaarkeMaster import** (an H6 run or a manual import) on an environment outside provisioning: run
   `Set-ThreadFlagFieldSecurity.ps1 -Verify`. A non-zero exit is a gap: run `-Apply`, then `-Verify` again. On a stamp,
   H7b S28 is the check; the script is the remedy there only where H7b has completed before (on a stamp's first H7b run
@@ -1717,6 +1717,12 @@ it; while it is set the BFF hides that communication's email documents from ever
 - **Binding rule:** the BFF settings `DirectMessage:BusinessUnitName` and `DirectMessage:OwnerTeamName` stay **unset** on an
   environment until `Set-ThreadFlagFieldSecurity.ps1 -Verify` exits 0 there. While they are unset, no message is owned by
   the Direct team and nothing grants access from `sprk_sentby` / `sprk_directrecipient`.
+- **Binding rule: the Direct message setup is a required part of every environment.** The BFF creates a Message filed under
+  no record owned by the Direct message owner team, and its readers are the people it is shared with. A BFF build with this
+  rule goes to an environment only after the setup is complete there, in this order: `Set-ThreadFlagFieldSecurity.ps1
+  -Verify` exits 0, the Direct message business unit and its owner team exist, then both settings are set. While the
+  settings are missing, incomplete or name a team that cannot be used, a send of a Message filed under no record is refused
+  with 409 and nothing is written. Messages filed under a record, and emails, do not depend on the setup.
 
 **Invoice-family links: field security on every environment** (unified-access-control-r2 #2799). The 24 lookups that file an
 invoice, invoice line, submission, approval, correction or external identifier under its matter, project or work assignment

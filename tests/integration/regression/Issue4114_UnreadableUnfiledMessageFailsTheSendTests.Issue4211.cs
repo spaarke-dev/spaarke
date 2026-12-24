@@ -164,6 +164,37 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
         _entities.Verify(e => e.DeleteAsync(ThreadLookup, It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>A thread that is anchored, between the message's create and its join, to something that owns nothing filed under it
+    /// (a contact, an account, an organization) leaves the reply filed under no record, so its sender is checked like any other's.</summary>
+    [Theory]
+    [InlineData("sprk_regardingperson", "contact")]
+    [InlineData("sprk_regardingaccount", "account")]
+    [InlineData("sprk_regardingorganization", "sprk_organization")]
+    public async Task SendMessage_UnfiledReplyIntoAThreadAnchoredToAPartySinceItsCreate_WhoseSenderCannotReadIt_Is503_AndKeepsTheThread(string lookup, string target)
+    {
+        NamedThreadIsAnchoredAfterTheCreateTo(lookup, target);
+        SenderRights(AccessRights.None);
+
+        var act = () => Service().SendAsync(MessageTo(OtherAddress) with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        _entities.Verify(e => e.DeleteAsync("sprk_communication", MessageId, CancellationToken.None), Times.Once);
+        _entities.Verify(e => e.DeleteAsync(ThreadLookup, It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _enrichment.Invocations.Should().BeEmpty();
+    }
+
+    /// <summary>The named thread names nothing until the message is created, and <paramref name="lookup"/> from then on.</summary>
+    private void NamedThreadIsAnchoredAfterTheCreateTo(string lookup, string target) =>
+        _entities
+            .Setup(e => e.RetrieveAsync(ThreadLookup, DirectThread, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                var thread = new Entity(ThreadLookup, DirectThread) { ["sprk_threadtype"] = new OptionSetValue(100000000) };
+                if (_events.Contains("create:sprk_communication"))
+                    thread[lookup] = new EntityReference(target, Guid.NewGuid());
+                return thread;
+            });
+
     // ── Must not fire ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]

@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
@@ -14,21 +15,27 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 
 /// <summary>
 /// field-mapping-server-write-path-r1 task 054 piece 3a, through the real entry points: every join path (the send with no thread
-/// id, the respond into a thread) runs the one owner step, and a 1:1 message send is refused before anything
-/// is sent when the Direct message owner team is configured but unusable (409) or cannot be read (503). No Direct setting at all
-/// sends as before.
+/// id, the respond into a thread) runs the one owner step. A Message filed under no record is owned by the Direct message owner team
+/// from its create, whoever it is addressed to, and is refused before anything is sent when that team is not set up or not usable
+/// (409) or cannot be read (503). A Message filed under a record and an email never ask for that team.
 /// </summary>
 public partial class DirectMessageRecipientStampTests
 {
     private readonly DirectMessageOwnerStepTests.RecordingLogger _stepLog = new();
 
-    private DirectMessageOwnerStep OwnerStep(DirectMessageOwnerTeam lookup) =>
-        new(_directAccess.Object, _entities.Object, lookup, _stepLog, recordShares: _shares.Object);
+    /// <summary>The lookup of the composed owner step; the record ownership resolver answers from the same one.</summary>
+    private DirectMessageOwnerTeam? _stepLookup;
+
+    private DirectMessageOwnerStep OwnerStep(DirectMessageOwnerTeam lookup)
+    {
+        _stepLookup = lookup;
+        return new(_directAccess.Object, _entities.Object, lookup, _stepLog, recordShares: _shares.Object);
+    }
 
     /// <summary>The team the owner step moved the message to, through its conditional owner write; <c>null</c> when it did not.</summary>
     private Guid? _messageOwnerTeam;
 
-    // ── The pre-send refusal (1:1 only) ──────────────────────────────────────────────────────────────────────────────────
+    // ── The refusal before anything is sent: every Message filed under no record ──────────────────────────────────────────────────────────────────────────────────
 
     [Theory]
     [InlineData(DirectMessageOwnerTeam.BusinessUnitNameConfigKey)]
@@ -65,39 +72,92 @@ public partial class DirectMessageRecipientStampTests
     }
 
     [Fact]
-    public async Task OneToOneSend_WithNoDirectSetting_Sends()
+    public async Task OneToOneSend_WithNoDirectSetting_Is409NotSetUp_AndSendsNothing()
     {
         var step = OwnerStep(DirectMessageOwnerTeamDouble.Unconfigured());
 
-        await Service(Join(DirectThread), ownerStep: step).SendAsync(MessageRequest(), Caller(), CancellationToken.None);
+        var act = () => Service(Join(DirectThread), ownerStep: step).SendAsync(MessageRequest(), Caller(), CancellationToken.None);
 
-        _sender.Sends.Should().Be(1);
-        SentMessageCreate().Should().NotBeNull();
+        var refusal = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        refusal.StatusCode.Should().Be(409);
+        refusal.Code.Should().Be(DirectMessageOwnerTeamRefusal.NotConfigured);
+        refusal.Extensions!["reasonCode"].Should().Be(DirectMessageOwnerTeamRefusal.NotConfigured);
+        refusal.Detail.Should().Contain("not sent");
+        _sender.Sends.Should().Be(0);
+        _created.Should().NotContain(e => e.LogicalName == "sprk_communication");
     }
 
-    [Fact]
-    public async Task SendToTwoPeople_WithOnlyOneDirectSettingSet_IsNotRefused()
+    /// <summary>One check for every Message filed under no record, whoever it is addressed to.</summary>
+    [Theory]
+    [InlineData("someone@contoso.com", "another@contoso.com")]
+    [InlineData("Sender@Contoso.com")]
+    [InlineData("nobody@external.example")]
+    public async Task UnfiledSend_WhoeverItIsAddressedTo_WhenTheDirectTeamIsNotUsable_Is409_AndSendsNothing(params string[] to)
     {
         var step = OwnerStep(DirectMessageOwnerStepTests.PartiallyConfigured(DirectMessageOwnerTeam.BusinessUnitNameConfigKey));
 
-        await Service(Join(DirectThread), ownerStep: step).SendAsync(
-            MessageRequest() with { To = new[] { "someone@contoso.com", "another@contoso.com" } }, Caller(), CancellationToken.None);
+        var act = () => Service(Join(DirectThread), ownerStep: step)
+            .SendAsync(MessageRequest() with { To = to }, Caller(), CancellationToken.None);
 
+        var refusal = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        refusal.StatusCode.Should().Be(409);
+        refusal.Code.Should().Be(DirectMessageOwnerTeamRefusal.PartiallyConfigured);
+        _sender.Sends.Should().Be(0);
+        _created.Should().NotContain(e => e.LogicalName == "sprk_communication");
+    }
+
+    // ── The create itself: who owns a Message ───────────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("someone@contoso.com")]
+    [InlineData("someone@contoso.com", "another@contoso.com")]
+    [InlineData("Sender@Contoso.com")]
+    [InlineData("nobody@external.example")]
+    public async Task UnfiledSend_WhoeverItIsAddressedTo_IsCreatedOwnedByTheDirectTeam(params string[] to)
+    {
+        var team = Guid.NewGuid();
+
+        await Service(Join(DirectThread), ownerStep: OwnerStep(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup()))
+            .SendAsync(MessageRequest() with { To = to }, Caller(), CancellationToken.None);
+
+        SentMessageCreate().GetAttributeValue<EntityReference>("ownerid").Should().Be(new EntityReference("team", team),
+            "the create itself names the owner; no later write is needed");
         _sender.Sends.Should().Be(1);
     }
 
     [Fact]
-    public async Task SelfSend_WithOnlyOneDirectSettingSet_IsNotRefused()
+    public async Task ReplyWithNoAddressee_IntoAGroupThread_IsCreatedOwnedByTheDirectTeam()
     {
-        var step = OwnerStep(DirectMessageOwnerStepTests.PartiallyConfigured(DirectMessageOwnerTeam.BusinessUnitNameConfigKey));
+        _threadShares = new() { UserShare(Other, ReadMask), UserShare(Third, ReadMask) };
+        var team = Guid.NewGuid();
 
-        await Service(Join(DirectThread), ownerStep: step).SendAsync(
-            MessageRequest() with { To = new[] { "Sender@Contoso.com" } }, Caller(), CancellationToken.None);
+        await Service(resolver: null, ownerStep: OwnerStep(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup()))
+            .SendAsync(ReplyRequest(), Caller(), CancellationToken.None);
 
-        _sender.Sends.Should().Be(1, "the sender's own address is not another person");
+        SentMessageCreate().GetAttributeValue<EntityReference>("ownerid").Should().Be(new EntityReference("team", team));
     }
 
-    // ── The pre-send refusal of a reply: the thread's shape decides ─────────────────────────────────────────────────────
+    /// <summary>The Direct team is asked for only when the Message names no record; a filed one is its record's. (An email keeps
+    /// <see cref="UnfiledOwnership.KeepCreator"/>: <c>CommunicationServiceServerSendTests.WithoutTheOptions_TheSendIsUnchanged</c>.)</summary>
+    [Theory]
+    [InlineData(false, UnfiledOwnership.DirectMessageTeam)]
+    [InlineData(true, UnfiledOwnership.KeepCreator)]
+    public async Task ASend_AsksForTheDirectTeam_OnlyWhenTheMessageIsFiledUnderNoRecord(bool filed, UnfiledOwnership expected)
+    {
+        var associations = filed
+            ? new[] { new CommunicationAssociation { EntityType = "sprk_matter", EntityId = Guid.NewGuid(), EntityName = "M-1" } }
+            : null;
+
+        await Service(Join(DirectThread)).SendAsync(
+            MessageRequest() with { Associations = associations }, Caller(), CancellationToken.None);
+
+        var asked = _outboundOwners.Requests.Single();
+        asked.WhenUnfiled.Should().Be(expected);
+        asked.HasParent.Should().Be(filed);
+        SentMessageCreate().GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId);
+    }
+
+    // ── The refusal of a reply: the same check, whatever the thread's shape ─────────────────────────────────────────────
 
     /// <summary>The Console's reply: a Message into a thread, with no addressee (<c>{ communicationType, threadId, body }</c>).</summary>
     private static SendCommunicationRequest ReplyRequest() => MessageRequest() with { ThreadId = DirectThread, To = Array.Empty<string>() };
@@ -117,21 +177,6 @@ public partial class DirectMessageRecipientStampTests
     }
 
     [Fact]
-    public async Task ReplyWhereTheThreadShapeCannotBeRead_Is503_AndSendsNothing()
-    {
-        _shares
-            .Setup(s => s.GetPrincipalAccessOrThrowAsync("sprk_communicationthread", DirectThread, It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("simulated 429 from Dataverse"));
-        var step = OwnerStep(DirectMessageOwnerStepTests.PartiallyConfigured(DirectMessageOwnerTeam.OwnerTeamNameConfigKey));
-
-        var act = () => Service(resolver: null, ownerStep: step).SendAsync(ReplyRequest(), Caller(), CancellationToken.None);
-
-        var refusal = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
-        refusal.StatusCode.Should().Be(503);
-        _sender.Sends.Should().Be(0);
-    }
-
-    [Fact]
     public async Task ReplyIntoAStrictPair_WhenTheDirectTeamCannotBeRead_Is503_AndSendsNothing()
     {
         var world = new DirectMessageOwnerTeamDouble().WithDirectTeam(Guid.NewGuid());
@@ -144,19 +189,20 @@ public partial class DirectMessageRecipientStampTests
     }
 
     [Fact]
-    public async Task ReplyIntoAGroupThread_WithOneToAddress_IsNotRefused()
+    public async Task ReplyIntoAGroupThread_WhenTheDirectTeamIsNotUsable_Is409_AndSendsNothing()
     {
         _threadShares = new() { UserShare(Other, ReadMask), UserShare(Third, ReadMask) };
         var step = OwnerStep(DirectMessageOwnerStepTests.PartiallyConfigured(DirectMessageOwnerTeam.OwnerTeamNameConfigKey));
 
-        await Service(resolver: null, ownerStep: step).SendAsync(
+        var act = () => Service(resolver: null, ownerStep: step).SendAsync(
             MessageRequest() with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
 
-        _sender.Sends.Should().Be(1, "a reply into a thread of three is not 1:1, whatever its To names");
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(409);
+        _sender.Sends.Should().Be(0);
     }
 
     [Fact]
-    public async Task ReplyWithNoDirectSetting_Sends_AndTheThreadShapeIsNeverReadBeforeTheSend()
+    public async Task ReplyWithNoDirectSetting_IsRefused_AndTheThreadShapeIsNeverRead()
     {
         var sendsAtShareRead = new List<int>();
         _shares
@@ -164,35 +210,38 @@ public partial class DirectMessageRecipientStampTests
             .Callback(() => sendsAtShareRead.Add(_sender.Sends))
             .ReturnsAsync(() => _threadShares.ToList());
 
-        await Service(resolver: null, ownerStep: OwnerStep(DirectMessageOwnerTeamDouble.Unconfigured()))
+        var act = () => Service(resolver: null, ownerStep: OwnerStep(DirectMessageOwnerTeamDouble.Unconfigured()))
             .SendAsync(ReplyRequest(), Caller(), CancellationToken.None);
 
-        _sender.Sends.Should().Be(1);
-        sendsAtShareRead.Should().OnlyContain(sends => sends >= 1, "piece 3 is off, so the pre-send check reads no thread shape");
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.StatusCode.Should().Be(409);
+        _sender.Sends.Should().Be(0);
+        sendsAtShareRead.Should().BeEmpty("the check asks about the team only, never the thread");
     }
 
-    // ── Every join path, with a RESOLVED lookup and a valid pair, moves the message to the Direct team ─────────────────
+    // ── Every join path, with a RESOLVED lookup: the message is the Direct team's from its create, never moved ──────────
 
     [Fact]
-    public async Task SendJoin_WithAResolvedLookup_MovesTheMessageToTheDirectTeam()
+    public async Task SendJoin_WithAResolvedLookup_CreatesTheMessageOwnedByTheDirectTeam_AndMovesNothing()
     {
         var team = ArrangeTheOwnerStepWorld();
 
         await Service(Join(DirectThread), ownerStep: OwnerStep(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup()))
             .SendAsync(MessageRequest(), Caller(), CancellationToken.None);
 
-        _messageOwnerTeam.Should().Be(team);
+        OwningTeamOf(StoredMessage()).Should().Be(team);
+        _messageOwnerTeam.Should().BeNull("there is no owner write after the create");
     }
 
     [Fact]
-    public async Task RespondIntoADirectThread_WithAResolvedLookup_MovesTheMessageToTheDirectTeam()
+    public async Task RespondIntoADirectThread_WithAResolvedLookup_CreatesTheMessageOwnedByTheDirectTeam_AndMovesNothing()
     {
         var team = ArrangeTheOwnerStepWorld();
 
         await Service(resolver: null, ownerStep: OwnerStep(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup()))
             .SendAsync(ReplyRequest(), Caller(), CancellationToken.None);
 
-        _messageOwnerTeam.Should().Be(team);
+        OwningTeamOf(StoredMessage()).Should().Be(team);
+        _messageOwnerTeam.Should().BeNull("there is no owner write after the create");
     }
 
     // ── fm 054 (F1): the participant rows the path itself writes move with the message ───────────────────────────────────
@@ -207,14 +256,13 @@ public partial class DirectMessageRecipientStampTests
                 participantIndexer: ParticipantIndexer())
             .SendAsync(MessageRequest(), Caller(), CancellationToken.None);
 
-        _messageOwnerTeam.Should().Be(team);
         _participantRows.Should().NotBeEmpty("the send writes its participant index");
         _participantRows.Values.Should().OnlyContain(r => OwningTeamOf(r) == team,
-            "the participant rows are written before the message moves, so they move with it");
+            "a participant row its creating identity still owns follows the message's owner");
     }
 
     [Fact]
-    public async Task SendJoin_GrantsAtTheJoin_AndGrantsAgainAfterTheParticipantIndexAndTheOwnerMove()
+    public async Task SendJoin_GrantsAtTheJoin_AndGrantsAgainAfterTheParticipantIndexAndItsRowsMove()
     {
         var team = ArrangeTheOwnerStepWorld();
         ArrangeTheParticipantIndex();
@@ -227,12 +275,13 @@ public partial class DirectMessageRecipientStampTests
                 participantIndexer: ParticipantIndexer())
             .SendAsync(MessageRequest(), Caller(), CancellationToken.None);
 
-        _sequence.First().Should().Be("grant", "the first grant runs at the join, while the message is its creator's");
+        _sequence.First().Should().Be("grant", "the first grant runs at the join");
         var lastIndex = _sequence.LastIndexOf("index");
-        var owner = _sequence.IndexOf("owner");
+        var rowMove = _sequence.LastIndexOf("row-owner");
         lastIndex.Should().BeGreaterThan(0);
-        owner.Should().BeGreaterThan(lastIndex, "the message moves after its participant rows exist");
-        _sequence.LastIndexOf("grant").Should().BeGreaterThan(owner, "the second grant follows the move and covers the participant rows");
+        rowMove.Should().BeGreaterThan(lastIndex, "the participant rows move once they exist");
+        _sequence.Should().NotContain("owner", "the message has its owner from its create");
+        _sequence.LastIndexOf("grant").Should().BeGreaterThan(rowMove, "the second grant follows the move and covers the participant rows");
     }
 
     /// <summary>The participant rows the run created, by id, as stored (their owner follows every owner write that landed).</summary>
@@ -286,6 +335,7 @@ public partial class DirectMessageRecipientStampTests
                 version.Should().Be("1");
                 row["ownerid"] = fields["ownerid"];
                 row["owningteam"] = fields["ownerid"];
+                _sequence.Add("row-owner");
                 return Task.CompletedTask;
             });
         _entities
@@ -316,7 +366,7 @@ public partial class DirectMessageRecipientStampTests
 
     /// <summary>
     /// The rows the owner step reads, as stored: the message is its create plus every filing update that landed (so its pair is
-    /// the one the join stamped), owned by the application user until the step's conditional owner write moves it; the thread is
+    /// the one the join stamped), owned as its create says, or by the application user until an owner write moves it; the thread is
     /// the stored thread. Returns the Direct team's id.
     /// </summary>
     private Guid ArrangeTheOwnerStepWorld()
@@ -343,9 +393,15 @@ public partial class DirectMessageRecipientStampTests
 
     private Entity StoredMessage()
     {
-        var row = new Entity("sprk_communication", MessageId) { ["ownerid"] = new EntityReference("systemuser", AppUser) };
+        var row = new Entity("sprk_communication", MessageId)
+        {
+            ["ownerid"] = new EntityReference("systemuser", AppUser),
+            ["createdby"] = new EntityReference("systemuser", AppUser),
+        };
         foreach (var attribute in _created.Single(e => e.LogicalName == "sprk_communication").Attributes)
             row[attribute.Key] = attribute.Value;
+        if (row["ownerid"] is EntityReference { LogicalName: "team" } createdFor)
+            row["owningteam"] = createdFor;
         foreach (var update in _messageUpdates)
         {
             foreach (var (column, value) in update)
@@ -367,7 +423,7 @@ public partial class DirectMessageRecipientStampTests
     [Fact]
     public async Task SendJoin_RunsTheOwnerStep()
     {
-        await Service(Join(DirectThread), ownerStep: OwnerStep(DirectMessageOwnerTeamDouble.Unconfigured()))
+        await Service(Join(DirectThread), ownerStep: ComposedOwnerStep())
             .SendAsync(MessageRequest(), Caller(), CancellationToken.None);
 
         StepRanFor(DirectThread);
@@ -376,7 +432,7 @@ public partial class DirectMessageRecipientStampTests
     [Fact]
     public async Task RespondIntoADirectThread_RunsTheOwnerStep()
     {
-        await Service(resolver: null, ownerStep: OwnerStep(DirectMessageOwnerTeamDouble.Unconfigured()))
+        await Service(resolver: null, ownerStep: ComposedOwnerStep())
             .SendAsync(MessageRequest() with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
 
         StepRanFor(DirectThread);

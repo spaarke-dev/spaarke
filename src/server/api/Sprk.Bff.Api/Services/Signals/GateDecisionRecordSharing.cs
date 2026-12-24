@@ -53,7 +53,9 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// <item><b>The audience</b> (D-215 rule 2) of a gate record of a Direct message: its participant pair
 /// (<see cref="DirectMessageParticipantShares.ParticipantsOf"/> over the communication row) that is ALSO a current Read sharee of the
 /// communication (its POA shares, read strictly: a share-read fault writes nothing), kept to internal users (<see cref="InternalUsersAsync"/>).
-/// An invalid pair grants and revokes nothing. So the record is never more visible than its message.</item>
+/// While the message is unfiled and has no valid pair, its audience is the internal users who hold Read on the message, granted only: nothing
+/// is revoked (<see cref="ShareWithUnpairedReadersAsync"/>); a filing keeps no share for it. So the record is never more visible than its
+/// message.</item>
 /// <item><b>While unfiled</b> (D-215 rule 3): the record is owned by the Direct team. The share pass handles a Direct-team-owned communication
 /// instead of skipping it as team-owned: a record the Direct team owns is granted the audience (and the owner read-back after the grants accepts
 /// exactly that team); a record owned by a user, or by an ordinary team, is re-owned to the Direct team first (rule 5's sequence). At write a
@@ -846,8 +848,8 @@ public sealed class GateDecisionRecordSharing
     /// <summary>
     /// D-215 rule 2, the audience of a Direct message's gate records: its participant pair (<see cref="DirectMessageParticipantShares.ParticipantsOf"/>
     /// over <paramref name="communication"/>) that holds Read on the communication NOW (its POA shares, read strictly), kept to internal users
-    /// (<see cref="InternalUsersAsync"/>). <c>Users</c> is <c>null</c> when the pair is not valid (<c>NoPair</c> says why): nothing is granted or
-    /// revoked for it. A fault in either read propagates: the caller writes nothing more.
+    /// (<see cref="InternalUsersAsync"/>). <c>Users</c> is <c>null</c> when the pair is not valid (<c>NoPair</c> says why): a filing keeps or
+    /// revokes nothing for it, and an unfiled message's records go to its readers (<see cref="ShareWithUnpairedReadersAsync"/>). A fault in either read propagates: the caller writes nothing more.
     /// </summary>
     private async Task<(IReadOnlyList<Guid>? Users, string? NoPair)> DirectAudienceAsync(Guid communicationId, Entity communication)
     {
@@ -855,15 +857,35 @@ public sealed class GateDecisionRecordSharing
         if (pair.Participants is not { } participants)
             return (null, pair.NoPair ?? pair.Unknown ?? "no valid participant pair");
 
-        var readers = (await _shares.GetPrincipalAccessOrThrowAsync(CommunicationTable, communicationId, CancellationToken.None).ConfigureAwait(false))
-            .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser && (s.AccessRightsMask & ReadAccessMask) == ReadAccessMask)
-            .Select(s => s.Principal.Id)
-            .ToHashSet();
+        var readers = await MessageReadersAsync(communicationId).ConfigureAwait(false);
         var current = participants.Where(readers.Contains).OrderBy(id => id).ToList();
         if (current.Count == 0)
             return ([], null);
 
         return (await InternalUsersAsync(communicationId, current).ConfigureAwait(false), null);
+    }
+
+    /// <summary>The users who hold a direct Read share on the communication now, read strictly: a fault propagates.</summary>
+    private async Task<HashSet<Guid>> MessageReadersAsync(Guid communicationId) =>
+        (await _shares.GetPrincipalAccessOrThrowAsync(CommunicationTable, communicationId, CancellationToken.None).ConfigureAwait(false))
+            .Where(s => s.Principal.Kind == DataversePrincipalKind.SystemUser && (s.AccessRightsMask & ReadAccessMask) == ReadAccessMask)
+            .Select(s => s.Principal.Id)
+            .ToHashSet();
+
+    /// <summary>
+    /// A gate record the Direct team owns, of a Direct-team-owned message with no participant pair: Read to the message's own readers
+    /// (<see cref="MessageReadersAsync"/>), kept to internal users as a pair's audience is (<see cref="InternalUsersAsync"/>). Grant only:
+    /// nothing is revoked, except the undo of a grant whose record turned out to have another owner. A fault in either read propagates.
+    /// </summary>
+    private async Task ShareWithUnpairedReadersAsync(Guid communicationId, GateRecord record, Guid directTeam, string? noPair)
+    {
+        var holders = (await MessageReadersAsync(communicationId).ConfigureAwait(false)).OrderBy(id => id).ToList();
+        var readers = holders.Count == 0 ? [] : await InternalUsersAsync(communicationId, holders).ConfigureAwait(false);
+        _logger.LogInformation(
+            "Gate Decision Record {RecordId} of Direct message {CommunicationId}: {Reason}; it is granted to the message's {Readers} internal " +
+            "reader(s), and nothing is revoked (D-215).", record.Id, communicationId, noPair, readers.Count);
+        if (readers.Count > 0)
+            await GrantAndConfirmAsync(communicationId, record, readers, acceptedTeam: directTeam).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -885,9 +907,7 @@ public sealed class GateDecisionRecordSharing
             audience ??= await DirectAudienceAsync(communicationId, communication).ConfigureAwait(false);
             if (audience.Value.Users is not { } users)
             {
-                _logger.LogInformation(
-                    "Gate Decision Record {RecordId} of Direct message {CommunicationId}: {Reason}; nothing is granted or revoked (D-215).",
-                    record.Id, communicationId, audience.Value.NoPair);
+                await ShareWithUnpairedReadersAsync(communicationId, record, directTeam, audience.Value.NoPair).ConfigureAwait(false);
                 continue;
             }
 
@@ -959,7 +979,8 @@ public sealed class GateDecisionRecordSharing
     /// re-checking that the owner is still the Direct team (F-198-1: a grant it rejects is undone, a revoke it rejects is not sent). A failed
     /// read-back keeps the owner and the shares (Warning); the communication's next re-file or participant grant retries it. A record the Direct
     /// team already owns skips (a) to (c). A record a team owns that the ONE Secure check names Secure is the Secure reconciler's (nothing here);
-    /// an unknown answer changes nothing. An invalid pair, or a fault recomputing the audience, grants and revokes nothing.
+    /// an unknown answer changes nothing. With no valid pair the message's readers are granted and nothing is revoked; a fault recomputing
+    /// the audience grants and revokes nothing.
     /// </summary>
     private async Task ReownToDirectAsync(Guid communicationId, Entity communication, GateRecord record, Guid directTeam)
     {
@@ -1025,9 +1046,16 @@ public sealed class GateDecisionRecordSharing
 
         if (audience.Users is not { } users)
         {
-            _logger.LogInformation(
-                "Gate Decision Record {RecordId} of Direct message {CommunicationId} is owned by the Direct-message owner team, but {Reason}; " +
-                "nothing is granted or revoked (D-215).", record.Id, communicationId, audience.NoPair);
+            try
+            {
+                await ShareWithUnpairedReadersAsync(communicationId, record, directTeam, audience.NoPair).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                ShareFailed(ex, "owned by the Direct-message owner team, but its message's readers could not be read; nothing is granted or " +
+                    "revoked (D-215)", record.Id, communicationId);
+            }
+
             return;
         }
 
