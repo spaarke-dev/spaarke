@@ -132,12 +132,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PR_START_DELAY_SECONDS: 300
+      # Default 90 s since 2026-12-23 (300 s before; ci-self-hosting-r1 task 011). The repository variable
+      # CI_PR_START_DELAY_SECONDS overrides it with a whole number from 0 to 600; anything else gets the default.
+      PR_START_DELAY_DEFAULT: 90
+      PR_START_DELAY_SECONDS: ${{ vars.CI_PR_START_DELAY_SECONDS }}
     steps:
       - name: Wait (pull requests only)
         if: github.event_name == 'pull_request'
         shell: bash
-        run: sleep "$PR_START_DELAY_SECONDS"
+        run: |
+          delay="${PR_START_DELAY_SECONDS:-$PR_START_DELAY_DEFAULT}"
+          if [[ ! "$delay" =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( delay > 600 )); then
+            echo "::warning::CI_PR_START_DELAY_SECONDS is not a whole number from 0 to 600; using $PR_START_DELAY_DEFAULT."
+            delay="$PR_START_DELAY_DEFAULT"
+          fi
+          echo "Waiting $delay seconds."
+          sleep "$delay"
 
   # --------------------------------------------------------------------------
   # Dependencies audit — moved verbatim from sdap-ci.yml's Code Quality job, plus one
@@ -700,6 +710,7 @@ jobs:
             scripts/quality
             scripts/worktree
             scripts/ai-cost
+            .github/workflows
             tests/scripts
 
       - name: Set up Python
