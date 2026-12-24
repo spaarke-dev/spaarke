@@ -2,6 +2,16 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — Console `sprk_spaarkeai` and `sprk_communicationconversationpage.html` at master `2e832e1017`: LIVE
+
+- **Asked by:** field-mapping (#4618, unread marks appear as they arrive). **Also in it:** #4118 (a sign-in button when silent sign-in fails, `@spaarke/auth` 2.1.0). No server change.
+- **Checks before:** master CI green on this commit, 0 failed in every test job; `ConversationWorkspace` tests 65 passed, 0 failed; code-reuse (#4118), field-mapping and intake agreed; both live files saved first.
+- **Console:** live 18:23:45Z (run 51642753803), 6,697,030 bytes, sha256 `a013ef27…8d024e`, identical to the run's build. **Conversation page:** live 18:55:16Z, 1,560,280 bytes, sha256 `2ee45987…1faa84e`, identical to a clean worktree build; served file identical too.
+- **Browser, direct URL, no cached account:** the new sign-in screen appeared, after more than a minute. The sign-in window then failed with AADSTS50011: the direct URL uses the BFF's app registration, which does not list the two redirect pages. Inside the app the pages use another registration, which lists both. Older versions have the same fault, so no rollback. code-reuse files the slow prompt and the mismatch.
+- **Not checked yet:** both pages inside the app in a signed-in browser (no new prompt, content loads), and the owner's incognito check (code-reuse sent the steps). A new prompt or a blank page inside the app with a cached account means roll back and tell code-reuse.
+- **Not deployed:** the conversation panel PCF (field-mapping sends 1.18.20) and `sprk_/scripts/bff_auth.js` (code-reuse: leave it).
+- **Rollback target:** `sprk_spaarkeai-20261224T060512Z.html` and `sprk_communicationconversationpage-20261224T001742Z.html`.
+
 ## 2026-12-24 — PCF CommunicationTimeline 1.0.14 and CommunicationTimelineRegarding 1.0.12 at master `45996df8f8`: LIVE
 
 - **Asked by:** the daily quality-alert session (#4611). **Contents:** version bumps and rebuilt bundles; they bring in the shared-library changes since 2026-12-10, mainly #4385 (switching threads mid-load). No server change.
