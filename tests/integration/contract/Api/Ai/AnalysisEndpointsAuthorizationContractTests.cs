@@ -1895,7 +1895,9 @@ public class AnalysisEndpointsAuthorizationContractTests
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         body["reasonCode"]!.GetValue<string>().Should().Be(reasonCode);
-        body["detail"]!.GetValue<string>().Should().Be("Access denied", "the 403 detail is one constant that names no record");
+        body["detail"]!.GetValue<string>().Should().Be(
+            reasonCode == FinanceAuthorizationFilter.SystemFailureReasonCode ? Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.SystemFailureDetail : "Access denied",
+            "the 403 detail is one constant per reason and names no record");
     }
 
     private static async Task AssertUniform404Async(HttpResponseMessage response, Guid analysisId)

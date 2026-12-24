@@ -307,9 +307,10 @@ export function describeFailure(f: ApiFailure): string {
 
 /**
  * uac-r2 condition 5: a Procedure the caller may not read (403) and one that does not exist (404) look the same on the page, so nothing
- * the page shows tells the two apart.
+ * the page shows tells the two apart. A 403 `system_failure` is neither: the server could not check, so it is a failed load with Retry (#4489).
  */
-export const isNotAvailable = (f: ApiFailure): boolean => f.status === 403 || f.status === 404;
+export const isNotAvailable = (f: ApiFailure): boolean =>
+  (f.status === 403 && f.reasonCode !== 'sdap.access.error.system_failure') || f.status === 404;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Client

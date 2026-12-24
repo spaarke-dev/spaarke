@@ -270,7 +270,8 @@ public class AuthorizationService : IAuthorizationService
                 {
                     IsAllowed = result.Decision == AuthorizationDecision.Allow,
                     ReasonCode = result.ReasonCode,
-                    RuleName = rule.GetType().Name
+                    RuleName = rule.GetType().Name,
+                    AnswerIncomplete = accessSnapshot.Faulted && result.Decision != AuthorizationDecision.Allow
                 };
 
                 // Audit log
@@ -304,7 +305,8 @@ public class AuthorizationService : IAuthorizationService
         {
             IsAllowed = false,
             ReasonCode = "sdap.access.deny.no_rule",
-            RuleName = "DefaultDeny"
+            RuleName = "DefaultDeny",
+            AnswerIncomplete = accessSnapshot.Faulted
         };
     }
 
@@ -566,4 +568,10 @@ public class AuthorizationResult
     public required bool IsAllowed { get; init; }
     public required string ReasonCode { get; init; }
     public required string RuleName { get; init; }
+
+    /// <summary>
+    /// True for a deny decided on an access answer Dataverse did not complete (<see cref="AccessSnapshot.Faulted"/>, #4489): the
+    /// <see cref="ReasonCode"/> is the rule's, but a missing right was not established. Never true on an allow.
+    /// </summary>
+    public bool AnswerIncomplete { get; init; }
 }
