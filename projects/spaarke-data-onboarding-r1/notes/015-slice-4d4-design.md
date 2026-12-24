@@ -81,7 +81,7 @@ Read on master 437893234b; no tests run. It wins over the later sections.
 
 **The load (PR 2 and 3)**
 
-5. **On Update the load leaves the conferring columns out**, except as uac-r2's rule 9 allows. An environment can add conferring columns without the `sprk_assigned` prefix, so the job needs the bound list for Update rows; a missing list is undecided there. **This disagrees with uac-r2's rule 4 (U3, drop the list): asked of uac-r2, open.**
+5. **On Update the load leaves the conferring columns out**, except as uac-r2's rule 9 allows. An environment can add conferring columns without the `sprk_assigned` prefix, so the job needs the bound list for Update rows; a missing list is undecided there. **Settled in §0c: the list stays.**
 6. The copy gate's Unknown is undecided and Secure is the check's refusal: call the gate, not Repair's wrapper, which merges them. An empty Access Permission on the source is Standard (definite); only an unknown value is unreadable.
 7. **(F1) A pair naming a contact or organization maps nothing and is reported.** `non_filing_source` stays for any other non-filing table. A normal create does map from one when an environment has such a profile (none is seeded), so the validation report shows how many rows that leaves unfilled. Stated exception to D-ON-27, for the owner to hear. Contract row 3 and the C1 row in section 3 are corrected.
 8. Row 11's event default runs after order 290 and sees the mapped value.
@@ -90,9 +90,32 @@ Read on master 437893234b; no tests run. It wins over the later sections.
 
 **Verify (061)** asks with the operation the load used. Only "would fill now" fails a row. When a parent changed after the load, the shared member fills the row under uac-r2's rule 9 and Verify runs again.
 
-**Parity corpus** names one more difference: a create may fill an Access Permission on a document or communication from a rule; Repair and the load never do (uac-r2 to confirm).
+**Parity corpus** names one more difference: a create may fill an Access Permission on a document or communication from a rule; Repair and the load never do (confirmed with a condition, §0c).
 
 **PR 1 review:** field-mapping-r1 gets the exact head. It looks for no behaviour change in Repair, create or push, existing tests unedited apart from the guard, the exemption moved with `Uses = 1`, the caller pin with must-fire, and the size delta.
+
+## 0c. uac-r2's second ruling (2026-12-24, on e26dc6cb1d)
+
+It wins over 0a and 0b where they differ.
+
+**The conferring list stays on the owner-answers response, for Update rows** (replaces the first sentence of rule 4; its ArchTest stays).
+
+- Per table, the union of the canonical and the bound registry, as Repair reads it; column names only.
+- An empty list for a table is an answer (document and communication have none today). A missing list, or a table missing from it, is undecided. Test both.
+- On Update a listed column is left out unless all of rule 9 holds. The `sprk_assigned` prefix columns are left out in the same way, also when the list does not name them.
+- Rule 5's counts do not depend on the prefix: count every mapped lookup to a contact, organization, account or user.
+
+**Access Permission on a document or communication:** a create may fill it from a rule; Repair and the load never do, it is inherited only. Condition:
+
+- A rule that copies the filing parent's own Access Permission is covered by the inheritance, and is reported as that.
+- Any other active rule that targets it on these tables stops the validation for that source and target pair, with its own code. A real case goes to uac-r2.
+- Tests for both, and for a table without such a rule.
+
+**The fixed floor is agreed** (replaces "the whole set" in rule 1).
+
+- The guard pins three uses: Repair adds the conferring columns; the load adds none on Create; the load adds the conferring list on Update.
+- Rule 2 stays: with no conferring columns added, the member runs only for event, communication and document, and only for Create or under rule 9. Built with the load's caller (PR 2); Repair is the only caller in PR 1.
+- One test that a caller cannot take a floor column out; one that the floor equals what Repair leaves out today, per table, minus its conferring columns.
 
 ## Summary
 
