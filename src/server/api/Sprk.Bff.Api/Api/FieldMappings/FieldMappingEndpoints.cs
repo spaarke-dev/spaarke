@@ -1332,7 +1332,7 @@ public static class FieldMappingEndpoints
     /// own token — the one identity path that cannot be fooled). The try covers the decision only.
     /// <para>Task 043 (owner 2026-11-04): the entity set is the mapping-source one
     /// (<see cref="MappingSourceReadProbe.TryResolveSourceEntitySet"/>: that map, then <c>sprk_document</c> on the Document
-    /// access path's set). A document source is also put to THE external document narrowing
+    /// access path's set, and an IP family, which only an internal user pushes from). A document source is also put to THE external document narrowing
     /// (<see cref="InternalPlaneDocumentNarrowing.ForCallerAsync"/>) after the caller's Read allowed it: a caller who is not an
     /// internal systemuser pushes from it only when the narrowing shows it, and a narrowing fault shows none (the same 404).</para>
     /// </remarks>
@@ -1356,8 +1356,8 @@ public static class FieldMappingEndpoints
             if (read.Decision == CallerReadDecision.EntityTypeNotAuthorizable)
             {
                 logger.LogWarning(
-                    "[FIELD-MAPPING-PUSH] Denied: source entity '{SourceEntity}' is not in EntityAccessFilter's map, so the "
-                    + "caller's rights on it cannot be evaluated. Answered 404.", request.SourceEntity);
+                    "[FIELD-MAPPING-PUSH] Denied: source entity '{SourceEntity}' is not a table a push is authorized from. "
+                    + "Answered 404.", request.SourceEntity);
                 return null;
             }
 
@@ -1389,6 +1389,17 @@ public static class FieldMappingEndpoints
                         + "caller. Answered 404 — nothing read or written.");
                     return null;
                 }
+            }
+
+            // spaarke-ip-module-r1: an IP family is pushed from by internal users only. Any other caller, and one who cannot be told
+            // to be internal, gets the answer of a caller without Read, before the family is read.
+            if (MappingSourceReadProbe.IsIpFamilySource(request.SourceEntity)
+                && !await MappingSourceReadProbe.IsInternalCallerAsync(httpContext, logger, ct))
+            {
+                logger.LogWarning(
+                    "[FIELD-MAPPING-PUSH] Denied: a push from an IP family is for internal users only. Answered 404 — nothing "
+                    + "read or written.");
+                return null;
             }
 
             var callerSystemUserId = await probe.GetCallerSystemUserIdAsync(token, ct);

@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
@@ -51,6 +50,16 @@ public sealed partial class RecordCreationServiceMappingSeamTests
     }
 
     private async Task<(RecordCreationOutcome Outcome, CreatedRight Right)> CreateRightUnderItsFamily(
+        Dictionary<string, object?> family, FieldMappingRuleEntity[] rules, Dictionary<string, object?>? body = null,
+        string sourceTable = FamilyTable, Action<CreatedRight>? arrange = null)
+    {
+        var (request, right) = ARightUnderItsFamily(family, rules, body, sourceTable, arrange);
+        var outcome = await Service().CreateAsync(request, AsCaller(), CancellationToken.None);
+        return (outcome, right);
+    }
+
+    /// <summary>The create of a right under its family, and the right as it will be: an internal user who may read the source.</summary>
+    private (RecordCreationRequest Request, CreatedRight Right) ARightUnderItsFamily(
         Dictionary<string, object?> family, FieldMappingRuleEntity[] rules, Dictionary<string, object?>? body = null,
         string sourceTable = FamilyTable, Action<CreatedRight>? arrange = null)
     {
@@ -120,9 +129,15 @@ public sealed partial class RecordCreationServiceMappingSeamTests
 
         var request = Request(RightTable, payload, mappingSource: (sourceTable, sourceId));
         if (sourceTable == FamilyTable)
-            request = request with { Mapping = MappingReadBySystem(sourceTable, sourceId) };
-        var outcome = await Service().CreateAsync(request, AsCaller(), CancellationToken.None);
-        return (outcome, right);
+        {
+            request = request with
+            {
+                Mapping = RecordCreationMapping.ForCaller(
+                    _probe, CallerToken, sourceTable, sourceId, callerIsInternal: _ => Task.FromResult(true)),
+            };
+        }
+
+        return (request, right);
 
         Task<EntityCollection> ReadBack(QueryExpression query, CancellationToken token)
         {
@@ -138,15 +153,6 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             return Task.FromResult(new EntityCollection([held]));
         }
     }
-
-    /// <summary>
-    /// A mapping whose source is read without the caller's Read check: which records a caller may read as a source is
-    /// <see cref="MappingSourceReadProbe"/>'s own subject and its own tests; here only what is recorded after the values landed.
-    /// </summary>
-    private static RecordCreationMapping MappingReadBySystem(string table, Guid id) =>
-        (RecordCreationMapping)Activator.CreateInstance(
-            typeof(RecordCreationMapping), BindingFlags.Instance | BindingFlags.NonPublic, null,
-            [MappingSourceReader.System, table, (Guid?)id, null], null)!;
 
     /// <summary>A written value as the SDK returns it.</summary>
     private static object? Stored(string type, object? written)

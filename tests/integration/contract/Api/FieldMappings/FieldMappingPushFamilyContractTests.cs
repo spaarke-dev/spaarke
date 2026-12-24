@@ -954,8 +954,16 @@ public partial class FieldMappingPushFamilyContractTests
 
         public AccessRights SourceRights { get; set; } = AccessRights.Read | AccessRights.Write;
 
+        /// <summary>The source <see cref="SourceRights"/> is about, and every question asked about one record.</summary>
+        public Guid SourceId { get; init; } = MatterId;
+
+        public List<(string Set, Guid Id)> Asked { get; init; } = [];
+
         public override Task<AccessRights> GetCallerRightsAsync(string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
-            => Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && recordId == MatterId ? SourceRights : AccessRights.None);
+        {
+            Asked.Add((entitySet, recordId));
+            return Task.FromResult(!string.IsNullOrEmpty(callerBearerToken) && recordId == SourceId ? SourceRights : AccessRights.None);
+        }
 
         public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default)
             => Task.FromResult<Guid?>(string.IsNullOrEmpty(callerBearerToken) ? null : CallerSystemUserId);

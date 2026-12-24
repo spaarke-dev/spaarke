@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
@@ -99,6 +100,21 @@ public sealed partial class RecordRepairModeTests
 
         second.Status.Should().Be(RecordRepairStatus.NothingToRepair);
         _world.Writes.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("sprk_issecure", RecordRepairReason.MappingFilingUndecided)]
+    [InlineData("sprk_accesspermission", RecordRepairReason.MappingSourceRestricted)]
+    public async Task ARightThatIsNotSecureOrRestricted_GetsNothingFromAFamilyThatIs_AndTheReasonIsNamed(string column, string reason)
+    {
+        var id = RightUnderItsFamily();
+        _world.Directory.Row("sprk_ipfamily", RightsFamily)[column] =
+            column == "sprk_issecure" ? true : new OptionSetValue(InheritedAccessPermission.Restricted);
+
+        var outcome = await _world.RepairAsync("sprk_ipright", id);
+
+        _world.Writes.Should().NotContain(w => w.Fields.ContainsKey("sprk_title") || w.Fields.ContainsKey(IpFamilyValues.Column));
+        outcome.Fields.Should().Contain(f => f.Part == RecordRepairPart.Mapping && f.ReasonCode == reason);
     }
 
     [Fact]
