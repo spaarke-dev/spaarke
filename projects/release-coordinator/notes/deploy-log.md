@@ -2,6 +2,17 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — Dev BFF build 98 at master `35ec5014ab` (merge of #4397): LIVE, 30-minute watch running
+
+- **Content since build 97's master base:** #4513, #4480, #4450, #4463, #4515, #4507, #4540, #4535, #4534, #4549, #4550, #4568, #4569, #4572, #4397. The first pure-master build on dev since build 89; it contains every commit of build 97.
+- **CI:** run 51482362215 green, Router UNIT_TESTS pass, "Failed: 0" in every test job log.
+- **OKs for this SHA:** uac-r2 AGREE (access review); contracts-r2, intake, data-onboarding, word-add-in, rules-engine, messaging, field-mapping, ebilling, ontology, ai-consolidation; provisioning standing.
+- **Gates:** content checks clean; both schema verifies PASS; 245 settings; `Rules:IpRenewals`, `Rules:MissSweep`, `Rules:ReminderSweep` and `ContractAgents:EngineOperations` switches absent (off); no open intake run.
+- **Deploy:** `Deploy-BffApi.ps1 -Environment dev` from `C:\wtbffe-35ec5014`, exit 0; 4 critical files match by sha256; application started 02:22:55Z.
+- **Read-back 02:23:43Z:** ProductVersion `1.0.0+35ec5014ab…`, healthz 200, healthz/dataverse 200, anonymous /api/me 401, 245 settings, the four switches still absent.
+- **Watch:** to 02:53Z. Result: pending.
+- **Rollback target:** build 97 `edd015abb0`, snapshot `deploy/rollback/wwwroot-20261224T013108Z` in this worktree.
+
 ## 2026-12-24 — Console `sprk_spaarkeai` at master `35ec5014ab` (automatic, #4397)
 
 - **How:** the "Deploy SpaarkeAi" workflow (run 51482361964) started by itself on the merge of #4397, because of one shared types file. Not requested here.

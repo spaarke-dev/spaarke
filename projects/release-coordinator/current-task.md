@@ -7,8 +7,8 @@
 
 | Field | Value |
 |---|---|
-| **Active** | **Dev BFF deploy of master `35ec5014ab` (build 98) STARTED 2026-12-24 ~01:50Z**, in the background from `C:\wtbffe-35ec5014`, log `deploy-run.log` there. Check the live ProductVersion before doing anything else |
-| **Next action** | Read back (`scripts/Test-BffDevDeployReadback.ps1`, 245 settings, four switches absent); "live" notices; watch 30 minutes from "Application started" with uac-r2's `notes/gate-bff-dev.ps1 -Start <ISO>`; log; "watch passed" notices. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T013108Z` from this worktree, then tell the owner and peers |
+| **Active** | **Build 98 `35ec5014ab` is LIVE on the dev BFF since 02:22:55Z; read-back passed.** 30-minute watch to 02:53Z running in the background |
+| **Next action** | After 02:53Z: `projects/release-coordinator/notes/gate-bff-dev.ps1 -Start 2026-12-24T02:22:55Z`; PASS or FAIL into the log and to all peers. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T013108Z` from this worktree, then tell the owner and peers |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
 | **Cleanup** | None |
 | **Uncommitted** | None |
@@ -30,7 +30,7 @@ Panel rollback: see the deploy log.
 
 | Surface | Commit / version | Rollback |
 |---|---|---|
-| BFF | Build 97 `edd015abb0` (`deploy/build97` = master `b52043428c` + unmerged #4397; not on master), since 2026-12-23 13:13:26Z, 245 settings | Build 96 `677b7e8079` from `C:\wtdep96`; no snapshot of 97 yet. OpenAI key rotated 22:05Z: two settings are now Key Vault references; never restore them from an older snapshot |
+| BFF | Build 98 `35ec5014ab` (master), since 2026-12-24 02:22:55Z, 245 settings | Build 97 `edd015abb0`: snapshot `deploy/rollback/wwwroot-20261224T013108Z`. OpenAI key rotated 2026-12-23 22:05Z: never restore those two settings from an older settings snapshot |
 | Console `sprk_spaarkeai` | `35ec5014ab` (merge workflow, 2026-12-24 01:28Z) | Restore points |
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
