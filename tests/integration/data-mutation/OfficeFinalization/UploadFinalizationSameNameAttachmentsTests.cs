@@ -159,6 +159,12 @@ public class UploadFinalizationSameNameAttachmentsTests
         private readonly byte[] _eml;
 
         public World(params AttachmentReference[] attachments)
+            : this(NullLogger<UploadFinalizationWorker>.Instance, attachments)
+        {
+        }
+
+        /// <summary>Task 168: the same world, with the worker writing to <paramref name="logger"/>.</summary>
+        public World(ILogger<UploadFinalizationWorker> logger, params AttachmentReference[] attachments)
         {
             EmailMetadata = Email(attachments);
             using (var eml = OfficeEmailEnricher.BuildEmlFromMetadata(EmailMetadata))
@@ -293,7 +299,7 @@ public class UploadFinalizationSameNameAttachmentsTests
             Documents = documents;
 
             Worker = new UploadFinalizationWorker(
-                NullLogger<UploadFinalizationWorker>.Instance,
+                logger,
                 new InMemoryTenantCache(),
                 new Mock<ServiceBusClient>().Object,
                 provider.GetRequiredService<IServiceScopeFactory>(),

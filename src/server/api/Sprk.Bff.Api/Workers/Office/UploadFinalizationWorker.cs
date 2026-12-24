@@ -987,9 +987,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         Guid? createdByPersonId = null)
     {
         _logger.LogDebug(
-            "Creating AttachmentArtifact for document {DocumentId}, filename: {FileName}",
+            "Creating AttachmentArtifact for document {DocumentId}, extension: {Extension}",
             documentId,
-            metadata.OriginalFileName);
+            UploadSessionManager.ExtensionOf(metadata.OriginalFileName));
 
         var request = new
         {
@@ -1270,10 +1270,9 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             if (picks is not null || payload.EmailMetadata?.SelectedAttachmentFileNames != null)
             {
                 _logger.LogInformation(
-                    "User selected {SelectedCount} attachments for document {DocumentId}: {SelectedNames}",
+                    "User selected {SelectedCount} attachments for document {DocumentId}",
                     filteredAttachments.Count,
-                    parentDocumentId,
-                    string.Join(", ", filteredAttachments.Select(a => a.FileName)));
+                    parentDocumentId);
             }
             else
             {
@@ -1357,7 +1356,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                     if (!storedNames.TryGetValue(attachment, out var storedName))
                     {
                         // Its free name could not be established (StoredNamesAsync): never upload over a saved child's file.
-                        throw new InvalidOperationException($"No free stored name for attachment '{attachment.FileName}'");
+                        throw new InvalidOperationException("No free stored name for the attachment");
                     }
 
                     // Task 146 (owner 2026-11-30): the document of a repeated name carries its stored file's " (n)"
@@ -1395,9 +1394,10 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
                 catch (Exception ex)
                 {
                     failedCount++;
-                    _logger.LogWarning(ex,
-                        "Failed to process attachment '{AttachmentName}' for document {DocumentId}",
-                        attachment.FileName, parentDocumentId);
+                    _logger.LogWarning(
+                        "Failed to process an attachment (extension {Extension}) for document {DocumentId}: {Error}",
+                        UploadSessionManager.ExtensionOf(attachment.FileName), parentDocumentId,
+                        NamelessError(ex, attachment.FileName, storedNames.GetValueOrDefault(attachment) ?? attachment.FileName));
 
                     // Task 145 (review S1): a repeated name already has a child, so the caller's name check would count this one
                     // added; it is reported here. A name present once is left to that check, as before.
@@ -1428,6 +1428,16 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             return NotCreatedNames(notCreated.Concat(hashedPicks));
         }
     }
+
+    /// <summary>
+    /// Task 168: <paramref name="ex"/>'s text, stack and inner errors included, without <paramref name="names"/> or the stored
+    /// (sanitized) form of each. Logged in place of the exception object: Graph's own error text may repeat the upload path.
+    /// </summary>
+    private static string NamelessError(Exception ex, params string[] names) =>
+        names.SelectMany(name => new[] { name, SpeUploadPath.SanitizeFileName(name) })
+            .Distinct(StringComparer.Ordinal)
+            .OrderByDescending(name => name.Length)
+            .Aggregate(ex.ToString(), (text, name) => UploadSessionManager.WithoutFileName(text, name));
 
     /// <summary>Task 145: the distinct names (case-insensitive, the first spelling) an add reports not created.</summary>
     private static IReadOnlyList<string> NotCreatedNames(IEnumerable<string> names) =>
@@ -1494,10 +1504,10 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                _logger.LogWarning(ex,
-                    "Could not check whether a saved attachment of document {DocumentId} holds the stored name of '{AttachmentName}'; "
-                    + "it is not created",
-                    parentDocumentId, part.FileName);
+                _logger.LogWarning(
+                    "Could not check whether a saved attachment of document {DocumentId} holds the stored name of an attachment "
+                    + "(extension {Extension}); it is not created: {Error}",
+                    parentDocumentId, UploadSessionManager.ExtensionOf(part.FileName), NamelessError(ex, part.FileName, names[part]));
                 names.Remove(part);
             }
         }
@@ -1676,7 +1686,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
     {
         if (attachment.Content == null || attachment.Content.Length == 0)
         {
-            _logger.LogWarning("Attachment '{AttachmentName}' has no content, skipping", attachment.FileName);
+            _logger.LogWarning("An attachment (extension {Extension}) of document {DocumentId} has no content, skipping",
+                UploadSessionManager.ExtensionOf(attachment.FileName), parentDocumentId);
             return;
         }
 
@@ -1714,12 +1725,12 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
         if (fileHandle == null)
         {
-            throw new InvalidOperationException($"Failed to upload attachment '{attachment.FileName}' to SPE");
+            throw new InvalidOperationException("Failed to upload the attachment to SPE");
         }
 
         _logger.LogDebug(
-            "Uploaded attachment '{AttachmentName}' to SPE: ItemId={ItemId}",
-            attachment.FileName, fileHandle.Id);
+            "Uploaded attachment (extension {Extension}) to SPE: ItemId={ItemId}",
+            UploadSessionManager.ExtensionOf(attachment.FileName), fileHandle.Id);
 
         // Create child Document record in Dataverse
         // Task 146 review F1-a: the create keeps the attachment's own name; the " (n)" name goes in the update below WITH
@@ -1761,7 +1772,7 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
 
         if (!Guid.TryParse(childDocumentIdStr, out var childDocumentId))
         {
-            throw new InvalidOperationException($"Failed to create Dataverse document record for attachment '{attachment.FileName}'");
+            throw new InvalidOperationException("Failed to create the Dataverse document record for the attachment");
         }
 
         if (createdRestricted)
@@ -1801,8 +1812,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
         await _documentService.UpdateDocumentAsync(childDocumentIdStr, updateRequest, cancellationToken);
 
         _logger.LogInformation(
-            "Created child document {ChildDocumentId} for attachment '{AttachmentName}' (parent: {ParentDocumentId})",
-            childDocumentId, attachment.FileName, parentDocumentId);
+            "Created child document {ChildDocumentId} for an attachment (extension {Extension}, parent: {ParentDocumentId})",
+            childDocumentId, UploadSessionManager.ExtensionOf(attachment.FileName), parentDocumentId);
 
         // Enqueue AI analysis for attachment document (same pattern as EmailToDocumentJobHandler)
         await EnqueueAiAnalysisForAttachmentAsync(childDocumentId, cancellationToken);
@@ -1959,8 +1970,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             if (string.IsNullOrWhiteSpace(document.MatterId))
             {
                 _logger.LogInformation(
-                    "Skipping Insights Engine ingest for document {DocumentId} ({FileName}): no Matter lookup on the document record (Phase 1 requires a matter subject).",
-                    documentId, payload.FileName);
+                    "Skipping Insights Engine ingest for document {DocumentId} (extension {Extension}): no Matter lookup on the document record (Phase 1 requires a matter subject).",
+                    documentId, UploadSessionManager.ExtensionOf(payload.FileName));
                 return;
             }
 
@@ -1996,8 +2007,8 @@ public class UploadFinalizationWorker : BackgroundService, IOfficeJobHandler
             await _jobSubmissionService.SubmitJobAsync(ingestJob, cancellationToken);
 
             _logger.LogInformation(
-                "Enqueued Insights Engine universal-ingest job {JobId} for document {DocumentId} (matter: {MatterId}, file: {FileName})",
-                ingestJob.JobId, documentId, document.MatterId, payload.FileName);
+                "Enqueued Insights Engine universal-ingest job {JobId} for document {DocumentId} (matter: {MatterId}, extension: {Extension})",
+                ingestJob.JobId, documentId, document.MatterId, UploadSessionManager.ExtensionOf(payload.FileName));
         }
         catch (Exception ex)
         {
