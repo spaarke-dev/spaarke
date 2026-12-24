@@ -1,6 +1,6 @@
 import type { AccountInfo, AuthenticationResult, Configuration, PublicClientApplication } from '@azure/msal-browser';
 import type { IAuthConfig, TokenResult } from '../types';
-import type { AuthStrategy, InteractiveSignInFailure, InteractiveTokenResult } from './AuthStrategy';
+import type { AuthStrategy, InteractiveSignInFailure, InteractiveTokenResult, PopupInProgress } from './AuthStrategy';
 import { isDataverseHost, normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
 import { resolveRedirectUri } from '../redirectPage';
 import { beforeMsal5, isMsal5OrLater, popupTimeoutOptions } from '../msalCompat';
@@ -157,6 +157,12 @@ export class BrowserMsalStrategy implements AuthStrategy {
   private _pageAccount: { homeAccountId: string; tenantId: string } | null = null;
   /** After a sign-in as the wrong user: the next popup asks Entra for its account picker. */
   private _selectAccountNext = false;
+  /** Counts sign-in clicks: an acquisition older than the latest click must not change this object's state. */
+  private _clicks = 0;
+  /** Identity of the latest popup, while MSAL waits for it. */
+  private _popup: object | null = null;
+  /** The loaded msal-browser is 5.x or later (known once `_ensureInitialized` has run). */
+  private _msal5 = false;
   private _instance: PublicClientApplication | null = null;
   /** The redirect URI MSAL uses, set only when the loaded msal-browser is 5.x (its logout popup needs the bridge page). */
   private _bridgeRedirectUri: string | null = null;
@@ -189,6 +195,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
     const msal = await this._ensureInitialized();
     if (!msal) return { accessToken: '', expiresOn: 0 };
 
+    const clicks = this._clicks;
     const scopes = [this._scope];
     // #1656: inside Dataverse, the signed-in user's Entra object id (null = unreadable -> fail closed).
     const expectedOid = await this._expectedUserOid();
@@ -236,7 +243,13 @@ export class BrowserMsalStrategy implements AuthStrategy {
 
     try {
       console.warn('[BrowserMsalStrategy] falling back to acquireTokenPopup (regression in steady state)');
-      const result = await msal.acquireTokenPopup({ scopes, loginHint });
+      // Same wait as a clicked popup: the limit is one setting per MSAL instance, and 60 s would cut off MFA on pages
+      // where this popup is the only way in. If it is stuck, a sign-in click replaces it (`popupInProgress`).
+      const result = await this._acquireByPopup(msal, { scopes, loginHint });
+      if (clicks !== this._clicks) {
+        console.info('[BrowserMsalStrategy] popup result ignored: a sign-in click has replaced it');
+        return { accessToken: '', expiresOn: 0 };
+      }
       const token = this._accept(result, expectedOid);
       if (token) return token;
     } catch (err) {
@@ -266,6 +279,13 @@ export class BrowserMsalStrategy implements AuthStrategy {
    * (MSAL initialised; the Dataverse user id read), so the click's user activation is still
    * valid when the popup opens. The Dataverse lookup is never started or awaited for long here
    * (see `_expectedUserOidForClick`).
+   *
+   * Taking over (msal-browser 5): MSAL 5 does not notice a closed popup and holds its
+   * `interaction_in_progress` lock until the popup times out, so the click passes
+   * `overrideInteractionInProgress`. MSAL then drops the lock and usually rejects the older call, but
+   * not always (it tracks one waiting popup or iframe, not all of them), so an older call that ends
+   * after a newer click is ignored here: it sets no page account, and does not ask for the account
+   * picker. msal-browser 3/4 have no such option and need none: they report a closed popup at once.
    */
   async acquireInteractive(): Promise<InteractiveTokenResult> {
     const failed = (failure: InteractiveSignInFailure): InteractiveTokenResult => ({
@@ -274,6 +294,7 @@ export class BrowserMsalStrategy implements AuthStrategy {
       failure,
     });
 
+    const click = ++this._clicks;
     const msal = await this._ensureInitialized();
     if (!msal) return failed('failed');
 
@@ -290,12 +311,14 @@ export class BrowserMsalStrategy implements AuthStrategy {
       scopes: [this._scope],
       loginHint,
       ...(this._selectAccountNext ? { prompt: 'select_account' } : {}),
+      ...(this._msal5 ? { overrideInteractionInProgress: true } : {}),
     };
 
     try {
       console.info('[BrowserMsalStrategy] user-initiated sign-in: acquireTokenPopup');
-      const result = await msal.acquireTokenPopup(request);
-      const token = this._accept(result, expectedOid);
+      const result = await this._acquireByPopup(msal, request);
+      const superseded = click !== this._clicks;
+      const token = superseded ? null : this._accept(result, expectedOid);
       if (token) {
         this._selectAccountNext = false;
         return token;
@@ -311,13 +334,37 @@ export class BrowserMsalStrategy implements AuthStrategy {
         accountObjectId(result.account) !== expectedOid
       ) {
         await this._dropWrongAccount(msal, result.account);
+        if (superseded) return failed('failed');
         this._selectAccountNext = true;
         return failed('account_mismatch');
+      }
+      if (superseded) {
+        console.info('[BrowserMsalStrategy] sign-in result ignored: a newer sign-in click has replaced it');
       }
     } catch (err) {
       console.warn('[BrowserMsalStrategy] user-initiated acquireTokenPopup failed:', err);
     }
     return failed('failed');
+  }
+
+  /** The popup MSAL is waiting for, if any; msal-browser 5 lets a click replace it (AuthStrategy.popupInProgress). */
+  popupInProgress(): PopupInProgress | null {
+    if (!this._popup) return null;
+    return this._msal5 ? 'replaceable' : 'blocking';
+  }
+
+  /** `acquireTokenPopup`, recorded in `_popup` while it runs. */
+  private async _acquireByPopup(
+    msal: PublicClientApplication,
+    request: Parameters<PublicClientApplication['acquireTokenPopup']>[0]
+  ): Promise<AuthenticationResult> {
+    const popup = {};
+    this._popup = popup;
+    try {
+      return await msal.acquireTokenPopup(request);
+    } finally {
+      if (this._popup === popup) this._popup = null;
+    }
   }
 
   /** Remove another user's account (and its tokens) that a sign-in just cached, so it is never reused. */
@@ -530,7 +577,8 @@ export class BrowserMsalStrategy implements AuthStrategy {
           // rejects it and it is ignored at runtime), so it is passed only to the majors that honour it.
           const msalVersion = (msalModule as { version?: unknown }).version;
           const cache = { ...this._msalConfig.cache, ...beforeMsal5(msalVersion, { storeAuthStateInCookie: true }) };
-          this._bridgeRedirectUri = isMsal5OrLater(msalVersion) && redirectUri ? redirectUri : null;
+          this._msal5 = isMsal5OrLater(msalVersion);
+          this._bridgeRedirectUri = this._msal5 && redirectUri ? redirectUri : null;
           const instance = new PCA({
             ...this._msalConfig,
             cache,

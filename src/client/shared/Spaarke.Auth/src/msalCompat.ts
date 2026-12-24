@@ -37,6 +37,7 @@ export function beforeMsal5<T extends object>(version: unknown, options: T): T |
  * MSAL 5 starts this clock when the popup opens, however far the user has got, and its default of 60 s is too short for
  * MFA, a password reset or an account picker. The cost of a longer wait: MSAL 5 does not notice a popup the user closed
  * (Entra may sever the window link, so `closed` says nothing), so a closed popup is reported only when this runs out.
+ * A user is not held up by that: a sign-in click replaces the waiting popup (`BrowserMsalStrategy.acquireInteractive`).
  */
 export const POPUP_BRIDGE_TIMEOUT_MS = 5 * 60 * 1000;
 

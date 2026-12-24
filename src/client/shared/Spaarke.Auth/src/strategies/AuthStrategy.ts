@@ -8,7 +8,8 @@ import type { TokenResult } from '../types';
  *                        user (#1656) — the token was discarded;
  *   - 'user_unverified'  the signed-in Dataverse user could not be read, so no account can be
  *                        checked: no popup was opened (fail closed, #1656);
- *   - 'busy'             another acquisition was still running after a short wait;
+ *   - 'busy'             another acquisition was still running after a short wait and could not be
+ *                        replaced (e.g. a sign-in popup that msal-browser 3/4 holds open);
  *   - 'failed'           the popup was blocked, closed, or MSAL reported an error.
  */
 export type InteractiveSignInFailure = 'unsupported' | 'account_mismatch' | 'user_unverified' | 'busy' | 'failed';
@@ -23,6 +24,15 @@ export interface SignInResult {
 export interface InteractiveTokenResult extends TokenResult {
   failure?: InteractiveSignInFailure;
 }
+
+/**
+ * A sign-in popup MSAL is waiting for (see AuthStrategy.popupInProgress):
+ *   - 'replaceable'  a new click may open another popup now. msal-browser 5 does not notice a closed
+ *                    popup, so it may be waiting for a window that is long gone;
+ *   - 'blocking'     MSAL refuses a second popup. msal-browser 3/4 report a closed popup at once, so
+ *                    this window is still open.
+ */
+export type PopupInProgress = 'replaceable' | 'blocking';
 
 /**
  * AuthStrategy — pluggable token acquisition interface (v2 architecture).
@@ -66,6 +76,15 @@ export interface AuthStrategy {
    * path leaves this undefined.
    */
   acquireInteractive?(): Promise<InteractiveTokenResult>;
+
+  /**
+   * OPTIONAL. The sign-in popup the running `acquire()` or `acquireInteractive()` is waiting for, or
+   * `null` when none is open. InMemoryCache asks when a click arrives while an acquisition is running:
+   * on 'replaceable' it calls `acquireInteractive()` again at once. The strategy must then discard the
+   * replaced acquisition's late outcome: no change to its account state, no token. A strategy that
+   * leaves this undefined is never asked to replace anything.
+   */
+  popupInProgress?(): PopupInProgress | null;
 
   /** Clear any strategy-local cached state (used on logout / 401 retry). */
   clearCache(): void;

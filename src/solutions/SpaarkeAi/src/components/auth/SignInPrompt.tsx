@@ -14,6 +14,12 @@
  * the once-per-load bootstrap in `main.tsx` starts from the signed-in state, or an in-place
  * re-probe when that reload already happened. The button stays disabled once sign-in succeeded.
  *
+ * While a sign-in is pending the button is disabled for SIGN_IN_AGAIN_AFTER_MS, then usable again: a
+ * user who closed or lost the Microsoft window must be able to open another (#3891). What a second
+ * click does is up to `@spaarke/auth`: on msal-browser 5, which cannot see a closed window, the new
+ * attempt replaces the old one; on msal-browser 3/4, which report a closed window at once, the
+ * window is still open, so the answer is 'busy' and the first attempt carries on.
+ *
  * Fluent v9, semantic tokens only (ADR-021), so it follows light and dark themes.
  *
  * @see hooks/useAuthProbe.ts — supplies `exhausted` and `retry`
@@ -69,6 +75,18 @@ export const SIGN_IN_UNVERIFIED_MESSAGE = "We couldn't confirm your Dynamics 365
 /** Another sign-in step was still running. */
 export const SIGN_IN_BUSY_MESSAGE = "Sign-in is busy. Try again.";
 
+/** How long after a click the button stays disabled: enough to stop a double click opening two windows. */
+export const SIGN_IN_AGAIN_AFTER_MS = 5000;
+
+/** Status text, first seconds of a sign-in. */
+export const SIGNING_IN_STATUS = "Signing in. Complete sign-in in the Microsoft window.";
+/** Status text once another click is allowed. */
+export const SIGN_IN_WAITING_STATUS =
+  "Waiting for you to finish in the Microsoft window. If you closed it or cannot find it, select Sign in to open a new one.";
+/** Status text after a second click while the first window is still open. */
+export const SIGN_IN_WINDOW_OPEN_STATUS =
+  "The Microsoft sign-in window is still open. Finish signing in there, or close it and select Sign in.";
+
 /** The text for a failed sign-in; `unsupported` and anything unexpected read as a plain failure. */
 export function signInFailureMessage(failure: InteractiveSignInFailure | undefined): string {
   switch (failure) {
@@ -92,12 +110,21 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
   const styles = useStyles();
   const [signingIn, setSigningIn] = React.useState(false);
   const [signedIn, setSignedIn] = React.useState(false);
+  /** A sign-in is pending, but long enough that the user may start another. */
+  const [canSignInAgain, setCanSignInAgain] = React.useState(false);
+  const [windowStillOpen, setWindowStillOpen] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const buttonRef = React.useRef<HTMLButtonElement>(null);
+  const lastAttempt = React.useRef(0);
+  /** Attempts that have not answered yet, by number. */
+  const openAttempts = React.useRef(new Set<number>());
+  const succeeded = React.useRef(false);
+  const againTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   // The prompt replaces the whole Console: put keyboard focus on its one action.
   React.useEffect(() => {
     buttonRef.current?.focus();
+    return () => clearTimeout(againTimer.current);
   }, []);
 
   const handleSignIn = async (): Promise<void> => {
@@ -110,8 +137,14 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
       setError(SIGN_IN_FAILED_MESSAGE);
       return;
     }
+    const attempt = ++lastAttempt.current;
+    openAttempts.current.add(attempt);
     setSigningIn(true);
     setError(null);
+    setWindowStillOpen(false);
+    setCanSignInAgain(false);
+    clearTimeout(againTimer.current);
+    againTimer.current = setTimeout(() => setCanSignInAgain(true), SIGN_IN_AGAIN_AFTER_MS);
     let result: Awaited<typeof pending>;
     try {
       result = await pending;
@@ -120,14 +153,35 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
       console.warn("[SpaarkeAi] Sign-in failed:", err);
       result = { ok: false, failure: "failed" };
     }
-    setSigningIn(false);
+    openAttempts.current.delete(attempt);
+    if (succeeded.current) return; // another attempt already signed the user in
     if (result.ok) {
+      succeeded.current = true;
+      clearTimeout(againTimer.current);
+      setSigningIn(false);
       setSignedIn(true); // stays disabled until the caller's reload / re-probe replaces this screen
+      setError(null);
       onSignedIn();
       return;
     }
+    const others = [...openAttempts.current];
+    if (result.failure === "busy" && others.length > 0) {
+      // An earlier attempt still has its window open: that one decides, and this click opened nothing.
+      setWindowStillOpen(true);
+      setCanSignInAgain(true);
+      return;
+    }
+    if (others.some(other => other > attempt)) return; // replaced: the newer attempt reports the outcome
+    clearTimeout(againTimer.current);
+    setSigningIn(false);
     setError(signInFailureMessage(result.failure));
   };
+
+  const waiting = signingIn && !canSignInAgain;
+  let status = "";
+  if (signedIn) status = "Signed in. Loading the Console.";
+  else if (waiting) status = SIGNING_IN_STATUS;
+  else if (signingIn) status = windowStillOpen ? SIGN_IN_WINDOW_OPEN_STATUS : SIGN_IN_WAITING_STATUS;
 
   return (
     <div className={styles.root} data-testid="sign-in-prompt">
@@ -140,11 +194,7 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
         </Text>
       </div>
       <div role="status" aria-live="polite" className={styles.detail} data-testid="sign-in-status">
-        {signingIn
-          ? "Signing in. Complete sign-in in the Microsoft window."
-          : signedIn
-            ? "Signed in. Loading the Console."
-            : ""}
+        {status}
       </div>
       {error && (
         <MessageBar intent="error" className={styles.message} role="alert">
@@ -155,11 +205,11 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
         ref={buttonRef}
         appearance="primary"
         size="large"
-        disabledFocusable={signingIn || signedIn}
-        icon={signingIn ? <Spinner size="tiny" /> : undefined}
+        disabledFocusable={waiting || signedIn}
+        icon={waiting ? <Spinner size="tiny" /> : undefined}
         onClick={() => void handleSignIn()}
       >
-        {signingIn ? "Signing in..." : "Sign in"}
+        {waiting ? "Signing in..." : "Sign in"}
       </Button>
     </div>
   );

@@ -8,7 +8,7 @@
  * that says why. The prompt is announced and takes keyboard focus when it appears.
  */
 import * as React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 
 jest.mock("@spaarke/auth", () => ({
@@ -18,10 +18,14 @@ jest.mock("@spaarke/auth", () => ({
 import { getAuthProvider } from "@spaarke/auth";
 import {
   SignInPrompt,
+  SIGNING_IN_STATUS,
+  SIGN_IN_AGAIN_AFTER_MS,
   SIGN_IN_BUSY_MESSAGE,
   SIGN_IN_FAILED_MESSAGE,
   SIGN_IN_MISMATCH_MESSAGE,
   SIGN_IN_UNVERIFIED_MESSAGE,
+  SIGN_IN_WAITING_STATUS,
+  SIGN_IN_WINDOW_OPEN_STATUS,
 } from "../SignInPrompt";
 
 const mockedGetAuthProvider = getAuthProvider as jest.Mock;
@@ -172,5 +176,109 @@ describe("SignInPrompt", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(SIGN_IN_FAILED_MESSAGE);
     expect(onSignedIn).not.toHaveBeenCalled();
+  });
+
+  describe("starting again while a sign-in is pending (the user closed or lost the Microsoft window, #3891)", () => {
+    type Result = { ok: boolean; failure?: string };
+    let attempts: ((r: Result) => void)[];
+    let signInInteractive: jest.Mock;
+
+    const button = () => screen.getByRole("button");
+    const status = () => screen.getByTestId("sign-in-status").textContent;
+    const click = () => fireEvent.click(button());
+    const pass = (ms: number) => act(async () => jest.advanceTimersByTimeAsync(ms));
+    const answer = (attempt: number, result: Result) =>
+      act(async () => {
+        attempts[attempt - 1](result);
+      });
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      attempts = [];
+      signInInteractive = jest.fn(() => new Promise<Result>(resolve => attempts.push(resolve)));
+      mockedGetAuthProvider.mockReturnValue({ signInInteractive });
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it("the button is usable again a few seconds after the click, and the status says what to do", async () => {
+      renderPrompt();
+      click();
+      expect(status()).toBe(SIGNING_IN_STATUS);
+      await pass(SIGN_IN_AGAIN_AFTER_MS - 1);
+      expect(isDisabled(button())).toBe(true);
+
+      await pass(1);
+
+      expect(isDisabled(button())).toBe(false);
+      expect(button().textContent).toBe("Sign in");
+      expect(status()).toBe(SIGN_IN_WAITING_STATUS);
+      expect(screen.queryByRole("alert")).toBeNull();
+
+      click();
+      expect(signInInteractive).toHaveBeenCalledTimes(2);
+      expect(isDisabled(button())).toBe(true); // guarded again: a double click must not open two windows
+      expect(status()).toBe(SIGNING_IN_STATUS);
+    });
+
+    it("the replaced attempt's late failure shows no error; the newer attempt signs in once", async () => {
+      const onSignedIn = renderPrompt();
+      click();
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+      click();
+
+      await answer(1, { ok: false, failure: "failed" });
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(status()).toBe(SIGNING_IN_STATUS);
+      await answer(2, { ok: true });
+      expect(onSignedIn).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["ok", { ok: true }],
+      ["failed", { ok: false, failure: "failed" }],
+    ])("an attempt that answers '%s' after another signed the user in changes nothing", async (_name, late) => {
+      const onSignedIn = renderPrompt();
+      click();
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+      click();
+      await answer(2, { ok: true });
+
+      await answer(1, late);
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+
+      expect(onSignedIn).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(isDisabled(button())).toBe(true);
+    });
+
+    it("the first window is still open (msal-browser 3/4 answer 'busy'): no error, and the first attempt still counts", async () => {
+      const onSignedIn = renderPrompt();
+      click();
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+      click();
+
+      await answer(2, { ok: false, failure: "busy" });
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(status()).toBe(SIGN_IN_WINDOW_OPEN_STATUS);
+      expect(isDisabled(button())).toBe(false);
+      await answer(1, { ok: true });
+      expect(onSignedIn).toHaveBeenCalledTimes(1);
+    });
+
+    it("...and when that first window is then closed, its failure is shown", async () => {
+      renderPrompt();
+      click();
+      await pass(SIGN_IN_AGAIN_AFTER_MS);
+      click();
+      await answer(2, { ok: false, failure: "busy" });
+
+      await answer(1, { ok: false, failure: "failed" });
+
+      expect(screen.getByRole("alert").textContent).toContain(SIGN_IN_FAILED_MESSAGE);
+      expect(status()).toBe("");
+      expect(isDisabled(button())).toBe(false);
+    });
   });
 });

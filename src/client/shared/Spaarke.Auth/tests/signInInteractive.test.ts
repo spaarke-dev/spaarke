@@ -296,4 +296,127 @@ describe('InMemoryCache.acquireInteractive (#4110)', () => {
       await click;
     });
   });
+
+  describe('a click while a sign-in popup is open (#3891)', () => {
+    /** A strategy whose popups stay open until settled, and which says whether a click may replace them. */
+    class PopupStrategy extends ColdStrategy {
+      popup: 'replaceable' | 'blocking' | null = null;
+      readonly open: { resolve: (r: InteractiveTokenResult) => void; reject: (e: unknown) => void }[] = [];
+      private readonly _hold = () =>
+        new Promise<InteractiveTokenResult>((resolve, reject) => {
+          this.popup = this.kind;
+          this.open.push({ resolve, reject });
+        });
+      acquire = jest.fn(this._hold);
+      acquireInteractive = jest.fn(this._hold);
+      constructor(readonly kind: 'replaceable' | 'blocking') {
+        super();
+      }
+      popupInProgress = () => this.popup;
+    }
+    const flush = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+
+    it('replaceable: takes over at once, with no timer, from a page-load popup and from an earlier click', async () => {
+      jest.useFakeTimers();
+      try {
+        const strategy = new PopupStrategy('replaceable');
+        const cache = new InMemoryCache(strategy);
+        void cache.acquire();
+        await flush();
+        void cache.acquireInteractive();
+        await flush();
+        expect(strategy.acquireInteractive).toHaveBeenCalledTimes(1);
+        void cache.acquireInteractive();
+        await flush();
+        expect(strategy.acquireInteractive).toHaveBeenCalledTimes(2);
+        expect(jest.getTimerCount()).toBe(0);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("everyone waiting on the replaced acquisition gets the new one's result, without waiting for its timeout", async () => {
+      const strategy = new PopupStrategy('replaceable');
+      const cache = new InMemoryCache(strategy);
+      const pageLoad = cache.acquire();
+      await flush();
+      const click1 = cache.acquireInteractive();
+      await flush();
+      const click2 = cache.acquireInteractive();
+      await flush();
+      const token = freshJwt();
+
+      strategy.open[2].resolve(fresh(token)); // popups 0 and 1 never settle
+
+      expect((await click2).accessToken).toBe(token);
+      expect((await click1).accessToken).toBe(token);
+      expect((await pageLoad).accessToken).toBe(token);
+    });
+
+    it.each<[string, (o: { resolve: (r: InteractiveTokenResult) => void; reject: (e: unknown) => void }) => void]>([
+      ['a token', o => o.resolve(fresh(makeJwt(Math.floor(Date.now() / 1000) + 7200)))],
+      ['a failure', o => o.resolve({ ...EMPTY, failure: 'failed' })],
+      ['an error', o => o.reject(new Error('timed_out'))],
+    ])(
+      'a replaced popup that ends late with %s: the newer sign-in stays in flight, then stays cached',
+      async (_n, end) => {
+        const strategy = new PopupStrategy('replaceable');
+        const cache = new InMemoryCache(strategy);
+        const click1 = cache.acquireInteractive();
+        await flush();
+        const click2 = cache.acquireInteractive();
+        await flush();
+
+        end(strategy.open[0]);
+        await flush();
+
+        expect(cache.getCachedToken()).toBeNull();
+        void cache.acquire(); // joins the newer sign-in: no acquisition of its own
+        await flush();
+        expect(strategy.acquire).not.toHaveBeenCalled();
+        const token = freshJwt();
+        strategy.open[1].resolve(fresh(token));
+        expect((await click2).accessToken).toBe(token);
+        expect((await click1).accessToken).toBe(token);
+        expect(cache.getCachedToken()).toBe(token);
+      }
+    );
+
+    it('a replaced popup that ends after the newer sign-in finished does not overwrite its token', async () => {
+      const strategy = new PopupStrategy('replaceable');
+      const cache = new InMemoryCache(strategy);
+      void cache.acquireInteractive();
+      await flush();
+      const click2 = cache.acquireInteractive();
+      await flush();
+      const token = freshJwt();
+      strategy.open[1].resolve(fresh(token));
+      await click2;
+
+      strategy.open[0].resolve(fresh(makeJwt(Math.floor(Date.now() / 1000) + 7200)));
+      await flush();
+
+      expect(cache.getCachedToken()).toBe(token);
+    });
+
+    it("blocking (msal-browser 3/4): waits, answers 'busy', and opens nothing beside the popup", async () => {
+      jest.useFakeTimers();
+      try {
+        const strategy = new PopupStrategy('blocking');
+        const cache = new InMemoryCache(strategy);
+        void cache.acquireInteractive();
+        await jest.advanceTimersByTimeAsync(0);
+
+        const click = cache.acquireInteractive();
+        await jest.advanceTimersByTimeAsync(1100);
+
+        expect(await click).toEqual({ accessToken: '', expiresOn: 0, failure: 'busy' });
+        expect(strategy.acquireInteractive).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
 });

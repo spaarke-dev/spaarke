@@ -1,0 +1,328 @@
+/**
+ * Sign-in popups against the REAL installed msal-browser (whichever major the matrix leg loads): a user who closes or
+ * loses the popup can start another by clicking again (#3891, owner rule "no sign-in regression").
+ *
+ * msal-browser 3/4 poll the popup and report a closed one at once. msal-browser 5 waits for the redirect bridge page and
+ * does not notice a closed popup until `popupBridgeTimeout` (5 minutes here), and meanwhile refuses another popup with
+ * `interaction_in_progress`. So on 5 a click must REPLACE the waiting popup, and the replaced call's late outcome must
+ * change nothing.
+ *
+ * Only the browser and the network are faked: `window.open`, `BroadcastChannel` (the bridge) and the token endpoint.
+ */
+import { SpaarkeAuthProvider } from '../src/SpaarkeAuthProvider';
+import { BrowserMsalStrategy } from '../src/strategies/BrowserMsalStrategy';
+import type { IAuthConfig } from '../src/types';
+
+jest.setTimeout(20_000);
+
+const { version } = jest.requireActual<{ version: string }>('@azure/msal-browser');
+const V5 = Number(version.split('.')[0]) >= 5;
+const onV5 = V5 ? it : it.skip;
+const onV3V4 = V5 ? it.skip : it;
+
+const TENANT = '11111111-1111-1111-1111-111111111111';
+const CLIENT = '22222222-2222-2222-2222-222222222222';
+const SCOPE = 'api://bff-app-id/user_impersonation';
+const config: Required<IAuthConfig> = {
+  clientId: CLIENT,
+  authority: `https://login.microsoftonline.com/${TENANT}`,
+  tenantId: TENANT,
+  redirectUri: 'http://localhost/',
+  bffApiScope: SCOPE,
+  bffBaseUrl: 'http://localhost/api',
+  proactiveRefresh: false,
+  requireXrm: false,
+  requireSilentOnly: false,
+  requireTenantAuthority: true,
+};
+
+const b64url = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString('base64url');
+
+/** A popup window. `url` is the /authorize URL MSAL sent it to; it reads as cross-origin until `respond`. */
+class FakePopup {
+  closed = false;
+  url = '';
+  hash = '';
+  opener: unknown = null;
+  readonly document = { title: '' };
+  readonly history = { replaceState: () => undefined };
+  readonly location: { href: string; hash: string; search: string; assign: (u: string) => void };
+  constructor() {
+    const read = (): string => {
+      if (this.url && !this.hash) throw new Error('cross-origin');
+      return this.url ? `http://localhost/${this.hash}` : 'about:blank';
+    };
+    const popup = this;
+    this.location = {
+      get href() {
+        return read();
+      },
+      get hash() {
+        return popup.hash;
+      },
+      search: '',
+      assign: (u: string) => {
+        popup.url = u;
+      },
+    };
+  }
+  focus(): void {}
+  close(): void {
+    this.closed = true;
+  }
+}
+
+/** The bridge: MSAL 5 listens on a channel named after the request's state id. */
+class FakeChannel {
+  static open: FakeChannel[] = [];
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  constructor(readonly name: string) {
+    FakeChannel.open.push(this);
+  }
+  postMessage(): void {}
+  addEventListener(): void {} // the library's own logout broadcast
+  removeEventListener(): void {}
+  close(): void {
+    FakeChannel.open = FakeChannel.open.filter(c => c !== this);
+  }
+}
+
+let popups: FakePopup[];
+const codes = new Map<string, { user: string; nonce: string }>();
+
+/** The channel on which MSAL 5 still listens for this popup's response; undefined once it has stopped. */
+const bridgeOf = (popup: FakePopup | undefined): FakeChannel | undefined => {
+  if (!popup?.url) return undefined;
+  const state = new URL(popup.url).searchParams.get('state') ?? '';
+  const { id } = JSON.parse(Buffer.from(state.split('|')[0], 'base64').toString());
+  return FakeChannel.open.find(c => c.name === id);
+};
+
+/** The user completes sign-in in this popup as `user`: the redirect page reports the code back. */
+function completeSignIn(popup: FakePopup, user: string): void {
+  const query = new URL(popup.url).searchParams;
+  const state = query.get('state') ?? '';
+  const code = `code-${codes.size}`;
+  codes.set(code, { user, nonce: query.get('nonce') ?? '' });
+  const clientInfo = b64url({ uid: user, utid: TENANT });
+  const hash = `#code=${code}&client_info=${clientInfo}&state=${encodeURIComponent(state)}`;
+  if (!V5) {
+    popup.hash = hash;
+    return;
+  }
+  popup.closed = true; // the bridge page closes itself
+  bridgeOf(popup)?.onmessage?.({ data: { v: 1, payload: hash } });
+}
+
+const accessTokenFor = (user: string): string =>
+  `${b64url({ alg: 'none' })}.${b64url({ oid: user, tid: TENANT, exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
+
+/** Entra: the token endpoint redeems a code; anything else (metadata lookups) is offline. */
+const fakeFetch = jest.fn(async (url: string, init?: { body?: string }) => {
+  const body = new URLSearchParams(init?.body ?? '');
+  const grant = codes.get(body.get('code') ?? '');
+  if (!String(url).includes('/oauth2/v2.0/token') || !grant) throw new TypeError('offline');
+  const now = Math.floor(Date.now() / 1000);
+  const id_token = `${b64url({ alg: 'none' })}.${b64url({
+    aud: CLIENT,
+    iss: `https://login.microsoftonline.com/${TENANT}/v2.0`,
+    iat: now,
+    nbf: now,
+    exp: now + 3600,
+    oid: grant.user,
+    sub: grant.user,
+    tid: TENANT,
+    nonce: grant.nonce,
+    preferred_username: `${grant.user}@spaarke.test`,
+    ver: '2.0',
+  })}.sig`;
+  const payload = {
+    token_type: 'Bearer',
+    scope: SCOPE,
+    expires_in: 3600,
+    ext_expires_in: 3600,
+    access_token: accessTokenFor(grant.user),
+    refresh_token: `rt-${grant.user}`,
+    id_token,
+    client_info: b64url({ uid: grant.user, utid: TENANT }),
+  };
+  return {
+    status: 200,
+    ok: true,
+    headers: new Map(),
+    json: async () => payload,
+    text: async () => JSON.stringify(payload),
+  };
+});
+
+const USER = 'a0000000-0000-0000-0000-00000000000a';
+const OTHER = 'b0000000-0000-0000-0000-00000000000b';
+
+/** Real time passes (Web Crypto needs it) until `check` holds. */
+async function until(check: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if (check()) return;
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error(`timed out waiting for: ${what}`);
+}
+
+async function signedOutProvider(): Promise<{ provider: SpaarkeAuthProvider; strategy: BrowserMsalStrategy }> {
+  const strategy = new BrowserMsalStrategy(config);
+  const provider = new SpaarkeAuthProvider(config, strategy);
+  await (strategy as unknown as { _ensureInitialized(): Promise<unknown> })._ensureInitialized();
+  // Silent sign-in has nothing to work with; everything popup-related stays real.
+  jest.spyOn(strategy.getMsalInstance()!, 'ssoSilent').mockRejectedValue(new Error('login_required'));
+  return { provider, strategy };
+}
+
+const settled = (p: Promise<unknown>): (() => boolean) => {
+  let done = false;
+  void p.then(
+    () => (done = true),
+    () => (done = true)
+  );
+  return () => done;
+};
+
+const tokenUser = async (provider: SpaarkeAuthProvider): Promise<string> =>
+  JSON.parse(Buffer.from((await provider.getAccessToken()).split('.')[1], 'base64url').toString()).oid;
+
+describe(`sign-in popups on the real msal-browser ${version}`, () => {
+  const saved = { open: window.open, channel: globalThis.BroadcastChannel, fetch: globalThis.fetch };
+
+  beforeEach(() => {
+    popups = [];
+    codes.clear();
+    FakeChannel.open = [];
+    Object.defineProperty(window, 'crypto', {
+      value: (jest.requireActual('crypto') as typeof import('crypto')).webcrypto,
+      configurable: true,
+    });
+    const { TextEncoder, TextDecoder } = jest.requireActual('util') as typeof import('util');
+    Object.assign(globalThis, { TextEncoder, TextDecoder }); // jsdom has neither
+    window.open = jest.fn(() => {
+      const popup = new FakePopup();
+      popups.push(popup);
+      return popup;
+    }) as unknown as typeof window.open;
+    (globalThis as unknown as { BroadcastChannel: unknown }).BroadcastChannel = FakeChannel;
+    (globalThis as unknown as { fetch: unknown }).fetch = fakeFetch;
+    (['info', 'warn', 'error'] as const).forEach(m => jest.spyOn(console, m).mockImplementation(() => undefined));
+  });
+
+  afterEach(() => {
+    window.open = saved.open;
+    globalThis.BroadcastChannel = saved.channel;
+    globalThis.fetch = saved.fetch;
+    jest.restoreAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('a click signs the user in through the popup', async () => {
+    const { provider } = await signedOutProvider();
+
+    const click = provider.signInInteractive();
+    await until(() => !!popups[0]?.url, 'the popup to reach the sign-in page');
+    completeSignIn(popups[0], USER);
+
+    expect(await click).toEqual({ ok: true });
+    expect(await tokenUser(provider)).toBe(USER);
+  });
+
+  it('the user closes the popup and clicks again: a new popup opens and signs them in, without a reload', async () => {
+    const { provider } = await signedOutProvider();
+    const first = provider.signInInteractive();
+    await until(() => !!popups[0]?.url, 'the first popup');
+
+    popups[0].close();
+    if (!V5) expect(await first).toEqual({ ok: false, failure: 'failed' }); // 3/4 notice at once
+    const second = provider.signInInteractive();
+    await until(() => !!popups[1]?.url, 'the second popup');
+    completeSignIn(popups[1], USER);
+
+    expect(await second).toEqual({ ok: true });
+    expect(await tokenUser(provider)).toBe(USER);
+    // The first click is answered with the outcome that counts, not left waiting for a timeout.
+    if (V5) expect(await first).toEqual({ ok: true });
+  });
+
+  it('a click takes over from a page-load popup that nobody is using', async () => {
+    const { provider } = await signedOutProvider();
+    const pageLoad = provider.getAccessToken(); // silent fails, so MSAL opens its last-resort popup
+    await until(() => !!popups[0]?.url, 'the page-load popup');
+
+    if (!V5) {
+      popups[0].close();
+      expect(await pageLoad).toBe('');
+    }
+    const click = provider.signInInteractive();
+    await until(() => !!popups[1]?.url, "the click's popup");
+    completeSignIn(popups[1], USER);
+
+    expect(await click).toEqual({ ok: true });
+    if (V5) expect(await pageLoad).toBe(accessTokenFor(USER)); // the waiting request gets the token too
+  });
+
+  onV5(
+    'three clicks: the abandoned second popup, which MSAL no longer cancels, signs nobody in when it ends late',
+    async () => {
+      const { provider, strategy } = await signedOutProvider();
+      void provider.signInInteractive();
+      await until(() => !!popups[0]?.url, 'popup 1');
+      void provider.signInInteractive();
+      await until(() => !!popups[1]?.url, 'popup 2');
+      // The cancelled first call removed MSAL's lock on its way out, so MSAL sees nothing to cancel for click 3.
+      const third = provider.signInInteractive();
+      await until(() => !!popups[2]?.url, 'popup 3');
+      completeSignIn(popups[2], USER);
+      expect(await third).toEqual({ ok: true });
+
+      const pageAccount = () => (strategy as unknown as { _pageAccount: { homeAccountId: string } })._pageAccount;
+      expect(pageAccount().homeAccountId).toContain(USER);
+      expect(bridgeOf(popups[1])).toBeDefined(); // MSAL still listens to the abandoned popup
+      const redeemed = fakeFetch.mock.calls.length;
+      completeSignIn(popups[1], OTHER);
+      await until(() => fakeFetch.mock.calls.length > redeemed, 'MSAL to redeem the late code');
+      await until(() => strategy.getMsalInstance()!.getAllAccounts().length === 2, 'MSAL to cache the late account');
+      await new Promise(resolve => setTimeout(resolve, 50));
+
+      expect(pageAccount().homeAccountId).toContain(USER);
+      expect(await tokenUser(provider)).toBe(USER);
+    }
+  );
+
+  onV5('a popup still open after 4 minutes of MFA completes', async () => {
+    const { provider } = await signedOutProvider();
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      const click = provider.signInInteractive();
+      const done = settled(click);
+      await until(() => !!bridgeOf(popups[0]), 'MSAL to wait for the bridge');
+      await jest.advanceTimersByTimeAsync(4 * 60 * 1000);
+      expect(done()).toBe(false);
+      completeSignIn(popups[0], USER);
+
+      expect(await click).toEqual({ ok: true });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  onV3V4(
+    'a second click while the popup is open does not open another: it answers busy, and the first still signs in',
+    async () => {
+      const { provider } = await signedOutProvider();
+      const first = provider.signInInteractive();
+      await until(() => !!popups[0]?.url, 'the popup');
+
+      expect(await provider.signInInteractive()).toEqual({ ok: false, failure: 'busy' });
+      expect(popups).toHaveLength(1);
+
+      completeSignIn(popups[0], USER);
+      expect(await first).toEqual({ ok: true });
+    }
+  );
+});
