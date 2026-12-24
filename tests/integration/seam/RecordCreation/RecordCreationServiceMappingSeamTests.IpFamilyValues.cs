@@ -67,6 +67,7 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             ["sprk_markform"] = ("Picklist", true),
             ["sprk_isdivisional"] = ("Boolean", true),
             ["sprk_claimscount"] = ("Integer", true),
+            ["sprk_assignedto"] = ("Lookup", true),
             ["sprk_clientreference"] = ("String", false), // not writable on a create: a value mapped onto it is dropped
         };
 
@@ -133,6 +134,8 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             right.Meanwhile?.Invoke(right);
             query.Criteria.Conditions.Single().Values.Should().Equal(right.Id);
             var held = new Entity(RightTable, right.Id) { ["versionnumber"] = 7L };
+            if (right.Record is not null)
+                held[IpFamilyValues.Column] = right.Record;
             foreach (var (column, value) in right.Values.Where(v => query.ColumnSet.Columns.Contains(v.Key)))
                 held[column] = value;
             return Task.FromResult(new EntityCollection([held]));
@@ -297,6 +300,39 @@ public sealed partial class RecordCreationServiceMappingSeamTests
             });
 
         right.Columns.Should().Equal("sprk_goodsnotes");
+    }
+
+    [Fact]
+    public async Task CreateAsync_AValueDroppedOnItsOwn_TakesNoOtherColumnsEntryWithIt()
+    {
+        _scripted.NoAppendToIn.Add(("contacts", Assignee));
+        var (outcome, right) = await CreateRightUnderItsFamily(
+            new() { ["sprk_contact"] = new EntityReference("contact", Assignee), ["sprk_markform"] = new OptionSetValue(3) },
+            [
+                Rule("sprk_contact", "sprk_assignedto", Lookup),
+                Rule("sprk_markform", "sprk_markform", OptionSet),
+                Rule("sprk_nothing", "sprk_goodsnotes", Memo),
+            ],
+            new() { ["sprk_markform"] = null });
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        outcome.MappingWarnings.Should().ContainSingle(w => w.Code == RecordCreationWarning.MappedValueDroppedCode && w.Column == "sprk_assignedto");
+        right.Values.Should().BeEmpty();
+        right.Columns.Should().BeEquivalentTo("sprk_markform", "sprk_goodsnotes");
+        right.Holds("sprk_markform", 3).Should().BeTrue();
+        right.Holds("sprk_goodsnotes", null).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task CreateAsync_WhenAPushCameFirst_ItsEntryStays()
+    {
+        var (_, right) = await CreateRightUnderItsFamily(
+            new() { ["sprk_title"] = "The family's", ["sprk_goods"] = "Bolts" },
+            [Rule("sprk_title", "sprk_title", Text), Rule("sprk_goods", "sprk_goodsnotes", Memo)],
+            arrange: r => r.Meanwhile = held => held.Record = $"1;sprk_title:{IpFamilyValues.ChangedSince}");
+
+        IpFamilyValues.Parse(right.Record)["sprk_title"].Should().Be(IpFamilyValues.ChangedSince);
+        right.Holds("sprk_goodsnotes", "Bolts").Should().BeTrue();
     }
 
     [Fact]

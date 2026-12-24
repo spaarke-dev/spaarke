@@ -119,6 +119,12 @@ internal sealed partial class RecordCreationService
         /// </summary>
         public IReadOnlyList<IpFamilyValues.Candidate>? FamilyValues { get; init; }
 
+        /// <summary>
+        /// DEF-31: the family's values may be copied to any right: it is not secure, and its Access Permission was read as not Restricted. When it
+        /// is not so, only a mapped value that is still in the row says that they may be copied to this one.
+        /// </summary>
+        public bool FamilyIsOpen { get; init; }
+
         public static MappingStep Unmapped(DataverseWriteItemMapper.MappedItem caller) => new(caller, NoMappedValues, null);
 
         public static MappingStep Refused(RecordCreationRefusal refusal) => new(null, NoMappedValues, refusal);
@@ -518,6 +524,8 @@ internal sealed partial class RecordCreationService
                     wouldFill.RemoveWhere(c => !row.Attributes.TryGetValue(c, out var value) || !Fits(attributes[c].Type, value));
                     return wouldFill;
                 }),
+                FamilyIsOpen = early.Verdict == MappingSourceCopyVerdict.Allowed
+                    && MappingSourceAccessOf(source.EntityLogicalName, reads.AppRead) is MappingSourceAccess.NoColumn or MappingSourceAccess.NotRestricted,
             };
         }
 
@@ -565,6 +573,7 @@ internal sealed partial class RecordCreationService
             FromFilingParent = sourceIsFilingRecord,
             CopiedFromFilingParent = sourceIsFilingRecord ? CopiedOnly(copyable, values.Keys) : NoDefaultColumns,
             FamilyValues = unmapped.FamilyValues,
+            FamilyIsOpen = unmapped.FamilyIsOpen,
         };
     }
 

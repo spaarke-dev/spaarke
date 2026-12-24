@@ -878,6 +878,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_approvedbyuserid", "systemuser", "sprk_ApprovedByUserId"),
                 ("sprk_keychangebyid", "systemuser", "sprk_KeyChangeById"),
                 ("sprk_approvedbycontactid", "contact", "sprk_ApprovedByContactId"),
+                // DEF-31: a lookup a mapped value is only copied into after the caller's own checks.
+                ("sprk_assignedto", "contact", "sprk_AssignedTo"),
             },
             // task 037b b3a: a right link's lookups (scripts/Set-IpLinkSchema.ps1's navigation properties), its creator person included.
             ["sprk_iprightlink"] = new[]

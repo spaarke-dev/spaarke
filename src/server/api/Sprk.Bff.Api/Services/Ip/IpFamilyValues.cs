@@ -353,6 +353,7 @@ internal static class IpFamilyValues
     /// <item>It does not: no fingerprint of that value. When the entry is still the one the push decided on
     /// (<paramref name="before"/>) and would make what the column holds now look like the family's, it becomes <see cref="ChangedSince"/>.
     /// An entry that somebody else wrote since stays.</item>
+    /// <item>In a create (<paramref name="before"/> is <c>null</c>), a column that has an entry already keeps it: a push came first.</item>
     /// </list>
     /// </summary>
     /// <param name="heldNow">The columns' values as the SDK returned them; a column that is not there is empty.</param>
@@ -371,6 +372,9 @@ internal static class IpFamilyValues
         foreach (var candidate in candidates)
         {
             var column = NameOf(candidate.Column);
+            if (before is null && entriesNow.ContainsKey(column))
+                continue;
+
             var stored = heldNow.GetValueOrDefault(column);
             var held = Canonical(stored);
             var kind = KindOf(stored) ?? KindOf(candidate.Given) ?? Kind.Text;

@@ -226,6 +226,16 @@ public class IpFamilyValuesTests
     }
 
     [Fact]
+    public void EntriesFor_ACreate_NeverReplacesAnEntryThatIsThereAlready()
+    {
+        var given = new[] { new IpFamilyValues.Candidate("sprk_a", "one"), new IpFamilyValues.Candidate("sprk_b", "two") };
+        var held = new Dictionary<string, object?> { ["sprk_a"] = "one", ["sprk_b"] = "two" };
+
+        IpFamilyValues.EntriesFor(Right, given, held, Entry("sprk_a", IpFamilyValues.ChangedSince), null)
+            .Should().Equal(new Dictionary<string, string> { ["sprk_b"] = Print("sprk_b", "two") });
+    }
+
+    [Fact]
     public void EntriesFor_AValueEmptiedInTheCreate_RecordsTheFamilysValue_WhileItIsEmpty()
     {
         IpFamilyValues.Candidate[] emptied = [new("sprk_a", new OptionSetValue(7), null)];

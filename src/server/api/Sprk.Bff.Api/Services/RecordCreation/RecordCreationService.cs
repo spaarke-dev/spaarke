@@ -962,6 +962,7 @@ internal sealed partial class RecordCreationService
 
         // DEF-31: not null when a right's values are mapped from its own family (MappingStep.FamilyValues).
         IReadOnlyList<IpFamilyValues.Candidate>? familyValues = null;
+        var familyIsOpen = false;
         if (rule.MappingExclusion is { } exclusion)
         {
             trace.Record(RecordCreationStep.FieldMapping, RecordCreationStepState.Skipped, $"not mapped ({exclusion.Name})");
@@ -1002,6 +1003,7 @@ internal sealed partial class RecordCreationService
             mappedFromFilingParent = mapped.Values.Count > 0 && mapped.FromFilingParent;
             copiedFromFilingParent = mapped.CopiedFromFilingParent;
             familyValues = mapped.FamilyValues;
+            familyIsOpen = mapped.FamilyIsOpen;
             // A mapped value with no gate read is checked as "not told" (fail closed), never skipped. Task 022b (review K2): its
             // source is unknown, never taken to be the target table.
             mappingGate = mapped.Values.Count > 0 ? mapped.Gate ?? new MappedSourceGate(null, null) : null;
@@ -1400,14 +1402,15 @@ internal sealed partial class RecordCreationService
         };
 
         // DEF-31: the family's values that are still in the row after every check and removal, never a default, and what step 3 says of the
-        // columns it did not fill. A create that kept none of the values it mapped records nothing.
+        // columns it did not fill. Nothing at all when the family's values may not be copied to this right (secure or Restricted): the two rules
+        // above take every mapped value then, so without one left it is not known that they may. A value dropped for another reason takes only its own entry.
         IReadOnlyList<IpFamilyValues.Candidate> FamilyValuesToRecord()
         {
             if (familyValues is null)
                 return [];
 
             var landed = mappedValues.Where(m => !defaultColumns.Contains(m.Key)).Select(m => new IpFamilyValues.Candidate(m.Key, m.Value)).ToList();
-            return landed.Count == 0 && stepThreeMappedColumns.Count > 0 ? [] : [.. familyValues, .. landed];
+            return landed.Count == 0 && !familyIsOpen ? [] : [.. familyValues, .. landed];
         }
     }
 
@@ -3060,7 +3063,8 @@ internal sealed partial class RecordCreationService
         }
 
         // DEF-31: last, so after every step that can remove or change the row: what the family gave a right is recorded, each column only
-        // while it holds that value. Without it the next push asks about the column.
+        // while it holds that value and has no entry yet. Without it the next push asks about a column that holds a value; one that is emptied
+        // before that push is filled again.
         if (decision.FamilyValues.Count > 0)
         {
             await AfterCreateStepAsync("record of the family's values", table, id,
