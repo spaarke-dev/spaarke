@@ -43,6 +43,31 @@ If the pacing trial shows the load cannot carry it, the same shared member can r
 - Section 9, PR 3: the owner-answers contract stays as it is, if uac-r2 agrees (U3). "Later (061)": a plan-only Repair cannot see assigned columns, so 061 asks the shared member with the load's set.
 - Parity corpus: assigned columns are compared with a normal create, all others with Repair.
 
+## 0a. uac-r2's ruling (2026-12-24, on c2cfcdb14f): U1 to U4 AGREED, with these rules
+
+It wins over every other section, section 0 included. uac-r2 read the code and ran nothing.
+
+**Access on event, communication and document:** none follows from the columns themselves. The materializer grants, and the access composition (`CallerPrincipalResolver`) asks, only for project, matter and work assignment. People reach these rows through the parent. So these three tables need no post-load access step.
+
+1. **(U1)** The "never fill" set is a required argument with no default. The guard pins which set each of the two callers passes: Repair today's, the load the smaller one.
+2. **(U1)** The shared member refuses to run for any table but event, communication and document when the set leaves assigned columns out.
+3. **(U2)** This derivation is a supplier of exactly the assigned columns `RecordColumnSupply` already lists on the three tables. Filing lookups, the pair, access columns, and document links (contact and organization too) keep their suppliers. An active rule that targets one of those is named in the validation report as a field that will NOT be filled, before the approval; Verify counts it as reported, not missing.
+4. **(U3)** The conferring list is dropped from the owner-answers response. An ArchTest pins that the access composition and the materializer cover exactly project, matter and work assignment; its message says that adding a table reopens this ruling. Must-fire and must-not-fire controls.
+5. **(U4)** The validation report states, per table and column, how many rows will get a person or firm from their parent. The approval's hash covers that and the active rules (F3 (a)).
+6. A value is copied only from the parent as read in this chunk, and only when the owner answer and the gate both allow it. Secure, Restricted, unknown: nothing. One test per case with an assigned column.
+7. A file value always wins, also when it names somebody else than the parent does.
+8. Row 11's `sprk_assignedto` default runs after the mapping and never replaces a mapped value.
+9. **Re-run.** An empty assigned column may be filled on Update only when ALL hold: this same batch created the row, the batch is not released, the row is unchanged since the load (check 207), the column is read as empty, and the send carries the row version. Every other Assigned change on Update stays refused. Test the whole sequence, and one test per condition failing.
+10. **Verify** blocks on "the member would fill this now" and on "could not be told". The definite "nothing" answers (no source, several parents, Restricted source, empty source value, misfit, email marks) are counted by reason and do not block. A row a person changed after the load is listed for a person to settle and does not block for ever.
+
+**Not covered: projects and matters,** where assigned columns do give access. Mapping a project when it is re-filed (B2) needs its own design to uac-r2: the BFF path, the materializer's No Access and Secure rules, and one `AssignedAccessCreateGrant` job per root after the mapping. The B6 jobs run after the last stage that can change a root's people; release waits for them.
+
+**Conditions on PR 2 (the open (I) points):** a mapped party must not change the stamp answer, else it is left out; no email mark on an ordinary document.
+
+**Owner question 2:** uac-r2 agrees with (a), exactly the mapped columns, removed after the window with a check that it is gone. Owner's go per environment.
+
+**Passes:** PR 1 one, plus field-mapping-r1's review; PR 2 two on the final head; PR 3 one. `ClosedToLoads` stays until uac-r2 agrees to open a table.
+
 ## Summary
 
 - Move the pure middle of Repair's mapping step into one shared member. Repair and the bulk load both call it, so they cannot drift.
