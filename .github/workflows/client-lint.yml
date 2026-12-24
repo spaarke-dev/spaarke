@@ -71,7 +71,7 @@ concurrency:
 jobs:
   client-lint:
     name: Client lint (type-aware ratchet)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - name: Classify changed paths
@@ -153,7 +153,7 @@ jobs:
         run: node scripts/quality/client-lint/client-lint.mjs orphans
 
       - name: Cache npm
-        if: steps.gate.outputs.run == 'true'
+        if: vars.CI_SELF_HOSTED != 'true' && steps.gate.outputs.run == 'true'
         uses: actions/cache@v6
         continue-on-error: true
         with:

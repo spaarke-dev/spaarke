@@ -115,7 +115,7 @@ jobs:
   # ============================================================================
   format:
     name: Format (dotnet format)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     if: ${{ inputs.run-format != 'false' }}
     continue-on-error: true   # Advisory — never blocking
     timeout-minutes: 3
@@ -157,7 +157,7 @@ jobs:
   # ============================================================================
   lint:
     name: Lint (ESLint + Prettier)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     if: ${{ inputs.run-lint != 'false' }}
     continue-on-error: true
     timeout-minutes: 3
@@ -174,6 +174,7 @@ jobs:
 
       - name: Cache root npm
         uses: actions/cache@v6
+        if: vars.CI_SELF_HOSTED != 'true'
         with:
           path: ~/.npm
           key: ${{ runner.os }}-npm-root-${{ hashFiles('package-lock.json') }}
@@ -298,7 +299,7 @@ jobs:
   # every step here is pwsh or dotnet, both cross-platform.
   full-unit-tests-shard:
     name: Full Unit Tests (Debug) / ${{ matrix.shard }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     if: ${{ inputs.run-unit-tests != 'false' }}
     continue-on-error: true
     # Runaway guard: expected ~18 min per shard (~13-14 min of tests + ~4.5 min setup).
@@ -368,6 +369,7 @@ jobs:
 
       - name: Cache NuGet
         uses: actions/cache@v6
+        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true
         with:
           path: ~/.nuget/packages
@@ -485,7 +487,7 @@ jobs:
   # ============================================================================
   full-unit-tests:
     name: Full Unit Tests (Debug)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     needs: full-unit-tests-shard
     if: ${{ always() && needs.full-unit-tests-shard.result != 'skipped' }}
     continue-on-error: true
@@ -527,7 +529,7 @@ jobs:
   # ============================================================================
   adr-compliance:
     name: ADR Compliance (NetArchTest)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     if: ${{ inputs.run-adr-compliance != 'false' }}
     # TIMEOUT 3 -> 5 min (2026-10-07): the arch suite grew to 806 tests in #1312 and now runs
     # 2m50s-3m35s, so the 3-min kill (conclusion=CANCELLED, not failure) hit ~half of runs. Owner-approved 2026-10-07.
@@ -589,7 +591,7 @@ jobs:
   # ============================================================================
   markdown-link-validator:
     name: Markdown Link Validator
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     if: ${{ inputs.run-markdown != 'false' }}
     continue-on-error: true
     # 5, not 2 (2026-10-09): checkout of the ~23.6k-file tree + the 604-file scan takes ~2m15s, so a 2-minute budget
@@ -675,7 +677,7 @@ jobs:
   # ============================================================================
   last-reviewed-stamp:
     name: Last Reviewed Stamp
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     if: ${{ inputs.run-last-reviewed != 'false' }}
     continue-on-error: true
     timeout-minutes: 5
@@ -834,7 +836,7 @@ jobs:
   # ============================================================================
   tier2-pr-comment:
     name: Tier 2 Advisory PR Comment
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     needs:
       - format
       - lint

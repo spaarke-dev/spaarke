@@ -59,10 +59,9 @@ on:
         type: boolean
         default: false
 
+# Read only. A job that writes says so itself: `bundle-size` (contents), `report`, `alerts` and `duplication-sweep` (issues).
 permissions:
-  contents: write   # for optional baseline update commit
-  issues: write     # for tracking issue
-  pull-requests: read
+  contents: read
 
 concurrency:
   group: nightly-health
@@ -109,7 +108,7 @@ jobs:
   flake-hunt-run:
     name: Flake hunt run ${{ matrix.run }} / ${{ matrix.shard }}
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # Measured 2026-10-13 (run 38432551839): 6.7-12.9 min per leg including a ~3 min
     # build. Cap = ~2x the slowest leg.
     timeout-minutes: 30
@@ -184,7 +183,7 @@ jobs:
     # Analyse whatever TRX exist even when a leg timed out: a partial answer plus a
     # loud "incomplete" beats the silence the old single job produced.
     if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       flakes_found: ${{ steps.analyze.outputs.flakes_found }}
@@ -309,8 +308,10 @@ jobs:
   bundle-size:
     name: Bundle size drift
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 30
+    permissions:
+      contents: write   # the optional baseline update commit
     outputs:
       drift_summary: ${{ steps.measure.outputs.drift_summary }}
       regressions_found: ${{ steps.measure.outputs.regressions_found }}
@@ -453,7 +454,7 @@ jobs:
   vuln-scan:
     name: Vulnerability scan
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       vuln_summary: ${{ steps.scan.outputs.vuln_summary }}
@@ -535,7 +536,7 @@ jobs:
   full-integration:
     name: Full integration tests (Tier 3)
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 45
     outputs:
       passed_count: ${{ steps.run.outputs.passed_count }}
@@ -629,7 +630,7 @@ jobs:
   coverage-shard:
     name: Coverage shard ${{ matrix.shard }}
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # Measured 2026-10-13 (run 38432551839): 4.5-20.4 min per shard (api-seam is the
     # slowest). Cap = ~2x the slowest shard.
     timeout-minutes: 45
@@ -739,7 +740,7 @@ jobs:
     needs: coverage-shard
     # Aggregate whatever shards finished; a missing shard is reported as incomplete.
     if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 10
     outputs:
       coverage_pct: ${{ steps.measure.outputs.coverage_pct }}
@@ -825,7 +826,7 @@ jobs:
     needs: coverage-shard
     # Compare whatever the shards left: a shard that failed its tests still wrote its ledger.
     if: always() && needs.coverage-shard.result != 'skipped' && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Checkout (script, budget and tests only)
@@ -875,7 +876,7 @@ jobs:
   trivy-fs:
     name: Trivy filesystem scan (Tier 3)
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       high_or_critical_count: ${{ steps.parse.outputs.high_or_critical_count }}
@@ -890,6 +891,7 @@ jobs:
         # so the step never ran and the nightly job was red every night.
         uses: aquasecurity/trivy-action@v0.36.0
         with:
+          cache: ${{ vars.CI_SELF_HOSTED != 'true' }}
           scan-type: 'fs'
           scan-ref: '.'
           format: 'json'
@@ -931,7 +933,7 @@ jobs:
   dep-audit:
     name: Dependency audit (Tier 3, full transitive)
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 20
     outputs:
       vuln_count: ${{ steps.audit.outputs.vuln_count }}
@@ -984,11 +986,11 @@ jobs:
               ' 2>/dev/null || echo 0) && \
               echo "$pkg_dir: $vulns" && \
               total=$((total + vulns)) && \
-              echo "total=$total" > /tmp/npm-audit-total
+              echo "total=$total" > "$RUNNER_TEMP/npm-audit-total"
             )
             # Re-read total (subshell side-effect workaround)
-            if [ -f /tmp/npm-audit-total ]; then
-              total=$(cat /tmp/npm-audit-total | sed 's/total=//')
+            if [ -f "$RUNNER_TEMP/npm-audit-total" ]; then
+              total=$(cat "$RUNNER_TEMP/npm-audit-total" | sed 's/total=//')
             fi
           done < <(find . -name package-lock.json -not -path '*/node_modules/*' 2>/dev/null)
           echo "npm_count=$total" >> "$GITHUB_OUTPUT"
@@ -1022,7 +1024,7 @@ jobs:
   graph-app-role-parity:
     name: Graph App-Role Parity (UAMI SP vs GraphAppRoles.cs)
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     # Advisory during rollout window (per r3 deferral doc — do NOT flip
     # blocking until zero-findings baseline holds ≥ 7 nightly runs). The advisory
     # behaviour is `continue-on-error` on the STEPS below, not on this job: a job-level
@@ -1139,7 +1141,7 @@ jobs:
   secret-scan-history:
     name: Secret scan (full history)
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -1187,8 +1189,11 @@ jobs:
     name: Update tracking issue
     needs: [flake-hunt, bundle-size, vuln-scan, full-integration, coverage-observation, trivy-fs, dep-audit, graph-app-role-parity]
     if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write     # the tracking issue
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -1341,7 +1346,7 @@ jobs:
     name: Alert ${{ matrix.check }}
     needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, host-budget, trivy-fs, dep-audit, graph-app-role-parity, secret-scan-history]
     if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1555,7 +1560,7 @@ jobs:
   duplication-sweep:
     name: Duplication sweep (weekly, jscpd, never a gate)
     if: github.event.schedule == '40 10 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read

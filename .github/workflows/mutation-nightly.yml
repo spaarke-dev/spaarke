@@ -89,7 +89,7 @@ env:
 jobs:
   mutate:
     name: Mutate changed security code
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     # ~1.5x the one complete proof run (run 38601727169, issue #1870): 2 changed files,
     # 1,390 mutants, 1,259 tests, 124 min (21 min build + instrumentation, ~79 min of
     # mutation testing at ~3.4 s per mutant). A window with many more mutants (14 files:
@@ -321,7 +321,7 @@ jobs:
     name: Quality alert (mutation-nightly)
     needs: mutate
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 5
     permissions:
       contents: read
