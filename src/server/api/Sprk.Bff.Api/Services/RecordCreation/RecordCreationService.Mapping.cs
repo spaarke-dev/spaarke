@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
 
 namespace Sprk.Bff.Api.Services.RecordCreation;
 
@@ -111,6 +112,12 @@ internal sealed partial class RecordCreationService
 
         /// <summary>Task 064c: how many mapped values step 5 wrote without the caller's checks (for the step trace).</summary>
         public int CopiedWithoutCallerChecks { get; init; }
+
+        /// <summary>
+        /// DEF-31: the source is the family a right is filed under, and these are the columns it gave no value that landed, but that are
+        /// recorded all the same (<see cref="FamilyValuesNotFilled"/>). <c>null</c>: the source is anything else, and nothing is recorded.
+        /// </summary>
+        public IReadOnlyList<IpFamilyValues.Candidate>? FamilyValues { get; init; }
 
         public static MappingStep Unmapped(DataverseWriteItemMapper.MappedItem caller) => new(caller, NoMappedValues, null);
 
@@ -494,6 +501,26 @@ internal sealed partial class RecordCreationService
             }
         }
 
+        // DEF-31: what a right's record of its family's values says of the columns this step does not fill.
+        if (sourceIsFilingRecord && IpFamilyValues.Tracks(table)
+            && string.Equals(source.EntityLogicalName, IpFamilyInvariant.FamilyTable, StringComparison.OrdinalIgnoreCase))
+        {
+            var usable = copyable.Where(r => !string.IsNullOrWhiteSpace(r.TargetField)
+                && attributes.TryGetValue(r.TargetField.Trim(), out var type) && type.ValidForCreate
+                && !protectedColumns.Contains(r.TargetField.Trim())).ToList();
+            unmapped = unmapped with
+            {
+                FamilyValues = FamilyValuesNotFilled(usable, callersOwnRow, written, reads.AppRead, row =>
+                {
+                    var wouldFill = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    CreateTimeFieldMapping.ApplyFillOnly(
+                        usable, row, masked, protectedColumns, [], _logger, moneyAttributes: moneyAttributes, mappedColumns: wouldFill);
+                    wouldFill.RemoveWhere(c => !row.Attributes.TryGetValue(c, out var value) || !Fits(attributes[c].Type, value));
+                    return wouldFill;
+                }),
+            };
+        }
+
         if (written.Count == 0)
             return unmapped;
 
@@ -537,7 +564,50 @@ internal sealed partial class RecordCreationService
             Gate = gate,
             FromFilingParent = sourceIsFilingRecord,
             CopiedFromFilingParent = sourceIsFilingRecord ? CopiedOnly(copyable, values.Keys) : NoDefaultColumns,
+            FamilyValues = unmapped.FamilyValues,
         };
+    }
+
+    /// <summary>
+    /// DEF-31: of the columns the family's rules target and this create does not fill, those whose entry is known all the same:
+    /// <list type="bullet">
+    /// <item>the family has nothing for it (every source column of its rules is empty, as the application read them) and the caller sent
+    /// no value: the entry says "nothing";</item>
+    /// <item>the caller named it as empty and the mapping leaves it so (the engine does for a choice and a yes/no; any other type it
+    /// fills): the entry is the family's value, so the column reads as emptied on the right.</item>
+    /// </list>
+    /// A value the caller sent, and a value of the family's that was not mapped for any reason, have no entry.
+    /// </summary>
+    /// <param name="fill">Runs the rules on a row and answers the columns they fill it with.</param>
+    private static List<IpFamilyValues.Candidate> FamilyValuesNotFilled(
+        IReadOnlyCollection<FieldMappingRuleEntity> rules, Entity callersRow, IReadOnlySet<string> written, Entity? familyRead,
+        Func<Entity, IReadOnlySet<string>> fill)
+    {
+        bool IsEmpty(Entity? row, string column) =>
+            row is not null && (!row.Attributes.TryGetValue(column, out var value) || IpFamilyValues.Canonical(value) == IpFamilyValues.Empty);
+
+        var candidates = new List<IpFamilyValues.Candidate>();
+        var emptied = CopyOf(callersRow);
+        foreach (var target in rules.GroupBy(r => r.TargetField.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            if (written.Contains(target.Key) || !IsEmpty(callersRow, target.Key))
+                continue;
+
+            if (target.All(r => CreateTimeFieldMapping.CollectSourceColumns([r]) is { Count: > 0 } sources && sources.All(s => IsEmpty(familyRead, s))))
+                candidates.Add(new IpFamilyValues.Candidate(target.Key, null));
+            else if (callersRow.Attributes.ContainsKey(target.Key))
+                emptied.Attributes.Remove(target.Key);
+        }
+
+        if (emptied.Attributes.Count < callersRow.Attributes.Count)
+        {
+            var filled = fill(emptied);
+            candidates.AddRange(callersRow.Attributes
+                .Where(a => a.Value is null && filled.Contains(a.Key) && !written.Contains(a.Key))
+                .Select(a => new IpFamilyValues.Candidate(a.Key, emptied[a.Key], null)));
+        }
+
+        return candidates;
     }
 
     /// <summary>

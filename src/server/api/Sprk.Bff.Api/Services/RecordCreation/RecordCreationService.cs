@@ -713,6 +713,9 @@ internal sealed partial class RecordCreationService
         /// <summary>Task 039 (FR-38): the client-supplied search-index values dropped before step 5 (logged at step 12, when the id is known).</summary>
         public IReadOnlyList<RecordTableRules.DroppedSearchIndexValue> SearchIndexDrops { get; init; } = [];
 
+        /// <summary>DEF-31: a right's columns to record as its family's (<see cref="IpFamilyValueWriter"/>), each while it holds what is said.</summary>
+        public IReadOnlyList<IpFamilyValues.Candidate> FamilyValues { get; init; } = [];
+
         public static Decision Refuse(RecordCreationRefusal refusal) => new() { Refusal = refusal };
     }
 
@@ -956,6 +959,9 @@ internal sealed partial class RecordCreationService
 
         // #4315: the columns Copy rules filled from that filing record (MappingStep.CopiedFromFilingParent).
         IReadOnlySet<string> copiedFromFilingParent = NoDefaultColumns;
+
+        // DEF-31: not null when a right's values are mapped from its own family (MappingStep.FamilyValues).
+        IReadOnlyList<IpFamilyValues.Candidate>? familyValues = null;
         if (rule.MappingExclusion is { } exclusion)
         {
             trace.Record(RecordCreationStep.FieldMapping, RecordCreationStepState.Skipped, $"not mapped ({exclusion.Name})");
@@ -995,6 +1001,7 @@ internal sealed partial class RecordCreationService
             stepThreeMappedColumns = mapped.Values.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
             mappedFromFilingParent = mapped.Values.Count > 0 && mapped.FromFilingParent;
             copiedFromFilingParent = mapped.CopiedFromFilingParent;
+            familyValues = mapped.FamilyValues;
             // A mapped value with no gate read is checked as "not told" (fail closed), never skipped. Task 022b (review K2): its
             // source is unknown, never taken to be the target table.
             mappingGate = mapped.Values.Count > 0 ? mapped.Gate ?? new MappedSourceGate(null, null) : null;
@@ -1389,7 +1396,19 @@ internal sealed partial class RecordCreationService
             MakerSystemUserId = callerSystemUserId,
             MappingWarnings = referenceWarnings.Count == 0 ? mappingWarnings : [.. referenceWarnings, .. mappingWarnings],
             SearchIndexDrops = indexDrops,
+            FamilyValues = FamilyValuesToRecord(),
         };
+
+        // DEF-31: the family's values that are still in the row after every check and removal, never a default, and what step 3 says of the
+        // columns it did not fill. A create that kept none of the values it mapped records nothing.
+        IReadOnlyList<IpFamilyValues.Candidate> FamilyValuesToRecord()
+        {
+            if (familyValues is null)
+                return [];
+
+            var landed = mappedValues.Where(m => !defaultColumns.Contains(m.Key)).Select(m => new IpFamilyValues.Candidate(m.Key, m.Value)).ToList();
+            return landed.Count == 0 && stepThreeMappedColumns.Count > 0 ? [] : [.. familyValues, .. landed];
+        }
     }
 
     /// <summary>
@@ -3038,6 +3057,14 @@ internal sealed partial class RecordCreationService
             // ADR-034 Q2 fire-and-forget: never awaited by the create, never throws; the nightly reconciliation is the backstop.
             _ = MembershipOwnerEvents.PublishOwnerAddedAsync(
                 _membership, _entities, table, id, new EntityReference("team", team), correlationId, _logger, CancellationToken.None);
+        }
+
+        // DEF-31: last, so after every step that can remove or change the row: what the family gave a right is recorded, each column only
+        // while it holds that value. Without it the next push asks about the column.
+        if (decision.FamilyValues.Count > 0)
+        {
+            await AfterCreateStepAsync("record of the family's values", table, id,
+                () => IpFamilyValueWriter.RecordAsync(_entities, id, decision.FamilyValues, before: null, "create", _logger)).ConfigureAwait(false);
         }
 
         return null;

@@ -29,9 +29,6 @@ internal static class IpFamilyValues
     /// <summary>The right's value record.</summary>
     internal const string Column = "sprk_familyvalues";
 
-    /// <summary>The family's table: the only source whose values are recorded.</summary>
-    internal const string FamilyTable = "sprk_ipfamily";
-
     /// <summary>The length of <see cref="Column"/> in Dataverse.</summary>
     internal const int MaxLength = 4000;
 
@@ -107,6 +104,8 @@ internal static class IpFamilyValues
                 JsonValueKind.False => false,
                 JsonValueKind.String => json.GetString(),
                 JsonValueKind.Number => json.TryGetDecimal(out var number) ? number : json.GetDouble(),
+                // The form a create's item names a record in: its table and id.
+                JsonValueKind.Object when json.TryGetProperty("recordId", out var recordId) && recordId.ValueKind == JsonValueKind.String => recordId.GetString(),
                 _ => json,
             };
         }

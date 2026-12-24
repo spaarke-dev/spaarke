@@ -226,7 +226,7 @@ internal static class FieldMappingPushFamilyValues
     /// </summary>
     internal static Task RecordAsync(
         IGenericEntityService? entities, FieldMappingPushSourceGate source, Guid childId, Gate gate, Microsoft.Extensions.Logging.ILogger logger) =>
-        entities is null || !source.IsFrom(IpFamilyValues.FamilyTable)
+        entities is null || !source.IsFrom(IpFamilyInvariant.FamilyTable)
             ? Task.CompletedTask
             : IpFamilyValueWriter.RecordAsync(entities, childId, gate.Give, gate.Entries, "push", logger);
 
@@ -246,7 +246,7 @@ internal static class FieldMappingPushFamilyValues
         Microsoft.Extensions.Logging.ILogger logger,
         CancellationToken ct)
     {
-        if (!source.IsFrom(IpFamilyValues.FamilyTable))
+        if (!source.IsFrom(IpFamilyInvariant.FamilyTable))
             return;
 
         try
