@@ -1,0 +1,278 @@
+# Task 015 slice 4d-4: field mappings on a bulk load (design)
+
+Status: draft for review by uac-r2 and field-mapping-r1. Read at 2022f5509b. No build or test was run, and no live environment was read. **(I)** marks an inference without proof.
+
+Paths:
+- `RC` = `src/server/api/Sprk.Bff.Api/Services/RecordCreation`
+- `FM` = `src/server/api/Sprk.Bff.Api/Services/Dataverse/FieldMapping`
+- `SD` = `src/server/shared/Spaarke.Dataverse`
+- `INV` = `SD/Invariants`
+- `Repair.cs` = `RC/RecordCreationService.Repair.cs`
+- `Mapping.cs` = `RC/RecordCreationService.Mapping.cs`
+
+## 0. Scope is an open owner question (2026-12-24)
+
+Checked in the code: every seeded rule onto matter, project and event targets an access-conferring column, which Repair never fills. The seeder has no profile onto communication or document. So with the seeded profiles, "same as Repair" fills nothing on a load. Not checked: profiles that people added in an environment.
+
+- **Small (recommended).** No values are copied. A row whose filing parent has an active rule Repair would fill, for a column the row leaves empty, is refused with its own code that names the column. The data file supplies it. No code moves, no exemption, no read on mapped secured columns. The full design below stays for when a customer needs it.
+- **Full.** Sections 1 to 9 below.
+
+Either way the assigned people of a loaded event come from the source file (owner question 1, section 10).
+
+## Summary
+
+- Move the pure middle of Repair's mapping step into one shared member. Repair and the bulk load both call it, so they cannot drift.
+- The registry gets one derivation (order 290) that proposes values and one check (order 320) that refuses a row when the answer could not be told.
+- Only event, communication and document do real work. An accepted matter or project has no filing parent on this path.
+- **The seeded rules fill nothing under "same as Repair".** Every seeded rule onto event, project and matter copies an `sprk_assigned*` lookup (`DataverseWebApiFieldMappingSeeder.cs:179-290`). Repair never maps access-conferring columns (`Repair.cs:1575-1607`). Only profiles added in an environment have an effect. See owner question 1.
+
+## 1. What Repair does today
+
+In order (`Repair.cs`):
+
+1. Reads the whole committed row (:1118-1128).
+2. Plans missing core stamps (:161-180), then decides the owner (:182-184).
+3. Skips mapping if the owner step blocks it (:203-211): owner undecided or faulted, stamp plan faulted, or Secure team not yet the owner.
+4. Maps (:1143-1409), as below.
+5. Adds missing stamps (:214, :1720-1744). An empty patch writes nothing (:227).
+6. Applies the app-only, private-message and engine-event refusals (:242-280).
+7. Makes one conditional write (:286). On a version conflict nothing is written or retried (:288-298).
+
+The mapping step:
+
+| Point | Rule | Evidence |
+|---|---|---|
+| Which tables | Only where `MappingApplies` | :1148; `RC/RecordTableRules.cs:1515` |
+| Source | The pair first, else the single typed parent. Several distinct parents, or an unreadable type: undetermined. Stamps count as copies, not as sources | :1157-1177; `FM/MappingSourceResolver.cs:76-144` |
+| Must be a filing parent | The source must be among the parents the owner was decided over | :1179-1188 |
+| Profile | The active one for (source table, target table), active rules only. A read fault maps nothing and warns | :1193-1211 |
+| Metadata | Source or target unknown: nothing | :1219-1230 |
+| Source read | One read: copyable, gate and access columns | :1235-1250 |
+| Secure source | Nothing | :1252; `RC/MappingWriteGates.cs:41-137` |
+| Restricted or unreadable source level | Nothing, unless the row itself is Restricted | :1258-1270 |
+| Secured source column | Copied | :1435-1469 |
+| Access-model column | Never copied, secured or not | :1450-1455 |
+| Unknown `IsSecured` | Nothing is mapped | :1435-1469 |
+| Fill only | Yes: Copy, Default, Concat and Template | :1294; `SD/FieldMapping/CreateTimeFieldMapping.cs:130`, :342-396 |
+| Lookups and text | A lookup is copied as a reference. A text target gets the formatted label | `CreateTimeFieldMapping.cs:342-375` |
+| Protected targets | Server-owned, autonumber, owner, creator, access, pair, conferring and search-index columns | `Mapping.cs:253-276`; :1277-1286, :1555-1607 |
+| After the engine, per column | Left out: app-only, email-document link, never-mapped, a value that would file the row, blank, misfit | :1308-1350 |
+| Any fault | Nothing mapped, warning | :1400-1408 |
+
+Create's own defaults (`Mapping.cs:1759-1957`) are not part of Repair, so not part of this slice.
+
+Per table:
+
+| Table | Source | Table-specific protected columns (`RecordTableRules.cs`) |
+|---|---|---|
+| Matter | None: no ownership lookup (`INV/OwnershipLookups.cs`) and no pair | :203 |
+| Project | Its pair only | :236 |
+| Event | Pair or typed parent | :309, including number and origin |
+| Communication | Pair or typed parent; thread parents count for the owner | :507 |
+| Document | Typed parent; no pair | :378 |
+
+**One effect to know.** Repair on a row whose pair is filled but whose typed lookup is empty maps nothing, because its owner parents come from the lookups (`RepairOwnerAsync`, `RC/RecordCreationService.cs` ~:1819-1960). After a load, 4d-2 has filled that lookup, so Repair on the stored row would map. The load must match the second case.
+
+## 2. What is shared, what moves, what stays
+
+**Already shared:** the engine (`CreateTimeFieldMapping`), `FieldMappingColumns`, `ColumnMetadata`, the profile read interface (`SD/IFieldMappingDataverseService.cs:131`), the stamp, level and owner judgments.
+
+**Moves (not copied)** to `SD/FieldMapping/FilingParentMapping.cs` and small neighbours:
+
+- The body of `RepairMappingAsync` from "rules, metadata and source are in hand" to "values to fill, with a reason per column left out". It holds the one `ApplyFillOnly` call.
+- The pure core of `MappingSourceCopyGate`, with the Secure-team answer passed in; `MappedTargetFit` with `Fits` (`Mapping.cs:2220`).
+- `CopyableSourceColumns`, `AccessModelSourceColumns`, `NormalizedRule`, `MappingSourceAccessOf`, `WouldFileTheRow`, and the pure half of `EmailDocumentMappingTargets` (:48-116).
+- The precedence rule of `MappingSourceResolver`.
+- One protected-set builder. The base set does not change; Repair and bulk share a separate addition. The R1 per-table lists move to `RecordColumnSets`, and `RecordTableRules` reads them there.
+
+`AccessModelSourceColumns` depends on the BFF's `InheritedAccessPermission.AccessColumns` for systemuser, so that list moves or is passed in.
+
+**Stays in the BFF:** all reads, the caller mask, push, create's strip and defaults, logging, the conditional write, and the bound `MembershipOptions`.
+
+A smaller move (gates only) would leave two orchestrations of the same rules, which the goal forbids.
+
+## 3. The registry entry
+
+**Kind.** Follow the existing pattern: a judgment shared by a derivation and a check.
+
+- **Derivation `FieldMappingFromFilingParent`, order 290:** after stamp (260) and level (280), because the Restricted rule needs the row's final level. It proposes values and never rejects.
+- **Check, same name, order 320:** after Secure (275), project pair (276), owner (300) and scope (310), so their codes win. It refuses only what could not be told.
+- Registered for event, communication and document. For matter and project nothing is registered; a test pins that an accepted row has no source (matter: no lookup; project with a pair: refused at 276, `INV/ProjectPairCheck.cs`).
+
+**Facts.** The registry asks facts once, on the row as supplied, in one round (`INV/RecordInvariantRegistry.cs:240-298`). A fact cannot depend on another, so the loader resolves dependencies.
+
+| Fact | Key | Holds |
+|---|---|---|
+| `MappingPlan` | Target table + source table or record-type id | Active rules, source and target metadata, access-conferring columns of the target |
+| `MappingSource` | Target table + parent by (table, id) or by pair | State, table, owner scope, secure flag, own level, values and labels of copyable columns only, row version |
+| `OwnerAnswer` (exists) | As today | Owner result and its parents |
+
+**Who reads.** The migration identity. A secured column it may not read looks empty, so the loader proves each mapped secured source column through `SdkColumnReadPermissionSource`, as the writer does for targets (`SD/Bulk/BulkRecordWriter.cs:489-530`). Not proven = undecided. The profile read must use the Web API implementation (`SD/DataverseWebApiService.cs:2236-2300`): the SDK client the job registers throws (`SD/DataverseServiceClientImpl.cs:3207-3230`).
+
+**One version.** Stamp, level and mapping facts about one parent must carry the same row version, else undecided. One read should serve all three.
+
+**Finding the parent**
+
+| Row | Result |
+|---|---|
+| Pair filled, typed lookup empty | The pair decides, by record-type id |
+| Pair and typed lookup | The pair decides; row 2 already judges agreement |
+| One typed parent, no pair | That parent |
+| Several distinct parents, no pair | Nothing mapped; accepted and reported, as Repair |
+| Pair names a contact or organization | Nothing mapped; accepted and reported, as Repair (question F1) |
+| No parent | Nothing mapped |
+
+**Undecided against a definite "nothing"**
+
+- **Definite, row accepted, reported:** no source, several sources, no profile or rules, Restricted source into a row that is not Restricted, empty source value, misfit.
+- **Could not be told, row refused with `invariant.I-3.undecided`:** fact not loaded, source, profile or metadata unreadable, `IsSecured` unknown, versions differ, conferring columns missing.
+
+This is stricter than Repair, which writes nothing and can be asked again. Loaded rows are excluded from the Repair pass, so a silent gap would stay until Verify.
+
+## 4. Create and Update
+
+- **May be filled:** only a column absent from the source row and, on Update, `KnownEmpty` in the stored row (`INV/IRecordInvariantRegistry.cs:136-190`).
+- **Never overwritten:** the writer rejects the whole row if a derivation touches a supplied, stored, unread, owner or landing column (`BulkRecordWriter.cs:900-965`). The derivation therefore leaves such columns out itself: a bad rule costs one column, not the row.
+- **Unread stored target:** left out and reported.
+- **A blank in the file:** the writer drops blanks (:777), so the column counts as not supplied and may be filled. Repair does the same to a stored empty column.
+- **A person's later edit:** check 207 refuses the whole Update (`invariant.update.changed_since_load`), and the row version guards the send.
+- **Re-load:** same input, same result. A still-empty column may be filled if the parent has gained a value. A column filled earlier is not refreshed.
+- **A value a later check would refuse:** misfits, server-owned, app-only, search-index and supply-governed columns are filtered first. If a check still refuses, the row is refused with that check's code; the value is not dropped to make the row pass.
+- **Email marks on a document:** a mapped email column would make `EmailDocumentLinkCheck` (order 190) treat an ordinary document as an email and refuse it **(I)**. Leave those columns out and report them. This is a stated difference from Repair.
+
+## 5. The Secure-source barrier and the exemption
+
+1. **First barrier (4e):** `SecureSinglePathCheck`, order 275, refuses the row.
+2. **Second barrier (here):** the derivation gives nothing unless
+   - the owner answer is `Owned`, its parents equal the derived row's parents, and the source is one of them; and
+   - the moved gate allows the source on its own read: owner known and not the Secure team, secure flag an explicit "no" on a root. Unknown means no.
+3. If the answer says `Owned` and the gate says Secure, the check refuses the row.
+
+The migration identity being able to read a record is never evidence that its values may be copied.
+
+**The exemption.** `MappingSourceCallerMaskGuardTests.UnmaskedCallExemptions` (`tests/Spaarke.ArchTests`, :75-101) today names `RepairMappingAsync`, one use. The entry **moves** to `FilingParentMapping.Map`, `Uses = 1`; `KnownCallSites` stays 3 (:117). Its reason states:
+
+- filing-parent sources only, checked against the owner's parents;
+- access-model columns are neither read nor passed to the engine;
+- unknown metadata maps nothing;
+- Repair's gates are unchanged.
+
+New in the same guard: a caller pin (only `RepairMappingAsync` and the bulk judgment may call it, modelled on `ApplyCopyOverwrite_IsCalledOnlyByThePush`), with a must-fire test. uac-r2 agreed to one named member with one use. That it is the shared member, not a bulk-only one, needs their confirmation (U1).
+
+## 6. How later checks see mapped values
+
+The registry updates the working row after each derivation, then runs `DerivedKeyRefusal`, then the checks on the derived row (`RecordInvariantRegistry.cs:300-480`).
+
+| Could a mapped column change... | Stopped by |
+|---|---|
+| Filing | `WouldFileTheRow`; the engine refuses the pair (`CreateTimeFieldMapping.cs:64`); `RecordColumnSupply` makes filing lookups, pair and document links source-only (`INV/RecordColumnSupply.cs:46-79`) |
+| Core stamps | Source-or-stamp only (same file) |
+| Level | Access columns are inherited only (same file) and never mapped (`Repair.cs:1555`) |
+| Owner | Protected set and `DerivedKeyRefusal`; `OwnerJudgment.Use` also requires the answer's parents to equal the derived row's (`INV/OwnerJudgment.cs:168`) |
+| Record number, server-owned | Protected set and `DerivedKeyRefusal` |
+| Who gains access | Conferring columns are never mapped; the list arrives as a fact |
+
+- **Party rules:** a mapped contact or organization is seen by the checks, but the stamp derivation (260) has already run. Whether a mapped party could change its answer is not proven **(I)**. PR 2 must test it; if it can, party columns are left out.
+- **NEW-7 and NEW-8** are checks, so they see mapped values. PR 2 adds one test each.
+
+**Known difference.** `RecordColumnSupply` bars every derivation from document and communication `sprk_assignedtoexternal` / `sprk_assignedtointernal` and from document contact and organization links. Repair would fill them: the registry has no entry for either table (`MembershipOptions.cs:300-367`). Question U2.
+
+## 7. Tables and `ClosedToLoads`
+
+All six stay closed in this slice (`INV/RecordInvariants.cs:40`). `R1TableColumnPoliciesTests.RowsStillNeeded` (~:294-316) lists contract rows per table:
+
+| Table | Needed now | After 4d-4 |
+|---|---|---|
+| Contact | none | none |
+| Document | 3 | none |
+| Matter, project, event, communication | 3, 11 | 11 |
+
+So by that test contact and document have no row left. Still blocking:
+
+- **Every table:** fact loaders and a load stage (none exist in `Sprk.Onboarding.Job`); the writer passing loading identity, supplied columns and mapped creator (not set in `BulkRecordWriter.cs:839-890`); task 049's columns and app role; the migration role and field-security profiles (021); the pacing trial before a customer load.
+- **Document:** email and child documents remain row refusals.
+- **Matter, project, event, communication:** row 11.
+- **Organization:** not registered (Q-F5).
+
+## 8. Cost
+
+| Read | How often | Cache |
+|---|---|---|
+| Record types, profile, rules | Once per (source, target) pair per load | The load |
+| Source and target metadata | Once per table per load | The load |
+| Parent rows | One set read per source table per chunk, over distinct parents, shared with stamp and level | The chunk |
+| Owner answers | As 4e | As 4e: at most a minute, same call |
+| Per row | None | |
+
+One million rows at the default chunk of 500 (`BulkWriterOptions.cs:15-22`) is 2,000 chunks, so 2,000 to 6,000 parent reads for one to three source tables. That is arithmetic, not a measurement. Most of these reads already exist for stamp and level; this slice widens the column list. With no profile, nothing extra is read. Source values, level, owner and secure state are never kept beyond the chunk.
+
+## 9. Slices
+
+**PR 1, off master: the move.** Shared library plus BFF; no behaviour change.
+- Files: `FilingParentMapping.cs` and neighbours, `Repair.cs`, `MappingWriteGates.cs`, `Mapping.cs`, `FM/*`, `RecordTableRules.cs`, the guard.
+- Tests: existing Repair, create and push tests pass unedited; exemption moved; caller pin with must-fire; a `RequiredCalls` entry in `FieldSecuredSourceRuleGuardTests`.
+- Review: field-mapping-r1 and uac-r2. If too large, split it: gates and predicates first, then the member.
+
+**PR 2, off master: registry entry.** Shared library only.
+- Files: facts, judgment, derivation 290, check 320, entries in `RecordInvariants.cs`, any `RecordColumnSupply` change from U2, `DerivationServerOwnedColumnsSnapshotTests`, `RowsStillNeeded`.
+- `ClosedToLoads` unchanged, so nothing can load. uac-r2, two passes.
+
+**PR 3, project branch: loaders and writer tests.** The writer and job exist only there.
+- Files: the two loaders, the permission proof, the conferring list on the owner-answers response (`INV/OwnerAnswersContract.cs`), tests through `BulkRecordWriter`. The route is already on the project branch only and travels to master with it.
+
+**Later (061):** Verify compares each loaded row with a plan-only Repair; a non-empty plan fails the batch.
+
+**Tests by behaviour (PR 2 and 3)**
+
+- **Parity corpus:** the same row and parent through Repair and through the registry, same filled columns and values. Cases: Copy, Default, Concat and Template; option label into text; money; lookup; secured source column; access-model column; conferring column; blank; misfit; Restricted source into Standard and into Restricted rows; pair only; several parents; stamps supplied; party pair. The corpus names each accepted difference (section 6, email marks), so a new one fails.
+- **Barriers:** Secure source by flag and by owner; gate and answer disagreeing; unknown metadata; column read not proven; versions differing; fact missing.
+- **Update:** supplied, stored, unread and empty targets; a person's edit; the same load twice.
+- **Cost:** 1,000 rows under 10 parents make one source read per chunk.
+
+**Nothing new is needed** in packages, tables, columns, settings or services. The one contract addition is the conferring list. Without it the job, which cannot read the BFF's bound options, could fill an access-conferring column that an environment added.
+
+## 10. Open questions
+
+### Owner
+
+1. **Assigned people on loaded events.** Saving an event in Spaarke copies the matter's assigned people to it; Repair does not, so neither will a load.
+   - (a) Keep "same as Repair": the source file must hold them.
+   - (b) Have the load copy them, which grants access and needs a new uac-r2 ruling.
+   - **Recommend (a)**, and say so in the customer's mapping guide.
+2. **Read on mapped secured columns for the migration identity,** during the import window only.
+   - (a) Grant it for exactly the mapped columns.
+   - (b) Do not; rows whose rules need such a column are refused.
+   - **Recommend (a)**; the goal cannot be met otherwise.
+
+### uac-r2
+
+- **U1. Exemption on the shared member,** moved from Repair, one use, two pinned callers. Alternative: a second, bulk-only entry, which means a second engine call. **Recommend the move.**
+- **U2. Columns Repair fills and `RecordColumnSupply` bars** (section 6).
+  - (a) Name this derivation as their supplier, still subject to the bound conferring list.
+  - (b) Leave them out as a stated difference.
+  - **Recommend (a)** for parity. Until ruled, build (b), the closed choice. Under (b), Verify's plan-only Repair would report these rows, so 061 needs the same exception.
+- **U3. Conferring columns on the owner-answers response;** missing means undecided. **Recommend yes.**
+
+### field-mapping-r1
+
+- **F1. A pair naming a contact or organization.** Contract row 3 refuses it (`invariant.I-3.non_filing_source`); Repair maps nothing.
+  - (a) Map nothing and report. (b) Refuse the row.
+  - **Recommend (a)**, per D-ON-26, and correct the contract.
+- **F2. Undecided refuses the row,** where Repair only warns. **Recommend yes** (section 3).
+- **F3. Rules changing between validation and load.** Profiles have no version column (`SD/FieldMappingColumns.cs`).
+  - (a) Put a hash of the active rules in the validation report, which the approval already covers through its report hash; refuse the load if it differs. (b) Add a version column.
+  - **Recommend (a).**
+
+### Where notes and code disagree
+
+- The contract speaks of the profile "at the batch's mapping version". The batch's `sprk_mappingversion` is the version of the source-to-Spaarke mapping definition (task 032), a different thing from field-mapping profiles.
+- Contract §2.3 places mapping first; the code derives stamp (260) and level (280), and mapping must follow them.
+- "Five mapped tables": on this path matter and project never have a source.
+- `RecordInvariants.cs:36` says the owner answers have no route yet; 4e-2 added it on the project branch.
+- The Repair exemption's reason and the `AccessModelSourceColumns` header describe the rule as being about field-secured columns. The code excludes access-model columns secured or not, and copies other secured ones (`Repair.cs:1450-1455`).
+- That same reason says Repair has no production caller; `RC/RecordRepairPassJob.cs` calls it.
+- `DataverseServiceClientImpl` ~:4893 says its mapping stubs return null; the profile read throws (:3207-3230).
+
+### Not verified
+
+Live profiles; the labels Dataverse returns to the migration identity (they follow its language) **(I)**; AppendTo rights on every lookup table a rule can give (extends staging item A1) **(I)**; whether a mapped party changes the stamp answer **(I)**.
