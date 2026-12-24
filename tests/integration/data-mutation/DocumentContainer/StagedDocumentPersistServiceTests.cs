@@ -58,7 +58,7 @@ public class StagedDocumentPersistServiceTests
         var upload = rig.Uploads.Should().ContainSingle().Subject;
         upload.Drive.Should().Be(Relocation.CustomerA1Container, "the plain matter's own business unit stamps that container");
         upload.Name.Should().Be(StagedSaveRig.FileName);
-        upload.Conflict.Should().Be(ConflictBehavior.Fail, "an upload never replaces a same-named file");
+        upload.Conflict.Should().Be(ConflictBehavior.Rename, "an upload never replaces a same-named file and never drops this one");
         upload.Bytes.Should().Equal(StagedSaveRig.Bytes);
 
         var (table, created, fields) = rig.AppOnlyCreates.Should().ContainSingle().Subject;
@@ -86,6 +86,23 @@ public class StagedDocumentPersistServiceTests
         profile.CorrelationId.Should().Be(StagedSaveRig.Correlation);
         profile.Payload!.RootElement.GetProperty("Source").GetString().Should().Be(StagedDocumentPersistService.ProfileSource);
         rig.Deletes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SaveAsync_WhenAnotherRecordsFileHasTheName_SavesUnderTheFreeName_AndTheDocumentKeepsTheUsersName()
+    {
+        const string stored = "stored under a free name 1.pdf";
+        var rig = new StagedSaveRig { StoredName = stored };
+
+        var result = await rig.SaveAsync(rig.Request());
+
+        result.Saved.Should().BeTrue(result.WarningCode);
+        rig.Uploads.Should().ContainSingle().Which.Name.Should().Be(StagedSaveRig.FileName);
+        var fields = rig.AppOnlyCreates.Should().ContainSingle().Subject.Fields;
+        fields["sprk_documentname"]!.ToString().Should().Be(StagedSaveRig.FileName, "the name the user knows the file by");
+        fields["sprk_filename"]!.ToString().Should().Be(stored, "the name of the stored file");
+        rig.World.Updates.Should().ContainSingle(u => u.Id == result.DocumentId).Which.Fields["sprk_graphitemid"].Should().Be(StagedSaveRig.UploadedItem);
+        rig.FileDeletes.Should().BeEmpty();
     }
 
     [Fact]
@@ -381,9 +398,10 @@ internal sealed class StagedSaveRig
                 content.CopyTo(copy);
                 Uploads.Add((drive, name, conflict, copy.ToArray()));
                 // The BFF identity uploaded it (app-only): Graph names the application, not the caller.
-                World.Items[(drive, UploadedItem)] = new SpeItemCreator(name, null, Relocation.BffApplication, copy.Length);
+                var storedName = StoredName ?? name;
+                World.Items[(drive, UploadedItem)] = new SpeItemCreator(storedName, null, Relocation.BffApplication, copy.Length);
                 return Task.FromResult<FileHandleDto?>(new FileHandleDto(
-                    UploadedItem, name, null, copy.Length, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, null, false, null, drive));
+                    UploadedItem, storedName, null, copy.Length, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, null, false, null, drive));
             });
         Relocation_.Spe.Setup(s => s.DeleteFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string drive, string item, CancellationToken _) =>
@@ -455,6 +473,9 @@ internal sealed class StagedSaveRig
     public ListLogger Log { get; } = new();
 
     public Exception? UploadFault { get; init; }
+
+    /// <summary>The free name the store picks when the asked one is taken; null stores the file under the asked name.</summary>
+    public string? StoredName { get; init; }
 
     public Exception? DeleteFault { get; init; }
 

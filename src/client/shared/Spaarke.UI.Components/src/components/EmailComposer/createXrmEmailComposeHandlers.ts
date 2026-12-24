@@ -378,7 +378,8 @@ export function createXrmEmailComposeHandlers(options?: {
           // uploaded the file, and that the file is in the row's derived container — and stamps the pointer,
           // `sprk_hasfile` and `sprk_filepath` itself.
           const payload: Record<string, unknown> = {
-            sprk_documentname: meta.name,
+            // The user's own name; the file itself may be stored under another free name (GitHub #4623).
+            sprk_documentname: meta.requestedName ?? meta.name,
             sprk_filename: meta.name,
             sprk_filesize: meta.size,
           };

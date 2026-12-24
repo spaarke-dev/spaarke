@@ -48,8 +48,7 @@ namespace Sprk.Bff.Api.Services.Documents;
 /// code from <see cref="StagedDocumentSaveCodes"/>. A row whose file could not be attached is deleted again AS THE CALLER, best
 /// effort, as the wizard's <c>_deleteUnattachedDocument</c> does (<c>Xrm.WebApi.deleteRecord</c>). Unlike the wizard, the file this
 /// call uploaded is removed again too when no document keeps it (app-only, best effort; it is the item this call created under
-/// <c>conflictBehavior=fail</c>, so it is never another person's file): a file left behind would make every retry of the same save
-/// fail with <see cref="StagedDocumentSaveCodes.FileNameTaken"/>. An index or profile job that is not queued keeps the saved
+/// <c>conflictBehavior=rename</c>, so it is never another person's file): a file left behind would belong to no document. An index or profile job that is not queued keeps the saved
 /// document and reports a warning (the index enqueue also bells the uploader, as the attach route does).</para>
 /// <para><b>Cancellation.</b> Once the upload has stored the file, the call's cancellation no longer applies: the attribution, the
 /// row, the attach, the cleanups and the queueing run to a defined outcome, each bounded by its own client's timeout. A cancelled
@@ -153,8 +152,8 @@ internal sealed class StagedDocumentPersistService
             return Refuse(StagedDocumentSaveCodes.InvalidRequest, request);
         }
 
-        // The one name the file is stored, and the row named, under (the flat-upload-path rule: a validated single segment, so this
-        // only trims).
+        // The name the row carries and the file is stored under (the flat-upload-path rule: a validated single segment, so this only
+        // trims). When another file already holds it, the store picks a free name; the row keeps this one and records the stored one.
         var uploadPath = SpeUploadPath.SanitizeFileName(request.FileName);
 
         // 1. The record route's decision on the target record, as the caller: no Read is the uniform not-found (another tenant's
@@ -186,7 +185,7 @@ internal sealed class StagedDocumentPersistService
         var itemId = upload.ItemId!;
 
         // 3. The sprk_document row, through the ONE server create with the child-records route's request shape.
-        var documentId = await CreateDocumentRowAsync(request, target, uploadPath, http, callerOid, settled).ConfigureAwait(false);
+        var documentId = await CreateDocumentRowAsync(request, target, uploadPath, upload.StoredName!, http, callerOid, settled).ConfigureAwait(false);
         if (documentId.Failure is { } createFailure)
         {
             await DeleteUploadAsync(driveId, itemId, request.CorrelationId).ConfigureAwait(false);
@@ -251,8 +250,8 @@ internal sealed class StagedDocumentPersistService
 
     /// <summary>
     /// The index of the first file that would be stored under the same name as an earlier one of the set (as the save names it:
-    /// <see cref="SpeUploadPath.SanitizeFileName"/>; SharePoint ignores case), or -1. The second save would fail with
-    /// <see cref="StagedDocumentSaveCodes.FileNameTaken"/>.
+    /// <see cref="SpeUploadPath.SanitizeFileName"/>; SharePoint ignores case), or -1. Two documents of one save with the same
+    /// name could not be told apart on the record.
     /// </summary>
     internal static int FirstRepeatedName(IReadOnlyList<string> fileNames)
     {
@@ -268,7 +267,7 @@ internal sealed class StagedDocumentPersistService
         return -1;
     }
 
-    private async Task<(string? DriveId, string? ItemId, string? Failure)> UploadAsync(
+    private async Task<(string? DriveId, string? ItemId, string? StoredName, string? Failure)> UploadAsync(
         StagedDocumentSaveRequest request, string table, string uploadPath, string callerOid, CancellationToken ct)
     {
         ContainerDecision decision;
@@ -280,18 +279,18 @@ internal sealed class StagedDocumentPersistService
         catch (SdapProblemException refused)
         {
             // The resolver's refusals are the contract (secure_record_container_missing, ...): its code is the warning.
-            return (null, null, refused.Code);
+            return (null, null, null, refused.Code);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning("[STAGED-DOC-SAVE] the record's container could not be resolved ({ExceptionType}). CorrelationId: {CorrelationId}",
                 ex.GetType().Name, request.CorrelationId);
-            return (null, null, StagedDocumentSaveCodes.ContainerUnresolved);
+            return (null, null, null, StagedDocumentSaveCodes.ContainerUnresolved);
         }
 
         if (decision.Outcome == ContainerDecisionOutcome.Unresolved || decision.ContainerId is null)
         {
-            return (null, null, StagedDocumentSaveCodes.ContainerUnresolved);
+            return (null, null, null, StagedDocumentSaveCodes.ContainerUnresolved);
         }
 
         string driveId;
@@ -301,14 +300,16 @@ internal sealed class StagedDocumentPersistService
             driveId = await GraphCallScope.Run(
                 () => _spe.ResolveDriveIdAsync(decision.ContainerId, ct), "staged.driveid.resolve").ConfigureAwait(false);
 
-            // APP-ONLY, as the OBO route after its record decision; never replaces a same-named file (the wizard omits
-            // conflictBehavior, so the route applies `fail`).
+            // APP-ONLY, as the OBO route after its record decision; never replaces a same-named file: records of a
+            // business unit share one flat container, so the name may belong to ANOTHER record's file. Both are kept (GitHub #4623).
+            // Known limit: when Graph stores the file but answers 5xx, the client's own re-send stores a second copy under a free name and the
+            // first belongs to no document. The user's file is still saved, which a refusal of the re-send would not do.
             // The draft's own buffer, not a copy (up to 10 MB per file).
             using var content = MemoryMarshal.TryGetArray(request.Content, out var buffer)
                 ? new MemoryStream(buffer.Array!, buffer.Offset, buffer.Count, writable: false)
                 : new MemoryStream(request.Content.ToArray(), writable: false);
             item = await GraphCallScope.Run(
-                () => _spe.UploadSmallAsync(driveId, uploadPath, content, ConflictBehavior.Fail, ct), "staged.upload.small")
+                () => _spe.UploadSmallAsync(driveId, uploadPath, content, ConflictBehavior.Rename, ct), "staged.upload.small")
                 .ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -316,14 +317,14 @@ internal sealed class StagedDocumentPersistService
             // Type and status only: a name collision's message names the file (UploadSessionManager).
             _logger.LogWarning("[STAGED-DOC-SAVE] upload failed ({ExceptionType}, {Status}). CorrelationId: {CorrelationId}",
                 ex.GetType().Name, (ex as SpaarkeStorageException)?.StatusCode, request.CorrelationId);
-            return (null, null, (ex as SpaarkeStorageException)?.StatusCode == StatusCodes.Status409Conflict
+            return (null, null, null, (ex as SpaarkeStorageException)?.StatusCode == StatusCodes.Status409Conflict
                 ? StagedDocumentSaveCodes.FileNameTaken
                 : StagedDocumentSaveCodes.UploadFailed);
         }
 
         if (item is null || string.IsNullOrWhiteSpace(item.Id))
         {
-            return (null, null, StagedDocumentSaveCodes.UploadFailed);
+            return (null, null, null, StagedDocumentSaveCodes.UploadFailed);
         }
 
         // The upload is app-only, so Graph records the APPLICATION as its creator: record who it was for, so the attach accepts it
@@ -338,10 +339,10 @@ internal sealed class StagedDocumentPersistService
             _logger.LogError("[STAGED-DOC-SAVE] upload attribution could not be recorded ({ExceptionType}); removing the upload. "
                 + "CorrelationId: {CorrelationId}", ex.GetType().Name, request.CorrelationId);
             await DeleteUploadAsync(driveId, item.Id, request.CorrelationId).ConfigureAwait(false);
-            return (null, null, StagedDocumentSaveCodes.AttributionUnavailable);
+            return (null, null, null, StagedDocumentSaveCodes.AttributionUnavailable);
         }
 
-        return (driveId, item.Id, null);
+        return (driveId, item.Id, string.IsNullOrWhiteSpace(item.Name) ? uploadPath : item.Name, null);
     }
 
     /// <summary>
@@ -367,15 +368,15 @@ internal sealed class StagedDocumentPersistService
     }
 
     private async Task<(Guid? Id, string? Failure)> CreateDocumentRowAsync(
-        StagedDocumentSaveRequest request, (string EntitySet, string DocumentNavigation) target, string uploadPath, HttpContext http,
+        StagedDocumentSaveRequest request, (string EntitySet, string DocumentNavigation) target, string uploadPath, string storedName, HttpContext http,
         string callerOid, CancellationToken ct)
     {
-        // The wizard's body (EntityCreationService._createAndAttachDocument): the name, the file name and size, and the parent bind.
+        // The wizard's body (EntityCreationService._createAndAttachDocument): the user's name, the stored file name and size, and the parent bind.
         // No pointer: the attach writes it.
         var body = JsonSerializer.SerializeToElement(new Dictionary<string, object?>
         {
             ["sprk_documentname"] = uploadPath,
-            ["sprk_filename"] = uploadPath,
+            ["sprk_filename"] = storedName,
             ["sprk_filesize"] = request.Content.Length,
             [$"{target.DocumentNavigation}@odata.bind"] = $"/{target.EntitySet}({request.RecordId:D})",
         });
@@ -556,7 +557,7 @@ internal static class StagedDocumentSaveCodes
     /// <summary>The record's container could not be derived (no business-unit container, or the derivation faulted).</summary>
     internal const string ContainerUnresolved = "staged_document.container_unresolved";
 
-    /// <summary>A file with the same name is already in the record's container (an upload never replaces one).</summary>
+    /// <summary>The store refused the name although the upload asks it to pick a free one (an upload never replaces a file).</summary>
     internal const string FileNameTaken = "staged_document.file_name_taken";
 
     /// <summary>The upload to SharePoint Embedded failed.</summary>
