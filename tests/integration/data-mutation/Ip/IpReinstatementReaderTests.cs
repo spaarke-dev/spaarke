@@ -171,6 +171,35 @@ public sealed class IpReinstatementReaderTests
         _queried.Should().Equal("sprk_decisionrecord");
     }
 
+    /// <summary>A person's text in another decision may name the fact, quoted or not: that decision stays another decision, whatever is wrong with it.</summary>
+    [Theory]
+    [InlineData("See reinstatedOn in the earlier record.")]
+    [InlineData("The record says \"reinstatedOn\": \"2026-12-01\".")]
+    public async Task AnotherDecisionWhoseTextNamesTheFact_HasNoEffect(string text)
+    {
+        var latest = Add(4, "2026-12-01", "2026-12-02", "1");
+        _records.Add(ChangedForAPerson(OtherDecision(Right, "ip-close-abandoned", new { rightId = Right, closedReason = "ABANDONED", comment = text })));
+
+        (await ReadAsync()).Should().BeOfType<IpLastingReinstatement.Found>().Which.Should().Match<IpLastingReinstatement.Found>(
+            f => f.RecordId == latest.Id && f.OlderNotTrusted.Count == 0);
+    }
+
+    /// <summary>Two reinstatements of one date: the record created last counts, although its id sorts first.</summary>
+    [Fact]
+    public async Task OfTwoReinstatementsOfOneDate_TheOneCreatedLastCounts_NotTheOneWithTheHigherId()
+    {
+        var byId = new[] { "1", "2" }.OrderBy(version => Record(Facts(Right, 5, version: version)).Id).ToArray();
+        var last = Add(9, "2026-12-10", "2026-12-12", byId[0]);
+        var first = Add(4, "2026-12-10", "2026-12-11", byId[1]);
+        last.Id.CompareTo(first.Id).Should().BeNegative("the test's premise");
+
+        for (var order = 0; order < 2; order++, _records.Reverse())
+        {
+            var found = (await ReadAsync()).Should().BeOfType<IpLastingReinstatement.Found>().Subject;
+            (found.RecordId, found.Facts.Answers.LapsedPeriod).Should().Be((last.Id, 9));
+        }
+    }
+
     /// <summary>The latest date of the office's decision; with the same date, the record created last. The order of the rows says nothing.</summary>
     [Theory]
     [InlineData("2026-12-01", "2026-12-20", "2026-12-10", "2026-12-11")] // the later decision was recorded first

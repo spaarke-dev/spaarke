@@ -8,12 +8,14 @@ using Spaarke.Dataverse.Ip.Registration;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
+using static Sprk.Bff.Api.Api.Rules.RulesEndpoints;
 
 namespace Sprk.Bff.Api.Api.Ip;
 
 /// <summary>
 /// spaarke-ip-module-r1 task 028 (FR-13, FR-19 step 3, FR-25): the read routes the IP create wizard and the family wizard fill their
-/// pickers from, under <c>/api/ip/lookups</c> (ADR-001), behind authorization on the group (ADR-008; root CLAUDE.md §9).
+/// pickers from, under <c>/api/ip/lookups</c> (ADR-001), behind authorization on the group (ADR-008; root CLAUDE.md §9),
+/// for internal users only.
 /// </summary>
 /// <remarks>
 /// <para><b>Routes (all GET).</b> <c>offices?ipType=</c>: the offices where at least one filing type of that IP type is valid
@@ -31,8 +33,8 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// applies the caller's table privileges and row access: a parent candidate or an inventor the caller cannot read is not in the list.
 /// <c>allowed-parents</c> additionally runs the family-scoped record filter (<see cref="RecordRouteAccessAuthorizationFilterExtensions"/>,
 /// operation <c>read</c>, entity set <c>sprk_ipfamilies</c>): a caller who cannot read the family, and a family that does not exist, are the
-/// same 403 before the handler runs. The routes are in the authenticated internal group only: the external collaboration scheme is not
-/// accepted here, and an IP family is a secure root no external grant can name (<c>SecureChildLineage.NonGrantRoots</c>), so the external
+/// same 403 before the handler runs. The group is for internal users only (<see cref="RequireInternalCallerAsync"/>, 403 before any
+/// lookup, as on every group under <c>/api/ip</c>): the external collaboration scheme is not accepted here, and an IP family is a secure root no external grant can name (<c>SecureChildLineage.NonGrantRoots</c>), so the external
 /// plane never reaches IP.</para>
 /// <para><b>Fail closed (ADR-002).</b> A read that fails keeps the caller's own status (403, 404, 429) or is 503; a list that is too long
 /// to read in one page, or a reference row the rules cannot parse, is 500 <see cref="IpErrorCodes.CheckFailed"/>, never a shorter list
@@ -90,7 +92,8 @@ public static class IpLookupEndpoints
         var group = app.MapGroup("/api/ip/lookups")
             .WithTags("IP")
             .RequireRateLimiting("dataverse-query")
-            .RequireAuthorization();
+            .RequireAuthorization()
+            .AddEndpointFilter(RequireInternalCallerAsync);
 
         group.MapGet("/offices", OfficesAsync)
             .WithName("GetIpLookupOffices")

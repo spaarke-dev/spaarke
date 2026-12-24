@@ -4,12 +4,14 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
+using static Sprk.Bff.Api.Api.Rules.RulesEndpoints;
 
 namespace Sprk.Bff.Api.Api.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27): the IP administrator routes, <c>/api/ip/admin</c>, its own route group (ADR-001) behind authorization AND the IP Administrator role (<see cref="IpAdministratorAuthorizationFilter"/>, ADR-008). A
-/// caller without the role is 403, an unauthenticated call is 401. What an administrator may change is decided in
+/// spaarke-ip-module-r1 task 027 (FR-04, FR-15, FR-27): the IP administrator routes, <c>/api/ip/admin</c>, its own route group (ADR-001) behind authorization, for internal users only
+/// (<see cref="RequireInternalCallerAsync"/>, as every group under <c>/api/ip</c>), AND the IP Administrator role (<see cref="IpAdministratorAuthorizationFilter"/>, ADR-008). An external caller and a
+/// caller without the role are 403, an unauthenticated call is 401. What an administrator may change is decided in
 /// <see cref="IpAdminService"/>.
 /// </summary>
 /// <remarks>
@@ -24,13 +26,14 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// </remarks>
 public static class IpAdminEndpoints
 {
-    /// <summary>Maps the administrator routes: their own group, <c>/api/ip/admin</c>, authorized, rate limited and behind the IP Administrator role.</summary>
+    /// <summary>Maps the administrator routes: their own group, <c>/api/ip/admin</c>, authorized, rate limited, for internal users only and behind the IP Administrator role.</summary>
     public static void MapIpAdminEndpoints(this WebApplication app)
     {
         var admin = app.MapGroup("/api/ip/admin")
             .WithTags("IP administration")
             .RequireRateLimiting("dataverse-query")
             .RequireAuthorization()
+            .AddEndpointFilter(RequireInternalCallerAsync)
             .AddIpAdministratorAuthorizationFilter();
 
         admin.MapPatch("/filing-types/{id:guid}", ChangeFilingTypeAsync)

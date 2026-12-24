@@ -19,6 +19,7 @@ using Microsoft.Xrm.Sdk.Messages;
 using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api;
+using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
@@ -39,6 +40,7 @@ namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 /// <c>POST /api/v1/child-records/{table}</c>; the typed key-field change is <c>PATCH /api/ip/{table}/{id}/key-fields</c>. Both
 /// require authentication (ADR-008, CLAUDE.md §9); an IP refusal is ProblemDetails with its <c>ip_</c> code as
 /// <c>errorCode</c> and <c>reasonCode</c> (the shared refusal map, so the code a client matches is the one the fixtures name).
+/// Every <c>/api/ip</c> route is for internal users only: any other caller is 403 before anything is read.
 /// </summary>
 /// <remarks><see cref="CustomWebAppFactory"/>'s fake handler authenticates on any <c>Authorization</c> header and answers 401
 /// without one, so the unauthenticated cases need no other fixture.</remarks>
@@ -148,6 +150,72 @@ public class IpEndpointsContractTests
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    // ── Internal users only ─────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>One complete request for each route of the group, so that an internal caller's reads the record it names.</summary>
+    private static readonly (string Method, string Path, object? Body)[] GroupRequests =
+    [
+        ("PATCH", $"/api/ip/sprk_ipright/{Right:D}/key-fields", new { sprk_applicationnumber = "17/123,456" }),
+        ("PATCH", $"/api/ip/sprk_ipinventorlink/{Right:D}/party", new { sprk_sortorder = 1 }),
+        ("DELETE", $"/api/ip/iprightlinks/{Right:D}", null),
+        ("PATCH", $"/api/ip/rights/{Right:D}/stage", new { sprk_stageid = Right }),
+        ("PATCH", $"/api/ip/rights/{Right:D}/base-date", new { sprk_filingdate = "2020-12-01" }),
+        ("GET", $"/api/ip/rights/{Right:D}/reinstatement?reinstatedOn=2020-12-01", null),
+        ("POST", $"/api/ip/rights/{Right:D}/reinstate",
+            new { stageId = Right, reinstatedOn = "2020-12-01", fee = "NOT_APPLICABLE", shownLapsedPeriod = (int?)null, rowVersion = "7" }),
+    ];
+
+    private async Task<HttpResponseMessage> SendAsync((string Method, string Path, object? Body) request)
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
+        return await client.SendAsync(new HttpRequestMessage(new HttpMethod(request.Method), request.Path)
+        {
+            Content = request.Body is null ? null : JsonContent.Create(request.Body),
+        });
+    }
+
+    [Theory]
+    [InlineData("contact")]
+    [InlineData("flagged external")]
+    [InlineData("not known")]
+    public async Task EveryRouteOfTheGroup_ForACallerWhoIsNotAnInternalUser_Returns403_AndNothingIsReadOrWritten(string caller)
+    {
+        var dataverse = new Mock<IDataverseUserClient>(MockBehavior.Strict);
+        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        _factory.CallerSlot.Set(dataverse.Object);
+        _factory.AppSlot.Set(application.Object);
+        CallerIs(caller);
+
+        foreach (var request in GroupRequests)
+        {
+            var response = await SendAsync(request);
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, request.Path);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            body.RootElement.GetProperty("reasonCode").GetString().Should().Be(
+                caller == "not known" ? Sprk.Bff.Api.Api.Filters.FinanceAuthorizationFilter.SystemFailureReasonCode : RulesEndpoints.InternalCallersOnlyReasonCode, request.Path);
+        }
+
+        dataverse.Invocations.Should().BeEmpty();
+        application.Invocations.Should().BeEmpty();
+    }
+
+    /// <summary>The control: each of the same requests, from an internal user, reads the record it names as that user.</summary>
+    [Fact]
+    public async Task EveryRouteOfTheGroup_ForAnInternalUser_ReachesTheReadOfItsRecord()
+    {
+        var asked = new IpKeyFieldChangeTests.ScriptedCaller();
+        asked.Denied.UnionWith([$"sprk_iprights({Right:D})", $"sprk_iprightlinks({Right:D})", $"sprk_ipinventorlinks({Right:D})"]);
+        _factory.CallerSlot.Set(asked);
+
+        foreach (var request in GroupRequests)
+        {
+            asked.Reads.Clear();
+            (await SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.NotFound, request.Path);
+            asked.Reads.Should().ContainSingle(request.Path);
+        }
+    }
+
     // ── Task 025: the one BFF delete of an IP link ────────────────────────────────────────────────────────────
 
     [Fact]
@@ -209,46 +277,6 @@ public class IpEndpointsContractTests
 
         (await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement?reinstatedOn=2026-12-01")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new { stageId = Guid.NewGuid() })).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-    }
-
-    /// <summary>Both routes are for internal users. No Dataverse slot is set, so a read or a write would be a 500; the requests are complete, so an
-    /// internal caller's would read.</summary>
-    [Theory]
-    [InlineData("contact")]
-    [InlineData("flagged external")]
-    [InlineData("not known")]
-    public async Task Reinstatement_ForACallerWhoIsNotAnInternalUser_Returns403_OnBothRoutes_AndNothingIsReadOrWritten(string caller)
-    {
-        var client = _factory.CreateClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "test-token");
-        var dataverse = new Mock<IDataverseUserClient>(MockBehavior.Strict);
-        var application = new Mock<IGenericEntityService>(MockBehavior.Strict);
-        _factory.CallerSlot.Set(dataverse.Object);
-        _factory.AppSlot.Set(application.Object);
-        CallerIs(caller);
-
-        async Task<(HttpStatusCode Preview, HttpStatusCode Reinstate)> Send() => (
-            (await client.GetAsync($"/api/ip/rights/{Right:D}/reinstatement?reinstatedOn=2020-12-01")).StatusCode,
-            (await client.PostAsJsonAsync($"/api/ip/rights/{Right:D}/reinstate", new
-            {
-                stageId = Guid.NewGuid(),
-                reinstatedOn = "2020-12-01",
-                fee = "NOT_APPLICABLE",
-                shownLapsedPeriod = (int?)null,
-                rowVersion = "7",
-            })).StatusCode);
-
-        (await Send()).Should().Be((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden));
-        dataverse.Invocations.Should().BeEmpty();
-        application.Invocations.Should().BeEmpty();
-
-        // The control: the same requests from an internal user reach the caller's read of the right, on both routes.
-        CallerIs("internal");
-        var asked = new IpKeyFieldChangeTests.ScriptedCaller();
-        asked.Denied.Add($"sprk_iprights({Right:D})");
-        _factory.CallerSlot.Set(asked);
-        (await Send()).Should().Be((HttpStatusCode.NotFound, HttpStatusCode.NotFound));
-        asked.Reads.Should().HaveCount(2);
     }
 
     [Theory]

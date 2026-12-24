@@ -669,7 +669,9 @@ public partial class RouteAuthorizationGuardTests
 
         // ---- IP module: added by spaarke-ip-module-r1 task 021 (owner 2026-12-08, E1) ----
         new GovernedFile("Api/Ip/IpEndpoints.cs", Scope.RouteLevelGate,
-            "PATCH /api/ip/{table}/{id:guid}/key-fields -- the typed change of an IP right's or family's key fields. The decision is in "
+            "The /api/ip group: internal users only on the whole group (the shared AddEndpointFilter(RequireInternalCallerAsync): a contact, a flagged or unresolvable caller or a lookup fault is 403 "
+            + "before anything is read; RouteAuthorizationGuardTests.Ip, IpEndpointsContractTests). "
+            + "PATCH /api/ip/{table}/{id:guid}/key-fields -- the typed change of an IP right's or family's key fields. The decision is in "
             + "the handler, AS THE CALLER (IDataverseUserClient): the row is read as the caller (unreadable and missing: one 404), the "
             + "records the change names are read as the caller, and the one write is the caller's own version-conditional PATCH, so "
             + "Dataverse applies their Write, Append and AppendTo. IP records are created through the child-records route. "
@@ -677,8 +679,7 @@ public partial class RouteAuthorizationGuardTests
             + "the link, its right and the right's links are read AS THE CALLER, the required-link rule runs, and the delete is the caller's own. "
             + "Task 023 adds PATCH /api/ip/rights/{id:guid}/stage (the typed stage change) to the same group, decided the same way (see its HandlerDecision). "
             + "Task 035 adds PATCH /api/ip/{table}/{id:guid}/party (the typed change of an inventor link's or ownership row's rule columns), decided the same way. "
-            + "Task 064 adds GET /api/ip/rights/{id:guid}/reinstatement and POST /api/ip/rights/{id:guid}/reinstate (the reinstatement of a lapsed right and its preview), internal users only (the shared "
-            + "AddEndpointFilter(RequireInternalCallerAsync): a contact, a flagged or unresolvable caller or a lookup fault is 403 before anything is read; IpEndpointsContractTests), then decided the same way. "
+            + "Task 064 adds GET /api/ip/rights/{id:guid}/reinstatement and POST /api/ip/rights/{id:guid}/reinstate (the reinstatement of a lapsed right and its preview), decided the same way. "
             + "B4 adds PATCH /api/ip/rights/{id:guid}/base-date (the typed change of a right's two base dates): read as the caller, Write checked as the caller, "
             + "written by the application (see its HandlerDecision)."),
 
@@ -686,13 +687,14 @@ public partial class RouteAuthorizationGuardTests
         new GovernedFile("Api/Ip/IpAdminEndpoints.cs", Scope.RouteLevelGate,
             "The IP administrator routes under /api/ip/admin (their own group, mapped from MapIpEndpoints): PATCH /filing-types/{id:guid} (a firm's name, hidden flag and suffix only; "
             + "any other column is ip_reference_row_protected before a read), GET and PUT /numbering (the family pattern and scope, validated by IpNumberPattern.Parse), "
-            + "POST /families/{id:guid}/renumber and POST /rights/{id:guid}/renumber (audited, old number kept as an alias). The whole group sits behind "
-            + "AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration, assigned to the caller directly; one uniform 403)."),
+            + "POST /families/{id:guid}/renumber and POST /rights/{id:guid}/renumber (audited, old number kept as an alias). The whole group is for internal users only "
+            + "(the shared AddEndpointFilter(RequireInternalCallerAsync), first) and sits behind AddIpAdministratorAuthorizationFilter (the IP Administrator role, named in configuration, assigned to the caller directly; one uniform 403)."),
 
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (FR-13, FR-25) ----
         new GovernedFile("Api/Ip/IpLookupEndpoints.cs", Scope.RouteLevelGate,
             "GET /api/ip/lookups/{offices,filing-types,allowed-parents} and POST /api/ip/lookups/inventor-matches (POST so the inventor name is never in a URL) -- the pickers' read routes, in their own authorized, "
-            + "rate-limited /api/ip/lookups group (the internal scheme only: the external collaboration scheme is not accepted). offices, filing-types and "
+            + "rate-limited /api/ip/lookups group (the internal scheme only: the external collaboration scheme is not accepted), internal users only on the whole group "
+            + "(the shared AddEndpointFilter(RequireInternalCallerAsync), 403 before any lookup). offices, filing-types and "
             + "inventor-matches decide in the handler, AS THE CALLER (IDataverseUserClient): every list is the caller's own read, so Dataverse applies "
             + "their table privileges and row access (HandlerDecisions). allowed-parents carries the credited AddRecordRouteAccessAuthorizationFilter "
             + "(read on the family named in the query, one 403 for a denied and an unknown family) and then reads the family's rights as the caller."),
@@ -700,14 +702,16 @@ public partial class RouteAuthorizationGuardTests
         // ---- IP family wizard: added by spaarke-ip-module-r1 task 036 (FR-19, NFR-02) ----
         new GovernedFile("Api/Ip/IpFamilyWizardEndpoints.cs", Scope.RouteLevelGate,
             "POST /api/ip/family-wizard/preview and POST /api/ip/family-wizard/commit (POST so member facts are never in a URL), in their own authorized, rate-limited "
-            + "/api/ip/family-wizard group mapped from MapIpEndpoints. Both carry the credited AddRecordRouteAccessAuthorizationFilter (read on the basis right's FAMILY, "
+            + "/api/ip/family-wizard group mapped from MapIpEndpoints, internal users only on the whole group (the shared AddEndpointFilter(RequireInternalCallerAsync), "
+            + "403 before the body is judged). Both carry the credited AddRecordRouteAccessAuthorizationFilter (read on the basis right's FAMILY, "
             + "the family read off the basis right AS THE CALLER; a right the caller cannot read, an unknown right and a denied family are one 403), after a shape-only "
             + "filter. The preview then reads everything as the caller (IpFamilyWizardService) and writes nothing; the commit (task 037b b2b) "
             + "then runs IpWizardCallerGate fresh as the caller (Write on the family, Read+AppendTo on the basis, Create, AppendTo on the matter, "
             + "eligibility, wall, approvers) and binds the run before any write; every refusal is the gate's one 403."),
         // ---- IP fact read model: added by spaarke-ip-module-r1 task 061 (FR-21, FR-23) ----
         new GovernedFile("Api/Ip/IpFactEndpoints.cs", Scope.RouteLevelGate,
-            "GET /api/ip/rights/{id:guid}/facts, in its own authorized, rate-limited /api/ip/rights group mapped from MapIpEndpoints. It carries the credited "
+            "GET /api/ip/rights/{id:guid}/facts, in its own authorized, rate-limited /api/ip/rights group mapped from MapIpEndpoints, internal users only on the whole group "
+            + "(the shared AddEndpointFilter(RequireInternalCallerAsync): 403, whatever the right). The route carries the credited "
             + "AddRecordRouteAccessAuthorizationFilter in its fixed-entity-set form (read on sprk_iprights, route key id, as the caller): a right the caller cannot read, an id that names no right "
             + "and a probe fault are one uniform 404 (ProblemDetailsHelper.UniformRecordNotFound). The handler requires the filter's published answer for this right "
             + "(TryGetAuthorizedRights; none, or no Read, is the same 404), then reads the right as the application through IpFactSource (the engine port IIpFactSource's one adapter), "
@@ -1859,8 +1863,9 @@ public partial class RouteAuthorizationGuardTests
         // spaarke-rules-engine-r1 task 422 (uac-r2 K1) and task 409a (uac-r2 409a Q4: the closure routes attach the SAME filter, so the row and its pin
         // moved here from a copied RequireInternalCloserAsync): the held-change accept and closure routes admit internal users only. An identity precondition by
         // design (never a record); the accept route's per-record decisions are its two credited AddRecordRouteAccessAuthorizationFilter calls, the
-        // close route's its one, and the bulk close's its handler's (HandlerDecisions). spaarke-ip-module-r1 task 064: the two reinstatement routes of
-        // Api/Ip/IpEndpoints.cs attach it too; their per-record decisions are their handlers' (HandlerDecisions).
+        // close route's its one, and the bulk close's its handler's (HandlerDecisions). spaarke-ip-module-r1: every /api/ip group attaches it
+        // too (the five endpoint files of Api/Ip, held by RouteAuthorizationGuardTests.Ip); a route's own decision stays its credited filter's, its
+        // administrator gate's or its handler's (HandlerDecisions).
         new NonDecidingAttachment("AddEndpointFilter(RequireInternalCallerAsync)", "Api/Rules/RulesFieldOutcomesEndpoints.cs", "-",
             "An identity precondition by design: CallerExternality.ClassifyCallerAsync refuses a contact, a flagged sprk_isexternal or an "
             + "unresolvable caller (and a lookup fault) with 403, and passes an internal user to next; it names no record.",
@@ -1954,7 +1959,7 @@ public partial class RouteAuthorizationGuardTests
             + "ChildRecordEndpoints.FilingShapeProblem, no I/O), before the route's RecordRouteAccessAuthorizationFilter(\"write\")."),
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 ----
         new NotAuthorizationForm("AddEndpointFilter(ValidateParentLookupAsync)",
-            "Task 028: GET /api/ip/lookups/allowed-parents request SHAPE only (IpLookupEndpoints.cs:398-407, no I/O: a filing type code and a family id), "
+            "Task 028: GET /api/ip/lookups/allowed-parents request SHAPE only (IpLookupEndpoints.cs:415-424, no I/O: a filing type code and a family id), "
             + "run BEFORE the route's AddRecordRouteAccessAuthorizationFilter(\"read\") on the family so a 400 never becomes a 403; it decides nothing about any record."),
         // ---- IP family wizard: added by spaarke-ip-module-r1 task 036 ----
         new NotAuthorizationForm("AddEndpointFilter(ValidateWizardRequestAsync)",
@@ -3066,7 +3071,7 @@ public partial class RouteAuthorizationGuardTests
             + "NonRoutineCloseColumns, only to an active stage) and the Decision Record's create in ONE ExecuteTransaction; it takes a CheckedWrite, which only the check can construct "
             + "(IpStageChangeAppWriteGuardTests, IpCloseWriterCallSiteGuardTests). A repeat of a recorded request is answered from its Decision Record, read app-only after the caller's Write is confirmed and "
             + "used only when IpReinstatementRecord trusts it. Known limit: rights checked before the write can change in between. After the commit the CONFIRMED raise and the reinstatement raise run (neither for a repeat on a right that is Closed again); a "
-            + "failure of either never changes the answer."),
+            + "failure of either never changes the answer. A commit whose outcome is not known is 500 ip_reinstatement.not_confirmed."),
         new HandlerDecision("PATCH /api/ip/rights/{id:guid}/base-date", "ChangeBaseDateAsync", "IDataverseUserClient",
             new[] { "IpBaseDateChange.ApplyAsync" },
             "spaarke-ip-module-r1 B4 (owner rule 2026-12-17; uac-r2 option (b)): the shape is refused before any I/O (IpBaseDateChange.cs:85 ParseChange: sprk_filingdate "
@@ -3087,17 +3092,17 @@ public partial class RouteAuthorizationGuardTests
             + "not told of a synced Action (Warning ip_base_date.engine_not_told, :218)."),
         // ---- IP module lookups: added by spaarke-ip-module-r1 task 028 (allowed-parents is credited by its record filter, so it has no entry) ----
         new HandlerDecision("GET /api/ip/lookups/offices", "OfficesAsync", "IDataverseUserClient", Array.Empty<string>(),
-            "spaarke-ip-module-r1 task 028 (FR-19 step 3): the shape is refused before any I/O (IpLookupEndpoints.cs:188 ipType, filingType); the filing types and "
-            + "the offices are read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:193 ReadLiveFilingTypesAsync, :197 ReadAsync -> user.GetAsync), so "
+            "spaarke-ip-module-r1 task 028 (FR-19 step 3): the shape is refused before any I/O (IpLookupEndpoints.cs:194 ipType, filingType); the filing types and "
+            + "the offices are read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:199 ReadLiveFilingTypesAsync, :203 ReadAsync -> user.GetAsync), so "
             + "Dataverse decides Read on the reference tables; a denied read keeps the caller's 403 (ReadFailure). The list is the write path's own office and "
             + "generic-shadow rules (IpClassificationRules) over those rows; reference data, no record content."),
         new HandlerDecision("GET /api/ip/lookups/filing-types", "FilingTypesAsync", "IDataverseUserClient", Array.Empty<string>(),
-            "spaarke-ip-module-r1 task 028 (FR-25): ipType and office are required before any I/O (IpLookupEndpoints.cs:229-232); the live filing types and the office are "
-            + "read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:234 ReadLiveFilingTypesAsync, :238 ReadOfficeByCodeAsync -> ReadAsync -> user.GetAsync), "
+            "spaarke-ip-module-r1 task 028 (FR-25): ipType and office are required before any I/O (IpLookupEndpoints.cs:235-238); the live filing types and the office are "
+            + "read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:240 ReadLiveFilingTypesAsync, :244 ReadOfficeByCodeAsync -> ReadAsync -> user.GetAsync), "
             + "so Dataverse decides Read; the firm's hidden and inactive filing types are left out and the firm's names applied. An unknown office code is an empty list."),
         new HandlerDecision("POST /api/ip/lookups/inventor-matches", "InventorMatchesAsync", "IDataverseUserClient", Array.Empty<string>(),
-            "spaarke-ip-module-r1 task 028 (FR-13): name is required and employerId must be an id before any I/O (IpLookupEndpoints.cs:369, body bound by InventorMatchesAsync); the inventors of the "
-            + "employer are read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:386 ReadAsync -> user.GetAsync), so Dataverse decides the table "
+            "spaarke-ip-module-r1 task 028 (FR-13): name is required and employerId must be an id before any I/O (IpLookupEndpoints.cs:373, body bound by InventorMatchesAsync); the inventors of the "
+            + "employer are read AS THE CALLER through IDataverseUserClient (IpLookupEndpoints.cs:388 ReadAsync -> user.GetAsync), so Dataverse decides the table "
             + "privilege (a caller with no IP role gets its 403) and which rows are readable; only id, name, employer and status are selected (the four "
             + "column-secured personal columns never are), nothing is logged but counts, and the answer is Cache-Control: no-store."),
         new HandlerDecision("PATCH /api/ip/{table}/{id:guid}/party", "ChangePartyAsync", "IDataverseUserClient",

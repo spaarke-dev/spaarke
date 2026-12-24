@@ -119,6 +119,30 @@ public sealed partial class IpRenewalPeriodWriterTests
         _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(IpRenewalPeriodRules.ClosedPeriodReplannedCode));
     }
 
+    /// <summary>A skipped row that is not open is not answered as finished by the lapse: the standing path judges it, as any row that is not open.</summary>
+    [Theory]
+    [InlineData(true)]  // abandoned by the right's standing instruction, with its record
+    [InlineData(false)] // abandoned, and nothing says by whom
+    public async Task AReSendOfASkippedRowThatIsNotOpen_GetsTheStandingPathsAnswer(bool byInstruction)
+    {
+        if (byInstruction)
+            InstructRight(DoNotRenewInstruction);
+        await Writer().WriteFreshAsync(IpRenewalSamples.Period(5), CancellationToken.None);
+        if (!byInstruction)
+            _renewals[IdOf(5)]["sprk_outcome"] = new OptionSetValue((int)IpFactCodes.OutcomeAbandoned);
+        OptionOf(_renewals[IdOf(5)], "sprk_outcome").Should().Be(IpFactCodes.OutcomeAbandoned, "the test's premise");
+        StoreReinstatement(5);
+        var before = Copy(_renewals[IdOf(5)]);
+        _transactions.Clear();
+
+        var result = await Writer().WriteFreshAsync(IpRenewalSamples.Period(5), CancellationToken.None);
+
+        result.Should().Be(new IpRenewalWriteResult(IpRenewalWriteOutcome.AlreadyWritten, IdOf(5), IpRenewalPeriodRules.AlreadyWrittenCode,
+            byInstruction ? IpRenewalPeriodStanding.StandingAbandoned : IpRenewalPeriodStanding.Open));
+        _transactions.Should().BeEmpty();
+        _renewals[IdOf(5)].Attributes.Should().BeEquivalentTo(before.Attributes);
+    }
+
     [Fact]
     public async Task ASkippedOpenRow_WithOtherValues_IsRefused_AndNothingIsWritten()
     {

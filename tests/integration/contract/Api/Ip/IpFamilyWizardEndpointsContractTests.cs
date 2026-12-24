@@ -29,7 +29,7 @@ namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 /// spaarke-ip-module-r1 task 036 (FR-19, NFR-02): the family wizard's routes and preview service. The preview runs on the REAL seeded
 /// reference data behind a fake of the caller's Dataverse client (<see cref="IpWizardDataverse"/>, the module boundary ADR-038 allows to
 /// mock) and a mock of the mapping-profile read; the hosted cases run the production routes through <see cref="CustomWebAppFactory"/>:
-/// 401 without a token, the shape filter's 400, the family filter's 403 (the commit's gate refusal is the same body), and the commit's 201/200 answer (task 037b b2b).
+/// 401 without a token, 403 for a caller who is not an internal user, the shape filter's 400, the family filter's 403 (the commit's gate refusal is the same body), and the commit's 201/200 answer (task 037b b2b).
 /// </summary>
 /// <remarks>
 /// Scope (one justification line, per the task's test-scope criterion): the stated contract (no write, the 20-office timing, the run id,
@@ -55,6 +55,7 @@ public class IpFamilyWizardEndpointsContractTests
             UserSlot = SharedHost.CreateSlot<IDataverseUserClient>();
             ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
             AppSlot = SharedHost.CreateSlot<IGenericEntityService>();
+            SharedHost.Register(() => CallerKind = StepZeroCallerKind.FlagFalse);
         }
 
         public SharedHostFixture SharedHost { get; }
@@ -66,6 +67,12 @@ public class IpFamilyWizardEndpointsContractTests
         /// <summary>The application's Dataverse (task 037b K7: the preview reads filing types and offices as the app).</summary>
         public Slot<IGenericEntityService> AppSlot { get; }
 
+        /// <summary>Who the signed-in caller is, for the shared internal-caller filter; internal again before every test.</summary>
+        public StepZeroCallerKind CallerKind { get; set; }
+
+        /// <summary>The stated caller, with the lookups the filter made.</summary>
+        public StatedCaller Caller { get; private set; } = null!;
+
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -74,6 +81,7 @@ public class IpFamilyWizardEndpointsContractTests
                 services.AddSingleton<IDataverseUserClient>(UserSlot.Proxy);
                 services.AddTransient<CallerRecordAccessProbe>(_ => ProbeSlot.Current);
                 services.AddSingleton<IGenericEntityService>(AppSlot.Proxy);
+                Caller = StatedCaller.Register(services, normaliseOid: true, kindSource: () => CallerKind);
             });
         }
     }
@@ -101,6 +109,34 @@ public class IpFamilyWizardEndpointsContractTests
         endpoints.Select(e => e.RoutePattern.RawText).Should().BeEquivalentTo("/api/ip/family-wizard/preview", "/api/ip/family-wizard/commit");
         endpoints.Should().OnlyContain(e => e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.SequenceEqual(new[] { "POST" })
                                             && e.Metadata.GetOrderedMetadata<IAuthorizeData>().Any());
+    }
+
+    [Theory]
+    [InlineData(StepZeroCallerKind.FlagTrue)]
+    [InlineData(StepZeroCallerKind.NoSystemUserRow)]
+    [InlineData(StepZeroCallerKind.LookupFault)]
+    public async Task BothRoutes_ForACallerWhoIsNotAnInternalUser_Return403_EvenForAMalformedRequest_AndNothingIsReadOrWritten(StepZeroCallerKind kind)
+    {
+        var user = Scenario();
+        var probe = new CallerRecordAccessProbeDouble();
+        probe.Answer("sprk_ipfamilies", Family, AccessRights.Read);
+        var client = HostedClient(user, probe);
+        _factory.CallerKind = kind;
+
+        foreach (var route in new[] { "/api/ip/family-wizard/preview", "/api/ip/family-wizard/commit" })
+        {
+            foreach (var action in new[] { "pct-national-phase", "madrid-designation" })
+                await _factory.Caller.AssertRefusedAsync(await client.PostAsJsonAsync(route, Body(action, "US")), kind, uniformNotFound: false);
+        }
+
+        user.Reads.Should().BeEmpty();
+        user.AppReads.Should().BeEmpty();
+        user.Writes.Should().BeEmpty();
+        probe.Calls.Should().BeEmpty();
+
+        _factory.CallerKind = StepZeroCallerKind.FlagFalse;
+        (await client.PostAsJsonAsync("/api/ip/family-wizard/preview", Body("pct-national-phase", "US"))).StatusCode
+            .Should().Be(HttpStatusCode.OK, "the control: an internal user's same request is answered");
     }
 
     [Fact]

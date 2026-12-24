@@ -47,6 +47,35 @@ public sealed class IpReinstatementRecordTests
         return row;
     }
 
+    /// <summary>What says that a record is a reinstatement: its action code, or a snapshot with the fact itself. The fact's name in a text is not the
+    /// fact, however the quotes in that text are escaped.</summary>
+    [Theory]
+    [InlineData("its action code", true)]
+    [InlineData("the fact in its snapshot", true)]
+    [InlineData("the fact in a snapshot that is cut off", true)]
+    [InlineData("the name in a text", false)]
+    [InlineData("the name in quotes in a text", false)]
+    [InlineData("the name in quotes in a text, escaped with a backslash", false)]
+    [InlineData("neither", false)]
+    public void ACandidate_IsOneByItsCodeOrByTheFact_NotByAWordInAText(string what, bool candidate)
+    {
+        const string Close = "ip-close-abandoned";
+        var quoted = new { facts = new { comment = "It says \"reinstatedOn\": \"2026-12-01\"." } };
+        var (code, snapshot) = what switch
+        {
+            "its action code" => ("ip-reinstate", (string?)null),
+            "the fact in its snapshot" => (Close, Snapshot(Facts)),
+            "the fact in a snapshot that is cut off" => (Close, Snapshot(Facts)[..(Snapshot(Facts).IndexOf("reinstatedOn", StringComparison.Ordinal) + 20)]),
+            "the name in a text" => (Close, JsonSerializer.Serialize(new { facts = new { comment = "See reinstatedOn." } })),
+            "the name in quotes in a text" => (Close, JsonSerializer.Serialize(quoted)),
+            "the name in quotes in a text, escaped with a backslash" => (Close, JsonSerializer.Serialize(quoted,
+                new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })),
+            _ => (Close, (string?)JsonSerializer.Serialize(new { facts = new { stage = "CLOSED" } })),
+        };
+
+        IpReinstatementFacts.IsCandidate(code, snapshot).Should().Be(candidate);
+    }
+
     private static Task<IpReinstatementTrust> Read(Entity? row, Func<CancellationToken, Task<Guid>>? writer = null, Guid? recordId = null, bool bffIsKnown = true)
     {
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);

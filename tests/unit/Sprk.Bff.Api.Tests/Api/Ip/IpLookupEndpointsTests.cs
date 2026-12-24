@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Tests.Api.Ip;
 /// spaarke-ip-module-r1 task 028 (FR-13, FR-19 step 3, FR-25): the four IP lookup routes. The handlers run on the REAL seeded filing types and
 /// offices (<c>scripts/seed-data/reference/</c>) behind a fake of the caller's Dataverse client (<see cref="IDataverseUserClient"/>, the module
 /// boundary ADR-038 allows to mock), so what a picker is offered is what the production rules decide. The host-level cases run the production
-/// routes through <see cref="CustomWebAppFactory"/>: 401 without a token, the family filter's 403, and the group's authorization.
+/// routes through <see cref="CustomWebAppFactory"/>: 401 without a token, 403 for a caller who is not an internal user, the family filter's 403, and the group's authorization.
 /// </summary>
 /// <remarks>
 /// Scope (one justification line, per the task's test-scope criterion): the stated contract per route and the named negatives (401, 403, unknown
@@ -62,6 +62,7 @@ public class IpLookupEndpointsTests : SharedHostTest<IpLookupEndpointsTests.IpLo
             SharedHost = new SharedHostFixture(GetType());
             UserSlot = SharedHost.CreateSlot<IDataverseUserClient>();
             ProbeSlot = SharedHost.CreateSlot<CallerRecordAccessProbe>();
+            SharedHost.Register(() => CallerKind = StepZeroCallerKind.FlagFalse);
         }
 
         public SharedHostFixture SharedHost { get; }
@@ -70,6 +71,12 @@ public class IpLookupEndpointsTests : SharedHostTest<IpLookupEndpointsTests.IpLo
 
         public Slot<CallerRecordAccessProbe> ProbeSlot { get; }
 
+        /// <summary>Who the signed-in caller is, for the shared internal-caller filter; internal again before every test.</summary>
+        public StepZeroCallerKind CallerKind { get; set; }
+
+        /// <summary>The stated caller, with the lookups the filter made.</summary>
+        public StatedCaller Caller { get; private set; } = null!;
+
         protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -77,6 +84,7 @@ public class IpLookupEndpointsTests : SharedHostTest<IpLookupEndpointsTests.IpLo
             {
                 services.AddSingleton<IDataverseUserClient>(UserSlot.Proxy);
                 services.AddTransient<CallerRecordAccessProbe>(_ => ProbeSlot.Current);
+                Caller = StatedCaller.Register(services, normaliseOid: true, kindSource: () => CallerKind);
             });
         }
     }
@@ -453,6 +461,37 @@ public class IpLookupEndpointsTests : SharedHostTest<IpLookupEndpointsTests.IpLo
         endpoints.Should().OnlyContain(e => e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.SequenceEqual(
             e.RoutePattern.RawText == "/api/ip/lookups/inventor-matches" ? new[] { "POST" } : new[] { "GET" }));
         endpoints.Should().OnlyContain(e => e.Metadata.GetOrderedMetadata<IAuthorizeData>().Any());
+    }
+
+    [Theory]
+    [InlineData(StepZeroCallerKind.FlagTrue)]
+    [InlineData(StepZeroCallerKind.NoSystemUserRow)]
+    [InlineData(StepZeroCallerKind.LookupFault)]
+    public async Task EveryLookup_ForACallerWhoIsNotAnInternalUser_Returns403_AndNothingIsRead(StepZeroCallerKind kind)
+    {
+        var user = FakeUser.WithSeed().WithRights();
+        var probe = new CallerRecordAccessProbeDouble();
+        probe.Answer("sprk_ipfamilies", FamilyOne, AccessRights.Read);
+        var client = HostedClient(user, probe);
+        Func<Task<HttpResponseMessage>>[] lookups =
+        [
+            () => client.GetAsync("/api/ip/lookups/offices?ipType=patent"),
+            () => client.GetAsync("/api/ip/lookups/filing-types?ipType=patent&office=US"),
+            () => client.GetAsync($"/api/ip/lookups/allowed-parents?filingType=US-PAT-CON&familyId={FamilyOne:D}"),
+            () => client.PostAsJsonAsync("/api/ip/lookups/inventor-matches", new { name = "Jane Doe", employerId = EmployerOne }),
+        ];
+        _factory.CallerKind = kind;
+
+        foreach (var lookup in lookups)
+            await _factory.Caller.AssertRefusedAsync(await lookup(), kind, uniformNotFound: false);
+
+        user.Requests.Should().BeEmpty();
+        probe.Calls.Should().BeEmpty();
+
+        _factory.CallerKind = StepZeroCallerKind.FlagFalse;
+        foreach (var lookup in lookups)
+            (await lookup()).StatusCode.Should().Be(HttpStatusCode.OK, "the control: an internal user's same request is answered");
+        user.Requests.Should().NotBeEmpty();
     }
 
     [Fact]

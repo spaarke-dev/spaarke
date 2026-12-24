@@ -4,6 +4,7 @@ using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
+using static Sprk.Bff.Api.Api.Rules.RulesEndpoints;
 
 namespace Sprk.Bff.Api.Api.Ip;
 
@@ -17,8 +18,9 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <c>POST commit</c>: the same body with the preview's run token; the member rights are created synchronously
 /// (<see cref="IpFamilyWizardService.CommitAsync"/>, task 037b b2b) and the run's background job completes the rest. POST for the preview
 /// too: the body carries member facts, which never belong in a URL.</para>
-/// <para><b>Authorization, in order.</b> The group requires an authenticated caller (401). A shape filter refuses a malformed body
-/// (no basis right, an unknown action, no offices) with 400 before any I/O, so a 400 never becomes a 403. Then the record filter
+/// <para><b>Authorization, in order.</b> The group requires an authenticated caller (401) who is an internal user (403;
+/// <see cref="RequireInternalCallerAsync"/>, as on every group under <c>/api/ip</c>). A shape filter refuses a malformed body
+/// (no basis right, an unknown action, no offices) with 400 before any I/O about the request, so a 400 never becomes a 403. Then the record filter
 /// (<see cref="RecordRouteAccessAuthorizationFilterExtensions"/>, operation <c>read</c>) checks the caller can read the basis right's
 /// FAMILY: the family is read off the basis right AS THE CALLER, so a right the caller cannot read, a right that does not exist and a
 /// family the caller cannot read are the same 403. The handler then reads everything as the caller (IpFamilyWizardService).</para>
@@ -35,7 +37,8 @@ public static class IpFamilyWizardEndpoints
         var group = app.MapGroup("/api/ip/family-wizard")
             .WithTags("IP")
             .RequireRateLimiting("dataverse-query")
-            .RequireAuthorization();
+            .RequireAuthorization()
+            .AddEndpointFilter(RequireInternalCallerAsync);
 
         group.MapPost("/preview", PreviewAsync)
             .AddEndpointFilter(ValidatePreviewRequestAsync)

@@ -82,11 +82,12 @@ internal sealed record IpReinstatementFacts(
     };
 
     /// <summary>Whether a Decision Record is, or says it is, a reinstatement: its action code, or a snapshot that names the fact <c>reinstatedOn</c>, which no
-    /// other decision's snapshot does. Read as text, so a snapshot that <see cref="Parse"/> cannot read still counts. It says nothing about trust:
+    /// other decision's snapshot does. The name is matched with its quotes: a quote inside a value is stored escaped, so the word in free text, quoted or
+    /// not, is not the fact. Read as text, so a snapshot that <see cref="Parse"/> cannot read still counts. It says nothing about trust:
     /// <see cref="IpReinstatementRecord.CheckAsync"/> judges every candidate. A record with neither is another decision.</summary>
     internal static bool IsCandidate(string? actionCode, string? snapshot) =>
         string.Equals(actionCode, DecisionActionCatalog.IpReinstateCode, StringComparison.Ordinal)
-        || snapshot?.Contains(ReinstatedOnFact, StringComparison.Ordinal) == true;
+        || snapshot?.Contains($"\"{ReinstatedOnFact}\"", StringComparison.Ordinal) == true;
 
     /// <summary>The facts in a stored snapshot; null when it is not one this module writes (a fact left out, of another shape, or not fitting).</summary>
     internal static IpReinstatementFacts? Parse(string? snapshot)
