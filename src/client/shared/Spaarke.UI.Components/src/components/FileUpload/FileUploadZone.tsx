@@ -171,6 +171,14 @@ function resolveFileType(mimeType: string, ext: string): UploadedFileType | unde
 }
 
 /**
+ * The list icon type for a file known only by name and MIME type (spaarkeai-mcp-bff-api-r3 task 030: the wizards'
+ * host-staged files): the same extension-then-MIME rule the zone applies, or `undefined` when neither is recognised.
+ */
+export function resolveUploadedFileType(fileName: string, mimeType = ''): UploadedFileType | undefined {
+  return resolveFileType(mimeType, getExtension(fileName));
+}
+
+/**
  * Build the set of accepted extensions from config, or use defaults.
  */
 function getAcceptedExtensions(config?: IFileValidationConfig): ReadonlySet<string> {

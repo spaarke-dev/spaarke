@@ -108,12 +108,12 @@ One resource group, `rg-spaarke-ci-runners`, in the development subscription, Ea
 
 | Part | Choice | Reason |
 |---|---|---|
-| Base VM | One `Standard_D16ads_v5` (16 vCPU, 64 GiB, 600 GiB local NVMe), Ubuntu 24.04 LTS, 1-year reservation once the benchmark confirms the size | The research note's recommendation. Local NVMe is where builds and caches live. Ubuntu 24.04 is what `ubuntu-latest` runs, so tool drift is smallest. |
+| Base VM | One `Standard_D16ads_v5` (16 vCPU, 64 GiB, 600 GiB local temp disk, presented as SCSI), Ubuntu 24.04 LTS, 1-year reservation once the benchmark confirms the size | The research note's recommendation. The local disk is where builds and caches live. Ubuntu 24.04 is what `ubuntu-latest` runs, so tool drift is smallest. |
 | Heavy slots | Runner services labelled `spaarke-ci`, each its own Unix user and work directory. Count set by the benchmark; start at 6. | Test shards are CPU-bound. A hosted runner gives 4 vCPU; 6 slots on 16 vCPU overcommit by half, which the benchmark must show is faster than hosted, not slower. |
 | Light slots | 8 runner services labelled `spaarke-ci-light` on the same VM | For jobs that sleep, classify, lint a few files or aggregate results. They use almost no CPU, and a PR starts about ten of them. Without this pool they would hold heavy slots. |
 | Burst | A second VM of the same image, registered in advance, deallocated when idle and started when jobs queue. Decided after the benchmark: see §2.6. | The busiest hour averages about 24 concurrent hosted jobs. |
 | Network | Own VNet and subnet; NSG denies all inbound; outbound through a Standard public IP on the NIC | A NAT gateway (about $33 a month plus data) buys nothing for one or two VMs. No inbound port is open; administration is `az vm run-command` and Bastion Developer (free tier). |
-| Disk | 128 GiB Premium SSD for the OS; work directories, NuGet and npm caches on the local NVMe | The NVMe is free with the VM and fast. It is wiped on deallocation, which is acceptable: caches refill in one run. |
+| Disk | 128 GiB Premium SSD for the OS; work directories, NuGet and npm caches on the local temp disk | The local disk is free with the VM and fast. It is wiped on deallocation, which is acceptable: caches refill in one run. |
 | Windows | None in r1 | §5. |
 
 New module `infrastructure/bicep/modules/ci-runner-vm.bicep` and stack `infrastructure/bicep/stacks/ci-runners.bicep`. The existing `modules/vnet.bicep` is built for the app's Redis and private-endpoint subnets and is not reused; the runner network is a separate, smaller VNet so that CI machines have no route to application resources.
@@ -134,7 +134,7 @@ Why the trade is acceptable here: the repository will be private with one owner,
 - Each slot runs as its own non-root user without sudo. A job-started hook (`ACTIONS_RUNNER_HOOK_JOB_STARTED`) kills every process of that user, deletes the workspace and temp directory, and fails the job if less than 15% of the disk is free. A job-completed hook does the same cleanup.
 - `MSBUILDDISABLENODEREUSE=1`, `DOTNET_CLI_USE_MSBUILD_SERVER=0` and `UseSharedCompilation=false` are set machine-wide, so no build server outlives a job.
 - The VM is rebuilt from Bicep and cloud-init every week in the 10:00 to 11:00 UTC trough. Nothing on it is hand-configured, so re-imaging is the standard cure for anything odd (§6).
-- No secret reaches a CI job (§3), so there is nothing on the machine worth leaving a trap for.
+- No secret reaches a CI job (§3), so there is nothing on the machine worth leaving a trap for. The one exception would be a build that is later deployed, so no deployable artifact comes from a run with a self-hosted job (task 024).
 
 Revisit this choice, and move to ephemeral runners, on the day anyone other than the owner can push a branch.
 
@@ -147,7 +147,7 @@ Revisit this choice, and move to ephemeral runners, on the day anyone other than
 
 ### 2.5 Patching, images and disk
 
-Security updates install daily with unattended-upgrades; the runner application updates itself. The weekly rebuild picks up everything else. There is no custom image gallery in r1: cloud-init builds a VM in about ten minutes, which is fine for a weekly rebuild and for a burst VM that is deallocated, not deleted. A gallery image is added only if the burst VM's start time proves too slow.
+Security updates install daily with unattended-upgrades; the runner application does not update itself, because it is owned by root so that a job cannot change it; the weekly rebuild installs the current version, and the health check warns when it falls behind (task 034). The weekly rebuild picks up everything else. There is no custom image gallery in r1: cloud-init builds a VM in about ten minutes, which is fine for a weekly rebuild and for a burst VM that is deallocated, not deleted. A gallery image is added only if the burst VM's start time proves too slow.
 
 ### 2.6 Benchmark, then size
 
@@ -326,7 +326,8 @@ A change to the bootstrap script or the Bicep is a normal PR. The coordinator ap
 | Runner online and busy state | GitHub API, every 15 minutes, by a small scheduled workflow on a hosted runner (about 50 hosted minutes a day) | A runner offline for two checks | `quality-alert` issue; runbook |
 | Repository visibility with a runner registered | Same workflow | `public` | Alert; remove runners |
 | Queue time | Same workflow | Median above 2 minutes or p90 above 10 over a day | Capacity note to the owner |
-| VM CPU, memory, disk, heartbeat | Azure Monitor alerts in the runner Bicep (pattern: `infrastructure/bicep/alerts.bicep`) | Disk above 85%; no heartbeat for 10 minutes | Runbook |
+| VM heartbeat | Azure Monitor alert in the runner Bicep (pattern: `infrastructure/bicep/alerts.bicep`) | No heartbeat for 10 minutes | Runbook |
+| Disk | `runner-disk.yml`, an hourly job on the runner; `runner-health.yml` reads its result (no VM identity needed) | Above 85% on `/` or `/mnt`, or no fresh result in 3 hours | Runbook |
 | Runner-minutes by workflow and job, hosted and self-hosted | The measurement script from this project, run weekly inside `report-workflow-health.yml` | Hosted minutes above the included allowance; any job's average up 50% week on week | Report in the weekly CI health issue |
 | Router duration on ready PRs | Same report | Median above the target (15 minutes) | Investigate before adding capacity |
 | Production deploy window left open | Daily read of role assignments on the production resource group | Any assignment to a deploy identity older than 2 hours | Tell the owner at once |

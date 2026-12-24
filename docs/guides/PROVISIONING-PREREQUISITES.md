@@ -1,10 +1,14 @@
 # PROVISIONING-PREREQUISITES — canonical prerequisite reference
 
-> **Version**: 13 · **Last Updated**: 2026-10-14
-> **Machine-parseable source of truth**: [`scripts/provisioning-prereqs/prereqs.yaml`](../../scripts/provisioning-prereqs/prereqs.yaml) (manifest_version 15)
+> **Version**: 14 · **Last Updated**: 2026-12-23
+> **Machine-parseable source of truth**: [`scripts/provisioning-prereqs/prereqs.yaml`](../../scripts/provisioning-prereqs/prereqs.yaml) (manifest_version 19)
 > **Owner**: `customer-provisioning-orchestration-r1` task 202
 > **Consumers**: `/provision-environment` skill Step 0.5 (via task 203 wiring); human operators reading this file.
 >
+> **v14 (2026-12-23, `customer-provisioning-orchestration-r1`; owner directive 2026-12-23; manifest_version 19)**: `PRQ-E-09`
+> requires only `Sidecar-Shared-Secret`, the one secret `Seed-PlatformKeyVault.ps1` creates. It still demanded the two retired
+> client secrets, which must never be created in a new environment. What a new environment does and does not contain:
+> [deployment guide §6.0](./SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md#60-what-a-new-environment-contains-and-does-not-contain).
 >
 > **v13 (2026-10-14, `customer-provisioning-orchestration-r1` T186 — first live run of every recipe, customer `acme`)**:
 > the first full prerequisite pass failed 12 checks, 9 of them recipe defects (the recipe disagreed with the code it guards).
@@ -229,7 +233,7 @@ Grouped by scope. Programmatic check recipes in the YAML.
 | ~~PRQ-E-06~~ | 🔴 **RETIRED 2026-09-30 (T226)** — was *"L2 UAMI service-specific RBAC on 6 shared source services"* (for the H4-shared handler) | — | **None.** No handler reads a shared service's keys; H4b never depended on these roles. |
 | PRQ-E-07 | L2 UAMI Graph app-role grants — `ControlPlaneGraphAppRoles.cs` (task 261), granted by `Grant-ControlPlaneIdentity.ps1` | Spaarke admin (script) | H3/H10/H11 403 on their Graph calls (H3 and H10 need `Application.ReadWrite.OwnedBy` / `AppRoleAssignment.ReadWrite.All`) |
 | PRQ-E-08 | L2 UAMI Dataverse App User (Path X) on admin env | Spaarke admin | L2 cannot read/write `sprk_dataverseenvironment` registry rows |
-| PRQ-E-09 | Platform KV secrets pre-seeded | Spaarke admin (script) | L2 config validation returns garbage strings (T1-family silent fail) |
+| PRQ-E-09 | Platform KV secret pre-seeded (`Sidecar-Shared-Secret` only) | Spaarke admin (script) | L2 config validation returns garbage strings (T1-family silent fail) |
 | PRQ-E-10 | L2 UAMI KV Secrets User on platform + per-tenant KVs | Spaarke admin (Bicep) | F16 — `@Microsoft.KeyVault(...)` refs silently unresolvable |
 | PRQ-E-11 | L2 UAMI SB Data Sender + Data Receiver | Spaarke admin (Bicep) | Dispatcher DOA — cannot enqueue or dequeue |
 | PRQ-E-12 | Provisioning SB queue with sessions + dedup | Spaarke admin (Bicep + ceremony) | Session receiver throws on `StartProcessingAsync`; §4C retries lost |

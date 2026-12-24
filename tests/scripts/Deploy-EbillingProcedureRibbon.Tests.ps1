@@ -10,46 +10,99 @@ BeforeAll {
     $tokens = $null; $errors = $null
     $script:Ast = [System.Management.Automation.Language.Parser]::ParseFile($script:ScriptPath, [ref]$tokens, [ref]$errors)
     $script:ParseErrors = @($errors)
-    [xml]$script:Diff = Get-Content -LiteralPath (Join-Path $script:Root 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' 'sprk_procedure' 'RibbonDiff.xml') -Raw
-    $script:Shell = Join-Path $script:Root 'infrastructure' 'dataverse' 'ribbon' 'ProcedureRibbons'
-    function Get-Assigned([string]$Name) {
-        $a = $script:Ast.EndBlock.Statements | Where-Object {
-            $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -eq $Name } | Select-Object -First 1
-        $a.Right.Extent.Text.Trim("'")
+    # The script's own values for one -Table: its leading assignments, run in order with $Table set (they are literals and lookups only).
+    function Get-Values([string]$Table) {
+        $values = @{}
+        foreach ($name in 'Targets', 'SolutionName', 'FunctionShort', 'ButtonId', 'CommandId', 'TargetGroup', 'Library', 'FunctionName', 'Icon', 'Page') {
+            $a = $script:Ast.EndBlock.Statements | Where-Object {
+                $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -eq $name } | Select-Object -First 1
+            if (-not $a) { throw "The script does not assign `$$name." }
+            . ([scriptblock]::Create($a.Extent.Text))
+            $values[$name] = Get-Variable -Name $name -ValueOnly
+        }
+        $values
     }
+    function Get-Diff([string]$Table) { [xml](Get-Content -LiteralPath (Join-Path $script:Root 'src' 'dataverse' 'solutions' 'SpaarkeMaster' 'Entities' $Table 'RibbonDiff.xml') -Raw) }
+    function Get-Shell([string]$Solution) { Join-Path $script:Root 'infrastructure' 'dataverse' 'ribbon' $Solution }
 }
 
 Describe 'Deploy-EbillingProcedureRibbon: the script and the checked-in diff agree (196)' {
     It 'parses, and has the dry-run default with -Apply and -Verify as separate switches' {
         $script:ParseErrors.Count | Should -Be 0
         $names = @($script:Ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
-        $names | Should -Be @('EnvironmentUrl', 'Apply', 'Verify')
+        $names | Should -Be @('EnvironmentUrl', 'Table', 'Apply', 'Verify')
         $script:ScriptText | Should -Match "if \(\`$Apply -and \`$Verify\) \{ throw"
     }
 
-    It 'names the sprk_procedure table, the ProcedureRibbons shell and the page it opens' {
-        Get-Assigned 'Table' | Should -Be 'sprk_procedure'
-        Get-Assigned 'SolutionName' | Should -Be 'ProcedureRibbons'
-        Get-Assigned 'Page' | Should -Be 'sprk_procedurespage'
-        Test-Path -LiteralPath (Join-Path $script:Shell 'Entities' 'sprk_procedure' 'Entity.xml') | Should -BeTrue
+    It 'defaults to sprk_procedure and takes exactly the two tables it has a target for' {
+        $p = $script:Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Table' }
+        $p.DefaultValue.Value | Should -Be 'sprk_procedure'
+        $set = @(($p.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' }).PositionalArguments | ForEach-Object { $_.Value } | Sort-Object)
+        $set | Should -Be @('sprk_procedure', 'sprk_procedureversion')
+        @((Get-Values 'sprk_procedure').Targets.Keys | Sort-Object) | Should -Be $set
     }
 
-    It 'its button, command, group and function ids are the ones in RibbonDiff.xml' {
-        $button = Get-Assigned 'ButtonId'; $command = Get-Assigned 'CommandId'; $fn = Get-Assigned 'FunctionName'; $lib = Get-Assigned 'Library'
-        $script:Diff.SelectSingleNode("//CustomActions/CustomAction//Button[@Id='$button']") | Should -Not -BeNullOrEmpty
-        $script:Diff.SelectSingleNode("//CommandDefinitions/CommandDefinition[@Id='$command']") | Should -Not -BeNullOrEmpty
-        $script:Diff.SelectSingleNode("//CustomActions/CustomAction[contains(@Location, '$(Get-Assigned 'TargetGroup')._children')]") | Should -Not -BeNullOrEmpty
-        $call = $script:Diff.SelectSingleNode("//CommandDefinition[@Id='$command']/Actions/JavaScriptFunction")
-        $call.GetAttribute('FunctionName') | Should -Be $fn
-        $call.GetAttribute('Library') | Should -Be "`$webresource:$lib"
+    It '<table>: names its shell <solution> and the page it opens' -ForEach @(
+        @{ table = 'sprk_procedure'; solution = 'ProcedureRibbons' }, @{ table = 'sprk_procedureversion'; solution = 'ProcedureVersionRibbons' }) {
+        $v = Get-Values $table
+        $v.SolutionName | Should -Be $solution
+        $v.Page | Should -Be 'sprk_procedurespage'
+        Test-Path -LiteralPath (Join-Path (Get-Shell $solution) 'Entities' $table 'Entity.xml') | Should -BeTrue
     }
 
-    It 'the function exists in the ribbon script, in both copies (source and SpaarkeMaster mirror)' {
-        $fnName = (Get-Assigned 'FunctionName') -replace '^.*\.', ''
-        $fnName | Should -Be 'openProceduresPage'
+    It '<table>: its button, command, group and function ids are the ones in RibbonDiff.xml' -ForEach @(@{ table = 'sprk_procedure' }, @{ table = 'sprk_procedureversion' }) {
+        $v = Get-Values $table; $diff = Get-Diff $table
+        $diff.SelectSingleNode("//CustomActions/CustomAction//Button[@Id='$($v.ButtonId)']") | Should -Not -BeNullOrEmpty
+        $diff.SelectSingleNode("//CustomActions/CustomAction[contains(@Location, '$($v.TargetGroup)._children')]") | Should -Not -BeNullOrEmpty
+        $call = $diff.SelectSingleNode("//CommandDefinitions/CommandDefinition[@Id='$($v.CommandId)']/Actions/JavaScriptFunction")
+        $call.GetAttribute('FunctionName') | Should -Be $v.FunctionName
+        $call.GetAttribute('Library') | Should -Be "`$webresource:$($v.Library)"
+    }
+
+    It '<table>: the function <fn> exists in the ribbon script, in both copies (source and SpaarkeMaster mirror)' -ForEach @(
+        @{ table = 'sprk_procedure'; fn = 'openProceduresPage' }, @{ table = 'sprk_procedureversion'; fn = 'openProceduresPageFromVersion' }) {
+        (Get-Values $table).FunctionShort | Should -Be $fn
         foreach ($rel in @('src/client/webresources/js/sprk_apexport_ribbon.js', 'src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_/scripts/apexport_ribbon.js')) {
-            [IO.File]::ReadAllText((Join-Path $script:Root $rel)) | Should -Match "ns\.$fnName = function"
+            [IO.File]::ReadAllText((Join-Path $script:Root $rel)) | Should -Match "ns\.$fn = function"
         }
+    }
+
+    It '<table>: the button shows on every saved record, also on a form the user can only read' -ForEach @(@{ table = 'sprk_procedure' }, @{ table = 'sprk_procedureversion' }) {
+        $rules = @((Get-Diff $table).SelectNodes("//RuleDefinitions/DisplayRules/DisplayRule[@Id='sprk.$table.FormExisting.DisplayRule']/*"))
+        $rules.Count | Should -Be 1
+        # State="Existing" is false on a read-only form (form type 3), and nobody has Write on a version, so it hid the button from everyone.
+        $rules[0].OuterXml | Should -Be '<FormStateRule State="Create" InvertResult="true" />'
+    }
+
+    It 'sprk_procedure hides the platform New everywhere it can show: the locked form has no field to fill in' {
+        $hidden = @((Get-Diff 'sprk_procedure').SelectNodes('//CustomActions/HideCustomAction') | ForEach-Object { $_.GetAttribute('Location') } | Sort-Object)
+        $hidden | Should -Be @('Mscrm.Form.sprk_procedure.NewRecord', 'Mscrm.Form.sprk_procedure.SaveAndNew', 'Mscrm.HomepageGrid.sprk_procedure.NewRecord',
+            'Mscrm.SubGrid.sprk_procedure.AddNewStandard', 'Mscrm.SubGrid.sprk_procedure.NewRecord')
+    }
+
+    It '<table>: the check passes only with the button, its function, the checked-in display rule and no hidden button left' -ForEach @(@{ table = 'sprk_procedure' }, @{ table = 'sprk_procedureversion' }) {
+        $v = Get-Values $table; $diffXml = Get-Diff $table
+        foreach ($n in 'ButtonId', 'CommandId', 'Library', 'FunctionName') { Set-Variable -Name $n -Value $v[$n] }
+        $SourceDiff = 'RibbonDiff.xml'
+        foreach ($f in 'ConvertTo-Canonical', 'Test-Applied') {
+            . ([scriptblock]::Create(($script:Ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq $f }, $true)).Extent.Text)) }
+        foreach ($n in 'RuleId', 'sourceRule', 'HiddenIds', 'Superseded') {
+            . ([scriptblock]::Create(($script:Ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Left.VariablePath.UserPath -eq $n } | Select-Object -First 1).Extent.Text)) }
+
+        $good = $diffXml.OuterXml
+        Test-Applied ([xml]$good) | Should -BeNullOrEmpty
+        $old = $good.Replace('<FormStateRule State="Create" InvertResult="true" />', '<FormStateRule State="Existing" />')
+        $old | Should -Not -Be $good
+        Test-Applied ([xml]$old) | Should -Match 'display rule .* is not the checked-in one'
+        $HiddenIds.Count | Should -BeGreaterThan 0
+        Test-Applied ([xml]$good.Replace('</CustomActions>', "<Button Id=`"$($HiddenIds[-1])`" /></CustomActions>")) | Should -Match ([regex]::Escape($HiddenIds[-1]))
+        Test-Applied ([xml]$good.Replace($v.FunctionName, 'Other.fn')) | Should -Match 'calls Other.fn'
+        Test-Applied ([xml]'<RibbonDefinitions />') | Should -Match 'not in the effective ribbon'
+
+        # Only our own first release of the rule may be replaced; any other stored definition is still drift.
+        $canonical = { param($text) ConvertTo-Canonical ([xml]$text).SelectSingleNode("//RuleDefinitions/DisplayRules/DisplayRule[@Id='$RuleId']") }
+        $Superseded[$RuleId] -contains (& $canonical $old) | Should -BeTrue
+        $Superseded[$RuleId] -contains (& $canonical $good.Replace('State="Create"', 'State="ReadOnly"')) | Should -BeFalse
     }
 
     It 'refuses (exit 2, nothing changed) on a library without the function, a missing icon, a missing page, a missing group, stored drift and lost rows' {
@@ -66,15 +119,17 @@ Describe 'Deploy-EbillingProcedureRibbon: the script and the checked-in diff agr
         $script:ScriptText | Should -Not -Match 'Publish[A]ll'   # character class keeps the repo-wide D-83 lint from matching this line
     }
 
-    It 'the shell solution is ribbon-only: one sprk_procedure root component, behavior 2 (no subcomponents), unique name ProcedureRibbons' {
-        [xml]$sol = Get-Content -LiteralPath (Join-Path $script:Shell 'Other' 'Solution.xml') -Raw
-        $sol.ImportExportXml.SolutionManifest.UniqueName | Should -Be 'ProcedureRibbons'
+    It 'the <solution> shell is ribbon-only: one <table> root component, behavior 2 (no subcomponents)' -ForEach @(
+        @{ table = 'sprk_procedure'; solution = 'ProcedureRibbons' }, @{ table = 'sprk_procedureversion'; solution = 'ProcedureVersionRibbons' }) {
+        $shell = Get-Shell $solution
+        [xml]$sol = Get-Content -LiteralPath (Join-Path $shell 'Other' 'Solution.xml') -Raw
+        $sol.ImportExportXml.SolutionManifest.UniqueName | Should -Be $solution
         $roots = @($sol.ImportExportXml.SolutionManifest.RootComponents.RootComponent)
         $roots.Count | Should -Be 1
         $roots[0].type | Should -Be '1'
-        $roots[0].schemaName | Should -Be 'sprk_procedure'
+        $roots[0].schemaName | Should -Be $table
         $roots[0].behavior | Should -Be '2'
         # The RibbonDiff.xml is copied in at pack time: the shell carries none of its own.
-        Test-Path -LiteralPath (Join-Path $script:Shell 'Entities' 'sprk_procedure' 'RibbonDiff.xml') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $shell 'Entities' $table 'RibbonDiff.xml') | Should -BeFalse
     }
 }

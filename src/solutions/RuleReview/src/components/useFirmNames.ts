@@ -1,5 +1,7 @@
 import * as React from 'react';
 import type { FirmLookup } from '../services/firmLookup';
+import { describeProcedureScope, procedureOf, type ProcedureLinkMap } from '../services/procedureLinks';
+import type { RuleSetSummary } from '../services/ruleSetApi';
 
 /**
  * The names of the firms a rule set list or detail refers to, by id (lower case). The rule set API returns only the firm's id; the name is a read-only
@@ -32,7 +34,16 @@ export function useFirmNames(lookup: FirmLookup, ids: readonly (string | null)[]
   return names;
 }
 
-/** Where a rule set applies, in words. */
+/** Where a listed rule set applies, in words: its Procedure's own setting when it has one (#4531), else its own scope. */
+export function describeAppliesTo(
+  ruleSet: Pick<RuleSetSummary, 'id' | 'scope' | 'firmId'>, procedures: ProcedureLinkMap, names: Record<string, string>
+): string {
+  const procedure = procedureOf(procedures, ruleSet.id);
+  if (procedure === 'unknown') return 'Could not be read';
+  return procedure ? describeProcedureScope(procedure, names) : describeScope(ruleSet.scope, ruleSet.firmId, names);
+}
+
+/** Where a rule set with no Procedure applies, in words. */
 export function describeScope(scope: string, firmId: string | null, names: Record<string, string>): string {
   if (scope === 'ClientDefault') return 'Client default';
   if (scope === 'Firm') return firmId ? `Firm: ${names[firmId.toLowerCase()] ?? firmId}` : 'Firm (none chosen)';

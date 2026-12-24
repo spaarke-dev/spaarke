@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="042" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>spaarke_update_record (FR-10)</title>
+    <phase>2 Update</phase>
+    <gate>startable when 010, 011, 023 and 041 are merged (and 012's resolver and 025's lookup service, merged in earlier waves)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New model-visible MCP tool on the caller path (tags bff-api, api, tenant-isolation; new .cs; depends on 4 tasks)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>FULL rigor and depends on 3+ tasks; composes five project components (field sets, resolver, lookup, RecordUpdateService pre-confirm, draft store, pre-fill job) on the caller path under ADR tension path A</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Wave 6 (group E) after 024 merged in wave 5: both edit the area list in RouteAuthorizationGuardTests.Mcp.cs, so they never run together. Owns Records/UpdateRecordTool.cs and the new partial .Mcp.RecordsUpdate.cs; 026 and 029 in the same wave touch neither</parallel-reason>
+    <deps>010, 011, 023, 041</deps>
+    <tags>bff-api, api, tenant-isolation, integration-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the model-visible MCP tool spaarke_update_record that stages, never writes: it resolves the record as the caller, reads its row version, validates each requested change against RecordFieldSets (outside the set → record.field_not_editable naming the editable fields), drops unchanged values, resolves lookup values to exactly one readable match or a candidate list, runs RecordUpdateService's pre-confirm validation, optionally accepts files (FR-02) and queues the pre-fill job for pre-fill-field proposals, stages the proposal in RecordDraftStore and opens the record card in confirm mode.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in MCP tool handlers, the Spaarke caller-path authorization model and the Dataverse write path.</role>
+  <goal>"Update the title of matter X to …" and "assign matter X to …" stage a proposal and open ui://spaarke/record-card.html in confirm mode; "change the assigned attorney" is refused with record.field_not_editable; nothing is written to Dataverse; the same idempotencyKey returns the same proposal; model-visible text names fields, never values.</goal>
+
+  <context>
+    <background>Spec FR-10 (a–d), FR-02, FR-03 (job proposes pre-fill fields only for updates, Q5), FR-11 (confirm card reads the proposal), FR-14, NFR-01/02/04/05/06/07/08, ADR Tensions path A (owner D-003). Components: RecordFieldSets (010, Services/Records/RecordFieldSets.cs: label/synonym resolver, editable flag, lookup targets); RecordDraftStore (011, Services/Records/RecordDraftStore.cs + RecordDraftModels.cs: draft kind update, record id + row version, proposal changes, idempotency mapping); resolver in Api/Mcp/LegalOperations/Records/RecordToolSupport.cs (012); lookup search behind spaarke_search_record_lookup (025, the service or support class it records in its notes); RecordPrefillQueue + RecordPrefillJobHandler (023, Services/Records/Jobs/, draft-kind flag for update proposals); RecordUpdateService pre-confirm validation (041, Services/Records/RecordUpdateService.cs). The FR-02 file validator is the one 024 implements for spaarke_create_record. The confirm card (044) reads the proposal through the app-only spaarke_get_record_draft (024).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/UpdateRecordTool.cs</file>
+      <file role="new">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.RecordsUpdate.cs</file>
+      <file role="modify">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.cs (add ("RecordsUpdate", McpToolsRecordsUpdate) to the area list, as 012 did for RecordsView)</file>
+      <file role="new">tests/integration/contract/Api/Mcp/Records/UpdateRecordToolContractTests.cs (staging, field validation, unchanged-value drop, lookups, idempotency, size, model text)</file>
+      <file role="new">tests/integration/auth/Mcp/Records/UpdateRecordToolMustNotLeakTests.cs (no caller, unreadable record, other tenant, secured field, sentinel in logs and model text)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/RecordToolSupport.cs (012: resolver, reason codes)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/CreateRecordTool.cs (024: staging, FR-02 validation, idempotency, slim model text, job queueing)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Tasks/CreateTaskTool.cs (model-visible write tool with idempotency key)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/McpIdempotency.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Records/RecordUpdateService.cs (041)</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.RecordsView.cs (012: ledger partial shape)</file>
+      <file role="canonical-reference">tests/integration/auth/Mcp/Search/SearchToolsMustNotLeakTests.cs (must-not-leak and sentinel shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">RecordFieldSets allow-list and synonym resolver</dependency>
+      <dependency task="011" status="pending">RecordDraftStore (update proposals)</dependency>
+      <dependency task="023" status="pending">Pre-fill job and queue (update-proposal kind)</dependency>
+      <dependency task="041" status="pending">RecordUpdateService pre-confirm validation</dependency>
+      <dependency task="012" status="pending">Record resolver; record-card resource Uri</dependency>
+      <dependency task="025" status="pending">Lookup search reused for lookup values</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">mcp-r2 owns Api/Mcp/**, the MCP ledger and src/client/widgets/shared/mcp/ until its 090 wrap-up: before editing, message the mcp-r2 session (SendMessage to local_78d748ef-bf3a-4c12-8666-8435eaf67108) naming the files, and record its answer in notes/decisions.md.</constraint>
+    <constraint source="project">uac-r2 reviews the caller path before merge (SendMessage local_94feedd9-4df1-43b0-b64b-8f530ca3626a with the PR link). The PR cites ADR tension path A (owner D-003: update tools wrap RecordUpdateService, no REST route); code review approves explicitly.</constraint>
+    <constraint source="ADR-028">spaarke_update_record runs only as the caller (IHttpContextAccessor; missing caller → isError UserContextRequired; no app-only fallback). The record read, version read and lookup resolution all use the caller's identity; an unreadable record is not found (same as no match, never "forbidden" with details).</constraint>
+    <constraint source="ADR-002">The tool contains no update rule of its own: field eligibility comes only from RecordFieldSets and RecordTableRules, pre-confirm refusals only from RecordUpdateService (041); the tool maps their outcomes to isError reason codes. It never calls PATCH/POST/DELETE on Dataverse and never writes SPE (spec MUST NOT: model-visible tool writes).</constraint>
+    <constraint source="project">Descriptor: [McpArea(McpEndpoints.LegalOperationsArea)], [Authorize], ReadOnly false, Destructive false, Idempotent true, OpenWorld false, a Title and a "Use for / Not for" description ≤ 1,024 characters (use for: change a matter's or project's title, description, type, practice area or Assigned To; not for: creating records → spaarke_create_record, viewing → spaarke_show_record, assigned attorney/paralegal/law firm). Model-visible (visibility model + app) with _meta.ui.resourceUri = RecordCardWidgetResource.Uri. Inputs: recordType (matter | project), record (id | number | title), changes ({field, value}[]), optional files (FR-02, contentEncoding base64), idempotencyKey (required).</constraint>
+    <constraint source="project">Behaviour (FR-10): (1) resolve record via 012's resolver (none or several → isError with ≤ 5 candidates' numbers and titles, no card); (2) each change's field → RecordFieldSets; not editable or unknown → isError record.field_not_editable whose message lists the editable fields, nothing staged; (3) value equal to the current value is dropped; nothing left and no files → success text "no changes needed", no card, nothing staged; (4) lookup values → exactly one caller-readable match, otherwise the candidate list is staged for the card's pick; (5) RecordUpdateService pre-confirm validation; a refusal → isError with its reason code; (6) files → the same FR-02 validator as 024 (record.files_too_many / files_too_large / file_type_not_allowed / file_invalid; nothing staged on refusal) and the 023 job queued with the update-proposal kind; (7) stage {record id, row version, changes old→new with source typed, candidates, file metadata} in RecordDraftStore; (8) return structuredContent {draftId, mode: "confirm"}.</constraint>
+    <constraint source="project">Idempotency via McpIdempotency (CAPABILITY-INDEX row 49): the same key and caller returns the same draftId and stages nothing new; a reused key with a different payload is refused with mcp.idempotency_key_reused. Draft store unavailable (there is no Null ITenantCache: CacheModule registers Redis, in-memory only in Development/Testing, so "unavailable" at runtime is the cache throwing; RecordDraftStore (011) turns that into its unavailable result) → isError with the store's unavailable reason, never an unhandled exception. Lookup columns written to the proposal use the real logical names: matter type sprk_mattertype (target sprk_mattertype_ref), practice area sprk_practicearea (target sprk_practicearea_ref) on matter and project, project type sprk_projecttype_ref, Assigned To sprk_assignedtointernal (contact) — as RecordFieldSets (010) defines them.</constraint>
+    <constraint source="ADR-015">Model-visible text and structuredContent seen by the model name the changed fields and the record number/title only — never old or new values, lookup names, file names or file content (FR-10c, NFR-07). Logs: tool name, outcome/reason code, latency, change count, file count/bytes, correlation id, opaque oid/tid; never values, names, file names or UPNs (NFR-05). Result &lt; 64 KiB; call &lt; 30 s with 30 MB of files (NFR-01/02).</constraint>
+    <constraint source="ADR-032">No new DI registration or flag: the tool is discovered by McpModule's attribute scan, so Mcp:Enabled=false removes it.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (source: spec.md 'Placement &amp; New Components'); the PR records the publish-size delta against a fresh master build (+5 MB or more needs explicit justification; 55 MB total triggers an architecture review; 60 MB is a hard stop) and no new HIGH CVE (dotnet list package --vulnerable --include-transitive).</constraint>
+    <constraint source="ADR-038">Every test this task adds lives on a KEEP path (tests/integration/{auth,contract}/Mcp/Records/** or the ArchTests ledger), mocks only at module boundaries (Dataverse caller client, cache, queue sender), and uses no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress. Merge origin/master into the branch before starting (merge, never rebase).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</file>
+      <file>docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-032-bff-nullobject-kill-switch.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+    <patterns>
+      <pattern name="Model-visible stage → widget → app-only commit" location="src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Email/ComposeEmailTool.cs">Stages and opens a widget; the write happens in an app-only tool (043)</pattern>
+      <pattern name="Reversible write with retry key" location="src/server/api/Sprk.Bff.Api/Api/Mcp/McpIdempotency.cs">CAPABILITY-INDEX row 49</pattern>
+      <pattern name="isError with reason code" location="src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolResults.cs">CAPABILITY-INDEX row 40</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master; confirm 010, 011, 023, 041 (and 012, 025) merged and read their APIs; locate 024's FR-02 validator; message mcp-r2.</step>
+    <step order="2">Write UpdateRecordTool per the behaviour constraint; add the ledger partial and the area-list line.</step>
+    <step order="3">Write the contract and must-not-leak tests (incl. sentinel in logs and model text).</step>
+    <step order="4">Run the MCP suites, ArchTests and the conformance host; measure publish-size delta and CVE check.</step>
+    <step order="5">Send the PR to uac-r2; cite path A.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If 024's FR-02 validator is not merged or not reusable, STOP and coordinate with 024's session on one shared location; never write a second copy of the limits.</trigger>
+    <trigger>If RecordUpdateService (041) exposes no pre-confirm validation callable without a ChatInvocationContext, STOP and escalate to 041 rather than re-implementing the checks.</trigger>
+    <trigger>If the caller's row version cannot be read with the same caller read that returns the field values (a second privileged read would be needed), STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>DataverseUpdateRecordHandler (Console chat), now RecordUpdateService (041); CAPABILITY-INDEX row 49 (model-callable reversible write with retry key), row 40 (isError reason codes), row 4 (write path, one owner); notes/reuse-scan.md row 2 (extract RecordUpdateService; versioned PATCH) and spec New Components row "spaarke_update_record, spaarke_save_record_changes" (extend: through the extracted service).</existing>
+    <extension>No existing MCP tool can be extended: no tool updates a matter or project, and the Console chat handler is an AI IToolHandler, not an MCP tool; this tool is a thin stage-only adapter over RecordFieldSets, the resolver, RecordUpdateService and the draft store, adding no rule of its own.</extension>
+    <cost-of-doing-nothing>Copilot cannot change a matter's or project's title, description, type, practice area or Assigned To (owner requirement 3; FR-10 and success criteria 5–6 fail), and "change the assigned attorney" has no tool that refuses it with the editable fields.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test (contract, auth, ArchTests); conformance host</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/UpdateRecordTool.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Mcp.RecordsUpdate.cs</output>
+    <output type="test">tests/integration/contract/Api/Mcp/Records/UpdateRecordToolContractTests.cs</output>
+    <output type="test">tests/integration/auth/Mcp/Records/UpdateRecordToolMustNotLeakTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A title change on a readable matter stages a proposal (record id, row version, Title old→new, source typed) and returns structuredContent {draftId, mode "confirm"} with _meta.ui.resourceUri ui://spaarke/record-card.html; no Dataverse write call is made.</criterion>
+    <criterion testable="true">"Assigned To" set to a name with exactly one readable contact stages that contact; with several matches it stages the candidates (≤ the lookup cap) for the card's pick.</criterion>
+    <criterion testable="true">Negative: "assigned attorney" (and paralegal, law firm, external) returns isError record.field_not_editable whose message lists the editable fields; nothing staged.</criterion>
+    <criterion testable="true">A change equal to the current value is dropped; when nothing remains and no files were sent, the result says no change is needed, opens no card and stages nothing.</criterion>
+    <criterion testable="true">Negative: no match or several matches for the record → isError with ≤ 5 candidates (number and title) and no card; a record the caller cannot read is reported as not found.</criterion>
+    <criterion testable="true">Negative: a RecordUpdateService pre-confirm refusal returns isError with the service's reason code and stages nothing.</criterion>
+    <criterion testable="true">Negative: FR-02 violations return record.files_too_many / record.files_too_large / record.file_type_not_allowed / record.file_invalid and stage nothing; valid files are staged and one pre-fill job is queued with the update-proposal kind (payload draft id, tenant, oid only).</criterion>
+    <criterion testable="true">The same idempotencyKey and caller returns the same draftId without staging again; a reused key with a different payload returns mcp.idempotency_key_reused.</criterion>
+    <criterion testable="true">Negative: no caller → isError UserContextRequired; another tenant's record id → not found; the cache throwing (draft store unavailable) → isError with the unavailable reason, no unhandled exception.</criterion>
+    <criterion testable="true">Sentinel test: a sentinel value placed in a new title and in a file never appears in model-visible text, structuredContent seen by the model or captured logs.</criterion>
+    <criterion testable="true">Result &lt; 64 KiB at realistic maxima; the ledger partial lists spaarke_update_record; ArchTests and the conformance host pass; with Mcp:Enabled=false the tool is absent.</criterion>
+    <criterion testable="true">Publish-size delta recorded; no new HIGH CVE; PR cites path A and records uac-r2's review.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>From task 011: RecordDraftStore already enforces a per-caller retry key (caller + kind + record type); decide here whether McpIdempotency.RunOnceAsync is also needed, and do not run both for the same purpose. Spec FR-10, FR-02, FR-14, NFR-01–08. Ledger split: r3 uses four partials (RecordsView 012, RecordsLookup 025, RecordsCreate 024/026, RecordsUpdate 042/043) instead of the spec's one RouteAuthorizationGuardTests.Mcp.Records.cs, to keep tasks parallel; record this in the task notes. Two adversarial-verifier passes (tenant-isolation tag). From task 023 reviews (2026-12-13): (a) the job merges FileProposals assuming Changes[].Field holds the RecordFieldSets key (title, description, type, practiceArea) — store keys, not logical names, and pin with a test that a typed change wins over a file proposal for the same field; (b) stage the Proposal BEFORE queueing pre-fill (a null proposal now ends failed/no_proposal); (c) FileProposals carry CurrentValue null and display names for type/practiceArea — fill CurrentValue from the record read and drop proposals equal to the current value; resolve names to ids before save (043/044).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

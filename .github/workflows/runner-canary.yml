@@ -1,0 +1,74 @@
+name: Runner canary
+
+# ci-self-hosting-r1 task 034. Run by hand after registering or rebuilding a runner VM: one job on each self-hosted
+# label, printing the tool versions and proving that the slot user has no sudo.
+#
+# The labels are literals on purpose (not the CI_SELF_HOSTED expression): the canary proves the runners before the
+# variable is set. The runner policy guard (task 024) lists this file and runner-disk.yml as exceptions to its rule (a).
+#
+# A public repository never runs on these runners (NFR-04): from a public repository the canary jobs are skipped and the
+# run fails, so that a skipped canary is never read as a green one.
+
+on:
+  workflow_dispatch:
+
+permissions: {} # no checkout, no token use
+
+jobs:
+  private-repository:
+    name: Repository is private
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refuse from a public repository
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "$PRIVATE" != "true" ]; then
+            echo "::error::This repository is public: no job is queued for a self-hosted runner (NFR-04)."
+            exit 1
+          fi
+
+  heavy:
+    name: Canary (spaarke-ci)
+    needs: private-repository
+    runs-on: spaarke-ci
+    timeout-minutes: 10
+    steps:
+      - name: Tool versions and disk
+        run: |
+          set -euo pipefail
+          echo "runner: $RUNNER_NAME, slot user: $(id -un)"
+          dotnet --info
+          echo "node $(node --version)"
+          pwsh -NoProfile -NonInteractive -Command '"pwsh " + $PSVersionTable.PSVersion'
+          df -h / /mnt
+      - name: The slot user has no sudo
+        run: |
+          if sudo -n true 2>/dev/null; then
+            echo "::error::the slot user can use sudo"
+            exit 1
+          fi
+          echo "sudo -n true fails, as it must"
+
+  light:
+    name: Canary (spaarke-ci-light)
+    needs: private-repository
+    runs-on: spaarke-ci-light
+    timeout-minutes: 10
+    steps:
+      - name: Tool versions and disk
+        run: |
+          set -euo pipefail
+          echo "runner: $RUNNER_NAME, slot user: $(id -un)"
+          dotnet --info
+          echo "node $(node --version)"
+          pwsh -NoProfile -NonInteractive -Command '"pwsh " + $PSVersionTable.PSVersion'
+          df -h / /mnt
+      - name: The slot user has no sudo
+        run: |
+          if sudo -n true 2>/dev/null; then
+            echo "::error::the slot user can use sudo"
+            exit 1
+          fi
+          echo "sudo -n true fails, as it must"

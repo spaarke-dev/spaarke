@@ -28,6 +28,7 @@ public static partial class RulesModule
         services.AddScoped<ReminderPlanner>();
         services.AddScoped<ReminderNotifier>();
         services.AddScoped<ReminderSweepService>();
+        services.AddScoped<ReminderRequestService>();
         services.AddScoped<IJobHandler, ReminderDeliveryJobHandler>();
         services.AddScheduledJob<ReminderSweepJob>(ReminderSweepJob.DefaultCronSchedule);
     }

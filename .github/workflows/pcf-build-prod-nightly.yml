@@ -132,9 +132,11 @@ jobs:
       - name: Find PCFs with a build:prod script
         id: find
         shell: bash
+        env:
+          PCF_FILTER: ${{ inputs.pcf_filter }}
         run: |
           set -euo pipefail
-          filter='${{ inputs.pcf_filter }}'
+          filter="$PCF_FILTER"
           rows=()
           bad=0
           err_file="$(mktemp)"

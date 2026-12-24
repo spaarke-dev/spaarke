@@ -45,6 +45,25 @@ export interface IUploadedFile {
   file: File;
 }
 
+/**
+ * A file the HOST already holds (spaarkeai-mcp-bff-api-r3 task 030, FR-04): plain data, no bytes. The Create Matter and
+ * Create Project wizards show it in Add file(s) as added and read-only, and send its `hostFileId` to the AI pre-fill
+ * through the host's `authenticatedFetch`; the host saves the file itself, so the wizard never uploads it.
+ */
+export interface IHostStagedFile {
+  /** The host's own id for the file, opaque to the wizard. Sent to the pre-fill; also the list row's key. */
+  hostFileId: string;
+  /** File name shown in the list (its extension picks the icon). */
+  name: string;
+  /** File size in bytes, shown in the list. */
+  sizeBytes: number;
+  /** MIME type; picks the icon when the name has no recognised extension. */
+  contentType?: string;
+}
+
+/** What one row of {@link IUploadedFileListProps.files} shows: an accepted file, or a host-staged file mapped to it. */
+export type IUploadedFileListItem = Pick<IUploadedFile, 'id' | 'name' | 'sizeBytes' | 'fileType'>;
+
 /** A validation failure produced during file acceptance. */
 export interface IFileValidationError {
   /** File name that failed validation. */
@@ -98,9 +117,14 @@ export interface IFileUploadZoneProps {
 
 export interface IUploadedFileListProps {
   /** Accepted files to display. */
-  files: IUploadedFile[];
-  /** Called when the user clicks the remove button on a file row. */
-  onRemove: (fileId: string) => void;
+  files: ReadonlyArray<IUploadedFileListItem>;
+  /** Called when the user clicks the remove button on a file row. Not called when `readOnly`. */
+  onRemove?: (fileId: string) => void;
   /** Whether remove buttons should be disabled. */
   disabled?: boolean;
+  /**
+   * When `true`, rows have no remove button: the list only shows the files (spaarkeai-mcp-bff-api-r3 task 030, the
+   * wizards' host-staged files). Defaults to `false` — every row has its remove button, as before.
+   */
+  readOnly?: boolean;
 }

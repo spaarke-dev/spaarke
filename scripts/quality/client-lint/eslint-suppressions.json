@@ -815,7 +815,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
+      "count": 2
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/ConversationWorkspace/useThreadPaneLayout.ts": {
@@ -840,12 +840,6 @@
   },
   "src/client/shared/Spaarke.UI.Components/src/components/CreateMatterWizard/CreateMatterWizard.tsx": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 3
-    },
-    "no-restricted-syntax": {
       "count": 1
     }
   },

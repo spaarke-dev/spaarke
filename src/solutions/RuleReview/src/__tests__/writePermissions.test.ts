@@ -73,6 +73,8 @@ function panel(controls: RuleSetPermissions): string {
   return renderToStaticMarkup(
     React.createElement(AssignmentPanel, {
       ruleSet: summary(),
+      procedure: null,
+      firmNames: {},
       firmName: null,
       firmLookup,
       canAssign: controls.canAssign,

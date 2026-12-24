@@ -17,7 +17,7 @@ The server accepts only ADR-028 Amendment A10 tokens: a delegated `user_imperson
 
 | Component | Path | Responsibility |
 |---|---|---|
-| Route mapping | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs` | One `MapMcp` per area; the endpoint filter chain; the 256 KiB request limit; `McpEnabledFilter` (kill switch) |
+| Route mapping | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpEndpoints.cs` | One `MapMcp` per area; the endpoint filter chain; the 48 MiB request limit (`MaxRequestBodyBytes`) (an over-limit body is answered 413 by the global exception handler); `McpEnabledFilter` (kill switch) |
 | Options | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpOptions.cs` | `Mcp:Enabled`, default `false` |
 | DI module | `src/server/api/Sprk.Bff.Api/Infrastructure/DI/McpModule.cs` | Stateless transport; kill-switch swap; per-request tool and resource sets |
 | Tool catalog | `src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs` | `McpAreaAttribute`, `McpToolDefinition`, `McpAreaMetadata`; finds tools by attribute and partitions them by area; `NullMcpToolCatalog` |
@@ -53,7 +53,7 @@ A chat turn through the connector:
 2. `.RequireAuthorization()` runs the default workforce JwtBearer scheme: signature, lifetime, Spaarke-tenant issuer, BFF audience. No token gives `401` with `WWW-Authenticate: Bearer`.
 3. `McpConnectorTokenFilter` applies the A10 rule (next section). A refused token gives `401` with `invalid_token` and `errorCode` `mcp.token_not_accepted`; no tool, list or handshake runs.
 4. `McpOriginCheckFilter` checks `Host` and `Origin` ([Host/Origin check](#hostorigin-check)). In Enforce mode a refused request gives `403` with `errorCode` `mcp.origin_not_allowed` or `mcp.host_not_allowed`.
-5. The `mcp` rate-limit policy, the 256 KiB body limit and response-buffering-off apply. Over the limit gives `429` or `413`.
+5. The `mcp` rate-limit policy, the 48 MiB body limit (`McpEndpoints.MaxRequestBodyBytes`) and response-buffering-off apply. Over the rate limit gives `429`; over the body limit gives `413` (ProblemDetails code `request_rejected`) before any tool runs.
 6. `McpEnabledFilter` checks the kill switch. Off gives `503` `mcp.disabled`.
 7. The SDK transport dispatches. Its authorization filters check each tool's `[Authorize]` on `tools/list` (hides the tool) and `tools/call` (refuses it).
 8. The tool reads `IHttpContextAccessor.HttpContext` and passes exactly that to the capability. A null context or an unauthenticated caller is `UserContextRequired` before any read; nothing falls back to app-only.
@@ -148,7 +148,7 @@ Conventions common to the tools:
 | Kill switch | `Mcp:Enabled` (environment variable `Mcp__Enabled`), default `false`. Off: the route stays mapped and answers `503` `mcp.disabled` before any tool runs. Read once at startup; a change needs a restart. | `McpOptions.cs`, `McpModule.cs`, `McpToolCatalog.cs` (`NullMcpToolCatalog`), `McpEndpoints.cs` (`McpEnabledFilter`) |
 | Host/Origin check | `Mcp:OriginCheck:Mode` (`LogOnly` default, `Enforce` in every environment that turns the server on), `AllowedHosts` (the BFF's public host names), `AllowedOrigins` (empty). Read per request; an App Service setting change restarts the app anyway. | `McpOriginCheckFilter.cs`; [Host/Origin check](#hostorigin-check) |
 | Rate limit | Policy `mcp`: 60 requests per minute per caller, sliding window of 6 segments, no queue. Keyed on the caller (`oid`, else `sub`). | `RateLimitingModule.cs` |
-| Request size | 256 KiB per request (`McpEndpoints.MaxRequestBodyBytes`), enforced by Kestrel; over it gives `413`. | `McpEndpoints.cs` |
+| Request size | 48 MiB per request (`McpEndpoints.MaxRequestBodyBytes`; sized for a 30 MiB file set base64-encoded in one call, r3 FR-17), enforced by Kestrel; over it gives `413` before any tool runs (the MCP SDK does not catch Kestrel's `BadHttpRequestException`; the global exception handler in `MiddlewarePipelineExtensions` maps it to its status with code `request_rejected` and logs a Warning). Authentication, the connector-token check, the Origin check and the rate limit answer first. | `McpEndpoints.cs` |
 | Result size | Every tool result under 64 KiB (Cowork's inline cap). The plan row is bounded: at most 100 evidence lines and 20,000 bytes of them, clipped text; a plan too large to leave room is the fixed error `mcp.plan_too_large`. | `PlanAndLookupToolSupport.cs`; test `tests/integration/regression/Mcp/McpResultSizeTests.cs` |
 | Widget size | Fail above 3 MB | `scripts/check-bundle-size.mjs` |
 | Latency targets | p95 3 s for show, page and plan; 1.5 s for lookup; 15 s for complete; all under the host's 30 s ceiling | measured in `projects/spaarkeai-mcp-bff-api-r1/notes/nfr-measurements.md` |
@@ -197,7 +197,7 @@ The kill switch follows ADR-032: the SDK services and the route are registered a
 - **MUST** put `[Authorize]` (an allowed policy), an explicit `ReadOnly` and a title on every tool. **MUST** make any non-read-only tool app-only.
 - **MUST NOT** register tools, prompts or resources by any route other than the catalog and the sanctioned widget collection in `McpModule`.
 - **MUST NOT** log a token, claim value, argument or record text on `/mcp/*`.
-- **MUST** keep every tool result under 64 KiB and every request under 256 KiB.
+- **MUST** keep every tool result under 64 KiB and every request under `McpEndpoints.MaxRequestBodyBytes` (48 MiB); a larger body gets `413` before any tool runs.
 - **MUST** register the server once per tenant. **MUST NOT** also add an `agentConnectors` entry for the same URL in a plugin package.
 - **MUST NOT** use the connector's Entra SSO option.
 - **MUST** set `Mcp__OriginCheck__AllowedHosts__0..n` (every public host name of the BFF) and `Mcp__OriginCheck__Mode=Enforce` in every environment where `Mcp__Enabled` is true. **MUST NOT** put `*` in `AllowedHosts` or any browser origin in `AllowedOrigins` without a recorded reason.

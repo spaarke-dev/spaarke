@@ -458,8 +458,8 @@ public class RecordInvariantRegistryTests
         row.Row["sprk_description"] = "d";
         row.Row[RecordColumnSets.MatterNumberColumn] = RecordNumberFixture.LegacyNumber; // slice 4c: row 10 requires it
 
-        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, []);
-        var decision = (await registry.EvaluateAsync(Table, [row], Context)).Single();
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, OwnerFixture.Loaders()); // slice 4e: and its owner's answer
+        var decision = (await registry.EvaluateAsync(Table, [RecordNumberFixture.WithOwnerBind(row)], Context)).Single();
 
         decision.IsAccepted.Should().BeTrue("the SDK's lowercase logical names, and the seam's own ownerid bind, pass");
     }

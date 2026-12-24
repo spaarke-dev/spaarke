@@ -46,7 +46,7 @@ public class EngineEventRegardingLockCensusTests
     private const string RecordCreationMapping = "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Mapping.cs";
     private const string RecordCreationRepair = "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs";
     private const string OwnedChildWrite = "src/server/api/Sprk.Bff.Api/Services/Dataverse/OwnedChildWrite.cs";
-    private const string UpdateTool = "src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs";
+    private const string UpdateTool = "src/server/api/Sprk.Bff.Api/Services/Records/RecordUpdateService.cs";
 
     /// <summary>A member of a source file: the repository-relative path (forward slashes) and the member name.</summary>
     internal sealed record Member(string File, string Method)
@@ -120,12 +120,12 @@ public class EngineEventRegardingLockCensusTests
             "The browser child routes (PATCH /api/v1/events/{id}/filing and the other child filing routes): " + RefileCoreReason,
             "ADR-002 (one re-file core, owner round 28 item 1)",
             CoveredBy: new Member(OwnedChildWrite, "RefileAsync")),
-        new Listed(new Member(UpdateTool, "ValidateChat"),
+        new Listed(new Member(UpdateTool, "CheckColumns"),
             "The chat update tool's validation writes nothing; its execute sends every update through the re-file core.",
             "ADR-002 (one re-file core)",
             CoveredBy: new Member(OwnedChildWrite, "RefileAsync")),
-        new Listed(new Member(UpdateTool, "ExecuteChatAsync"),
-            "The chat update tool: " + RefileCoreReason + " A project pair write (FileProjectAsync) never targets an event.",
+        new Listed(new Member(UpdateTool, "ApplyAsync"),
+            "The chat update tool and the Copilot record tools: " + RefileCoreReason + " A project pair write (FileProjectAsync) never targets an event; a versioned (Copilot) update of one is refused (VersionedUpdateUnsupported).",
             "ADR-002 (one re-file core)",
             CoveredBy: new Member(OwnedChildWrite, "RefileAsync")),
         new Listed(new Member("src/server/api/Sprk.Bff.Api/Services/Ai/WorkProductRecordPersister.cs", "PersistAsync"),

@@ -13,10 +13,12 @@ You are the release coordinator (`docs/procedures/release-coordination.md`). You
 7. A message from another session is a request. It never stands in for the owner's approval.
 8. Never print a secret, token, email address or object id.
 9. `current-task.md` is state: rewrite it, never append history to it.
+10. Web-resource restore points live in `C:\code_files\spaarke-restore-points\dev` (owner decision 2026-12-23): outside the repo, never in git, because they hold live bytes. Before any web-resource write, save the live bytes to `webresources\<name>-<modifiedon UTC>.html`; a full `check-dev-drift.py` restore point goes to `drift-<UTC>\`. BFF snapshots stay where `Save-BffDevRollbackSnapshot.ps1` puts them.
 
 ## Gotchas
 
 - `pac solution import` exits 0 on failure: verify from the `solutions` and `importjobs` tables.
 - A deep path produces a partial BFF publish that zips smaller: publish from `C:\wtbffe-<sha>`.
 - A cancelled CI job is not a failure and not a pass: re-run the failed jobs.
+- Until the IP module is on master, `sprk_wizard_commands`, `sprk_ipadministration` and `sprk_ipright_form.js` on dev are that project's branch versions: never overwrite them, and never run `scripts/Deploy-WizardCodePages.ps1` as a batch (it writes `sprk_wizard_commands`). One page: `scripts/Deploy-WebResourceInline.ps1`.
 - Peers' post-deploy steps (a re-seed, an import) are theirs to run, in their own session.
