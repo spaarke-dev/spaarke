@@ -26,6 +26,17 @@ public sealed class ColumnMetadataProjectionTests
         column.IsValidForUpdate.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void AColumn_CarriesWhetherACreateMaySetIt_AsStated(bool? stated)
+    {
+        DataverseServiceClientImpl.ColumnMetadataOf(Entity(
+                new StringAttributeMetadata { LogicalName = "sprk_name", IsValidForCreate = stated, IsValidForUpdate = true }))
+            ["sprk_name"].IsValidForCreate.Should().Be(stated);
+    }
+
     [Fact]
     public void AMemoColumn_CarriesItsMaxLength()
     {

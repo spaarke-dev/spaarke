@@ -1,7 +1,9 @@
 using System.Reflection;
 using FluentAssertions;
+using Spaarke.Dataverse.FieldMapping;
 using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
@@ -44,8 +46,15 @@ public class SharedSetCopyPinTests
     }
 
     [Fact]
-    public void RecordCreationRepairs_AccessColumnsNeverMapped_EqualsTheSecureRootColumns() =>
-        Lower(RecordCreationService.AccessColumnsNeverMapped).Should().BeEquivalentTo(Lower(RecordColumnSets.SecureRootColumns));
+    public void RecordCreationRepairs_AccessColumnsNeverMapped_IsTheSharedSet_NotACopy() =>
+        RecordCreationService.AccessColumnsNeverMapped.Should().BeSameAs(RecordColumnSets.SecureRootColumns);
+
+    [Fact]
+    public void TheEmailDocumentRulesMarkerColumns_AreTheColumnsTheBffReads() =>
+        EmailDocumentMappingRule.MarkerColumns.Should().BeEquivalentTo(
+            ExternalDocumentNarrowing.EmailArchiveField,
+            ExternalDocumentNarrowing.RelatedCommunicationAttribute,
+            ExternalDocumentNarrowing.ParentDocumentAttribute);
 
     [Fact]
     public void TheEmailDocumentWriteGatesIdentityLinkColumns_AreTheDocumentLinkColumns_PlusExactlyTheEmailAndArchiveFlag() =>
@@ -85,6 +94,28 @@ public class SharedSetCopyPinTests
             "sprk_restrictedbysubmission",
             "sprk_vendororg");
         exact.Should().Contain(systemUser, "#4412 adds the whole systemuser access set");
+    }
+
+    /// <summary>Data-onboarding task 015 slice 4d-4: a user's access columns live in the shared set; the BFF code that reads each column
+    /// names it by its own constant.</summary>
+    [Fact]
+    public void TheSystemUserAccessColumns_AreTheBffsColumnConstants()
+    {
+        string[] constants =
+        [
+            ContactBindingDecision.HomeTenantIdColumn, ContactBindingDecision.HomeObjectIdColumn,
+            DataverseContactIdentityStore.HomeTenantIdKeyColumn, DataverseContactIdentityStore.HomeObjectIdKeyColumn,
+            DataverseContactIdentityStore.InternalEmailColumn,
+            Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessStore.PrimaryContactColumn,
+            Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessStore.IsExternalColumn,
+            RecordContainerResolver.BusinessUnitLookupColumn, RecordContainerResolver.AzureAdObjectIdColumn,
+            RecordContainerResolver.DomainNameColumn, RecordContainerResolver.IsDisabledColumn, RecordContainerResolver.AccessModeColumn,
+            RecordContainerResolver.ApplicationIdColumn, "parentsystemuserid", "positionid",
+        ];
+
+        Lower(RecordColumnSets.SystemUserAccessColumns).Should().BeEquivalentTo(Lower(constants));
+        InheritedAccessPermission.AccessColumns[RecordContainerResolver.SystemUserEntity]
+            .Should().BeSameAs(RecordColumnSets.SystemUserAccessColumns);
     }
 
     [Fact]

@@ -381,14 +381,8 @@ public sealed class MembershipOptionsDefaults : Microsoft.Extensions.Options.IPo
     /// so it is listed in <see cref="TargetingOnlyColumns"/>, outside the registry (task 032b-1b).
     /// </para>
     /// </summary>
-    internal static IReadOnlyDictionary<string, IReadOnlySet<string>> DisplayCopyColumns { get; } =
-        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["sprk_invoice"] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "sprk_assignedtoattorney1", "sprk_assignedtoattorney2", "sprk_assignedtoparalegal1", "sprk_assignedtoparalegal2",
-            },
-        };
+    internal static IReadOnlyDictionary<string, IReadOnlySet<string>> DisplayCopyColumns =>
+        Spaarke.Dataverse.Invariants.RecordColumnSets.DisplayCopyColumns;
 
     /// <summary>
     /// TARGETING-ONLY COLUMNS (field-mapping-server-write-path-r1 task 032b-1b; owner decision 2026-11-08): Contact-typed lookups
