@@ -8,8 +8,8 @@
 |-------|-------|
 | **Task** | 169 (DESIGN ONLY: finish part of a Change in the background). 168 is done |
 | **Step** | 169: design written, uac-r2 ruled, regions looked up (only dev is far from Dataverse) |
-| **Status** | waiting for the owner |
-| **Next Action** | Owner to answer: time one save and one Change on Acme? (recommended yes; first check that Acme's build has the speed fixes; it needs one test email and writes test records there). 168 merged as 5663dfd408; it goes live with the next dev build (Release coordinator, waiting for the owner's NDA test) |
+| **Status** | in progress: owner 2026-12-24 "Yes, time it" (one test save and one Change on Acme, one test email) |
+| **Next Action** | Read-only first: does Acme's build have the speed fixes (#4462, #4488, #4515, #4569)? If not, STOP and tell the owner (an Acme deploy is production: owner's go through the Release coordinator). Then time one save and one Change, record in the 169 design |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
@@ -28,7 +28,7 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 - Expected Change (estimates): build 97 about 244 calls; build 98 about 195-205 calls, 18-20 s, from 264 calls / 28.2 s.
 
 ## Open owner questions (none answered yet)
-1. 169: may we time one save and one Change on Acme (test records there) before deciding on option A? (recommended yes)
+1. 169: build option A? (decide after the Acme timing)
 2. Look into moving the dev BFF closer to Dataverse? (dev Dataverse is East US, the server West US 2; Acme and Model 1 Prod are both West US)
 3. Save attachments that were not stored with a saved email on their own? (recommended yes)
 4. Write up the multi-record design (one document, one main record, link table to others) and the naming design (rules-based per customer, AI only suggests, own project)?
