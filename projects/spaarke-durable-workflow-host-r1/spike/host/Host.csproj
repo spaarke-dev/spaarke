@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Spaarke.DurableHost.Trial</RootNamespace>
+    <AssemblyName>Spaarke.DurableHost.Trial</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.DurableTask.Worker.AzureManaged" Version="1.28.0" />
+    <PackageReference Include="Microsoft.DurableTask.Client.AzureManaged" Version="1.28.0" />
+  </ItemGroup>
+</Project>
