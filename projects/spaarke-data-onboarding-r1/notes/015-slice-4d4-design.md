@@ -117,6 +117,8 @@ It wins over 0a and 0b where they differ.
 - Rule 2 stays: with no conferring columns added, the member runs only for event, communication and document, and only for Create or under rule 9. Built with the load's caller (PR 2); Repair is the only caller in PR 1.
 - One test that a caller cannot take a floor column out; one that the floor equals what Repair leaves out today, per table, minus its conferring columns.
 
+**ip-module-r1 (2026-12-24, design agreed there, not built):** Repair gets one more rule, for `sprk_ipright` only. A column its family once filled and a person emptied is not filled again (`sprk_familyvalues`). It reaches the shared member through Repair's "also never fill" map, per row, with its own reason. Verify (061) counts such a column as reported, not missing. Whether an import writes the `sprk_familyvalues` entries is open: settle it with 4f or 070. Tell ip-module-r1 when PR 1 is merged.
+
 ## Summary
 
 - Move the pure middle of Repair's mapping step into one shared member. Repair and the bulk load both call it, so they cannot drift.
