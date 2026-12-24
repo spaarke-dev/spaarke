@@ -20,7 +20,7 @@ All 11 are at repository level today. No environment holds a secret, and there a
 | `STAGING_APP_NAME` | `deploy-promote.yml`: `deploy-staging` | `staging` | `staging` |
 | `PROD_APP_NAME` | `deploy-promote.yml`: `deploy-prod` | `production` | `production` |
 | `GH_TOKEN_PROJECT` | No workflow | — | Delete |
-| `CRITICAL_ALERTS_EMAIL` | No workflow | — | Delete |
+| `CRITICAL_ALERTS_EMAIL` | No workflow; the runner deployment asks for the same address (task 034) | — | Keep until the runners are deployed |
 | `PERFORMANCE_ALERTS_EMAIL` | No workflow | — | Delete |
 
 Names that workflows read but that do not exist, so they are empty today:
@@ -146,13 +146,12 @@ Copy-SwaToken spaarke-office-addins spe-infrastructure-westus2 AZURE_STATIC_WEB_
 
 Check: run step 5 again; both green. A deploy from a local machine reads the new key first.
 
-### Step 8: delete the three secrets nobody reads
+### Step 8: delete the two secrets nobody reads
 
 First confirm that nothing outside this repository's workflows depends on them. For `GH_TOKEN_PROJECT`, also revoke the token where it was issued: deleting the GitHub secret does not end the token.
 
 ```powershell
 gh secret delete GH_TOKEN_PROJECT
-gh secret delete CRITICAL_ALERTS_EMAIL
 gh secret delete PERFORMANCE_ALERTS_EMAIL
 ```
 
@@ -164,7 +163,7 @@ Check: the next scheduled and master runs are as green as before.
 gh api repos/spaarke-dev/spaarke/actions/secrets --jq '.secrets[].name'
 ```
 
-Expected with option A: exactly `AZURE_CLIENT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_TENANT_ID`. Record option A or B in `decisions.md`.
+Expected with option A: exactly `AZURE_CLIENT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_TENANT_ID` and, for now, `CRITICAL_ALERTS_EMAIL`. Record option A or B in `decisions.md`.
 
 ## 5. Negative proof (needs a push; not run)
 

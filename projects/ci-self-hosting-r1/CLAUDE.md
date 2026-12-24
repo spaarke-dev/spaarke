@@ -28,7 +28,9 @@ ADR tensions approved for this project (root CLAUDE.md §6.5):
 
 - 2026-12-23 — Get off GitHub-hosted runners; repository to go private; priority project; include deploy-coordinator implications — see notes/decisions.md#direction
 - 2026-12-23 — GitHub Actions stays the engine; no rewrite for another CI system — see notes/decisions.md#direction
-- Open: D1 to D7 (design §8). Until the owner answers one, the tasks it blocks do not start (spec "Unresolved Questions").
+- 2026-12-23 — Core first: core work first, the rest a fast follow; the runner build-out is core (see D2) — see notes/decisions.md
+- 2026-12-23 — D2: stay public until everything needed to run all in-scope CI on our own runners is in place and proven; then private, runners and `CI_SELF_HOSTED` on one day, in that order (replaces an earlier answer the same day). D3/D5: persistent runners and a benchmark up to about $150 approved; monthly size not yet. D4: production deploy window (task 026) before the switch. D7: start delay 90 s. D1: Pro bought (relayed)
+- Open: D6 (Epic). Do not register the project until the owner names one
 
 ## 4. Coordination
 

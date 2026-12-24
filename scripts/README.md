@@ -567,6 +567,17 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 
 ---
 
+### `ci-runners/` (self-hosted CI runner VMs)
+**Purpose:** Create, register, rebuild and clean the Linux VMs that run CI jobs: `Deploy-CiRunners.ps1` (Bicep), `Register-CiRunners.ps1`, `Redeploy-CiRunner.ps1`, and the scripts that run on the VM
+**Usage:** 🟡 Occasional - first deployment, weekly rebuild, and when a runner is unhealthy
+**Lifecycle:** ✅ Maintained (tests: `scripts/ci-runners/tests/`, `tests/scripts/Deploy-CiRunners.Tests.ps1`)
+**Dependencies:** Azure CLI (`az login`), Bicep; a runner registration token typed by the owner
+**Owner:** the release coordinator, after hand-over. Creating a VM and registering a runner need the repository owner's approval, and never while the repository is public
+
+**Procedure:** `scripts/ci-runners/README.md`. `cloud-init.yaml` is generated: edit its sources and run `Build-CloudInit.py`.
+
+---
+
 ## Release & Deployment Orchestration
 
 ### `Import-SolutionScoped.ps1` and `lib/Publish-SolutionComponents.ps1`
