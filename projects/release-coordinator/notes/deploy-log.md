@@ -80,7 +80,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Asked by:** ebilling-r1. uac-r2 and ontology-r1 agreed at the merged head (reported by ebilling).
 - **Import:** `Deploy-EbillingProcedureRibbon.ps1`, both dry runs clean. `sprk_procedureversion` 00:00:31Z (its `-Apply` verified once, later `-Verify` runs failed); `sprk_procedure` 00:13:18Z (`-Apply` exit 1 on its own check, after the import). Both jobs 100%, no failures. One extra scoped publish of the version table at ~00:10Z changed nothing.
 - **Stored on dev (correct):** both display rules are the checked-in ones; the five New hides on Procedure; the three Assign hides on the version; Name and Owner still locked on both forms.
-- **Served:** `RetrieveEntityRibbon` still returns older rules on some servers. Known per-server cache lag, about 5 hours (`notes/lessons.md`). Recheck from ~05:20Z. No re-import: it restarts the wait.
+- **Served:** `RetrieveEntityRibbon` still returns older rules on some servers. Known per-server cache lag, about 5 hours (`notes/lessons.md`). Recheck from ~05:20Z. No re-import: it restarts the wait. **Recheck 05:24:46Z to 05:25:54Z: not ready.** `sprk_procedureversion` 5 of 8 pass, `sprk_procedure` 2 of 8; the failures return the old command or display rule. More than 5 hours after both imports, so the lag is longer than noted. Next from ~07:30Z.
 - **Rollback target** (`C:\code_files\spaarke-restore-points\dev`): `ProcedureVersionRibbons-rollback-20261223T235747Z`, `ProcedureRibbons-rollback-20261223T235825Z`.
 
 ## 2026-12-23 — `sprk_rulereviewpage` at master `1d7c008fdf` (#4567)
