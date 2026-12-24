@@ -2058,13 +2058,14 @@ internal static class OwnedChildWrite
     /// <summary>
     /// Task 035, uac-r2 review F1: the ONE way the server adds its own marks to a caller's update — <paramref name="item"/> with
     /// <paramref name="marks"/> set over it (<see cref="WithColumnsSet(string, DataverseWriteItemMapper.MappedItem, IReadOnlyDictionary{string, object?})"/>).
-    /// The marks are columns the caller may NOT set (a right's list of local fields is writer-only; a party row's inherited flag is
-    /// fixed after create), so every column and shape refusal a writer runs must run on the CALLER's item, and the marks are added
+    /// The marks are columns the caller may NOT set (a party row's inherited flag is fixed after create), so every column and shape
+    /// refusal a writer runs must run on the CALLER's item, and the marks are added
     /// only afterwards: <see cref="RefileAsync"/> does so for its own write (its <c>serverMarks</c> parameter) and a route that writes
     /// the caller's PATCH itself (<see cref="PlainUpdateAsync"/>) calls this for the item it writes. Nothing is exempt by name: each
-    /// mark must be one <see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark"/> lists (today the list of local fields
-    /// and the inherited flag cleared), so a caller's value for either is refused as before and a future path cannot use this to
-    /// write any other column. A new mark is added to that list, with its must-fire test.
+    /// mark must be one <see cref="Sprk.Bff.Api.Services.Ip.IpFieldOwnership.IsServerMark"/> lists (today the inherited flag
+    /// cleared; a right's list of local fields is the application's own write, <see cref="Sprk.Bff.Api.Services.Ip.IpLocalFieldMarks"/>),
+    /// so a caller's value for it is refused as before and a future path cannot use this to write any other column. A new mark is
+    /// added to that list, with its must-fire test.
     /// </summary>
     /// <exception cref="ArgumentException">A column or value that is not one of the server's marks for <paramref name="table"/>.</exception>
     internal static DataverseWriteItemMapper.MappedItem WithServerMarks(
@@ -2508,6 +2509,9 @@ internal static class OwnedChildWrite
     /// write (<see cref="WithServerMarks"/>) after those refusals and are in the PATCH this core sends. When the update turns out
     /// to be no re-file (<see cref="RefileOutcome.NotARefile"/>) the caller writes the item itself and adds the same marks the same
     /// way. Null or empty: nothing is added.</param>
+    /// <param name="aroundPatch">What runs right around the caller's PATCH, after every refusal: it is given the PATCH and answers for it
+    /// (<see cref="Sprk.Bff.Api.Services.Ip.IpLocalFieldMarks.AroundPatchAsync"/>). When the update turns out to be no re-file the caller
+    /// runs the same step around its own PATCH. Null: the PATCH alone.</param>
     /// <param name="renewals">The renewals switch, for <see cref="Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard"/>; null asks as if it were on.</param>
     internal static async Task<RefileOutcome> RefileAsync(
         IDataverseUserClient user,
@@ -2525,7 +2529,8 @@ internal static class OwnedChildWrite
         ILogger? logger = null,
         string? traceId = null,
         IReadOnlyDictionary<string, object?>? serverMarks = null,
-        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null)
+        Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>? renewals = null,
+        Func<Func<CancellationToken, Task<InvoiceFamilyLockedWrite.CallerPatch>>, CancellationToken, Task<InvoiceFamilyLockedWrite.CallerPatch>>? aroundPatch = null)
     {
         // The core record pair is fixed after create on BFF update paths (RecordTableRule.FixedAfterCreateColumns): asked on the
         // item's shape alone, before any read or write, so the re-file core holds it for any table a caller passes. Nothing written.
@@ -2712,10 +2717,10 @@ internal static class OwnedChildWrite
                     // PATCH carries If-Match: * (update-only), run AS THE CALLER — Dataverse authorizes the change itself.
                     // #2799 (uac-r2): a locked invoice-family column in it is checked AS THE CALLER and written AS THE APP
                     // (appOnlyFields); a body without one is the caller's PATCH exactly as before.
-                    var written = await InvoiceFamilyLockedWrite.PatchAsCallerAsync(
-                            user, appOnlyFields, table, entitySetName, recordId, item.JsonBody,
-                            logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, traceId, token)
-                        .ConfigureAwait(false);
+                    Task<InvoiceFamilyLockedWrite.CallerPatch> Patch(CancellationToken patchToken) => InvoiceFamilyLockedWrite.PatchAsCallerAsync(
+                        user, appOnlyFields, table, entitySetName, recordId, item.JsonBody,
+                        logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, traceId, patchToken);
+                    var written = await (aroundPatch is null ? Patch(token) : aroundPatch(Patch, token)).ConfigureAwait(false);
                     switch (written.Kind)
                     {
                         case InvoiceFamilyLockedWrite.CallerPatchKind.Written:

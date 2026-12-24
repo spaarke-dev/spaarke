@@ -80,6 +80,7 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
     /// over an app-only read that answers every document as linked to no communication (an ordinary document).
     private IServiceProvider LockedWriteServices()
     {
+        ScriptTheListOfLocalFields(); // spaarke-ip-module-r1 task 035
         var services = Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(
             new Microsoft.Extensions.DependencyInjection.ServiceCollection(), _appOnly.Object);
         var unlinked = new Mock<IGenericEntityService>();
@@ -1273,6 +1274,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
         /// <summary>ebilling-r1 ISS-010: answers a read first when it returns a response (a fault or a malformed row).</summary>
         public Func<string, DataverseUserResponse?>? GetOverride { get; set; }
 
+        /// <summary>spaarke-ip-module-r1 task 035: names the table's metadata has no column for.</summary>
+        public HashSet<string> NotColumns { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public int PatchStatus { get; set; } = 204;
 
         /// <summary>The message a refused PATCH (<see cref="PatchStatus"/> 400 and above) carries; set it to Dataverse's own text to script the real refusal.</summary>
@@ -1513,9 +1517,11 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 if (rest.StartsWith("/Attributes", StringComparison.Ordinal))
                 {
                     // Only the columns the question names — as Dataverse answers the $filter: each with its IsSecured stated, as the
-                    // live catalog does (task 064c: a column whose security is not stated counts as secured).
+                    // live catalog does (task 064c: a column whose security is not stated counts as secured). A column the table
+                    // does not have (NotColumns) is not answered.
                     var asked = AttributeNamed().Matches(rest).Select(m => m.Groups["c"].Value).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    return Ok(new { value = asked.Select(c => new { LogicalName = c, IsSecured = SecuredColumns.Contains(c) }) });
+                    asked.ExceptWith(NotColumns);
+                    return Ok(new { value = asked.Select(c => new { LogicalName = c, IsSecured = SecuredColumns.Contains(c), IsValidForUpdate = true }) });
                 }
                 if (rest.Contains("Privileges", StringComparison.Ordinal))
                 {

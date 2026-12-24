@@ -13,9 +13,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// local. A field not on the list is inherited, so a right created by the wizard (which copies every field) starts with an empty
 /// list and nothing needs writing at create. Per-field flags would have added one column per copied field (the right has about
 /// sixty) and a schema change for each new copied field. The list is the server's: writer-only (a caller cannot set or clear it),
-/// refused to mapping, written only by <see cref="WithLocal"/> on a user's edit and cleared by <see cref="WithoutLocal"/> when a
-/// Confirm overwrites a field. A party row (inventor link, ownership) has its own flag, <c>sprk_inheritedfromfamily</c>
-/// (docs/data-model/sprk_ipownership.md), cleared when a user changes the row (the typed change, <see cref="IpPartyChange"/>).</para>
+/// refused to mapping, and written only by the application (<see cref="IpLocalFieldMarks"/>): <see cref="WithLocal"/> on a user's edit,
+/// <see cref="WithoutLocal"/> when a Confirm overwrites a field. A party row (inventor link, ownership) has its own flag,
+/// <c>sprk_inheritedfromfamily</c> (docs/data-model/sprk_ipownership.md), cleared when a user changes the row (the typed change, <see cref="IpPartyChange"/>).</para>
 /// <para><b>Pure.</b> Every decision here is a function of its arguments: no caller, no reader, no I/O, so onboarding's bulk path
 /// (#4043) and the rules engine's <c>UpdateRecordFamily</c> can call the same code (invariant-registry contract: one implementation
 /// per invariant). The push (<c>FieldMappingPushFamily</c>) does the reads and the writes and asks this class what they mean.</para>
@@ -124,32 +124,18 @@ internal static class IpFieldOwnership
         _ => null,
     };
 
-    /// <summary>Whether a user's edit of <paramref name="table"/> must be marked (a right, an inventor link, an ownership row).</summary>
-    internal static bool TracksEdits(string? table) => TracksLocalFields(table) || PartyValueColumnsOf(table) is not null;
-
     /// <summary>
     /// What a user's edit of <paramref name="edited"/> on <paramref name="table"/> adds to the same write so the row says it is local
-    /// (FR-13, FR-20): on a right the list <see cref="LocalFieldsColumn"/> with the edited names added; on a party row the flag
-    /// <see cref="InheritedFromFamilyColumn"/> cleared when an edited column is one that follows the family. Empty when the edit
-    /// changes nothing the family could overwrite. <c>null</c> when the list would not fit its column (fail closed: the edit is
-    /// refused rather than the list truncated). Pure.
+    /// (FR-13, FR-20): on a party row the flag <see cref="InheritedFromFamilyColumn"/> cleared when an edited column is one that follows
+    /// the family. Empty when the edit changes nothing the family could overwrite, and always on a right: its list is the application's
+    /// own write (<see cref="IpLocalFieldMarks"/>), never part of a person's. Pure.
     /// </summary>
-    /// <param name="storedList">The right's stored list (ignored for a party row).</param>
-    internal static IReadOnlyDictionary<string, object?>? LocalMarksFor(string table, string? storedList, IEnumerable<string> edited)
+    internal static IReadOnlyDictionary<string, object?> LocalMarksFor(string table, IEnumerable<string> edited)
     {
         ArgumentNullException.ThrowIfNull(edited);
-        var columns = edited.Select(c => c.Trim().ToLowerInvariant()).Where(c => c.Length > 0).ToList();
         var marks = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-
-        if (TracksLocalFields(table))
-        {
-            var before = Format(Parse(storedList));
-            if (!TryWithLocal(storedList, columns, out var list))
-                return null;
-            if (!string.Equals(before, list, StringComparison.Ordinal))
-                marks[LocalFieldsColumn] = list;
-        }
-        else if (PartyValueColumnsOf(table) is { } valueColumns && columns.Any(c => valueColumns.Contains(c, StringComparer.Ordinal)))
+        if (PartyValueColumnsOf(table) is { } valueColumns
+            && edited.Any(c => valueColumns.Contains(c.Trim().ToLowerInvariant(), StringComparer.Ordinal)))
         {
             marks[InheritedFromFamilyColumn] = false;
         }
@@ -161,21 +147,13 @@ internal static class IpFieldOwnership
     /// uac-r2 review F1: whether (<paramref name="column"/>, <paramref name="value"/>) on <paramref name="table"/> is one of the marks
     /// <see cref="LocalMarksFor"/> computes — and so one the re-file core adds to a user's update AFTER it has refused every column the
     /// caller named (<c>OwnedChildWrite.WithServerMarks</c>). The CLOSED list of what the server may add that a caller may not set:
-    /// a right's <see cref="LocalFieldsColumn"/> as a non-empty list in the form <see cref="Format"/> writes that fits its column,
-    /// and a party row's <see cref="InheritedFromFamilyColumn"/> set to <c>false</c> (never <c>true</c>: a row that is local does not
-    /// become inherited again by an edit; only a confirmed push does that). Nothing else, on any table. Pure.
+    /// a party row's <see cref="InheritedFromFamilyColumn"/> set to <c>false</c> (never <c>true</c>: a row that is local does not
+    /// become inherited again by an edit; only a confirmed push does that). Nothing else, on any table: a right's
+    /// <see cref="LocalFieldsColumn"/> is never in a person's write. Pure.
     /// </summary>
     internal static bool IsServerMark(string? table, string? column, object? value)
     {
-        var name = column?.Trim().ToLowerInvariant();
-        if (TracksLocalFields(table))
-        {
-            return name == LocalFieldsColumn
-                   && value is string { Length: > 0 and <= LocalFieldsLength } list
-                   && string.Equals(Format(Parse(list)), list, StringComparison.Ordinal);
-        }
-
-        return PartyValueColumnsOf(table) is not null && name == InheritedFromFamilyColumn && value is false;
+        return PartyValueColumnsOf(table) is not null && column?.Trim().ToLowerInvariant() == InheritedFromFamilyColumn && value is false;
     }
 
     // ── The push decision (fields) ────────────────────────────────────────────────────────────────────────────────────
@@ -188,19 +166,15 @@ internal static class IpFieldOwnership
 
     /// <summary>
     /// What a push does to one right: the columns to write (inherited ones, and local ones the person confirmed), the local ones it
-    /// leaves alone because their value differs (the Confirm items), and the list the right will hold afterwards.
+    /// leaves alone because their value differs (the Confirm items), and the ones that follow the family again once written.
     /// </summary>
     /// <param name="Write">Columns to write, in the candidates' order.</param>
     /// <param name="Confirm">Local columns left unchanged whose value differs from the family's: each is a Confirm item.</param>
     /// <param name="Flipped">Local columns a confirmed item overwrites: they become inherited.</param>
-    /// <param name="ListChanged">Whether <see cref="NewList"/> differs from the stored list (a confirmed overwrite was written).</param>
-    /// <param name="NewList">The list to store (<c>null</c> clears it); meaningful only when <see cref="ListChanged"/>.</param>
     internal sealed record PushDecision(
         IReadOnlyList<string> Write,
         IReadOnlyList<Candidate> Confirm,
-        IReadOnlyList<string> Flipped,
-        bool ListChanged,
-        string? NewList);
+        IReadOnlyList<string> Flipped);
 
     /// <summary>
     /// The decision for one right (pure). An inherited column is written. A local column is NEVER written unless
@@ -243,7 +217,7 @@ internal static class IpFieldOwnership
             }
         }
 
-        return new PushDecision(write, confirm, flipped, flipped.Count > 0, flipped.Count > 0 ? WithoutLocal(stored, flipped) : stored);
+        return new PushDecision(write, confirm, flipped);
     }
 
     // ── The party rows (inventor links, ownership) ────────────────────────────────────────────────────────────────────

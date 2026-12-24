@@ -1848,7 +1848,8 @@ public static class FieldMappingEndpoints
 
                 // Task 035 (FR-13, FR-20): on a table that tracks local fields (a right) a field edited on the record itself is NOT
                 // overwritten: it stays, and the push returns a Confirm item with the old and new value. A field the person confirmed is
-                // written in this same write and becomes inherited (the list is rewritten with it). Every other table: untouched.
+                // written, and follows the family again once that write landed (below). Every other table: untouched.
+                IReadOnlyList<string> confirmedLocal = [];
                 if (updatePayload.Count > 0 && IpFieldOwnership.TracksLocalFields(targetEntity))
                 {
                     var localGate = await FieldMappingPushLocalFields.GateAsync(
@@ -1880,8 +1881,7 @@ public static class FieldMappingEndpoints
                         }
                     }
 
-                    if (updatePayload.Count > 0 && localGate.ListChanged)
-                        updatePayload[IpFieldOwnership.LocalFieldsColumn] = localGate.NewList;
+                    confirmedLocal = localGate.Confirmed;
                     foreach (var item in localGate.Confirm)
                         confirmItems?.Add(item);
                 }
@@ -2287,6 +2287,12 @@ public static class FieldMappingEndpoints
                     }
 
                     updated++;
+
+                    // Task 035: the values landed, so the confirmed fields come off the right's list, written by the application. Never cancelled
+                    // with the request, never fails the child.
+                    if (confirmedLocal.Count > 0)
+                        await FieldMappingPushLocalFields.ReleaseConfirmedAsync(dataverseService, childRecordId, confirmedLocal, updatePayload, logger);
+
                     if (writtenTargets is not null)
                     {
                         foreach (var mapped in mappedRules)

@@ -1537,6 +1537,7 @@ public class ExternalDocumentNarrowingGuardTests
             "fm 056: writes only clears (DBNull) of a private sprk_communication's filing columns (DirectMessageOwnerStep." +
             "PrivateFilingColumns), built in this member, conditioned on the row version; never a document, a link value or an " +
             "Access Permission.",
+        ["Sprk.Bff.Api.Services.Ip.IpLocalFieldMarks::ChangeAsync"] = "Writes sprk_ipright only (IpFieldOwnership.RightTable): its list of local fields, the one key of its payload; no document column.",
         ["Sprk.Bff.Api.Services.Ip.IpWizardRunWriter::UpdateProgressAsync"] =
             "spaarke-ip-module-r1 task 037b (b1): writes only a wizard run row's progress (status, counts, members JSON, links-pending, " +
             "attempts, reason code, the completing user, the completion time) on its own writer-only table (sprk_ipwizardrun, " +

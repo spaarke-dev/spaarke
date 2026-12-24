@@ -35,12 +35,26 @@ public partial class FieldMappingPushFamilyContractTests
     {
         var dataverse = new ScriptedDataverse
         {
-            Inner = Mock.Of<IImpersonatedCommunicationQuery>(), Table = "sprk_ipright", Set = "sprk_iprights", FilingColumn = "sprk_familyid",
+            Inner = Mock.Of<IImpersonatedCommunicationQuery>(),
+            Table = "sprk_ipright",
+            Set = "sprk_iprights",
+            FilingColumn = "sprk_familyid",
         };
         dataverse.Children.AddRange([ChildA, ChildB, ChildC]);
 
         var entities = new Mock<IGenericEntityService>();
         entities.Setup(e => e.GetEntitySetNameAsync("sprk_ipright", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_iprights");
+        // The list of local fields is read as the application (IpLocalFieldMarks.ReadListsAsync), never as the caller.
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) =>
+            {
+                query.EntityName.Should().Be("sprk_ipright");
+                query.ColumnSet.Columns.Should().Equal(IpFieldOwnership.LocalFieldsColumn);
+                var asked = query.Criteria.Conditions.Single().Values.Cast<Guid>().ToList();
+                dataverse.ListReads.AddRange(asked);
+                return new Microsoft.Xrm.Sdk.EntityCollection(asked.Where(id => !dataverse.NoList.Contains(id)).Select(id =>
+                    new Microsoft.Xrm.Sdk.Entity("sprk_ipright", id) { [IpFieldOwnership.LocalFieldsColumn] = dataverse.LocalFields.GetValueOrDefault(id) }).ToList());
+            });
         entities.Setup(e => e.RetrieveAsync("sprk_matter", MatterId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity("sprk_matter", MatterId)
             {
@@ -51,8 +65,13 @@ public partial class FieldMappingPushFamilyContractTests
             entities.Object, "sprk_matter", MatterId, _ => Task.FromResult<(Guid? TeamId, string? Refusal)>((null, null)));
         var rule = new FieldMappingRuleDto
         {
-            Id = Guid.NewGuid(), SourceField = Column, SourceFieldType = "Text", TargetField = Column, TargetFieldType = "Text",
-            Priority = 1, MappingType = "Copy",
+            Id = Guid.NewGuid(),
+            SourceField = Column,
+            SourceFieldType = "Text",
+            TargetField = Column,
+            TargetFieldType = "Text",
+            Priority = 1,
+            MappingType = "Copy",
         };
         var members = new[] { ChildA, ChildB, ChildC }.Select((id, i) =>
             new RecordFamilyMember("sprk_ipright", id, $"Right {(char)('A' + i)}", null, null, null, RecordFamilyEdges.FamilyKind.Filing, null, null, 1)).ToList();
@@ -69,17 +88,50 @@ public partial class FieldMappingPushFamilyContractTests
 
     private sealed record IpApplied(
         int Updated, int Failed, int Skipped, PushFieldMappingsError[] Errors, FieldMappingResultDto[] Results,
-        Dictionary<Guid, Dictionary<string, object?>> Writes, List<PushConfirmItem> Confirm);
+        Dictionary<Guid, Dictionary<string, object?>> Writes, List<PushConfirmItem> Confirm, List<string> Order);
 
     private static async Task<IpApplied> ApplyIp(
-        IpPush push, PushConfirmedOverwrite[]? confirmed = null, bool withCallerQuery = true)
+        IpPush push, PushConfirmedOverwrite[]? confirmed = null, bool withCallerQuery = true, Action<Guid>? afterValues = null,
+        Exception? listFault = null, CancellationToken ct = default)
     {
+        var order = new List<string>();
         var writes = new Dictionary<Guid, Dictionary<string, object?>>();
         var writer = new Mock<IFieldMappingDataverseService>();
         writer.Setup(w => w.UpdateExistingRecordFieldsAsync(
                 It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
-            .Callback((string _, Guid id, Dictionary<string, object?> payload, Guid? _, CancellationToken _) =>
-                writes[id] = new Dictionary<string, object?>(payload))
+            .Callback((string _, Guid id, Dictionary<string, object?> payload, Guid? person, CancellationToken _) =>
+            {
+                person.Should().Be(CallerSystemUserId, "the values are written as the person");
+                payload.Should().NotContainKey(IpFieldOwnership.LocalFieldsColumn, "no write of a person holds the list");
+                writes[id] = new Dictionary<string, object?>(payload);
+                if (payload.TryGetValue(Column, out var value))
+                    push.Dataverse.Current[id] = (string?)value;
+                order.Add("values");
+                afterValues?.Invoke(id);
+            })
+            .Returns(Task.CompletedTask);
+        // The application's last step: the list, the version and the pushed columns, then the list alone on that version.
+        writer.Setup(w => w.RetrieveRecordFieldsAsync("sprk_ipright", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, string[] asked, CancellationToken token) =>
+            {
+                token.CanBeCanceled.Should().BeFalse("the values are written, so the last step is not the request's to cancel");
+                return listFault is not null
+                    ? Task.FromException<Dictionary<string, object?>>(listFault)
+                    : Task.FromResult(asked.ToDictionary(c => c, c => c switch
+                    {
+                        "sprk_localfields" => push.Dataverse.LocalFields.GetValueOrDefault(id),
+                        "versionnumber" => (object?)9L,
+                        _ => push.Dataverse.Current.GetValueOrDefault(id),
+                    }));
+            });
+        writer.Setup(w => w.UpdateRecordFieldsIfUnchangedAsync(
+                "sprk_ipright", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object?>>(), 9L, It.IsAny<CancellationToken>()))
+            .Callback((string _, Guid id, Dictionary<string, object?> fields, long _, CancellationToken _) =>
+            {
+                fields.Keys.Should().Equal(IpFieldOwnership.LocalFieldsColumn);
+                push.Dataverse.LocalFields[id] = (string?)fields[IpFieldOwnership.LocalFieldsColumn];
+                order.Add("list");
+            })
             .Returns(Task.CompletedTask);
 
         var confirmList = new List<PushConfirmItem>();
@@ -93,12 +145,24 @@ public partial class FieldMappingPushFamilyContractTests
             [ChildA, ChildB, ChildC],
             CallerSystemUserId,
             NullLogger.Instance,
-            CancellationToken.None,
+            ct,
             appOnlyEntities: push.Entities.Object,
             callerQuery: withCallerQuery ? push.Dataverse : null,
             confirmedOverwrites: confirmed,
             confirmItems: confirmList);
-        return new IpApplied(updated, failed, skipped, errors, results, writes, confirmList);
+        return new IpApplied(updated, failed, skipped, errors, results, writes, confirmList, order);
+    }
+
+    /// <summary>Right B holds its own value; the person saw the Confirm item and confirmed it.</summary>
+    private static async Task<(IpPush Push, PushConfirmedOverwrite[] Confirmed)> ConfirmedOnB(string list = LocalList)
+    {
+        var push = IpRights();
+        push.Dataverse.Current[ChildA] = "FAMILY-VALUE";
+        push.Dataverse.Current[ChildB] = "MY-OWN-VALUE";
+        push.Dataverse.LocalFields[ChildB] = list;
+        push.Dataverse.Current[ChildC] = "FAMILY-VALUE";
+        var shown = (await PreviewIp(push)).ConfirmItems!.Single();
+        return (push, [new PushConfirmedOverwrite { RecordId = shown.RecordId, Column = shown.Column, Token = shown.Token }]);
     }
 
     // ───────────────────────── preview ─────────────────────────
@@ -138,6 +202,41 @@ public partial class FieldMappingPushFamilyContractTests
         response.ConfirmItems.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task IpPreview_ReadsTheListAsTheApplication_OnlyForTheRowsTheCallersReadReturned()
+    {
+        var push = IpRights();
+        push.Dataverse.Unreadable.Add(ChildC);
+        push.Dataverse.Current[ChildA] = "OLD-A";
+        push.Dataverse.Current[ChildB] = "OLD-B";
+
+        var response = await PreviewIp(push);
+
+        push.Dataverse.ListReads.Should().BeEquivalentTo([ChildA, ChildB]);
+        push.Dataverse.Queries.Should().NotContain(q => q!.Contains("sprk_localfields", StringComparison.Ordinal), "the caller never reads the list");
+        response.Changes!.Select(c => c.RecordId).Should().BeEquivalentTo([ChildA, ChildB]);
+        response.Errors.Should().ContainSingle(e => e.RecordId == ChildC && e.Error == FieldMappingPushLocalFields.UnreadableMessage);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IpPreview_WhenTheListCannotBeRead_Fails_NeverAsIfNothingWereLocal(bool faults)
+    {
+        var push = IpRights();
+        push.Dataverse.Current[ChildA] = "OLD-A";
+        push.Dataverse.NoList.Add(ChildA); // the application's read answers without this row
+        if (faults)
+        {
+            push.Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("x"));
+        }
+
+        var preview = () => PreviewIp(push);
+
+        await preview.Should().ThrowAsync<Exception>();
+    }
+
     // ───────────────────────── apply ─────────────────────────
 
     [Fact]
@@ -164,35 +263,74 @@ public partial class FieldMappingPushFamilyContractTests
     }
 
     [Fact]
-    public async Task IpApply_AConfirmedLocalField_IsOverwritten_AndMarkedInheritedInTheSameWrite()
+    public async Task IpApply_AConfirmedLocalField_IsOverwritten_AndComesOffTheListOnlyAfterTheValuesLanded()
     {
-        var push = IpRights();
-        push.Dataverse.Current[ChildA] = "FAMILY-VALUE";
-        push.Dataverse.Current[ChildB] = "MY-OWN-VALUE";
-        push.Dataverse.LocalFields[ChildB] = $"sprk_other,{LocalList}";
-        push.Dataverse.Current[ChildC] = "FAMILY-VALUE";
-        var shown = (await PreviewIp(push)).ConfirmItems!.Single();
+        var (push, confirmed) = await ConfirmedOnB($"sprk_other,{LocalList}");
+        using var request = new CancellationTokenSource();
 
-        var applied = await ApplyIp(push, [new PushConfirmedOverwrite { RecordId = shown.RecordId, Column = shown.Column, Token = shown.Token }]);
+        var applied = await ApplyIp(push, confirmed, ct: request.Token);
 
         applied.Confirm.Should().BeEmpty();
-        var write = applied.Writes[ChildB];
-        write[Column].Should().Be("FAMILY-VALUE");
-        write[IpFieldOwnership.LocalFieldsColumn].Should().Be("sprk_other", "the confirmed field follows the family again; the other stays local");
-        applied.Writes[ChildA].Should().NotContainKey(IpFieldOwnership.LocalFieldsColumn, "an inherited right's list is not touched");
+        applied.Writes[ChildB].Should().Equal(new Dictionary<string, object?> { [Column] = "FAMILY-VALUE" });
+        applied.Order.Should().Equal("values", "values", "list", "values");
+        push.Dataverse.LocalFields[ChildB].Should().Be("sprk_other", "the confirmed field follows the family again; the other stays local");
+        push.Dataverse.LocalFields.Should().NotContainKey(ChildA, "an inherited right's list is not touched");
     }
 
     [Fact]
     public async Task IpApply_AConfirmationForTheLastLocalField_ClearsTheList()
     {
+        var (push, confirmed) = await ConfirmedOnB();
+
+        await ApplyIp(push, confirmed);
+
+        push.Dataverse.LocalFields[ChildB].Should().BeNull();
+    }
+
+    [Fact]
+    public async Task IpApply_AFieldEditedAgainAfterThePushWroteIt_StaysLocal()
+    {
+        var (push, confirmed) = await ConfirmedOnB();
+
+        var applied = await ApplyIp(push, confirmed, afterValues: id => push.Dataverse.Current[id] = "EDITED-IN-BETWEEN");
+
+        push.Dataverse.LocalFields[ChildB].Should().Be(LocalList);
+        applied.Order.Should().NotContain("list");
+        applied.Failed.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task IpApply_WhenTheLastStepFails_TheValuesStand_TheFieldStaysLocal_AndTheRightCountsAsUpdated()
+    {
+        var (push, confirmed) = await ConfirmedOnB();
+
+        var applied = await ApplyIp(push, confirmed, listFault: new HttpRequestException("x"));
+
+        applied.Writes[ChildB][Column].Should().Be("FAMILY-VALUE");
+        push.Dataverse.LocalFields[ChildB].Should().Be(LocalList);
+        (applied.Updated, applied.Failed).Should().Be((3, 0));
+        applied.Errors.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IpApply_WhenARightsListCannotBeRead_ThatRightFails_AndIsNotWritten(bool faults)
+    {
         var push = IpRights();
-        push.Dataverse.Current[ChildB] = "MY-OWN-VALUE";
-        push.Dataverse.LocalFields[ChildB] = LocalList;
-        var shown = (await PreviewIp(push)).ConfirmItems!.Single();
+        push.Dataverse.Current[ChildA] = "OLD-A";
+        push.Dataverse.NoList.Add(ChildA);
+        if (faults)
+        {
+            push.Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("x"));
+        }
 
-        var applied = await ApplyIp(push, [new PushConfirmedOverwrite { RecordId = shown.RecordId, Column = shown.Column, Token = shown.Token }]);
+        var applied = await ApplyIp(push);
 
-        applied.Writes[ChildB].Should().ContainKey(IpFieldOwnership.LocalFieldsColumn).WhoseValue.Should().BeNull();
+        applied.Writes.Should().NotContainKey(ChildA);
+        applied.Errors.Should().Contain(e => e.RecordId == ChildA && e.Error == FieldMappingPushLocalFields.UnreadableMessage);
+        applied.Failed.Should().Be(faults ? 3 : 1);
     }
 
     [Fact]
@@ -245,8 +383,7 @@ public partial class FieldMappingPushFamilyContractTests
     [Fact]
     public async Task IpApply_NeverWritesTheListOfLocalFieldsFromAMappingRule()
     {
-        // The list is the server's: a rule aimed at it is refused like any writer-only column, so the push's payload never carries it
-        // unless this decision adds it.
+        // The list is the server's: a rule aimed at it is refused like any writer-only column, and no payload of the push carries it.
         FieldMappingEndpoints.PushMayWrite("sprk_ipright", IpFieldOwnership.LocalFieldsColumn).Should().BeFalse();
         FieldMappingEndpoints.PushMayWrite("sprk_ipright", Column).Should().BeTrue();
 

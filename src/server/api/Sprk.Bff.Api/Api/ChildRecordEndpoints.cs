@@ -832,46 +832,23 @@ public static class ChildRecordEndpoints
     }
 
     /// <summary>
-    /// Task 035 (FR-13, FR-20): the columns that say a right, inventor link or ownership row is local after this edit
-    /// (<see cref="IpFieldOwnership.LocalMarksFor"/>: on a right the list of edited fields, read here AS THE CALLER; on a party row the
-    /// inherited flag cleared). A read that fails is the caller's own failure and nothing is written; a list that would not fit its
-    /// column refuses the edit rather than truncating the list (a name left off it would be overwritten silently).
+    /// The answer of an edit of a right whose fields could not be marked local (<see cref="IpLocalFieldMarks"/>), in this route's problem
+    /// shape (<see cref="CallerFailure"/>). Nothing was saved. <see cref="IpErrorCodes.CheckFailed"/> is the IP routes' code for a check that got
+    /// no answer.
     /// </summary>
-    /// <remarks>
-    /// uac-r2 review F1: the marks are RETURNED, not added to <paramref name="item"/>. They are columns a caller may not set
-    /// (writer-only, fixed after create), so the re-file core, which refuses such columns on whatever item it is given, must be given
-    /// the caller's item alone and the marks apart (<see cref="OwnedChildWrite.RefileAsync"/> <c>serverMarks</c>,
-    /// <see cref="OwnedChildWrite.WithServerMarks"/>). <paramref name="item"/> is only read, for the names of what was edited.
-    /// </remarks>
-    internal static async Task<(IReadOnlyDictionary<string, object?>? Marks, IResult? Failure)> IpEditMarksAsync(
-        IDataverseUserClient user, string entity, string entitySet, Guid id, DataverseWriteItemMapper.MappedItem item, CancellationToken ct)
+    internal static DataverseUserResponse IpMarksRefused(IpLocalFieldMarks.Result result, string entity)
     {
-        string? stored = null;
-        if (IpFieldOwnership.TracksLocalFields(entity))
+        var noun = Noun(entity);
+        return result switch
         {
-            var read = await user.GetAsync($"{entitySet}({id:D})?$select={IpFieldOwnership.LocalFieldsColumn}", ct).ConfigureAwait(false);
-            if (!read.IsSuccess)
-            {
-                return (null, read.StatusCode is StatusCodes.Status403Forbidden or StatusCodes.Status404NotFound
-                    ? Problem(StatusCodes.Status404NotFound, NotFoundCode, $"The {Noun(entity)} was not found.")
-                    : CallerFailure(read, entity));
-            }
-
-            stored = read.Body is { ValueKind: JsonValueKind.Object } body
-                     && body.TryGetProperty(IpFieldOwnership.LocalFieldsColumn, out var list) && list.ValueKind == JsonValueKind.String
-                ? list.GetString()
-                : null;
-        }
-
-        var edited = item.Columns.Concat(item.Lookups.Select(l => l.Column));
-        var marks = IpFieldOwnership.LocalMarksFor(entity, stored, edited);
-        if (marks is null)
-        {
-            return (null, Problem(StatusCodes.Status400BadRequest, InvalidPayloadCode,
-                $"The {Noun(entity)} was not saved: too many fields have been edited on it to keep track of."));
-        }
-
-        return (marks, null);
+            IpLocalFieldMarks.Result.Denied => DataverseUserResponse.Fail(StatusCodes.Status403Forbidden, DeniedCode,
+                $"The {noun} was not saved: you do not have permission to change it."),
+            IpLocalFieldMarks.Result.NotFound => DataverseUserResponse.Fail(StatusCodes.Status404NotFound, NotFoundCode, $"The {noun} was not found."),
+            IpLocalFieldMarks.Result.TooLong => DataverseUserResponse.Fail(StatusCodes.Status400BadRequest, InvalidPayloadCode,
+                $"The {noun} was not saved: too many fields have been edited on it to keep track of."),
+            _ => DataverseUserResponse.Fail(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.CheckFailed,
+                $"The {noun} was not saved: which of its fields were edited here could not be recorded. Try again."),
+        };
     }
 
     /// <summary>
@@ -993,6 +970,9 @@ public static class ChildRecordEndpoints
                 $"Column '{serverOwned}' is set by the server — omit it.");
         }
 
+        // The names an edit of a right marks local are the ones the person's own body names, before the server completes it below.
+        string[] personsColumns = [.. mapped.Item.Columns, .. mapped.Item.Lookups.Select(l => l.Column)];
+
         // Task 045b (owner decision 4 of 2026-11-04; rulings Q2, Q4, Q7): the ADR-024 pair is kept whole and in step BEFORE
         // anything is checked or written (the update planner, as the caller), so the re-file core's checks and the PATCH see the
         // pair as it will be written. A failed read is the caller's own failure; nothing is written.
@@ -1015,22 +995,26 @@ public static class ChildRecordEndpoints
 
         mapped = mapped with { Item = prepared.Item };
 
-        // Task 035 (FR-13, FR-20): an edit of a right, an inventor link or an ownership row marks what it edited as LOCAL, in the same
-        // write, so a later family push asks a Confirm instead of overwriting it. Other tables: nothing is added. uac-r2 review F1: the
-        // marks are the server's columns (a caller may not set them), so they stay APART from the caller's item: the re-file core
-        // refuses such columns on the item it is given, and adds the marks to its own write only after (OwnedChildWrite.WithServerMarks).
-        IReadOnlyDictionary<string, object?>? serverMarks = null;
-        if (IpFieldOwnership.TracksEdits(entity))
-        {
-            var marked = await IpEditMarksAsync(user, entity, entitySet, id, mapped.Item!, ct).ConfigureAwait(false);
-            if (marked.Failure is { } markFailure)
-                return markFailure;
-            serverMarks = marked.Marks;
-        }
+        // Task 035 (FR-13, FR-20): an edit of an inventor link or ownership row marks it LOCAL in the same write, so a later family push
+        // asks a Confirm instead of overwriting it. Other tables: nothing is added. uac-r2 review F1: the marks are the server's columns
+        // (a caller may not set them), so they stay APART from the caller's item: the re-file core refuses such columns on the item it is
+        // given, and adds the marks to its own write only after (OwnedChildWrite.WithServerMarks).
+        var serverMarks = IpFieldOwnership.LocalMarksFor(entity, mapped.Item!.Columns.Concat(mapped.Item.Lookups.Select(l => l.Column)));
 
         // #2799 (uac-r2): the application writer of a locked invoice-family column (checked as the caller first). Absent, a write
         // of one is unanswered and nothing is written (fail closed); a write without one never uses it.
         var lockedFields = httpContext.RequestServices?.GetService<IFieldMappingDataverseService>();
+
+        // Task 035: an edit of a right marks what it edited on the right's own list, written by the application right around the person's
+        // PATCH, on the plain update and on the re-file alike (IpLocalFieldMarks).
+        Func<Func<CancellationToken, Task<InvoiceFamilyLockedWrite.CallerPatch>>, CancellationToken, Task<InvoiceFamilyLockedWrite.CallerPatch>>? aroundPatch = null;
+        if (IpFieldOwnership.TracksLocalFields(entity))
+        {
+            var edit = new IpLocalFieldMarks.Edit(
+                user, lockedFields, entitySet, id, personsColumns, result => IpMarksRefused(result, entity), logger, httpContext.TraceIdentifier);
+            aroundPatch = (patch, token) => IpLocalFieldMarks.AroundPatchAsync(edit, patch, token);
+        }
+
         OwnedChildWrite.RefileOutcome outcome;
         try
         {
@@ -1039,7 +1023,8 @@ public static class ChildRecordEndpoints
                 // fm task 054 piece 3b: the step that returns an unfiled Direct message to the Direct team.
                 httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.Access.DirectMessageOwnerStep>(),
                 lockedFields, logger, httpContext.TraceIdentifier, serverMarks,
-                httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>())
+                httpContext.RequestServices?.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Ip.IpRenewalsOptions>>(),
+                aroundPatch)
                 .ConfigureAwait(false);
 
             // Task 158 fix round 1 (finding 5): a plain update that moves a communication's regarding pair is routed through
@@ -1054,11 +1039,12 @@ public static class ChildRecordEndpoints
                 // unfinished result are answered below exactly as a re-file's are.
                 // Task 035, uac-r2 review F1: this PATCH is the caller's item plus the server's marks, added here after the core's refusals.
                 var item = OwnedChildWrite.WithServerMarks(entity, mapped.Item!, serverMarks);
+                Task<InvoiceFamilyLockedWrite.CallerPatch> Patch(CancellationToken token) => InvoiceFamilyLockedWrite.PatchAsCallerAsync(
+                    user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token);
                 outcome = await OwnedChildWrite.PlainUpdateAsync(
                         user, httpContext.RequestServices?.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>(),
                         entity, id, item,
-                        token => InvoiceFamilyLockedWrite.PatchAsCallerAsync(
-                            user, lockedFields, entity, entitySet, id, item.JsonBody, logger, httpContext.TraceIdentifier, token),
+                        aroundPatch is null ? Patch : token => aroundPatch(Patch, token),
                         ct)
                     .ConfigureAwait(false);
             }

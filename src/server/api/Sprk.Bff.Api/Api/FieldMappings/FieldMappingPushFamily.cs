@@ -124,6 +124,11 @@ internal static class FieldMappingPushFamily
                     ct));
                 var rows = await ReadCurrentValuesAsync(
                     impersonatedQuery, childSet, input.TargetEntity, writable, planned, attributes, callerSystemUserId, ct);
+                // Task 035: a right's list of local fields, read as the application and only for the rows the caller's own read returned. A
+                // fault fails the preview.
+                var localLists = tracksLocal
+                    ? await IpLocalFieldMarks.ReadListsAsync(entityService, rows.Keys, ct).ConfigureAwait(false)
+                    : new Dictionary<Guid, string?>();
                 var flags = planned.Any(p => p.IsAssignedTo)
                     ? await ReadFlagsAsync(effectiveFlags, input.TargetEntity, writable, ct)
                     : new Dictionary<Guid, RootRecordFlags>();
@@ -139,6 +144,18 @@ internal static class FieldMappingPushFamily
                 foreach (var child in writable)
                 {
                     rows.TryGetValue(child.Id, out var row);
+
+                    // Task 035: a right whose list is not known is never previewed as if nothing were local. One the caller's read did not
+                    // return is not written by the apply either; one the application's read did not return fails the preview.
+                    string? localList = null;
+                    if (tracksLocal && !localLists.TryGetValue(child.Id, out localList))
+                    {
+                        if (row is not null)
+                            throw new InvalidOperationException("The list of fields edited on a record could not be read.");
+                        notWritten.Add(new PushFieldMappingsError { RecordId = child.Id, Error = FieldMappingPushLocalFields.UnreadableMessage });
+                        continue;
+                    }
+
                     var childChanges = new List<PushPreviewChange>();
                     var isEmailDocument = emailDocuments.Contains(child.Id);
                     var childPlanned = planned
@@ -199,7 +216,7 @@ internal static class FieldMappingPushFamily
 
                     // Task 035 (FR-13, FR-20): a field edited on the right is not listed as a change; it is a Confirm item.
                     var childConfirm = tracksLocal
-                        ? FieldMappingPushLocalFields.SplitPreview(child.Id, child.Name, row, localValues, childChanges)
+                        ? FieldMappingPushLocalFields.SplitPreview(child.Id, child.Name, localList, localValues, childChanges)
                         : [];
 
                     // Task 022 fix round 4 (the mapping-source rule): the same question the apply asks before it writes. A child
@@ -347,8 +364,6 @@ internal static class FieldMappingPushFamily
         var idColumn = $"{targetEntity}id";
         var columns = FieldMappingPushLookups.SourceSelectColumns(planned.Select(p => p.Rule.TargetField), attributes)
             .Append(idColumn)
-            // Task 035: a right's list of local fields rides along on the same read (as the caller).
-            .Concat(IpFieldOwnership.TracksLocalFields(targetEntity) ? [IpFieldOwnership.LocalFieldsColumn] : [])
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var result = new Dictionary<Guid, Dictionary<string, JsonElement>>();

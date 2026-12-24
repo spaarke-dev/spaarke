@@ -12,20 +12,20 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// <summary>
 /// spaarke-ip-module-r1 task 035 (FR-13, FR-20): how a family push treats the fields of a right that were edited on the right itself
 /// (local). The decision is <see cref="IpFieldOwnership.DecidePush"/>, the one owner; this class is the push's side of it: it reads the
-/// right's list and current values AS THE CALLER, builds the candidates from the payload the push would write, and turns the decision
-/// into the columns to drop from that payload, the Confirm items to return and the list to write with it.
+/// right's current values AS THE CALLER and its list as the application, builds the candidates from the payload the push would write, and
+/// turns the decision into the columns to drop from that payload, the Confirm items to return and the names to take off the list after it.
 /// </summary>
 /// <remarks>
 /// <para><b>Never silent.</b> A local field is kept unless the person confirmed it: the confirmation names the record, the column and
 /// the <see cref="PushConfirmItem.Token"/> of the item they were shown, which hashes the old and the new value, so a value that changed
-/// since the preview is asked about again (a stale-confirm guard, not an authorization: see <see cref="TokenFor"/>). A confirmed field is written in the same PATCH that removes it from the list, so a right never
-/// holds the family's value while still marked local.</para>
+/// since the preview is asked about again (a stale-confirm guard, not an authorization: see <see cref="TokenFor"/>). A confirmed field leaves the list only after its value landed
+/// (<see cref="ReleaseConfirmedAsync"/>), so a failure in between costs one more Confirm and never an overwrite nobody was asked about.</para>
 /// <para><b>Additive.</b> Only a table that tracks local fields (<see cref="IpFieldOwnership.TracksLocalFields"/>, the right) is touched;
 /// every other consumer of the push (matter, project, event, document) runs exactly as before, and the new request and response members
 /// are optional.</para>
-/// <para><b>As the caller (ADR-002; wave rule).</b> The reads go through the caller's impersonated query and the write stays the push's own
-/// write as the caller; nothing here writes. The list column is the server's: <c>sprk_localfields</c> is writer-only, so no mapping rule
-/// reaches it and only this class adds it to a payload. Ids and column names only are logged, never a value (ADR-015).</para>
+/// <para><b>Who reads and writes (ADR-002; wave rule).</b> The values are read through the caller's impersonated query and written by the push's
+/// own write as the caller, which never holds the list. The list is the application's (<see cref="IpLocalFieldMarks"/>): it is read only for a
+/// right the caller's own read returned. Ids and column names only are logged, never a value (ADR-015).</para>
 /// </remarks>
 internal static class FieldMappingPushLocalFields
 {
@@ -73,12 +73,6 @@ internal static class FieldMappingPushLocalFields
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..24];
     }
 
-    /// <summary>The right's stored list from a row read as the caller; <c>null</c> when it holds none.</summary>
-    internal static string? StoredList(Dictionary<string, JsonElement>? row) =>
-        row is not null && row.TryGetValue(IpFieldOwnership.LocalFieldsColumn, out var value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-
     // ── The preview: the same decision, nothing written ──────────────────────────────────────────────────────────────
 
     /// <summary>One value the preview computed for a child: the column, what it holds, what the family would write, and its token.</summary>
@@ -88,11 +82,12 @@ internal static class FieldMappingPushLocalFields
     /// Splits one child's would-be changes into the ones a push writes and the Confirm items (<see cref="IpFieldOwnership.DecidePush"/>
     /// with nothing confirmed). <paramref name="changes"/> is edited in place: a local field's change is removed from it.
     /// </summary>
+    /// <param name="storedList">The right's list, read as the application (<see cref="IpLocalFieldMarks.ReadListsAsync"/>).</param>
     internal static List<PushConfirmItem> SplitPreview(
-        Guid recordId, string? name, Dictionary<string, JsonElement>? row, IReadOnlyList<PreviewValue> values, List<PushPreviewChange> changes)
+        Guid recordId, string? name, string? storedList, IReadOnlyList<PreviewValue> values, List<PushPreviewChange> changes)
     {
         var decision = IpFieldOwnership.DecidePush(
-            StoredList(row), null, values.Select(v => new IpFieldOwnership.Candidate(v.Column, v.Old, v.New, v.Same)));
+            storedList, null, values.Select(v => new IpFieldOwnership.Candidate(v.Column, v.Old, v.New, v.Same)));
         var kept = decision.Confirm.Select(c => c.Column).ToHashSet(StringComparer.OrdinalIgnoreCase);
         changes.RemoveAll(c => kept.Contains(c.Column));
         return
@@ -115,18 +110,17 @@ internal static class FieldMappingPushLocalFields
     /// <param name="Failure">Not <c>null</c>: the child could not be checked and is not written (fail closed); the fixed text.</param>
     /// <param name="DroppedKeys">Payload keys not to write: local fields the person did not confirm.</param>
     /// <param name="Confirm">The Confirm items for what was kept.</param>
-    /// <param name="ListChanged">A confirmed field becomes inherited: the list is written in the same PATCH.</param>
-    /// <param name="NewList">The list to write when <paramref name="ListChanged"/>; <c>null</c> clears it.</param>
+    /// <param name="Confirmed">The local columns the person confirmed: they leave the list once their value landed.</param>
     internal sealed record Gate(
-        string? Failure, IReadOnlyList<string> DroppedKeys, IReadOnlyList<PushConfirmItem> Confirm, bool ListChanged, string? NewList)
+        string? Failure, IReadOnlyList<string> DroppedKeys, IReadOnlyList<PushConfirmItem> Confirm, IReadOnlyList<string> Confirmed)
     {
-        internal static Gate Failed { get; } = new(UnreadableMessage, [], [], false, null);
+        internal static Gate Failed { get; } = new(UnreadableMessage, [], [], []);
     }
 
     /// <summary>
-    /// Decides one child's payload: reads the child's list and the current value of every column in <paramref name="payload"/> as the
-    /// caller, then asks <see cref="IpFieldOwnership.DecidePush"/>. With no reader, an unreadable child or a failed read the answer is
-    /// <see cref="Gate.Failed"/>: the child is not written (a push never overwrites what it could not check).
+    /// Decides one child's payload: reads the current value of every column in <paramref name="payload"/> as the caller, then the list of the
+    /// row that read returned as the application, then asks <see cref="IpFieldOwnership.DecidePush"/>. With no reader, an unreadable child or
+    /// a failed read the answer is <see cref="Gate.Failed"/>: the child is not written (a push never overwrites what it could not check).
     /// </summary>
     internal static async Task<Gate> GateAsync(
         IImpersonatedCommunicationQuery? query,
@@ -143,11 +137,12 @@ internal static class FieldMappingPushLocalFields
             return Gate.Failed;
 
         Dictionary<string, JsonElement>? row;
+        string? storedList;
         try
         {
             var idColumn = $"{targetEntity}id";
             var set = await entities.GetEntitySetNameAsync(targetEntity, ct).ConfigureAwait(false);
-            var columns = new List<string> { idColumn, IpFieldOwnership.LocalFieldsColumn };
+            var columns = new List<string> { idColumn };
             if (RecordFamilyReader.NameColumnOf(targetEntity) is { } nameColumn)
                 columns.Add(nameColumn);
             columns.AddRange(payload.Keys.Select(k =>
@@ -159,15 +154,18 @@ internal static class FieldMappingPushLocalFields
                 callerSystemUserId, ct).ConfigureAwait(false);
             row = rows.FirstOrDefault(r => r.TryGetValue(idColumn, out var id)
                                            && id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var rowId) && rowId == childId);
+            if (row is null)
+                return Gate.Failed;
+
+            var lists = await IpLocalFieldMarks.ReadListsAsync(entities, [childId], ct).ConfigureAwait(false);
+            if (!lists.TryGetValue(childId, out storedList))
+                return Gate.Failed;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger?.LogWarning(ex, "Field-mapping push: the local-field check of {Table} {RecordId} could not read the record", targetEntity, childId);
             return Gate.Failed;
         }
-
-        if (row is null)
-            return Gate.Failed;
 
         var candidates = new List<IpFieldOwnership.Candidate>();
         var keyOf = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -193,7 +191,7 @@ internal static class FieldMappingPushLocalFields
             .Select(c => c.Column.Trim().ToLowerInvariant())
             .ToList();
 
-        var decision = IpFieldOwnership.DecidePush(StoredList(row), confirmedColumns, candidates);
+        var decision = IpFieldOwnership.DecidePush(storedList, confirmedColumns, candidates);
         var written = decision.Write.Select(c => c.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
         var name = RecordFamilyReader.NameColumnOf(targetEntity) is { } nc
                    && row.TryGetValue(nc, out var n) && n.ValueKind == JsonValueKind.String
@@ -209,7 +207,51 @@ internal static class FieldMappingPushLocalFields
                     RecordId = childId, Name = name, Column = c.Column, Old = c.Old, New = c.New, Token = tokenOf[c.Column],
                 }),
             ],
-            decision.ListChanged,
-            decision.NewList);
+            decision.Flipped);
+    }
+
+    /// <summary>
+    /// After the push's write of <paramref name="written"/> landed on one child: takes the <paramref name="confirmed"/> columns off the right's
+    /// list, each only while it still holds the value this push wrote (<see cref="IpLocalFieldMarks.RemoveAsync"/>). Never throws and never
+    /// fails the child: when it cannot be done the fields stay local, with one Warning, and the next push asks again.
+    /// </summary>
+    internal static async Task ReleaseConfirmedAsync(
+        IFieldMappingDataverseService appOnly,
+        Guid childId,
+        IReadOnlyCollection<string> confirmed,
+        IReadOnlyDictionary<string, object?> written,
+        Microsoft.Extensions.Logging.ILogger logger)
+    {
+        var pushed = written
+            .Where(w => confirmed.Contains(ColumnOfKey(w.Key), StringComparer.Ordinal))
+            .Select(w => PushedValueOf(w.Key, w.Value))
+            .ToList();
+        if (pushed.Count == 0)
+            return;
+
+        var (result, fault) = await IpLocalFieldMarks.RemoveAsync(appOnly, childId, pushed).ConfigureAwait(false);
+        if (result is not (IpLocalFieldMarks.Result.Written or IpLocalFieldMarks.Result.Unchanged))
+        {
+            logger.LogWarning(
+                "Field-mapping push: {RecordId} was updated, but its confirmed fields stay marked as edited on the record ({Columns}): {Result} {Fault}",
+                childId, string.Join(',', pushed.Select(p => p.Column)), result, fault);
+        }
+    }
+
+    /// <summary>One written payload entry, with the push's own comparison of a stored value and a written one.</summary>
+    private static IpLocalFieldMarks.PushedValue PushedValueOf(string key, object? wire)
+    {
+        var column = ColumnOfKey(key);
+        var isLookup = IsBind(key);
+        var property = isLookup ? FieldMappingPushLookups.LookupValueProperty(column) : column;
+        return new IpLocalFieldMarks.PushedValue(column, property, held =>
+        {
+            var row = new Dictionary<string, JsonElement> { [property] = JsonSerializer.SerializeToElement(held) };
+            if (!isLookup)
+                return FieldMappingPushFamily.Current(row, column, wire).Same;
+            return FieldMappingPushFamily.LookupIdOf(wire as string) is { } id
+                ? FieldMappingPushFamily.CurrentLookup(row, column, id).Same
+                : held is null;
+        });
     }
 }

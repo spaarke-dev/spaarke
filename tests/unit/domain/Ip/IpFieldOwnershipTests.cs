@@ -66,7 +66,7 @@ public class IpFieldOwnershipTests
 
         decision.Write.Should().Equal("sprk_title");
         decision.Confirm.Should().BeEmpty();
-        decision.ListChanged.Should().BeFalse();
+        decision.Flipped.Should().BeEmpty();
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public class IpFieldOwnershipTests
         confirm.Column.Should().Be("sprk_title");
         confirm.Old.Should().Be("Mine");
         confirm.New.Should().Be("Family's");
-        decision.ListChanged.Should().BeFalse("nothing was overwritten, so the field stays local");
+        decision.Flipped.Should().BeEmpty("nothing was overwritten, so the field stays local");
     }
 
     [Fact]
@@ -90,8 +90,6 @@ public class IpFieldOwnershipTests
         decision.Write.Should().Equal("sprk_title");
         decision.Confirm.Should().BeEmpty();
         decision.Flipped.Should().Equal("sprk_title");
-        decision.ListChanged.Should().BeTrue();
-        decision.NewList.Should().Be("sprk_keep");
     }
 
     [Fact]
@@ -101,7 +99,7 @@ public class IpFieldOwnershipTests
 
         decision.Write.Should().Equal("sprk_other");
         decision.Confirm.Should().ContainSingle().Which.Column.Should().Be("sprk_title");
-        decision.ListChanged.Should().BeFalse("the confirmed name was not local, so the list is untouched");
+        decision.Flipped.Should().BeEmpty("the confirmed name was not local, so the list is untouched");
     }
 
     [Fact]
@@ -125,34 +123,12 @@ public class IpFieldOwnershipTests
     // A user's edit marks local
     // =====================================================================================
 
-    [Fact]
-    public void LocalMarksFor_AnEditOfARight_AddsTheEditedNamesToTheList()
-    {
-        var marks = IpFieldOwnership.LocalMarksFor("sprk_ipright", "sprk_a", ["sprk_B", "sprk_a"])!;
-
-        marks[IpFieldOwnership.LocalFieldsColumn].Should().Be("sprk_a,sprk_b");
-    }
-
-    [Fact]
-    public void LocalMarksFor_AnEditAlreadyOnTheList_WritesNothingExtra()
-    {
-        IpFieldOwnership.LocalMarksFor("sprk_ipright", "sprk_a", ["sprk_a"])!.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void LocalMarksFor_TheListWouldNotFit_IsNull_SoTheEditIsRefused()
-    {
-        var edited = Enumerable.Range(0, 400).Select(i => $"sprk_field_number_{i:D4}");
-
-        IpFieldOwnership.LocalMarksFor("sprk_ipright", null, edited).Should().BeNull();
-    }
-
     [Theory]
     [InlineData("sprk_ipinventorlink", "sprk_asfiledname")]
     [InlineData("sprk_ipownership", "sprk_recordedatofficedate")]
     public void LocalMarksFor_AnEditOfAPartyRowsValue_ClearsTheInheritedFlag(string table, string column)
     {
-        var marks = IpFieldOwnership.LocalMarksFor(table, null, [column])!;
+        var marks = IpFieldOwnership.LocalMarksFor(table, [column]);
 
         marks[IpFieldOwnership.InheritedFromFamilyColumn].Should().Be(false);
     }
@@ -161,9 +137,11 @@ public class IpFieldOwnershipTests
     [InlineData("sprk_ipinventorlink", "sprk_name")]
     [InlineData("sprk_iprightlink", "sprk_anything")]
     [InlineData("sprk_ipfamily", "sprk_title")]
+    // A right's list is the application's own write, never part of a person's.
+    [InlineData("sprk_ipright", "sprk_title")]
     public void LocalMarksFor_AColumnThatDoesNotFollowTheFamily_OrAnotherTable_MarksNothing(string table, string column)
     {
-        IpFieldOwnership.LocalMarksFor(table, null, [column])!.Should().BeEmpty();
+        IpFieldOwnership.LocalMarksFor(table, [column]).Should().BeEmpty();
     }
 
     // =====================================================================================
