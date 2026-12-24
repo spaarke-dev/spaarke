@@ -7,6 +7,12 @@ This file tracks changes to the agent-procedure surface — `.claude/skills/`, `
 Format follows [Keep a Changelog](https://keepachangelog.com/) conventions.
 
 ---
+###### 2026-12-24 - Test data on dev needs no approval
+
+Root `CLAUDE.md` +505 bytes (one paragraph in §6).
+
+- **Standing permission for test data on dev** (owner, 2026-12-24): sessions create, publish, retire and delete their own marked test records, submit made-up documents and message test users without asking. Other people's records, real recipients, roles, schema, settings, secrets and other environments still need the owner. Enforced by: prose, because no hook can tell whose record a call touches.
+
 ###### 2026-12-23 - PCF: one build and deploy procedure
 
 Root `CLAUDE.md` unchanged (0 bytes). Owner, 2026-12-23: "we need THE canonical approach".
