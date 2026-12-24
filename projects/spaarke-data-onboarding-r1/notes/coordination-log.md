@@ -801,3 +801,8 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - uac-r2 AGREES at 6e34288e8d; #4577 merged as e40b871bcc.
 - **NEW-7 text (uac-r2, in 4e-2, before any load runs):** on every table the advice is to complete the pair from the source record and not to drop it, and a person decides when the source has only half. A project test, Create and Update, checks that the reason never advises sending neither half or loading without the pair. The same words go into the contract and any guide that quotes "both or neither".
 - **4e-2 also:** the route answers `Secure` for a project whose pair names a Secure record; the writer reads a message's stored thread. Two passes.
+
+## 2026-12-23: uac-r2 rules on the 4e-2 caller check
+
+- Rulings: `015-slice-4e-design.md` §14. Binding on task 042 (writes `sprk_loadedby` once), 049 (creates it; the app role is assigned to the migration identity only) and the loader (writes only from an answer given while Loading).
+- 4e-2 is built on the project branch, worktree `C:\code_files\spaarke-wt-onboarding-015-route`.

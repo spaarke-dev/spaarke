@@ -164,3 +164,16 @@ The short shape for email documents (staging plan B8) follows separately, before
    - The body cannot set the resolver's special questions (Procedure, official rules release, change set, reminder).
    - An id that does not exist and one that cannot be read get the same answer.
 7. **Passes:** one for 4e-1, two for 4e-2, two when the writer goes to master. The app role, its assignment and the deploy each need the owner's go; the deploy goes through the release coordinator. Send the 4e-1 head with a complete run, every test project named.
+
+## 14. The route: uac-r2's rulings of 2026-12-23 (they win over §9)
+
+`sprk_loadedby` is written once, at load start (task 042), so a Staged batch has none. The column comes with task 049.
+
+1. **Order.** Token, app role, and the caller's one enabled application user come first. Only then the batch: status and `sprk_loadedby` in one read, as the application.
+2. **Loading:** `sprk_loadedby` is set and is the caller. **Staged:** empty, or the caller.
+3. **One 404** for no such batch, any other status, Loading with an empty column, and another user in either state. Same body, same log level; the log holds the reason code and ids only.
+4. **Not read is not empty.** A missing column, a failed read, or a value that is no user reference is 503, retryable, in both states.
+5. **The response states the batch status it was given under**, the one read before the answers. The loader refuses to write from an answer that was not given while Loading: a check in the loader, with its own test.
+6. **The app role is this route's own.** A guard pins that no other route accepts it and that this one accepts no delegated token. Assigning it is a live step: the owner's go, after uac-r2 has seen that only the migration identity gets it.
+7. **Built on the project branch**, not as a PR to master: the batch code is only here. Two passes on one named commit range with a complete run. uac-r2 compares the range again when the BFF code goes to master.
+8. **NEW-7's text** changes in the same range: complete the pair from the source record, do not drop it; a person decides when the source has only half.
