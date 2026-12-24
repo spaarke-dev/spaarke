@@ -71,6 +71,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **IP branch:** needs rules tasks 408b-1 and 405n part 1 together, IP's live steps on dev, a master merge uac-r2 has read, and the owner's go.
 - **Task 405h:** the BFF application user must be in "Spaarke Rules Engine Field Writers" first; engine jobs off during deploy or rollback of that build. Steps come with its PR.
 - **ci-self-hosting** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): #4579 merged `963f2e75e7` (CI and tooling only; nothing to deploy); the active PRs (#4566, #4555, #4583, #4559) are told. #4580 merged `4ba4dee2f7` (files only; Azure resources need the owner's go). Next from it: task 024, a PR that puts the runner setting on the Linux CI workflows; it asks me before merging. #4581 (production deploy window) only after the owner's go and my word that dev is free; merging it deploys the Console, so save the live page first and read back after. Later a `deploy-office-addins` change, with word-add-in's agreement.
+- **Merged, for the build after 99:** #4555 `ccb136968f` (rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`; no setting; the rules job stays off, `deployRulesJob = false`, and its first deployment needs the owner's go). Its first secret scan is master CI run 51502393855: send any finding to rre-414.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): #4566 may merge (green at `6a1b0061ae`, told 03:35Z); its merge SHA and deploy request come next, for the build after 99.
 
 ## Small items
