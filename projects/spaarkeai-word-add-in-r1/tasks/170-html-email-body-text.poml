@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="170" project="spaarkeai-word-add-in-r1">
+  <metadata>
+    <title>HTML emails: give the rebuilt and the sent message their body text (#4448)</title>
+    <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <model-tier>opus</model-tier>
+    <effort>high</effort>
+    <parallel-safe>true</parallel-safe>
+    <deps>165</deps>
+    <tags>bff-api, api, job</tags>
+  </metadata>
+  <prompt>Fix issue #4448 (owner go 2026-12-24, "Yes, fix it"). An HTML email read back from its row, and an HTML email being sent, reach the approval and enrichment steps with no plain text. Fill it with GraphMessageNormalizer.HtmlToPlainText, the conversion the inbound and add-in capture paths use.</prompt>
+  <goal>A suggestion quoting the body of a stored HTML email can be approved, and enrichment of a sent HTML email reads its body.</goal>
+  <context>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs (ReconstructEnvelopeAsync, BuildOutboundEnvelope)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs (AsCaptured: its own conversion goes)</file>
+      <file role="reference">src/server/api/Sprk.Bff.Api/Services/Communication/Engine/GraphMessageNormalizer.cs</file>
+    </relevant-files>
+  </context>
+  <constraints>
+    <constraint source="CLAUDE.md §11">No new service, setting or helper: reuse the existing conversion.</constraint>
+    <constraint source="NFR-06">A quote that is not in the email is still refused.</constraint>
+    <constraint source="project">BodyHtml is unchanged. System mail is still never enriched.</constraint>
+    <constraint source="ADR-029">Measure publish size against a fresh master build.</constraint>
+  </constraints>
+  <knowledge><files><file>projects/spaarkeai-word-add-in-r1/CLAUDE.md</file></files></knowledge>
+  <steps mode="directional">
+    <step order="1">Tests that fail on master, then the change.</step>
+    <step order="2">One independent Opus review, full test run, publish size, PR.</step>
+  </steps>
+  <acceptance-criteria>
+    <criterion testable="true">A field update and a task quoting the body of a stored HTML email are approved.</criterion>
+    <criterion testable="true">A quote that is not in the email is refused with CITATION_NOT_FOUND.</criterion>
+    <criterion testable="true">Enrichment of a sent HTML email gets its body text, inline and from the post-send job.</criterion>
+    <criterion testable="true">A plain-text email is rebuilt and sent exactly as before.</criterion>
+  </acceptance-criteria>
+  <escalation><trigger>The body text would let a stored or sent email be filed, owned or shared differently without a person deciding.</trigger></escalation>
+  <notes></notes>
+</task>

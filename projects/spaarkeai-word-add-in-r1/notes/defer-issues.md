@@ -1529,3 +1529,15 @@ A repeat save of an email matches the earlier completed job without checking tha
 | **GitHub Issue** | [#4485](https://github.com/spaarke-dev/spaarke/issues/4485) |
 
 The regarding-pair move (cache and parallel opt-in) and three Secure-unit reads (release, unfiled facts, direct-message unfile). If a hand-on is dropped there, no test fails and the path makes extra Dataverse reads; owners and shares are unaffected.
+
+## ISS-056 — AI suggestions quoted from an email attachment cannot be approved
+
+| Field | Value |
+|---|---|
+| **Status** | Open (needs a decision on how the quote is checked) |
+| **Urgency** | next |
+| **Filed** | 2026-12-24 |
+| **Source** | Task 170; read from code, not reproduced live |
+| **GitHub Issue** | [#4626](https://github.com/spaarke-dev/spaarke/issues/4626) |
+
+The rebuilt email has no attachment text, so approval answers 422 `CITATION_NOT_FOUND`. Deadline tasks from the attachment step use a row prefix the approval path refuses.

@@ -6,10 +6,10 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 169 (DESIGN ONLY: finish part of a Change in the background). 168 is done |
-| **Step** | 169: design written, uac-r2 ruled, regions looked up (only dev is far from Dataverse) |
-| **Status** | 169 on hold until Acme is updated (owner 2026-12-24: "After its update") |
-| **Next Action** | When the Release coordinator reports an Acme update that contains #4462, #4488, #4515 and #4569: time one save and one Change there (approved; the script saves a made-up email through the API, no real email), record it in the 169 design, then ask the owner about option A. Until then: the open owner questions below |
+| **Task** | 170 (HTML email body text, #4448; owner 2026-12-24 "Yes, fix it"). 169 waits for an Acme update |
+| **Step** | 170: worktree `C:\wt170`, branch `task/wai-170-html-body-text`, base 2e832e1017. Tests written; next the change in CommunicationService (ReconstructEnvelopeAsync, BuildOutboundEnvelope) and AsCaptured |
+| **Status** | in progress |
+| **Next Action** | 170: apply the change, review, full run, publish size, PR. BEFORE MERGING ask the owner: sent HTML emails filed to a record will start producing AI suggestions, and follow-up tasks with no due date are created without anyone approving, as plain-text sent emails do today. 169: when the Release coordinator reports an Acme update containing #4462, #4488, #4515, #4569, time one save and one Change there (approved; made-up email through the API), then ask about option A |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
@@ -32,7 +32,6 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 2. Look into moving the dev BFF closer to Dataverse? (dev Dataverse is East US, the server West US 2; Acme and Model 1 Prod are both West US)
 3. Save attachments that were not stored with a saved email on their own? (recommended yes)
 4. Write up the multi-record design (one document, one main record, link table to others) and the naming design (rules-based per customer, AI only suggests, own project)?
-5. Fix #4448 here (HTML email body missing on rebuild: AI suggestions cannot be approved)? (recommended yes)
 6. Invoice tab: reuse an already saved email instead of storing another copy? (check with ebilling first)
 7. #4453 item 2: tell the user when the first "already saved?" check fails? (recommended: message + Retry, saving still possible)
 
