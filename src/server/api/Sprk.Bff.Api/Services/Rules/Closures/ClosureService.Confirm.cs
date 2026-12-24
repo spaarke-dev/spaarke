@@ -131,6 +131,11 @@ internal sealed partial class ClosureService
                     itemId, action, ActionEvaluationCodes.RightLinkMismatch);
                 return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch,
                     "The item and the Action it was raised by do not agree on what they are about, so the item cannot be confirmed here.");
+            case ClosureRightCheck.SourceActionUnproven:
+                _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its source Action {ActionId} names no source Action and is not verified ({Code}); nothing written.",
+                    itemId, action, ClosureCodes.SourceActionUnproven);
+                return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.SourceActionUnproven,
+                    "The Action this item was raised by no longer names the Action it came from and could not be verified, so the item cannot be confirmed here. Ask an administrator to check that Action.");
             case ClosureRightCheck.RequestMismatch:
                 _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the confirmation names a right that is not the item's; nothing written.", itemId);
                 return ConfirmResult.Refused(ClosureRefusal.NotFound);

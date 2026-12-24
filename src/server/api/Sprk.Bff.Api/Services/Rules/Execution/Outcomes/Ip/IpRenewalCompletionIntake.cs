@@ -455,7 +455,7 @@ internal class IpRenewalCompletionIntake
         if (action is null || !SourceDeletedAction.IsAbout(action, rightId))
             return IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.ClaimRightUnconfirmed);
 
-        var answer = await SourceDeletedAction.AskAsync(_dataverse, action, ct).ConfigureAwait(false);
+        var answer = await SourceDeletedAction.AskOfPeriodActionAsync(_dataverse, action, ct).ConfigureAwait(false);
         if (answer.Reason == SourceDeletedAction.Unreadable)
         {
             _logger.LogWarning("[RULES-IP-COMPLETION] right={RightId}: whether the source Action of Action {ActionEventId} exists could not be read ({ExceptionType}).",

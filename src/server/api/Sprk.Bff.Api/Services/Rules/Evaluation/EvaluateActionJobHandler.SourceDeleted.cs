@@ -11,9 +11,10 @@ namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 /// <summary>Task 405h (uac-r2, 2026-12-23): the evaluation of a renewal period's completion Action whose source Action was deleted.</summary>
 /// <remarks>
 /// <para><b>The answer.</b> The Action's right is read as always (<see cref="ActionRightOfAsync"/>). Only when that is refused for the seal, and the row is one
-/// the question is for (<see cref="SourceDeletedAction.IsAbout"/>), is <see cref="SourceDeletedAction.AskAsync"/> asked. Its answer gives the run the
+/// the question is for (<see cref="SourceDeletedAction.IsAbout"/>), is <see cref="SourceDeletedAction.AskOfPeriodActionAsync"/> asked. Its answer gives the run the
 /// Action's right and nothing else: every later check of the Action (right, key, date: <c>CompletionRegarding.ResolveAsync</c>) is made on it, and the Action
-/// is not changed, linked or sealed.</para>
+/// is not changed, linked or sealed. A completion Action of no renewal period stays refused and plans nothing
+/// (<see cref="SourceDeletedAction.SourceLinkEmpty"/>; uac-r2, 2026-12-24): the wider question is the closure right check's alone.</para>
 /// <para><b>Never silent.</b> When such an Action stays refused, or its source Action could not be read on the last delivery, its run is written Failed with
 /// one review item (<see cref="RunDiagnostics.CompletionActionUnprovenKind"/>). The run id is the one of (Action, right, pass key), so a repeat finds the same
 /// item: it adds no second one and does not close it. Only a delivery that has the Action verified takes the run up again. The right of that run comes from a
@@ -29,7 +30,7 @@ public sealed partial class EvaluateActionJobHandler
 
     /// <summary>
     /// <see cref="ActionRightOfAsync"/> for the evaluation of the Action itself: the run, and the comparison of its renewal inputs before a write. Called by
-    /// those two alone (ArchTest <c>EngineRowSealGuardTests</c>). The two right checks that also ask <see cref="SourceDeletedAction.AskAsync"/> have a call of
+    /// those two alone (ArchTest <c>EngineRowSealGuardTests</c>). The two right checks that also ask <see cref="SourceDeletedAction"/> have a call of
     /// their own; every other reader keeps the refusal.
     /// </summary>
     internal static async Task<RunActionRight> ActionRightInRunAsync(IGenericEntityService entities, Entity action, Guid rightId, CancellationToken ct)
@@ -38,7 +39,7 @@ public sealed partial class EvaluateActionJobHandler
         if (right.Code != ExecutorCodes.SealRefused || !SourceDeletedAction.IsAbout(action, rightId))
             return new RunActionRight(right, null);
 
-        var answer = await SourceDeletedAction.AskAsync(entities, action, ct).ConfigureAwait(false);
+        var answer = await SourceDeletedAction.AskOfPeriodActionAsync(entities, action, ct).ConfigureAwait(false);
         return new RunActionRight(answer.Action?.RightId is { } own ? new ActionRight(own, null) : right, answer);
     }
 

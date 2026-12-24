@@ -205,6 +205,11 @@ internal sealed partial class ClosureService
                     taskId, action, ActionEvaluationCodes.RightLinkMismatch);
                 return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.RightLinkMismatch,
                     "The Task and the Action it was raised by do not agree on what they are about, so the Task cannot be closed here.");
+            case ClosureRightCheck.SourceActionUnproven:
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its source Action {ActionId} names no source Action and is not verified ({Code}); nothing written.",
+                    taskId, action, ClosureCodes.SourceActionUnproven);
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.SourceActionUnproven,
+                    "The Action this Task was raised by no longer names the Action it came from and could not be verified, so the Task cannot be closed here. Ask an administrator to check that Action.");
             case ClosureRightCheck.RequestMismatch:
                 _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the close names a right that is not the Task's; nothing written.", taskId);
                 return ClosureResult.Refused(ClosureRefusal.NotFound);

@@ -220,6 +220,7 @@ describe('documented codes', () => {
     'close_unconfirmed',
     'right_link_mismatch',
     'right_unavailable',
+    'source_action_unproven',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = [
@@ -276,6 +277,14 @@ describe('documented codes', () => {
       expect(message).toMatch(/needs correcting before this can be recorded as paid/);
     }
   );
+
+  it('an Action whose own source cannot be proven says what is known and what to do, never that rights disagree', () => {
+    const message = messageForFailure(422, 'rules.closure.source_action_unproven', null);
+    expect(message).toBe(
+      "The Action this item was raised by no longer names the Action it came from and couldn't be verified, so nothing was changed. Ask an administrator to check that Action."
+    );
+    expect(message).not.toMatch(/agree|deleted/);
+  });
 
   it('a period that ended without a payment, and a missing date, each say what the person can do', () => {
     expect(messageForFailure(409, 'rules.closure.renewal_ended', null)).toMatch(

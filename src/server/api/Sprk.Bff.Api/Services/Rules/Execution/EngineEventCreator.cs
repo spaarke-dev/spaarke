@@ -96,7 +96,7 @@ internal sealed record EngineEventCreate(
 
     /// <summary>
     /// Task 405h (uac-r2, 2026-12-23): whether the row also keeps its source Action's id in its provenance (<c>FieldProvenanceEntry.SourceAction</c>), from the
-    /// same value as the link and the seal. Set only for a renewal period's completion Action, by <c>CompletionActionEnqueuer</c> (ArchTest
+    /// same value as the link and the seal. Set only for a completion Action, by <c>CompletionActionEnqueuer</c> (ArchTest
     /// <c>EngineRowSealGuardTests</c>).
     /// </summary>
     public bool KeepsSourceActionId { get; init; }

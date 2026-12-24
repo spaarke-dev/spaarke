@@ -39,6 +39,9 @@ internal sealed class ClosureTestRig
 {
     internal static readonly Guid Right = Guid.Parse("40900000-0000-4000-8000-0000000000f1");
     internal static readonly Guid SourceAction = Guid.Parse("40900000-0000-4000-8000-000000000100");
+
+    /// <summary>The Action <see cref="SourceAction"/> itself came from. No row of the rig: Dataverse answers that it does not exist.</summary>
+    internal static readonly Guid SourceOfTheAction = Guid.Parse("40900000-0000-4000-8000-0000000000aa");
     internal static readonly Guid Person = Guid.Parse("40900000-0000-4000-8000-000000000001");
     internal static readonly Guid TaskA = Guid.Parse("40900000-0000-4000-8000-0000000000a1");
     internal static readonly Guid SiblingB = Guid.Parse("40900000-0000-4000-8000-0000000000b1");
@@ -84,10 +87,7 @@ internal sealed class ClosureTestRig
         Rows[OtherGroupD] = TaskRow(OtherGroupD, MemberD, group: "other");
 
         // The source Action: an engine row the application created (uac-r2 409a K3: the close and the enqueue ask it).
-        Rows[SourceAction] = EventOutcomeTestData.EngineRow(SourceAction,
-            (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
-            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)),
-            (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
+        Rows[SourceAction] = CompletionAction(SourceAction);
 
         // Task 409b: a Confirm-gated CreateTask intent the run held (Pending, Yellow, only its name), in a group of its own so no close reads it as a sibling.
         Rows[HeldItem] = HeldRow(HeldItem, HeldMember);
@@ -427,11 +427,14 @@ internal sealed class ClosureTestRig
             AfterWriteLimit = AfterWriteLimit,
         };
 
-    /// <summary>Makes the source Action one a person recorded: none of the engine's stamps, and its right the link people set.</summary>
+    /// <summary>Makes the source Action one a person recorded: none of the columns only the engine writes, and its right the link people set.</summary>
     public Entity PersonsAction(Guid? right = null)
     {
         var action = Rows[SourceAction];
-        foreach (var column in EngineEventColumns.RequiredStamps.Append(EngineEventColumns.Source).Append(EngineEventColumns.EngineRight).Append(EngineEventColumns.EngineSeal))
+        foreach (var column in EngineEventColumns.RequiredStamps.Concat([
+                     EngineEventColumns.Source, EngineEventColumns.EngineRight, EngineEventColumns.EngineSeal, EngineEventColumns.IntentKey, EngineEventColumns.SourceAction,
+                     EngineEventColumns.FieldProvenance,
+                 ]))
             action.Attributes.Remove(column);
         action[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, right ?? Right);
         return action;
@@ -799,12 +802,22 @@ internal sealed class ClosureTestRig
     public Guid AddOtherAction()
     {
         var other = Guid.Parse("40900000-0000-4000-8000-0000000001a2");
-        Rows[other] = EventOutcomeTestData.EngineRow(other,
-            (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
-            (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)),
-            (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
+        Rows[other] = CompletionAction(other);
         return other;
     }
+
+    /// <summary>
+    /// A completion Action as <see cref="CompletionActionEnqueuer"/> has it created (task 405h): its key, type code and base date, the link to the Action it
+    /// came from, that Action's id in its provenance, and the seal of all of them.
+    /// </summary>
+    private static Entity CompletionAction(Guid id) => EventOutcomeTestData.EngineRow(id,
+        (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+        (EngineEventColumns.BaseDate, new DateTime(2027, 1, 2)),
+        (EngineEventColumns.IntentKey, $"sha256:{id:N}"),
+        (EngineEventColumns.EngineRight, new EntityReference(EngineEventColumns.EngineRightTable, Right)),
+        (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceOfTheAction)),
+        (EngineEventColumns.FieldProvenance, Execution.SourceDeletedTestData.Provenance(SourceOfTheAction)),
+        (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
 
     /// <summary>
     /// Task 409c: natively re-points a Task to <paramref name="action"/>, with that Action's own intent key and, for a block member, its block id.

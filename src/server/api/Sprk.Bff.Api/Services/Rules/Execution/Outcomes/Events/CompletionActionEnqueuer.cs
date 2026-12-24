@@ -945,7 +945,7 @@ internal sealed class CompletionActionEnqueuer
         var key = outcome.Period is { } period ? CompletionActionKey.For(rightId, action.TypeCode, period) : action.ActionId;
         return await ClaimAndEnqueueAsync(
                 key, outcome.TaskEventId.ToString("D"), parent, rightId, action.TypeCode, action.BaseDate, own.Stamp, "Task " + outcome.TaskEventId.ToString("D"),
-                isPeriod: outcome.Period is not null, correlationId, ct)
+                correlationId, ct)
             .ConfigureAwait(false);
     }
 
@@ -968,7 +968,7 @@ internal sealed class CompletionActionEnqueuer
         var key = CompletionActionKey.For(completion.RightId, completion.ActionTypeCode, completion.Period);
         return await ClaimAndEnqueueAsync(
                 key, completion.Recorder, completion.SourceActionId, completion.RightId, completion.ActionTypeCode, completion.BaseDate, completion.Stamp,
-                "Right " + completion.RightId.ToString("D"), isPeriod: true, correlationId, ct)
+                "Right " + completion.RightId.ToString("D"), correlationId, ct)
             .ConfigureAwait(false);
     }
 
@@ -1011,17 +1011,17 @@ internal sealed class CompletionActionEnqueuer
     /// <paramref name="key"/>, resumes only <paramref name="recorder"/>'s own verified and unchanged claim, and submits its evaluation. The one place that
     /// says which refusals are final: only a claim holder that is not verified. A create the server refused is
     /// <see cref="CompletionRecordState.Unavailable"/> with the create's code, because it can succeed on a retry (uac-r2, 2026-12-23).
-    /// <paramref name="isPeriod"/>: a renewal period's Action (its key is <see cref="CompletionActionKey.For"/>) also keeps its source Action's id in its
-    /// provenance, in this create only (task 405h); an Action that is already recorded is left as it is.
+    /// Every completion Action also keeps its source Action's id in its provenance, in this create only (task 405h); an Action that is already recorded is left
+    /// as it is.
     /// </summary>
     private async Task<CompletionRecordResult> ClaimAndEnqueueAsync(
         string key, string recorder, Guid parent, Guid rightId, string typeCode, LocalDate baseDate, EngineEventStamp stamp, string subject,
-        bool isPeriod, string correlationId, CancellationToken ct)
+        string correlationId, CancellationToken ct)
     {
         var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, recorder));
         var create = new EngineEventCreate(parent, rightId, key, stamp, EngineConfirmationState.AutoCreated, EngineConfidenceBand.Green)
         {
-            KeepsSourceActionId = isPeriod,
+            KeepsSourceActionId = true,
             Columns = new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 [CreateTaskHandler.NameColumn] = typeCode.Length > CreateTaskHandler.NameMaxLength ? typeCode[..CreateTaskHandler.NameMaxLength] : typeCode,

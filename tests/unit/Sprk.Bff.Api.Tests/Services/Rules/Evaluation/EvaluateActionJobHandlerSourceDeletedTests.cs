@@ -293,20 +293,75 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         ReadsOf(rig, Source).Should().Be(0);
     }
 
-    [Fact(DisplayName = "405h must-fire: an Action that matches with its id and is no renewal period's is not one either")]
-    public async Task AnActionOfNoPeriod_IsNotSourceDeleted()
+    /// <summary>A completion Action of no renewal period, as the engine made it, whose source link is empty.</summary>
+    private static Entity ActionOfNoPeriod(EvaluationRig rig)
     {
-        var rig = await EvaluationRig.CreateAsync();
         var row = CompletionAction(rig);
         row[EngineEventColumns.SourceAction] = new EntityReference("sprk_event", Source);
         row[EngineEventColumns.IntentKey] = "sha256:another";
         row.Sealed();
         row[EngineEventColumns.SourceAction] = null;
+        return row;
+    }
 
-        (await DeliverAsync(rig)).Status.Should().Be(JobStatus.Poisoned);
+    [Theory(DisplayName = "405h (uac-r2 2026-12-24) must-fire: a completion Action of no renewal period whose source link is empty plans nothing and has one lasting review item with a code of its own, whether or not its source Action exists, which is not read; a redelivery adds none")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnActionOfNoPeriod_PlansNothing_AndHasOneItemOfItsOwn(bool sourceExists)
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        ActionOfNoPeriod(rig);
+        if (sourceExists)
+            rig.Rows.AddAction(Source, "US.PAT.GRANTED", null);
 
-        HasOneItem(rig, SourceDeletedAction.NoMatch, ExecutorCodes.SealRefused);
+        var outcome = await DeliverAsync(rig);
+
+        (outcome.Status, outcome.ErrorMessage).Should().Be((JobStatus.Poisoned, ExecutorCodes.SealRefused));
+        HasOneItem(rig, "source_link_empty", ExecutorCodes.SealRefused);
+        var version = rig.Rows.Versions[RunId];
+
+        foreach (var delivery in new[] { 1, 2, JobContract.MaxDeliveryCount })
+            (await DeliverAsync(rig, delivery)).Status.Should().Be(JobStatus.Poisoned);
+        HasOneItem(rig, "source_link_empty", ExecutorCodes.SealRefused);
+        rig.Rows.Versions[RunId].Should().Be(version, "the item is there: nothing is written again");
         ReadsOf(rig, Source).Should().Be(0);
+    }
+
+    [Fact(DisplayName = "405h (uac-r2 2026-12-24) must-fire: that item is there once also after a delivery that could not write it was retried")]
+    public async Task TheItemOfAnActionOfNoPeriod_IsThereOnceAfterARetry()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        ActionOfNoPeriod(rig);
+        rig.OwnerAnswer = null!;
+        (await DeliverAsync(rig)).Status.Should().Be(JobStatus.Failed, "the delivery is retried");
+
+        rig.OwnerAnswer = Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution.Owned(EvaluationRig.TeamId);
+        foreach (var delivery in new[] { 2, 3 })
+            (await DeliverAsync(rig, delivery)).Status.Should().Be(JobStatus.Poisoned);
+
+        HasOneItem(rig, "source_link_empty", ExecutorCodes.SealRefused);
+    }
+
+    [Fact(DisplayName = "405h (uac-r2 2026-12-24): the item of an Action of no renewal period is gone once its link is back and it is evaluated")]
+    public async Task TheItemOfAnActionOfNoPeriod_IsSettledByItsLink()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        var row = ActionOfNoPeriod(rig);
+        await DeliverAsync(rig);
+
+        row[EngineEventColumns.SourceAction] = new EntityReference("sprk_event", Source);
+        await DeliverAsync(rig, 2);
+
+        (rig.StoredState(RunId).Diagnostics ?? []).Should().NotContain(d => d.Kind == RunDiagnostics.CompletionActionUnprovenKind);
+    }
+
+    [Fact(DisplayName = "405h (uac-r2 2026-12-24): the words of that item say what is known from the row alone, what happened and what to do, and name no code")]
+    public void TheWordsOfTheItem()
+    {
+        SourceDeletedAction.SourceLinkEmpty.Should().Be("source_link_empty");
+        SourceDeletedAction.SourceLinkEmptyDetail.Should().Be(
+            "The earlier Action this one came from was deleted, or its link was removed, so nothing was planned from this one. " +
+            "Check the matter or right this one is about, and create the Tasks that are still needed by hand.");
     }
 
     [Fact(DisplayName = "405h must-not-fire: every other reader refuses the very Action the evaluation takes: the check, the Action's right, a reader with a right of its own, undo; the right check of a close compares its right only")]
@@ -315,7 +370,7 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
         var rig = await EvaluationRig.CreateAsync();
         var row = CompletionAction(rig);
         var app = RunRowsFake.AppIdentity;
-        (await SourceDeletedAction.AskAsync(rig.Rows.Service, row, CancellationToken.None)).Action.Should().NotBeNull("the test's premise");
+        (await SourceDeletedAction.AskOfPeriodActionAsync(rig.Rows.Service, row, CancellationToken.None)).Action.Should().NotBeNull("the test's premise");
 
         EngineRowSeal.Verify(row, app).Should().Be(new EngineSealVerdict(null, EngineRowSeal.SealMismatch));
         (await EvaluateActionJobHandler.ActionRightOfAsync(rig.Rows.Service, row, CancellationToken.None)).Should().Be(new EvaluateActionJobHandler.ActionRight(null, ExecutorCodes.SealRefused));

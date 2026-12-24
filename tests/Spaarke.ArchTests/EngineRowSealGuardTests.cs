@@ -175,7 +175,7 @@ public sealed class EngineRowSealGuardTests
         ["Spaarke.Rules.Plans.EventSeal.Compute"] = [Rules + "Execution.EngineRowSeal.Seal"],
         [Rules + "Execution.EngineRowSeal.Seal"] =
             [Rules + "Execution.EngineRowSeal.ForCreate", Rules + "Execution.EngineRowSeal.Reseal", Rules + "Execution.EngineRowSeal.IsSealOf"],
-        [Rules + "Execution.EngineRowSeal.IsSealOf"] = [Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.SourceDeletedAction.AskAsync"],
+        [Rules + "Execution.EngineRowSeal.IsSealOf"] = [Rules + "Execution.VerifiedEngineRow.Check", Rules + "Execution.SourceDeletedAction.ProveAsync"],
         [Rules + "Execution.EngineRowSeal.ForCreate"] = [Rules + "Execution.EngineEventCreator.CreateAsync"],
         [Rules + "Execution.EngineRowSeal.Reseal"] = [Rules + "Execution.EngineEventWriter.UpdateAsync", Rules + "Execution.EngineEventWriter.ConfirmAsync"],
 
@@ -185,22 +185,23 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.VerifiedEngineRow.ValuesOf"] =
         [
             Rules + "Execution.EngineRowSeal.Reseal", Rules + "Execution.VerifiedEngineRow.Check",
-            Rules + "Execution.SourceDeletedAction.IsAbout", Rules + "Execution.SourceDeletedAction.AskAsync",
+            Rules + "Execution.SourceDeletedAction.IsAbout", Rules + "Execution.SourceDeletedAction.ProveAsync",
         ],
 
-        // The answer "verified, source deleted": given by one question. Asked for the evaluation of that very Action, and by the right check of a close or
-        // confirm and of IP's completion intake, each through a call of its own, only to compare its right with the row's own.
-        [Rules + "Execution.SourceDeletedAction..ctor"] = [Rules + "Execution.SourceDeletedAction.AskAsync"],
-        [Rules + "Execution.SourceDeletedAction.AskAsync"] =
+        // The answer "verified, source deleted": given by one proof, behind two questions. The one about a renewal period's completion Action is asked for the
+        // evaluation of that very Action and by the right check of IP's completion intake; the one about any completion Action by the right check of a close
+        // or confirm alone. Both right checks have a call of their own, only to compare its right with the row's own.
+        [Rules + "Execution.SourceDeletedAction..ctor"] = [Rules + "Execution.SourceDeletedAction.ProveAsync"],
+        [Question] = [PeriodQuestion, WiderQuestion],
+        [PeriodQuestion] =
         [
-            Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Closures.ClosureRight.SourceDeletedProblemAsync",
-            Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
+            Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
         ],
-        // Each of them first asks whether the question is one for the row, so no other Action is asked about.
+        [WiderQuestion] = [Rules + "Closures.ClosureRight.SourceDeletedProblemAsync"],
+        // The two that ask about a period's Action first ask whether the row says it is one of the engine's completion Actions with an empty link.
         [Rules + "Execution.SourceDeletedAction.IsAbout"] =
         [
-            Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Closures.ClosureRight.SourceDeletedProblemAsync",
-            Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
+            Rules + "Evaluation.EvaluateActionJobHandler.ActionRightInRunAsync", Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.SourceDeletedProblemAsync",
         ],
         [Rules + "Execution.SourceDeletedAction.RightId"] =
         [
@@ -219,7 +220,7 @@ public sealed class EngineRowSealGuardTests
         [Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.SourceAction"] =
             [Rules + "Execution.Outcomes.Fields.FieldProvenance.With", Rules + "Execution.Outcomes.Fields.FieldProvenanceEntry.PrintMembers"],
         [Rules + "Execution.Outcomes.Fields.FieldProvenance.SourceActionIdOf"] =
-            [Rules + "Execution.SourceDeletedAction.AskAsync", Rules + "Execution.Outcomes.Fields.FieldProvenance.With"],
+            [Rules + "Execution.SourceDeletedAction.ProveAsync", Rules + "Execution.Outcomes.Fields.FieldProvenance.With"],
 
         // Looking at whether there is one.
         [Rules + "Execution.EngineRowSeal.HasSeal"] =
@@ -460,7 +461,8 @@ public sealed class EngineRowSealGuardTests
                      (nameof(SealUseProbes.Reseals), "EngineRowSeal.Reseal"), (nameof(SealUseProbes.SealsACreate), "EngineRowSeal.ForCreate"),
                      (nameof(SealUseProbes.TakesAStampThroughTheList), "EngineRowSeal.SealedColumns"), (nameof(SealUseProbes.SelectsIt), "EngineRowSeal.With"),
                      (nameof(SealUseProbes.SelectsTheCreator), "EngineTaskRow.CreatorColumns"),
-                     (nameof(SealUseProbes.AsksAboutADeletedSource), "SourceDeletedAction.AskAsync"),
+                     (nameof(SealUseProbes.AsksAboutADeletedSource), PeriodQuestion),
+                     (nameof(SealUseProbes.AsksTheWiderQuestion), WiderQuestion),
                      (nameof(SealUseProbes.TakesTheRunsRight), "EvaluateActionJobHandler.ActionRightInRunAsync"),
                      (nameof(SealUseProbes.KeepsAnId), "EngineEventCreate.set_KeepsSourceActionId"),
                      (nameof(SealUseProbes.AddsAnId), "FieldProvenanceEntry.set_SourceAction"),
@@ -500,14 +502,37 @@ public sealed class EngineRowSealGuardTests
     {
         Assert.Contains(Question, CalledFrom(BffUses.Value, Rules + "Execution.Outcomes.Ip.IpRenewalCompletionIntake.RaiseAsync"));
         Assert.Contains(Question, CalledFrom(BffUses.Value, Rules + "Closures.ClosureRight.CheckAsync"));
+
+        // Which question each of the three leads to: the wider one from a close or confirm, and from nothing else.
+        foreach (var (method, asks, not) in new[]
+                 {
+                     ("Closures.ClosureRight.CheckAsync", WiderQuestion, PeriodQuestion),
+                     ("Execution.Outcomes.Ip.IpRenewalCompletionIntake.RaiseAsync", PeriodQuestion, WiderQuestion),
+                     ("Evaluation.EvaluateActionJobHandler.RunAsync", PeriodQuestion, WiderQuestion),
+                     ("Evaluation.RenewalInputsReader.ReadAsAsync", PeriodQuestion, WiderQuestion),
+                 })
+        {
+            var led = CalledFrom(BffUses.Value, Rules + method);
+            Assert.Contains(asks, led);
+            Assert.DoesNotContain(not, led);
+        }
+
         var probes = UsesIn(IlCallScan.WithNested(typeof(SealUseProbes)));
-        Assert.Contains(Question, CalledFrom(probes, typeof(SealUseProbes).FullName + "." + nameof(SealUseProbes.AsksThroughAnother)));
-        Assert.DoesNotContain(Question, CalledFrom(probes, typeof(SealUseProbes).FullName + "." + nameof(SealUseProbes.TakesTheRightAsAlways)));
+        Assert.Contains(PeriodQuestion, CalledFrom(probes, typeof(SealUseProbes).FullName + "." + nameof(SealUseProbes.AsksThroughAnother)));
+        Assert.DoesNotContain(CalledFrom(probes, typeof(SealUseProbes).FullName + "." + nameof(SealUseProbes.TakesTheRightAsAlways)),
+            member => member is PeriodQuestion or WiderQuestion);
         Assert.Contains(Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.ConfirmedRightOfAsync",
             CalledFrom(BffUses.Value, Rules + "Execution.Outcomes.Events.CompletionActionEnqueuer.RecordMissAsync"));
     }
 
-    private const string Question = Rules + "Execution.SourceDeletedAction.AskAsync";
+    /// <summary>The one proof both questions ask.</summary>
+    private const string Question = Rules + "Execution.SourceDeletedAction.ProveAsync";
+
+    /// <summary>The question about a renewal period's completion Action.</summary>
+    private const string PeriodQuestion = Rules + "Execution.SourceDeletedAction.AskOfPeriodActionAsync";
+
+    /// <summary>The question about any completion Action, for the right check of a close or confirm.</summary>
+    private const string WiderQuestion = Rules + "Execution.SourceDeletedAction.AskToCompareRightsAsync";
 
     /// <summary>Every member <paramref name="method"/> uses, directly or through the methods it calls. A call through an interface or a delegate ends there.</summary>
     private static HashSet<string> CalledFrom(IReadOnlyList<Use> uses, string method)
@@ -653,7 +678,11 @@ internal static class SealUseProbes
 
     /// <summary>MUST FIRE: another reader that asks for the answer "verified, source deleted".</summary>
     internal static async Task<bool> AsksAboutADeletedSource(IGenericEntityService entities, Entity row, CancellationToken ct) =>
-        (await SourceDeletedAction.AskAsync(entities, row, ct)).Action is not null;
+        (await SourceDeletedAction.AskOfPeriodActionAsync(entities, row, ct)).Action is not null;
+
+    /// <summary>MUST FIRE: another reader that asks it of any completion Action.</summary>
+    internal static async Task<bool> AsksTheWiderQuestion(IGenericEntityService entities, Entity row, CancellationToken ct) =>
+        (await SourceDeletedAction.AskToCompareRightsAsync(entities, row, ct)).Action is not null;
 
     /// <summary>Leads to that question through another method.</summary>
     internal static Task<bool> AsksThroughAnother(IGenericEntityService entities, Entity row, CancellationToken ct) => AsksAboutADeletedSource(entities, row, ct);

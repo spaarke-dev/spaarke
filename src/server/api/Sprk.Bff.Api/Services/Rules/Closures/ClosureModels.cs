@@ -76,6 +76,13 @@ internal static class ClosureCodes
     /// </summary>
     internal const string RightLinkMismatch = "rules.closure.right_link_mismatch";
 
+    /// <summary>
+    /// Task 405h (uac-r2, 2026-12-24): the Action the Task or item was raised by cannot be verified: it names no source Action of its own and does not say
+    /// which one it had. It speaks about that Action only, which the caller may read and change, and it does not depend on the right the request names. The same
+    /// request again gets the same answer. Nothing is written.
+    /// </summary>
+    internal const string SourceActionUnproven = "rules.closure.source_action_unproven";
+
     internal const string NotEngineTask = "rules.closure.not_engine_task";
     internal const string NoSourceAction = "rules.closure.no_source_action";
     internal const string NoTaskType = "rules.closure.no_task_type";

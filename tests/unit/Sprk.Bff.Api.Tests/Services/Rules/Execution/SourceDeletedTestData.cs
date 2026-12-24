@@ -10,7 +10,7 @@ using Sprk.Bff.Api.Tests.TestInfrastructure;
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution;
 
 /// <summary>
-/// spaarke-rules-engine-r1 task 405h (uac-r2, 2026-12-23): a renewal period's completion Action whose source Action was deleted, and every way it is not one,
+/// spaarke-rules-engine-r1 task 405h (uac-r2, 2026-12-23): a completion Action (a renewal period's, or another) whose source Action was deleted, and every way it is not one,
 /// for the tests of the two right checks that ask <see cref="SourceDeletedAction"/> (a close or confirm, and IP's completion intake).
 /// </summary>
 internal static class SourceDeletedTestData
@@ -42,6 +42,28 @@ internal static class SourceDeletedTestData
         return row;
     }
 
+    /// <summary>
+    /// Makes <paramref name="row"/> a completion Action of no renewal period (its key is an Action id of its own), sealed with <see cref="Source"/> as the engine
+    /// made it, after that Action was deleted.
+    /// </summary>
+    internal static Entity MakeOrdinary(Entity row)
+    {
+        row[EngineEventColumns.SourceAction] = Reference(Source);
+        row[EngineEventColumns.IntentKey] = "sha256:another";
+        row.Sealed();
+        row[EngineEventColumns.SourceAction] = null;
+        return row;
+    }
+
+    /// <summary>The one of <see cref="Refused"/> that is a completion Action of no renewal period: refused to the claim, answered to the right check of a close.</summary>
+    internal const string AnotherCompletionAction = "it is a completion Action of no period, sealed with its id";
+
+    /// <summary>Those of <see cref="Refused"/> that do not say which source Action they had.</summary>
+    internal static readonly IReadOnlyCollection<string> GiveNoId =
+    [
+        "there is no provenance", "the entry has no id", "the seal and the provenance are gone", "it is another completion Action, with no entry",
+    ];
+
     /// <summary>What makes such an Action a refused one, by name. None of them may lead to a read of a source Action.</summary>
     internal static readonly IReadOnlyDictionary<string, Action<Entity>> Refused = new Dictionary<string, Action<Entity>>
     {
@@ -52,17 +74,13 @@ internal static class SourceDeletedTestData
         ["the entry names another Action"] = row => row[EngineEventColumns.FieldProvenance] = Provenance(AnotherSource),
         ["there is no provenance"] = row => row[EngineEventColumns.FieldProvenance] = null,
         ["the entry has no id"] = row => row[EngineEventColumns.FieldProvenance] = """{"v":1,"fields":{"sprk_sourceaction":{"source":"Engine","hash":"x"}}}""",
-        ["it is another engine Action, sealed with its id"] = row =>
+        ["the seal and the provenance are gone"] = row => row[EngineEventColumns.EngineSeal] = row[EngineEventColumns.FieldProvenance] = null,
+        [AnotherCompletionAction] = row => MakeOrdinary(row),
+        ["it is another completion Action, with no entry"] = row => MakeOrdinary(row)[EngineEventColumns.FieldProvenance] = null,
+        ["it is a Task, sealed with its id"] = row =>
         {
-            row[EngineEventColumns.SourceAction] = Reference(Source);
-            row[EngineEventColumns.IntentKey] = "sha256:another";
-            row.Sealed();
-            row[EngineEventColumns.SourceAction] = null;
-        },
-        ["it is another engine Action, with no entry"] = row =>
-        {
-            row[EngineEventColumns.IntentKey] = "sha256:another";
-            row[EngineEventColumns.FieldProvenance] = null;
+            row[EngineEventColumns.MemberKey] = "respond";
+            MakeOrdinary(row);
         },
         ["its link is set and another value changed"] = row =>
         {
@@ -101,6 +119,6 @@ internal static class SourceDeletedTestData
 
     internal static EntityReference RightReference(Guid right) => new(EngineEventColumns.EngineRightTable, right);
 
-    private static string Provenance(Guid source) =>
+    internal static string Provenance(Guid source) =>
         $$$$"""{"v":1,"fields":{"sprk_sourceaction":{"source":"Engine","hash":"sha256:x","sourceAction":"{{{{source:D}}}}"}}}""";
 }

@@ -53,7 +53,7 @@ internal sealed record FieldProvenanceEntry
     public string? ConfirmedBy { get; init; }
 
     /// <summary>
-    /// Task 405h (uac-r2, 2026-12-23): the source Action's id, on the <c>sprk_sourceaction</c> entry of a renewal period's completion Action. Written once, in
+    /// Task 405h (uac-r2, 2026-12-23): the source Action's id, on the <c>sprk_sourceaction</c> entry of a completion Action. Written once, in
     /// the Action's create, from the value of the link itself (<see cref="EngineEventCreate.KeepsSourceActionId"/>); no later write adds, changes or repairs
     /// it. Only a candidate id, read by <see cref="FieldProvenance.SourceActionIdOf"/> for <see cref="SourceDeletedAction"/>; it names no person and no value.
     /// </summary>

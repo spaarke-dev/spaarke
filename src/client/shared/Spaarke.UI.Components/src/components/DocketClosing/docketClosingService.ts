@@ -227,6 +227,8 @@ const CODE_MESSAGES: Readonly<Record<string, string>> = {
     "The server can't tell which right this item is about, so nothing was changed. Trying again won't help; ask an administrator to check it.",
   'rules.closure.right_link_mismatch':
     "This item and the Action it came from don't agree on what they are about, so nothing was changed. Ask an administrator to check them.",
+  'rules.closure.source_action_unproven':
+    "The Action this item was raised by no longer names the Action it came from and couldn't be verified, so nothing was changed. Ask an administrator to check that Action.",
   'rules.closure.release_unavailable': 'No set of rules is in use right now, so this cannot be done. Try again later.',
   'rules.closure.not_configured': 'Closing Tasks is not switched on in this environment.',
   'rules.closure.unavailable': 'The server could not finish this right now. Try again.',
