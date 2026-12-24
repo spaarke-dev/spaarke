@@ -1,21 +1,27 @@
 # Current Task State — `spaarkeai-word-add-in-r1`
 
-> **Last Updated**: 2026-12-23 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
+> **Last Updated**: 2026-12-24 (by context-handoff). CURRENT state only, rewritten each checkpoint. Standing directives: project `CLAUDE.md`. History: git log.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |-------|-------|
-| **Task** | none active. 167 is merged (#4569, d963bf9500, 2026-12-23) |
-| **Step** | - |
-| **Status** | waiting for the owner |
-| **Next Action** | Wait for the owner. Build 98 is live on dev and timed (2026-12-24): save 11.2 s (was 16.5), Change 19.8-28.2 s (was 19.2-22.4, not faster). Open owner decision: finish part of a Change in the background (recommended; uac-r2 must agree) |
+| **Task** | 168 (no file names in Office save logs) and 169 (DESIGN ONLY: finish part of a Change in the background). Owner 2026-12-24: "1. Yes design it 2. Yes remove them" |
+| **Step** | 168: code, regression test and guard written, first build with them running. 169: facts gathered, not written |
+| **Status** | in progress; nothing committed for 168 |
+| **Next Action** | 168 in `C:\wt168` (branch `task/wai-168-office-log-file-names`, from master 3d6231a1c1): build `tests/unit/Sprk.Bff.Api.Tests`, run the new tests (check they fail without the fix), then ArchTests, the BFF suites, publish size vs fresh master, code-review + adr-check, PR; merge under the merge rule. Then write `notes/169-change-background-finish-design.md`, check it against the code, send to uac-r2, take to the owner. No build of 169 without the owner's go AND uac-r2's agreement |
+
+### Files modified (168, uncommitted, all in `C:\wt168`)
+- `src/server/api/Sprk.Bff.Api/`: `Services/Office/{OfficeStorageUploader,OfficeEmailEnricher,OfficeDocumentPersistence,OfficeService}.cs`, `Api/Office/OfficeEndpoints.cs`, `Workers/Office/UploadFinalizationWorker.cs`, `Services/Documents/ContentDedupDetector.cs`, `Services/Email/AttachmentFilterService.cs`: ids + extension instead of names.
+- Tests: new `tests/integration/regression/OfficeSaveLogsCarryNoFileNameTests.cs`, new `tests/Spaarke.ArchTests/OfficeLogFileNameGuardTests.cs`; `UploadFinalizationSameNameAttachmentsTests.World` gained a logger constructor.
 
 ### Critical Context
-167: the Outlook save no longer waits for the AI classification; the background job adds the labels. Expected about 3.4 s faster (estimate from one save).
+168 scope: the Office save, its worker, the duplicate check and the attachment filter. The shared indexing and text-extraction steps after a save (`PostUploadIndexingEnqueuer`, `RagIndexingJobHandler`, `FileIndexingService`, `DocumentIntelligenceService`, `DocumentParserRouter`, ...) STILL log file names: tell the owner plainly and offer it as a follow-up.
+169: uac-r2's stated line: filing, owners, Access Permission and every removal stay before the answer; the rest in a durable ADR-004 job. Existing safety nets: share job and email-alignment job every 2 min, stamp job every 5 min; the thread filing sweep is registered DISABLED and dry-run, so the thread step has no automatic repair today.
 Local tests on this PC: check that no other session runs `Spaarke.ArchTests` before starting it (system monitor's request, owner OK; after about 30 minutes go ahead with 12 GB free). Run the BFF test project's two halves one after the other; hosts time out when the PC is busy. `Spaarke.Rules.Migration.Tests` fails in a CRLF checkout (stage-backfill.json); it passes with LF and in CI.
 
 ## Lanes
+- **Build 98 timing leftovers on MAT-000122**: two TEST emails (communications 78611ab1-…, 24f3ec6b-…).
 - **167** — merged (#4569, d963bf9500), live on dev in build 98, timed; labels arrive and filing is unchanged.
 - **Build 98 timings** — in `notes/164-166-slow-save-and-change.md`.
 - **165** — merged, live on dev, timed (16.5 s, was 21.8 s).
@@ -25,7 +31,7 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 - Expected Change (estimates): build 97 about 244 calls; build 98 about 195-205 calls, 18-20 s, from 264 calls / 28.2 s.
 
 ## Open owner questions (none answered yet)
-1. Change: finish part of the work after the user sees "done"? (recommended: yes, design it; uac-r2 must agree too)
+1. #4593 (add-in uploads only by hand): the owner's yes to merge is still open
 2. Look into moving the dev BFF closer to Dataverse? (78 ms floor per call; Dataverse region inferred, not confirmed)
 3. Save attachments that were not stored with a saved email on their own? (recommended yes)
 4. Write up the multi-record design (one document, one main record, link table to others) and the naming design (rules-based per customer, AI only suggests, own project)?
@@ -41,7 +47,7 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 #4448 (ISS-052), #4451 (ISS-053, customer staging slot takes queue jobs; check before a stamp takes 165), #4453 (ISS-054, Outlook re-save gaps).
 
 ## Dev state
-- Dev BFF build 97 (edd015abb0) is live, gate PASS (uac-r2). No signed-in probe by us on 95-97. Dev has no deployment slots.
+- Dev BFF build 100 (437893234b) is live since 2026-12-24 05:28Z; saves not tested by us on 99 or 100. Dev has no deployment slots.
 - Add-in site manifest 1.0.22; "Save again" removal live 2026-12-22 19:52 UTC.
 
 ## Other state
