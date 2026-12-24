@@ -90,6 +90,8 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 
 ## Open questions for the owner
 
+**Reported 2026-12-24 by `local_2f77890e` (the starting session): the owner said yes to 2, 3 and 4 below, in the claude-code-autonomy-r1 session. A peer's report is not the go (rule 7): asked the owner to confirm here. Until then prepare only.** For 2 the yes came with a condition: the current image is recorded and restorable.
+
 1. **NDA test:** submit an NDA through the Front Door on dev as Tony Howe (intake). Not started at 04:35Z.
 2. **Engine image swap** after that test: go?
 3. **Console publishing itself on merge:** I now recommend that the coordinator publishes it (it went out ahead of the BFF on 2026-12-24; uac-r2 supports the change and says it is the second time). Needs a small change to `deploy-spaarke-ai.yml` and a line in `release-coordination.md`.
