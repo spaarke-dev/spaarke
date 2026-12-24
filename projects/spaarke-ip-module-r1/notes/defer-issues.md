@@ -778,3 +778,11 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - Order: the BFF build that the target needs, the SpaarkeMaster version with the profile and an H7b run that adds its member, the SpaarkeMaster version with the security, then `-Verify`.
 - The script's `-Apply` is for the development environment and for repair. Until the source holds the security, such an environment does not use the IP module.
 - `-Verify` names both cases after an import: the column is not secured; the column is secured but profile rows are absent.
+
+**Reinstatement: first run on dev, before anyone uses the route (uac-r2, 2026-12-24).** Check on real Dataverse:
+
+1. the version condition inside the transaction, and the fault codes it gives;
+2. whether a change of owner on the right changes `modifiedby` on its Decision Records;
+3. the form against a real BFF, with a lost answer if one can be produced.
+
+**Owner question before customers go live:** should a correction of a lapsed right's closed reason be refused when the reinstatement preview would find a lapsed period? Today each correction is logged with ids and codes once the reinstatement work lands.
