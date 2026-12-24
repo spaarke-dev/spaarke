@@ -62,13 +62,23 @@ namespace Spaarke.DurableHost.Trial
             if (!Tokens.IsClean(signal))
             {
                 logger.LogWarning("A message for run {RunId} was refused: it carries text that is not a code or an id", runId);
-                if (signal.Kind != SignalKind.StepEnded || !Tokens.IsToken(signal.Step) || !(signal.Branch is null || Tokens.IsToken(signal.Branch)))
+                var isWaitEnd = signal.Kind == SignalKind.WaitEnded;
+                if (signal.Kind is SignalKind.StepEnded or SignalKind.WaitEnded
+                    && (!Tokens.IsStep(signal.Step) || !Tokens.IsBranchOrNull(signal.Branch) || (isWaitEnd && !Tokens.IsToken(signal.ExternalId))))
                 {
                     return false;
                 }
 
-                // The step did end: say so with a code, or the run would wait for the time-out.
-                signal = new Signal(SignalKind.StepEnded, signal.Step, signal.Branch, signal.Attempt, OutcomeKind.Held, "refused_not_a_code");
+                // The step or wait did end, or the person did decide: pass that on with a code, or the run would wait for ever.
+                signal = signal.Kind is SignalKind.Cancel or SignalKind.Redrive
+                    ? new Signal(signal.Kind)
+                    : new Signal(signal.Kind, signal.Step, signal.Branch, signal.Attempt, OutcomeKind.Held, "refused_not_a_code", isWaitEnd ? signal.ExternalId : null);
+            }
+
+            // An event for a run that does not exist yet is lost without an error, so a cancel that overtakes its start must be delivered again.
+            if (signal.Kind == SignalKind.Cancel && await client.GetInstanceAsync(RunOrchestrator.InstanceId(runId)) is null)
+            {
+                throw new InvalidOperationException("run_not_started");
             }
 
             try

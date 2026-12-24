@@ -24,18 +24,22 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
         public DateTime? Deadline { get; set; }
         /// <summary>When a unit that answered WaitUntil runs again.</summary>
         public DateTime? RunAgainAt { get; set; }
+        /// <summary>When a message the queue refused is sent again (same attempt, same message id). The unit keeps its place under the cap.</summary>
+        public DateTime? SendAgainAt { get; set; }
+        public int SendsFailed { get; set; }
         public string? WaitingOn { get; set; }
         public (OutcomeKind Kind, string? Code, IReadOnlyList<string>? Branches)? End { get; set; }
-        public DateTime? Due => RunAgainAt ?? Deadline;
+        public DateTime? Due => SendAgainAt ?? RunAgainAt ?? Deadline;
     }
 
     private sealed class Run(TaskOrchestrationContext context, StartRun input)
     {
         private readonly List<Unit> _active = [];
         private readonly Dictionary<Task<string?>, Unit> _sends = [];
-        private readonly HashSet<string> _endedWaits = new(StringComparer.Ordinal);   // a wait's end can arrive before the step says it waits
-        private readonly Dictionary<string, Signal> _earlyEnds = new(StringComparer.Ordinal);
+        /// <summary>The last end of each wait, kept: it can arrive before the step says it waits, or while the run is held.</summary>
+        private readonly Dictionary<(string? Step, string? Branch, string? ExternalId), Signal> _waitEnds = [];
         private readonly List<NotCompleted> _notCompleted = [];
+        private static readonly TimeSpan LateTimer = TimeSpan.FromSeconds(5);
         private Task<Signal>? _signal;
         private Task? _timer;
         private CancellationTokenSource? _timerCancel;
@@ -58,16 +62,18 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
 
                     var units = branches.Select(b => new Unit { Step = step.Name, Branch = b }).ToList();
                     await RunUnitsAsync(units, input.MaxParallel, null);
+
+                    // Input order, not arrival order: the join and the run record read the same however the branches finished. Counted before
+                    // the cancel check: a cancelled run also reports what it had done. A branch still open or never started is in neither count.
+                    forJoin = units.Where(u => u.End is { } end && end.Kind != OutcomeKind.Completed)
+                        .Select(u => new NotCompleted(u.Branch!, u.End!.Value.Code ?? "unknown")).ToArray();
+                    _notCompleted.AddRange(forJoin);
+                    _branchesCompleted += units.Count(u => u.End is { Kind: OutcomeKind.Completed });
                     if (_cancelled)
                     {
                         return await EndAsync(RunStatus.Cancelled, step.Name, null);
                     }
 
-                    // Input order, not arrival order: the join and the run record read the same however the branches finished.
-                    _notCompleted.AddRange(units.Where(u => u.End!.Value.Kind != OutcomeKind.Completed)
-                        .Select(u => new NotCompleted(u.Branch!, u.End!.Value.Code ?? "unknown")));
-                    _branchesCompleted += units.Count(u => u.End!.Value.Kind == OutcomeKind.Completed);
-                    forJoin = _notCompleted.ToArray();
                     branches = null;
                     continue;
                 }
@@ -132,12 +138,29 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
                 {
                     if (await send is { } failure && sent.End is null)
                     {
-                        End(sent, OutcomeKind.Held, failure);
+                        if (++sent.SendsFailed >= input.MaxSends)
+                        {
+                            End(sent, OutcomeKind.Held, failure);
+                        }
+                        else
+                        {
+                            // 1, 2, 4 ... 256, then every 300 seconds: the default 20 sends outlast an hour's queue outage.
+                            sent.SendAgainAt = context.CurrentUtcDateTime.AddSeconds(Math.Min(300, Math.Pow(2, sent.SendsFailed - 1)));
+                        }
                     }
                 }
                 else if (ReferenceEquals(any, _timer))
                 {
                     _timer = null;
+                    if (context.CurrentUtcDateTime - _timerDue > LateTimer)
+                    {
+                        // The host was down when the timer came due, so answers may be queued behind it. Give them one more time-out.
+                        foreach (var unit in _active.Where(u => u.Deadline <= context.CurrentUtcDateTime))
+                        {
+                            unit.Deadline = context.CurrentUtcDateTime.AddSeconds(input.StepTimeoutSeconds);
+                        }
+                    }
+
                     foreach (var unit in _active.Where(u => u.Due <= context.CurrentUtcDateTime).ToList())
                     {
                         Expire(unit, forJoin);
@@ -191,6 +214,7 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
         private void Send(Unit unit, IReadOnlyList<NotCompleted>? forJoin)
         {
             unit.RunAgainAt = null;
+            unit.SendAgainAt = null;
             unit.Deadline = context.CurrentUtcDateTime.AddSeconds(input.StepTimeoutSeconds);
             var message = new StepMessage(input.RunId, input.Workflow, unit.Step, unit.Branch, unit.Attempt, forJoin);
             _sends.Add(context.CallActivityAsync<string?>(nameof(SendStepActivity), message), unit);
@@ -198,6 +222,12 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
 
         private void Expire(Unit unit, IReadOnlyList<NotCompleted>? forJoin)
         {
+            if (unit.SendAgainAt is not null)
+            {
+                Send(unit, forJoin);
+                return;
+            }
+
             var isTimeout = unit.RunAgainAt is null;
             if (isTimeout && ++unit.TimeoutsUsed >= input.MaxAttempts)
             {
@@ -219,25 +249,17 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
 
             if (s.Kind == SignalKind.WaitEnded)
             {
-                if (s.ExternalId is null || !_endedWaits.Add(s.ExternalId))
+                _waitEnds[(s.Step, s.Branch, s.ExternalId)] = s;
+                if (_active.FirstOrDefault(u => u.WaitingOn is not null && u.Step == s.Step && u.Branch == s.Branch) is { } waiting)
                 {
-                    return;
-                }
-
-                if (_active.FirstOrDefault(u => u.WaitingOn == s.ExternalId) is { } waiting)
-                {
-                    EndWait(waiting, s);
-                }
-                else
-                {
-                    _earlyEnds[s.ExternalId] = s;
+                    TryEndWait(waiting);
                 }
 
                 return;
             }
 
-            // A second copy, a late result or a result for another step finds no running unit and is dropped. A final answer from an earlier
-            // attempt is accepted (the work is done); an earlier attempt's request to wait is not.
+            // A second copy, a late result or a result for another step finds no running unit and is dropped. An earlier attempt's success is
+            // accepted (the work is done); its hold, or its request to wait, says nothing about the current attempt.
             var unit = _active.FirstOrDefault(u => u.Step == s.Step && u.Branch == s.Branch);
             if (s.Kind != SignalKind.StepEnded || unit is null || unit.WaitingOn is not null || unit.RunAgainAt is not null)
             {
@@ -248,6 +270,8 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
             {
                 case OutcomeKind.Completed:
                     End(unit, OutcomeKind.Completed, null);
+                    break;
+                case OutcomeKind.Held when s.Attempt != unit.Attempt:
                     break;
                 case OutcomeKind.Held:
                     End(unit, OutcomeKind.Held, s.Code ?? "unknown");
@@ -261,11 +285,7 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
                 case OutcomeKind.Waiting when s.ExternalId is not null:
                     unit.WaitingOn = s.ExternalId;
                     unit.Deadline = null;
-                    if (_earlyEnds.Remove(s.ExternalId, out var early))
-                    {
-                        EndWait(unit, early);
-                    }
-
+                    TryEndWait(unit);
                     break;
                 case OutcomeKind.WaitUntil when s.Until is { } until:
                     unit.Deadline = null;
@@ -277,8 +297,22 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
             }
         }
 
-        private void EndWait(Unit unit, Signal s) =>
-            End(unit, s.Outcome is OutcomeKind.Completed or OutcomeKind.Declined ? s.Outcome : OutcomeKind.Held, s.Outcome == OutcomeKind.Completed ? null : s.Code ?? "unknown");
+        private void TryEndWait(Unit unit)
+        {
+            if (!_waitEnds.TryGetValue((unit.Step, unit.Branch, unit.WaitingOn), out var s))
+            {
+                return;
+            }
+
+            if (s.Outcome is OutcomeKind.Completed or OutcomeKind.Declined)
+            {
+                End(unit, s.Outcome, s.Code);
+            }
+            else if (s.Attempt == unit.Attempt)
+            {
+                End(unit, OutcomeKind.Held, s.Code ?? "unknown");
+            }
+        }
 
         private void End(Unit unit, OutcomeKind kind, string? code, IReadOnlyList<string>? branches = null)
         {
@@ -291,10 +325,12 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
             while (true)
             {
                 _signal ??= context.WaitForExternalEvent<Signal>(Event);
-                switch ((await TakeSignalAsync()).Kind)
+                var signal = await TakeSignalAsync();
+                switch (signal.Kind)
                 {
                     case SignalKind.Redrive: return true;
                     case SignalKind.Cancel: return false;
+                    case SignalKind.WaitEnded: Apply(signal); break;   // kept: the re-driven step may wait on the same job
                 }
             }
         }
@@ -307,7 +343,7 @@ public sealed class RunOrchestrator : TaskOrchestrator<StartRun, RunNotice>
         }
 
         private Task NoticeAsync(RunNotice notice) => context.CallActivityAsync(
-            nameof(SendNoticeActivity), notice, TaskOptions.FromRetryPolicy(new RetryPolicy(10, TimeSpan.FromSeconds(1), 2, TimeSpan.FromMinutes(5))));
+            nameof(SendNoticeActivity), notice, TaskOptions.FromRetryPolicy(new RetryPolicy(300, TimeSpan.FromSeconds(1), 2, TimeSpan.FromMinutes(5))));
     }
 }
 

@@ -13,10 +13,14 @@ namespace Spaarke.DurableHost.Trial.Tests;
 [Trait("Backend", "Emulator"), Collection("emulator")]
 public sealed class KillTests(ITestOutputHelper output)
 {
-    [Fact]
-    public async Task A_killed_host_resumes_and_no_document_is_lost_or_counted_twice()
+    /// <summary>The second case is down for three times the step time-out, with answers queued: finished documents must not be written off.</summary>
+    [Theory]
+    [InlineData(60, 1, new[] { 60, 150, 240 })]
+    [InlineData(4, 12, new[] { 150 })]
+    public async Task A_killed_host_resumes_and_no_document_is_lost_or_counted_twice(int timeoutSeconds, int downSeconds, int[] killAt)
     {
-        var bff = new StandInBff(Scenarios.Bulk(300, m => [new(150, m.Branch == "doc-200" ? Ended(m, OutcomeKind.Held, "unreadable") : Ended(m))]));
+        var bff = new StandInBff(Scenarios.Bulk(300, m => [new(150, m.Branch == Scenarios.Doc(200) ? Ended(m, OutcomeKind.Held, "Acme NDA") : Ended(m))]));
+        _log.Clear();
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:5601");
@@ -30,20 +34,20 @@ public sealed class KillTests(ITestOutputHelper output)
             using var response = await http.PostAsJsonAsync($"/signal/{run}", s);
             return (int)response.StatusCode < 500 ? response.IsSuccessStatusCode : throw new HttpRequestException("host error");
         };
-        var run = Scenarios.BulkReview(cap: 20);
+        var run = Scenarios.BulkReview(cap: 20, timeoutSeconds);
         var kills = 0;
         var host = await StartHostAsync(http);
         try
         {
             (await http.PostAsJsonAsync("/start", run)).EnsureSuccessStatusCode();
-            foreach (var at in new[] { 60, 150, 240 })
+            foreach (var at in killAt)
             {
                 await UntilAsync(() => bff.Steps.Count >= at);
                 Assert.Empty(bff.Notices);
                 host.Kill(entireProcessTree: true);
                 await host.WaitForExitAsync();
                 kills++;
-                await Task.Delay(1000);   // answers sent now find no host
+                await Task.Delay(downSeconds * 1000);   // answers sent now find no host
                 host.Dispose();
                 host = await StartHostAsync(http);
             }
@@ -60,22 +64,31 @@ public sealed class KillTests(ITestOutputHelper output)
 
         var end = bff.Notices.First();
         output.WriteLine($"KILLS {kills}; steps sent {bff.Steps.Count}; repeats stopped by the queue {bff.Repeats}; notices {bff.Notices.Count}; most open {bff.MaxOpen}");
-        Assert.Equal(3, kills);
+        Assert.Equal(killAt.Length, kills);
         Assert.Equal(RunStatus.Completed, end.Status);
         Assert.Equal(299, end.BranchesCompleted);
-        Assert.Equal([new("doc-200", "unreadable")], end.NotCompleted);
+        Assert.Equal([new(Scenarios.Doc(200), "refused_not_a_code")], end.NotCompleted);
         Assert.Equal(Scenarios.Docs(300), bff.Steps.Where(s => s.Step == "review").Select(s => s.Branch).Order());
         Assert.Single(bff.Steps, s => s.Step == "join");
         Assert.True(bff.MaxOpen <= 20);
+        var log = string.Join('\n', _log);
+        Assert.Contains(Scenarios.Doc(200), log);   // control: the scan reads the host's real log
+        Assert.DoesNotContain("Acme", log, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static async Task<Process> StartHostAsync(HttpClient http)
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _log = new();
+
+    private async Task<Process> StartHostAsync(HttpClient http)
     {
-        var start = new ProcessStartInfo("dotnet") { ArgumentList = { typeof(RunOrchestrator).Assembly.Location } };
+        var start = new ProcessStartInfo("dotnet") { ArgumentList = { typeof(RunOrchestrator).Assembly.Location }, RedirectStandardOutput = true, RedirectStandardError = true };
         start.Environment["SCHEDULER"] = Backends.Scheduler;
         start.Environment["BFF_URL"] = "http://127.0.0.1:5601";
         start.Environment["ASPNETCORE_URLS"] = "http://127.0.0.1:5602";
         var process = Process.Start(start)!;
+        process.OutputDataReceived += (_, e) => _log.Enqueue(e.Data ?? "");
+        process.ErrorDataReceived += (_, e) => _log.Enqueue(e.Data ?? "");
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
         for (var i = 0; i < 100; i++)
         {
             try

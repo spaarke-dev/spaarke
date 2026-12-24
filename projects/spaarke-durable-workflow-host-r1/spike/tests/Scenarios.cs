@@ -34,7 +34,9 @@ public abstract class Scenarios(ITestOutputHelper output)
     internal static StartRun BulkReview(int cap, int timeoutSeconds = 60, int attempts = 1) => new(
         Guid.NewGuid(), "bulk-document-review", [new("select"), new("review", PerBranch: true), new("join")], cap, timeoutSeconds, attempts);
 
-    internal static string[] Docs(int n) => Enumerable.Range(1, n).Select(i => $"doc-{i:000}").ToArray();
+    internal static string[] Docs(int n) => Enumerable.Range(1, n).Select(i => Doc(i)).ToArray();
+
+    internal static string Doc(int i) => $"{i:00000000}-0000-4000-8000-000000000000";
 
     /// <summary>select answers with the documents, join completes; <paramref name="review"/> decides each document.</summary>
     internal static Func<StepMessage, IEnumerable<Reply>> Bulk(int n, Func<StepMessage, IEnumerable<Reply>> review) => m => m.Step switch
@@ -80,7 +82,7 @@ public abstract class Scenarios(ITestOutputHelper output)
     [InlineData(20, 300)]
     public async Task All_branches_end_before_one_join_and_the_cap_holds(int cap, int documents)
     {
-        var bff = new StandInBff(Bulk(documents, m => [new(20, Ended(m))]));
+        var bff = new StandInBff(Bulk(documents, m => [new(50, Ended(m))]));
         await using var host = await StartHostAsync(bff);
         var run = BulkReview(cap);
         var clock = Stopwatch.StartNew();
@@ -107,36 +109,38 @@ public abstract class Scenarios(ITestOutputHelper output)
     public async Task Repeated_and_missing_answers_and_failures_are_each_counted_once_and_named()
     {
         // 010 answers twice, 020 never, 030 fails, 040 answers after its time-out, 050's failure repeats, 060's queue never accepts it.
-        var bff = new StandInBff(Bulk(100, m => m.Branch switch
+        // The join takes 1.5 seconds, so that 040's late answer comes while the run is open.
+        var bff = new StandInBff(m => m.Step == "join" ? [new(1500, Ended(m))] : Bulk(100, m => m.Branch switch
         {
-            "doc-010" => [new(5, Ended(m)), new(5, Ended(m)), new(300, Ended(m, OutcomeKind.Held, "second_answer"))],
-            "doc-020" => [new(5, null)],
-            "doc-030" => [new(5, Ended(m, OutcomeKind.Held, "unreadable"))],
-            "doc-040" => [new(3500, Ended(m))],
-            "doc-050" => [new(5, Ended(m, OutcomeKind.Held, "too_large")), new(5, Ended(m, OutcomeKind.Held, "too_large"))],
+            _ when m.Branch == Doc(10) => [new(5, Ended(m)), new(5, Ended(m)), new(300, Ended(m, OutcomeKind.Held, "second_answer"))],
+            _ when m.Branch == Doc(20) => [new(5, null)],
+            _ when m.Branch == Doc(30) => [new(5, Ended(m, OutcomeKind.Held, "unreadable"))],
+            _ when m.Branch == Doc(40) => [new(3500, Ended(m))],
+            _ when m.Branch == Doc(50) => [new(5, Ended(m, OutcomeKind.Held, "too_large")), new(5, Ended(m, OutcomeKind.Held, "too_large"))],
             _ => [new(5, Ended(m))],
-        }))
+        })(m))
         {
-            BeforeAccept = m => { if (m.Branch == "doc-060") { throw new InvalidOperationException(Secret); } },
+            BeforeAccept = m => { if (m.Branch == Doc(60)) { throw new InvalidOperationException(Secret); } },
         };
         await using var host = await StartHostAsync(bff);
-        var run = BulkReview(cap: 10, timeoutSeconds: 3);
+        var run = BulkReview(cap: 10, timeoutSeconds: 3) with { MaxSends = 2 };
         await host.Ingress.StartAsync(run);
 
         var end = await EndOfAsync(host, run);
 
         NotCompleted[] expected =
-            [new("doc-020", "timed_out"), new("doc-030", "unreadable"), new("doc-040", "timed_out"), new("doc-050", "too_large"), new("doc-060", "send_failed")];
+            [new(Doc(20), "timed_out"), new(Doc(30), "unreadable"), new(Doc(40), "timed_out"), new(Doc(50), "too_large"), new(Doc(60), "send_failed")];
         Assert.Equal(RunStatus.Completed, end.Status);
         Assert.Equal(95, end.BranchesCompleted);
         Assert.Equal(expected, end.NotCompleted);
         Assert.Equal(expected, bff.Steps.Single(s => s.Step == "join").NotCompleted);
+        Assert.Contains(bff.Delivered, s => s.Branch == Doc(40));   // the late answer did arrive before the run ended
     }
 
     [Fact]
     public async Task A_lost_answer_is_asked_for_again_when_the_run_allows_a_second_attempt()
     {
-        var bff = new StandInBff(Bulk(10, m => [new(5, m is { Branch: "doc-005", Attempt: 1 } ? null : Ended(m))]));
+        var bff = new StandInBff(Bulk(10, m => [new(5, m.Branch == Doc(5) && m.Attempt == 1 ? null : Ended(m))]));
         await using var host = await StartHostAsync(bff);
         var run = BulkReview(cap: 5, timeoutSeconds: 2, attempts: 2);
         await host.Ingress.StartAsync(run);
@@ -144,7 +148,7 @@ public abstract class Scenarios(ITestOutputHelper output)
         var end = await EndOfAsync(host, run);
 
         Assert.Equal(10, end.BranchesCompleted);
-        Assert.Equal([1, 2], bff.Steps.Where(s => s.Branch == "doc-005").Select(s => s.Attempt));
+        Assert.Equal([1, 2], bff.Steps.Where(s => s.Branch == Doc(5)).Select(s => s.Attempt));
     }
 
     [Fact]
@@ -155,7 +159,8 @@ public abstract class Scenarios(ITestOutputHelper output)
         var run = BulkReview(cap: 10);
         await host.Ingress.StartAsync(run);
         await UntilAsync(() => bff.Steps.Count(s => s.Step == "review") >= 30);
-        await host.Ingress.SignalAsync(run.RunId, new Signal(SignalKind.Cancel));
+        var sentAtCancel = bff.Steps.Count;
+        await host.Ingress.SignalAsync(run.RunId, new Signal(SignalKind.Cancel, Code: Secret));   // free text is removed, the cancel is not
 
         var end = await EndOfAsync(host, run);
         var sentAtEnd = bff.Steps.Count;
@@ -163,10 +168,11 @@ public abstract class Scenarios(ITestOutputHelper output)
 
         Assert.Equal(RunStatus.Cancelled, end.Status);
         Assert.Equal(sentAtEnd, bff.Steps.Count);
-        Assert.InRange(sentAtEnd, 30, 60);
+        Assert.InRange(sentAtEnd, sentAtCancel, sentAtCancel + 10);   // at most the refill already on its way
         Assert.DoesNotContain(bff.Steps, s => s.Step == "join");
         Assert.Single(bff.Notices);
-        Assert.True(end.BranchesCompleted + end.NotCompleted.Count <= sentAtEnd);
+        Assert.InRange(end.BranchesCompleted, 20, sentAtEnd);   // a cancelled run reports what it had done
+        Assert.Empty(end.NotCompleted);
         Assert.Equal(end, (await EndOfAsync(host, run)) with { NotCompleted = end.NotCompleted });
     }
 
@@ -175,21 +181,22 @@ public abstract class Scenarios(ITestOutputHelper output)
     {
         var bff = new StandInBff(Bulk(20, m => m.Branch switch
         {
-            "doc-003" => [new(5, Ended(m, OutcomeKind.Held, Secret))],
-            "doc-004" => [new(5, Ended(m, OutcomeKind.Waiting) with { ExternalId = Secret })],
+            _ when m.Branch == Doc(3) => [new(5, Ended(m, OutcomeKind.Held, Secret))],
+            _ when m.Branch == Doc(4) => [new(5, Ended(m, OutcomeKind.Waiting) with { ExternalId = Secret })],
+            _ when m.Branch == Doc(6) => [new(5, Ended(m, OutcomeKind.Held, "acme-nda.docx"))],   // a file name is not a code
             _ => [new(5, Ended(m))],
         }))
         {
-            BeforeAccept = m => { if (m.Branch == "doc-005") { throw new InvalidOperationException(Secret); } },
+            BeforeAccept = m => { if (m.Branch == Doc(5)) { throw new InvalidOperationException(Secret); } },
         };
         await using var host = await StartHostAsync(bff);
-        var run = BulkReview(cap: 5);
+        var run = BulkReview(cap: 5) with { MaxSends = 1 };
         Assert.False(await host.Ingress.StartAsync(run with { Workflow = Secret }));
         Assert.False(await host.Ingress.SignalAsync(run.RunId, new Signal(SignalKind.StepEnded, Secret)));
         await host.Ingress.StartAsync(run);
         var end = await EndOfAsync(host, run);
 
-        Assert.Equal([new("doc-003", "refused_not_a_code"), new("doc-004", "refused_not_a_code"), new("doc-005", "send_failed")], end.NotCompleted);
+        Assert.Equal([new(Doc(3), "refused_not_a_code"), new(Doc(4), "refused_not_a_code"), new(Doc(5), "send_failed"), new(Doc(6), "refused_not_a_code")], end.NotCompleted);
         var history = await host.Client.GetOrchestrationHistoryAsync(RunOrchestrator.InstanceId(run.RunId));
         var stored = string.Join('\n', history.Select(e => JsonSerializer.Serialize(e, e.GetType())));
         var messages = JsonSerializer.Serialize(new { bff.Steps, bff.Notices });
@@ -197,31 +204,141 @@ public abstract class Scenarios(ITestOutputHelper output)
         Assert.Equal(KeepsHistory, history.Count > 0);
         foreach (var (name, text) in new[] { ("history", stored), ("messages", messages), ("logs", logs) }.Where(x => KeepsHistory || x.Item1 != "history"))
         {
-            Assert.True(text.Contains("doc-005", StringComparison.Ordinal), $"The scan must see the {name}");   // control: the scan reads real data
-            Assert.False(text.Contains("Acme", StringComparison.Ordinal), $"Free text reached the {name}");
+            Assert.True(text.Contains(Doc(5), StringComparison.Ordinal), $"The scan must see the {name}");   // control: the scan reads real data
+            Assert.False(text.Contains("Acme", StringComparison.OrdinalIgnoreCase), $"Free text reached the {name}");
         }
     }
 
-    // The NDA workflow's order (NdaIntakeHarness, then the approval and the return): external jobs, inline steps, a person's decision.
-    private static readonly string[] NdaSteps = ["target", "segment", "edit-plan", "redline", "verify", "persist", "approve", "return"];
+    [Fact]
+    public async Task Every_value_stored_in_history_is_an_id_a_code_a_time_or_a_count()
+    {
+        var bff = new StandInBff(Bulk(20, m => [new(5, m.Branch == Doc(3) ? Ended(m, OutcomeKind.Held, Secret) : Ended(m))]));
+        await using var host = await StartHostAsync(bff);
+        var run = BulkReview(cap: 5);
+        await host.Ingress.StartAsync(run);
+        await EndOfAsync(host, run);
+
+        var values = new List<string>();
+        foreach (var e in await host.Client.GetOrchestrationHistoryAsync(RunOrchestrator.InstanceId(run.RunId)))
+        {
+            foreach (var name in new[] { "Input", "Result", "Data", "Reason", "Details" })
+            {
+                if (e.GetType().GetProperty(name)?.GetValue(e) is string { Length: > 0 } payload)
+                {
+                    Walk(JsonDocument.Parse(payload).RootElement, values);
+                }
+            }
+        }
+
+        Assert.Equal(KeepsHistory, values.Count > 100);
+        var allowed = new[] { "StepEnded", "Completed", "FanOut", "Held" };
+        Assert.All(values, v => Assert.True(Tokens.IsStep(v) || allowed.Contains(v) || DateTimeOffset.TryParse(v, out _), $"Not an id, code or time: {v}"));
+    }
+
+    private static void Walk(JsonElement e, List<string> strings)
+    {
+        switch (e.ValueKind)
+        {
+            case JsonValueKind.Object: foreach (var p in e.EnumerateObject()) { Walk(p.Value, strings); } break;
+            case JsonValueKind.Array: foreach (var i in e.EnumerateArray()) { Walk(i, strings); } break;
+            case JsonValueKind.String: strings.Add(e.GetString()!); break;
+        }
+    }
+
+    [Fact]
+    public async Task A_hold_from_an_earlier_attempt_does_not_end_the_current_one()
+    {
+        // Attempt 1 fails only after its time-out; attempt 2 succeeds later still.
+        var bff = new StandInBff(Bulk(5, m => m.Branch != Doc(2) ? [new(5, Ended(m))]
+            : m.Attempt == 1 ? [new(2500, Ended(m, OutcomeKind.Held, "stale"))] : [new(1500, Ended(m))]));
+        await using var host = await StartHostAsync(bff);
+        var run = BulkReview(cap: 5, timeoutSeconds: 2, attempts: 2);
+        await host.Ingress.StartAsync(run);
+
+        var end = await EndOfAsync(host, run);
+
+        Assert.Equal(5, end.BranchesCompleted);
+        Assert.Contains(bff.Delivered, s => s.Code == "stale");
+    }
+
+    [Fact]
+    public async Task A_queue_outage_delays_the_run_and_loses_nothing()
+    {
+        var clock = Stopwatch.StartNew();
+        var bff = new StandInBff(Bulk(50, m => [new(5, Ended(m))]))
+        {
+            BeforeAccept = m => { if (m.Step == "review" && clock.ElapsedMilliseconds < 4000) { throw new InvalidOperationException("outage"); } },
+        };
+        await using var host = await StartHostAsync(bff);
+        var run = BulkReview(cap: 10);
+        await host.Ingress.StartAsync(run);
+
+        var end = await EndOfAsync(host, run);
+
+        Assert.Equal(50, end.BranchesCompleted);
+        Assert.Equal(Docs(50), bff.Steps.Where(s => s.Step == "review").Select(s => s.Branch).Order());
+    }
+
+    [Fact]
+    public async Task A_cancel_that_arrives_before_its_start_is_delivered_again()
+    {
+        var bff = new StandInBff(Bulk(300, m => [new(50, Ended(m))]));
+        await using var host = await StartHostAsync(bff);
+        var run = BulkReview(cap: 5);
+        var cancel = bff.DeliverAsync(run.RunId, new Signal(SignalKind.Cancel));
+        await Task.Delay(300);
+        await host.Ingress.StartAsync(run);
+        await cancel;
+
+        Assert.Equal(RunStatus.Cancelled, (await EndOfAsync(host, run)).Status);
+        Assert.DoesNotContain(bff.Steps, s => s.Step == "join");
+    }
+
+    [Fact]
+    public async Task Waits_that_share_an_id_or_end_while_the_run_is_held_are_not_lost()
+    {
+        var run = new StartRun(Guid.NewGuid(), "two-decisions", [new("first"), new("second"), new("build")], StepTimeoutSeconds: 60);
+        var id = run.RunId.ToString("N");   // the contract lets a decision's id be the run's id
+        var bff = new StandInBff(m => m switch
+        {
+            { Step: "first" } => [new(5, Ended(m, OutcomeKind.Waiting) with { ExternalId = id }), new(50, WaitEnd("first", id))],
+            { Step: "second", Attempt: 1 } => [new(5, Ended(m, OutcomeKind.Waiting) with { ExternalId = id }), new(50, WaitEnd("second", id, OutcomeKind.Held, Secret))],
+            { Step: "second" } => [new(5, Ended(m, OutcomeKind.Waiting) with { ExternalId = id })],
+            _ => [new(5, Ended(m))],
+        });
+        await using var host = await StartHostAsync(bff);
+        await host.Ingress.StartAsync(run);
+        await UntilAsync(() => bff.Notices.Any());
+        Assert.Equal("refused_not_a_code", bff.Notices.Single().Code);   // the wait's end is passed on without its text
+        await host.Ingress.SignalAsync(run.RunId, WaitEnd("second", id));   // while held
+        await host.Ingress.SignalAsync(run.RunId, new Signal(SignalKind.Redrive));
+
+        Assert.Equal(RunStatus.Completed, (await EndOfAsync(host, run)).Status);
+        Assert.Equal(["first", "second", "second", "build"], bff.Steps.Select(s => s.Step));
+    }
+
+    // The NDA workflow's order: NdaIntakeHarness.Steps, then the runner's persist, approval and return.
+    private static readonly string[] NdaSteps =
+        ["target", "segment", "edit-plan", "redline", "repair-plan", "redline.repair", "outputs", "persist", "approve", "return"];
 
     private static StartRun Nda() => new(Guid.NewGuid(), "nda-shaped", NdaSteps.Select(s => new StepDef(s)).ToArray());
 
     /// <summary>External jobs end by themselves; "redline" ends before its step says it waits. "approve" waits for the test.</summary>
     private static IEnumerable<Reply> NdaWork(StepMessage m) => m.Step switch
     {
-        "segment" => [new(5, Ended(m, OutcomeKind.Waiting) with { ExternalId = "job-segment" }), new(50, WaitEnd("job-segment"))],
-        "redline" => [new(5, WaitEnd("job-redline")), new(50, Ended(m, OutcomeKind.Waiting) with { ExternalId = "job-redline" })],
+        "segment" => [new(5, Ended(m, OutcomeKind.Waiting) with { ExternalId = "job-segment" }), new(50, WaitEnd("segment", "job-segment"))],
+        "redline" => [new(5, WaitEnd("redline", "job-redline")), new(50, Ended(m, OutcomeKind.Waiting) with { ExternalId = "job-redline" })],
+        "redline.repair" => [new(5, Ended(m, OutcomeKind.Waiting) with { ExternalId = "job-repair" }), new(50, WaitEnd(m.Step, "job-repair"))],
         "approve" => [new(5, Ended(m, OutcomeKind.Waiting) with { ExternalId = "approval-1" })],
         _ => [new(5, Ended(m))],
     };
 
-    private static Signal WaitEnd(string id, OutcomeKind outcome = OutcomeKind.Completed, string? code = null) =>
-        new(SignalKind.WaitEnded, ExternalId: id, Outcome: outcome, Code: code);
+    private static Signal WaitEnd(string step, string id, OutcomeKind outcome = OutcomeKind.Completed, string? code = null) =>
+        new(SignalKind.WaitEnded, step, ExternalId: id, Outcome: outcome, Code: code);
 
     [Theory]
-    [InlineData(OutcomeKind.Completed, RunStatus.Completed, 8)]
-    [InlineData(OutcomeKind.Declined, RunStatus.Declined, 7)]
+    [InlineData(OutcomeKind.Completed, RunStatus.Completed, 10)]
+    [InlineData(OutcomeKind.Declined, RunStatus.Declined, 9)]
     public async Task The_nda_shaped_workflow_waits_for_a_person_and_ends_as_decided(OutcomeKind decision, RunStatus expected, int steps)
     {
         var bff = new StandInBff(NdaWork);
@@ -232,8 +349,8 @@ public abstract class Scenarios(ITestOutputHelper output)
         await Task.Delay(3000);   // longer than the step time-out: a wait for a person has no limit
         Assert.Empty(bff.Notices);
         Assert.Equal("approve", bff.Steps.Last().Step);
-        await host.Ingress.SignalAsync(run.RunId, WaitEnd("someone-elses-approval"));
-        await host.Ingress.SignalAsync(run.RunId, WaitEnd("approval-1", decision));
+        await host.Ingress.SignalAsync(run.RunId, WaitEnd("approve", "someone-elses-approval"));
+        await host.Ingress.SignalAsync(run.RunId, WaitEnd("approve", "approval-1", decision));
 
         var end = await EndOfAsync(host, run);
 
@@ -245,7 +362,7 @@ public abstract class Scenarios(ITestOutputHelper output)
     [Fact]
     public async Task A_held_step_waits_for_an_administrator_and_runs_again_with_a_higher_attempt()
     {
-        var bff = new StandInBff(m => m is { Step: "verify", Attempt: 1 } ? [new(5, Ended(m, OutcomeKind.Held, "template_missing"))]
+        var bff = new StandInBff(m => m is { Step: "repair-plan", Attempt: 1 } ? [new(5, Ended(m, OutcomeKind.Held, "template_missing"))]
             : m.Step == "approve" ? [new(5, Ended(m))]   // no decision needed for this run
             : NdaWork(m));
         await using var host = await StartHostAsync(bff);
@@ -253,11 +370,11 @@ public abstract class Scenarios(ITestOutputHelper output)
         await host.Ingress.StartAsync(run);
         await UntilAsync(() => bff.Notices.Any());
         var held = bff.Notices.Single();
-        Assert.Equal((RunStatus.Held, "verify", "template_missing"), (held.Status, held.Step, held.Code));
+        Assert.Equal((RunStatus.Held, "repair-plan", "template_missing"), (held.Status, held.Step, held.Code));
         await host.Ingress.SignalAsync(run.RunId, new Signal(SignalKind.Redrive));
 
         Assert.Equal(RunStatus.Completed, (await EndOfAsync(host, run)).Status);
-        Assert.Equal([1, 2], bff.Steps.Where(s => s.Step == "verify").Select(s => s.Attempt));
+        Assert.Equal([1, 2], bff.Steps.Where(s => s.Step == "repair-plan").Select(s => s.Attempt));
         Assert.Single(bff.Steps, s => s.Step == "persist");
     }
 

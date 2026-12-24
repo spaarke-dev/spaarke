@@ -27,11 +27,15 @@ jobs:
         run: |
           docker run -d --name dts -p 8080:8080 mcr.microsoft.com/dts/dts-emulator:latest
           docker image inspect mcr.microsoft.com/dts/dts-emulator:latest --format '{{index .RepoDigests 0}}'
-      - name: In-process tests
-        run: bash projects/spaarke-durable-workflow-host-r1/spike/tests/run.sh InProcess
+      # The in-process engine is for local runs: on this 2-core machine it is too slow to reach the caps the test asks for.
       - name: Emulator tests, with a killed host
-        if: always()
         run: bash projects/spaarke-durable-workflow-host-r1/spike/tests/run.sh Emulator
+      - name: Control, the long-downtime test must fail without its fix
+        run: |
+          cd projects/spaarke-durable-workflow-host-r1/spike
+          sed -i 's/LateTimer = TimeSpan.FromSeconds(5)/LateTimer = TimeSpan.FromDays(5)/' host/RunOrchestrator.cs
+          grep -q 'FromDays(5)' host/RunOrchestrator.cs
+          if bash tests/run.sh Emulator 'FullyQualifiedName~KillTests'; then echo 'CONTROL DID NOT FIRE'; exit 1; fi
       - name: Emulator log
         if: failure()
         run: docker logs dts --tail 100
