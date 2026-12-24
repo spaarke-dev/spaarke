@@ -32,6 +32,7 @@ module.exports = {
           esModuleInterop: true,
           allowSyntheticDefaultImports: true,
           strict: true,
+          jsx: 'react',
           isolatedModules: true,
           skipLibCheck: true,
           types: ['jest'],
