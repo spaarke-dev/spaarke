@@ -31,7 +31,11 @@ public enum MappingPlanState
 /// <item>Every active profile of the pair was read: none is <see cref="NoProfile"/>, two or more is <see cref="SeveralProfiles"/>.</item>
 /// <item>Every active rule of the profile was read.</item>
 /// <item><c>sourceColumns</c> and <c>targetColumns</c> are the WHOLE metadata of the two tables, by logical name: a column missing
-/// from it is taken as one the table does not have. A flag the metadata did not state is null, never false.</item>
+/// from it is taken as one the table does not have. A flag the metadata did not state is null, never false, and so is every other part.
+/// What has to be stated: of each source column a rule reads, whether it is field-secured; of each target column a rule fills, its type,
+/// whether a create may set it for a new row and whether an update may for a stored one, and by its type the smallest and the largest
+/// value of a number, the tables of a lookup (never an empty list) and the options of a choice. A target that would be filled but for a
+/// part that is not stated leaves the row undecided.</item>
 /// <item>For a key that names a record type, <c>sourceTable</c> is the table <see cref="RegardingRecordUrlCheck.RecordTypeTable"/>
 /// gives for it.</item>
 /// <item><c>conferringColumns</c> is the target's list from Spaarke's own answer: the union of its canonical and its bound registry of

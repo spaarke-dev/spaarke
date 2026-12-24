@@ -87,7 +87,7 @@ public class MappingFloorTests
 
     [Theory]
     [MemberData(nameof(R1Tables))]
-    public void ACallerThatAddsNothing_GetsNoFloorColumn_AndCannotTakeOneOut(string table)
+    public void ACallerThatAddsOnlyTheConferringColumns_GetsNoFloorColumn_AndCannotTakeOneOut(string table)
     {
         var columns = LeftOutByRepair(table).Where(c => c == c.ToLowerInvariant()).Order(StringComparer.Ordinal).ToArray();
         var rules = columns.Append("sprk_clientname").Select((c, i) => new FieldMappingRuleEntity
@@ -112,8 +112,8 @@ public class MappingFloorTests
                 SourceColumns = Metadata(["name"]),
                 TargetColumns = Metadata(columns.Append("sprk_clientname")),
                 Operation = MappedValueOperation.Create,
-                AlsoNeverFill = new Dictionary<string, string>(),
-                Conferring = ConferringColumns.Added, // the floor alone is under test
+                AlsoNeverFill = ConferringColumns.Added.MissingFrom(table, []).ToDictionary(c => c, _ => "caller.gives_access"),
+                Conferring = ConferringColumns.Added, // no floor column is among them: the floor alone answers for the rest
                 AlsoRefused = new Dictionary<string, string>(),
                 AlsoFilingColumns = new HashSet<string>(),
                 IsEmailDocument = false,
@@ -124,6 +124,23 @@ public class MappingFloorTests
             [], NullLogger.Instance);
 
         result.Fill.Keys.Should().Equal("sprk_clientname");
+    }
+
+    /// <summary>uac-r2 condition 4.7: on every table Repair maps, by its own rules, the columns it says it added are all there. The
+    /// member stops otherwise, and Repair would map nothing into that table.</summary>
+    [Fact]
+    public void OnEveryTableRepairMaps_ItNamesEveryColumnTheMemberAsksFor()
+    {
+        var mapped = RecordTableRules.All.Where(r => r.MappingApplies).Select(r => r.Table).ToArray();
+
+        mapped.Should().Contain(RecordColumnSets.AccessConferringColumns.Keys, "premise: every table of the list is one Repair maps");
+        foreach (var table in mapped)
+        {
+            ConferringColumns.Added.MissingFrom(table, []).Should().Equal(
+                MembershipOptionsDefaults.CanonicalAccessConferringRegistry.TryGetValue(table, out var listed) ? listed.Select(c => c.Field) : [],
+                $"{table}: the member asks for the registry's columns");
+            ConferringColumns.Added.MissingFrom(table, _world.ColumnsRepairNeverMaps(table).Keys).Should().BeEmpty(table);
+        }
     }
 
     /// <summary>The shared filing lists are the BFF's, on every onboarding table (<see cref="FilingParentMapping.WouldFileTheRow"/>).</summary>

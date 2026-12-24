@@ -42,10 +42,6 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
     private const string IdColumn = RecordColumnSets.RegardingPairIdColumn;
 
-    /// <summary>The tables a pair may name that own nothing and are no fault: a load maps nothing from them.</summary>
-    private static readonly FrozenSet<string> PartyTables =
-        new[] { "contact", "sprk_organization" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
     /// <summary>The columns the bulk writer sets on every row. When <c>LandingColumns.WriterOwned</c> is in this library, this reads it.</summary>
     private static readonly string[] Landing =
         ["sprk_sourcesystem", "sprk_sourceid", "sprk_sourceetag", "sprk_sourceasof", "sprk_importbatch", RecordColumnSets.EventSourceColumn];
@@ -65,7 +61,11 @@ internal sealed class FieldMappingFromFilingParentJudgment
     /// <summary>What decides the filing of a stamped table; empty for a document.</summary>
     private readonly IReadOnlyList<string> _filing;
 
+    /// <summary>The columns of this table that name a party.</summary>
     private readonly FrozenSet<string> _parties;
+
+    /// <summary>The tables those columns point at. A pair may name one: it owns nothing, files nothing and is no fault.</summary>
+    private readonly FrozenSet<string> _partyTables;
 
     /// <summary>The derivation as the registry knows it, to ask what it may propose. Made when first asked: it holds a judgment too.</summary>
     private readonly Lazy<IRowDerivation> _proposer;
@@ -95,9 +95,9 @@ internal sealed class FieldMappingFromFilingParentJudgment
             ? new CoreAncestorStampJudgment(_table, stamps)
             : null;
         _filing = _stamps?.FilingColumns ?? [];
-        _parties = CoreAncestorTaxonomy.PartyRegardingColumns.TryGetValue(_table, out var parties)
-            ? parties.Select(p => p.Column).ToFrozenSet(StringComparer.OrdinalIgnoreCase)
-            : FrozenSet<string>.Empty;
+        var parties = CoreAncestorTaxonomy.PartyRegardingColumns.GetValueOrDefault(_table) ?? [];
+        _parties = parties.Select(p => p.Column).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        _partyTables = parties.Select(p => p.Target).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
         var never = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in Landing)
@@ -216,8 +216,9 @@ internal sealed class FieldMappingFromFilingParentJudgment
         }
 
         // A row filed under an intermediate is mapped from that record. Every core-ancestor lookup is dropped from its parents, whoever set
-        // it: the stamp derivation, the stored row, or the load itself on a row that also names the core record. The stamp rule (row 4)
-        // judges that such a lookup is the intermediate's root, and refuses the row when it is not.
+        // it: the stamp derivation, the stored row, or the load itself on a row that also names the core record. Whether such a lookup is
+        // right is the stamp rule's question (row 4), which judges the roots the intermediate can carry and no other
+        // (CoreAncestorTaxonomy.CarriableRootTypes). Here it only never counts as a second parent.
         var copies = CoreAncestorTaxonomy.ClassifyStampSource(_table, merged, _parties).Kind == StampSourceKind.Source
             ? CoreAncestorTaxonomy.CoreAncestorLookups.Select(l => l.LookupAttribute).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : [];
@@ -276,7 +277,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
                 return Undecided(TypeColumn, $"the table its regarding type ('{TypeColumn}') names is not known");
         }
 
-        if (PartyTables.Contains(source.Table))
+        if (_partyTables.Contains(source.Table))
         {
             return FilingParentFill.Nothing(LoadedMappingReason.PairNamesAParty, source);
         }
@@ -471,6 +472,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
         }
 
         var isNew = row.Operation.Kind == InvariantOperationKind.Create;
+        var operation = isNew ? MappedValueOperation.Create : MappedValueOperation.Update;
         var refill = isNew ? null : SameBatchRefill.Of(row, context, refs);
         var never = ColumnsALoadNeverFills(row, plan, refill);
         var result = FilingParentMapping.PlanFill(
@@ -482,7 +484,7 @@ internal sealed class FieldMappingFromFilingParentJudgment
                 Rules = plan.Rules,
                 SourceColumns = plan.SourceColumns,
                 TargetColumns = plan.TargetColumns,
-                Operation = isNew ? MappedValueOperation.Create : MappedValueOperation.Update,
+                Operation = operation,
                 AlsoNeverFill = never,
                 Conferring = isNew ? ConferringColumns.NoneOnCreate
                     : refill is null ? ConferringColumns.Added : ConferringColumns.AddedUnlessRefilled(refill),
@@ -502,12 +504,13 @@ internal sealed class FieldMappingFromFilingParentJudgment
 
         return result.FaultedTargets.Count > 0
             ? Undecided(result.FaultedTargets.Order(StringComparer.Ordinal).First(), "a field-mapping rule failed", source)
-            : WithoutWhatChangesTheRow(row, filed, source, result);
+            : WithoutWhatChangesTheRow(row, filed, source, result, target => NotTold(target, plan, read, operation, result.Misfits));
     }
 
     /// <summary>The rule targets a load leaves alone on this row, each with its reason. What the source supplies is first, read from the
-    /// row as handed in, so both readings of the row agree. On an Update the environment's access-conferring columns and every assigned
-    /// column are among them, except an empty one <paramref name="refill"/> allows.</summary>
+    /// row as handed in, so both readings of the row agree. On an Update the access-conferring columns, Spaarke's and the environment's,
+    /// and every assigned column are among them, except an empty one <paramref name="refill"/> allows. Spaarke's own are named whether or
+    /// not a rule targets them, because the shared member asks for them (<see cref="ConferringColumns.MissingFrom"/>).</summary>
     private Dictionary<string, string> ColumnsALoadNeverFills(InvariantRow row, MappingPlan plan, SameBatchRefill? refill)
     {
         var never = new Dictionary<string, string>(_neverFilled, StringComparer.OrdinalIgnoreCase);
@@ -554,13 +557,114 @@ internal sealed class FieldMappingFromFilingParentJudgment
             }
         }
 
+        if (isUpdate && RecordColumnSets.AccessConferringColumns.TryGetValue(_table, out var conferring))
+        {
+            foreach (var (column, _) in conferring.Where(c => refill?.Allows(c.Column) != true))
+            {
+                never.TryAdd(column, LoadedMappingReason.AssignedOnUpdate);
+            }
+        }
+
         return never;
     }
 
+    /// <summary>Why it could not be told whether <paramref name="target"/> is filled, or with what; null when it was told. A target that is
+    /// left out whatever the missing part says was told.</summary>
+    private string? NotTold(
+        MappedTargetOutcome target,
+        MappingPlan plan,
+        MappingParent read,
+        MappedValueOperation operation,
+        IReadOnlyDictionary<string, object> misfits)
+    {
+        if (misfits.TryGetValue(target.Column, out var value)
+            && plan.TargetColumns.TryGetValue(target.Column, out var metadata)
+            && PartNotStated(metadata, value, operation) is { } part)
+        {
+            return $"the column '{target.Column}' was loaded without {part}";
+        }
+
+        // Another text may fit where this one does not; no text makes a column writable or changes its type. The floor answers "no value"
+        // too, for a column no rule fills.
+        var dependsOnTheText = target.State == MappedTargetState.Filled || target.Reason switch
+        {
+            FieldMappingReason.NoValue => !MappingFloor.Holds(_table, target.Column),
+            FieldMappingReason.ValueTooLong or FieldMappingReason.ValueOutOfRange or FieldMappingReason.OptionNotAccepted => true,
+            _ => false,
+        };
+        return dependsOnTheText && ColumnWithoutItsText(target.Column, plan, read) is { } unnamed
+            ? $"the label or name of the column '{unnamed}', which a rule writes as text, was not loaded"
+            : null;
+    }
+
+    /// <summary>The part of <paramref name="column"/>'s metadata that is not stated and is the only reason <paramref name="value"/> does not
+    /// fit it: with that part in the value's favor, <see cref="MappedValueFit"/> takes the value. Null when there is none.</summary>
+    private static string? PartNotStated(ColumnMetadata column, object value, MappedValueOperation operation)
+    {
+        var maySet = operation == MappedValueOperation.Create ? column.IsValidForCreate : column.IsValidForUpdate;
+        if (column.AttributeType is null)
+        {
+            return maySet == false ? null : "its type";
+        }
+
+        IReadOnlyList<int>? options = value switch
+        {
+            OptionSetValue option => [option.Value],
+            OptionSetValueCollection several => [.. several.Where(o => o is not null).Select(o => o.Value)],
+            _ => null,
+        };
+        var completed = column with
+        {
+            IsValidForCreate = column.IsValidForCreate ?? true,
+            IsValidForUpdate = column.IsValidForUpdate ?? true,
+            MinValue = column.MinValue ?? decimal.MinValue,
+            MaxValue = column.MaxValue ?? decimal.MaxValue,
+            Targets = column.Targets is not { Count: > 0 } && value is EntityReference named ? [named.LogicalName] : column.Targets,
+            OptionValues = column.OptionValues ?? options,
+        };
+        var (refusal, _) = MappedValueFit.Check(
+            new Dictionary<string, ColumnMetadata>(StringComparer.OrdinalIgnoreCase) { [column.LogicalName] = completed },
+            column.LogicalName, value, operation);
+        return refusal is not null ? null
+            : maySet is null ? "whether a load may set it"
+            : value is EntityReference ? "its tables"
+            : options is not null ? "its options"
+            : "its range";
+    }
+
+    /// <summary>The source column that a rule onto <paramref name="target"/> writes as text and whose text was not read: a choice without
+    /// its label, or a lookup without its name. Null when there is none. Any rule onto the target counts, also one a later rule
+    /// overwrites.</summary>
+    private static string? ColumnWithoutItsText(string target, MappingPlan plan, MappingParent read)
+    {
+        var copied = FilingParentMapping.PlanSource(plan.Rules, plan.SourceColumns).Copyable ?? [];
+        return plan.Rules
+            .Where(rule => string.Equals(rule.TargetField, target, StringComparison.OrdinalIgnoreCase) && WritesText(rule))
+            .SelectMany(rule => CreateTimeFieldMapping.CollectSourceColumns([rule]))
+            .Where(column => copied.Contains(column, StringComparer.OrdinalIgnoreCase))
+            .FirstOrDefault(column => read.Row.Attributes.TryGetValue(column, out var value) && value switch
+            {
+                OptionSetValue or OptionSetValueCollection =>
+                    !read.Row.FormattedValues.TryGetValue(column, out var label) || string.IsNullOrWhiteSpace(label),
+                EntityReference reference => string.IsNullOrWhiteSpace(reference.Name),
+                _ => false,
+            });
+    }
+
+    /// <summary>Whether the rule makes a text of what it reads: every expression, and a copy into a text column.</summary>
+    private static bool WritesText(FieldMappingRuleEntity rule) => rule.MappingType switch
+    {
+        CreateTimeFieldMapping.MappingTypeConcat or CreateTimeFieldMapping.MappingTypeTemplate => true,
+        CreateTimeFieldMapping.MappingTypeCopy =>
+            rule.TargetFieldType is CreateTimeFieldMapping.FieldTypeText or CreateTimeFieldMapping.FieldTypeMemo,
+        _ => false,
+    };
+
     /// <summary>The result less two values that would change what the row is: an email's mark on an ordinary document, and a party
-    /// that is the record the regarding pair names, which the stamp rule would read as a row filed under nothing.</summary>
+    /// that is the record the regarding pair names, which the stamp rule would read as a row filed under nothing. Undecided when
+    /// <paramref name="notTold"/> says so of another target.</summary>
     private FilingParentFill WithoutWhatChangesTheRow(
-        InvariantRow row, Filed filed, MappingSourceRecord source, FilingParentMappingResult result)
+        InvariantRow row, Filed filed, MappingSourceRecord source, FilingParentMappingResult result, Func<MappedTargetOutcome, string?> notTold)
     {
         var isEmail = _table != RecordColumnSets.DocumentTable || EmailDocumentLinkCheck.NamesItsCommunication(row.Operation);
         var hasPair = RegardingPair.TryReadId(filed.Row.Attributes.TryGetValue(IdColumn, out var id) ? id : null, out var paired);
@@ -574,10 +678,18 @@ internal sealed class FieldMappingFromFilingParentJudgment
         var targets = new List<MappedTargetOutcome>(result.Targets.Count);
         foreach (var target in result.Targets)
         {
-            if (target.State == MappedTargetState.Filled && Changes(target.Column, result.Fill[target.Column]) is { } reason)
+            var made = result.Fill.TryGetValue(target.Column, out var fits) ? fits : result.Misfits.GetValueOrDefault(target.Column);
+            if (made is not null && Changes(target.Column, made) is { } reason)
             {
-                targets.Add(new MappedTargetOutcome(target.Column, MappedTargetState.LeftOut, reason));
+                targets.Add(target.State == MappedTargetState.Filled
+                    ? new MappedTargetOutcome(target.Column, MappedTargetState.LeftOut, reason)
+                    : target);
                 continue;
+            }
+
+            if (notTold(target) is { } why)
+            {
+                return Undecided(target.Column, why, source);
             }
 
             targets.Add(target);
@@ -587,7 +699,8 @@ internal sealed class FieldMappingFromFilingParentJudgment
             }
         }
 
-        return new FilingParentFill(FilingParentFillState.Applied, null, null, null, source, fill, targets);
+        return new FilingParentFill(FilingParentFillState.Applied, null, null, null, source, fill, targets,
+            [.. result.SecuredCopies.Where(copy => fill.ContainsKey(copy.TargetColumn))]);
     }
 
     private MappingPlanKey PlanKey(Filed filed, MappingSourceRecord? source) =>

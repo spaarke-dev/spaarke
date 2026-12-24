@@ -32,9 +32,6 @@ public class FieldMappingFromFilingParentTests
     private static (string, object?)[] Pair(Guid type, Guid id) =>
         [(RecordColumnSets.RegardingPairTypeColumn, Ref("sprk_recordtype_ref", type)), (RecordColumnSets.RegardingPairIdColumn, id.ToString("D"))];
 
-    private static string ContactLookup(string table) =>
-        CoreAncestorTaxonomy.PartyRegardingColumns[table].Single(p => p.Target == "contact").Column;
-
     private static async Task Refused(FieldMappingFixture world, InvariantRow row, string code = Check.UndecidedCode)
     {
         var decision = await world.Decide(row);
@@ -312,22 +309,56 @@ public class FieldMappingFromFilingParentTests
         await GetsNothing(inactive, NewUnderTheMatter(Event), LoadedMappingReason.NoRules);
     }
 
-    [Theory]
-    [MemberData(nameof(PairTables))]
-    public async Task APairNamingAContact_MapsNothing_AndIsReported(string table) =>
-        await GetsNothing(WithAnAttorney(table), New(table, [.. Pair(PartyType, PersonId), (ContactLookup(table), Ref("contact", PersonId))]),
-            LoadedMappingReason.PairNamesAParty);
+    /// <summary>Every party of every mapped table that has the pair, from the taxonomy: a party added there is covered at once.</summary>
+    public static TheoryData<string, string, string> Parties()
+    {
+        var parties = new TheoryData<string, string, string>();
+        foreach (var table in RecordFilingLookups.ByTable.Keys.Where(RecordColumnSets.R1RegardingPairTables.Contains).Order(StringComparer.Ordinal))
+        {
+            foreach (var (column, party) in CoreAncestorTaxonomy.PartyRegardingColumns[table])
+                parties.Add(table, column, party);
+        }
 
+        return parties;
+    }
+
+    [Fact]
+    public void ThePartiesOfAnEventAndAMessage_AreTheContactTheOrganizationAndTheAccount() =>
+        Parties().Select(row => ((string)row[0], (string)row[2])).Should().BeEquivalentTo(new[]
+        {
+            (Event, "contact"), (Event, "sprk_organization"), (Event, "account"),
+            (Message, "contact"), (Message, "sprk_organization"), (Message, "account"),
+        });
+
+    /// <summary>uac-r2 ruling: a party files nothing, so the row is filed under nothing, gets no mapping and is accepted.</summary>
     [Theory]
-    [MemberData(nameof(PairTables))]
-    public void APairNamingATableNothingIsFiledUnder_IsRefused(string table)
+    [MemberData(nameof(Parties))]
+    public async Task APairNamingAParty_MapsNothing_AndTheRowIsAccepted(string table, string column, string party)
+    {
+        var world = WithAnAttorney(table);
+        var type = Guid.Parse("f6300000-0000-0000-0000-00000000000f");
+        world.Types[type] = party;
+
+        await GetsNothing(world, New(table, [.. Pair(type, FirmId), (column, Ref(party, FirmId))]), LoadedMappingReason.PairNamesAParty);
+
+        world.Outcome!.Source.Should().Be(new MappingSourceRecord(party, FirmId));
+    }
+
+    /// <summary>A timekeeper is a party of a memo and of neither table here, so it is no answer to what files the row.</summary>
+    [Theory]
+    [InlineData(Event, "sprk_timekeeper")]
+    [InlineData(Message, "sprk_timekeeper")]
+    [InlineData(Event, "sprk_practicearea_ref")]
+    [InlineData(Message, "sprk_practicearea_ref")]
+    public void APairNamingATableNothingIsFiledUnder_IsRefused(string table, string named)
     {
         // Row 4 and the owner rules may refuse such a row first, so the judgment is asked directly.
+        var type = Guid.Parse("f6300000-0000-0000-0000-00000000000f");
         var refs = new ReferenceSnapshot.Builder()
-            .AddLoaded(RegardingRecordUrlCheck.RecordTypeTable, [AccountType], new Dictionary<Guid, string> { [AccountType] = "account" })
+            .AddLoaded(RegardingRecordUrlCheck.RecordTypeTable, [type], new Dictionary<Guid, string> { [type] = named })
             .Build();
 
-        var result = new Check(table).Check(New(table, Pair(AccountType, FirmId)), new FieldMappingFixture().Context, refs);
+        var result = new Check(table).Check(New(table, Pair(type, FirmId)), new FieldMappingFixture().Context, refs);
 
         (result.Code, result.Column).Should().Be((Check.NonFilingSourceCode, RecordColumnSets.RegardingPairTypeColumn));
     }
@@ -399,6 +430,7 @@ public class FieldMappingFromFilingParentTests
         { "the parent was not loaded", w => w.LoadsParent = false },
         { "the parent could not be read", w => w.ParentAnswer = MappingParent.Undetermined },
         { "the parent is another record", w => w.Parent.Id = ProjectId },
+        { "the parent is a record of another table", w => w.ParentAnswer = OfAnotherTable(w) },
         { "the plan could not be read", w => w.Plan = MappingPlan.Undetermined },
         { "two active profiles", w => w.Plan = MappingPlan.SeveralProfiles },
         { "the plan is another table's", w => w.Plan = MappingPlan.Found("sprk_project", w.Rules, w.SourceColumns(), w.TargetColumns(), []) },
@@ -419,6 +451,15 @@ public class FieldMappingFromFilingParentTests
         { "the parent was read at another version", w => w.ParentVersion = "7002" },
         { "the parent's level was read at another version", w => w.LevelVersion = "7002" },
     };
+
+    /// <summary>The parent's own answer, with its id, said to be of another table.</summary>
+    private static MappingParent OfAnotherTable(FieldMappingFixture world)
+    {
+        var row = new Entity("sprk_project", MatterId);
+        foreach (var (column, value) in world.Parent.Attributes)
+            row[column] = value;
+        return MappingParent.Found(row, world.SourceColumns().Keys, world.SecureOwnerTeam, world.ParentVersion);
+    }
 
     [Theory]
     [MemberData(nameof(CannotBeTold))]
@@ -442,6 +483,268 @@ public class FieldMappingFromFilingParentTests
         world.Parent["sprk_accesspermission"] = null;
 
         (await world.Decide(NewUnderTheMatter(Event))).DerivedValues.Should().ContainKey(Attorney);
+    }
+
+    // ── A part of a target's metadata that is not stated ──────────────────────────────────────────────────────────────
+
+    private const int TextType = CreateTimeFieldMapping.FieldTypeText;
+    private const int LookupType = CreateTimeFieldMapping.FieldTypeLookup;
+    private const int NumberType = CreateTimeFieldMapping.FieldTypeNumber;
+    private const int ChoiceType = CreateTimeFieldMapping.FieldTypeOptionSet;
+
+    /// <summary>One target whose whole metadata takes the value, and the metadata without one part.</summary>
+    public sealed record Target(string Name, object Value, int FieldType, ColumnMetadata Whole, Func<ColumnMetadata, ColumnMetadata> Without)
+    {
+        public override string ToString() => Name;
+    }
+
+    public static TheoryData<Target> PartsNotStated()
+    {
+        static ColumnMetadata Of(string type) => RepairWorld.Typed("sprk_x", type) with { IsValidForCreate = true };
+        var contact = new EntityReference("contact", PersonId);
+        var choice = Of("Picklist") with { OptionValues = [3, 4] };
+        var several = Of("Virtual") with { OptionValues = [3, 4] };
+        return new()
+        {
+            new Target("the type", "A", TextType, Of("String"), c => c with { AttributeType = null }),
+            new Target("a lookup's tables", contact, LookupType, Of("Lookup"), c => c with { Targets = null }),
+            new Target("a lookup's tables, an empty list", contact, LookupType, Of("Lookup"), c => c with { Targets = [] }),
+            new Target("a number's smallest value", 5m, NumberType, Of("Decimal"), c => c with { MinValue = null }),
+            new Target("a number's largest value", 5m, NumberType, Of("Decimal"), c => c with { MaxValue = null }),
+            new Target("an amount's range", new Money(5m), NumberType, Of("Money"), c => c with { MinValue = null, MaxValue = null }),
+            new Target("a choice's options", new OptionSetValue(3), ChoiceType, choice, c => c with { OptionValues = null }),
+            new Target("the options of a choice of several", new OptionSetValueCollection([new OptionSetValue(3)]), ChoiceType, several,
+                c => c with { OptionValues = null }),
+        };
+    }
+
+    private static FieldMappingFixture OntoX(object? value, int type, ColumnMetadata? metadata)
+    {
+        var world = WithAnAttorney();
+        world.Rules.Add(Copy("sprk_from", "sprk_x", type));
+        world.Parent["sprk_from"] = value;
+        world.TargetOverrides["sprk_x"] = metadata;
+        return world;
+    }
+
+    private static InvariantRow NewOrStored(bool isNew, params (string, object?)[] columns) => isNew
+        ? NewUnderTheMatter(Event, columns)
+        : StoredUnderTheMatter(Event, [("sprk_description", "d"), .. columns]);
+
+    private static async Task IsNotTold(FieldMappingFixture world, InvariantRow row, string column)
+    {
+        await Refused(world, row);
+        (world.Outcome!.State, world.Outcome.Column).Should().Be((FilingParentFillState.Undecided, column));
+        world.Outcome.Fill.Should().BeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(PartsNotStated))]
+    public async Task ATargetThatWouldBeFilled_ButForAPartNotStated_RefusesTheRow(Target target)
+    {
+        foreach (var isNew in new[] { true, false })
+        {
+            var whole = await OntoX(target.Value, target.FieldType, target.Whole).Decide(NewOrStored(isNew));
+            whole.DerivedValues.Should().ContainKey("sprk_x", $"premise: {whole.Reason}");
+
+            await IsNotTold(OntoX(target.Value, target.FieldType, target.Without(target.Whole)), NewOrStored(isNew), "sprk_x");
+        }
+    }
+
+    /// <summary>The flag that is needed is the one of the row's own operation.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhetherTheColumnMayBeSet_IsAskedForTheRowsOwnOperation(bool isNew)
+    {
+        var text = RepairWorld.Typed("sprk_x", "String") with { IsValidForCreate = true };
+        var (needed, other) = isNew
+            ? (text with { IsValidForCreate = null }, text with { IsValidForUpdate = null })
+            : (text with { IsValidForUpdate = null }, text with { IsValidForCreate = null });
+
+        await IsNotTold(OntoX("A", TextType, needed), NewOrStored(isNew), "sprk_x");
+        (await OntoX("A", TextType, other).Decide(NewOrStored(isNew))).DerivedValues["sprk_x"].Should().Be("A");
+    }
+
+    /// <summary>A target that is left out for a reason that is known stays left out, whatever else was not stated.</summary>
+    [Fact]
+    public async Task ATargetLeftOutForAKnownReason_CostsItsColumnOnly_WhateverIsNotStated()
+    {
+        ColumnMetadata Of(string type) => RepairWorld.Typed("sprk_x", type) with { IsValidForCreate = true };
+        var unstated = new ColumnMetadata("sprk_x", null, null, null, null);
+        (string Because, object? Value, int Type, ColumnMetadata? Metadata, (string, object?)[] Row, string? Reason)[] cases =
+        [
+            ("the source supplies it", "A", TextType, unstated, [("sprk_x", "File")], null),
+            ("the parent has no value", null, TextType, unstated, [], FieldMappingReason.NoValue),
+            ("the table has no such column", "A", TextType, null, [], FieldMappingReason.ColumnNotWritable),
+            ("a load may not set it", "A", TextType, unstated with { IsValidForCreate = false }, [], FieldMappingReason.ColumnNotWritable),
+            ("a text for a yes or no", "A", TextType, Of("Boolean") with { IsValidForCreate = null }, [], FieldMappingReason.ColumnNotWritable),
+            ("below the smallest value", 5m, NumberType, Of("Decimal") with { MinValue = 6m, MaxValue = null }, [], FieldMappingReason.ValueOutOfRange),
+            ("a text too long", "longer", TextType, Of("String") with { MaxLength = 3, IsValidForCreate = null }, [],
+                FieldMappingReason.ColumnNotWritable),
+            ("a table it does not take", new EntityReference("contact", PersonId), LookupType,
+                Of("Lookup") with { Targets = ["account"], IsValidForCreate = null }, [], FieldMappingReason.ColumnNotWritable),
+        ];
+        foreach (var (because, value, type, metadata, row, reason) in cases)
+        {
+            var world = OntoX(value, type, metadata);
+
+            var decision = await world.Decide(NewOrStored(true, row));
+
+            decision.Code.Should().BeNull($"{because}: {decision.Reason}");
+            decision.DerivedValues.Should().ContainKey(Attorney).And.NotContainKey("sprk_x", because);
+            world.Target("sprk_x").Reason.Should().Be(reason, because);
+        }
+
+        var owned = WithAnAttorney();
+        owned.Rules.Add(Copy("sprk_clientname", "sprk_containerid"));
+        owned.TargetOverrides["sprk_containerid"] = unstated with { LogicalName = "sprk_containerid" };
+        (await owned.Decide(NewUnderTheMatter(Event))).Code.Should().BeNull("no rule fills it, whatever its metadata says");
+    }
+
+    /// <summary>An email's mark is left off an ordinary document whatever its column's options are; an ordinary type is a value that
+    /// needs them.</summary>
+    [Fact]
+    public async Task AnEmailMarkWhoseOptionsAreNotStated_IsStillLeftOff_AndAnOrdinaryTypeIsNotTold()
+    {
+        var world = WithAnAttorney(Document);
+        world.Rules.Add(Copy("sprk_mark", "sprk_documenttype", ChoiceType));
+        world.TargetOverrides["sprk_documenttype"] = RepairWorld.Typed("sprk_documenttype", "Picklist") with { IsValidForCreate = true };
+
+        world.Parent["sprk_mark"] = new OptionSetValue(EmailDocumentLinkCheck.EmailDocumentType);
+        (await world.Decide(NewUnderTheMatter(Document))).Code.Should().BeNull();
+        world.Target("sprk_documenttype").State.Should().Be(MappedTargetState.LeftOut);
+
+        world.Parent["sprk_mark"] = new OptionSetValue(1);
+        await IsNotTold(world, NewUnderTheMatter(Document), "sprk_documenttype");
+    }
+
+    // ── A choice's label and a lookup's name ──────────────────────────────────────────────────────────────────────────
+
+    public static TheoryData<string, FieldMappingRuleEntity> RulesThatWriteText() => new()
+    {
+        { "a copy into a text", Copy("sprk_from", "sprk_x") },
+        { "a copy into a memo", Copy("sprk_from", "sprk_x", CreateTimeFieldMapping.FieldTypeMemo) },
+        { "a Concat", Expression(CreateTimeFieldMapping.MappingTypeConcat, "{sprk_clientname}-{sprk_from}", "sprk_x") },
+        { "a Template", Expression(CreateTimeFieldMapping.MappingTypeTemplate, "For {sprk_from}", "sprk_x") },
+        { "a Template into a memo", Expression(CreateTimeFieldMapping.MappingTypeTemplate, "{sprk_from}", "sprk_x", CreateTimeFieldMapping.FieldTypeMemo) },
+        { "a Template into a number", Expression(CreateTimeFieldMapping.MappingTypeTemplate, "{sprk_from}", "sprk_x", NumberType) },
+    };
+
+    [Theory]
+    [MemberData(nameof(RulesThatWriteText))]
+    public async Task ATextMadeOfAChoiceWithoutItsLabel_OrOfALookupWithoutItsName_RefusesTheRow(string because, FieldMappingRuleEntity rule)
+    {
+        FieldMappingFixture World(object value, string? label = null)
+        {
+            var world = WithAnAttorney();
+            world.Rules.Add(rule);
+            world.Parent["sprk_from"] = value;
+            if (label is not null)
+                world.Parent.FormattedValues["sprk_from"] = label;
+            return world;
+        }
+
+        EntityReference Firm(string? name) => new("sprk_organization", FirmId) { Name = name };
+        OptionSetValueCollection Several() => new([new OptionSetValue(7), new OptionSetValue(8)]);
+        foreach (var isNew in new[] { true, false })
+        {
+            foreach (var (value, label) in new (object, string?)[]
+                     {
+                         (new OptionSetValue(7), null), (new OptionSetValue(7), "  "), (Several(), null), (Firm(null), null), (Firm(" "), null),
+                     })
+            {
+                await IsNotTold(World(value, label), NewOrStored(isNew), "sprk_x");
+            }
+
+            foreach (var world in new[] { World(new OptionSetValue(7), "12"), World(Several(), "12"), World(Firm("12")) })
+            {
+                var decision = await world.Decide(NewOrStored(isNew));
+                decision.Code.Should().BeNull($"{because}: {decision.Reason}");
+                decision.DerivedValues["sprk_x"]!.ToString().Should().Contain("12", because);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ALabelOrNameNoRuleWritesAsText_IsNotNeeded()
+    {
+        var world = WithAnAttorney();
+        world.Parent["sprk_choice"] = new OptionSetValue(3);
+        world.Parent["sprk_firm"] = Ref("sprk_organization", FirmId);
+        world.Rules.AddRange([
+            Copy("sprk_choice", "sprk_x", ChoiceType), Copy("sprk_firm", "sprk_y", LookupType), Copy("sprk_choice", "sprk_z"),
+            Copy("sprk_firm", "sprk_containerid"), Copy("sprk_choice", "sprk_w")]);
+        world.TargetOverrides["sprk_x"] = RepairWorld.Typed("sprk_x", "Picklist") with { IsValidForCreate = true, OptionValues = [3] };
+        world.TargetOverrides["sprk_w"] = RepairWorld.Typed("sprk_w", "String") with { IsValidForCreate = false };
+
+        var decision = await world.Decide(NewUnderTheMatter(Event, ("sprk_z", "File")));
+
+        decision.Code.Should().BeNull(decision.Reason);
+        decision.DerivedValues["sprk_x"].Should().Be(new OptionSetValue(3));
+        decision.DerivedValues["sprk_y"].Should().Be(Ref("sprk_organization", FirmId));
+        world.Target("sprk_z").State.Should().Be(MappedTargetState.AlreadyPresent);
+        world.Target("sprk_containerid").State.Should().Be(MappedTargetState.LeftOut, "no rule fills it");
+        world.Target("sprk_w").Reason.Should().Be(FieldMappingReason.ColumnNotWritable, "no label makes it writable");
+    }
+
+    /// <summary>A column of the shared floor is filled by no rule, so a rule onto it needs no name either.</summary>
+    [Theory]
+    [InlineData("createdby")]
+    [InlineData("createdon")]
+    [InlineData("statecode")]
+    [InlineData("owningteam")]
+    [InlineData("sprk_searchindexname")]
+    [InlineData("sprk_regardingrecordurl")]
+    [InlineData("sprk_regardingrecordname")]
+    [InlineData(RecordColumnSets.EventSourceColumn)]
+    public async Task ARuleOntoAColumnNoRuleFills_NeedsNoName(string column)
+    {
+        var world = WithAnAttorney();
+        world.Parent["sprk_firm"] = Ref("sprk_organization", FirmId);
+        world.Rules.Add(Copy("sprk_firm", column));
+
+        var decision = await world.Decide(NewUnderTheMatter(Event));
+
+        decision.Code.Should().BeNull(decision.Reason);
+        world.Target(column).State.Should().Be(MappedTargetState.LeftOut);
+    }
+
+    /// <summary>Whether the label fits is not known from the option's number.</summary>
+    [Fact]
+    public async Task ATextWithoutItsLabel_ThatDoesNotFitEither_IsNotTold()
+    {
+        var world = OntoX(new OptionSetValue(659490001), TextType, RepairWorld.Typed("sprk_x", "String", maxLength: 4) with { IsValidForCreate = true });
+        await IsNotTold(world, NewUnderTheMatter(Event), "sprk_x");
+
+        world.Parent.FormattedValues["sprk_from"] = "Open";
+        (await world.Decide(NewUnderTheMatter(Event))).DerivedValues["sprk_x"].Should().Be("Open");
+    }
+
+    // ── The copies of field-secured columns ───────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The outcome names each filled column that came from a field-secured one, by rule and column, and no other.</summary>
+    [Fact]
+    public async Task ACopyOfAFieldSecuredColumn_IsNamedWithItsRule_WhenItWasReallyFilled()
+    {
+        var world = WithAnAttorney(Document);
+        var filled = Copy("sprk_secret", "sprk_x");
+        world.Rules.AddRange([filled, Copy("sprk_secret", "sprk_emailsubject"), Copy("sprk_secret", "sprk_y"), Copy("sprk_clientname", "sprk_z")]);
+        world.Parent["sprk_secret"] = "Alpha";
+        world.SourceOverrides["sprk_secret"] = RepairWorld.Typed("sprk_secret", "String") with { IsSecured = true };
+
+        var decision = await world.Decide(NewUnderTheMatter(Document, ("sprk_y", "File")));
+
+        decision.Code.Should().BeNull(decision.Reason);
+        world.Target("sprk_emailsubject").Reason.Should().Be(LoadedMappingReason.EmailMark, "premise: the shared member filled it, the load does not");
+        var copy = world.Outcome!.SecuredCopies.Should().ContainSingle().Subject;
+        (copy.RuleId, copy.TargetColumn).Should().Be((filled.Id, "sprk_x"));
+        copy.SourceColumns.Should().Equal("sprk_secret");
+        copy.ToString().Should().NotContain("Alpha");
+
+        world.Unreadable.Add("sprk_secret");
+        await Refused(world, NewUnderTheMatter(Document));
+        world.Outcome!.SecuredCopies.Should().BeEmpty();
     }
 
     [Fact]
@@ -783,6 +1086,127 @@ public class FieldMappingFromFilingParentTests
         world.Target(column).State.Should().Be(MappedTargetState.LeftOut);
     }
 
+    // ── What an Update reads of the stored row ────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A Restricted parent's values go into a stored row that is Restricted, by the level it holds.</summary>
+    [Theory]
+    [InlineData(Event, AccessPermissionLevels.Standard)]
+    [InlineData(Event, AccessPermissionLevels.Limited)]
+    [InlineData(Event, AccessPermissionLevels.Restricted)]
+    [InlineData(Message, AccessPermissionLevels.Standard)]
+    [InlineData(Message, AccessPermissionLevels.Limited)]
+    [InlineData(Message, AccessPermissionLevels.Restricted)]
+    [InlineData(Document, AccessPermissionLevels.Standard)]
+    [InlineData(Document, AccessPermissionLevels.Limited)]
+    [InlineData(Document, AccessPermissionLevels.Restricted)]
+    public async Task ARestrictedParent_FillsAStoredRow_OnlyWhenTheRowIsRestricted(string table, int level)
+    {
+        var world = WithAnAttorney(table);
+        world.Parent["sprk_accesspermission"] = LevelOf(Restricted);
+        var row = StoredUnderTheMatter(table, [("sprk_description", "d")], [("sprk_accesspermission", LevelOf(level))]);
+
+        if (level != Restricted)
+        {
+            await GetsNothing(world, row, FieldMappingReason.SourceRestricted);
+            return;
+        }
+
+        var decision = await world.Decide(row);
+        decision.Code.Should().BeNull(decision.Reason);
+        decision.DerivedValues["sprk_clientname"].Should().Be("Acme");
+    }
+
+    /// <summary>The level rule may refuse such a row first, so the mapping's own answer is read here.</summary>
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task ARestrictedParent_AndAStoredLevelThatWasNotRead_IsUndecided(string table)
+    {
+        var world = WithAnAttorney(table);
+        world.Parent["sprk_accesspermission"] = LevelOf(Restricted);
+
+        await world.Decide(StoredUnderTheMatter(table, [("sprk_description", "d")], unread: ["sprk_accesspermission"]));
+
+        (world.Outcome!.State, world.Outcome.Column).Should().Be((FilingParentFillState.Undecided, "sprk_accesspermission"));
+    }
+
+    /// <summary>The owner rules may refuse such a row first, so the mapping's own answer is read here.</summary>
+    [Theory]
+    [MemberData(nameof(Tables))]
+    public async Task AStoredOwnerThatWasNotRead_IsUndecided_AndNotTheAnswersTeam(string table)
+    {
+        var world = WithAnAttorney(table);
+
+        await world.Decide(StoredUnderTheMatter(table, [("sprk_description", "d")], unread: ["ownerid"]));
+
+        (world.Outcome!.State, world.Outcome.Column).Should().Be((FilingParentFillState.Undecided, "ownerid"));
+    }
+
+    /// <summary>A world whose parent is no secure root and has an Access Permission: a communication or an event.</summary>
+    private static FieldMappingFixture Under(string parent) => new()
+    {
+        Parent = new Entity(parent, InvoiceId)
+        {
+            ["ownerid"] = OwnerFixture.Team(OwnerFixture.OwnerTeam),
+            ["sprk_accesspermission"] = LevelOf(Standard),
+            ["sprk_clientname"] = "Acme",
+        },
+        Rules = [Copy("sprk_clientname", "sprk_clientname")],
+    };
+
+    /// <summary>A parent that is no secure root but has an Access Permission is described with it too.</summary>
+    [Theory]
+    [InlineData(Event, "sprk_regardingcommunication", Message)]
+    [InlineData(Message, "sprk_regardingevent", Event)]
+    public async Task AParentThatIsNoRoot_WhoseMetadataHasNoLevel_IsUndecided(string table, string lookup, string parent)
+    {
+        OwnershipLookups.ByTable[table].Should().Contain((lookup, parent), "premise");
+        var world = Under(parent);
+        InvariantRow Row() => New(table, (lookup, Ref(parent, InvoiceId)));
+        (await world.Decide(Row())).DerivedValues.Should().ContainKey("sprk_clientname", "premise");
+
+        world.SourceOverrides["sprk_accesspermission"] = null;
+        await Refused(world, Row());
+        world.Outcome!.State.Should().Be(FilingParentFillState.Undecided);
+    }
+
+    /// <summary>A load that names the filing again has the stamp rule judge it anyway, so a party may be filled beside it.</summary>
+    [Theory]
+    [MemberData(nameof(PairTables))]
+    public async Task AParty_IsFilledOnAnUpdate_WhenTheLoadNamesTheFilingAgain(string table)
+    {
+        var column = CoreAncestorTaxonomy.PartyRegardingColumns[table].First().Column;
+        var world = WithAnAttorney(table);
+        world.Rules.Add(Copy("sprk_party", column, LookupType));
+        world.Parent["sprk_party"] = Ref("contact", FirmId);
+
+        var decision = await world.Decide(StoredUnderTheMatter(table, [(MatterLookup(table), Ref(Matter, MatterId))]));
+
+        decision.Code.Should().BeNull(decision.Reason);
+        decision.DerivedValues[column].Should().Be(Ref("contact", FirmId));
+    }
+
+    /// <summary>A stored document that names its communication is an email: a mark on it changes nothing of what it is.</summary>
+    [Fact]
+    public async Task AnEmailMark_IsFilledOnAStoredEmailDocument()
+    {
+        (string, object?)[] change = [("sprk_description", "d")];
+        FieldMappingFixture WithAMark(FieldMappingFixture world)
+        {
+            world.Rules.Add(Copy("sprk_clientname", "sprk_emailsubject"));
+            return world;
+        }
+
+        var email = await WithAMark(Under(Message)).Decide(Stored(Document, change, [("sprk_relatedcommunication", Ref(Message, InvoiceId))]));
+        email.Code.Should().BeNull(email.Reason);
+        email.DerivedValues.Should().Contain("sprk_emailsubject", "Acme");
+
+        var world = WithAMark(WithAnAttorney(Document));
+        var ordinary = await world.Decide(StoredUnderTheMatter(Document, change));
+        ordinary.Code.Should().BeNull(ordinary.Reason);
+        ordinary.DerivedValues.Should().NotContainKey("sprk_emailsubject");
+        world.Target("sprk_emailsubject").Reason.Should().Be(LoadedMappingReason.EmailMark);
+    }
+
     // ── The batch that created the row fills an empty assigned column before its release ──────────────────────────────
 
     private static FieldMappingFixture Unreleased(FieldMappingFixture world, bool? released = false) => new()
@@ -971,6 +1395,7 @@ public class FieldMappingFromFilingParentTests
             world.TargetOverrides["sprk_choice"] = RepairWorld.Typed("sprk_choice", "Picklist") with { OptionValues = [1, 2], Targets = ["a"] };
             world.Parent["sprk_many"] = new OptionSetValueCollection([new OptionSetValue(1)]);
             world.Parent.FormattedValues["sprk_many"] = "One";
+            world.Parent["sprk_firm"] = new EntityReference("sprk_organization", FirmId) { Name = "Firm" };
             return world;
         }
 
@@ -990,6 +1415,10 @@ public class FieldMappingFromFilingParentTests
         two.TargetOverrides["sprk_choice"] = RepairWorld.Typed("sprk_choice", "Picklist") with { OptionValues = [1, 3], Targets = ["a"] };
         plan.Should().NotBe(two.PlanFound(), "a choice's options are part of it");
         two = World();
+        two.Parent["sprk_firm"] = new EntityReference("sprk_organization", FirmId) { Name = "Another" };
+        parent.Should().NotBe(two.ParentFound(), "a lookup's name is part of it");
+        two = World();
+        parent.Should().Be(two.ParentFound());
         two.Conferring = null;
         plan.Should().NotBe(two.PlanFound(), "an unknown list is no empty one");
         two.Unreadable.Add(Attorney);

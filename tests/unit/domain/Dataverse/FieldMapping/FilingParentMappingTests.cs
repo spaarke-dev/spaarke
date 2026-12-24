@@ -432,6 +432,7 @@ public class FilingParentMappingTests
         public Dictionary<string, ColumnMetadata>? TargetColumns { get; init; }
         public MappedValueOperation Operation { get; init; } = MappedValueOperation.Update;
         public Dictionary<string, string> AlsoNeverFill { get; init; } = [];
+        public bool NamesTheConferringColumns { get; init; } = true;
         public ConferringColumns Conferring { get; init; } = ConferringColumns.Added;
         public Dictionary<string, string> AlsoRefused { get; init; } = [];
         public HashSet<string> AlsoFilingColumns { get; init; } = [];
@@ -451,7 +452,7 @@ public class FilingParentMappingTests
             SourceColumns = setup.SourceColumns ?? Columns([.. setup.Source.Attributes.Keys.Select(TextColumn)]),
             TargetColumns = setup.TargetColumns ?? Columns([.. setup.Rules.Select(r => TextColumn(r.TargetField)).DistinctBy(c => c.LogicalName)]),
             Operation = setup.Operation,
-            AlsoNeverFill = setup.AlsoNeverFill,
+            AlsoNeverFill = setup.NamesTheConferringColumns ? WithTheConferringColumns(setup) : setup.AlsoNeverFill,
             Conferring = setup.Conferring,
             AlsoRefused = setup.AlsoRefused,
             AlsoFilingColumns = setup.AlsoFilingColumns,
@@ -461,6 +462,102 @@ public class FilingParentMappingTests
             RowIsRestricted = setup.RowIsRestricted,
         },
         warnings ?? [], NullLogger.Instance);
+
+    private static Dictionary<string, string> WithTheConferringColumns(Setup setup)
+    {
+        var never = new Dictionary<string, string>(setup.AlsoNeverFill, StringComparer.OrdinalIgnoreCase);
+        foreach (var column in ConferringColumnsOf(setup.Table.Trim()))
+            never.TryAdd(column, "caller.gives_access");
+        return never;
+    }
+
+    private static string[] ConferringColumnsOf(string table) =>
+        RecordColumnSets.AccessConferringColumns.TryGetValue(table, out var columns) ? [.. columns.Select(c => c.Column)] : [];
+
+    // ───────────────────────────── the columns that give access ─────────────────────────────
+
+    public static TheoryData<string> TablesOfTheConferringList() => new(RecordColumnSets.AccessConferringColumns.Keys);
+
+    /// <summary>uac-r2 condition 4.4: a caller that says it added the columns that give access has added every one of the canonical
+    /// list, or nothing is mapped.</summary>
+    [Theory]
+    [MemberData(nameof(TablesOfTheConferringList))]
+    public void StatedToBeAdded_EveryColumnThatGivesAccessIsNamed_OrNothingRuns(string table)
+    {
+        foreach (var missing in ConferringColumnsOf(table))
+        {
+            foreach (var operation in Enum.GetValues<MappedValueOperation>())
+            {
+                var warnings = new List<string>();
+                var map = () => Map(new Setup
+                {
+                    Table = table,
+                    Rules = [Rule("bad", "sprk_b")],
+                    Source = { ["bad"] = new Unprintable() },
+                    Operation = operation,
+                    NamesTheConferringColumns = false,
+                    AlsoNeverFill = ConferringColumnsOf(table).Where(c => c != missing).ToDictionary(c => c, _ => "caller.gives_access"),
+                }, warnings);
+
+                map.Should().Throw<InvalidOperationException>().Which.Message.Should()
+                    .Contain($"The columns of a {table} ").And.Contain($"do not name {missing}, which", "only the missing one is named");
+                warnings.Should().BeEmpty("it stops before a rule runs");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("sprk_event")]
+    [InlineData(" SPRK_Event ")]
+    public void TheColumnsThatGiveAccess_AreComparedInAnyCase_ForATableInAnyForm(string table)
+    {
+        Setup With(IEnumerable<string> named) => new()
+        {
+            Table = table,
+            Rules = [Rule("name", "a")],
+            Source = { ["name"] = "Alpha" },
+            NamesTheConferringColumns = false,
+            AlsoNeverFill = named.ToDictionary(c => c.ToUpperInvariant(), _ => "caller.gives_access", StringComparer.Ordinal),
+        };
+
+        Map(With(ConferringColumnsOf(Event))).Fill.Keys.Should().Equal("a");
+        FluentActions.Invoking(() => Map(With(ConferringColumnsOf(Event).Skip(1)))).Should().Throw<InvalidOperationException>()
+            .WithMessage($"*{Event}*{ConferringColumnsOf(Event)[0]}*");
+    }
+
+    [Theory]
+    [InlineData("sprk_document")]
+    [InlineData("sprk_communication")]
+    [InlineData("sprk_invoice")]
+    [InlineData("contact")]
+    public void ATableWithoutAnEntry_HasNoColumnToName(string table)
+    {
+        RecordColumnSets.AccessConferringColumns.Should().NotContainKey(table, "premise");
+        FluentActions.Invoking(() => Map(new Setup { Table = table, Rules = [Rule("sprk_a", "sprk_b")] })).Should().NotThrow();
+    }
+
+    /// <summary>uac-r2 condition 4.5: with the proof, only a column that was read and is empty may be missing.</summary>
+    [Fact]
+    public void WithTheProof_OnlyAColumnItAllowsMayBeMissing()
+    {
+        const string held = "sprk_assignedattorney2", unread = "sprk_assignedlawfirm1";
+        var proof = SameBatchRefill.Of(
+            FieldMappingFixture.OfThisBatch(FieldMappingFixture.StoredUnderTheMatter(
+                Event, [], [(held, new EntityReference("contact", AreaId))], unread: [unread])),
+            new FieldMappingFixture().Context with { BatchReleased = false }, ReferenceSnapshot.Empty)!;
+        FilingParentMappingResult With(params string[] named) => Map(new Setup
+        {
+            Rules = [Rule("name", "a")],
+            Source = { ["name"] = "Alpha" },
+            Conferring = ConferringColumns.AddedUnlessRefilled(proof),
+            NamesTheConferringColumns = false,
+            AlsoNeverFill = named.ToDictionary(c => c, _ => "caller.gives_access"),
+        });
+
+        With(held, unread).Fill.Keys.Should().Equal("a");
+        FluentActions.Invoking(() => With(held)).Should().Throw<InvalidOperationException>().WithMessage($"*do not name {unread}, which*");
+        FluentActions.Invoking(() => With(unread)).Should().Throw<InvalidOperationException>().WithMessage($"*do not name {held}, which*");
+    }
 
     /// <summary>uac-r2 rulings 0a.2 and 0c: the member runs without the access-conferring columns for an event, a communication and a
     /// document only, and there on a create, or on an update with the proof that this batch created the row and is not released.</summary>

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
@@ -140,19 +141,23 @@ internal static class OwnerFixture
         return parents;
     }
 
-    /// <summary>A loader that answers every key with <paramref name="answer"/> and records what was asked.</summary>
+    /// <summary>A loader that answers every key with <paramref name="answer"/> and records what was asked. Test classes that run at the
+    /// same time share one (<see cref="RecordNumberFixture.Registry"/>), so the record takes several writers.</summary>
     internal sealed class FactLoader<TKey, TValue>(ReferenceFactKind<TKey, TValue> kind, Func<TKey, TValue> answer)
         : ReferenceFactLoader<TKey, TValue>
         where TKey : notnull
     {
-        public List<TKey> Asked { get; } = [];
+        private readonly ConcurrentQueue<TKey> _asked = [];
+
+        public IReadOnlyCollection<TKey> Asked => _asked;
 
         public override ReferenceFactKind<TKey, TValue> Kind => kind;
 
         protected override Task<IReadOnlyDictionary<TKey, TValue>> LoadAsync(
             IReadOnlyCollection<TKey> keys, InvariantWriteContext context, CancellationToken ct)
         {
-            Asked.AddRange(keys);
+            foreach (var key in keys)
+                _asked.Enqueue(key);
             return Task.FromResult<IReadOnlyDictionary<TKey, TValue>>(keys.ToDictionary(k => k, answer, kind.KeyComparer));
         }
     }

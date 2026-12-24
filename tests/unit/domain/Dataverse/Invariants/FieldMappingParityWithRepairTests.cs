@@ -201,30 +201,37 @@ public class FieldMappingParityWithRepairTests
         load.Target("sprk_accesspermission").State.Should().NotBe(MappedTargetState.Filled);
     }
 
-    /// <summary>A pair that names a person: nothing is mapped from the person by either.</summary>
-    [Fact]
-    public async Task ARowWhosePairNamesAPerson_IsMappedByNeither()
+    /// <summary>A pair that names a party: nothing is mapped from it by either. Repair maps from a record the owner was decided over, and
+    /// a party is no ownership parent.</summary>
+    [Theory]
+    [InlineData("contact", "sprk_regardingcontact")]
+    [InlineData("sprk_organization", "sprk_regardingorganization")]
+    [InlineData("account", "sprk_regardingaccount")]
+    public async Task ARowWhosePairNamesAParty_IsMappedByNeither(string party, string column)
     {
-        var rule = Copy("fullname", "sprk_x");
+        CoreAncestorTaxonomy.PartyRegardingColumns[Event].Should().Contain((column, party), "premise");
+        var type = Guid.Parse("f6300000-0000-0000-0000-00000000000f");
+        var rule = Copy("sprk_name", "sprk_x");
         var repair = new RepairWorld();
-        repair.Map("contact", Event, rule);
-        repair.Directory.WithRecord("sprk_recordtype_ref", PartyType, null,
-            extra: new Dictionary<string, object> { ["sprk_recordlogicalname"] = "contact" });
-        repair.Directory.WithRecord("contact", PersonId, Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.ChildBu,
-            extra: new Dictionary<string, object> { ["fullname"] = "A person" });
+        repair.Map(party, Event, rule);
+        repair.Directory.WithRecord("sprk_recordtype_ref", type, null,
+            extra: new Dictionary<string, object> { ["sprk_recordlogicalname"] = party });
+        repair.Directory.WithRecord(party, PersonId, Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.ChildBu,
+            extra: new Dictionary<string, object> { ["sprk_name"] = "A party" });
         var outcome = await repair.RepairAsync(Event, repair.RowOf(
             Event, Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.ChildBu, new Dictionary<string, object>
             {
                 ["ownerid"] = Ref("systemuser", RepairWorld.PersonInChild),
-                [RecordColumnSets.RegardingPairTypeColumn] = Ref("sprk_recordtype_ref", PartyType),
+                [RecordColumnSets.RegardingPairTypeColumn] = Ref("sprk_recordtype_ref", type),
                 [RecordColumnSets.RegardingPairIdColumn] = PersonId.ToString("D"),
-                ["sprk_regardingcontact"] = Ref("contact", PersonId),
+                [column] = Ref(party, PersonId),
             }));
 
-        var load = new FieldMappingFixture { Parent = new Entity("contact", PersonId) { ["fullname"] = "A person" }, Rules = [rule] };
+        var load = new FieldMappingFixture { Parent = new Entity(party, PersonId) { ["sprk_name"] = "A party" }, Rules = [rule] };
+        load.Types[type] = party;
         var decision = await load.Decide(New(Event,
-            (RecordColumnSets.RegardingPairTypeColumn, Ref("sprk_recordtype_ref", PartyType)),
-            (RecordColumnSets.RegardingPairIdColumn, PersonId.ToString("D")), ("sprk_regardingcontact", Ref("contact", PersonId))));
+            (RecordColumnSets.RegardingPairTypeColumn, Ref("sprk_recordtype_ref", type)),
+            (RecordColumnSets.RegardingPairIdColumn, PersonId.ToString("D")), (column, Ref(party, PersonId))));
 
         Mapped(repair, "sprk_x").Should().BeNull();
         outcome.Fields.Should().ContainSingle(f => f.Part == RecordRepairPart.Mapping).Which.State.Should().Be(RecordRepairFieldState.Skipped);

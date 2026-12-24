@@ -24,8 +24,9 @@ public enum MappingParentState
 /// <list type="number">
 /// <item>Every key gets an entry. A read that failed is <see cref="Undetermined"/>. A record that does not exist gets none.</item>
 /// <item>The row holds every column the target's rules may copy (<see cref="FilingParentMapping.PlanSource"/>), with the label of every
-/// choice, and <c>ownerid</c>; also <see cref="RecordColumnSets.SecureFlagColumn"/> when the table is a secure root, and
-/// <see cref="RecordColumnSets.AccessPermissionColumn"/> when it has the column.</item>
+/// choice and the name of every lookup, and <c>ownerid</c>; also <see cref="RecordColumnSets.SecureFlagColumn"/> when the table is a
+/// secure root, and <see cref="RecordColumnSets.AccessPermissionColumn"/> when it has the column. A rule that writes a choice or a lookup
+/// as text is undecided without its label or name.</item>
 /// <item><c>readableColumns</c> names a column only when the read asked for it AND the reading identity is proven able to read it. A
 /// field-secured column it may not read comes back absent, as an empty one does, so each mapped field-secured source column needs its
 /// own proof. Beside the mapped columns it names <c>ownerid</c>, the Secure flag when the table is a secure root, and the Access
@@ -41,8 +42,8 @@ public enum MappingParentState
 /// </list>
 /// <para><b>Being able to read a record is no evidence that its values may be copied.</b> The judgment asks the owner answer and the
 /// copy rule.</para>
-/// <para><b>Value equality</b> over the columns, the labels, the readable columns, the team and the version. The row is copied, so a
-/// later change to it changes nothing here.</para>
+/// <para><b>Value equality</b> over the columns, the labels, the names of the lookups, the readable columns, the team and the version. The
+/// row is copied, so a later change to it changes nothing here.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="CoreAncestorRowDerivation"/> and
 /// <see cref="InheritedPermission"/>, which hold one answer each about the same record. Extension: neither can hold a table's mapped
 /// columns. Cost of doing nothing: a derivation could not read the values it copies.</para>
@@ -135,9 +136,11 @@ public sealed class MappingParent : IEquatable<MappingParent>
     /// <summary>The state. It holds no id and no value.</summary>
     public override string ToString() => State.ToString();
 
-    /// <summary>The SDK's own equality, with the two kinds that have none compared by content.</summary>
+    /// <summary>The SDK's own equality, with the two kinds that have none compared by content, and a lookup's name, which the SDK leaves
+    /// out, compared too: a rule may write it.</summary>
     private static bool SameValue(object? left, object? right) => (left, right) switch
     {
+        (EntityReference a, EntityReference b) => a.Equals(b) && a.Name == b.Name,
         (OptionSetValueCollection a, OptionSetValueCollection b) => a.Select(o => o.Value).SequenceEqual(b.Select(o => o.Value)),
         (byte[] a, byte[] b) => a.AsSpan().SequenceEqual(b),
         _ => Equals(left, right),

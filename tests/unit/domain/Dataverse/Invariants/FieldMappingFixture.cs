@@ -27,8 +27,6 @@ public sealed class FieldMappingFixture
     public static readonly Guid PersonId = Guid.Parse("f4000000-0000-0000-0000-00000000000f");
     public static readonly Guid FirmId = Guid.Parse("f5000000-0000-0000-0000-00000000000f");
     public static readonly Guid MatterType = Guid.Parse("f6000000-0000-0000-0000-00000000000f");
-    public static readonly Guid PartyType = Guid.Parse("f7000000-0000-0000-0000-00000000000f");
-    public static readonly Guid AccountType = Guid.Parse("f8000000-0000-0000-0000-00000000000f");
     public static readonly Guid InvoiceType = Guid.Parse("f6100000-0000-0000-0000-00000000000f");
     public static readonly Guid ServiceRequestType = Guid.Parse("f6200000-0000-0000-0000-00000000000f");
     public static readonly Guid SecureTeam = Guid.Parse("f9000000-0000-0000-0000-00000000000f");
@@ -36,11 +34,10 @@ public sealed class FieldMappingFixture
     public static readonly Guid StoredId = Guid.Parse("fb000000-0000-0000-0000-00000000000f");
     public const string StoredVersion = "88";
 
-    private static readonly Dictionary<Guid, string> Types = new()
+    /// <summary>The record types and the tables they name. A test may add one.</summary>
+    public Dictionary<Guid, string> Types { get; } = new()
     {
         [MatterType] = Matter,
-        [PartyType] = "contact",
-        [AccountType] = "account",
         [InvoiceType] = "sprk_invoice",
         [ServiceRequestType] = "sprk_servicerequest",
     };

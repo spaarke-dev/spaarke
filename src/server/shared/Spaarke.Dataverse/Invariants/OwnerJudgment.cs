@@ -9,7 +9,7 @@ namespace Spaarke.Dataverse.Invariants;
 /// <remarks>
 /// <para><b>Two rows.</b> The question is about the row as handed in, because facts are asked before derivations. The answer must
 /// have been decided over the parents of the row as every derivation left it, or it says nothing about the row to be written.</para>
-/// <para><b>A pair may name a party</b> (a contact, an organization), which is no ownership parent: it is in the question, and
+/// <para><b>A pair may name a party</b> (a contact, an organization, an account), which is no ownership parent: it is in the question, and
 /// neither the row's parents nor the answer's list it.</para>
 /// <para><b>A project's pair</b> has no lookup beside it, so its record is never among the row's parents. The question names the pair,
 /// and its answer is read without comparing parents.</para>

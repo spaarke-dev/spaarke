@@ -14,11 +14,34 @@ namespace Spaarke.ArchTests;
 /// <remarks>Two source readings: the tables every principal is composed for in <c>CallerPrincipalResolver.cs</c>, on both planes, and the
 /// tables <c>AssignedAccessMaterializer.TryParseRootLogicalName</c> takes. Every use of a compose method is read, through <c>.</c> or
 /// <c>?.</c> and with any number of arguments, and the parser is read in one form, a switch over literal names. Any other form reads as an
-/// unknown table and fails.</remarks>
+/// unknown table and fails. A third reading takes every file of <c>src/server</c>: whoever else asks the evaluator for a composed set is
+/// pinned (<see cref="Callers"/>), with the table it asks for.</remarks>
 public sealed class AssignedAccessTablesGuardTests
 {
     private const string Resolver = "src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/CallerPrincipalResolver.cs";
     private const string Materializer = "src/server/api/Sprk.Bff.Api/Services/ExternalAccess/AssignedAccessMaterializer.cs";
+
+    private const string Evaluator = "src/server/api/Sprk.Bff.Api/Infrastructure/ExternalAccess/AccessibleRecordSetService.cs";
+    private const string Guidelines = "src/server/api/Sprk.Bff.Api/Api/ExternalAccess/BillingGuidelinesEndpoints.cs";
+
+    /// <summary>Every use of the evaluator's compose methods in <c>src/server</c> (<c>path | method | table argument</c>), how often it is
+    /// there, and why it is right. A new one is reviewed before it is added.</summary>
+    private static readonly IReadOnlyDictionary<string, (int Uses, string Why)> Callers = new Dictionary<string, (int, string)>(StringComparer.Ordinal)
+    {
+        [$"{Resolver} | ComposeAsync | ProjectEntity"] = (1, "a workforce principal, over the three tables"),
+        [$"{Resolver} | ComposeAsync | MatterEntity"] = (1, "a workforce principal, over the three tables"),
+        [$"{Resolver} | ComposeAsync | WorkAssignmentEntity"] = (1, "a workforce principal, over the three tables"),
+        [$"{Resolver} | ComposeForCiamContactAsync | AccessibleRecordSetService.ProjectEntity"] = (1, "a portal contact, over the three tables"),
+        [$"{Resolver} | ComposeForCiamContactAsync | AccessibleRecordSetService.MatterEntity"] = (1, "a portal contact, over the three tables"),
+        [$"{Resolver} | ComposeForCiamContactAsync | AccessibleRecordSetService.WorkAssignmentEntity"] = (1, "a portal contact, over the three tables"),
+        [$"{Evaluator} | ComposeAsync | entityType"] = (2, "the evaluator's two questions about one record; the caller names the table"),
+        [$"{Guidelines} | ComposeForCiamContactAsync | table"] = (1, "a portal contact's one record, over its CoreTables, which are the three"),
+    };
+
+    /// <summary>The types whose own <c>ComposeAsync</c> composes a whole principal: it takes no table, and its body holds the calls
+    /// <see cref="ComposedTables"/> and <see cref="Uses"/> read.</summary>
+    private static readonly string[] WholePrincipals =
+        ["CiamContactPrincipalStrategy", "WorkforcePrincipalStrategy", "LinkedHomeUserPrincipal"];
 
     private static readonly string[] ComposeMethods = ["ComposeAsync", "ComposeForCiamContactAsync"];
 
@@ -51,6 +74,50 @@ public sealed class AssignedAccessTablesGuardTests
         Assert.Equal(AccessibleRecordSetService.ProjectEntity, TableConstants["ProjectEntity"]);
         Assert.Equal(AccessibleRecordSetService.MatterEntity, TableConstants["MatterEntity"]);
         Assert.Equal(AccessibleRecordSetService.WorkAssignmentEntity, TableConstants["WorkAssignmentEntity"]);
+    }
+
+    [Fact(DisplayName = "4d-4: whoever asks for a composed set of accessible records is pinned, over all of src/server")]
+    public void EveryCallerOfTheEvaluator_IsPinned()
+    {
+        var uses = SourceScan.ServerSourceFiles()
+            .Select(file => (Path: SourceScan.Relative(file).Replace('\\', '/'), Source: SourceScan.ReadText(file)))
+            .Where(file => ComposeMethods.Any(file.Source.Contains))
+            .SelectMany(file => Uses(file.Path, file.Source))
+            .CountBy(use => use).ToDictionary(StringComparer.Ordinal);
+
+        var added = uses.Where(use => use.Value > Callers.GetValueOrDefault(use.Key).Uses).Select(use => use.Key).Order(StringComparer.Ordinal).ToArray();
+        Assert.True(added.Length == 0, $"New callers of the accessible-record evaluator: {string.Join("; ", added)}. {Reopens}");
+        var gone = Callers.Where(pin => pin.Value.Uses > uses.GetValueOrDefault(pin.Key)).Select(pin => pin.Key).ToArray();
+        Assert.True(gone.Length == 0, $"Pinned callers that are gone; take them out: {string.Join("; ", gone)}.");
+        Assert.True(TablesNamedBy(Read(Guidelines), "CoreTables").SequenceEqual(Expected), $"The guidelines' CoreTables changed. {Reopens}");
+    }
+
+    [Fact(DisplayName = "4d-4 controls: a new caller is seen in any file and form; a method of the same name elsewhere is quiet")]
+    public void CallerControls()
+    {
+        static string[] Of(string body, string members = "") => Uses("x.cs", "class C { void M() { " + body + " } " + members + " }").ToArray();
+
+        // Must fire.
+        Assert.Equal(new[] { "x.cs | ComposeForCiamContactAsync | EventEntity" }, Of("_accessible.ComposeForCiamContactAsync(id, EventEntity, ct);"));
+        Assert.Equal(new[] { "x.cs | ComposeAsync | \"sprk_event\"" }, Of("set?.ComposeAsync(p, \"sprk_event\", ct);"));
+        Assert.Equal(new[] { "x.cs | ComposeAsync | table" }, Of("foreach (var table in all) await x.Set.ComposeAsync(p, table, ct);"));
+        Assert.Single(Of("Func<P, string, CT, T> f = _accessible.ComposeForCiamContactAsync;"));
+        Assert.Single(Of("Func<P, string, CT, T> f = _accessible.ComposeAsync;"));
+        Assert.Single(Of("ComposeAsync(p, EventEntity, ct);")); // no method of the type's own
+        Assert.Single(Of("_accessible.ComposeAsync(p, EventEntity, ct);", "Task ComposeAsync(Job j) => null;")); // beside one of its own
+        Assert.Single(Uses(Evaluator, "class AccessibleRecordSetService { Task ComposeAsync(P p, string t, CT ct) => null; void M() { ComposeAsync(p, EventEntity, ct); } }"));
+        Assert.DoesNotContain(Of("_accessible.ComposeForCiamContactAsync(id, table, ct);").Single(), Callers.Keys); // the same call in another file
+
+        Assert.Equal(2, Of("s.ComposeAsync(p, table, ct); s.ComposeAsync(p, table, ct);").Length); // a second one beside a pinned one
+
+        // Must not fire.
+        Assert.Empty(Of("ComposeAsync(job, ct); Run(ComposeAsync);", "Task ComposeAsync(Job j, CT ct) => null;"));
+        Assert.Empty(Of("WorkforcePrincipalStrategy.ComposeAsync(set, p, email, ct); CiamContactPrincipalStrategy.ComposeAsync(set, id, null, null, ct);"));
+        Assert.Empty(Of("// _accessible.ComposeAsync(p, EventEntity, ct);\n var s = \"_accessible.ComposeAsync(p, EventEntity, ct)\"; ExecuteComposeAsync(x); GetForComposeAsync(x);"));
+
+        Assert.Equal(Expected, TablesNamedBy("class C { static readonly (string, K)[] CoreTables = [(\"sprk_matter\", K.M), (\"sprk_project\", K.P), (\"sprk_workassignment\", K.W)]; }", "CoreTables"));
+        Assert.NotEqual(Expected, TablesNamedBy("class C { static readonly string[] CoreTables = [\"sprk_matter\", \"sprk_project\", \"sprk_event\"]; }", "CoreTables"));
+        Assert.NotEqual(Expected, TablesNamedBy("class C { static readonly string[] CoreTables = [.. Others, MatterEntity]; }", "CoreTables"));
     }
 
     [Fact(DisplayName = "4d-4 controls: a fourth table is seen in either place, in any form; the three are quiet")]
@@ -106,11 +173,46 @@ public sealed class AssignedAccessTablesGuardTests
             .GroupBy(name => name.Identifier.ValueText)
             .ToDictionary(g => g.Key, g => g.Select(ComposedTable).Distinct().Order(StringComparer.Ordinal).ToArray());
 
+    /// <summary>The uses of the evaluator's compose methods in one file, as <see cref="Callers"/> names them. Every use counts but two:
+    /// a type's own method of the name called without a receiver (not the evaluator's own), and a method that composes a whole
+    /// principal, named by its type.</summary>
+    private static IEnumerable<string> Uses(string path, string source) =>
+        from name in CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<SimpleNameSyntax>()
+        where ComposeMethods.Contains(name.Identifier.ValueText)
+        let called = name.Parent is MemberAccessExpressionSyntax or MemberBindingExpressionSyntax ? name.Parent : name
+        where !(called == name && path != Evaluator && ItsTypeDeclares(name))
+              && !(called is MemberAccessExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: var type } } && WholePrincipals.Contains(type))
+        let table = called.Parent is InvocationExpressionSyntax { ArgumentList.Arguments: { Count: > 1 } arguments } && arguments.All(a => a.NameColon is null)
+            ? arguments[1].ToString()
+            : $"unknown: {called.Parent}"
+        select $"{path} | {name.Identifier.ValueText} | {table}";
+
+    private static bool ItsTypeDeclares(SimpleNameSyntax name) =>
+        name.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault()?.Members.OfType<MethodDeclarationSyntax>()
+            .Any(m => m.Identifier.ValueText == name.Identifier.ValueText) == true;
+
+    /// <summary>The tables a field's initializer names, by literal or by the constants above; any other name of a table is unknown.</summary>
+    private static string[] TablesNamedBy(string source, string field)
+    {
+        var initializers = CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>()
+            .Where(v => v.Identifier.ValueText == field).Select(v => v.Initializer?.Value).ToList();
+        if (initializers is not [CollectionExpressionSyntax list])
+            return ["unknown: the field is not one list"];
+
+        return list.Elements.Select(element => element switch
+        {
+            ExpressionElementSyntax { Expression: TupleExpressionSyntax { Arguments: [{ Expression: { } first }, ..] } } => Named(first),
+            ExpressionElementSyntax { Expression: { } only } => Named(only),
+            _ => $"unknown: {element}",
+        }).Order(StringComparer.Ordinal).ToArray();
+
+        static string Named(ExpressionSyntax table) =>
+            table is LiteralExpressionSyntax literal ? literal.Token.ValueText : TableOf(table);
+    }
+
     /// <summary>A strategy's own method of the name, called without a receiver: it takes no table, and its body holds the calls read here.</summary>
     private static bool IsItsOwnMethod(SimpleNameSyntax name) =>
-        name.Parent is InvocationExpressionSyntax
-        && name.Ancestors().OfType<TypeDeclarationSyntax>().First().Members.OfType<MethodDeclarationSyntax>()
-            .Any(m => m.Identifier.ValueText == name.Identifier.ValueText);
+        name.Parent is InvocationExpressionSyntax && ItsTypeDeclares(name);
 
     /// <summary>The table one use names: the second argument (subject, table, token), given by position. Anything else is unknown.</summary>
     private static string ComposedTable(SimpleNameSyntax name)
