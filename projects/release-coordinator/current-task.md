@@ -10,7 +10,7 @@
 | **Active** | Build 98 `35ec5014ab` is live on the dev BFF. **Build 99 `d5723217e0` is BUILDING (from ~03:20Z) in `C:\wtbffe-d5723217b`; nothing is deployed yet** |
 | **Next action** | CI green (19 job logs, 0 failed, 89,188 passed), Router "pass", all OKs, settings and content gates passed; rollback `deploy/rollback/wwwroot-20261224T030605Z` (build 98, 190 files). When the build says BUILD OK and both schema verifies exit 0 (`C:\tmp\v99a.log`, `v99b.log`): BEFORE notices to word-add-in and intake; LAST, no open intake run (`sprk_processingjobs`, `sprk_jobtype` 7, `sprk_status` 0 or 1, last hour; if there is one, ask intake); then from `C:\wtbffe-d5723217b`: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild`. Read back, log, LIVE notices, 30-minute watch. Then `sprk_procedurespage`, built in `C:\wtbffe-d5723217` (save live bytes first) |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
-| **Cleanup** | `C:\wtbffe-35ec5014` is being removed by `Remove-WorktreeSafe.ps1`; confirm it is gone. When #4579 turns green, message ci-self-hosting |
+| **Cleanup** | `C:\wtbffe-35ec5014` is being removed by `Remove-WorktreeSafe.ps1`; confirm it is gone. |
 | **Uncommitted** | None |
 
 Panel rollback: see the deploy log.
@@ -70,7 +70,8 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
   - Steps: no running execution; BEFORE notice to intake; record env names, scale rule, identity, timeout; `az containerapp job update -n spaarke-intake-job-dev -g SharePointEmbedded --image <repository@digest>` and nothing else; read back state, digest and the unchanged settings; LIVE notice to intake and contracts-r2; intake's check (one synthetic NDA, needs the owner's yes there; pass = both engine jobs complete and the run reaches Awaiting approval). On anything else, roll back first, then investigate: the same command with the rollback digest. The BFF switch stays unset.
 - **IP branch:** needs rules tasks 408b-1 and 405n part 1 together, IP's live steps on dev, a master merge uac-r2 has read, and the owner's go.
 - **Task 405h:** the BFF application user must be in "Spaarke Rules Engine Field Writers" first; engine jobs off during deploy or rollback of that build. Steps come with its PR.
-- **ci-self-hosting** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): #4579 may go now (told 02:40Z, #4506 is merged); then tell open PRs to merge master in. #4580 after #4579 (my condition is met). #4581 (production deploy window) only after the owner's go AND when I say dev is free: merging it deploys the Console to dev, so save the live page first. Tell it when the watch has passed. A deploy-office-addins change comes later; word-add-in must agree.
+- **ci-self-hosting** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): #4579 merged `963f2e75e7` (CI and tooling only; nothing to deploy); the active PRs (#4566, #4555, #4583, #4559) are told. #4580 is next: tell it when CI is green on `11fb63ab1f`. #4581 (production deploy window) only after the owner's go and my word that dev is free; merging it deploys the Console, so save the live page first and read back after. Later a `deploy-office-addins` change, with word-add-in's agreement.
+- **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when #4566's CI finishes at `6a1b0061ae`, green or red.
 
 ## Small items
 
