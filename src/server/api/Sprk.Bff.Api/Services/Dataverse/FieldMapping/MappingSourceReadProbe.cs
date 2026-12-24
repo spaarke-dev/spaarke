@@ -118,7 +118,8 @@ internal readonly record struct CallerReadCheck(
 /// that is gated by it.
 /// </summary>
 /// <remarks>
-/// <para><b>One implementation</b> for quick create, the create's mapping read, push and the Office to-do filter. <see cref="CheckCallerReadAsync"/> is the sequence
+/// <para><b>One implementation</b> for quick create, the create's mapping read, push, the Office to-do filter and the record family
+/// read. <see cref="CheckCallerReadAsync"/> is the sequence
 /// <see cref="QuickCreateSourceAccessFilter"/> ran inline (spaarkeai-word-add-in-r1 task 030): resolve the entity set through
 /// <see cref="EntityAccessFilter.TryResolveEntitySet"/> (a miss is NOT authorizable), ask
 /// <see cref="CallerRecordAccessProbe"/> as the caller (OBO <c>RetrievePrincipalAccess</c>), then
@@ -264,7 +265,8 @@ internal static class MappingSourceReadProbe
 
     /// <summary>
     /// The probe, then <c>HasRequiredRights(rights, "read")</c>, on a resolved entity set: the shared second half. Called directly
-    /// only by a caller with its own table list (<see cref="TodoSourceAccessFilter"/>, #2137), which denies a miss itself.
+    /// only by a caller with its own table list (<see cref="TodoSourceAccessFilter"/>, and the record family read), which denies a
+    /// miss itself.
     /// Never throws except a cancellation of <paramref name="ct"/>.
     /// </summary>
     internal static async Task<CallerReadCheck> CheckCallerReadOnSetAsync(
