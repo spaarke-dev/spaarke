@@ -142,6 +142,10 @@ The deploy task may not start until 1 to 6 are done. It also needs the owner's y
 5. Release order: the job refuses unknown envelope fields, so **a job that knows a new field is released before the BFF that sends it**.
 6. The module says that the BFF's identity can also send to and receive from these queues. Done in `rules-job.bicep`.
 7. 414d evaluates the manifest bytes that were checked and does not read the manifest again.
-8. Checked live at the first deployment: lease (is the custom role enough?), receive, settle, lock lapse, and that Data Receiver alone is enough for the scaler.
+8. Checked live at the first deployment: the custom role can create, lease and renew, and a delete is refused; receive, settle, lock lapse, and that Data Receiver alone is enough for the scaler.
+9. The role cannot delete a file but can overwrite one. The BFF compares the hash of every result file it reads with the hash in the completion before it shows or applies anything (414c, 414e).
+10. When provisioning may turn `deployRulesJob` on, the same change updates section 6.0 of the customer deployment guide, `NewEnvironmentContentsTests`, PRQ-S-03 and H1's provider list (`Microsoft.App`).
+
+The request for the owner's yes goes through uac-r2, with the cost and the list of what is created.
 
 **Accepted limits:** switching the job off removes nothing. A failed settle on the fifth delivery, after the completion was sent, gives a false failure. The correlation id is logged as received. The stamp template has 59 of 64 outputs.
