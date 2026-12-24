@@ -487,7 +487,7 @@ public class RegardingRecordUrlCheckTests
     {
         var stored = Stored(table, Absolute, Id, Type());
         var loader = new TypeTableLoader(new Dictionary<Guid, string> { [MatterType] = "sprk_matter" });
-        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, loader]);
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, loader]);
 
         // The keyed read declares what it read: row 4 (slice 4d-2) judges an Update naming the pair on every filing column.
         var decisions = await registry.EvaluateAsync(
@@ -571,7 +571,7 @@ public class RegardingRecordUrlCheckTests
     public async Task ThroughTheRegistry_TheTypesTableIsLoadedOnce_AndEachDecisionReachesTheRow(string table)
     {
         var loader = new TypeTableLoader(new Dictionary<Guid, string> { [MatterType] = "sprk_matter" });
-        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, loader]);
+        var registry = new RecordInvariantRegistry(RecordInvariants.Entries, [RecordNumberFixture.NoNumberTaken, RecordNumberFixture.EveryParentStandard, loader]);
 
         var decisions = await registry.EvaluateAsync(
             table,

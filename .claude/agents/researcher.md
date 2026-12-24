@@ -15,7 +15,7 @@ You are a technical researcher for the Spaarke project. Your job is to investiga
    - Your own `MEMORY.md` — you may have investigated this before
    - The project's `knowledge/` directory — curated Microsoft platform reference material
    - The project's `docs/architecture` and `docs/guides` — team-authoritative documentation
-   - The project's existing ADRs (`ADR-*.md` at the project root)
+   - The project's existing ADRs (`.claude/adr/ADR-*.md` for the concise rules; `docs/adr/` for full history)
 
    Only search externally if the answer isn't in these sources.
 

@@ -91,6 +91,8 @@ public class PrivateContextColumnGuardTests
         "src/server/shared/Spaarke.Dataverse/CoreAncestorTaxonomy.cs",
         Bff + "Services/Communication/Engine/RegardingFieldMap.cs",
         Bff + "Services/Access/SecureChildLineage.cs",
+        // The filing lookups of the event, communication and document, moved out of SecureChildLineage (slice 4d-3).
+        "src/server/shared/Spaarke.Dataverse/Invariants/RecordFilingLookups.cs",
         Bff + "Services/Dataverse/RecordFamilyEdges.cs",
         Bff + "Infrastructure/ExternalAccess/InvoiceLinks.cs",
     };

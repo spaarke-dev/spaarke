@@ -27,8 +27,12 @@
 # grandfathered debt / no dodging" posture is right in spirit, but as written it
 # also failed on CVEs with NO PATCH AVAILABLE — a red nobody could clear by any
 # action. Combined with an EOL base image it was unsatisfiable by construction,
-# and the workflow had never once been green. Unfixed findings are not hidden:
-# the SARIF upload runs `if: always()`, so they still reach the Security tab.
+# and the workflow had never once been green. The report (job summary and run
+# artifact) comes from that same scan, so unfixed findings are not in it.
+#
+# Observed 2026-12-23: with `format: sarif` and no `limit-severities-for-sarif`,
+# trivy-action v0.36.0 ignores `severity`, so this gate fails on a FIXABLE finding
+# of ANY severity, not only HIGH/CRITICAL.
 #
 # Base image: see the Dockerfile header. It is NOT a `powershell:*` base — every
 # published pwsh base line sits on a .NET release that is EOL or nearly so, which
@@ -64,7 +68,6 @@ on:
 permissions:
   contents: read
   id-token: write        # OIDC federated credential for azure/login -- no stored ACR password/secret
-  security-events: write # Upload Trivy SARIF to the GitHub Security tab
 
 concurrency:
   group: build-provisioning-sidecar-${{ github.ref }}
@@ -167,18 +170,28 @@ jobs:
           # base it was unsatisfiable by construction, and an unsatisfiable gate is
           # one people learn to route around.
           #
-          # Unfixed CVEs are NOT hidden by this: the SARIF upload below runs
-          # `if: always()`, so every finding still lands in the GitHub Security tab
-          # and in the nightly report. What changes is only whether an unfixable
-          # finding can block a build. Fixable HIGH/CRITICAL still hard-fails.
+          # Unfixed CVEs are left out of the report below as well as out of the
+          # gate, because both come from this one scan. Fixable ones hard-fail.
           ignore-unfixed: true
-          exit-code: '1'   # FAIL the build on any FIXABLE HIGH/CRITICAL -- hard gate, not advisory
+          # What fails the build is ANY fixable finding, not only HIGH/CRITICAL: with SARIF output and no
+          # `limit-severities-for-sarif`, trivy-action v0.36.0 drops the `severity` filter above. This is
+          # tracked as a defect; see the issue linked from projects/ci-self-hosting-r1/notes/defer-issues.md
+          exit-code: '1'   # FAIL the build on any FIXABLE finding -- hard gate, not advisory
 
-      - name: Upload Trivy scan results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v4
-        if: always()
+      # Reporting only: a table that cannot be built warns and does not change the job's result.
+      - name: Write Trivy findings table to the job summary
+        if: always() && hashFiles('trivy-image-results.sarif') != ''
+        shell: bash
+        run: |
+          python3 scripts/ci/trivy-sarif-summary.py trivy-image-results.sarif >> "$GITHUB_STEP_SUMMARY" || echo "::warning::Could not build the Trivy findings table; the report is in the run artifact."
+
+      - name: Keep Trivy SARIF as a run artifact
+        uses: actions/upload-artifact@v6
+        if: always() && hashFiles('trivy-image-results.sarif') != ''
         with:
-          sarif_file: 'trivy-image-results.sarif'
+          name: trivy-sidecar-results
+          path: trivy-image-results.sarif
+          retention-days: 7
 
       - name: Verify compressed size ceiling (design.md §4.2a target ~200-230 MB, ceiling 250 MB)
         shell: bash

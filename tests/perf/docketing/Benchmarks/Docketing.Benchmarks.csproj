@@ -3,9 +3,7 @@
   <!-- M1 engine-compute benchmark (spaarke-rules-engine-r1 task 017, FR-40, NFR-03). Perf tool: NOT in Spaarke.sln, built by csproj path.
        BenchmarkDotNet is allowed only here (task constraint); nothing in src/ or the BFF changes.
 
-       The BFF's own index and bundle reader (CompiledRuleIndex.cs, ReleaseBundleContent.cs: pure code, no BFF dependencies) are linked in as
-       source, so the benchmark builds and measures the production index, not a copy, without referencing the whole Sprk.Bff.Api project.
-       The evaluator is Spaarke.Rules (ProjectReference), the same Evaluator.Evaluate the BFF calls. -->
+       The index, the bundle reader and the evaluator are the production ones of Spaarke.Rules (ProjectReference), the same the BFF calls. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -24,11 +22,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\src\server\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Compile Include="..\..\..\..\src\server\api\Sprk.Bff.Api\Services\Rules\Store\CompiledRuleIndex.cs" Link="Linked\CompiledRuleIndex.cs" />
-    <Compile Include="..\..\..\..\src\server\api\Sprk.Bff.Api\Services\Rules\Store\ReleaseBundleContent.cs" Link="Linked\ReleaseBundleContent.cs" />
   </ItemGroup>
 
   <!-- results/ holds the saved reports; keep it out of the compile glob. -->

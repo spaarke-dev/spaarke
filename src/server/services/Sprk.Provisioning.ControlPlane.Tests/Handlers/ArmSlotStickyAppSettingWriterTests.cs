@@ -258,6 +258,43 @@ public sealed class ArmSlotStickyAppSettingWriterTests
             .And.NotContain("Production");
     }
 
+    // ---------- #4203: sticky names only ----------
+
+    [Fact]
+    public async Task EnsureStickyNamesAsync_AddsOnlyTheMissingNames_AndTouchesNoSetting()
+    {
+        // Staging holds a value production lacks: EnsureAsync would drop it, this must not.
+        var arm = new FakeAppServiceArm(
+            stickyAppSettingNames: new[] { GuardName, "A" },
+            stickyConnectionStringNames: new[] { "Db" },
+            productionSettings: new Dictionary<string, string>(),
+            slotSettings: new Dictionary<string, string> { ["B"] = "true" });
+
+        var result = await NewWriter(arm).EnsureStickyNamesAsync(SubscriptionId, ResourceGroupName, AppServiceName, ["A", "B"], CancellationToken.None);
+
+        result.Should().Be(new SlotStickyAppSettingResult.Success(StickyNameAdded: true, SettingWritten: false));
+        var write = arm.Writes.Should().ContainSingle("the names, and no slot's settings").Subject;
+        StringArray(write.Properties, "appSettingNames").Should().Equal(GuardName, "A", "B");
+        StringArray(write.Properties, "connectionStringNames").Should().Equal("Db");
+    }
+
+    [Fact]
+    public async Task EnsureStickyNamesAsync_AlreadySticky_MakesNoWrite_AndARefusalIsAFailure()
+    {
+        FakeAppServiceArm Arm(string[] names, bool reject) => new(
+            stickyAppSettingNames: names, stickyConnectionStringNames: Array.Empty<string>(),
+            productionSettings: new Dictionary<string, string>(), slotSettings: new Dictionary<string, string>(),
+            rejectNamesWrite: reject);
+
+        var ready = Arm(["A", "B"], reject: false);
+        (await NewWriter(ready).EnsureStickyNamesAsync(SubscriptionId, ResourceGroupName, AppServiceName, ["A", "B"], CancellationToken.None))
+            .Should().Be(new SlotStickyAppSettingResult.Success(StickyNameAdded: false, SettingWritten: false));
+        ready.Writes.Should().BeEmpty();
+
+        (await NewWriter(Arm([], reject: true)).EnsureStickyNamesAsync(SubscriptionId, ResourceGroupName, AppServiceName, ["A"], CancellationToken.None))
+            .Should().BeOfType<SlotStickyAppSettingResult.Failure>().Which.Diagnostic.Should().Contain("403");
+    }
+
     // ---------- ISS-033: a swap in flight on the site ----------
 
     [Fact]

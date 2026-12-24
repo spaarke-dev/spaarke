@@ -16,10 +16,10 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
 using NodaTime;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
-using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Spaarke.Docketing.PerfHarness;
 
@@ -398,7 +398,7 @@ internal sealed class DocketEvaluator
         Interlocked.Increment(ref c.Rights);
         foreach (var (code, cycle) in triggers)
         {
-            IReadOnlyList<CompiledRule> rules = EvalPath == DocketContent.EvalPathAll ? Release.Content.Rules : Release.Index.RulesFor(code, mapped.Office, mapped.IpType);
+            IReadOnlyList<CompiledRule> rules = EvalPath == DocketContent.EvalPathAll ? Release.Content.Rules : Release.Index.RulesForAction(code, []);
             if (rules.Count == 0) { Interlocked.Increment(ref c.EmptyRuleSets); continue; }
             var baseDate = cycle ? mapped.Grant ?? mapped.Filing : AsOf.PlusDays(-(int)(Hash.Fnv(code + r.Index.ToString(CultureInfo.InvariantCulture)) % 90));
             var context = new EvaluationContext

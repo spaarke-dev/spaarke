@@ -469,6 +469,10 @@ public sealed class SignalReadService
 
         // Reads started ahead of their step (6b, 11): each is awaited at its step, and always before this method returns.
         var started = new List<Task>();
+
+        // #4155, #4478: whether the caller is a resolved internal systemuser is asked at most ONCE per read, and only when an answer
+        // depends on it: the witness rules, the policy enrichment, the privilege sources and the Decision Records share this one lookup.
+        var reader = CallerOf(user, ct);
         try
         {
             var fetches = await fetchesRead.ConfigureAwait(false);
@@ -538,8 +542,8 @@ public sealed class SignalReadService
 
                 return recordsOnly.Listed.Count == 0
                     ? Ok(set, [])
-                    : Ok(set, Shape(set, [], new Dictionary<(Guid, Guid), (string?, string?)>(), new Dictionary<Guid, CatalogRow>(),
-                        new Dictionary<Guid, WorklistDecisionRecord>(), recordsOnly.Listed));
+                    : Ok(set, await ShapeForCallerAsync(reader, set, [], new Dictionary<(Guid, Guid), (string?, string?)>(), new Dictionary<Guid, CatalogRow>(),
+                        new Dictionary<Guid, WorklistDecisionRecord>(), recordsOnly.Listed).ConfigureAwait(false));
             }
 
             // (6b) reads only the rows, so it runs beside (5) and (6); it is judged after (6), as before.
@@ -632,12 +636,10 @@ public sealed class SignalReadService
             // removes the text of every line whose ref is not a witness, which is every billing line.
             // (11), started here: for every set but Decided the policy ids of the returned rows are fixed from here on (steps 9 to 10 change
             // no row's policy and drop none), so the BFF's policy read runs beside them. Applied, and its fault judged, at (11), as before.
-            // #4155: whether the caller is external or unknown is asked at most ONCE per request: (11)'s enrichment and (9)'s external
-            // narrowing of the witnesses share the one answer (so an internal caller costs no second lookup). (11) judges a fault as before.
-            var callerIsExternalOrUnknown = new Lazy<Task<bool>>(
-                () => IsExternalOrUnknownCallerAsync(_callerResolver, _systemUsers, user, _logger, ct));
-            // #4155: (9) and (9b) read that same answer with a failed lookup counted as external (fail closed, logged once).
-            var callerIsNarrowed = new Lazy<Task<bool>>(() => NarrowedCallerAsync(callerIsExternalOrUnknown, ct));
+            // #4155: (11)'s enrichment judges a failed caller lookup itself (503); (9) and (9b) read the same one answer with a failed
+            // lookup counted as external (fail closed, logged once).
+            var callerIsExternalOrUnknown = reader.ExternalOrUnknown;
+            var callerIsNarrowed = reader.Narrowed;
             var admitted = visible;
             Task<Dictionary<Guid, PolicyColumns>?>? policyRead = null;
             if (set != WorklistSet.Decided)
@@ -743,28 +745,23 @@ public sealed class SignalReadService
                 var stored = rows.ToDictionary(r => r.SignalId, r => r.EvidenceRefs);
                 foreach (var v in visible)
                 {
-                    // #4155: for a caller who is not a resolved internal systemuser (or whose lookup failed), an item about ANY
-                    // communication (its subject, or any stored line, with or without detail) is never read for its classification: its
-                    // sources are undetermined, so it is flagged exactly as for a communication the caller's own read does not return. An
-                    // item about no communication keeps its flag, and asks no lookup.
-                    var sources = WorkItemPrivilege.SourcesOf(SubjectTable(v.Row, catalog), v.Row.SubjectId, stored.GetValueOrDefault(v.Row.SignalId));
-                    if (sources.CommunicationIds.Count > 0 && await callerIsNarrowed.Value.ConfigureAwait(false))
-                    {
-                        sources = WorkItemPrivilegeSources.Unknown;
-                    }
+                    // #4155: as the caller may be told them (one shared rule with the commit's stored flag, #4478).
+                    var sources = await WorkItemPrivilege.SourcesForCallerAsync(
+                        SubjectTable(v.Row, catalog), v.Row.SubjectId, stored.GetValueOrDefault(v.Row.SignalId), callerIsNarrowed).ConfigureAwait(false);
 
                     // ebilling-r1 task 201 (ontology-r1 C2): the Signal's own policy, beside the rank keys.
                     extras[v.Row.SignalId] = new WorklistItemExtras(RankOf(v), sources, v.Row.PolicyId);
                 }
             }
 
-            var response = Ok(set, Shape(set, visible, cores.Readable, catalog, decisions, unbacked.Listed));
+            var response = Ok(set, await ShapeForCallerAsync(
+                reader, set, visible, cores.Readable, catalog, decisions, unbacked.Listed).ConfigureAwait(false));
             return waiting is { Count: > 0 }
                 ? response with
                 {
                     Response = response.Response! with
                     {
-                        Waiting = Shape(set, waiting, cores.Readable, catalog, decisions)
+                        Waiting = (await ShapeForCallerAsync(reader, set, waiting, cores.Readable, catalog, decisions).ConfigureAwait(false))
                             .Single(l => l.Lane == LaneName(DecisionLane.Decide)).Groups,
                     },
                 }
@@ -1227,6 +1224,10 @@ public sealed class SignalReadService
 
         return await systemUsers.IsExternalAsync(systemUserId, ct).ConfigureAwait(false);
     }
+
+    /// <summary>Whether <paramref name="user"/> is narrowed, for one operation (#4478): this reader's own resolvers, so the decision plan
+    /// (<see cref="DecisionCapability"/>) and the worklist ask the question one way. Nothing is looked up until it is asked.</summary>
+    internal NarrowedCaller CallerOf(ClaimsPrincipal? user, CancellationToken ct) => new(_callerResolver, _systemUsers, user, _logger, ct);
 
     /// <summary><see cref="CallerSystemUserResolution.UnresolvedReason"/> of a Dataverse fault in <c>CallerSystemUserResolver</c>.</summary>
     internal const string CallerLookupFailedReason = "lookup-failed";
@@ -2552,37 +2553,13 @@ public sealed class SignalReadService
     private const string WitnessNarrowingSurface = "worklist-witnesses";
 
     /// <summary>
-    /// #4155: whether steps (9) and (9b) treat the caller as not an internal systemuser: <paramref name="callerIsExternalOrUnknown"/>'s
-    /// answer (the one the policy enrichment uses), with a lookup that FAILS counted as external (fail closed, as
-    /// <see cref="InternalPlaneDocumentNarrowing"/>). The fault is logged once here, at Warning with the exception type only.
-    /// </summary>
-    private async Task<bool> NarrowedCallerAsync(Lazy<Task<bool>> callerIsExternalOrUnknown, CancellationToken ct)
-    {
-        try
-        {
-            return await callerIsExternalOrUnknown.Value.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(SuppressionEvents.WitnessReadFailed,
-                "Signal read: the caller's external flag could not be read ({ExceptionType}); the witnesses and Duplicates are narrowed as for an external caller (#4155, fail closed).",
-                ex.GetType().Name);
-            return true;
-        }
-    }
-
-    /// <summary>
     /// #4155: <paramref name="readable"/> (the witnesses the caller's own read returned) narrowed for a caller who is not an internal
     /// systemuser, by the internal plane's EXISTING decisions (<see cref="ExternalWitnessRules"/>); nothing of those rules is copied here.
     /// A witness it removes is then judged exactly as one the caller cannot read (NFR-01): the same withheld clause line and the same
     /// left-out context line on the worklist, and, for a communication, the same privilege flag on the Decide page (its item's privilege
     /// sources become undetermined, which flags the item as a communication the caller cannot read flags it).
     /// <list type="bullet">
-    /// <item>Who: <see cref="NarrowedCallerAsync"/> (a failed lookup counts as external). An internal caller's set is returned unchanged
+    /// <item>Who: <see cref="NarrowedCaller.Narrowed"/> (a failed lookup counts as external). An internal caller's set is returned unchanged
     /// and nothing more is read; an empty set asks nothing.</item>
     /// <item>Documents: ONE narrowing call over the document witnesses. A fault withholds every document witness (fail closed), logged at
     /// Warning with the table and an error code only (ADR-015: no ids, no text); the list itself is unchanged.</item>
@@ -2741,7 +2718,7 @@ public sealed class SignalReadService
     /// <c>duplicateOf.*</c> line, every other line without <c>text</c> or <c>source</c> and marked <c>"withheld": true</c>, and the
     /// sentence <see cref="EarlierInvoiceReadability.WithheldSentence"/>. The title is unchanged (ebilling's headlines are static
     /// text). A fault in any read withholds every Duplicate row on the page; no other row is touched and the list is unchanged.
-    /// #4155: for a caller who is not an internal systemuser, or whose lookup failed (<see cref="NarrowedCallerAsync"/>), no Duplicate
+    /// #4155: for a caller who is not an internal systemuser, or whose lookup failed (<see cref="NarrowedCaller.Narrowed"/>), no Duplicate
     /// is shown and nothing more is read: every Duplicate row takes the withheld shape, as when its earlier invoice is not shown.
     /// </summary>
     private async Task<List<VisibleRow>> ApplyDuplicateRuleAsync(
@@ -3198,6 +3175,39 @@ public sealed class SignalReadService
         public List<WorklistDecisionRecord>? Records { get; set; }
     }
 
+    /// <summary>
+    /// <see cref="Shape"/>, then the ONE place a Decision Record leaves this service (#4478): every set's answer is built here, and for a
+    /// narrowed caller every record in it (an item's, and a group's records with no Signal) is
+    /// <see cref="WorklistDecisionRecord.ForNarrowedCaller"/>. An answer that carries no record asks nothing about the caller; an internal
+    /// caller's answer is returned as shaped.
+    /// </summary>
+    private static async Task<IReadOnlyList<WorklistLaneGroups>> ShapeForCallerAsync(
+        NarrowedCaller reader,
+        WorklistSet set,
+        IReadOnlyList<VisibleRow> rows,
+        IReadOnlyDictionary<(Guid TypeId, Guid CoreId), (string? Name, string? Number)> cores,
+        IReadOnlyDictionary<Guid, CatalogRow> catalog,
+        IReadOnlyDictionary<Guid, WorklistDecisionRecord> decisions,
+        IReadOnlyList<ListedRecord>? records = null)
+    {
+        var lanes = Shape(set, rows, cores, catalog, decisions, records);
+        if (!lanes.SelectMany(l => l.Groups).Any(g => g.Records is { Count: > 0 } || g.Items.Any(i => i.Decision is not null))
+            || !await reader.Narrowed.Value.ConfigureAwait(false))
+        {
+            return lanes;
+        }
+
+        return [.. lanes.Select(l => l with
+        {
+            Groups = [.. l.Groups.Select(g => g with
+            {
+                Items = [.. g.Items.Select(i => i with { Decision = i.Decision?.ForNarrowedCaller() })],
+                Records = g.Records?.Select(r => r.ForNarrowedCaller()).ToList(),
+            })],
+        })];
+    }
+
+    /// <summary>The set's groups and order. Called only by <see cref="ShapeForCallerAsync"/>.</summary>
     private static IReadOnlyList<WorklistLaneGroups> Shape(
         WorklistSet set,
         IReadOnlyList<VisibleRow> rows,

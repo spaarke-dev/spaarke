@@ -382,6 +382,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
     // ---------- P3 review D2: a resumed H13 still needs every dependency ----------
 
     [Theory]
+    [InlineData("H9b")]
     [InlineData("H11c")]
     [InlineData("H11b")]
     [InlineData("H7c")]

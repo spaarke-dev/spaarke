@@ -4,7 +4,7 @@
     <title>Synthetic IP portfolio with planted old-docket discrepancies (SPAARKE-DATA-CLI)</title>
     <phase>0 Spikes and sizing (FR-40)</phase>
     <gate>blocked: onboarding task 002 generator merged; push or PR needs owner OK</gate>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Generator code in another repo (modifies code files, new modules) with a manifest that other tasks depend on.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -94,7 +94,8 @@
     <criterion testable="true">Negative: the generated data holds no real client or matter data.</criterion>
   </acceptance-criteria>
 
-  <notes>Gated by onboarding 002. The brief marks the SPAARKE-DATA-CLI additions as the extension of an existing component. Work finished 2026-12-22: spaarke-data-cli PR 2 (stacked on PR 1, onboarding 002); full jest suite 65 of 65 pass. Not completed until the owner merges PR 1, then PR 2. Note: notes/synthetic-portfolio.md.</notes>
+  <notes>Gated by onboarding 002. The brief marks the SPAARKE-DATA-CLI additions as the extension of an existing component. Work finished 2026-12-22: spaarke-data-cli PR 2 (stacked on PR 1, onboarding 002); merged to its master on 2026-12-23 on the owner&apos;s go (PR 1 as 2775036617, PR 2 as 59119e2342); jest 66 of 66 pass. Open in PR 1 (onboarding code): with some fixture seeds, open design deadlines attach to closed rights (legacyTables.ts:823). Note: notes/synthetic-portfolio.md.
+rework: fix-round-1 task 015</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -39,6 +39,12 @@ class BlobStaging:
         with open(path, "wb") as f:
             f.write(self.download(name))
 
+    def list_blobs(self, prefix):
+        """(name, size) of the blobs under `prefix`, lazily (the listing carries the size, so bounds are checked before any
+        download, and a caller that breaches a bound stops reading further pages)."""
+        for b in self._container.list_blobs(name_starts_with=prefix):
+            yield b.name, b.size
+
     def upload(self, name, data):
         """Deterministic output path: a replay of the same message overwrites, never duplicates (A2 §2.2)."""
         self._container.get_blob_client(name).upload_blob(data, overwrite=True)

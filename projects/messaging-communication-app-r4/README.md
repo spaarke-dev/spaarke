@@ -4,7 +4,15 @@
 
 **Quick links**: [plan.md](plan.md) · [tasks/TASK-INDEX.md](tasks/TASK-INDEX.md) · [spec.md](spec.md) · [design.md](design.md) · [CLAUDE.md](CLAUDE.md)
 
-**Status**: in progress. 12 of 18 tasks done; tasks 001–005, 010–013, 020, 021 merged in PR #4010 (2026-12-10); 022 (native Message sender) in PR #4100. Next: 023/024/025, 030/031, 090. Epic #431 (EMAIL & MESSAGING).
+| | |
+|---|---|
+| **Status** | Complete and merged; dev check and archive pending |
+| **Phase** | Complete |
+| **Progress** | 100% of the build work; task 090 closes with the merge and the archive |
+| **Last Updated** | 2026-12-23 |
+| **Completed Date** | 2026-12-23 |
+
+Epic #431 (EMAIL & MESSAGING). The close-out fixes are on `work/messaging-communication-app-r4` until its pull request merges; open defects are in [notes/defer-issues.md](notes/defer-issues.md).
 
 ## Overview
 
@@ -41,11 +49,16 @@ channel, Teams, SMS (messages-enhancements-r1); migrating historical ACS ids.
 
 ## Graduation Criteria
 
-- [ ] A user attaches a local file and an existing document to a message in each of the three hosts; a recipient opens both.
-- [ ] #3881 closed: no named attachment is dropped without the response saying so (seam tests).
-- [ ] A Direct-thread non-participant and a contact cannot open a message attachment; a record-thread reader can (access tests, uac-r2 review).
-- [ ] A Resolved message's attachments appear on its record's documents (with #3880).
-- [ ] png, jpeg, gif, xlsx, pptx attach in email and message compose; SprkChat unchanged; list-equality test green.
-- [ ] Messages send with no ACS configured; no `Azure.Communication` reference remains; publish size decreases.
-- [ ] Dev ACS resource deleted with the owner's go; Messages still work on dev.
-- [ ] ADR-046 amended (concise + full); build, unit tests and ArchTests green.
+- [x] A user attaches a local file and an existing document to a message in each of the three hosts; a recipient opens both. — Dev UAT 2026-12-21/22 ([task-030-uat.md](notes/task-030-uat.md)). The sender opened them live; the recipient's access was checked with `RetrievePrincipalAccess`, not by signing in as them.
+- [x] #3881 closed: no named attachment is dropped without the response saying so (seam tests). — `CommunicationServiceMessageAttachmentSendTests`.
+- [x] A Direct-thread non-participant and a contact cannot open a message attachment; a record-thread reader can (access tests, uac-r2 review). — `MessageAttachmentAccessTests`; dev checks in task-030-uat.md. The contact case is by contract and test, not live.
+- [x] A Resolved message's attachments appear on its record's documents (with #3880). — Dev, matter MAT-000032.
+- [x] png, jpeg, gif, xlsx, pptx attach in email and message compose; SprkChat unchanged; list-equality test green.
+- [x] Messages send with no ACS configured; no `Azure.Communication` reference remains; publish size decreases. — -0.67 MB (task 023).
+- [x] Dev ACS resource deleted with the owner's go; Messages still work on dev. — 2026-12-13 ([task-031-notes.md](notes/task-031-notes.md)).
+- [x] ADR-046 amended (concise + full); build, unit tests and ArchTests green.
+
+## Changelog
+
+- 2026-12-23 — Closed. Attachments work in all three hosts, ACS is removed, and the close-out review fixed #4501 and #4502.
+- 2026-12-07 — Started.

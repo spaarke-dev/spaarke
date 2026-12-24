@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Spaarke.Rules.Bundles;
 using Spaarke.Rules.Canonical;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Dataverse;

@@ -87,6 +87,7 @@ public partial class RouteAuthorizationGuardTests
         ("MatterSummary", McpToolsMatterSummary),
         ("Finance", McpToolsFinance),
         ("Email", McpToolsEmail),
+        ("Agreements", McpToolsAgreements),
         ("Rules", McpToolsRules), // spaarke-rules-engine-r1 task 604
     ];
 

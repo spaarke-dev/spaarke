@@ -49,7 +49,8 @@ Measured 2026-12-22 on an AMD Ryzen 9 9950X (16 cores), 61.7 GB RAM, Windows 11,
 |---|---|---|
 | (a) ≥ 1,000 single-asset evaluations/s per core, busiest key (573 candidates) | One Action, 573 candidates (scaled): about 6,000–7,000/s. Real busiest key (165): 26,000/s. Index lookup path: about 133,000/s | **Pass** for the evaluator. If "asset" means every one of the key's 129 Action types at once, which does not happen, the scaled key gives 285–332/s (fail) |
 | (a) as the BFF calls it today | `ActionPlanEvaluator` passes the whole release: 2,782/s at 1,491 rules, **173/s at 5,000 (scaled)**, 25/s at 17,213 (scaled) | **Fail at scale.** Defect filed as #4435: `CompiledRuleIndex.RulesFor` is never used |
-| (b) preview compute p95 ≤ 10 ms | Real busiest key 66 µs; 573 candidates 270 µs; production path 0.56 ms (1,491 rules), 7.7 ms (5,000), 89 ms (17,213) | **Pass** up to 5,000 rules; fails beyond until #4435 is fixed |
+| (a) after #4435 (piece 414a, 2026-12-23) | The hosts pass `CompiledRuleIndex.RulesForAction`: **24,849/s at 5,000 (scaled)**, 86,447/s at 1,491, 6,966/s at 17,213 (scaled). The same run with every rule: 338/s, 3,582/s and 36/s (the PC was shared, so compare within the run) | **Pass** |
+| (b) preview compute p95 ≤ 10 ms | Real busiest key 66 µs; 573 candidates 270 µs; production path 0.56 ms (1,491 rules), 7.7 ms (5,000), 89 ms (17,213) | **Pass** up to 5,000 rules; failed beyond until #4435 was fixed. After: p95 0.10 ms (5,000) and 0.27 ms (17,213) |
 | (c) compiled index ≤ 200 MB | Retained 10.6 MB (real), 21.2 MB (5,000), 57.6 MB (71,729 entries); about 3 KB per rule | **Pass** |
 
 Other findings:
@@ -156,7 +157,7 @@ Two runs, "all US patent rules" changed in two ways (every rule shifted by a day
 
 ## 3. D-DK-19 decision (owner, 2026-12-23)
 
-**Decision: docket build and impact preview run in a separate Container Apps Job, outside the BFF.** The BFF starts a run and shows its results. The first choice is to extend the onboarding project's import job (`Sprk.Onboarding.Job`, approved as D-ON-05) rather than add a deployable.
+**Decision: docket build and impact preview run in a separate Container Apps Job, outside the BFF.** The BFF starts a run and shows its results. It is the rules engine's **own job**, not an extension of the onboarding project's import job (owner, 2026-12-23, after the onboarding session advised against extending: that job exists only during a migration, is started by an operator for an import batch, and can write records). Plan, in review: `rules-job-replan.md`.
 
 **This replaces the first proposal** (2026-12-22), which kept both in the BFF as chunked ADR-004 jobs. On the prototype figures it would probably meet the time targets, but it had not looked at the customer server size. The owner asked whether users would notice a large run. They probably would:
 
@@ -169,7 +170,7 @@ Two runs, "all US patent rules" changed in two ways (every rule shifted by a day
 
 BFF CPU and memory under this load were **not measured**. The decision rests on the server size and the figures above, not on an observed slowdown. Design §15.1 Step 5 expected a measured breach before choosing a separate host; the owner chose it without one.
 
-**ADR-052 signals.** For a separate host: bursty, heavy work (F2) and isolation from interactive traffic (F4). Against it: the work needs BFF domain code (B2), and a host is one more thing to deploy per customer stamp. Sharing the onboarding job reduces the second cost. Durable Task is not needed: a run is one checkpointed job, as onboarding decided for the import. The job must not reference `Sprk.Bff.Api`; it uses `Spaarke.Rules` and the bulk write entry in `Spaarke.Dataverse`.
+**ADR-052 signals.** For a separate host: bursty, heavy work (F2) and isolation from interactive traffic (F4). Against it: the work needs BFF domain code (B2), and a host is one more thing to deploy per customer stamp. The owner accepted that cost. Durable Task is not needed: a run is one checkpointed job, as onboarding decided for the import. The job must not reference `Sprk.Bff.Api`; it uses `Spaarke.Rules` and the bulk write entry in `Spaarke.Dataverse`.
 
 **What a separate job does not fix**
 - It still writes to the customer's live Dataverse. Writes need a rate limit, and large ones belong outside working hours.
@@ -184,7 +185,6 @@ BFF CPU and memory under this load were **not measured**. The decision rests on 
 **Staging in a second Dataverse environment** (owner's question). Microsoft's environment copy replaces the whole target and cannot target a production environment, although a sandbox can be promoted to production afterwards ([copy an environment](https://learn.microsoft.com/en-us/power-platform/admin/copy-environment)). So it can serve a customer who is not live yet, or a rehearsal. It cannot add records to a live customer; moving them one by one means the same writes to live.
 
 **Still open**
-- Whether the onboarding job can be extended (onboarding project).
 - The job's identity for this work, with security sign-off (D-DK-22, ADR-028). Onboarding's migration role is meant to be removable after cutover, but impact previews continue after it.
 - Which BFF code, such as record ownership, must move to shared libraries.
 - Where impact preview stores its per-right result rows (owner and uac-r2). Task 414 stays blocked on this.

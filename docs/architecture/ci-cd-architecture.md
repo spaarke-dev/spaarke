@@ -72,7 +72,7 @@ The key design decision is separating the PR gate from deployment and from provi
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
-| **nightly-health** | `nightly-health.yml` | Daily (06:00 UTC), manual dispatch | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation (ADR-038: observation only, never a gate), Trivy filesystem scan, dependency audit, Graph app-role parity; aggregates into a rolling GitHub issue |
+| **nightly-health** | `nightly-health.yml` | Daily (09:40 UTC), manual dispatch | Flake hunt, bundle-size drift, vuln scan, full integration suite, coverage observation (ADR-038: observation only, never a gate), Trivy filesystem scan, dependency audit, Graph app-role parity; aggregates into a rolling GitHub issue |
 | **report-workflow-health** | `report-workflow-health.yml` | Weekly (Monday 9 AM UTC), manual dispatch | Rolling 7-day per-workflow success-rate report across every `.github/workflows/*.yml`; creates/updates a tracking issue |
 | **ADR Architecture Audit** | `adr-audit.yml` | Weekly (Monday 9 AM UTC), manual dispatch | Runs `Spaarke.ArchTests` NetArchTest suite; groups violations by ADR; creates/updates/closes tracking issue |
 
@@ -174,7 +174,7 @@ Iterates every `.github/workflows/*.yml`, queries each workflow's 7-day run hist
 | Slot-swap for API deployment | Staging slot + swap | Zero-downtime; instant rollback by re-swapping | -- |
 | OIDC for Azure auth | Federated credentials, no stored secrets | More secure; no secret rotation needed | -- |
 | ADR tests non-blocking | PR comment, not merge blocker | Avoid blocking velocity while building awareness | -- |
-| Nightly health checks | Separate from CI; `nightly-health.yml` runs daily 06:00 UTC | Deeper analysis without slowing PRs | -- |
+| Nightly health checks | Separate from CI; `nightly-health.yml` runs daily 09:40 UTC | Deeper analysis without slowing PRs | -- |
 | Rolling GitHub issues | Single issue updated nightly, separate weekly | Prevents issue sprawl; trend visibility | -- |
 | Matrix build (Debug + Release) | Both configs tested in CI | Catches config-specific issues (e.g., conditional compilation) | -- |
 

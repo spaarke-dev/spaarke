@@ -1,3 +1,4 @@
+using Spaarke.Rules.Bundles;
 namespace Sprk.Bff.Api.Services.Rules.Store;
 
 /// <summary>What a handler is told when a rules release has been imported and applied (or was already applied and is imported again).</summary>

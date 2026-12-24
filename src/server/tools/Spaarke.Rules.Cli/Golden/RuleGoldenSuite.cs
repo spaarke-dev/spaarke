@@ -51,6 +51,7 @@ internal static class RuleGoldenSuite
         var failures = new List<CliFinding>();
         var parsed = tree.Rules.Where(r => r.Document is not null).ToList();
         var compiled = parsed.Select(r => CompiledRule.Compile(r.Document!)).ToList();
+        var lookup = ActionRuleLookup.Build(compiled);
         var files = CaseFiles(tree.Root);
         var covered = new HashSet<string>(StringComparer.Ordinal);
         var caseCount = 0;
@@ -58,7 +59,7 @@ internal static class RuleGoldenSuite
         foreach (var file in files)
         {
             var source = ContentTree.Relative(tree.Root, file);
-            caseCount += RunFile(tree, parsed, compiled, file, source, covered, failures);
+            caseCount += RunFile(tree, parsed, compiled, lookup, file, source, covered, failures);
         }
 
         foreach (var rule in parsed.Where(r => !covered.Contains(r.Document!.RuleKey)).OrderBy(r => r.Source, StringComparer.Ordinal))
@@ -90,7 +91,7 @@ internal static class RuleGoldenSuite
             .ToList();
     }
 
-    private static int RunFile(ContentTree tree, List<RuleFile> parsed, List<CompiledRule> compiled, string file, string source, HashSet<string> covered, List<CliFinding> failures)
+    private static int RunFile(ContentTree tree, List<RuleFile> parsed, List<CompiledRule> compiled, ActionRuleLookup lookup, string file, string source, HashSet<string> covered, List<CliFinding> failures)
     {
         JsonObject root;
         try
@@ -153,7 +154,7 @@ internal static class RuleGoldenSuite
                     throw new InvalidDataException("the case key '" + key + "' repeats");
                 }
 
-                if (RunCase(tree, compiled, root, item, ruleKey) is { } problem)
+                if (RunCase(tree, compiled, lookup, root, item, ruleKey) is { } problem)
                 {
                     failures.Add(Failure(source, ruleKey, ruleKey + "/" + key + ": " + problem));
                 }
@@ -170,7 +171,7 @@ internal static class RuleGoldenSuite
     }
 
     /// <summary>Null when the case passes; else why not.</summary>
-    private static string? RunCase(ContentTree tree, List<CompiledRule> compiled, JsonObject file, JsonObject item, string ruleKey)
+    private static string? RunCase(ContentTree tree, List<CompiledRule> compiled, ActionRuleLookup lookup, JsonObject file, JsonObject item, string ruleKey)
     {
         if (item["source"] is not JsonValue sourceNode || sourceNode.GetValueKind() != JsonValueKind.String || sourceNode.GetValue<string>().Trim().Length == 0)
         {
@@ -207,6 +208,11 @@ internal static class RuleGoldenSuite
             if (!PlanJson.Canonical(plan).AsSpan().SequenceEqual(PlanJson.Canonical(Evaluator.Evaluate(context))))
             {
                 return "two evaluations of the same inputs gave different plans.";
+            }
+
+            if (RuleSelectionCheck.Problem(plan, context, lookup) is { } selection)
+            {
+                return selection;
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

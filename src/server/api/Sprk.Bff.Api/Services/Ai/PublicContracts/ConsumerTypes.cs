@@ -511,6 +511,38 @@ public static class ConsumerTypes
     public const string ComposeRewriteInstruction = "compose-rewrite-instruction";
 
     /// <summary>
+    /// App-only edit plan against the signed-in caller's compiled positions for one side (Action <c>agreement-position-plan</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; specialist-legal-agents-contracts-r2 task 010, FR-02). Reached only through
+    /// <see cref="IAgreementAi.BuildPositionPlanAsync"/> (never chat/loop-projected: the Binding carries no tool description). The sibling of
+    /// <see cref="AgreementEditPlan"/>, whose Action is untouched; the model tier is the profile's, passed on every run (FR-03).
+    /// </summary>
+    public const string AgreementPositionPlan = "agreement-position-plan";
+
+    /// <summary>
+    /// App-only summary of the substantive changes of a counterparty's markup against the signed-in caller's compiled positions for one side (Action
+    /// <c>agreement-redline-summary</c>, Binding row in <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; specialist-legal-agents-contracts-r2 task 021,
+    /// FR-18). Reached only through <see cref="IAgreementAi.SummarizeRedlineAsync"/> (never chat/loop-projected: the Binding carries no tool description). The
+    /// model tier is the profile's, passed on every run (FR-03).
+    /// </summary>
+    public const string AgreementRedlineSummary = "agreement-redline-summary";
+
+    /// <summary>
+    /// App-only extraction of key terms from one agreement's text into a table of cells, one per requested column (Action <c>agreement-key-terms</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; specialist-legal-agents-contracts-r2 task 022, FR-19). Reached only through
+    /// <see cref="IAgreementAi.ExtractKeyTermsAsync"/> (never chat/loop-projected: the Binding carries no tool description). The model tier is the caller's, passed on
+    /// every run (FR-03); the facade verifies every quote against the agreement text before a cell is returned.
+    /// </summary>
+    public const string AgreementKeyTerms = "agreement-key-terms";
+
+    /// <summary>
+    /// App-only extraction of the obligations and deadlines one agreement states, as proposals each with a verified quote (Action <c>agreement-obligations</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; specialist-legal-agents-contracts-r2 task 023 part A, FR-20). Reached only through
+    /// <see cref="IAgreementAi.ExtractObligationsAsync"/> (never chat/loop-projected: the Binding carries no tool description). The model tier is the caller's, passed on
+    /// every run (FR-03); the facade drops every proposal whose quote is not in the agreement text. It proposes only: nothing is stored or created.
+    /// </summary>
+    public const string AgreementObligations = "agreement-obligations";
+
+    /// <summary>
     /// Read-only list of all consumer-type constants. Intended for startup
     /// health-log diffing against Dataverse (chat-routing-redesign-r1 task
     /// 028e exit gate).
@@ -555,6 +587,10 @@ public static class ConsumerTypes
         IntakeHarness,
         AgreementEditPlan,
         AgreementEditReplan,
+        AgreementPositionPlan,
+        AgreementRedlineSummary,
+        AgreementKeyTerms,
+        AgreementObligations,
         ListTasks,
         CreateTodo,
         CreateProject,
