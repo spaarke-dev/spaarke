@@ -38,7 +38,7 @@ Panel rollback: see the deploy log.
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
-| PCF | 24 controls, own versions; newest CommunicationTimeline 1.0.14 and CommunicationTimelineRegarding 1.0.12 (`45996df8f8`, 15:49Z; browser check asked of the quality-alert session), CommunicationConversationPanel 1.18.19 (`31c3b40c7d`) and CommunicationMessageActions 1.0.14 (`b6e96807ac`) | Previous solution version |
+| PCF | 24 controls, own versions; newest CommunicationTimeline 1.0.14 and CommunicationTimelineRegarding 1.0.12 (`45996df8f8`, 15:49Z; browser check waits for the owner's sign-in), CommunicationConversationPanel 1.18.19 (`31c3b40c7d`) and CommunicationMessageActions 1.0.14 (`b6e96807ac`) | Previous solution version |
 
 ## Build 100: conditions still running
 
@@ -103,7 +103,8 @@ The owner answers in the session that asked. Test data on dev: PR #4610 (root `C
 7. word-add-in: time one test save and one Change on Acme?
 8. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 9. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
-10. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later").
+10. quality-alert session (`local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`): sign in to dev in its browser pane, or do the timeline check: open a Message form, the timeline loads and shows 1.0.14 / 1.0.12, switch threads mid-load. Messaging's archive waits for it.
+11. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later").
 
 Nudged ~15:56Z, once: word-add-in (merge #4608), the parent session (merge #4610).
 Working or nothing to do: uac-r2, ip-module, data-onboarding (#4614), provisioning (release PR being built), rules-engine, rre-414 (waits for IP's data source and tables), mutation-gaps (#4612, unit tests queued, then uac-r2), ebilling (waits for #4610), ontology, contracts-r2, ai-consolidation. rre-408b: the owner said leave it; do not raise 408b-2 again.
