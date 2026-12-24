@@ -18,7 +18,7 @@
 
   <prompt>Add the scheduled runner health check (on a hosted runner), the manual canary workflow, Azure Monitor alerts for the runner VMs, a cost budget for the runner resource group, and the daily check for a production deploy window left open.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in GitHub Actions scheduled workflows, the GitHub REST API and Azure Monitor alert rules in Bicep.</role>
-  <goal>runner-health.yml reports runner state, queue time and repository visibility every 15 minutes through quality-alert; runner-canary.yml runs one job per label and prints tool versions; the runner stack carries disk, heartbeat and budget alerts; a daily job reports a deploy-identity role assignment older than 2 hours.</goal>
+  <goal>runner-health.yml reports runner state, queue time and repository visibility every 15 minutes through quality-alert; runner-canary.yml runs one job per label and prints tool versions; the runner stack carries heartbeat and budget alerts and runner-disk.yml covers disk; a daily job reports a deploy-identity role assignment older than 2 hours.</goal>
 
   <context>
     <background>A dead or dirty runner must be noticed before PRs stop getting verdicts, and a runner must never serve a public repository. Spec FR-17, design section 6.5.</background>
@@ -43,8 +43,9 @@
     <constraint source="project">Checks and thresholds: a registered runner offline in two consecutive checks; repository visibility `public` while any runner is registered (alert on the first check); queue time median above 2 minutes or p90 above 10 minutes over the last 24 hours; zero registered runners while CI_SELF_HOSTED is `true`. With no runner registered and the variable not `true`, the check reports ok and stays silent.</constraint>
     <constraint source="project">The open-window check needs Azure read access: it runs in the same workflow on the daily cron only, in a job that signs in with OIDC using a reader identity on the production resource groups. That job keeps a literal hosted runner and is covered by guard rule (b). Creating the reader identity is an owner step; until it exists the job is skipped with a notice, not failed.</constraint>
     <constraint source="project">runner-canary.yml is workflow_dispatch only, with one job on each of the two labels as literals inside a workflow that is on the guard's allow-list for this purpose, printing dotnet --info, node --version, pwsh version, free disk, the slot user and `sudo -n true` failing.</constraint>
-    <constraint source="project">Alerts in Bicep: OS and data disk used above 85%; VM heartbeat missing for 10 minutes; a Cost Management budget on the resource group with notifications at 80% and 100% to the address in the existing CRITICAL_ALERTS_EMAIL convention, passed as a parameter. The budget amount is a parameter with no default.</constraint>
+    <constraint source="project">OS and data disk used above 85% is reported by an hourly job on the runner (runner-disk.yml) that runner-health.yml reads; not by an Azure alert, which needs a VM identity (NFR-04; amended 2026-12-23, notes/decisions.md). Alerts in Bicep: VM heartbeat missing for 10 minutes; a Cost Management budget on the resource group with notifications at 80% and 100% to the address in the existing CRITICAL_ALERTS_EMAIL convention, passed as a parameter. The budget amount is a parameter with no default.</constraint>
     <constraint source="project">This task does not weaken, skip or delete a test or a CI check to make something pass; a failing test is fixed in this task's PR (root CLAUDE.md section 6; spec NFR-01).</constraint>
+    <constraint source="project">The runner application is root-owned and does not update itself (task 031). GitHub stops giving jobs to a runner that is too far behind, normally 30 days after a release, so the health check reports the installed runner version and warns well before that limit.</constraint>
   </constraints>
 
   <knowledge>
@@ -109,8 +110,9 @@
     <criterion testable="true">Negative: with no runner registered and CI_SELF_HOSTED unset, every check reports `ok` and no issue is opened (this is the state on master when this task merges).</criterion>
     <criterion testable="true">Negative: a GitHub API error makes the workflow fail visibly; it does not report `ok`.</criterion>
     <criterion testable="true">runner-health.yml and the window-check job use literal hosted runners and pass guard rule (b).</criterion>
-    <criterion testable="true">The compiled stack contains the disk, heartbeat and budget alerts; the budget amount has no default.</criterion>
+    <criterion testable="true">The compiled stack contains the heartbeat and budget alerts; the budget amount has no default. runner-health reports a disk above 85%, and a failed, missing or stale runner-disk result, as failing (tests).</criterion>
     <criterion testable="true">actionlint, Pester tests and all ArchTests pass. Test scope: each threshold, the silent case and the API-error case.</criterion>
+    <criterion testable="true">A runner version older than the newest release by more than 14 days raises the alert; a current version does not (both covered by a test with fake API data).</criterion>
   </acceptance-criteria>
 
   <notes>A 15-minute cron on a hosted runner is about 96 runs a day at well under a minute each: about 1,500 hosted minutes a month, inside or near the Pro allowance. Scheduled workflows can start late by several minutes; thresholds use two consecutive checks for that reason.</notes>
