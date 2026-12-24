@@ -45,7 +45,10 @@ Panel rollback: see the deploy log.
 | mcp-r3, ebilling, rre-414 (their own merges); provisioning (standing) | OK |
 | contracts-r2 | OK once CI is complete with a real unit-test pass; no deploy during the owner's NDA test; expects 39 MCP tools afterwards (31 + 8, its own count) |
 | rules-engine (whole project), data-onboarding | OK once CI is green; rules switches unchanged |
-| uac-r2 (access review), intake, word-add-in, messaging, ontology, ai-consolidation, field-mapping | waiting |
+| uac-r2 (access review) | AGREE at the exact SHA, once Router says "pass". **Condition:** the published DLL holds `Sprk.Bff.Api.Widgets.record-card.html` and `Sprk.Bff.Api.Widgets.record-create.html` (the build script checks all 7) |
+| intake, word-add-in, messaging, ontology, ai-consolidation, field-mapping | waiting |
+
+**Watch for:** uac-r2: MCP 4xx/5xx and saves with an unknown outcome, refused share codes, finance routes, start-up, switched-off jobs. After the new Console: one matter and one project created, linked, and the project filed under the matter (ask mcp-r3).
 
 **Then the page with #4583** `033884f14d`: only after ebilling has checked build 99 with the first page.
 

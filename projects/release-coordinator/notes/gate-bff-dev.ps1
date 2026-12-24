@@ -23,6 +23,8 @@ $queries = [ordered]@{
   'engine dispatch errors' = "traces | where $win and severityLevel >= 2 | where tostring(customDimensions.CategoryName) has_any ('Intake','Engine') | summarize n=count(), sample=take_any(substring(message,0,180)) by tostring(customDimensions.CategoryName) | take 10"
   'filing and saves'       = "requests | where $win and name has 'office' | join kind=leftouter (dependencies | where $win | summarize calls=count() by operation_Id) on operation_Id | summarize n=count(), avgCalls=round(avg(calls)), avgSeconds=round(avg(duration)/1000,1) by name, resultCode | order by n desc | take 15"
   'finance, family, rules' = "requests | where $win | where name has_any ('api/finance','family','api/rules') | summarize n=count() by name, resultCode | order by n desc | take 40"
+  'mcp and record links'   = "requests | where $win | where name has '/mcp/' or name has 'child-records' | summarize n=count(), p95ms=round(percentile(duration,95),0) by name, resultCode | order by n desc | take 30"
+  'unknown outcomes'       = "traces | where $win | where message has_any ('_unknown','outcome unknown','outcome is unknown') | summarize n=count(), sample=take_any(substring(message,0,160)) by severityLevel | take 10"
   'rate card messages'     = "traces | where $win and severityLevel >= 2 and message startswith 'Rate card' | summarize n=count(), firstAt=min(timestamp), sample=take_any(substring(message,0,160)) by severityLevel | take 10"
   'failed dependencies'    = "dependencies | where $win | where success == false | summarize n=count() by target, resultCode | order by n desc | take 20"
 }
