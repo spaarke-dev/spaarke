@@ -119,6 +119,15 @@ It wins over 0a and 0b where they differ.
 
 **ip-module-r1 (2026-12-24, design agreed there, not built):** Repair gets one more rule, for `sprk_ipright` only. A column its family once filled and a person emptied is not filled again (`sprk_familyvalues`). It reaches the shared member through Repair's "also never fill" map, per row, with its own reason. Verify (061) counts such a column as reported, not missing. Whether an import writes the `sprk_familyvalues` entries is open: settle it with 4f or 070. Tell ip-module-r1 when PR 1 is merged.
 
+## 0e. Conditions for PR 3 (field-mapping-r1, 2026-12-24, with its AGREE on PR #4630 at 8eeadec4b8)
+
+Both before any load runs. `FieldMappingFromFilingParentJudgment.Apply` drops two things `PlanFill` returns:
+
+1. **`SecuredCopies`**: carry it in `FilingParentFill`, and have the load report each value copied from a field-secured column by rule, source column and target column, never the value (Repair logs the same).
+2. **`AccessModelColumns`**: a rule that reads an access-model column gets its own reason in `Targets`, or the list is carried, so a report can name the rule (Repair warns).
+
+Lookups by alternate key: a create cannot carry one today. If a caller ever does, the fix belongs in the shared `SnapshotSuppliedColumns` and `HoldsValue`; tell field-mapping-r1 when PR 3 needs it.
+
 ## 0d. field-mapping-r1's points for PR 2 (2026-12-24, with its AGREE on PR 4614 at 489c536e1e)
 
 The shared member is named `FilingParentMapping.PlanFill` in the code; this design's `Map` means it.
