@@ -25,7 +25,7 @@
 
 ## Open reviews and waits
 
-- **ebilling #4506** (ISS-083): AGREE at `2ebfab18fc`; still open at that head on 2026-12-24. Re-review only if the head changes. Waits for
+- **ebilling #4506** (ISS-083): AGREE at `af350909bf` on 2026-12-24 (clean merge of master `35ec5014ab`), if its CI is green. Re-review only if the head changes. Waits for
   uac-r2 and the owner's go.
 - **ebilling #4470**: the Billing Administrator role step is in uac-r2's session, on the owner's go.
 - **IP module writer profile**: agreed in design; #4551 is merged and we have not checked it against our conditions: Read and Update, no
