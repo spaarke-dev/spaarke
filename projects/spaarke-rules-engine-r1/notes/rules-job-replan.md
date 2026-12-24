@@ -1,6 +1,6 @@
 # Rules engine job: re-plan of tasks 414, 415 and 416
 
-> Status: **uac-r2 agrees** (design review, 90b50925d5, 2026-12-23, with one change, made here). **The owner approved** the job, its identity, the store and the write cap on 2026-12-23, and added a preview for restricted rights (§5, piece 414f), which uac-r2 has not reviewed yet.
+> Status: **uac-r2 agrees** (design review, 90b50925d5, 2026-12-23, with one change, made here). **The owner approved** the job, its identity, the store and the write cap on 2026-12-23, and added a preview for restricted rights (§5, piece 414f), whose design uac-r2 agreed on 2026-12-24.
 > Decided by the owner (2026-12-23): docket build and impact preview run outside the BFF (D-DK-19), in **the rules engine's own job**, not an extension of the onboarding import job.
 
 ## 1. Shape
@@ -31,6 +31,7 @@ One Container Apps Job per customer stamp, `Sprk.Rules.Job`, does the heavy read
 | Start and stop | Only through BFF routes with the rules administrator check. The job accepts a message only if the BFF's staged run manifest exists and matches it. Stop is a marker the BFF writes and the job checks between chunks |
 | Result rows | §3 |
 | #4435, #4471 | Still preconditions: #4435 before the job evaluates at volume, #4471 before any docket build is applied |
+| Who writes the run row | Only the BFF application user, from the create to the last change, on nobody's behalf. The create sets `sprk_createdbyperson` from the signed-in caller, never from the request, except a restricted run (414f), which nobody asks for: its create leaves the column empty, and no later update fills it. The job never writes the row. A settings apply refuses a preview that breaks this (PR 4592). Accepted limit: deleting a row that a preview points to may change its `modifiedby`; the preview must then be run again |
 
 ## 3. Where results are stored
 
@@ -88,12 +89,12 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 
 | Piece | What | Waits for |
 |---|---|---|
-| 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there. **Built 2026-12-23.** `RulesFor` (office, IP type, Action type) is replaced by `RulesForAction` (Action type, open blocks): a rule outside the office or IP type can still add a diagnostic, and versions of one key can differ in scope or trigger, so the narrower key changes plans. The golden suites and an ArchTest hold it | Nothing. One uac-r2 pass |
-| 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. Built, not deployed. **Built 2026-12-23**, choices in §7 | 414a. One uac-r2 pass |
+| 414a | Move the rule index and bundle reader (`CompiledRuleIndex`, `ReleaseBundleContent`) from the BFF into `Spaarke.Rules`, one copy, and fix #4435 there. **Merged 2026-12-23** (PR 4535). `RulesFor` (office, IP type, Action type) is replaced by `RulesForAction` (Action type, open blocks): a rule outside the office or IP type can still add a diagnostic, and versions of one key can differ in scope or trigger, so the narrower key changes plans. The golden suites and an ArchTest hold it | Nothing. One uac-r2 pass |
+| 414b | Job host, image, CI and Bicep (own storage account), with a run that does nothing. **Merged 2026-12-24** (PR 4555), not deployed; choices in §7 | 414a. One uac-r2 pass |
 | 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. Measure it | 414b; a live IP fact source on master. Two passes |
 | 414d | Impact preview: evaluate old and new, compare, write files, resume after a kill | 414c |
 | 414e | BFF routes: start, stop, status, and the per-reader report. A run that sends no completion (its message was dead-lettered) must end by a time limit, as intake's does; the correlation id must be set and match the job's `SafeId` rule | 414d. Two passes |
-| 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code | 414e. Before go-live. Two passes |
+| 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code: [`task-414f-restricted-preview-design.md`](task-414f-restricted-preview-design.md), agreed by uac-r2; owner's decisions 2026-12-24 | 414e. Before go-live. Two passes |
 | 415 | Docket build, evaluation half, as a second run type | 414c; onboarding 040, 056 and 063 on master. Two passes |
 | 416 | Reconciliation, approval and the capped apply in the BFF | 415, 417; 405n on master; onboarding 014, 015 and 016 on master; ADR-002 WP-7 amendment; #4471. Two passes |
 | New deploy task | Deploy the job to DEV, after the conditions in §8. Task 707 covers only the BFF | 414e; owner's go through uac-r2 |
