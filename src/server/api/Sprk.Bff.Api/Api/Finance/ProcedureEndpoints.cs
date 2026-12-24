@@ -309,7 +309,27 @@ public static class ProcedureEndpoints
         }
 
         return Results.Ok(await WithCallerPermissionsAsync(
-            outcome.Value with { Versions = versions }, procedureId, files, ruleSets, authorization, http, logger, ct));
+            await WithReadableRateCardsAsync(outcome.Value with { Versions = versions }, http), procedureId, files, ruleSets, authorization, http, logger, ct));
+    }
+
+    /// <summary>
+    /// ISS-083 (uac-r2): <paramref name="view"/> with only the rate cards the caller may Read, saying whether any was left out. When that could
+    /// not be told, no card is listed (null, as when they could not be read).
+    /// </summary>
+    private static async Task<ProcedureView> WithReadableRateCardsAsync(ProcedureView view, HttpContext http)
+    {
+        var ids = view.Versions.SelectMany(v => v.RateCards ?? []).Select(c => c.Id).ToArray();
+        if (view.Versions.All(v => v.RateCards is null))
+        {
+            return view;
+        }
+
+        var readable = await RateCardImportEndpoints.ReadableCardsAsync(http, ids);
+        return view with
+        {
+            RateCardsHidden = readable is null ? null : ids.Any(id => !readable.Contains(id)),
+            Versions = view.Versions.Select(v => v with { RateCards = readable is null ? null : v.RateCards?.Where(c => readable.Contains(c.Id)).ToArray() }).ToArray(),
+        };
     }
 
     /// <summary>The write flags of a Procedure, by the name of the route each stands for (<c>WithName</c>); the guard test holds this table
@@ -362,7 +382,10 @@ public static class ProcedureEndpoints
             var publish = Declared(BillingAdminAuthorization.PublishProcedureVersion(context));
             var retire = Declared(BillingAdminAuthorization.RetireProcedure(context));
             var draft = Declared(BillingAdminAuthorization.DraftProcedureVersion(context));
-            var all = new[] { write, addVersion, publish, retire, draft };
+            var isRateCard = view.Type == nameof(ProcedureType.RateCard);
+            var importCards = isRateCard ? Declared(RateCardImportEndpoints.ResolveImportTargets(context)) : null;
+            var manageCards = isRateCard ? Declared(RateCardImportEndpoints.ResolveManageTargets(context)) : null;
+            var all = new[] { write, addVersion, publish, retire, draft, importCards, manageCards };
 
             var filterLogger = http.RequestServices.GetService<ILogger<FinanceAuthorizationFilter>>();
             var verdicts = new Dictionary<FinanceAuthorizationCheck, FinanceCheckVerdict>();
@@ -419,7 +442,9 @@ public static class ProcedureEndpoints
                 Versions = versions,
                 Permissions = new ProcedurePermissions(
                     CanEdit: Holds(write), CanChangeVersion: Holds(write), CanRetireVersion: Holds(write), CanAddVersion: Holds(addVersion),
-                    CanPublish: Holds(publish), CanRetire: Holds(retire)),
+                    CanPublish: Holds(publish), CanRetire: Holds(retire),
+                    // The card routes ask their table privileges, then Write on the Procedure (the declaration "write" starts with).
+                    CanImportRateCards: Holds(write) && Holds(importCards), CanManageRateCards: Holds(write) && Holds(manageCards)),
             };
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -719,7 +744,15 @@ public static class ProcedureEndpoints
                 return DraftingStateUnknown("Whether rules are still being drafted for this Procedure Version could not be checked. Nothing was published; try again shortly.");
             }
 
-            return Map(await service.PublishVersionAsync(procedureId, versionId, body?.EffectiveFrom, ct), http);
+            var published = await service.PublishVersionAsync(procedureId, versionId, body?.EffectiveFrom, ct);
+            if (published.CardDetail is { } fromCards)
+            {
+                return Results.Problem(
+                    statusCode: published.StatusCode, detail: await RateCardImportEndpoints.DetailForAsync(http, published.Detail!, fromCards),
+                    extensions: new Dictionary<string, object?> { ["errorCode"] = published.ErrorCode });
+            }
+
+            return Map(published, http);
         }
         finally
         {

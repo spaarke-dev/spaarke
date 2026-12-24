@@ -16,11 +16,13 @@ import {
   afterWriteFailure,
   failedReloadNotice,
   canCreateProcedure,
+  canImportRates,
   groupPublishErrors,
   readCanCreate,
   overlapLine,
   procedureControls,
   publishResultNotice,
+  rateCardControls,
   retireVersionMessage,
   versionControls,
   type WriteButton,
@@ -101,7 +103,9 @@ describe('each write button follows its own permission flag (owner option A)', (
     const p = procedureControls('byFlags', pv);
     const c = versionControls('byFlags', pv, pv.versions[0], 'none');
     return { edit: p.edit, addVersion: p.addVersion, retire: p.retire, changeDates: c.changeDates, upload: c.upload,
-      startDrafting: c.startDrafting, publish: c.publish, retireVersion: c.retire };
+      startDrafting: c.startDrafting, publish: c.publish, retireVersion: c.retire,
+      importRates: canImportRates('byFlags', pv, pv.versions[0], 'none'),
+      manageRates: rateCardControls('byFlags', pv, pv.versions[0], { id: 'card', name: 'Rates', status: 'Draft', effectiveFrom: null, effectiveTo: null }).remove };
   };
 
   it('each flag false, null or missing hides exactly its own button', () => {
@@ -115,7 +119,9 @@ describe('each write button follows its own permission flag (owner option A)', (
         const after = buttons(withFlag(base, button, value));
         expect([button, value, after[button]]).toEqual([button, value, false]);
         for (const other of Object.keys(before) as WriteButton[]) {
-          if (other !== button) expect([button, other, after[other]]).toEqual([button, other, before[other]]);
+          // Import stores the workbook as the version's document, so it also needs the version's upload flag.
+          const expected = button === 'upload' && other === 'importRates' ? false : before[other];
+          if (other !== button) expect([button, other, after[other]]).toEqual([button, other, expected]);
         }
       }
     }

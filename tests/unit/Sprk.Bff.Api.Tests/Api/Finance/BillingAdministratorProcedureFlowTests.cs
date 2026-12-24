@@ -116,6 +116,316 @@ public sealed class BillingAdministratorProcedureFlowTests
             .Which.GetAttributeValue<OptionSetValue>("statuscode").Value.Should().Be(RateCardImportService.CardDraft);
     }
 
+    [Fact(DisplayName = "ISS-083: with only the shipped grants, a version is refused until its rates are published, a leftover draft does not block it, and the draft can be deleted")]
+    public async Task TheShippedRole_PublishesARateCardVersion_AndDeletesTheLeftoverDraft()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var procedure = host.Store.Row(ProcedureEntity.VersionEntity, version).GetAttributeValue<EntityReference>("sprk_procedure").Id;
+        var publishVersion = $"{Base}/{procedure}/versions/{version}/publish";
+        var body = () => JsonContent.Create(new { effectiveFrom = "2026-01-01" });
+        var leftover = (await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        var wanted = (await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+
+        var refused = await host.SendAsync("POST", publishVersion, body(), HttpStatusCode.Conflict);
+        refused["errorCode"]!.GetValue<string>().Should().Be("procedure.rates_missing");
+
+        await host.SendAsync("POST", $"/api/finance/ratecards/{wanted}/publish", JsonContent.Create(new { }), HttpStatusCode.OK);
+        await host.SendAsync("POST", publishVersion, body(), HttpStatusCode.OK);
+        (await host.SendAsync("DELETE", $"/api/finance/ratecards/{wanted}", null, HttpStatusCode.Conflict))["errorCode"]!.GetValue<string>()
+            .Should().Be("ratecard.not_draft", "published rates are never deleted");
+        await host.DeleteAsync($"/api/finance/ratecards/{leftover}", HttpStatusCode.NoContent);
+
+        host.Store.Rows["sprk_ratecard"].Should().ContainSingle().Which.Id.Should().Be(wanted);
+    }
+
+    [Fact(DisplayName = "ISS-083 must-fire: without Write on the Procedure the draft is not deleted (403)")]
+    public async Task DeleteDraft_WithoutWriteOnTheProcedure_IsRefused()
+    {
+        await using var host = await Host.StartAsync();
+        var card = (await host.SendAsync("POST", ImportUrl(await host.RateCardVersionAsync()), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        host.Role.WithoutBillingAdministratorRecordRights = true;
+
+        await host.DeleteAsync($"/api/finance/ratecards/{card}", HttpStatusCode.Forbidden);
+
+        host.Store.Rows["sprk_ratecard"].Should().ContainSingle().Which.Id.Should().Be(card);
+    }
+
+    [Theory(DisplayName = "ISS-083 must-fire (uac-r2): only a card that says Draft is deleted; a Published one and one without a status are 409 ratecard.not_draft and kept")]
+    [InlineData(RateCardImportService.CardPublished)]
+    [InlineData(null)]
+    public async Task DeleteDraft_NotADraft_IsKept(int? status)
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var card = (await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        host.Store.ConcurrentWrite("sprk_ratecard", card, new() { ["statuscode"] = status is { } s ? new OptionSetValue(s) : null! });
+
+        var refused = await host.SendAsync("DELETE", $"/api/finance/ratecards/{card}", null, HttpStatusCode.Conflict);
+
+        refused["errorCode"]!.GetValue<string>().Should().Be("ratecard.not_draft");
+        host.Store.Rows["sprk_ratecard"].Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "ISS-083 must-fire: a draft that changed after it was read (published meanwhile) is refused 409 ratecard.changed and kept")]
+    public async Task DeleteDraft_ChangedMeanwhile_IsKept()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var card = (await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        var reads = 0;
+        host.Store.AfterQuery = q =>
+        {
+            if (q.EntityName == "sprk_ratecard" && q.ColumnSet.Columns.Contains("versionnumber") && reads++ == 0)
+            {
+                host.Store.ConcurrentWrite("sprk_ratecard", card, new() { ["statuscode"] = new OptionSetValue(RateCardImportService.CardPublished) });
+            }
+        };
+
+        var refused = await host.SendAsync("DELETE", $"/api/finance/ratecards/{card}", null, HttpStatusCode.Conflict);
+
+        refused["errorCode"]!.GetValue<string>().Should().Be("ratecard.changed");
+        host.Store.Rows["sprk_ratecard"].Should().ContainSingle();
+    }
+
+    [Theory(DisplayName = "ISS-083: a second card is published only when billing could still choose one rate")]
+    [InlineData("800", HttpStatusCode.OK)]        // the same amounts
+    [InlineData("900", HttpStatusCode.Conflict)]  // another amount for the same timekeeper and dates
+    public async Task PublishingASecondCard_ThatDisagrees_IsRefused(string approved, HttpStatusCode expected)
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        async Task<Guid> ImportAsync(string rate) => (await host.SendAsync("POST", ImportUrl(version), WorkbookAt(rate), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        await host.SendAsync("POST", $"/api/finance/ratecards/{await ImportAsync("800")}/publish", JsonContent.Create(new { }), HttpStatusCode.OK);
+        var second = await ImportAsync(approved);
+
+        var answer = await host.SendAsync("POST", $"/api/finance/ratecards/{second}/publish", JsonContent.Create(new { }), expected);
+
+        if (expected == HttpStatusCode.Conflict)
+        {
+            answer["errorCode"]!.GetValue<string>().Should().Be("ratecard.conflict");
+            answer["detail"]!.GetValue<string>().Should().Contain("Jane Partner", "the caller may read the cards, so the text names the rate to correct");
+            host.Role.WithoutRateCardRead = true;
+            (await host.SendAsync("POST", $"/api/finance/ratecards/{second}/publish", JsonContent.Create(new { }), expected))["detail"]!.GetValue<string>()
+                .Should().NotContain("Jane Partner", "a caller who may not read them learns nothing from them");
+        }
+
+        host.Store.Row("sprk_ratecard", second).GetAttributeValue<OptionSetValue>("statuscode").Value
+            .Should().Be(expected == HttpStatusCode.OK ? RateCardImportService.CardPublished : RateCardImportService.CardDraft);
+    }
+
+    [Fact(DisplayName = "ISS-083 must-fire (uac-r2): of two overlapping publishes of cards that disagree, only one is Published")]
+    public async Task TwoOverlappingCardPublishes_OnlyOneIsPublished()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        async Task<Guid> ImportAsync(string rate) => (await host.SendAsync("POST", ImportUrl(version), WorkbookAt(rate), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        var (first, second) = (await ImportAsync("800"), await ImportAsync("900"));
+        // The other publish runs whole, right after this one read the version's published rates and found none.
+        host.AfterThePublishedRatesAreRead(() =>
+            host.SendAsync("POST", $"/api/finance/ratecards/{second}/publish", JsonContent.Create(new { }), HttpStatusCode.OK));
+
+        var refused = await host.SendAsync("POST", $"/api/finance/ratecards/{first}/publish", JsonContent.Create(new { }), HttpStatusCode.Conflict);
+
+        refused["errorCode"]!.GetValue<string>().Should().Be("ratecard.changed");
+        host.StatusOfCard(first).Should().Be(RateCardImportService.CardDraft);
+        host.StatusOfCard(second).Should().Be(RateCardImportService.CardPublished);
+    }
+
+    [Fact(DisplayName = "ISS-083 must-fire (uac-r2): a card published while its version is being published stops the version's publish")]
+    public async Task ACardPublishedDuringTheVersionsPublish_StopsIt()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var procedure = host.Store.Row(ProcedureEntity.VersionEntity, version).GetAttributeValue<EntityReference>("sprk_procedure").Id;
+        async Task<Guid> ImportAsync() => (await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        var (first, second) = (await ImportAsync(), await ImportAsync());
+        await host.SendAsync("POST", $"/api/finance/ratecards/{first}/publish", JsonContent.Create(new { }), HttpStatusCode.OK);
+        host.AfterThePublishedRatesAreRead(() =>
+            host.SendAsync("POST", $"/api/finance/ratecards/{second}/publish", JsonContent.Create(new { }), HttpStatusCode.OK));
+
+        await host.SendAsync("POST", $"{Base}/{procedure}/versions/{version}/publish", JsonContent.Create(new { effectiveFrom = "2026-01-01" }), HttpStatusCode.Conflict);
+
+        host.Store.Row(ProcedureEntity.VersionEntity, version).GetAttributeValue<OptionSetValue>(ProcedureEntity.VersionStatusColumn).Value
+            .Should().Be(ProcedureEntity.VersionStatusDraft);
+    }
+
+    [Fact(DisplayName = "ISS-083 must-fire (uac-r2): a caller who may not read rate cards gets none listed, is told so, and a delete answers as for a card that is not there")]
+    public async Task WithoutReadOnTheCards_NoneIsListed_AndTheDeleteIsNotFound()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var procedure = host.Store.Row(ProcedureEntity.VersionEntity, version).GetAttributeValue<EntityReference>("sprk_procedure").Id;
+        var card = (await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+
+        var seen = await host.SendAsync("GET", $"{Base}/{procedure}", null, HttpStatusCode.OK);
+        seen["rateCardsHidden"]!.GetValue<bool>().Should().BeFalse();
+        seen["versions"]![0]!["rateCards"]!.AsArray().Should().ContainSingle().Which!["id"]!.GetValue<Guid>().Should().Be(card);
+
+        host.Role.WithoutRateCardRead = true;
+        var hidden = await host.SendAsync("GET", $"{Base}/{procedure}", null, HttpStatusCode.OK);
+        hidden["rateCardsHidden"]!.GetValue<bool>().Should().BeTrue();
+        hidden["versions"]![0]!["rateCards"]!.AsArray().Should().BeEmpty();
+        var unreadable = await host.SendAsync("DELETE", $"/api/finance/ratecards/{card}", null, HttpStatusCode.NotFound);
+        var missing = await host.SendAsync("DELETE", $"/api/finance/ratecards/{Guid.NewGuid()}", null, HttpStatusCode.NotFound);
+
+        unreadable["errorCode"]!.GetValue<string>().Should().Be("ratecard.not_found");
+        unreadable["detail"]!.GetValue<string>().Should().Be(missing["detail"]!.GetValue<string>());
+        missing["errorCode"]!.GetValue<string>().Should().Be("ratecard.not_found");
+        host.Store.Rows["sprk_ratecard"].Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "#4465 must-fire (uac-r2 F1): while its import runs, a card is not listed, cannot be published and cannot be deleted; afterwards it is whole")]
+    public async Task ACardBeingImported_IsOutOfReach()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var procedure = host.Store.Row(ProcedureEntity.VersionEntity, version).GetAttributeValue<EntityReference>("sprk_procedure").Id;
+        var seenDuring = new List<string>();
+        async Task TryAllAsync(string when)
+        {
+            var card = host.Store.Rows["sprk_ratecard"].Single().Id;
+            var view = await host.SendAsync("GET", $"{Base}/{procedure}", null, HttpStatusCode.OK);
+            view["versions"]![0]!["rateCards"]!.AsArray().Should().BeEmpty(when);
+            await host.SendAsync("POST", $"/api/finance/ratecards/{card}/publish", JsonContent.Create(new { }), HttpStatusCode.Forbidden);
+            await host.SendAsync("DELETE", $"/api/finance/ratecards/{card}", null, HttpStatusCode.NotFound);
+            seenDuring.Add(when);
+        }
+
+        host.Store.BeforeCreate = async entity =>
+        {
+            if (entity.LogicalName == "sprk_ratecardrate" && host.Store.Rows.GetValueOrDefault("sprk_ratecardrate")?.Count == 1)
+            {
+                await TryAllAsync("after the first rate");
+            }
+            else if (entity.LogicalName == StoredFileSchema.Entity)
+            {
+                await TryAllAsync("while the workbook is stored");
+            }
+        };
+
+        var card = (await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+
+        seenDuring.Should().Equal("after the first rate", "while the workbook is stored");
+        host.StatusOfCard(card).Should().Be(RateCardImportService.CardDraft);
+        host.Store.Rows["sprk_ratecardrate"].Should().HaveCount(3);
+        (await host.SendAsync("GET", $"{Base}/{procedure}", null, HttpStatusCode.OK))["versions"]![0]!["rateCards"]!.AsArray().Should().ContainSingle();
+        await host.SendAsync("POST", $"/api/finance/ratecards/{card}/publish", JsonContent.Create(new { }), HttpStatusCode.OK);
+    }
+
+    [Fact(DisplayName = "#4465 must-fire (uac-r2 F2): a conflict between two Published cards does not refuse a card that has no part in it")]
+    public async Task PublishingACard_IsNotRefusedForOthersConflict()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        async Task<Guid> ImportAsync(HttpContent workbook) => (await host.SendAsync("POST", ImportUrl(version), workbook, HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        foreach (var rate in new[] { "800", "900" })
+        {
+            // Published around the check, as a direct edit could.
+            host.Store.ConcurrentWrite("sprk_ratecard", await ImportAsync(WorkbookAt(rate)), new() { ["statuscode"] = new OptionSetValue(RateCardImportService.CardPublished) });
+        }
+
+        var other = await ImportAsync(WorkbookAt("500", "Pat Associate"));
+        await host.SendAsync("POST", $"/api/finance/ratecards/{other}/publish", JsonContent.Create(new { }), HttpStatusCode.OK);
+
+        host.StatusOfCard(other).Should().Be(RateCardImportService.CardPublished);
+    }
+
+    [Fact(DisplayName = "#4465 must-fire (uac-r2): a card whose rates start later is judged from their own first day, and the refusal names that day")]
+    public async Task PublishingACard_ForALaterPeriod_IsJudgedFromItsOwnStart()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        async Task<Guid> ImportAsync(HttpContent workbook) => (await host.SendAsync("POST", ImportUrl(version), workbook, HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        await host.SendAsync("POST", $"/api/finance/ratecards/{await ImportAsync(WorkbookAt("800"))}/publish", JsonContent.Create(new { }), HttpStatusCode.OK);
+        var later = await ImportAsync(WorkbookAt("900", rateFrom: "2026-07-01"));
+
+        var refused = await host.SendAsync("POST", $"/api/finance/ratecards/{later}/publish", JsonContent.Create(new { }), HttpStatusCode.Conflict);
+
+        refused["errorCode"]!.GetValue<string>().Should().Be("ratecard.conflict");
+        refused["detail"]!.GetValue<string>().Should().Contain("2026-07-01");
+        host.StatusOfCard(later).Should().Be(RateCardImportService.CardDraft);
+    }
+
+    [Fact(DisplayName = "#4465 must-fire (uac-r2): cards whose rights cannot be told, and cards that cannot be read, are never shown as cards or as 'none'")]
+    public async Task CardsThatCannotBeTold_AreNotListed_AndNotCalledNone()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var procedure = host.Store.Row(ProcedureEntity.VersionEntity, version).GetAttributeValue<EntityReference>("sprk_procedure").Id;
+        await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created);
+        async Task BothAreUnknownAsync(string why)
+        {
+            var view = await host.SendAsync("GET", $"{Base}/{procedure}", null, HttpStatusCode.OK);
+            view["rateCardsHidden"].Should().BeNull(why);
+            view["versions"]![0]!["rateCards"].Should().BeNull(why);
+        }
+
+        host.Role.RateCardReadHasNoAnswer = true;
+        await BothAreUnknownAsync("the caller's rights could not be asked");
+
+        host.Role.RateCardReadHasNoAnswer = false;
+        host.Store.AfterQuery = q =>
+        {
+            if (q.EntityName == "sprk_ratecard") throw new InvalidOperationException("simulated read failure");
+        };
+        await BothAreUnknownAsync("the cards could not be read");
+    }
+
+    [Theory(DisplayName = "#4465 must-fire (uac-r2): a version refused for conflicting rates names the rate only to a caller who may read the cards")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublishingAVersion_WithConflictingRates_NamesTheRateOnlyToAReader(bool withoutRead)
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var procedure = host.Store.Row(ProcedureEntity.VersionEntity, version).GetAttributeValue<EntityReference>("sprk_procedure").Id;
+        foreach (var rate in new[] { "800", "900" })
+        {
+            var card = (await host.SendAsync("POST", ImportUrl(version), WorkbookAt(rate), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+            host.Store.ConcurrentWrite("sprk_ratecard", card, new() { ["statuscode"] = new OptionSetValue(RateCardImportService.CardPublished) });
+        }
+
+        host.Role.WithoutRateCardRead = withoutRead;
+        var refused = await host.SendAsync("POST", $"{Base}/{procedure}/versions/{version}/publish", JsonContent.Create(new { effectiveFrom = "2026-01-01" }), HttpStatusCode.Conflict);
+
+        refused["errorCode"]!.GetValue<string>().Should().Be("procedure.rates_conflict");
+        refused["detail"]!.GetValue<string>().Contains("Jane Partner", StringComparison.Ordinal).Should().Be(!withoutRead);
+    }
+
+    [Fact(DisplayName = "#4465 must-fire (uac-r2): a draft moved to another version after the check is kept (409 version_changed); a delete with no answer says it may not have happened (500 delete_failed)")]
+    public async Task DeleteDraft_MovedMeanwhile_OrWithoutAnAnswer()
+    {
+        await using var host = await Host.StartAsync();
+        var version = await host.RateCardVersionAsync();
+        var card = (await host.SendAsync("POST", ImportUrl(version), Workbook(), HttpStatusCode.Created))["rateCardId"]!.GetValue<Guid>();
+        host.Store.TransactionOutcomeUnknown = true;
+        (await host.SendAsync("DELETE", $"/api/finance/ratecards/{card}", null, HttpStatusCode.InternalServerError))["errorCode"]!.GetValue<string>()
+            .Should().Be("ratecard.delete_failed");
+        host.Store.TransactionOutcomeUnknown = false;
+
+        host.Store.AfterQuery = q =>
+        {
+            if (q.EntityName == "sprk_ratecard" && q.ColumnSet.Columns is ["sprk_procedureversion"]) // the route's own check has read it
+            {
+                host.Store.AfterQuery = null;
+                host.Store.ConcurrentWrite("sprk_ratecard", card, new() { ["sprk_procedureversion"] = new EntityReference(ProcedureEntity.VersionEntity, Guid.NewGuid()) });
+            }
+        };
+        (await host.SendAsync("DELETE", $"/api/finance/ratecards/{card}", null, HttpStatusCode.Conflict))["errorCode"]!.GetValue<string>()
+            .Should().Be("ratecard.version_changed");
+        host.Store.Rows["sprk_ratecard"].Should().ContainSingle();
+    }
+
+    private static MultipartFormDataContent WorkbookAt(string approved, string timekeeper = "Jane Partner", string rateFrom = "2026-01-01") => new()
+    {
+        {
+            new ByteArrayContent(RateCardImportServiceTests.Workbook(
+                [RateCardImportServiceTests.Tk(timekeeper)], [RateCardImportServiceTests.Rate(timekeeper, null, approved, from: rateFrom)])),
+            "file", "rates.xlsx"
+        },
+    };
+
     private static string ImportUrl(Guid version) => $"/api/finance/ratecards/import?procedureVersionId={version}&name=2027%20rates";
 
     private static MultipartFormDataContent Workbook() => new() { { new ByteArrayContent(RateCardImportServiceTests.ValidWorkbook()), "file", "rates.xlsx" } };
@@ -156,7 +466,26 @@ public sealed class BillingAdministratorProcedureFlowTests
             {
                 Add(_coreUser, grant.GetProperty("table").GetString()!, grant.GetProperty("table").GetString()!, grant);
             }
+
+            if (CoreUserReadsRateCards())
+            {
+                _coreUser["sprk_ratecard"] = AccessRights.Read;
+            }
         }
+
+        /// <summary>Whether the shipped Core User role itself gives Read on rate cards beyond the caller's own rows (the role source, not the grants file).</summary>
+        private static bool CoreUserReadsRateCards()
+        {
+            var path = Path.Combine(Path.GetDirectoryName(RoleFile())!, "..", "src", "dataverse", "solutions", "SpaarkeMaster", "Roles", "Spaarke Core User.xml");
+            return System.Xml.Linq.XDocument.Load(path).Descendants("RolePrivilege")
+                .Any(p => (string?)p.Attribute("name") == "prvReadsprk_ratecard" && (string?)p.Attribute("level") is "Local" or "Deep" or "Global");
+        }
+
+        /// <summary>The caller may read no rate card.</summary>
+        public bool WithoutRateCardRead { get; set; }
+
+        /// <summary>The question whether the caller may read a rate card faults.</summary>
+        public bool RateCardReadHasNoAnswer { get; set; }
 
         /// <summary>The caller keeps the table privileges and Core User's record rights only.</summary>
         public bool WithoutBillingAdministratorRecordRights { get; set; }
@@ -180,8 +509,14 @@ public sealed class BillingAdministratorProcedureFlowTests
                 ProcedureEntity.EntitySet => ProcedureEntity.Entity,
                 ProcedureEntity.VersionEntitySet => ProcedureEntity.VersionEntity,
                 "sprk_rulesets" => "sprk_ruleset",
+                "sprk_ratecards" => "sprk_ratecard",
                 _ => throw new InvalidOperationException($"No shipped grant is mapped for {entitySet}."),
             };
+            if (table == "sprk_ratecard" && WithoutRateCardRead)
+            {
+                return AccessRights.None;
+            }
+
             return _coreUser.GetValueOrDefault(table)
                 | (WithoutBillingAdministratorRecordRights ? AccessRights.None : _administrator.GetValueOrDefault(table));
         }
@@ -203,7 +538,9 @@ public sealed class BillingAdministratorProcedureFlowTests
             throw new InvalidOperationException("No document is asked about here.");
 
         public Task<AccessSnapshot> GetRecordAccessAsync(string userId, string entitySetName, Guid recordId, string? userAccessToken, CancellationToken ct = default) =>
-            Task.FromResult(new AccessSnapshot { UserId = userId, ResourceId = recordId.ToString(), AccessRights = On(entitySetName) });
+            RateCardReadHasNoAnswer && entitySetName == "sprk_ratecards"
+                ? throw new HttpRequestException("simulated: the rights question got no answer")
+                : Task.FromResult(new AccessSnapshot { UserId = userId, ResourceId = recordId.ToString(), AccessRights = On(entitySetName) });
 
         private static string RoleFile()
         {
@@ -332,7 +669,22 @@ public sealed class BillingAdministratorProcedureFlowTests
         public async Task SendGetAsync(string url, HttpStatusCode expected) =>
             (await _client.SendAsync(RateCardImportEndpointsTests.Req("GET", url))).StatusCode.Should().Be(expected);
 
-        public async Task<JsonObject> SendAsync(string method, string url, HttpContent content, HttpStatusCode expected)
+        public int StatusOfCard(Guid card) => Store.Row("sprk_ratecard", card).GetAttributeValue<OptionSetValue>("statuscode").Value;
+
+        /// <summary>Runs <paramref name="other"/> once, right after the next read of a version's published rates.</summary>
+        public void AfterThePublishedRatesAreRead(Func<Task> other) => Store.AfterQuery = q =>
+        {
+            if (q.EntityName == "sprk_ratecardrate" && q.LinkEntities.Count > 0)
+            {
+                Store.AfterQuery = null;
+                Task.Run(other).GetAwaiter().GetResult();
+            }
+        };
+
+        public async Task DeleteAsync(string url, HttpStatusCode expected) =>
+            (await _client.SendAsync(RateCardImportEndpointsTests.Req("DELETE", url))).StatusCode.Should().Be(expected);
+
+        public async Task<JsonObject> SendAsync(string method, string url, HttpContent? content, HttpStatusCode expected)
         {
             var response = await _client.SendAsync(RateCardImportEndpointsTests.Req(method, url, content: content));
             var body = await response.Content.ReadAsStringAsync();
