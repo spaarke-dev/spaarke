@@ -12,8 +12,8 @@
 |-------|-------|
 | **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5), through PR [#4566](https://github.com/spaarke-dev/spaarke/pull/4566) |
 | **Step** | All build tasks are done (001-003, 010-013, 020-030, 040-044). PR open; reviews requested 2026-12-23 (receipt confirmed in all four transcripts). Nothing is deployed. |
-| **Status** | Pushed 2026-12-23 as one head, 34eea58922 (review and CI fixes, both uac-r2 fixes, master merged). Our diff since the first review: `git diff 2ae95ce0c3 8c3ee82de8`. Sent to all four reviewers; answers and CI pending. ArchTests take turns on this PC: start only when no other session runs them (after 30 min, when 12 GB is free). |
-| **Next Action** | Act on CI, uac-r2 and ai-consolidation-r1 (both re-check their diff). HOLD the merge until the release coordinator says #4397 is on master (also covers src/server and ArchTests), then ask the owner for the yes. After the merge, ask the release coordinator for the DEV deploy. |
+| **Status** | PR head 34eea58922: uac-r2, mcp-r2 and ai-consolidation-r1 AGREE; field-mapping-r1 AGREE at c4f21ed40c (comment-only change since). CI pending on that head. Waiting for #4397 to reach master. |
+| **Next Action** | When the release coordinator says #4397 is on master: (1) merge origin/master; `McpToolAuthorization.cs` and `RouteAuthorizationGuardTests.Mcp.cs` conflict: keep BOTH sides' entries in each tool list, drop none, reorder nothing. (2) Run Sprk.Bff.Api.Tests, Spaarke.ArchTests (take turns on this PC: none other running, or after 30 min with 12 GB free), Spe.Integration.Tests and Sprk.Bff.Api.IntegrationTests complete. (3) Push; send uac-r2 the head and how the two conflicts were solved (it checks only that). (4) Merge on clean CI and uac-r2's AGREE on that head, without asking (owner rule 2026-12-23, memory `merge-without-asking`), pinned to the checked head; tell the owner afterwards. (5) Ask the release coordinator for the DEV deploy. |
 
 ### Reviews requested (answer: AGREE or changes, on the head read)
 
