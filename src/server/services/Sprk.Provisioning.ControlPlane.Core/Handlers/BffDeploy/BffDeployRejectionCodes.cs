@@ -229,6 +229,23 @@ public static class BffDeployRejectionCodes
     /// </summary>
     public const string SlotSwapInProgress = "slot-swap-in-progress";
 
+    // ---- the Direct message settings ----
+
+    /// <summary>
+    /// H7b or this build's H7c did not complete in this run, so the unit and team the Direct message settings name are not known
+    /// to be there. Neither setting was written and nothing was deployed (Resumable).
+    /// </summary>
+    public const string DirectMessageSetupIncomplete = "direct-message-setup-incomplete";
+
+    /// <summary>
+    /// The Direct message settings could not be written, or do not read back on both slots. No zip-deploy and no swap
+    /// (RetryableWithCleanup: the merge converges on a retry).
+    /// </summary>
+    public const string DirectMessageSettingsWriteFailed = "direct-message-settings-write-failed";
+
+    /// <summary>The Direct message settings write or read-back threw. No zip-deploy and no swap (RetryableWithCleanup).</summary>
+    public const string DirectMessageSettingsInfraFault = "direct-message-settings-infra-fault";
+
     // ---- smoke-test + rollback failures ----
 
     /// <summary>

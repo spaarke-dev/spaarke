@@ -647,7 +647,8 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         }
 
         // (7e) Customer owner teams (#2429): the two memberless Owner teams H7c set up in the customer's top unit are in the
-        //      declared state (scripts/Set-CustomerOwnerTeams.ps1 -Verify, through H7c's procedure). Read-only.
+        //      declared state (scripts/Set-CustomerOwnerTeams.ps1 -Verify, through H7c's procedure), and so are the Direct message
+        //      unit, team and role and, on both slots, the two BFF settings that name them (H9). Read-only.
         //      Failed -> QuarantineRequired; no verdict -> Resumable.
         CustomerOwnerTeamsVerificationOutcome ownerTeamsOutcome;
         try
@@ -658,6 +659,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                     DataverseUrl: dataverseUrl,
                     BffAppRegId: bffAppRegId,
                     CustomerBusinessUnitId: run.InterStepState.CustomerBusinessUnitId ?? string.Empty,
+                    SubscriptionId: subscriptionId,
+                    ResourceGroupName: resourceGroupName,
+                    AppServiceName: appServiceName,
                     OntologyWriterBusinessUnitId: run.InterStepState.OntologyWriterBusinessUnitId ?? string.Empty),
                 cancellationToken).ConfigureAwait(false);
         }
@@ -900,7 +904,8 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                 H13Rejections.CustomerOwnerTeamsFailed,
                 "The customer owner teams are not in the declared state (#2429): " + string.Join(" | ", ownerTeamsFailed.Problems) +
                 " Settle each finding (scripts/Set-CustomerOwnerTeams.ps1 -Verify names them; a member, another role or a role " +
-                "assigned elsewhere is an owner decision), then resume.",
+                "assigned elsewhere is an owner decision), then resume. For a finding about the Direct message setup, do the step it " +
+                "names.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (policyOutcome is PolicyConfigurationOutcome.Failed policyFailed)

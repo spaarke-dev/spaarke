@@ -1250,7 +1250,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
 
         result.Should().BeOfType<HandlerResult.Success>();
         _ownerTeamsVerifier.Requests.Should().ContainSingle().Which.Should().Be(new CustomerOwnerTeamsVerificationRequest(
-            TenantId, DataverseUrl, "bff-appreg-id", CustomerBusinessUnitId));
+            TenantId, DataverseUrl, "bff-appreg-id", CustomerBusinessUnitId, SubscriptionId, ResourceGroupName, AppServiceName));
         repo.LastWrittenRun!.GateStates[H13Gates.CustomerOwnerTeamsVerified].Status.Should().Be(GateState.Verified);
     }
 

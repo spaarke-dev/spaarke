@@ -8,7 +8,7 @@
 // (written on success only). Also the directly assigned Billing Rule Reader (created, never assigned) and its holder
 // checks, the org setting step (stale read, ISS-053 companions), the ontology writer's and Direct-message units, TEAM
 // PLACE and the tree's shape — each with must-fire and must-not-fire cases. Also H13's read-only CustomerOwnerTeamsVerifier
-// over the same fake.
+// over the same fake. The Direct message setup's own tests are in H7cDirectMessageSetupTests.cs.
 // -----------------------------------------------------------------------------
 
 using FluentAssertions;
@@ -27,7 +27,7 @@ using Xunit;
 
 namespace Sprk.Provisioning.ControlPlane.Tests.Handlers.CustomerOwnerTeams;
 
-public sealed class H7cCustomerOwnerTeamsHandlerTests
+public sealed partial class H7cCustomerOwnerTeamsHandlerTests
 {
     private const string CustomerId = "acme";
     private const string RunId = "01j7q3zp-h7c-run";
@@ -93,7 +93,7 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
 
         result.Should().BeOfType<HandlerResult.Success>();
-        dv.Writes.Count(w => w.StartsWith("RemoveTeamMembers", StringComparison.Ordinal)).Should().Be(2);
+        dv.Writes.Count(w => w.StartsWith("RemoveTeamMembers", StringComparison.Ordinal)).Should().Be(3, "the two customer teams and the Direct-message team");
         foreach (var def in Set.TeamDefinitions)
         {
             dv.TeamMembers[dv.Teams.Single(t => t.Name == def.TeamName).Id].Should().BeEmpty();
@@ -626,8 +626,8 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
             .Should().BeOfType<HandlerResult.Success>();
         dv.Writes.Clear();
-        var verifier = new CustomerOwnerTeamsVerifier(dv, NullLogger<CustomerOwnerTeamsVerifier>.Instance);
-        var request = new CustomerOwnerTeamsVerificationRequest(TenantId, EnvUrl, BffAppRegId, dv.CustomerUnitId.ToString());
+        var verifier = new CustomerOwnerTeamsVerifier(dv, FakeAppServiceSettings.Configured(), NullLogger<CustomerOwnerTeamsVerifier>.Instance);
+        var request = VerificationRequest(dv.CustomerUnitId.ToString());
 
         (await verifier.VerifyAsync(request, CancellationToken.None)).Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Passed>();
 
@@ -646,16 +646,16 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
     public async Task H13Verifier_ARefusedUnitIsAFailure_AMissingInputOrAFaultIsInconclusive()
     {
         var (dv, _) = NewEnvironment();
-        var verifier = new CustomerOwnerTeamsVerifier(dv, NullLogger<CustomerOwnerTeamsVerifier>.Instance);
+        var verifier = new CustomerOwnerTeamsVerifier(dv, FakeAppServiceSettings.Configured(), NullLogger<CustomerOwnerTeamsVerifier>.Instance);
 
-        (await verifier.VerifyAsync(new CustomerOwnerTeamsVerificationRequest(TenantId, EnvUrl, BffAppRegId, dv.RootUnitId.ToString()), CancellationToken.None))
+        (await verifier.VerifyAsync(VerificationRequest(dv.RootUnitId.ToString()), CancellationToken.None))
             .Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Failed>()
             .Which.Problems.Should().ContainSingle(p => p.Contains(CustomerOwnerTeamsRejectionCodes.CustomerBusinessUnitIsRoot));
-        (await verifier.VerifyAsync(new CustomerOwnerTeamsVerificationRequest(TenantId, EnvUrl, BffAppRegId, string.Empty), CancellationToken.None))
+        (await verifier.VerifyAsync(VerificationRequest(string.Empty), CancellationToken.None))
             .Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Inconclusive>();
         dv.Fault = m => m == nameof(ISecureRecordSetupDataverse.FindTeamsByNameAsync)
             ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "503") : null;
-        (await verifier.VerifyAsync(new CustomerOwnerTeamsVerificationRequest(TenantId, EnvUrl, BffAppRegId, dv.CustomerUnitId.ToString()), CancellationToken.None))
+        (await verifier.VerifyAsync(VerificationRequest(dv.CustomerUnitId.ToString()), CancellationToken.None))
             .Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Inconclusive>("a read that fails is no verdict, never a pass");
         dv.Writes.Should().BeEmpty();
     }
@@ -1052,9 +1052,7 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
     public async Task TheWriterSecureAndDirectUnits_AreNotCustomerTopUnits_AndAnotherCustomersOwnTeamIsAllowed()
     {
         var (dv, _) = NewEnvironment();
-        AddCustomerTop(dv, CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName);   // the Direct unit, by its name
-        var directByRole = AddCustomerTop(dv, "Messages (renamed)");
-        AddDirectTeam(dv, directByRole, holdTheRootRole: false);                                   // ... and by what it holds (R6)
+        AddCustomerTop(dv, CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName);   // the Direct unit, found by its name
         var globex = AddCustomerTop(dv, "Globex");
         (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
             .Should().BeOfType<HandlerResult.Success>();
@@ -1074,8 +1072,7 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         notes.Should().ContainSingle(n => n.Contains("Globex", StringComparison.Ordinal), "Globex lacks only the configuration team now");
         notes.Should().NotContain(n => n.Contains(SecureSet.BusinessUnitName, StringComparison.Ordinal)
                                        || n.Contains(SecureRecordSetupProcedure.OntologyWriterBusinessUnitName, StringComparison.Ordinal)
-                                       || n.Contains(CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName, StringComparison.Ordinal)
-                                       || n.Contains("Messages (renamed)", StringComparison.Ordinal),
+                                       || n.Contains(CustomerOwnerTeamsProcedure.DefaultDirectMessageBusinessUnitName, StringComparison.Ordinal),
             "Secure Record, the writer's unit and the Direct unit are never customer top units");
     }
 
@@ -1113,8 +1110,8 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
     public async Task H13Verifier_FailsTheOrgSettingOff_TheRoleInherited_AndAWriterUnitMismatch()
     {
         var dv = await ConfiguredAsync();
-        var verifier = new CustomerOwnerTeamsVerifier(dv, NullLogger<CustomerOwnerTeamsVerifier>.Instance);
-        var request = new CustomerOwnerTeamsVerificationRequest(TenantId, EnvUrl, BffAppRegId, dv.CustomerUnitId.ToString(), dv.WriterUnitId.ToString());
+        var verifier = new CustomerOwnerTeamsVerifier(dv, FakeAppServiceSettings.Configured(), NullLogger<CustomerOwnerTeamsVerifier>.Instance);
+        var request = VerificationRequest(dv.CustomerUnitId.ToString(), dv.WriterUnitId.ToString());
         var passed = await verifier.VerifyAsync(request, CancellationToken.None);
         passed.Should().BeOfType<CustomerOwnerTeamsVerificationOutcome.Passed>()
             .Which.Summary.Should().Contain(Set.BillingRuleReader.RoleName).And.Contain(CustomerOwnerRoleSet.CrossUnitOrgSetting);
@@ -1140,7 +1137,7 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
     // ------------------------------------------------------------ helpers
 
     /// <summary>
-    /// H7b's environment after H7b: the root, the Secure Record unit (a direct child of the root), H10's customer unit and
+    /// H7b's environment after H7b: the root, the Secure Record unit (a direct child of the root) and its owner team, H10's customer unit and
     /// the ontology writer's unit (also direct children), the package's metadata for every table of every declared role, and
     /// the organization with the cross-unit setting absent.
     /// </summary>
@@ -1149,7 +1146,8 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         var dv = FakeSecureRecordSetupDataverse.NewEnvironment(SecureSet);
         var secureId = Guid.NewGuid();
         dv.Units.Add(new SecureSetupBusinessUnit(secureId, SecureSet.BusinessUnitName, dv.RootUnitId));
-        foreach (var table in Set.Definitions.SelectMany(d => d.Tables))
+        dv.AddTeam(secureId, SecureRecordSetupProcedure.OwnerTeamName, isDefault: false);
+        foreach (var table in Set.Definitions.Append(Set.DirectMessage).SelectMany(d => d.Tables))
         {
             dv.TableReadPrivileges[table.LogicalName] = [new SecureSetupPrivilege(Guid.NewGuid(), table.PrivilegeName)];
         }
@@ -1215,9 +1213,9 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
     private static Guid AddCustomerTop(FakeSecureRecordSetupDataverse dv, string name)
     {
         var unit = Guid.NewGuid();
-        dv.Units.Add(new SecureSetupBusinessUnit(unit, name, dv.RootUnitId));
+        dv.Units.Add(new SecureSetupBusinessUnit(unit, name, dv.RootUnitId, IsDisabled: false));
         dv.AddTeam(unit, name, isDefault: true);
-        foreach (var def in Set.Definitions)
+        foreach (var def in Set.Definitions.Append(Set.DirectMessage))
         {
             if (dv.Role(dv.RootUnitId, def.RoleName) is { } root)
             {
@@ -1241,7 +1239,7 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
     /// </summary>
     private static void CopyRootRolesIntoEveryUnit(FakeSecureRecordSetupDataverse dv)
     {
-        foreach (var def in Set.Definitions)
+        foreach (var def in Set.Definitions.Append(Set.DirectMessage))
         {
             if (dv.Role(dv.RootUnitId, def.RoleName) is not { } root)
             {

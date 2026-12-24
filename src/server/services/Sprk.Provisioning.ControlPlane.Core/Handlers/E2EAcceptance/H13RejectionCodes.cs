@@ -187,11 +187,12 @@ public static class H13Rejections
     /// <summary>
     /// #2429: a customer owner team H7c set up is not in the declared state — missing, ambiguous, not an Owner team, a member,
     /// another role, its role assigned elsewhere, a privilege missing, at another depth or outside its file — or the customer
-    /// unit is refused. QuarantineRequired.
+    /// unit is refused; or the Direct message setup is not: its unit, team, role, or either BFF setting on either slot.
+    /// QuarantineRequired.
     /// </summary>
     public const string CustomerOwnerTeamsFailed = "h13-customer-owner-teams-failed";
 
-    /// <summary>#2429: the customer owner teams check reached no verdict (missing input, Dataverse unreachable). Resumable.</summary>
+    /// <summary>#2429: the customer owner teams check reached no verdict (missing input, Dataverse or the BFF's settings unreadable). Resumable.</summary>
     public const string CustomerOwnerTeamsInconclusive = "h13-customer-owner-teams-inconclusive";
 
     /// <summary>
@@ -324,7 +325,7 @@ public static class H13Gates
     /// <summary>Flips to Verified when the external invoice files row is present, active and in sync (#2960).</summary>
     public const string ExternalInvoiceFilesConfigurationVerified = "h13-external-invoice-files-configuration";
 
-    /// <summary>Flips to Verified when both customer owner teams H7c set up are in the declared state (#2429).</summary>
+    /// <summary>Flips to Verified when both customer owner teams H7c set up and the Direct message setup are in the declared state (#2429).</summary>
     public const string CustomerOwnerTeamsVerified = "h13-customer-owner-teams";
 
     /// <summary>Flips to Verified when every ontology policy and version H12b seeded is present, active and in sync (#2300).</summary>

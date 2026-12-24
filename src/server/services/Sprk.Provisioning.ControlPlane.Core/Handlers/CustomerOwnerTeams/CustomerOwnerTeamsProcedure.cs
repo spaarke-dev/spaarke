@@ -35,13 +35,15 @@
 //      then each directly assigned role with drift (create it with isinherited 0, or set the root role's isinherited to 0;
 //      set each declared privilege to Deep; strip; re-read and require the customer unit's copy).
 //   3. Verify: re-read the org setting and every declared team and role; any drift left is a refusal (Resumable).
+//   4. The Direct message setup (CustomerOwnerTeamsProcedure.DirectMessage.cs), a required part of every environment: read
+//      and refused in phase 1 with everything else, created only when missing, and never repaired.
 //
 // FAIL CLOSED: a read that fails throws SecureRecordSetupDataverseException and the handler fails the run — nothing is
 // decided on a partial read (list reads follow every @odata.nextLink).
 //
 // WHAT IT NEVER DOES: remove a member it did not add, move a team, take a role off another principal or another role off
 // a team, assign the directly assigned role to anyone, widen a privilege beyond the file, change any org setting but the
-// one, or fall back to the root unit or the caller's own unit.
+// one, fall back to the root unit or the caller's own unit, or change a Direct unit, team or role it did not create.
 //
 // DEVIATIONS (no behaviour change): the script binds administratorid to WhoAmI on the team create; H7b's create (reused
 // here) leaves it unset, and Dataverse then makes the caller — the same identity — the administrator. A team's members
@@ -86,14 +88,15 @@ public sealed record CustomerUserRoleState(
 public abstract record CustomerOwnerTeamsOutcome(IReadOnlyList<string> Actions)
 {
     /// <summary>
-    /// Every declared team and role, and the org setting, are in the declared state (verified). <paramref name="Notes"/> are
-    /// information only.
+    /// Every declared team and role, the org setting and the Direct message setup are in the declared state (verified).
+    /// <paramref name="Notes"/> are information only.
     /// </summary>
     public sealed record Applied(
         IReadOnlyList<string> Actions,
         IReadOnlyList<CustomerOwnerTeamState> Teams,
         IReadOnlyList<CustomerUserRoleState> Roles,
-        IReadOnlyList<string> Notes)
+        IReadOnlyList<string> Notes,
+        DirectMessageSetupState DirectMessage)
         : CustomerOwnerTeamsOutcome(Actions);
 
     /// <summary>A step refused. <see cref="CustomerOwnerTeamsOutcome.Actions"/> lists what was written before it.</summary>
@@ -106,8 +109,9 @@ public abstract record CustomerOwnerTeamsVerification
 {
     private CustomerOwnerTeamsVerification() { }
 
-    /// <summary>Every declared team and role, and the org setting, are in the declared state.</summary>
-    public sealed record Passed(IReadOnlyList<CustomerOwnerTeamState> Teams, IReadOnlyList<CustomerUserRoleState> Roles)
+    /// <summary>Every declared team and role, the org setting and the Direct message setup are in the declared state.</summary>
+    public sealed record Passed(
+        IReadOnlyList<CustomerOwnerTeamState> Teams, IReadOnlyList<CustomerUserRoleState> Roles, DirectMessageSetupState DirectMessage)
         : CustomerOwnerTeamsVerification;
 
     /// <summary>The check ran and found drift, or refused the environment — every finding listed.</summary>
@@ -115,7 +119,7 @@ public abstract record CustomerOwnerTeamsVerification
 }
 
 /// <summary>Runs H7c against one environment through <see cref="ISecureRecordSetupDataverse"/>.</summary>
-public sealed class CustomerOwnerTeamsProcedure
+public sealed partial class CustomerOwnerTeamsProcedure
 {
     /// <summary>The script's <c>-DirectMessageBusinessUnitName</c> default (task 198 Q4).</summary>
     public const string DefaultDirectMessageBusinessUnitName = "Spaarke Direct Messages";
@@ -319,6 +323,8 @@ public sealed class CustomerOwnerTeamsProcedure
         var teamStates = new List<(Declared Declared, TeamState State, IReadOnlyList<Finding> Drift)>();
         var roleStates = new List<(Declared Declared, RoleState State, IReadOnlyList<Finding> Drift)>();
         IReadOnlyList<Finding> orgDrift;
+        Declared directDeclared;
+        DirectState direct;
         try
         {
             topology = await ReadTopologyAsync(request, ct).ConfigureAwait(false);
@@ -334,6 +340,8 @@ public sealed class CustomerOwnerTeamsProcedure
                 var state = await ReadRoleStateAsync(t, d, topology, ct).ConfigureAwait(false);
                 roleStates.Add((d, state, RoleDrift(d, state, topology)));
             }
+            directDeclared = await ReadDeclaredAsync(request.Target, request.RoleSet.DirectMessage, ct).ConfigureAwait(false);
+            direct = await ReadDirectAsync(request, topology, directDeclared, ct).ConfigureAwait(false);
         }
         catch (RefusalException refusal)
         {
@@ -476,7 +484,17 @@ public sealed class CustomerOwnerTeamsProcedure
                 string.Join(" | ", readBack.Findings) +
                 " Dataverse may still be applying a write; resume re-runs every step (each reads first).");
         }
-        return new CustomerOwnerTeamsOutcome.Applied(actions.ToArray(), readBack.Teams, readBack.Roles, readBack.Notes);
+
+        // ============================ PHASE 4 — the Direct message setup (created only when missing, then read back) ============================
+        try
+        {
+            var directState = await ApplyDirectAsync(request, topology, directDeclared, direct, Do, ct).ConfigureAwait(false);
+            return new CustomerOwnerTeamsOutcome.Applied(actions.ToArray(), readBack.Teams, readBack.Roles, readBack.Notes, directState);
+        }
+        catch (RefusalException refusal)
+        {
+            return Refuse(refusal.Class, refusal.Code, refusal.Diagnostic);
+        }
     }
 
     // ------------------------------------------------------------------ the org setting (089d option R; ISS-053)
@@ -717,9 +735,11 @@ public sealed class CustomerOwnerTeamsProcedure
             var topology = await ReadTopologyAsync(request, ct).ConfigureAwait(false);
             var declared = await ReadDeclaredAsync(request, ct).ConfigureAwait(false);
             var result = await VerifyCoreAsync(request, topology, declared, ct).ConfigureAwait(false);
-            return result.Findings.Count == 0
-                ? new CustomerOwnerTeamsVerification.Passed(result.Teams, result.Roles)
-                : new CustomerOwnerTeamsVerification.Drifted(result.Findings);
+            var (direct, directFindings) = await VerifyDirectAsync(request, topology, ct).ConfigureAwait(false);
+            string[] findings = [.. result.Findings, .. directFindings];
+            return direct is not null && findings.Length == 0
+                ? new CustomerOwnerTeamsVerification.Passed(result.Teams, result.Roles, direct)
+                : new CustomerOwnerTeamsVerification.Drifted(findings);
         }
         catch (RefusalException refusal)
         {
@@ -1003,31 +1023,36 @@ public sealed class CustomerOwnerTeamsProcedure
 
     private async Task<List<Declared>> ReadDeclaredAsync(CustomerOwnerTeamsRequest request, CancellationToken ct)
     {
-        // Each table's Read privilege, from METADATA: exactly one, named ordinally as the file names it.
         var declared = new List<Declared>();
         foreach (var def in request.RoleSet.Definitions)
         {
-            var wanted = new List<(string, SecureSetupPrivilege)>();
-            foreach (var table in def.Tables)
-            {
-                var privileges = await _dataverse.GetReadPrivilegesAsync(request.Target, table.LogicalName, ct).ConfigureAwait(false);
-                if (privileges.Count != 1)
-                {
-                    throw new RefusalException(FailureClass.Resumable, CustomerOwnerTeamsRejectionCodes.PrivilegeNameMismatch,
-                        $"Table '{table.LogicalName}' ({def.File}): expected one Read privilege in metadata, found {privileges.Count}. " +
-                        "Is the package imported (H6)?");
-                }
-                if (!string.Equals(privileges[0].Name, table.PrivilegeName, StringComparison.Ordinal))
-                {
-                    throw new RefusalException(FailureClass.Resumable, CustomerOwnerTeamsRejectionCodes.PrivilegeNameMismatch,
-                        $"Table '{table.LogicalName}' ({def.File}): metadata names its Read privilege '{privileges[0].Name}', the " +
-                        $"config says '{table.PrivilegeName}'. Fix the config (casing follows the schema name).");
-                }
-                wanted.Add((table.LogicalName, privileges[0]));
-            }
-            declared.Add(new Declared(def, wanted));
+            declared.Add(await ReadDeclaredAsync(request.Target, def, ct).ConfigureAwait(false));
         }
         return declared;
+    }
+
+    /// <summary>Each table's Read privilege, from METADATA: exactly one, named ordinally as the file names it.</summary>
+    private async Task<Declared> ReadDeclaredAsync(SecureRecordSetupTarget t, CustomerOwnerRoleDefinition def, CancellationToken ct)
+    {
+        var wanted = new List<(string, SecureSetupPrivilege)>();
+        foreach (var table in def.Tables)
+        {
+            var privileges = await _dataverse.GetReadPrivilegesAsync(t, table.LogicalName, ct).ConfigureAwait(false);
+            if (privileges.Count != 1)
+            {
+                throw new RefusalException(FailureClass.Resumable, CustomerOwnerTeamsRejectionCodes.PrivilegeNameMismatch,
+                    $"Table '{table.LogicalName}' ({def.File}): expected one Read privilege in metadata, found {privileges.Count}. " +
+                    "Is the package imported (H6)?");
+            }
+            if (!string.Equals(privileges[0].Name, table.PrivilegeName, StringComparison.Ordinal))
+            {
+                throw new RefusalException(FailureClass.Resumable, CustomerOwnerTeamsRejectionCodes.PrivilegeNameMismatch,
+                    $"Table '{table.LogicalName}' ({def.File}): metadata names its Read privilege '{privileges[0].Name}', the " +
+                    $"config says '{table.PrivilegeName}'. Fix the config (casing follows the schema name).");
+            }
+            wanted.Add((table.LogicalName, privileges[0]));
+        }
+        return new Declared(def, wanted);
     }
 
     private async Task<SecureSetupRole?> ReadRootRoleAsync(SecureRecordSetupTarget t, CustomerOwnerRoleDefinition def, Topology topology, CancellationToken ct)

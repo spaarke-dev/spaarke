@@ -17,7 +17,7 @@
 //   UAMI RBAC, no stored key) → (3) set the scheduled-jobs slot guard on the
 //   staging slot (Scheduling__RunScheduledJobs=false, slot-sticky — ADR-036
 //   A1 rule 2, GitHub #987; merge, never replace; FAIL CLOSED: no guard, no
-//   deploy) → (4) Kudu zip-deploy to the staging slot →
+//   deploy), then write the two Direct message settings on both slots (step 8b) → (4) Kudu zip-deploy to the staging slot →
 //   (5) health-probe staging (EXISTING HttpHealthProbe, reused unchanged) →
 //   (6) NFR-01 publish-size measurement against the downloaded zip →
 //   (7) swap staging→production (Azure.ResourceManager.AppService
@@ -96,6 +96,10 @@
 //   │                                               │ same class as the swap)   │
 //   │ Scheduled-jobs slot guard infra fault         │ RetryableWithCleanup      │
 //   │ (ARM SDK call threw / timed out)              │                           │
+//   │ H7b or H7c not completed in this run          │ Resumable                 │
+//   │ (Direct message setup incomplete)             │ (nothing written)         │
+//   │ Direct message settings write / read-back     │ RetryableWithCleanup      │
+//   │ failed or threw (step 8b)                     │ (as the slot guard)       │
 //   │ Kudu zip-deploy failed (non-2xx)              │ Resumable                 │
 //   │                                               │ (staging is dedicated;    │
 //   │                                               │ re-deploy is safe)        │
@@ -147,7 +151,8 @@
 //   IProvisioningRunRepository (task 037) + seven dedicated seams
 //   (IArtifactManifestVerifier, IBffArtifactDownloader,
 //   ISlotStickyAppSettingWriter [#987], IKuduZipDeployer,
-//   IAppServiceSlotSwapper, IHealthProbe, IBffPublishSizeReporter); no BFF-
+//   IAppServiceSlotSwapper, IHealthProbe, IBffPublishSizeReporter) and H4b's
+//   app-settings writer + reader (step 8b); no BFF-
 //   facade dependencies. Deployed by the L2 App Service using its OWN UAMI —
 //   the handler itself never handles BFF secrets or KV refs (BFF app-only
 //   auth happens inside the BFF's own boot pipeline that the /health probe
@@ -179,6 +184,8 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using Sprk.Provisioning.ControlPlane.Enqueue;
+using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
+using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
 using Sprk.Provisioning.ControlPlane.Models;
 using Sprk.Provisioning.ControlPlane.Repositories;
 
@@ -227,6 +234,8 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
     private readonly IArtifactManifestVerifier _manifestVerifier;
     private readonly IBffArtifactDownloader _artifactDownloader;
     private readonly ISlotStickyAppSettingWriter _slotGuard;
+    private readonly IAppServiceSettingsWriter _settingsWriter;
+    private readonly IAppServiceSettingsReader _settingsReader;
     private readonly IKuduZipDeployer _kuduDeployer;
     private readonly IAppServiceSlotSwapper _slotSwapper;
     private readonly IHealthProbe _healthProbe;
@@ -242,6 +251,8 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         IArtifactManifestVerifier manifestVerifier,
         IBffArtifactDownloader artifactDownloader,
         ISlotStickyAppSettingWriter slotGuard,
+        IAppServiceSettingsWriter settingsWriter,
+        IAppServiceSettingsReader settingsReader,
         IKuduZipDeployer kuduDeployer,
         IAppServiceSlotSwapper slotSwapper,
         IHealthProbe healthProbe,
@@ -253,6 +264,8 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         ArgumentNullException.ThrowIfNull(manifestVerifier);
         ArgumentNullException.ThrowIfNull(artifactDownloader);
         ArgumentNullException.ThrowIfNull(slotGuard);
+        ArgumentNullException.ThrowIfNull(settingsWriter);
+        ArgumentNullException.ThrowIfNull(settingsReader);
         ArgumentNullException.ThrowIfNull(kuduDeployer);
         ArgumentNullException.ThrowIfNull(slotSwapper);
         ArgumentNullException.ThrowIfNull(healthProbe);
@@ -264,6 +277,8 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         _manifestVerifier = manifestVerifier;
         _artifactDownloader = artifactDownloader;
         _slotGuard = slotGuard;
+        _settingsWriter = settingsWriter;
+        _settingsReader = settingsReader;
         _kuduDeployer = kuduDeployer;
         _slotSwapper = slotSwapper;
         _healthProbe = healthProbe;
@@ -446,6 +461,29 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
             return new HandlerResult.Success(idempotencyKey);
         }
 
+        // (6b) The Direct message setup is a required part of every environment. H9 writes the two settings that name it (step
+        //      8b), so the steps that make it must have completed in THIS run. The DAG orders them (H9 ← H7b, H7c), but a resume
+        //      re-dispatches H9 without the DAG's readiness check. Before the download: a refusal touches nothing.
+        var setupIncomplete = new List<string>();
+        if (!run.CompletedPhases.Any(cp => string.Equals(cp.Phase, HandlerIds.H7b, StringComparison.Ordinal)))
+        {
+            setupIncomplete.Add(HandlerIds.H7b);
+        }
+        if (!H7cCustomerOwnerTeamsHandler.CompletedIn(run))
+        {
+            setupIncomplete.Add(HandlerIds.H7c);
+        }
+        if (setupIncomplete.Count > 0)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                BffDeployRejectionCodes.DirectMessageSetupIncomplete,
+                $"H9 needs {string.Join(" and ", setupIncomplete)} to complete first, in this run and at this version: the Direct message " +
+                "setup is a required part of every environment. Neither Direct message setting was written and nothing was deployed. " +
+                "Resuming re-dispatches H9 alone, so it is refused again: cancel this run and start a new (upgrade) run, whose DAG " +
+                "runs H7b and H7c before H9.",
+                cancellationToken).ConfigureAwait(false);
+        }
+
         // (7) Download the artifact blob (Azure.Storage.Blobs, UAMI RBAC —
         //     no stored storage account key).
         ArtifactDownloadResult downloadResult;
@@ -552,6 +590,35 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         _logger.LogInformation(
             "H9 scheduled-jobs slot guard in place: runId={RunId} slot={Slot} stickyNameAdded={StickyNameAdded} settingWritten={SettingWritten}",
             envelope.RunId, stagingSlotName, guardSuccess.StickyNameAdded, guardSuccess.SettingWritten);
+
+        // (8b) The Direct message settings: both names in ONE merge (one PUT per slot, every other setting kept, none when a slot
+        //      already holds both), production and staging alike, then read back. After the slot guard, which waits for a swap in
+        //      flight and makes staging a copy of production's settings, and before the zip-deploy, so the new BFF never starts
+        //      without them. Same failure class as the guard: a settings write that may have landed on one slot, and converges.
+        try
+        {
+            var settingsProblem = await WriteDirectMessageSettingsAsync(
+                subscriptionId, resourceGroupName, appServiceName, cancellationToken).ConfigureAwait(false);
+            if (settingsProblem is not null)
+            {
+                return await FailAsync(run, etag, FailureClass.RetryableWithCleanup,
+                    BffDeployRejectionCodes.DirectMessageSettingsWriteFailed,
+                    $"The Direct message settings are not in place on both slots of '{appServiceName}' — zip-deploy BLOCKED; the running " +
+                    $"build was not replaced. {settingsProblem} Retry H9: it writes only what is missing.",
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex,
+                "H9 Direct message settings infrastructure fault: runId={RunId} customerId={CustomerId}",
+                envelope.RunId, envelope.CustomerId);
+            return await FailAsync(run, etag, FailureClass.RetryableWithCleanup,
+                BffDeployRejectionCodes.DirectMessageSettingsInfraFault,
+                $"Direct message settings infrastructure error on '{appServiceName}': {ex.GetType().Name}: {ex.Message}. No zip-deploy " +
+                "attempted; the running build was not replaced. Retry H9: it writes only what is missing.",
+                cancellationToken).ConfigureAwait(false);
+        }
 
         // (9) Kudu zip-deploy the downloaded artifact to the STAGING slot (the
         //     slot guard above is in place).
@@ -837,6 +904,29 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         ArgumentException.ThrowIfNullOrWhiteSpace(customerId);
         ArgumentException.ThrowIfNullOrWhiteSpace(buildId);
         return $"bff-{customerId}-{buildId}";
+    }
+
+    /// <summary>Step 8b: one merge of both settings, then the read-back. Null when both slots hold both values; else what is wrong.</summary>
+    private async Task<string?> WriteDirectMessageSettingsAsync(
+        string subscriptionId, string resourceGroupName, string appServiceName, CancellationToken cancellationToken)
+    {
+        var settings = DirectMessageSettings.Values();
+        var written = await _settingsWriter.MergeAsync(
+            new AppServiceSettingsWriteRequest(subscriptionId, resourceGroupName, appServiceName, settings), cancellationToken)
+            .ConfigureAwait(false);
+        if (written is AppServiceSettingsWriteResult.Failure writeFailure)
+        {
+            return $"The write failed: {writeFailure.Diagnostic}";
+        }
+        var readBack = await _settingsReader.ReadAsync(
+            new AppServiceSettingsReadRequest(subscriptionId, resourceGroupName, appServiceName, settings.Keys.ToArray()), cancellationToken)
+            .ConfigureAwait(false);
+        if (readBack is not AppServiceSettingsReadResult.Read read)
+        {
+            return $"The read-back failed: {(readBack as AppServiceSettingsReadResult.Failure)?.Diagnostic ?? "no result."}";
+        }
+        var problems = DirectMessageSettings.Problems(read);
+        return problems.Count == 0 ? null : $"They do not read back: {string.Join(" ", problems)}";
     }
 
     private static bool IsAlreadyCompleted(ProvisioningRun run, string idempotencyKey)
