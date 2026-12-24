@@ -44,9 +44,10 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 
 ## #4397 (contracts-r2) and the merge order
 
-- 2026-12-24: #4572 changed two files #4397 also changes (guard ledger, write-path doc); no text conflict. Asked contracts-r2 (`local_4b9e6f54-af11-4f41-854e-60f66968649b`) to run the ArchTests on the combined tree and say what the merge waits for. field-mapping holds #4578 (BFF, record family read; shares the guard ledger) until told #4397 is on master.
-- Head `47b2ac7756`: that session reports the owner's merge go; CI was running at the last look (50 pass, 7 pending); uac-r2's agreement on this head not seen yet. Its session merges and sends the SHA.
-- **When it lands, tell:** rre-412 (`local_52bf83b9-7ac4-4740-9c89-e8672c8ec736`, holds #4525); ebilling (holds #4506); and mcp-r3, data-onboarding, ip-module, ci-self-hosting (hold any PR that edits `projects/INDEX.md`); and field-mapping (`local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`, holds #4578).
+- 2026-12-24 00:50Z: #4572 changed two files #4397 also changes. contracts-r2 (`local_4b9e6f54-af11-4f41-854e-60f66968649b`) reports the combined tree with master `d10f535eb7` builds and passes the three guard classes (209/209); full ArchTests, provisioning and BFF unit tests still running. It also waits for uac-r2 to confirm its agreement still holds.
+- **Merge hold (requests, not a lock) on PRs touching `src/server` or `tests/Spaarke.ArchTests`:** asked #4577 data-onboarding, #4566 mcp-r3, #4555 rre-414 (`local_40bb426b-9bac-41c2-a50a-b7093d6ec210`), #4559 provisioning (`local_c07833dc-a83d-4b31-af51-ec9ad3fd594f`); already holding #4578 field-mapping, #4506 ebilling, #4525 rre-412. #4575 may merge.
+- Head `47b2ac7756`: that session reports CI clean (60 pass, 3 skipped) and the owner's merge go. Its session merges and sends the SHA.
+- **When it lands, tell everyone in the hold above**, plus ip-module and ci-self-hosting (hold any PR that edits `projects/INDEX.md`, as do mcp-r3 and data-onboarding).
 - Until then check every merge request against #4397's files (`git merge-tree --write-tree --name-only origin/master <head>`).
 
 ## Then: the BFF deploy
@@ -68,7 +69,7 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 
 ## Small items
 
-- Tell word-add-in-r1 and provisioning-r1 that deploy requests and CI questions come here.
+- Tell word-add-in-r1 that deploy requests and CI questions come here.
 - Fix `code-page-deploy`'s single-page guidance once `Deploy-WizardCodePages.ps1 -Name` is on master (arrives with #4397).
 
 ## Open questions for the owner
