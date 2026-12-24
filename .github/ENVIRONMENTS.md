@@ -8,12 +8,12 @@
 |-------------|-----------------|-----------|-------------|
 | **dev** | None | Yes | Yes (on CI success) |
 | **staging** | None | Yes | Yes (after dev passes) |
-| **prod** | Required reviewers | Yes | No (manual approval) |
+| **production** | The production gate (below) | Yes | No (manual) |
 
 ## Promotion Flow
 
 ```
-deployment-packages (master) ──dispatch──► dev ──auto──► staging ──approval──► prod
+deployment-packages (master) ──dispatch──► dev ──auto──► staging ────gate────► production
                                 │              │                    │
                                 ▼              ▼                    ▼
                            smoke tests    smoke tests +       smoke tests
@@ -21,7 +21,7 @@ deployment-packages (master) ──dispatch──► dev ──auto──► sta
 ```
 
 - **dev -> staging**: Automatic. Proceeds immediately after dev smoke tests pass.
-- **staging -> prod**: Manual. Pauses for reviewer approval via GitHub environment protection rules.
+- **production**: Manual, behind the **production gate**: the owner's deploy window in Azure, and the required reviewer of the GitHub environment while the repository is public. When each applies, and how to open a window: [`production-release.md`](../docs/procedures/production-release.md#production-deploy-window-github-workflows).
 
 ## Setup Instructions
 
@@ -29,7 +29,7 @@ deployment-packages (master) ──dispatch──► dev ──auto──► sta
 
 In GitHub: Settings > Environments > New environment
 
-Create three environments: `dev`, `staging`, `prod`.
+Create three environments: `dev`, `staging`, `production`.
 
 ### Step 2: Configure Protection Rules
 
@@ -44,12 +44,11 @@ Create three environments: `dev`, `staging`, `prod`.
 - Deployment branch: `master` only
 - Optional: Add wait timer (e.g., 5 minutes) for observation
 
-#### prod
+#### production
 
-- **Required reviewers**: Add at least 1 reviewer (e.g., repository admin, tech lead)
-- **Prevent self-review**: Enable (the person who triggered the workflow cannot approve)
 - Deployment branch: `master` only
-- Optional: Add wait timer for additional observation window
+- **Deploy window**: the environment has its own deploy identity, which holds no Azure role outside a window. Setup: `projects/ci-self-hosting-r1/notes/prod-window-owner-steps.md`
+- **While the repository is public**: also 1 required reviewer and a 5-minute wait timer. GitHub does not offer these two for a private repository on this plan
 
 ### Step 3: Configure OIDC Federated Credentials
 
@@ -62,7 +61,7 @@ Each environment needs an Azure AD app registration with federated credentials f
 |-------------|-------------------|
 | dev | `repo:spaarke-dev/spaarke:environment:dev` |
 | staging | `repo:spaarke-dev/spaarke:environment:staging` |
-| prod | `repo:spaarke-dev/spaarke:environment:prod` |
+| production | `repo:spaarke-dev/spaarke:environment:production` (its own identity: [OIDC guide](../docs/guides/GITHUB-ACTIONS-AZURE-OIDC-SETUP.md) section 2.1) |
 
 Issuer: `https://token.actions.githubusercontent.com`
 Audience: `api://AzureADTokenExchange`
@@ -99,11 +98,11 @@ Run the promotion workflow manually:
 # Deploy to dev only
 gh workflow run deploy-promote.yml -f target_environment=dev
 
-# Promote through dev + staging
+# Deploy to staging only
 gh workflow run deploy-promote.yml -f target_environment=staging
 
-# Full promotion: dev → staging → prod (will pause at prod for approval)
-gh workflow run deploy-promote.yml -f target_environment=prod
+# Production only: open the deploy window first (docs/procedures/production-release.md)
+gh workflow run deploy-promote.yml --ref master -f target_environment=production -f artifact_sha=<full master commit SHA>
 ```
 
 ## Troubleshooting
@@ -111,7 +110,7 @@ gh workflow run deploy-promote.yml -f target_environment=prod
 | Issue | Solution |
 |-------|----------|
 | OIDC login fails | Verify federated credential subject matches `repo:{owner}/{repo}:environment:{env}` |
-| Approval not requested | Ensure `prod` environment has "Required reviewers" configured |
+| Azure refuses the production job | No deploy window is open, or Azure has not applied it yet: [`production-release.md`](../docs/procedures/production-release.md#production-deploy-window-github-workflows) |
 | Artifact download fails | Verify `ci-standalone-checks.yml` (`release-build` job) produced `deployment-packages` on a master push; the artifact is not uploaded for PR runs |
 | Smoke tests fail | Check App Service is running and `/ping`, `/healthz` endpoints are accessible |
 

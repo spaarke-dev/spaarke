@@ -131,6 +131,8 @@ tmp-site-download/
 # 2026-05-26: ran `git rm --cached -r deploy/api-publish/` to untrack 272 stale build
 # artifacts that pre-dated this rule. Future builds will not be re-tracked.
 deploy/
+# Source, not build output (ci-self-hosting-r1 task 026).
+!scripts/deploy/
 
 # Stale tsc-emit cruft in source folders (Task 112, 2026-05-22)
 # Project tsconfigs use noEmit:true OR outDir=./dist; .js/.d.ts under src/ is

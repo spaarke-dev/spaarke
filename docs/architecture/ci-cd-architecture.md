@@ -34,10 +34,10 @@ The key design decision is separating the PR gate from deployment and from provi
 
 | Workflow | File | Trigger | Purpose |
 |----------|------|---------|---------|
-| **Deploy BFF API** | `deploy-bff-api.yml` | Manual dispatch only (the `push: master` auto-deploy trigger was removed — BFF deploys are operator-driven) | Build -> test -> deploy to staging slot -> verify staging health -> swap to production (approval gate) -> verify production -> auto-rollback on failure |
-| **Environment Promotion** | `deploy-promote.yml` | Manual dispatch only | Direct-target deploy to dev / staging / production (each deploys independently, not a chain); production requires reviewer approval |
+| **Deploy BFF API** | `deploy-bff-api.yml` | Manual dispatch only (the `push: master` auto-deploy trigger was removed — BFF deploys are operator-driven) | Build -> test -> deploy to staging slot -> verify staging health -> swap to production (the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows)) -> verify production -> auto-rollback on failure |
+| **Environment Promotion** | `deploy-promote.yml` | Manual dispatch only | Direct-target deploy to dev / staging / production (each deploys independently, not a chain); production needs the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows) |
 | **Deploy Office Add-ins** | `deploy-office-addins.yml` | Push to master (`src/client/office-addins/**`), manual dispatch | Build and deploy the unified Outlook+Word add-in to an Azure Static Web App |
-| **Deploy SpaarkeAi** | `deploy-spaarke-ai.yml` | Push to master (SpaarkeAi / LegalWorkspace paths), manual dispatch | Build the single-file bundle, deploy as the `sprk_spaarkeai` Dataverse web resource; auto-deploys to dev, production requires reviewer approval |
+| **Deploy SpaarkeAi** | `deploy-spaarke-ai.yml` | Push to master (Console paths; build only), manual dispatch | Build the single-file bundle, deploy as the `sprk_spaarkeai` Dataverse web resource; the release coordinator starts it for dev; production is a manual dispatch behind the `production` environment (the deploy window does not cover Dataverse) |
 
 > **`deploy-slot-swap.yml` removed** 2026-06-01 (commit `902bebc49c`, D-06 — zero-merge consolidation): `deploy-bff-api.yml` was already a functional superset for the in-use production-only slot-swap path.
 
@@ -92,7 +92,7 @@ The BFF API uses Azure App Service deployment slots for zero-downtime deployment
 2. **Test**: Unit tests run in parallel (skippable for emergency deploys)
 3. **Deploy to Staging Slot**: Zip deploy to `staging` slot; 15s warm-up wait
 4. **Verify Staging**: `/healthz` health check with 12 retries at 5s intervals; `/ping` smoke test
-5. **Swap to Production**: Requires manual approval via `production` GitHub environment protection; executes `az webapp deployment slot swap`
+5. **Swap to Production**: Needs the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows); executes `az webapp deployment slot swap`
 6. **Verify Production**: `/healthz` health check on production URL
 7. **Auto-Rollback**: If production health check fails, automatically swaps back to previous version; if rollback also fails, logs manual intervention command
 
@@ -112,13 +112,13 @@ The BFF API uses Azure App Service deployment slots for zero-downtime deployment
 ```
 dispatch(target_environment=dev)        ──> Dev        (smoke tests: /ping, /healthz)
 dispatch(target_environment=staging)    ──> Staging    (smoke tests + CORS integration check)
-dispatch(target_environment=production) ──> Production (requires `production` GitHub Environment reviewer approval, then smoke tests)
+dispatch(target_environment=production, artifact_sha=<master commit>) ──> Production (needs the production gate, then smoke tests)
 ```
 
 1. **Plan**: Resolves the dispatched `target_environment` into a single deploy flag (`deploy_dev` / `deploy_staging` / `deploy_prod`) and the artifact run ID
-2. **Dev / Staging / Production**: Only the flagged environment's job runs; `production` additionally gates on `environment: production` reviewer approval
+2. **Dev / Staging / Production**: Only the flagged environment's job runs; `production` additionally needs the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows)
 
-Each target is an operationally independent App Service in its own resource group — the gate that matters is the GitHub Environment protection rule on `production`, not workflow-internal chaining.
+Each target is an operationally independent App Service in its own resource group — the gate that matters is the production gate, not workflow-internal chaining. It has two parts: the deploy window, in which the owner gives the deploy identity its Azure role for one deploy, and the reviewer of the GitHub environment `production`, which applies only while the repository is public.
 
 ## Quality Gates
 
@@ -161,7 +161,8 @@ Iterates every `.github/workflows/*.yml`, queries each workflow's 7-day run hist
 |-----------|-----------|-----------|-------|
 | Depends on | Azure App Service | Deployment slots, slot swap | Zero-downtime deployment |
 | Depends on | Azure OIDC | Federated credentials | `id-token: write` permission |
-| Depends on | GitHub Environments | Protection rules, required reviewers | Manual approval gates |
+| Depends on | GitHub Environments | OIDC subject per environment, branch restriction; required reviewers while the repository is public | Part of the production gate |
+| Depends on | Azure RBAC | Role granted for one deploy by `scripts/deploy/Open-ProdDeployWindow.ps1` | Part of the production gate |
 | Consumed by | Developers | PR checks, deployment summaries | Quality feedback loop |
 | Consumed by | Operations | Issue-based reporting | Nightly/weekly tracking issues |
 
@@ -181,7 +182,7 @@ Iterates every `.github/workflows/*.yml`, queries each workflow's 7-day run hist
 ## Constraints
 
 - **MUST**: Never `cancel-in-progress` on deployment workflows
-- **MUST**: Require manual approval (GitHub environment protection) before production deployments
+- **MUST**: Keep a human decision before every production deployment (the [production gate](../procedures/production-release.md#production-deploy-window-github-workflows))
 - **MUST**: Auto-rollback if production health check fails after swap
 - **MUST**: Use OIDC federated credentials for Azure login (no stored client secrets)
 - **MUST NOT**: Skip tests in CI for regular deployments (only `workflow_dispatch` with `skip-tests` for emergencies)
