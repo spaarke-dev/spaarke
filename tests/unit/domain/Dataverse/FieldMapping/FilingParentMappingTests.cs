@@ -9,7 +9,7 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Domain.Dataverse.FieldMapping;
 
 /// <summary>
-/// data-onboarding task 015 slice 4d-4: the shared mapping member <see cref="FilingParentMapping.Map"/> asked directly, on an event
+/// data-onboarding task 015 slice 4d-4: the shared mapping member <see cref="FilingParentMapping.PlanFill"/> asked directly, on an event
 /// filed under a matter. The Repair suites pin the same decisions end to end; here each rule kind, each reason and each input answers
 /// on its own.
 /// </summary>
@@ -439,7 +439,7 @@ public class FilingParentMappingTests
         public bool RowIsRestricted { get; init; }
     }
 
-    private static FilingParentMappingResult Map(Setup setup, List<string>? warnings = null) => FilingParentMapping.Map(
+    private static FilingParentMappingResult Map(Setup setup, List<string>? warnings = null) => FilingParentMapping.PlanFill(
         new FilingParentMappingInput
         {
             Table = setup.Table,

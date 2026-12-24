@@ -102,7 +102,7 @@ public class MappingFloorTests
             IsActive = true,
         }).ToList();
 
-        var result = FilingParentMapping.Map(
+        var result = FilingParentMapping.PlanFill(
             new FilingParentMappingInput
             {
                 Table = table,

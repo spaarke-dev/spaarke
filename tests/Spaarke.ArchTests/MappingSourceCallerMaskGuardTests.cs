@@ -75,7 +75,7 @@ public class MappingSourceCallerMaskGuardTests
     internal static readonly IReadOnlyDictionary<string, (int Uses, string Reason)> UnmaskedCallExemptions =
         new Dictionary<string, (int Uses, string Reason)>
         {
-            ["src/server/shared/Spaarke.Dataverse/FieldMapping/FilingParentMapping.cs|FilingParentMapping.Map"] = (1,
+            ["src/server/shared/Spaarke.Dataverse/FieldMapping/FilingParentMapping.cs|FilingParentMapping.PlanFill"] = (1,
                 "The shared mapping member (onboarding task 015 slice 4d-4, moved from Repair) runs as the system principal with no " +
                 "caller to mask against (owner decision 2026-10-21, option 1; UAC-r2 concurs). Filing-parent sources only: the caller " +
                 "checks the source against the parents the row's owner was decided over, so a field-secured source column is copied too " +
@@ -157,13 +157,13 @@ public class MappingSourceCallerMaskGuardTests
             "UnmaskedCallExemptions entry or the mask. Callers: " + string.Join(", ", callers));
     }
 
-    /// <summary>The one member that may call <c>FilingParentMapping.Map</c> today, and the never-fill set it must pass.</summary>
+    /// <summary>The one member that may call <c>FilingParentMapping.PlanFill</c> today, and the never-fill set it must pass.</summary>
     private const string FilingParentMapCaller =
         "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.Repair.cs|RecordCreationService.RepairMappingAsync";
 
     private const string RepairNeverFillSet = "ColumnsRepairNeverMaps";
 
-    [Fact(DisplayName = "015 slice 4d-4: FilingParentMapping.Map is called only by Repair, which passes its never-mapped columns")]
+    [Fact(DisplayName = "015 slice 4d-4: FilingParentMapping.PlanFill is called only by Repair, which passes its never-mapped columns")]
     public void TheFilingParentMapping_IsCalledOnlyByRepair()
     {
         var scans = SourceScan.ServerSourceFiles()
@@ -173,12 +173,12 @@ public class MappingSourceCallerMaskGuardTests
         Assert.Equal([FilingParentMapCaller], scans.SelectMany(s => s.Callers));
         var violations = scans.SelectMany(s => s.Violations).ToList();
         Assert.True(violations.Count == 0,
-            "FilingParentMapping.Map copies a filing parent's values past the caller's column view. A new caller needs field-mapping-r1's " +
+            "FilingParentMapping.PlanFill copies a filing parent's values past the caller's column view. A new caller needs field-mapping-r1's " +
             "and uac-r2's review, and passes the columns it never fills. " + string.Join("\n", violations));
     }
 
     /// <summary>
-    /// The members of a file that name <c>FilingParentMapping.Map</c>, and what is wrong with them: a member other than
+    /// The members of a file that name <c>FilingParentMapping.PlanFill</c>, and what is wrong with them: a member other than
     /// <see cref="FilingParentMapCaller"/>, the method taken without a call, the type imported (<c>using static</c>, an alias or a
     /// global using), and a call whose <c>AlsoNeverFill</c> is not a local built from <c>ColumnsRepairNeverMaps(...)</c>, or that
     /// takes a column out of that local again.
@@ -195,7 +195,7 @@ public class MappingSourceCallerMaskGuardTests
             .Select(u => $"{path}:{Line(u)}: imports the type, which hides its calls")
             .ToList();
         foreach (var access in root.DescendantNodes().OfType<MemberAccessExpressionSyntax>()
-                     .Where(m => m.Name.Identifier.ValueText == "Map" && LastName(m.Expression) == "FilingParentMapping"))
+                     .Where(m => m.Name.Identifier.ValueText == "PlanFill" && LastName(m.Expression) == "FilingParentMapping"))
         {
             var scope = ScopeOf(access);
             var member = $"{path}|{MemberKey(scope)}";
@@ -248,7 +248,7 @@ public class MappingSourceCallerMaskGuardTests
 
     private const string SanctionedMapCall =
         "var never = new Dictionary<string, string>(ColumnsRepairNeverMaps(table)); never.TryAdd(c, r); " +
-        "var result = FilingParentMapping.Map(new FilingParentMappingInput { Table = table, AlsoNeverFill = never }, warnings, logger);";
+        "var result = FilingParentMapping.PlanFill(new FilingParentMappingInput { Table = table, AlsoNeverFill = never }, warnings, logger);";
 
     [Fact(DisplayName = "015 slice 4d-4 control: Repair's own call passes, and a comment, a string or PlanSource is no call")]
     public void TheFilingParentMapPin_StaysQuietOnRepairsCall()
@@ -258,7 +258,7 @@ public class MappingSourceCallerMaskGuardTests
         Assert.Empty(violations);
 
         var (other, none) = ScanFilingParentMap("src/server/x/Other.cs", RepairLike(
-            "// FilingParentMapping.Map(input)\n var s = \"FilingParentMapping.Map(input)\"; FilingParentMapping.PlanSource(rules, columns);"));
+            "// FilingParentMapping.PlanFill(input)\n var s = \"FilingParentMapping.PlanFill(input)\"; FilingParentMapping.PlanSource(rules, columns);"));
         Assert.Empty(other);
         Assert.Empty(none);
     }
@@ -268,17 +268,17 @@ public class MappingSourceCallerMaskGuardTests
         { "another member of the same file", RepairFile, RepairLike(SanctionedMapCall, member: "Other") },
         { "another file", "src/server/x/Other.cs", RepairLike(SanctionedMapCall) },
         { "fully qualified, in another file", "src/server/x/Other.cs",
-            RepairLike("Spaarke.Dataverse.FieldMapping.FilingParentMapping.Map(input, warnings, logger);") },
-        { "a method group", RepairFile, RepairLike("var never = ColumnsRepairNeverMaps(table); var f = FilingParentMapping.Map;") },
-        { "a static import", RepairFile, RepairLike("Map(input, w, l);", usings: "using static Spaarke.Dataverse.FieldMapping.FilingParentMapping; ") },
-        { "an alias", RepairFile, RepairLike("M.Map(input, w, l);", usings: "using M = Spaarke.Dataverse.FieldMapping.FilingParentMapping; ") },
+            RepairLike("Spaarke.Dataverse.FieldMapping.FilingParentMapping.PlanFill(input, warnings, logger);") },
+        { "a method group", RepairFile, RepairLike("var never = ColumnsRepairNeverMaps(table); var f = FilingParentMapping.PlanFill;") },
+        { "a static import", RepairFile, RepairLike("PlanFill(input, w, l);", usings: "using static Spaarke.Dataverse.FieldMapping.FilingParentMapping; ") },
+        { "an alias", RepairFile, RepairLike("M.PlanFill(input, w, l);", usings: "using M = Spaarke.Dataverse.FieldMapping.FilingParentMapping; ") },
         { "an empty never-fill set", RepairFile,
-            RepairLike("FilingParentMapping.Map(new FilingParentMappingInput { AlsoNeverFill = new Dictionary<string, string>() }, w, l);") },
+            RepairLike("FilingParentMapping.PlanFill(new FilingParentMappingInput { AlsoNeverFill = new Dictionary<string, string>() }, w, l);") },
         { "a set built from something else", RepairFile, RepairLike(SanctionedMapCall.Replace("ColumnsRepairNeverMaps(table)", "Other(table)")) },
         { "a filtered copy of the set", RepairFile,
             RepairLike(SanctionedMapCall.Replace("ColumnsRepairNeverMaps(table)", "ColumnsRepairNeverMaps(table).Where(c => c.Value != r)")) },
         { "a column taken out again", RepairFile, RepairLike(SanctionedMapCall.Replace("never.TryAdd(c, r);", "never.Remove(c);")) },
-        { "an input built elsewhere", RepairFile, RepairLike("var never = ColumnsRepairNeverMaps(table); FilingParentMapping.Map(input, w, l);") },
+        { "an input built elsewhere", RepairFile, RepairLike("var never = ColumnsRepairNeverMaps(table); FilingParentMapping.PlanFill(input, w, l);") },
     };
 
     [Theory(DisplayName = "015 slice 4d-4 control: any other caller, and a call without Repair's never-mapped columns, fires")]

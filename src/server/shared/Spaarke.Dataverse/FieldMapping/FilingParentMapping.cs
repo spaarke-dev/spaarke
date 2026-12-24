@@ -5,7 +5,7 @@ using Spaarke.Dataverse.Invariants;
 namespace Spaarke.Dataverse.FieldMapping;
 
 /// <summary>
-/// What <see cref="FilingParentMapping.Map"/> works from. Every member is required: a caller states each answer, and none has a
+/// What <see cref="FilingParentMapping.PlanFill"/> works from. Every member is required: a caller states each answer, and none has a
 /// default that could stand in for a check it did not make.
 /// </summary>
 public sealed record FilingParentMappingInput
@@ -19,7 +19,7 @@ public sealed record FilingParentMappingInput
     /// <summary>The source row as read, with at least the plan's copyable columns (<see cref="FilingParentMapping.PlanSource"/>).</summary>
     public required Entity Source { get; init; }
 
-    /// <summary>The profile's active rules. <see cref="FilingParentMapping.Map"/> puts each in normal form
+    /// <summary>The profile's active rules. <see cref="FilingParentMapping.PlanFill"/> puts each in normal form
     /// (<see cref="MappingColumnRules.NormalizedRule"/>).</summary>
     public required IReadOnlyList<FieldMappingRuleEntity> Rules { get; init; }
 
@@ -75,7 +75,7 @@ public readonly record struct MappedTargetOutcome(string Column, MappedTargetSta
 /// <summary>A filled target whose rule read field-secured source columns. Never carries a value.</summary>
 public sealed record SecuredSourceCopy(Guid RuleId, IReadOnlyList<string> SourceColumns, string TargetColumn);
 
-/// <summary>What <see cref="FilingParentMapping.Map"/> answered.</summary>
+/// <summary>What <see cref="FilingParentMapping.PlanFill"/> answered.</summary>
 /// <param name="Fill">The values to fill, each in the type its column takes.</param>
 /// <param name="Targets">Each distinct rule target's outcome, in ordinal order.</param>
 /// <param name="SecuredCopies">The filled targets copied from a field-secured source column, in rule order.</param>
@@ -159,7 +159,7 @@ public static class FilingParentMapping
     /// <param name="input">What the caller read and decided.</param>
     /// <param name="warnings">Receives the engine's warnings.</param>
     /// <param name="logger">The engine's logger.</param>
-    public static FilingParentMappingResult Map(FilingParentMappingInput input, List<string> warnings, ILogger logger)
+    public static FilingParentMappingResult PlanFill(FilingParentMappingInput input, List<string> warnings, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(warnings);

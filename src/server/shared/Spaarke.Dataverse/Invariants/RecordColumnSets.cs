@@ -146,7 +146,7 @@ public static class RecordColumnSets
     /// Read by the field-mapping access-model source list too. <c>SharedSetCopyPinTests</c> pins it equal to the BFF's own column
     /// constants.
     /// </summary>
-    public static readonly FrozenSet<string> SystemUserAccessColumns = Of(
+    public static readonly FrozenSet<string> SystemUserAccessColumns = Of([
         "sprk_hometenantid",
         "sprk_homeobjectid",
         "sprk_hometenantidkey",
@@ -161,7 +161,7 @@ public static class RecordColumnSets
         "applicationid",
         "internalemailaddress",
         "parentsystemuserid",
-        "positionid");
+        "positionid"]);
 
     /// <summary>
     /// An organization's access columns (<c>InheritedAccessPermission.AccessColumns["sprk_organization"]</c>): its standing
