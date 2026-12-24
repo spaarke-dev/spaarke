@@ -165,7 +165,7 @@ internal sealed class RollbackService
 
     /// <summary>
     /// The held changes the change set's run <paramref name="runId"/> raised under <paramref name="sourceActionId"/>, parsed from their keys
-    /// (<see cref="HeldFieldChange.TryParseKey"/>). Only rows the app itself created (<paramref name="app"/>; K3). App-only; ids and keys only.
+    /// (<see cref="HeldFieldChange.TryParseKey"/>). Only verified rows (task 405h; <paramref name="app"/> is this application's identity). App-only; ids and keys only.
     /// A held change an EARLIER run raised and this run's apply found already open (<c>AlreadyRaised</c>) carries that run's id and is not
     /// found here (a known limit: the item is then reported superseded).
     /// </summary>
@@ -173,7 +173,7 @@ internal sealed class RollbackService
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet([EngineEventColumns.IntentKey, EventStateColumns.StateCode, .. EngineTaskRow.CreatorColumns]),
+            ColumnSet = new ColumnSet(EngineRowSeal.With(EventStateColumns.StateCode)),
             TopCount = RecalculationChangeSet.MaxItems,
         };
         // uac-r2 pass 2 K2: the creator filter is in the query, before TopCount, so rows a person made cannot crowd the app's out of the page;
@@ -186,9 +186,9 @@ internal sealed class RollbackService
         query.Criteria.AddCondition(CreateTaskHandler.TypeCodeColumn, ConditionOperator.Equal, HeldFieldChange.TypeCode);
         var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
         var held = new List<HeldByTheRun>();
-        foreach (var row in rows.Where(r => EngineTaskRow.IsAppCreated(r, app)))
+        foreach (var row in rows)
         {
-            if (HeldFieldChange.TryParseKey(row.GetAttributeValue<string>(EngineEventColumns.IntentKey)) is { } key)
+            if (EngineRowSeal.VerifyAndLog(row, app, _logger, "rollback").Verified is { } own && HeldFieldChange.TryParseKey(own.IntentKey) is { } key)
                 held.Add(new HeldByTheRun(row.Id, key.TargetId, key.Column, key.ProposedValue,
                     row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode) is null or { Value: EventStatusCode.StateActive }));
         }

@@ -4,10 +4,12 @@ using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution;
@@ -77,7 +79,8 @@ public sealed class EngineEventWriterActionCloseTests
             new OptionSetValue((int)EngineConfirmationState.Pending)), EngineEventWriter.NotOpenCode),
         ["not a renewal Task"] = (w => w.AddTask(Due, member: "respond/final"), EngineEventWriter.ActionCloseNotRenewalTaskCode),
         ["the period's own claim row"] = (w => w.AddTask(Due, member: "period:3"), EngineEventWriter.ActionCloseNotRenewalTaskCode),
-        ["member key changed since create"] = (w => With(w.AddTask(Due, member: "period:4/due"), EngineEventColumns.MemberKey, "period:3/due"), EngineEventWriter.MatchKeyChangedCode),
+        ["member key changed since create"] = (w => With(w.AddTask(Due, member: "period:4/due"), EngineEventColumns.MemberKey, "period:3/due"), ExecutorCodes.SealRefused),
+        ["an intent key of another member"] = (w => With(w.AddTask(Due, member: "period:4/due"), EngineEventColumns.MemberKey, "period:3/due").Sealed(), EngineEventWriter.MatchKeyChangedCode),
         ["another Action's Task"] = (w => With(w.AddTask(Due, member: "period:3/due"), EngineEventColumns.SourceAction,
             new EntityReference(EngineEventColumns.Table, Guid.NewGuid())), EngineEventWriter.MatchKeyChangedCode),
     };
@@ -180,12 +183,13 @@ public sealed class EngineEventWriterActionCloseTests
     {
         var claim = _world.AddTask(Due, member: "period:3", version: 5);
         claim[EngineEventColumns.IntentKey] = IntentId.Compute(MissWorld.SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 4, IntentKind.RaiseRenewal, "period:3");
+        claim.Sealed();
         var task = _world.AddTask(Due, member: "period:3/due");
 
-        EngineTaskRow.CreatingVersionOf(claim, MissWorld.SourceAction, IntentKind.RaiseRenewal).Should().Be(4, "the creating version, not the stamped one");
-        EngineTaskRow.CreatingVersionOf(claim, MissWorld.SourceAction).Should().BeNull();
-        EngineTaskRow.CreatingVersionOf(task, MissWorld.SourceAction, IntentKind.RaiseRenewal).Should().BeNull();
-        EngineTaskRow.CreatingVersionOf(task, MissWorld.SourceAction).Should().Be(3);
+        EngineTaskRow.CreatingVersionOf(claim.Verified(MissWorld.App), MissWorld.SourceAction, IntentKind.RaiseRenewal).Should().Be(4, "the creating version, not the stamped one");
+        EngineTaskRow.CreatingVersionOf(claim.Verified(MissWorld.App), MissWorld.SourceAction).Should().BeNull();
+        EngineTaskRow.CreatingVersionOf(task.Verified(MissWorld.App), MissWorld.SourceAction, IntentKind.RaiseRenewal).Should().BeNull();
+        EngineTaskRow.CreatingVersionOf(task.Verified(MissWorld.App), MissWorld.SourceAction).Should().Be(3);
     }
 
     private static Entity With(Entity row, string column, object? value)

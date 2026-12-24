@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -64,7 +65,7 @@ public class TaskMissedEvaluationTests
             [EngineEventColumns.IntentKey] = TaskMissedAction.KeyFor(missed.Id, Due),
             [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, SourceAction),
         };
-        rig.Rows.Rows[action.Id] = action;
+        rig.Rows.Rows[action.Id] = action.Sealed();
         rig.Rows.Versions[action.Id] = 1;
         AnswerTheMissedTaskLookup(rig.Rows);
         return (rig, new EvaluateActionPayload(EvaluationRig.ActionId, Right), action);
@@ -77,7 +78,7 @@ public class TaskMissedEvaluationTests
             createdBy: createdBy ?? RunRowsFake.AppIdentity, due: Due.ToDateTime(TimeOnly.MinValue));
         row[EngineEventColumns.CompletionOutcome] = new OptionSetValue(CompletionOutcomeChoice.Of(Spaarke.Rules.Model.ContentCompletionOutcome.Missed));
         row[EngineEventColumns.OfficeTimeZone] = "America/New_York"; // the rig's run, 2026-12-09 12:00 UTC, is 07:00 there: the 12-08 date has passed
-        return row;
+        return row.Sealed();
     }
 
     /// <summary>The resolver's lookup (engine rows under the source Action, filtered to the application's own), answered from the rig's rows.</summary>
@@ -186,6 +187,7 @@ public class TaskMissedEvaluationTests
         var missed = MissedMember(DeadlineRule, "ssp");
         var (rig, payload, action) = await RigAsync(missed, withMissedRemedy: true);
         action["sprk_eventtypecode"] = "SYS.COMPLETION";
+        action.Sealed();
 
         (await rig.RunAsync(payload)).Status.Should().Be(JobStatus.Completed);
 
@@ -226,6 +228,7 @@ public class TaskMissedEvaluationTests
             missed[EngineEventColumns.IntentKey] = IntentId.Compute(SourceAction.ToString("D"), DeadlineRule, 1, IntentKind.CreateTask, remedy);
         }
 
+        missed.Sealed(); // task 405h: this path's own checks refuse it, not the seal
         if (how == "completed")
             missed[EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
         if (how == "deleted")

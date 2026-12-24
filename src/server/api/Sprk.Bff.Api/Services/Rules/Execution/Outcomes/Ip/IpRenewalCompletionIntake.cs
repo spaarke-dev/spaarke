@@ -144,7 +144,7 @@ internal static class IpRenewalCompletionCodes
     /// <summary>A Task changed while it was being closed: raise it again.</summary>
     internal const string TaskChanged = "rules.ip_completion.task_changed";
 
-    /// <summary>A read, a write or the submit faulted: raise it again.</summary>
+    /// <summary>A read, a write or the submit faulted, or whether a deleted source Action exists cannot be read: raise it again.</summary>
     internal const string Unavailable = "rules.ip_completion.unavailable";
 
     /// <summary>Counted, left as it is: a period's open row that is not one this application created for the engine.</summary>
@@ -178,7 +178,8 @@ internal static class IpRenewalCompletionCodes
 /// is Closed for Lapsed), and the period's own claim row.
 /// That row (the RaiseRenewal intent's, <c>period:{n}</c>) must be an engine row this application created for nobody, about this right, whose intent key is
 /// the RaiseRenewal intent id of its Action, rule and member key; the latest of several is taken. The right its Action is about must be this right too
-/// (<see cref="CompletionActionEnqueuer.ConfirmedRightOfAsync"/>), as for a Task close. The Action type comes from the release that row is
+/// (<see cref="CompletionActionEnqueuer.ConfirmedRightOfAsync"/>), as for a Task close; for a completion Action whose own source Action was deleted,
+/// <see cref="SourceDeletedAction"/> is asked for that comparison only (task 405h). The Action type comes from the release that row is
 /// stamped with. The base date is the one IP's row holds for its outcome (<see cref="BaseDateOf"/>), so a late raise never moves it; without it the raise is
 /// refused.</para>
 /// <para><b>What it closes (ruling R4).</b> The period's open Tasks (instruction, due, grace) of this right, or for Lapsed every open period Task of the
@@ -211,11 +212,11 @@ internal class IpRenewalCompletionIntake
     private const string CreatedOnColumn = "createdon";
     private const string VersionColumn = "versionnumber";
 
-    private static readonly string[] Columns =
-    [
-        .. EngineEventColumns.EngineRightReadColumns, EngineEventColumns.MemberKey, EngineEventColumns.IntentKey, EngineEventColumns.SourceAction,
-        EngineEventColumns.ConfirmationState, EventStateColumns.StatusCode, EventStateColumns.StateCode, CreatedOnColumn, VersionColumn,
-    ];
+    private static readonly string[] Columns = EngineRowSeal.With(
+        EngineEventColumns.ConfirmationState, EventStateColumns.StatusCode, EventStateColumns.StateCode, CreatedOnColumn, VersionColumn);
+
+    /// <summary>What <see cref="SourceDeletedAction"/> reads of the claim's Action.</summary>
+    private static readonly string[] ActionColumns = EngineRowSeal.With(EngineEventColumns.FieldProvenance);
 
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
@@ -269,9 +270,14 @@ internal class IpRenewalCompletionIntake
             // uac-r2 (2026-12-23): the claim's own right and its Action's must agree, as for a Task close; a read that faults is the catch below.
             var actionRight = await _actions.ConfirmedRightOfAsync(claim.SourceAction, app, ct).ConfigureAwait(false);
             if (actionRight is null)
-                return Ended(raise, IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.ClaimRightUnconfirmed));
-            if (actionRight != raise.RightId)
+            {
+                if (await SourceDeletedProblemAsync(claim.SourceAction, raise.RightId, ct).ConfigureAwait(false) is { } unconfirmed)
+                    return Ended(raise, unconfirmed);
+            }
+            else if (actionRight != raise.RightId)
+            {
                 return Ended(raise, IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.ClaimRightMismatch));
+            }
 
             var outcome = raise.OutcomeKind == IpRenewalOutcomeKind.Completed ? ContentCompletionOutcome.Completed : ContentCompletionOutcome.Abandoned;
             var action = await _actions.ResolvePeriodActionAsync(claim.Stamp.ReleaseId, claim.Stamp.RuleKey, claim.Version, outcome, ct).ConfigureAwait(false);
@@ -437,19 +443,44 @@ internal class IpRenewalCompletionIntake
         }
     }
 
+    /// <summary>
+    /// Task 405h (uac-r2, 2026-12-23): null when the claim's Action, whose right was not confirmed, is a renewal period's completion Action whose source Action
+    /// was deleted and is about <paramref name="rightId"/>, the claim's own right. Otherwise how the raise ends. The Action is left as it is.
+    /// </summary>
+    private async Task<IpRenewalCompletionResult?> SourceDeletedProblemAsync(Guid actionId, Guid rightId, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(ActionColumns), TopCount = 1 };
+        query.Criteria.AddCondition(EventIdColumn, ConditionOperator.Equal, actionId);
+        var action = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+        if (action is null || !SourceDeletedAction.IsAbout(action, rightId))
+            return IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.ClaimRightUnconfirmed);
+
+        var answer = await SourceDeletedAction.AskOfPeriodActionAsync(_dataverse, action, ct).ConfigureAwait(false);
+        if (answer.Reason == SourceDeletedAction.Unreadable)
+        {
+            _logger.LogWarning("[RULES-IP-COMPLETION] right={RightId}: whether the source Action of Action {ActionEventId} exists could not be read ({ExceptionType}).",
+                rightId, actionId, answer.FaultType);
+            return IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.Unavailable);
+        }
+
+        return answer.Action?.RightId is not { } right ? IpRenewalCompletionResult.Unavailable(IpRenewalCompletionCodes.ClaimRightUnconfirmed)
+            : right == rightId ? null
+            : IpRenewalCompletionResult.Refused(IpRenewalCompletionCodes.ClaimRightMismatch);
+    }
+
     /// <summary>The latest verified claim row of the raised period (see the class remarks), or null.</summary>
-    private static PeriodClaim? ClaimOf(IEnumerable<Entity> rows, IpRenewalCompletion raise, Guid app)
+    private PeriodClaim? ClaimOf(IEnumerable<Entity> rows, IpRenewalCompletion raise, Guid app)
     {
         foreach (var row in rows
                      .Where(r => RenewalTaskMember.ClaimPeriodOf(r.GetAttributeValue<string>(EngineEventColumns.MemberKey)) == raise.PeriodNumber)
                      .OrderByDescending(r => r.GetAttributeValue<DateTime?>(CreatedOnColumn) ?? DateTime.MinValue)
                      .ThenBy(r => r.Id))
         {
-            if (EngineEventColumns.ReadEngineRight(row, app).RightId == raise.RightId
-                && row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is { } action && action != Guid.Empty
-                && EngineTaskRow.CreatingVersionOf(row, action, IntentKind.RaiseRenewal) is { } version)
+            if (Verified(row, app) is { } claim && claim.RightId == raise.RightId
+                && claim.SourceActionId is { } action && action != Guid.Empty
+                && EngineTaskRow.CreatingVersionOf(claim, action, IntentKind.RaiseRenewal) is { } version)
             {
-                return new PeriodClaim(action, StampOf(row), version);
+                return new PeriodClaim(action, claim.Stamp, version);
             }
         }
 
@@ -457,7 +488,7 @@ internal class IpRenewalCompletionIntake
     }
 
     /// <summary>The open Tasks the raise closes, each trusted, of this right and bound to its period; the open rows left out are counted by code.</summary>
-    private static List<OpenTask> TasksToClose(IEnumerable<Entity> rows, IpRenewalCompletion raise, Guid app, SortedDictionary<string, int> left)
+    private List<OpenTask> TasksToClose(IEnumerable<Entity> rows, IpRenewalCompletion raise, Guid app, SortedDictionary<string, int> left)
     {
         var tasks = new List<OpenTask>();
         foreach (var row in rows)
@@ -469,15 +500,15 @@ internal class IpRenewalCompletionIntake
                 continue;
             }
 
-            if (EngineEventColumns.ReadEngineRight(row, app).RightId != raise.RightId)
+            if (Verified(row, app) is not { } task || task.RightId != raise.RightId)
                 Count(left, IpRenewalCompletionCodes.RowUntrusted);
             else if (!EngineTaskRow.IsOpenWork(row))
                 Count(left, IpRenewalCompletionCodes.RowPending);
-            else if (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id is not { } action
-                     || !EngineTaskOrigin.IsCreateTaskRowOf(row, action) || !EngineEventWriter.TryRowVersion(row, out var version))
+            else if (task.SourceActionId is not { } action
+                     || !EngineTaskOrigin.IsCreateTaskRowOf(task, action) || !EngineEventWriter.TryRowVersion(row, out var version))
                 Count(left, IpRenewalCompletionCodes.RowUnbound);
             else
-                tasks.Add(new OpenTask(row.Id, action, StampOf(row), version));
+                tasks.Add(new OpenTask(row.Id, action, task.Stamp, version));
         }
 
         return tasks;
@@ -487,9 +518,8 @@ internal class IpRenewalCompletionIntake
         row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive
         && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value);
 
-    private static EngineEventStamp StampOf(Entity row) => new(
-        row.GetAttributeValue<string>(EngineEventColumns.RuleKey), row.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
-        row.GetAttributeValue<string>(EngineEventColumns.ReleaseId), row.GetAttributeValue<string>(EngineEventColumns.ContentHash));
+    /// <summary>The verified row (task 405h), or null; a missing or different seal is logged.</summary>
+    private VerifiedEngineRow? Verified(Entity row, Guid app) => EngineRowSeal.VerifyAndLog(row, app, _logger, "renewal completion").Verified;
 
     private static void Count(SortedDictionary<string, int> left, string code) => left[code] = left.GetValueOrDefault(code) + 1;
 

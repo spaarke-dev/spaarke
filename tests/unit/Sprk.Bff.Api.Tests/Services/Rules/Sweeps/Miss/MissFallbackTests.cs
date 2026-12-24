@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Xrm.Sdk;
@@ -172,16 +173,12 @@ public sealed class MissFallbackTests
         _world.Outbox.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "411e (must fire): a Task whose link to its source Action is not the engine's has no fallback, and no role is read")]
-    [InlineData("re-pointed")]
-    [InlineData("no-source-action")]
-    public async Task ATaskNotLinkedByTheEngine_HasNoFallback(string @case)
+    [Fact(DisplayName = "411e (must fire): a verified Task whose link to its source Action is not the engine's has no fallback, and no role is read")]
+    public async Task ATaskNotLinkedByTheEngine_HasNoFallback()
     {
         var task = _world.AddTask(Due);
-        if (@case == "re-pointed")
-            task[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.Parse("41100000-0000-4000-8000-0000000a0bad"));
-        else
-            task[EngineEventColumns.SourceAction] = null;
+        task[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.Parse("41100000-0000-4000-8000-0000000a0bad"));
+        task.Sealed(); // this path's own check refuses the link, not the seal
 
         var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
 
@@ -190,11 +187,28 @@ public sealed class MissFallbackTests
             [MissNotifier.NoAssigneeCode] = 1,
             [MissNotifier.FallbackCode] = 1,
             [MissNotifier.FallbackUnresolvedCode] = 1,
-            // Task 411c-2: nor is a TaskMissed Action recorded for it (no source Action to file it under, or not the engine's link).
-            [@case == "re-pointed" ? TaskMissedCodes.StampMismatch : TaskMissedCodes.NoSourceAction] = 1,
+            // Task 411c-2: nor is a TaskMissed Action recorded for it (not the engine's link).
+            [TaskMissedCodes.StampMismatch] = 1,
         });
         _world.RoleReads.Should().BeEmpty();
         _world.Outbox.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405h (must fire): a Task whose source Action was deleted (Dataverse empties the link) is not verified: no notice, no fallback, no mark; a person is shown it once")]
+    public async Task ATaskWhoseSourceActionWasDeleted_IsShownToAPerson()
+    {
+        var task = _world.AddTask(Due);
+        _world.Assign(task, MissWorld.ContactA);
+        task[EngineEventColumns.SourceAction] = null;
+
+        var run = await _world.Sweep(Now).RunAsync("corr-1", CancellationToken.None);
+
+        run.Counts.Should().Equal(new Dictionary<string, int> { [MissDecision.TaskUnprovenCode] = 1 });
+        _world.Runs.Runs.Should().ContainSingle();
+        _world.RoleReads.Should().BeEmpty();
+        _world.Outbox.Should().BeEmpty();
+        _world.MissedActions.Should().BeEmpty();
+        _world.Status(task.Id).Should().Be(EventStatusCode.Open);
     }
 
     [Fact(DisplayName = "411e (must fire): a fallback read fault is retried before the final delivery, then a coded drop on it")]

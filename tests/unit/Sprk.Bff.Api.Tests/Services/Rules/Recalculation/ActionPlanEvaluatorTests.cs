@@ -14,6 +14,7 @@ using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
@@ -240,6 +241,29 @@ public class ActionPlanEvaluatorTests
 
         result.Plan.Should().BeNull();
         result.Code.Should().Be(ActionEvaluationCodes.TypeMismatch);
+    }
+
+    [Fact(DisplayName = "405h must-fire: an engine Action that does not match its seal is unevaluated with the seal code; verified, it is evaluated")]
+    public async Task AnEngineActionThatIsNotVerified_IsNotEvaluated()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        await rig.RunAsync(Right);
+        var action = rig.Rows.Rows[EvaluationRig.ActionId];
+        foreach (var (column, value) in Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events.EventOutcomeTestData.EngineRow(action.Id).Attributes)
+        {
+            if (!action.Contains(column))
+                action[column] = value;
+        }
+
+        action["createdby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+        action[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Right);
+        action.Sealed();
+        (await rig.EvaluateAsync()).Code.Should().BeNull("the test's premise");
+
+        action["sprk_basedate"] = new DateTime(2027, 1, 2);
+
+        var result = await rig.EvaluateAsync();
+        (result.Plan, result.Code).Should().Be((null, Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused));
     }
 
     [Fact(DisplayName = "F1-2 (must-not-fire): the same type code with surrounding spaces is not a mismatch (trimmed, ordinal)")]

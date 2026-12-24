@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -30,7 +31,7 @@ namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Ip;
 /// writer, completion enqueuer and miss sweep) and IP's own renewal rows (<see cref="IpRows"/>). With a real Task close it runs over
 /// <see cref="RenewalClosureTestRig"/>. "Nothing written" is asserted on the rows, the Actions and the job queue, never on a call.
 /// </summary>
-public sealed class IpRenewalCompletionIntakeTests
+public sealed partial class IpRenewalCompletionIntakeTests
 {
     private const int N = 3;
     private static readonly Guid Right = MissWorld.Right;
@@ -72,8 +73,9 @@ public sealed class IpRenewalCompletionIntakeTests
 
         action.GetAttributeValue<string>(EngineEventColumns.IntentKey).Should().Be(CompletionActionKey.For(Right, RenewalReleaseTestData.PaidAction, N));
         action.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn).Should().Be(RenewalReleaseTestData.PaidAction);
-        action.GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2027-01-15");
+        DayOf(action).Should().Be("2027-01-15");
         action.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction).Id.Should().Be(MissWorld.SourceAction, "the Action whose run raised the period");
+        _world.Creator.Creates.Should().ContainSingle().Which.KeepsSourceActionId.Should().BeTrue("task 405h: a renewal period's completion Action");
         action.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight).Id.Should().Be(Right);
         var payload = RenewalReleaseTestData.PayloadOf(_world.Submitted.Should().ContainSingle().Subject);
         (payload.ActionEventId, payload.RightId).Should().Be((action.Id, Right));
@@ -96,7 +98,7 @@ public sealed class IpRenewalCompletionIntakeTests
         _world.Rows[task].GetAttributeValue<string>(EngineEventColumns.FieldProvenance).Should().Contain("\"closedOn\":\"2027-01-11\"", "the day it was closed on");
         var action = _world.Rows[result.ActionEventId!.Value];
         action.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn).Should().Be(RenewalReleaseTestData.LapseAction);
-        action.GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be("2027-01-11");
+        DayOf(action).Should().Be("2027-01-11");
         _log.Text.Should().NotContain("2027-01-11", "no stored value leaves the intake");
     }
 
@@ -116,7 +118,8 @@ public sealed class IpRenewalCompletionIntakeTests
             _world.AddTask(Due, member: due, creator: MissWorld.Person),
             _world.AddTask(Due, member: due, forPerson: true),
             _world.AddTask(Due, member: due, onBehalf: true),
-            With(_world.AddTask(Due, member: $"period:{N + 1}/due"), EngineEventColumns.MemberKey, due),
+            With(_world.AddTask(Due, member: $"period:{N + 1}/due"), EngineEventColumns.MemberKey, due).Sealed(), // its intent key is another period's
+            With(_world.AddTask(Due, member: $"period:{N + 1}/due"), EngineEventColumns.MemberKey, due), // task 405h: and a row that no longer matches its seal
             With(_world.AddTask(Due, member: due), EngineEventColumns.ConfirmationState, new OptionSetValue((int)EngineConfirmationState.Pending)),
             _world.AddTask(Due, member: "respond/final"),
             _world.AddTask(Due, member: due, status: EventStatusCode.Completed),
@@ -135,7 +138,7 @@ public sealed class IpRenewalCompletionIntakeTests
         _world.Status(own).Should().NotBe(EventStatusCode.Open);
         others.Select(o => Snapshot(o.Id)).Should().Equal(before);
         _log.ValuesOf("Left").Should().ContainSingle().Which.Should().Be(
-            "rules.ip_completion.row_pending=1, rules.ip_completion.row_unbound=1, rules.ip_completion.row_untrusted=3");
+            "rules.ip_completion.row_pending=1, rules.ip_completion.row_unbound=1, rules.ip_completion.row_untrusted=4");
     }
 
     [Theory(DisplayName = "405b part 2: Lapsed closes every open period Task of the right, and only when the right is Closed; the other lapse closes its own period only")]
@@ -215,7 +218,7 @@ public sealed class IpRenewalCompletionIntakeTests
         });
 
         var action = _world.Rows[result.ActionEventId!.Value];
-        action.GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be(expected);
+        DayOf(action).Should().Be(expected);
         action.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn).Should().Be(RenewalReleaseTestData.PaidAction);
         JsonSerializer.Serialize(result).Should().NotContain(expected, "no fact value leaves the intake");
         _log.Text.Should().NotContain(expected);
@@ -231,7 +234,7 @@ public sealed class IpRenewalCompletionIntakeTests
         var earlier = await RaiseAsync(Raise(period: N - 1));
         var later = await RaiseAsync(Raise());
 
-        new[] { earlier, later }.Select(r => _world.Rows[r.ActionEventId!.Value].GetAttributeValue<string>(EngineEventColumns.BaseDate))
+        new[] { earlier, later }.Select(r => BaseDateOf(r))
             .Should().Equal("2027-01-12", "2027-01-15");
         tasks.Select(id => _world.Rows[id].GetAttributeValue<DateTime>(EventStateColumns.CompletedDate))
             .Should().Equal(new DateTime(2027, 1, 12), new DateTime(2027, 1, 15));
@@ -294,7 +297,7 @@ public sealed class IpRenewalCompletionIntakeTests
                 var action = test._world.Rows[result.ActionEventId!.Value];
                 result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Enqueued, null, action.Id, 1), "it is recorded, with no code of a refusal");
                 test._world.Status(task).Should().Be(EventStatusCode.Closed);
-                action.GetAttributeValue<string>(EngineEventColumns.BaseDate).Should().Be(expected, $"{kind}, {days} days late");
+                DayOf(action).Should().Be(expected, $"{kind}, {days} days late");
                 action.GetAttributeValue<string>(EngineEventColumns.IntentKey).Should().Be(CompletionActionKey.For(Right, RenewalReleaseTestData.LapseAction, N));
 
                 var answer = test._log.Entries.Should().ContainSingle(e => e.Level == LogLevel.Information, "the raise's own line").Subject;
@@ -511,11 +514,14 @@ public sealed class IpRenewalCompletionIntakeTests
         ["another right's claim"] = (t => t.OnlyClaim(right: Guid.NewGuid()), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
         ["a person's claim"] = (t => t.OnlyClaim(creator: MissWorld.Person), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
         ["a claim made for a person"] = (t => With(t.OnlyClaim(), RecordCreatorPersonColumn.LogicalName, new EntityReference("systemuser", MissWorld.Person)), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
-        ["a claim whose member key was changed"] = (t => With(t.OnlyClaim(period: N + 1), EngineEventColumns.MemberKey, $"period:{N}"), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
-        ["a claim moved to another Action"] = (t => With(t.OnlyClaim(), EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, Guid.NewGuid())), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
-        ["a claim whose source Action was deleted"] = (t => With(t.OnlyClaim(), EngineEventColumns.SourceAction, null), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
+        ["a claim whose member key was changed"] = (t => With(t.OnlyClaim(period: N + 1), EngineEventColumns.MemberKey, $"period:{N}").Sealed(), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
+        ["a claim whose member key was changed, not resealed"] = (t => With(t.OnlyClaim(period: N + 1), EngineEventColumns.MemberKey, $"period:{N}"), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
+        ["a claim moved to another Action"] = (t => With(t.OnlyClaim(), EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, Guid.NewGuid())).Sealed(), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
+        ["a claim moved to another Action, not resealed"] = (t => With(t.OnlyClaim(), EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, Guid.NewGuid())), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
+        ["a claim whose source Action was deleted"] = (t => With(t.OnlyClaim(), EngineEventColumns.SourceAction, null).Sealed(), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
+        ["a claim whose source Action was deleted, not resealed"] = (t => With(t.OnlyClaim(), EngineEventColumns.SourceAction, null), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
         ["a claim with a Task's key"] = (t => With(t.OnlyClaim(), EngineEventColumns.IntentKey,
-            IntentId.Compute(MissWorld.SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.CreateTask, $"period:{N}")), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
+            IntentId.Compute(MissWorld.SourceAction.ToString("D"), EventOutcomeTestData.RuleKey, 3, IntentKind.CreateTask, $"period:{N}")).Sealed(), r => r, IpRenewalCompletionCodes.NoPeriodClaim),
         ["a claim whose Action is about another right"] = (t => t.ActionIsAbout(Guid.NewGuid()), r => r, IpRenewalCompletionCodes.ClaimRightMismatch),
         ["a claim whose engine Action is about another right"] = (t => t.EngineActionAbout(Guid.NewGuid()), r => r, IpRenewalCompletionCodes.ClaimRightMismatch),
         ["the release does not hold the claim's rule"] = (t => t._world.ReleaseRead = _ => RenewalReleaseTestData.Holding(EventOutcomeTestData.RuleKey, 2), r => r, RenewalPeriodCodes.ActionUnresolved),
@@ -536,7 +542,8 @@ public sealed class IpRenewalCompletionIntakeTests
 
         result.Should().Be(new IpRenewalCompletionResult(IpRenewalCompletionState.Refused, code));
         NothingWritten(task);
-        _log.Entries.Should().ContainSingle().Which.Level.Should().Be(
+        // Task 405h: a row that does not match its seal has a line of its own as well.
+        _log.Entries.Where(e => !e.Text.StartsWith("[RULES-SEAL]", StringComparison.Ordinal)).Should().ContainSingle().Which.Level.Should().Be(
             LoggedAsErrors.Contains(code) ? LogLevel.Error : LogLevel.Warning, code);
     }
 
@@ -911,6 +918,7 @@ public sealed class IpRenewalCompletionIntakeTests
         var rig = new RenewalClosureTestRig();
         rig.Rig.Rows[Claim] = ClaimRow(Claim, RenewalClosureTestRig.Period, ClosureTestRig.Right, ClosureTestRig.SourceAction, ClosureTestRig.Engine);
         rig.Rig.Rows[ClosureTestRig.SourceAction][EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, ClosureTestRig.Right);
+        rig.Rig.Rows[ClosureTestRig.SourceAction].Sealed();
         var intake = Over(rig);
         var raise = Raise() with { RightId = ClosureTestRig.Right, RenewalId = RenewalClosureTestRig.Renewal };
 
@@ -942,7 +950,10 @@ public sealed class IpRenewalCompletionIntakeTests
 
     private static readonly IpRenewalOutcomeKind[] Lapses = [IpRenewalOutcomeKind.LapseInstructed, IpRenewalOutcomeKind.Lapsed];
 
-    private string BaseDateOf(IpRenewalCompletionResult result) => _world.Rows[result.ActionEventId!.Value].GetAttributeValue<string>(EngineEventColumns.BaseDate);
+    private string BaseDateOf(IpRenewalCompletionResult result) => DayOf(_world.Rows[result.ActionEventId!.Value]);
+
+    private static string DayOf(Entity action) =>
+        action.GetAttributeValue<DateTime>(EngineEventColumns.BaseDate).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
     private static IpRenewalCompletion Late(IpRenewalCompletion raise, int days) => raise with { OccurredAt = raise.OccurredAt + Duration.FromDays(days) };
 

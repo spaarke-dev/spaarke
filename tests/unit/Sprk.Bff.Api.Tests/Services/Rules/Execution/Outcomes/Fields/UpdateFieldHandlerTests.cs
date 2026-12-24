@@ -21,6 +21,7 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Notify;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Fields;
@@ -347,7 +348,7 @@ public sealed partial class UpdateFieldHandlerTests
         var row = world.Creator.Rows.Single();
         switch (kind)
         {
-            case "not a held change type": row["sprk_eventtypecode"] = "PAT.RESP.OA"; break;
+            case "not a held change type": row["sprk_eventtypecode"] = "PAT.RESP.OA"; row.Sealed(); break;
             case "closed": row[EventStateColumns.StateCode] = new OptionSetValue(1); break;
             case "not engine-stamped": row[EngineEventColumns.Source] = new OptionSetValue(0); break;
         }
@@ -400,7 +401,7 @@ public sealed partial class UpdateFieldHandlerTests
     {
         // uac-r2 (task 422 second pass): a person can create a row that looks like a held change, or edit the app's one (no field security on the
         // engine columns). Only a row the app created and last modified, never on anyone's behalf, is accepted (RunRecorder.IntegrityOf).
-        var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human)) { AppIdentity = kind == "no app identity" ? Guid.Empty : App };
+        var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human));
         var held = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
         var row = world.Creator.Rows.Single();
         switch (kind)
@@ -410,6 +411,7 @@ public sealed partial class UpdateFieldHandlerTests
             case "created on a person's behalf": row[RunRecorder.CreatedOnBehalfByColumn] = new EntityReference("systemuser", Person); break;
             case "modified on a person's behalf": row[RunRecorder.ModifiedOnBehalfByColumn] = new EntityReference("systemuser", Person); break;
             case "no creator": row.Attributes.Remove(RunRecorder.CreatedByColumn); break;
+            case "no app identity": world.AppIdentity = Guid.Empty; break;
         }
 
         var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
@@ -434,6 +436,19 @@ public sealed partial class UpdateFieldHandlerTests
         result.Should().Be(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeStaleCode, EngineEventColumns.FinalDueDate));
         world.Updates.Should().BeEmpty("the held change was raised over a value the person has since replaced");
         world.Value(EngineEventColumns.FinalDueDate).Should().Be(edited);
+    }
+
+    [Fact(DisplayName = "405h must-fire: a held change that does not match its seal is not accepted; nothing is written")]
+    public async Task AcceptingAHeldChangeThatIsNotVerified_IsRefused()
+    {
+        var world = new World(Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human));
+        var held = await world.Handler().WriteFieldAsync(Write(EngineEventColumns.FinalDueDate, Proposed), CancellationToken.None);
+        world.Creator.Rows.Single(r => r.Id == held.HeldChangeId!.Value)[EngineEventColumns.ReleaseId] = "another-release";
+
+        var result = await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None);
+
+        (result.Outcome, result.Code).Should().Be((FieldWriteOutcome.Refused, ExecutorCodes.SealRefused));
+        world.Updates.Should().BeEmpty();
     }
 
     [Fact]
@@ -475,7 +490,7 @@ public sealed partial class UpdateFieldHandlerTests
         (await world.Accept().AcceptAsync(held.HeldChangeId!.Value, TaskId, Person, CancellationToken.None)).Outcome.Should().Be(FieldWriteOutcome.Written);
 
         world.Updates.Single().Keys.Should().BeEquivalentTo(
-            [EngineEventColumns.FinalDueDate, EngineEventColumns.FieldProvenance, EngineEventColumns.RunId],
+            [EngineEventColumns.FinalDueDate, EngineEventColumns.FieldProvenance, EngineEventColumns.RunId, EngineEventColumns.EngineSeal],
             "an acceptance is a person's write: it never moves the row's rule version, release or content hash");
         world.Target.GetAttributeValue<string>(EngineEventColumns.RunId).Should().Be(held.HeldChangeId.Value.ToString("D"));
         world.Target.GetAttributeValue<string>(EngineEventColumns.RuleVersion).Should().Be("3");
@@ -703,6 +718,7 @@ public sealed partial class UpdateFieldHandlerTests
             [EngineEventColumns.RuleVersion] = "3",
             [EngineEventColumns.ReleaseId] = "docketing/us/2027.Q1.1",
             [EngineEventColumns.ContentHash] = Hash,
+            [RunRecorder.CreatedByColumn] = new EntityReference("systemuser", App),
             ["versionnumber"] = 42L,
         };
         row.RowVersion = "42";
@@ -713,7 +729,7 @@ public sealed partial class UpdateFieldHandlerTests
                 row[EngineEventColumns.FieldProvenance] = FieldProvenance.With(null, [(column, FieldProvenanceEntry.For(who, stampedValue ?? date, EarlierRun))]);
         }
 
-        return row;
+        return row.Sealed();
     }
 
     private static UpdateFieldIntent Intent(string field) => new()
@@ -809,7 +825,7 @@ public sealed partial class UpdateFieldHandlerTests
         public int Reads { get; private set; }
 
         /// <summary>What <c>GetCurrentIdentityIdAsync</c> answers: the application's own systemuser (empty: it could not be read).</summary>
-        public Guid AppIdentity { get; init; } = App;
+        public Guid AppIdentity { get; set; } = App;
 
         /// <summary>The environment has a Secure Record business unit (with <see cref="SecureTeams"/> owner teams of the configured name).</summary>
         public bool SecureSetup { get; init; } = true;
@@ -891,7 +907,7 @@ public sealed partial class UpdateFieldHandlerTests
                 row[column] = column is EngineEventColumns.Source or EngineEventColumns.ConfirmationState or EngineEventColumns.ConfidenceBand
                     ? new OptionSetValue((int)value!) // a choice is stored as Dataverse stores it
                     : value;
-            Rows.Add(row);
+            Rows.Add(row.Sealed());
             return Task.FromResult(new EngineEventCreateResult(EngineEventCreateOutcome.Created, row.Id));
         }
 

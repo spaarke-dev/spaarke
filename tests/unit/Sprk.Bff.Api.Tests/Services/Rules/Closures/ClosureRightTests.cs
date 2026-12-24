@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Tests.Services.Rules.Admin;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
@@ -37,7 +38,12 @@ public sealed class ClosureRightTests
 
     private Entity SourceAction => _rig.Rows[ClosureTestRig.SourceAction];
 
-    private static void Stamp(Entity row, Guid right) => row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right);
+    /// <summary>The row is about <paramref name="right"/>, and matches its seal (task 405h): what refuses it is the comparison, not the seal.</summary>
+    private static void Stamp(Entity row, Guid right)
+    {
+        row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right);
+        row.Sealed();
+    }
 
     private static void Rewrite(Entity row, Guid right)
     {
@@ -117,6 +123,7 @@ public sealed class ClosureRightTests
     {
         RowOf(confirm).Attributes.Remove(EngineEventColumns.EngineRight);
         RowOf(confirm)[EngineEventRegardingLock.RightColumn] = new EntityReference(EngineEventColumns.EngineRightTable, ClosureTestRig.Right);
+        RowOf(confirm).Sealed();
 
         var refusal = await RefusalAsync(confirm);
 
@@ -200,6 +207,7 @@ public sealed class ClosureRightTests
                 break;
             case "action without a stamp":
                 SourceAction.Attributes.Remove(EngineEventColumns.EngineRight);
+                SourceAction.Sealed();
                 break;
             case "person's action on another right":
                 _rig.PersonsAction(OtherRight);
@@ -270,6 +278,7 @@ public sealed class ClosureRightTests
             Stamp(_rig.Rows[ClosureTestRig.SiblingB], OtherRight);
         else
             _rig.Rows[ClosureTestRig.SiblingB].Attributes.Remove(EngineEventColumns.EngineRight);
+        _rig.Rows[ClosureTestRig.SiblingB].Sealed();
 
         var result = await CloseAsync();
 

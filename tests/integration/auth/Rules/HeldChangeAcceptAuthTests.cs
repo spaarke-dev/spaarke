@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
@@ -424,7 +425,7 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
             [RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", App),
         };
         row.RowVersion = "42";
-        return row;
+        return row.Sealed();
     }
 
     /// <summary>An open held change raised over <see cref="Stored"/> proposing <see cref="Proposed"/> for <paramref name="target"/>'s final due date.</summary>
@@ -435,7 +436,7 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
         row[CreateTaskHandler.TypeCodeColumn] = HeldFieldChange.TypeCode;
         row[EngineEventColumns.IntentKey] = HeldFieldChange.KeyFor(target, EngineEventColumns.FinalDueDate, Stored, Proposed)
             ?? throw new InvalidOperationException("the held change key could not be built");
-        return row;
+        return row.Sealed();
     }
 
     /// <summary>The caller's rights per <c>sprk_events</c> record, and a fault per record, behind the probe seam (as the caller: no token, no rights).</summary>

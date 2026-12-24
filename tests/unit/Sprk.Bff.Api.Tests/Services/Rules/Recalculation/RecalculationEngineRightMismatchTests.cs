@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
 
@@ -40,9 +41,13 @@ public class RecalculationEngineRightMismatchTests
         return world;
     }
 
-    /// <summary>A person's native edit of the Task's engine right (the column is not field-secured yet, task 700 section 8).</summary>
-    private static void PersonSetsRight(W world, string member) =>
-        world.TaskOf(member)[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+    /// <summary>The Task is about another right than its Action, and matches its seal (task 405h): the right's own check refuses it.</summary>
+    private static void PersonSetsRight(W world, string member)
+    {
+        var task = world.TaskOf(member);
+        task[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, OtherRight);
+        task.Sealed();
+    }
 
     private static OutcomePlan V2(params string[] members) =>
         W.Plan(W.Release2, (members.Length == 0 ? ["m1"] : members).Select(m => (PlanIntent)W.TaskIntent(m, 2, NewDue, NewFinal)).ToArray());

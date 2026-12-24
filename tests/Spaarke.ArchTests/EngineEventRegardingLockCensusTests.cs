@@ -129,8 +129,9 @@ public class EngineEventRegardingLockCensusTests
             "ADR-002 (one re-file core)",
             CoveredBy: new Member(OwnedChildWrite, "RefileAsync")),
         new Listed(new Member("src/server/api/Sprk.Bff.Api/Services/Ai/WorkProductRecordPersister.cs", "PersistAsync"),
-            "Reads no row (a single-field PATCH named by a registry row, as the user): uac-r2 ruling 4 gives it the shape-only refusal of "
-            + "the four locked columns on every event, whatever its origin. No registry row targets them (task 408b notes).",
+            "A single-field PATCH named by a registry row, as the user: uac-r2 ruling 4 gives it the shape-only refusal of the four locked "
+            + "columns on every event, whatever its origin. No registry row targets them (task 408b notes). Task 405h: a base date asks the row "
+            + "check too (WorkProductRecordPersisterTests).",
             "ADR-002; ADR-039 (the registry row is configuration)",
             RequiredCall: ShapeOnly),
     };

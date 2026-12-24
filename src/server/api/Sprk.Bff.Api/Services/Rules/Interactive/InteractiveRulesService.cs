@@ -88,7 +88,8 @@ internal sealed class InteractiveRulesService
     /// <summary>The pass key of an interactive evaluation of an Action (the run id of a commit).</summary>
     public const string PassKey = "interactive";
 
-    private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate"];
+    /// <summary>The check's own list (task 405h), which holds the Action's type code and base date.</summary>
+    private static readonly string[] ActionColumns = Execution.EngineRowSeal.ReadColumns;
 
     /// <summary>
     /// The only right source today (review F1, option 2): every commit is refused (<see cref="InteractiveCodes.CommitUnavailable"/>). The
@@ -509,12 +510,18 @@ internal sealed class InteractiveRulesService
             asOf = parsed.Value;
         }
 
-        // 1. The Action's type and base date. The route filter already established the caller's Write on it; the two columns are read app-only.
+        // 1. The Action's type and base date. The route filter already established the caller's Write on it; the columns are read app-only. Task 405h:
+        // an engine Action is evaluated only when it is verified.
         LocalDate? baseDate = null;
         string? typeCode = null;
         try
         {
             var row = await _entities.RetrieveAsync(RunRecorder.ActionEntity, actionId, ActionColumns, ct).ConfigureAwait(false);
+            if (await EvaluateActionJobHandler.EngineActionRefusalAsync(_entities, row, _logger, "interactive evaluation", ct).ConfigureAwait(false) is { } unverified)
+            {
+                return (null, Refusal(StatusCodes.Status422UnprocessableEntity, unverified, "The Action's rules marking could not be verified, so it cannot be evaluated here."));
+            }
+
             typeCode = row.GetAttributeValue<string>("sprk_eventtypecode")?.Trim();
             var date = row.GetAttributeValue<DateTime?>("sprk_basedate");
 

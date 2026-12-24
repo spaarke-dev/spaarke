@@ -16,6 +16,7 @@ using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Interactive;
@@ -343,6 +344,36 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         incomplete.Refusal!.Status.Should().Be(422);
         incomplete.Refusal.ErrorCode.Should().Be(InteractiveCodes.ActionIncomplete);
         h.Facts.Requests.Should().BeEmpty("nothing is read for an Action that cannot be evaluated");
+    }
+
+    [Fact(DisplayName = "405h must-fire: an engine Action that does not match its seal is not previewed or committed; verified, it is not refused for its seal")]
+    public async Task AnEngineActionThatIsNotVerified_IsNotEvaluated()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        var action = h.Rig.Rows.Rows[EvaluationRig.ActionId];
+        foreach (var (column, value) in Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events.EventOutcomeTestData.EngineRow(action.Id).Attributes)
+        {
+            if (!action.Contains(column))
+                action[column] = value;
+        }
+
+        action["createdby"] = new EntityReference("systemuser", RunRowsFake.AppIdentity);
+        action.Sealed();
+        (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Refusal?.ErrorCode
+            .Should().NotBe(ExecutorCodes.SealRefused);
+        action["sprk_basedate"] = new DateTime(2027, 1, 2);
+
+        foreach (var refusal in new[]
+                 {
+                     (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Refusal,
+                     (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Refusal,
+                 })
+        {
+            (refusal!.Status, refusal.ErrorCode).Should().Be((422, ExecutorCodes.SealRefused));
+        }
+
+        h.Executor.Requests.Should().BeEmpty();
     }
 
     [Theory(DisplayName = "408: a request that names no right, an empty id or a bad date is a 400 and reads nothing")]
