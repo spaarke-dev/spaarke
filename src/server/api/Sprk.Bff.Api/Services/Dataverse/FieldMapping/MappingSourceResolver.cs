@@ -40,8 +40,8 @@ internal sealed record MappingSourceResolution(MappingSource? Source, MappingSou
 /// names nothing that can be told is <see cref="MappingSourceOrigin.Undetermined"/> — it never falls through to a typed
 /// lookup that may name a different record.</item>
 /// <item>Else the row's single typed parent lookup — the filed-under parents as
-/// <see cref="RecordOwnershipContext.ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/> defines them (the
-/// same lookups the owner rule reads; citations excluded). Several distinct parents are
+/// <see cref="RecordOwnershipContext.FilingParentsOf"/> defines them (the
+/// lookups the owner rule reads; citations and Secure-only lookups excluded). Several distinct parents are
 /// <see cref="MappingSourceOrigin.Undetermined"/>; none is <see cref="MappingSourceOrigin.None"/>.</item>
 /// </list>
 /// <para><b>Decided from the payload and the catalog only</b> — never from the record the source names — so no answer here
@@ -95,7 +95,7 @@ internal static class MappingSourceResolver
         }
 
         var row = fields as IReadOnlyCollection<KeyValuePair<string, object>> ?? fields.ToArray();
-        var parents = RecordOwnershipContext.ParentsOf(row, table);
+        var parents = RecordOwnershipContext.FilingParentsOf(row, table);
 
         // 2 — the ADR-024 regarding pair.
         var pair = PairOf(row);

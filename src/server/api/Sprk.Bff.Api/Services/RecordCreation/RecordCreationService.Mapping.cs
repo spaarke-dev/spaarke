@@ -691,7 +691,7 @@ internal sealed partial class RecordCreationService
             return false;
 
         var row = callerRow.Attributes.Where(a => a.Value is not null).ToArray();
-        if (RecordOwnershipContext.ParentsOf(row, table).Any(p =>
+        if (RecordOwnershipContext.FilingParentsOf(row, table).Any(p =>
                 p.RecordId == source.RecordId
                 && string.Equals(p.EntityLogicalName, source.EntityLogicalName, StringComparison.OrdinalIgnoreCase)))
         {
@@ -721,7 +721,7 @@ internal sealed partial class RecordCreationService
             return false;
 
         var row = callerRow.Attributes.Where(a => a.Value is not null).ToArray();
-        if (RecordOwnershipContext.ParentsOf(row, table).Any(p =>
+        if (RecordOwnershipContext.FilingParentsOf(row, table).Any(p =>
                 p.RecordId == source.RecordId
                 && string.Equals(p.EntityLogicalName, source.EntityLogicalName, StringComparison.OrdinalIgnoreCase)))
         {
