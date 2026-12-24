@@ -451,7 +451,8 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
         return id.ToString();
     }
 
-    private CommunicationService Service(CommunicationParticipantIndexer? participantIndexer = null)
+    private CommunicationService Service(
+        CommunicationParticipantIndexer? participantIndexer = null, RecordOwnershipResolverDouble? ownership = null)
     {
         var options = new CommunicationOptions
         {
@@ -487,7 +488,7 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
             _enrichment.Object,
             Options.Create(options),
             CoreAncestorResolverFixtures.Inert(),
-            new RecordOwnershipResolverDouble(),
+            ownership ?? new RecordOwnershipResolverDouble(),
             _log,
             _resolver.Object,
             scopeFactory: SpeScopeFactoryStub.Create(
