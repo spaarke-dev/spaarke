@@ -1013,6 +1013,7 @@ public class OwnerRulesTests
                 CoreAncestorStampCheck.IntermediateRow,
                 key => Rows.TryGetValue(key, out var row) ? row : new(CoreAncestorRowKind.NoStamp, []) { RowVersion = OwnerFixture.ParentVersion }),
             .. !LoadsAnswers ? [] : new IReferenceFactLoader[] { AnswersAreAbsent ? new NoAnswers() : Answers },
+            new OwnerFixture.FactLoader<MappingPlanKey, MappingPlan>(MappingPlan.Fact, _ => MappingPlan.NoProfile),
             .. LoadsScope ? new IReferenceFactLoader[] { new OwnerFixture.FactLoader<Guid, OwnerTeamScope>(OwnerScopeCheck.TeamScope, Scope) } : [],
         ];
 

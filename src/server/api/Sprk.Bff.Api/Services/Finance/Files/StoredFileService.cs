@@ -1415,7 +1415,7 @@ public sealed class StoredFileService
         {
             return (true, await ReadRowAsync(fileId, ct).ConfigureAwait(false));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Stored file {FileId}: the row could not be re-read after a failed create", fileId);
             return (false, null);

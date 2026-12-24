@@ -620,8 +620,9 @@ public static class OBOEndpoints
     /// followed by a confusing error. With <c>fail</c>, Graph returns 409 and the existing file is
     /// untouched.</para>
     ///
-    /// <para>Clients that have ASKED the user what to do pass <c>?conflictBehavior=rename</c> (keep both —
-    /// Graph stores under a non-colliding name). Anything else — absent or unrecognised — is <c>fail</c>.</para>
+    /// <para>A client passes <c>?conflictBehavior=rename</c> to keep both files (Graph stores the new one under a
+    /// non-colliding name): the Documents upload after asking the user, and the create wizards always, because records of a
+    /// business unit share one flat container and the name may belong to another record's file (GitHub #4623). Anything else — absent or unrecognised — is <c>fail</c>.</para>
     ///
     /// <para>🔴 <b><c>replace</c> is REFUSED (409 <c>upload_replace_not_supported</c>) — unified-access-control-r2
     /// task 171, adversarial finding 1.</b> These uploads now write APP-ONLY, and the decision behind them is

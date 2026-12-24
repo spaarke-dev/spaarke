@@ -252,7 +252,7 @@ internal sealed class UpdateRecordTool : McpToolDefinition
                 // MCP Apps: the record card widget renders the proposal in confirm mode; the model sees the tool.
                 Meta = new JsonObject
                 {
-                    ["ui"] = new JsonObject { ["resourceUri"] = RecordCardWidgetResource.Uri, ["visibility"] = new JsonArray("model", "app") },
+                    ["ui"] = new JsonObject { ["resourceUri"] = RecordCardWidgetResource.Uri },
                 },
             });
 
@@ -396,7 +396,7 @@ internal sealed class UpdateRecordTool : McpToolDefinition
         var set = input.Set;
 
         // FR-10: the record, as in FR-07 (none or several: an isError with at most five candidates, no card; unreadable = not found).
-        var resolution = await RecordToolSupport.ResolveAsync(caller, probe, set, input.Record, logger, cancellationToken, ToolName);
+        var resolution = await RecordToolSupport.ResolveAsync(caller, probe, user, set, input.Record, logger, cancellationToken, ToolName);
         if (!resolution.Resolved)
         {
             return (RecordToolSupport.ResolutionFailure(resolution, ToolName, caller, logger), null);
@@ -675,7 +675,7 @@ internal sealed class UpdateRecordTool : McpToolDefinition
         text.Append(entry.ChangedFields.Count > 0
             ? $"Staged a change to {record}: {LabelsOf(set, entry.ChangedFields)}."
             : $"Staged {entry.FileCount} file{(entry.FileCount == 1 ? string.Empty : "s")} for {record}; Spaarke reads {(entry.FileCount == 1 ? "it" : "them")} to propose changes.");
-        text.Append(" It is open on the Spaarke record card, where the user checks it and presses Save; nothing is changed until they do.");
+        text.Append(" This step is complete: the change is open on the Spaarke record card, where the user checks it and presses Save; the record is not changed until they do. Do not call this tool again for it.");
         if (entry.PickFields.Count > 0)
         {
             text.Append($" The user picks the value for {LabelsOf(set, entry.PickFields)} on the card (it did not match exactly one record).");

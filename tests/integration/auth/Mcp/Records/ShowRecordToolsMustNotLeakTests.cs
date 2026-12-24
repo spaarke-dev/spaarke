@@ -60,7 +60,7 @@ public sealed class ShowRecordToolsMustNotLeakTests
     [Theory]
     [InlineData("SECRET-TITLE")]
     [InlineData("SECRET-NUMBER")]
-    public async Task ShowRecord_ByTitleOrNumber_OfARecordTheCallerCannotRead_IsNotFound_AndNothingIsRead(string record)
+    public async Task ShowRecord_ByTitleOrNumber_OfARecordTheCallerCannotRead_IsNotFound_AndTheRecordIsNeverOpened(string record)
     {
         await using var host = await RecordToolsHost.StartAsync();
         // The index returns another tenant's / business unit's record; the search's own row check (as the caller) removes it.
@@ -73,7 +73,12 @@ public sealed class ShowRecordToolsMustNotLeakTests
         Code(result).Should().Be("record.not_found");
         result.GetRawText().Should().NotContain("SECRET-TITLE", "the title of a record the caller cannot read never appears; the query itself is not echoed either")
             .And.NotContain(Unreadable.ToString("D"));
-        host.User.Requests.Should().BeEmpty();
+        host.User.Requests.Should().ContainSingle("only the lookup as the caller").Which.Should().Match(r => StubUserClient.IsLookup(r));
+        host.Logs.Entries.Should().NotContain(l => l.Message.Contains(record, StringComparison.Ordinal), "a log line carries no number and no title");
+
+        // The same answer, byte for byte, as a number or title no record has.
+        var absent = await host.CallToolAsync(ShowTool, new { recordType = "matter", record = "NO-SUCH-RECORD" });
+        Normalised(result).Should().Be(Normalised(absent));
     }
 
     [Fact]

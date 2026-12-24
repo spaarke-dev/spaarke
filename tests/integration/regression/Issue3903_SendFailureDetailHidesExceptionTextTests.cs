@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Graph.Models.ODataErrors;
 using Moq;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
 using Sprk.Bff.Api.Infrastructure.Graph;
@@ -47,5 +48,40 @@ public class Issue3903_SendFailureDetailHidesExceptionTextTests
         failure.Detail.Should().NotContain("Communication:Acs", "configuration names never reach the caller")
             .And.NotContain(InternalText)
             .And.Contain(CorrelationId, "the caller can quote the reference that finds the logged exception");
+    }
+
+    /// <summary>
+    /// #4505: a Graph error's own text stays out of the detail too; the error code and the status still say what happened.
+    /// MUTATION: restoring <c>odata.Error?.Message</c> in the detail fails both cases.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendAsync_WhenGraphRefuses_ReturnsFixedDetailWithTheReferenceAndGraphsCode_NeverGraphsText(bool userMode)
+    {
+        const string graphText = "Mailbox partner@contoso.com is not allowed for tenant 1f2e";
+        var refusal = new ODataError
+        {
+            ResponseStatusCode = StatusCodes.Status403Forbidden,
+            Error = new MainError { Code = "ErrorSendAsDenied", Message = graphText },
+        };
+        var factory = new Mock<IGraphClientFactory>();
+        factory.Setup(f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>())).ThrowsAsync(refusal);
+        factory.Setup(f => f.ForApp()).Throws(refusal);
+        var sender = new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance, InstantTimeProvider.Instance);
+
+        var act = () => sender.SendAsync(new ChannelSendRequest
+        {
+            Communication = new SendCommunicationRequest { To = ["firm@example.com"], Subject = "Subject", Body = "Body" },
+            FromAddress = "mailbox@contoso.com",
+            UserMode = userMode,
+            HttpContext = userMode ? new DefaultHttpContext() : null,
+            CorrelationId = CorrelationId,
+        });
+
+        var failure = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        failure.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        failure.Detail.Should().Be($"The email was not sent: the mail service refused it. Reference: {CorrelationId}");
+        failure.Extensions!["graphErrorCode"].Should().Be("ErrorSendAsDenied");
     }
 }
