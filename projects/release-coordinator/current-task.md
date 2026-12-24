@@ -66,6 +66,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 |---|---|---|
 | Console | `3442e94243` | Nothing |
 | Office add-ins | `95ed14b0dc` (2026-12-24 13:45Z) | Nothing |
+| BFF | `437893234b` | #4608 `5663dfd408` (no file names in Office save logs); check with word-add-in |
 | BFF | `437893234b` | #4607 `1a08045aec` (two access columns never copied between records); uac-r2 and field-mapping agreed to it, notices for the build still to be asked |
 | BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): order does not matter; the field lock is live on dev (read 13:20Z), run by uac-r2 on the owner's go. rules-engine OK, no rules switch changes. No BFF restart before the owner's NDA test |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
@@ -92,10 +93,10 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 
 ## Open for the owner (survey of the sessions, ~15:55Z)
 
-The owner answers in the session that asked. Test data on dev: PR #4610 (root `CLAUDE.md` §6) would allow a session its own marked test records; use it only once it is on master, and only inside its limits.
+The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
 
-1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build. It also asks to submit one synthetic NDA first, on the current engine (recommend yes; #4610 would cover it).
-2. mcp-r3: sign in to the dev Console in its browser pane; OK for about two test matters and two test projects (#4610 would cover the records).
+1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build. Intake may first submit one synthetic NDA itself (§6); no image change while its engine run is going.
+2. mcp-r3: sign in to the dev Console in its browser pane. The test matters and projects are covered by §6.
 3. field-mapping: make both fixes now (mapping: needs uac-r2 and a BFF build; unread marks: page only)? Recommend both.
 4. ci-self-hosting: open the PR with the VM setup fix now or after the benchmark? Recommend now. The benchmark runs ~5.5 h: PC awake, app open.
 5. system-monitor: delete all 38 old worktrees or only the 35 clean ones? Recommend the 35.
@@ -106,8 +107,8 @@ The owner answers in the session that asked. Test data on dev: PR #4610 (root `C
 10. quality-alert session (`local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`): sign in to dev in its browser pane, or do the timeline check: open a Message form, the timeline loads and shows 1.0.14 / 1.0.12, switch threads mid-load. Messaging's archive waits for it.
 11. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later").
 
-Nudged ~15:56Z, once: word-add-in (merge #4608), the parent session (merge #4610).
-Working or nothing to do: uac-r2, ip-module, data-onboarding (#4614), provisioning (release PR being built), rules-engine, rre-414 (waits for IP's data source and tables), mutation-gaps (#4612, unit tests queued, then uac-r2), ebilling (waits for #4610), ontology, contracts-r2, ai-consolidation. rre-408b: the owner said leave it; do not raise 408b-2 again.
+#4608 and #4610 are merged.
+Working or nothing to do: uac-r2, ip-module, data-onboarding (#4614), provisioning (release PR being built), rules-engine, rre-414 (waits for IP's data source and tables), mutation-gaps (#4612, unit tests queued, then uac-r2), ebilling, ontology, contracts-r2, ai-consolidation. rre-408b: the owner said leave it; do not raise 408b-2 again.
 
 ## Later: self-hosted CI runners
 
