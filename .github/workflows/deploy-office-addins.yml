@@ -21,6 +21,9 @@ on:
       # Task 133: webpack.config.js aliases ebilling's shared InvoiceAttachmentMarking (this folder's index and its two
       # files; Fluent + React only) into the Outlook Invoice view, so editing it changes what ships.
       - 'src/client/shared/Spaarke.Communication.Components/src/components/InvoiceAttachmentMarking/**'
+      # webpack.config.js aliases this library's source into the bundle (EmailComposer, LookupField, guid, icons and what
+      # they import), so a change there changes what ships.
+      - 'src/client/shared/Spaarke.UI.Components/src/**'
       - '.github/workflows/deploy-office-addins.yml'
   workflow_dispatch:
     inputs:

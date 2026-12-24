@@ -23,6 +23,8 @@ import { describeFailure } from '../services/procedureApi';
 import type { Notice } from '../services/procedureActions';
 
 const useStyles = makeStyles({
+  // The views are flex columns: without this a page taller than its frame squeezes the bar, and its Dismiss ends up under the fields (#4590).
+  bar: { flexShrink: 0 },
   line: { display: 'block' },
 });
 
@@ -39,7 +41,7 @@ export const NoticeBar: React.FC<NoticeBarProps> = ({ notice, onDismiss, onOpenR
   const s = useStyles();
   const { failure } = notice;
   return (
-    <MessageBar intent={notice.intent} layout="multiline" role={notice.intent === 'error' ? 'alert' : 'status'} data-testid="notice-bar">
+    <MessageBar className={s.bar} intent={notice.intent} layout="multiline" role={notice.intent === 'error' ? 'alert' : 'status'} data-testid="notice-bar">
       <MessageBarBody>
         {notice.title && <MessageBarTitle>{notice.title}</MessageBarTitle>}
         {notice.lines.map((line, i) => (

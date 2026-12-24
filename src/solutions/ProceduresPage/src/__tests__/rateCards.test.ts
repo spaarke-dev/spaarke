@@ -271,7 +271,7 @@ describe('the import dialog', () => {
       React.createElement(RateImportModal, {
         open: true, version: version(), busy: false, notice: null,
         rowErrors: [{ sheet: 'Rates', row: 12, column: 'Effective From', message: 'Enter a date.' }],
-        onClose: () => undefined, onImport: () => undefined, onDownloadTemplate: () => undefined,
+        onClose: () => undefined, onFileChosen: () => undefined, onImport: () => undefined, onDownloadTemplate: () => undefined,
       })
     );
     expect(html).toContain('<li>Rates, row 12, Effective From: Enter a date.</li>');
