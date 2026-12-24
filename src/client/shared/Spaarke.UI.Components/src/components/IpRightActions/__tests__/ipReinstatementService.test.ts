@@ -299,6 +299,10 @@ describe('the answer to a reinstatement', () => {
       async () => failed(500, { title: 'Internal Server Error', extensions: { code: 'server_error' } }),
     ],
     ['a thrown 502 (@spaarke/auth)', throwing(named('ApiError', { status: 502, problemDetails: null }))],
+    [
+      'the server says that it could not confirm it',
+      async () => failed(500, { title: 'Record not saved', errorCode: 'ip_reinstatement.not_confirmed' }),
+    ],
   ])('unknown: %s', async (_name, reply) => {
     expect((await send(reply).answer).outcome).toBe('unknown');
   });

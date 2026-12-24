@@ -41,6 +41,7 @@ import {
 } from '@fluentui/react-components';
 
 import { FormModal } from '../SprkModal/presets/FormModal';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type { IDataService } from '../../types/serviceInterfaces';
 import type { ResponseFetchFn } from '../../utils/fetchTypes';
 import {
@@ -137,6 +138,7 @@ const useStyles = makeStyles({
   embeddedBody: {
     flex: '1 1 auto',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     paddingBlock: tokens.spacingVerticalL,
     paddingInline: tokens.spacingHorizontalXL,
   },

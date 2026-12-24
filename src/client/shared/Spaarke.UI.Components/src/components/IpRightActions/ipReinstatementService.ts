@@ -51,6 +51,7 @@ export const IP_REINSTATEMENT_CODES = {
   periodChanged: 'ip_reinstatement.period_changed',
   alreadyReinstated: 'ip_reinstatement.already_reinstated',
   changeConflict: 'ip_change_conflict',
+  notConfirmed: 'ip_reinstatement.not_confirmed',
 } as const;
 
 /** The one text for a server that does not have the two routes yet. */
@@ -263,8 +264,10 @@ export type IpReinstateAnswer =
   | { outcome: 'refused'; problem: IIpActionProblem }
   | { outcome: 'unknown'; problem: IIpActionProblem };
 
-/** Whether a failure leaves open if the request landed: no answer, a time-out, or a server error without a code of ours. */
+/** Whether a failure leaves open if the request landed: no answer, a time-out, a server error without a code of ours, or the server
+ * itself saying that it could not confirm the reinstatement. */
 function isLostAnswer(err: unknown, problem: IIpActionProblem): boolean {
+  if (problem.code === IP_REINSTATEMENT_CODES.notConfirmed) return true;
   if (problem.code !== undefined) return false;
   // A request without a sign-in was never carried out.
   if (err instanceof IpRightActionError && isAuthFailure(err.thrown)) return false;
