@@ -822,6 +822,8 @@ Asked by uac-r2, 2026-12-24, with the shape of the local-field marks. Required b
 
 ## Merge of master: SpaarkeMaster 1.5.0.0 (provisioning-r1, 2026-12-24)
 
+On master since 2026-12-24: PR 4639, b6eaa465ba; not published or imported anywhere at that time. Check after the merge that `Other/FieldSecurityProfiles.xml` holds both sets of rows (its and ours). Not in it: `sprk_iprightlink.sprk_createdbyperson` and `sprk_createiprightwizard`; they go in the release after it with this branch's other package changes.
+
 SpaarkeMaster 1.5.0.0 is released from master 3d6231a1c1 without this branch's role change (DEF-42). In the one merge of master into this branch:
 - `scripts/provisioning/role-privilege-expectations/spaarkemaster-1.4.0.2.json` becomes the file of the first version after 1.5.0.0 (or after the then latest release). Base it on `spaarkemaster-1.5.0.0.json` and carry over its three differences for both IP roles: AppendTo on `sprk_ipclosedreason_ref` Global; Create and Delete on `sprk_iprenewal` absent. Agree the number with provisioning-r1. Update the references in `docs/data-model/sprk_iprenewal.md` and `notes/task-064c-shape.md`.
 - `IpRoleSecureRecordDepthGuardTests.LastReleaseBeforeTheGrant` becomes the last published release without the grant (1.5.0.0 at least), and its controls use later versions. The requirement itself stays: the release that carries the grant also secures stage and closed reason.
