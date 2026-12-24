@@ -133,6 +133,8 @@ The rule is confirmed; seven small fixes come before the merge. Rulings: an acco
 6. Two rules on one column with the same execution order: the contract fixes the order.
 7. The conditional write that `SameBatchRefill` relies on is the writer's duty, with a test.
 
+**The access-conferring list (uac-r2, same day):** its data moves to `RecordColumnSets`; the BFF member is built from it, unchanged. The check in `PlanFill` covers the canonical list only: columns an environment adds in its `Membership` options are the caller's duty. Before a load ever maps a matter, project or work assignment, the B2 design must answer for those.
+
 ## 0e. Conditions for PR 3 (field-mapping-r1, 2026-12-24, with its AGREE on PR #4630 at 8eeadec4b8)
 
 Both before any load runs. `FieldMappingFromFilingParentJudgment.Apply` drops two things `PlanFill` returns:
