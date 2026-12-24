@@ -33,7 +33,7 @@
 
 ## Waiting for the first master BFF build
 
-#4540 (uac-r2), #4507 (data onboarding), #4515 (word-add-in), #4463 #4450 #4534 #4550 (intake), #4480 #4535 #4513 (rules engine), #4549 (messaging), #4568 (field-mapping, `1e60f7f28e`). Pages for #4534 and #4549 are already live.
+#4540 (uac-r2), #4507 (data onboarding), #4515 (word-add-in), #4463 #4450 #4534 #4550 (intake), #4480 #4535 #4513 (rules engine), #4549 (messaging), #4568 `1e60f7f28e` and #4572 `d10f535eb7` (field-mapping). Pages for #4534 and #4549 are already live.
 Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control plane), #4499 (workflow file only).
 
 ## #4397 (contracts-r2) and the merge order
@@ -61,8 +61,8 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 
 ## Small items
 
-- **CommunicationConversationPanel 1.18.19:** the panel bundles #4565's component. Asked field-mapping-r1 for a bump PR agreed with messaging; deploy with `pcf-deploy` when the merge commit arrives.
-- **#4572 (field-mapping, BFF access check, not merged):** no request yet; uac-r2 agreed at `a7228cf04b` per field-mapping.
+- **CommunicationConversationPanel 1.18.19:** #4574 merged (`31c3b40c7d`); building in `C:\wtpcf-31c3b40c`; then import, verify by bundle sha256, tell field-mapping and messaging.
+- **#4573 (ebilling, Rule Review, `7252a4c725`):** building in `C:\wtrr-7252a4c7`; then deploy `sprk_rulereviewpage`, tell ebilling.
 - Tell word-add-in-r1 and provisioning-r1 that deploy requests and CI questions come here.
 - Fix `code-page-deploy`'s single-page guidance once `Deploy-WizardCodePages.ps1 -Name` is on master (arrives with #4397).
 
