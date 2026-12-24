@@ -67,6 +67,7 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 | Console | `2e832e1017` | #4632 (row below), after the BFF. It touches shared client code: check which other pages bundle it |
 | Office add-ins | `95ed14b0dc` (2026-12-24 13:45Z) | Nothing |
 | BFF, then Console | `437893234b` | #4632 `26d98fd6f8` (mcp-r3: Copilot create/update loop #4621, new-record lookup #4622, same-named files #4623): uac-r2 and mcp-r2 agree at `e8d233f26f`; +0.003 MB (44.122); no setting or schema. BFF first, then the Console; tell mcp-r3 when each is live, it retests |
+| BFF, then `sprk_invoicereview` and `sprk_procedurespage` | `437893234b`; pages before it | #4642 `0a1a13b4f7` (ebilling: an unanswered permission check says so; still refused): uac-r2 and ontology agree; no schema, role or setting; pages also work with the older BFF. Tell ebilling the build; it checks both pages |
 | BFF | `437893234b` | #4619 `be28ba564b` (filing parents in create and Repair; uac-r2 agreed; +430 bytes; nothing to run after) |
 | BFF | `437893234b` | #4608 `5663dfd408` (no file names in Office save logs); word-add-in agrees |
 | BFF | `437893234b` | #4607 `1a08045aec` (two access columns never copied between records); uac-r2 and field-mapping agreed to it, notices for the build still to be asked |
