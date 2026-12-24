@@ -56,7 +56,7 @@ All gates passed: CI green, Router UNIT_TESTS pass, 0 failed in every job log, n
 
 **Watch for (peers):** uac-r2: Dataverse codes of refused share writes (#4530), Outlook filing calls and seconds (97: 239 calls/20 s per filing change, 64/16.5 s per new save), 401/403/5xx per route (agent-profile, office/todo, communication), start-up registrations, switched-off jobs idle. ontology: steady 503s on the decision plan, "the caller's external flag could not be read". rules: `[RULES-` exceptions; reminder sweep sends nothing. intake: engine dispatch/completion errors. Rules:Extraction, OfficeNotice and Facts:SyntheticPortfolio switches unchanged.
 
-Holds for #4397 are released. **Merge rule for the waiting PRs (next build):** first ready merges first; #4506, #4578, #4566, #4525, #4555 and #4579 have no pairwise text conflict (02:05Z). After another lands, run RouteAuthorizationGuardTests on the combined tree; no new CI round if it passes. Also in the next build: #4577, #4559.
+Holds for #4397 are released. **Merge rule for the waiting PRs (next build):** first ready merges first; #4506, #4566, #4525, #4555 and #4579 have no pairwise text conflict (02:05Z). After another lands, run RouteAuthorizationGuardTests on the combined tree; no new CI round if it passes. Also in the next build: #4577, #4559. **Merged for the next build:** #4578 `062ad7bfae` (field-mapping; no settings, schema or re-seed).
 
 ## Then: the BFF deploy
 
@@ -73,7 +73,7 @@ Holds for #4397 are released. **Merge rule for the waiting PRs (next build):** f
 - **#4525:** its reminder table must exist on dev before the feature is used (schema change: owner's go).
 - **IP branch:** needs rules tasks 408b-1 and 405n part 1 together, IP's live steps on dev, a master merge uac-r2 has read, and the owner's go.
 - **Task 405h:** the BFF application user must be in "Spaarke Rules Engine Field Writers" first; engine jobs off during deploy or rollback of that build. Steps come with its PR.
-- **ci-self-hosting** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): #4579 after #4578 and #4506 (it asks again if either is open at ~04:10Z); then tell open PRs to merge master in. #4580 after #4579, if runner-health stays quiet with nothing configured. #4581 (production deploy window) only after the owner's go AND when I say dev is free: merging it deploys the Console to dev, so save the live page first. Tell it when the watch has passed. A deploy-office-addins change comes later; word-add-in must agree.
+- **ci-self-hosting** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): #4579 after #4506 (it asks again if that is still open at ~04:10Z); then tell open PRs to merge master in. #4580 after #4579, if runner-health stays quiet with nothing configured. #4581 (production deploy window) only after the owner's go AND when I say dev is free: merging it deploys the Console to dev, so save the live page first. Tell it when the watch has passed. A deploy-office-addins change comes later; word-add-in must agree.
 
 ## Small items
 
