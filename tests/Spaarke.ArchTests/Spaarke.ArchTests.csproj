@@ -42,6 +42,9 @@
     <!-- spaarke-rules-engine-r1 task 100: RulesPurityTests reads the compiled IL of the pure core. A project reference (not a
          file path) so the assembly is always built fresh, and so the src/server compiled scans find it beside the others. -->
     <ProjectReference Include="..\..\src\server\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
+    <!-- The rules job (414b): RulesEvaluationUsesTheIndexTests reads its IL. A console project whose Program is internal and in its own
+         namespace, so it does not collide with the BFF's. -->
+    <ProjectReference Include="..\..\src\server\services\Sprk.Rules.Job\Sprk.Rules.Job.csproj" />
   </ItemGroup>
 
   <!-- The one shared test-host helper the booted BFF needs (task 167 f2-v2): every WebApplicationFactory<Program>
