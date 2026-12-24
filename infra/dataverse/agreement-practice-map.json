@@ -1,0 +1,32 @@
+{
+  "$comment": "Practice to agreement-type map for the specialist contracts agent (specialist-legal-agents-contracts-r2, FR-17, task 002). 'practice' is the topic-id prefix (PRACTICE_PREFIXES in src/accelerators/core/engines/playbook_parse.py) and the value stored in sprk_agentprofile.sprk_practicekey. 'agreementTypeKey' is the sprk_agreementtype.sprk_key row the practice reviews (infra/dataverse/sprk_agreementtype-rows.json). 'acceleratorPractice' is the folder under src/accelerators/practices/ that holds the practice's topics and positions. The map is one-to-one in both directions for Phase 1; a practice never maps to two types.",
+  "$source": "design.md section 3.2 and spec.md FR-17 (practice map: nda to nda, msa to msa, svc to services, lic to licensing, dpa to dpa)",
+  "version": 1,
+  "practices": [
+    {
+      "practice": "nda",
+      "agreementTypeKey": "nda",
+      "acceleratorPractice": "nda"
+    },
+    {
+      "practice": "msa",
+      "agreementTypeKey": "msa",
+      "acceleratorPractice": "msa"
+    },
+    {
+      "practice": "svc",
+      "agreementTypeKey": "services",
+      "acceleratorPractice": "services"
+    },
+    {
+      "practice": "lic",
+      "agreementTypeKey": "licensing",
+      "acceleratorPractice": "licence"
+    },
+    {
+      "practice": "dpa",
+      "agreementTypeKey": "dpa",
+      "acceleratorPractice": "dpa"
+    }
+  ]
+}
