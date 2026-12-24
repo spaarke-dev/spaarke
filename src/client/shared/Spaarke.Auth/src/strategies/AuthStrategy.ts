@@ -87,6 +87,14 @@ export interface AuthStrategy {
    */
   popupInProgress?(): PopupInProgress | null;
 
+  /**
+   * OPTIONAL. Until the returned function is called, `acquire()` must not open its own last-resort popup: a sign-in click
+   * is waiting to open one (InMemoryCache), or the host shows a Sign in button. A popup opened now would spend the click's
+   * user activation and be in the click's way. Silent steps, `acquireInteractive()` and a popup that is already open are
+   * not affected. Holds add up; releasing one twice changes nothing.
+   */
+  holdAutomaticPopups?(): () => void;
+
   /** Clear any strategy-local cached state (used on logout / 401 retry). */
   clearCache(): void;
 

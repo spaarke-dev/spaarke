@@ -465,6 +465,46 @@ describe('replacing a sign-in popup (#3891)', () => {
     }
   );
 
+  it('a click during initialisation: the background run opens no popup and does not take the sign-in away', async () => {
+    let initialised!: () => void;
+    mockMsal.initialize.mockReturnValueOnce(new Promise<void>(resolve => (initialised = resolve)));
+    mockMsal.ssoSilent.mockRejectedValue(new Error('no session'));
+    const popups = heldPopups();
+    config.requireSilentOnly = false;
+    try {
+      const strategy = load();
+      const background = strategy.acquire();
+      const click = strategy.acquireInteractive();
+      await flush();
+      initialised();
+      await flush();
+
+      expect(await background).toEqual({ accessToken: '', expiresOn: 0 });
+      expect(mockMsal.acquireTokenPopup).toHaveBeenCalledTimes(1);
+      popups[0].resolve(ok(jwt(OID_B), B));
+      expect((await click).accessToken).toBe(jwt(OID_B));
+    } finally {
+      config.requireSilentOnly = true;
+    }
+  });
+
+  it('a popup MSAL refuses leaves the one that is open on record (msal-browser 3/4: still "blocking")', async () => {
+    mockVersion = '4.28.2';
+    const popups = heldPopups();
+    const strategy = load();
+    const first = strategy.acquireInteractive();
+    await flush();
+    const second = strategy.acquireInteractive();
+    await flush();
+    popups[1].reject(new Error('interaction_in_progress'));
+    await second;
+
+    expect(strategy.popupInProgress()).toBe('blocking');
+    popups[0].reject(new Error('user_cancelled'));
+    await first;
+    expect(strategy.popupInProgress()).toBeNull();
+  });
+
   it('a replaced click that ends late as another user: account dropped, but the newer sign-in and its account stay', async () => {
     mockVersion = '5.6.2';
     inDataverseAs(OID_B);

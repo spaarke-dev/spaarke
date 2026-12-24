@@ -36,10 +36,21 @@ export function beforeMsal5<T extends object>(version: unknown, options: T): T |
  *
  * MSAL 5 starts this clock when the popup opens, however far the user has got, and its default of 60 s is too short for
  * MFA, a password reset or an account picker. The cost of a longer wait: MSAL 5 does not notice a popup the user closed
- * (Entra may sever the window link, so `closed` says nothing), so a closed popup is reported only when this runs out.
- * A user is not held up by that: a sign-in click replaces the waiting popup (`BrowserMsalStrategy.acquireInteractive`).
+ * (Entra may sever the window link, so `closed` says nothing), so a closed popup is reported only when this runs out, and
+ * MSAL refuses every other popup in the tab until then. What that means for a waiting page (`BrowserMsalStrategy`):
+ *   - a popup from a click is waited for the whole time; another click replaces it at once;
+ *   - `acquire()`'s own popup and the sign-out popup keep this limit too, but the page waits for them only for
+ *     `POPUP_CALLER_WAIT_MS`.
  */
 export const POPUP_BRIDGE_TIMEOUT_MS = 5 * 60 * 1000;
+
+/**
+ * msal-browser 5 only: how long the page waits for a popup that no sign-in click opened, in ms. A closed one would
+ * otherwise keep every request, or `logout()`, pending for `POPUP_BRIDGE_TIMEOUT_MS` on pages with no Sign in button. The
+ * window itself is not cut short: whoever is still using it can finish. msal-browser 3 and 4 need no such limit, because
+ * they report a closed popup at once.
+ */
+export const POPUP_CALLER_WAIT_MS = 60 * 1000;
 
 /**
  * The `system` option that sets the popup wait on msal-browser 5 (`system.popupBridgeTimeout`, present in every stable

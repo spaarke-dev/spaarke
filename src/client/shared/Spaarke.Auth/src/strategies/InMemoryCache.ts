@@ -1,5 +1,5 @@
 import type { TokenResult } from '../types';
-import type { AuthStrategy, InteractiveTokenResult } from './AuthStrategy';
+import type { AuthStrategy, InteractiveTokenResult, PopupInProgress } from './AuthStrategy';
 
 /** Buffer (ms) before token expiry to consider it stale. Matches config.TOKEN_EXPIRY_BUFFER_MS. */
 const EXPIRY_BUFFER_MS = 5 * 60 * 1000;
@@ -51,7 +51,8 @@ function decodeJwtExpMs(jwt: string): number {
  * not waited for: the click takes over. The replaced acquisition's late outcome is ignored, and
  * everyone waiting on it gets the new acquisition's result instead of waiting for its timeout. Silent
  * steps that outlast the bounded wait are replaced the same way (#4627): they may run for a minute,
- * and a click must not be refused for them.
+ * and a click must not be refused for them. While a click waits, the strategy is told
+ * (`holdAutomaticPopups`), so silent steps that fail in that second do not end in a popup of their own.
  *
  * `clearCache()` cascades to the inner strategy (use on logout / dispose).
  * It also detaches any in-flight acquisition, whose result is then returned to
@@ -103,7 +104,27 @@ export class InMemoryCache implements AuthStrategy {
   async acquireInteractive(): Promise<InteractiveTokenResult> {
     const interactive = this._inner.acquireInteractive?.bind(this._inner);
     if (!interactive) return { accessToken: '', expiresOn: 0, failure: 'unsupported' };
+    const release = this.holdAutomaticPopups();
+    try {
+      return await this._acquireInteractive(interactive);
+    } finally {
+      release();
+    }
+  }
 
+  /** The popup the inner strategy is waiting for (AuthStrategy.popupInProgress); `null` when it cannot say. */
+  popupInProgress(): PopupInProgress | null {
+    return this._inner.popupInProgress?.() ?? null;
+  }
+
+  /** Forwards AuthStrategy.holdAutomaticPopups; a strategy without it opens no popup of its own to hold back. */
+  holdAutomaticPopups(): () => void {
+    return this._inner.holdAutomaticPopups?.() ?? (() => undefined);
+  }
+
+  private async _acquireInteractive(
+    interactive: () => Promise<InteractiveTokenResult>
+  ): Promise<InteractiveTokenResult> {
     // Another acquisition may start between two waits; loop until none is in flight. The wait is
     // bounded: a button that never answers is worse than "busy, try again", and the click's user
     // activation lasts only a few seconds.

@@ -3,7 +3,7 @@ import type { IAuthConfig, TokenResult } from '../types';
 import type { AuthStrategy, InteractiveSignInFailure, InteractiveTokenResult, PopupInProgress } from './AuthStrategy';
 import { isDataverseHost, normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
 import { resolveRedirectUri } from '../redirectPage';
-import { beforeMsal5, isMsal5OrLater, popupTimeoutOptions } from '../msalCompat';
+import { POPUP_CALLER_WAIT_MS, beforeMsal5, isMsal5OrLater, popupTimeoutOptions } from '../msalCompat';
 import { dataverseUserObjectId, normalizeObjectId, peekDataverseUserObjectId } from '../dataverseUser';
 
 /** How long a sign-in click waits for the Dataverse user lookup before treating the user as unverified. */
@@ -108,6 +108,19 @@ function accountObjectId(account: AccountInfo): string | null {
   return normalizeObjectId(account.idTokenClaims?.oid) ?? normalizeObjectId(account.localAccountId);
 }
 
+/** The outcome of `work`, or `undefined` when it takes longer than `ms`; `work` itself carries on. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => resolve(undefined), ms);
+  });
+  try {
+    return await Promise.race([work, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * BrowserMsalStrategy — token acquisition for browser-hosted Spaarke surfaces
  * (Dataverse PCFs + Code Pages) via MSAL.js.
@@ -115,7 +128,8 @@ function accountObjectId(account: AccountInfo): string | null {
  * Resolution order on `acquire()`:
  *   1. `acquireTokenSilent` with a cached MSAL account (refresh-token-backed)
  *   2. `ssoSilent` with a UPN login hint (uses AAD session cookie)
- *   3. `acquireTokenPopup` (interactive — last resort, expected NOT to fire in steady state)
+ *   3. `acquireTokenPopup` (interactive — last resort, expected NOT to fire in steady state). Skipped with
+ *      `requireSilentOnly`, during `holdAutomaticPopups()`, and while a sign-in popup is still pending
  *
  * The cached account is chosen, not taken by position (#1453) — see _pickAccount.
  * A browser that also holds a home-tenant session (a B2B guest) would otherwise
@@ -159,8 +173,10 @@ export class BrowserMsalStrategy implements AuthStrategy {
   private _selectAccountNext = false;
   /** Counts sign-in clicks: an acquisition older than the latest click must not change this object's state. */
   private _clicks = 0;
-  /** Identity of the latest popup, while MSAL waits for it. */
-  private _popup: object | null = null;
+  /** Sign-in popups MSAL is waiting for. More than one is possible: msal-browser 5 does not always cancel a replaced one. */
+  private _openPopups = 0;
+  /** Active `holdAutomaticPopups()` calls: above 0, acquire() opens no popup of its own. */
+  private _popupHolds = 0;
   /** The loaded msal-browser is 5.x or later (known once `_ensureInitialized` has run). */
   private _msal5 = false;
   private _instance: PublicClientApplication | null = null;
@@ -192,12 +208,13 @@ export class BrowserMsalStrategy implements AuthStrategy {
   }
 
   async acquire(): Promise<TokenResult> {
+    // A sign-in click that arrives meanwhile replaces this run: its outcome is then ignored, and it must not open a popup.
+    // Read before the first await, so a click during initialisation or the user lookup counts too.
+    const clicks = this._clicks;
+    const replaced = (): boolean => clicks !== this._clicks;
     const msal = await this._ensureInitialized();
     if (!msal) return { accessToken: '', expiresOn: 0 };
 
-    // A sign-in click that arrives meanwhile replaces this run: its outcome is then ignored, and it must not open a popup.
-    const clicks = this._clicks;
-    const replaced = (): boolean => clicks !== this._clicks;
     const none: TokenResult = { accessToken: '', expiresOn: 0 };
     const scopes = [this._scope];
     // #1656: inside Dataverse, the signed-in user's Entra object id (null = unreadable -> fail closed).
@@ -250,12 +267,35 @@ export class BrowserMsalStrategy implements AuthStrategy {
       console.info('[BrowserMsalStrategy] silent acquisition exhausted; a sign-in click has already opened a popup');
       return none;
     }
+    if (this._popupHolds > 0) {
+      console.info('[BrowserMsalStrategy] silent acquisition exhausted; the popup is left to the sign-in click');
+      return none;
+    }
+    if (this._openPopups > 0) {
+      // MSAL would refuse with `interaction_in_progress`. The silent steps above have run, so a sign-in completed in that
+      // popup (or in another tab) has been picked up by now if there was one.
+      console.info('[BrowserMsalStrategy] silent acquisition exhausted; an earlier sign-in popup is still pending');
+      return none;
+    }
 
     try {
       console.warn('[BrowserMsalStrategy] falling back to acquireTokenPopup (regression in steady state)');
-      // Same wait as a clicked popup: the limit is one setting per MSAL instance, and 60 s would cut off MFA on pages
-      // where this popup is the only way in. If it is stuck, a sign-in click replaces it (`popupInProgress`).
-      const result = await this._acquireByPopup(msal, { scopes, loginHint });
+      const popup = this._acquireByPopup(msal, { scopes, loginHint });
+      // msal-browser 5 may be waiting for a window the user has closed, so its callers wait for a limited time. The popup
+      // keeps MSAL's own, longer limit (MFA can take minutes); meanwhile later calls fail right after their silent steps,
+      // and a click still replaces it (`popupInProgress`).
+      const result = this._msal5 ? await within(popup, POPUP_CALLER_WAIT_MS) : await popup;
+      if (result === undefined) {
+        console.warn('[BrowserMsalStrategy] the sign-in popup has not answered; no longer waiting for it');
+        // A late sign-in is in MSAL's cache; remembering its account lets the next acquire() use it silently.
+        popup.then(
+          late => {
+            if (!replaced()) this._accept(late, expectedOid);
+          },
+          err => console.warn('[BrowserMsalStrategy] the unanswered sign-in popup ended:', err)
+        );
+        return none;
+      }
       if (replaced()) {
         console.info('[BrowserMsalStrategy] popup result ignored: a sign-in click has replaced it');
         return none;
@@ -360,21 +400,30 @@ export class BrowserMsalStrategy implements AuthStrategy {
 
   /** The popup MSAL is waiting for, if any; msal-browser 5 lets a click replace it (AuthStrategy.popupInProgress). */
   popupInProgress(): PopupInProgress | null {
-    if (!this._popup) return null;
+    if (this._openPopups === 0) return null;
     return this._msal5 ? 'replaceable' : 'blocking';
   }
 
-  /** `acquireTokenPopup`, recorded in `_popup` while it runs. */
+  /** See AuthStrategy.holdAutomaticPopups. */
+  holdAutomaticPopups(): () => void {
+    this._popupHolds++;
+    let held = true;
+    return () => {
+      if (held) this._popupHolds--;
+      held = false;
+    };
+  }
+
+  /** `acquireTokenPopup`, counted in `_openPopups` while it runs. */
   private async _acquireByPopup(
     msal: PublicClientApplication,
     request: Parameters<PublicClientApplication['acquireTokenPopup']>[0]
   ): Promise<AuthenticationResult> {
-    const popup = {};
-    this._popup = popup;
+    this._openPopups++;
     try {
       return await msal.acquireTokenPopup(request);
     } finally {
-      if (this._popup === popup) this._popup = null;
+      this._openPopups--;
     }
   }
 
@@ -434,15 +483,28 @@ export class BrowserMsalStrategy implements AuthStrategy {
    * or no foreground window), at least call `clearCache()` so local MSAL state
    * matches the user-intended logout. The Entra session may remain alive in this
    * degraded path; the user's next interactive login resyncs everything.
+   *
+   * msal-browser 5: resolves after POPUP_CALLER_WAIT_MS at the latest. MSAL clears its cache before it opens the popup, so
+   * the page is signed out by then; the popup stays open and the user can still finish signing out in it.
    */
   async logout(): Promise<void> {
     const msal = await this._ensureInitialized();
     if (!msal) return;
 
     const account = this._pickAccount(msal, await this._expectedUserOid()) ?? undefined;
+    const signOut = this._signOutByPopup(msal, account);
+    if (this._msal5) await within(signOut, POPUP_CALLER_WAIT_MS);
+    else await signOut;
+  }
+
+  private async _signOutByPopup(msal: PublicClientApplication, account: AccountInfo | undefined): Promise<void> {
     try {
-      // msal-browser 5: the popup reports back through the redirect bridge, so the post-logout page must run it; the
-      // default (the current page) does not, and the popup would only end by timeout. The redirect URI is such a page.
+      // msal-browser 5: the popup ends on the post-logout page, which has to be the redirect bridge page; the default is
+      // the current page, i.e. the whole app loaded again in the popup. What MSAL does with it depends on the version:
+      //   - later 5.x (checked on 5.31.1) sends a `state` with the sign-out request, waits for the bridge page to report
+      //     it back, and the bridge page closes the popup. A popup the user closed is not noticed: hence the limit above;
+      //   - 5.6.2 sends no `state`, so it does not wait at all: logoutPopup() resolves as soon as the popup is open. The
+      //     popup ends on the bridge page, which has nothing to report and stays blank until the user closes it.
       // msal-browser 3/4 get no extra argument, as before.
       await msal.logoutPopup(
         this._bridgeRedirectUri ? { account, postLogoutRedirectUri: this._bridgeRedirectUri } : { account }

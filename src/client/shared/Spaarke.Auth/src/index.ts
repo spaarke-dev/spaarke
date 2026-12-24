@@ -33,6 +33,7 @@ export type {
   AuthStrategy,
   InteractiveSignInFailure,
   InteractiveTokenResult,
+  PopupInProgress,
   SignInResult,
 } from './strategies/AuthStrategy';
 export { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';

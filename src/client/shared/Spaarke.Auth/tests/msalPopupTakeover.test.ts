@@ -11,6 +11,7 @@
  */
 import { SpaarkeAuthProvider } from '../src/SpaarkeAuthProvider';
 import { BrowserMsalStrategy } from '../src/strategies/BrowserMsalStrategy';
+import { POPUP_CALLER_WAIT_MS } from '../src/msalCompat';
 import type { IAuthConfig } from '../src/types';
 
 jest.setTimeout(20_000);
@@ -19,6 +20,9 @@ const { version } = jest.requireActual<{ version: string }>('@azure/msal-browser
 const V5 = Number(version.split('.')[0]) >= 5;
 const onV5 = V5 ? it : it.skip;
 const onV3V4 = V5 ? it.skip : it;
+/** 5.6.2 sends no `state` with a sign-out request and does not wait for its popup; later 5.x does. */
+const V5_MIN = version === '5.6.2';
+const onLatestV5 = V5 && !V5_MIN ? it : it.skip;
 
 const TENANT = '11111111-1111-1111-1111-111111111111';
 const CLIENT = '22222222-2222-2222-2222-222222222222';
@@ -114,8 +118,9 @@ function completeSignIn(popup: FakePopup, user: string): void {
   bridgeOf(popup)?.onmessage?.({ data: { v: 1, payload: hash } });
 }
 
+const EXP = Math.floor(Date.now() / 1000) + 3600; // fixed, so the same user's token compares equal a second later
 const accessTokenFor = (user: string): string =>
-  `${b64url({ alg: 'none' })}.${b64url({ oid: user, tid: TENANT, exp: Math.floor(Date.now() / 1000) + 3600 })}.sig`;
+  `${b64url({ alg: 'none' })}.${b64url({ oid: user, tid: TENANT, exp: EXP })}.sig`;
 
 /** Entra: the token endpoint redeems a code; anything else (metadata lookups) is offline. */
 const fakeFetch = jest.fn(async (url: string, init?: { body?: string }) => {
@@ -349,6 +354,182 @@ describe(`sign-in popups on the real msal-browser ${version}`, () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('silent sign-in fails while a click is waiting for it: the click opens the only popup and signs in', async () => {
+    const { provider, strategy } = await signedOutProvider();
+    let fail!: (e: Error) => void;
+    const ssoSilent = jest
+      .spyOn(strategy.getMsalInstance()!, 'ssoSilent')
+      .mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
+    const background = provider.getAccessToken();
+    await until(() => ssoSilent.mock.calls.length > 0, 'ssoSilent');
+
+    const click = provider.signInInteractive();
+    await new Promise(resolve => setTimeout(resolve, 100)); // inside the click's wait for silent sign-in
+    expect(popups).toHaveLength(0);
+    fail(new Error('login_required'));
+    expect(await background).toBe('');
+    await until(() => !!popups[0]?.url, "the click's popup");
+    completeSignIn(popups[0], USER);
+
+    expect(await click).toEqual({ ok: true });
+    // One window.open: a second one would have no user activation left, and the browser would block it.
+    expect(popups).toHaveLength(1);
+  });
+
+  it('while the host holds automatic popups, getAccessToken() stays silent and a click still works', async () => {
+    const { provider, strategy } = await signedOutProvider();
+    const release = provider.holdAutomaticPopups();
+
+    expect(await provider.getAccessToken()).toBe('');
+    expect(popups).toHaveLength(0);
+
+    const click = provider.signInInteractive();
+    await until(() => !!popups[0]?.url, "the click's popup");
+    completeSignIn(popups[0], USER);
+    expect(await click).toEqual({ ok: true });
+
+    provider.clearAllCaches();
+    await until(() => strategy.getMsalInstance()!.getAllAccounts().length === 0, 'the MSAL cache to clear');
+    release();
+    release(); // releasing twice must not cancel somebody else's hold
+    const releaseOther = provider.holdAutomaticPopups();
+    expect(await provider.getAccessToken()).toBe('');
+    expect(popups).toHaveLength(1);
+    releaseOther();
+    const automatic = provider.getAccessToken();
+    await until(() => !!popups[1]?.url, 'the automatic popup, after the hold');
+    completeSignIn(popups[1], USER);
+    expect(await automatic).toBe(accessTokenFor(USER));
+  });
+
+  describe("acquire()'s own popup, on a page with no Sign in button", () => {
+    beforeEach(() => jest.useFakeTimers({ advanceTimers: true }));
+    afterEach(() => jest.useRealTimers());
+
+    onV5(
+      'closed by the user: requests stop waiting after a minute; later ones fail at once, with no popup',
+      async () => {
+        const { provider } = await signedOutProvider();
+        const pending = provider.getAccessToken();
+        await until(() => !!bridgeOf(popups[0]), 'the page-load popup');
+        const first = settled(pending);
+        popups[0].close();
+        const joined = settled(provider.getAccessToken());
+
+        await jest.advanceTimersByTimeAsync(POPUP_CALLER_WAIT_MS - 2000);
+        expect(first()).toBe(false);
+        await jest.advanceTimersByTimeAsync(3000);
+        expect([first(), joined()]).toEqual([true, true]);
+        expect(await pending).toBe('');
+
+        // MSAL still holds its lock for this popup: no second window, and no waiting either.
+        expect(bridgeOf(popups[0])).toBeDefined();
+        const started = Date.now();
+        expect(await provider.getAccessToken()).toBe('');
+        expect(Date.now() - started).toBeLessThan(1000);
+        expect(popups).toHaveLength(1);
+      }
+    );
+
+    onV5('finished after requests stopped waiting: the next request gets the token, with no second popup', async () => {
+      const { provider, strategy } = await signedOutProvider();
+      const pending = provider.getAccessToken();
+      await until(() => !!bridgeOf(popups[0]), 'the page-load popup');
+      await jest.advanceTimersByTimeAsync(3 * 60 * 1000);
+      expect(await pending).toBe('');
+
+      completeSignIn(popups[0], USER);
+      await until(() => strategy.getMsalInstance()!.getAllAccounts().length === 1, 'MSAL to cache the account');
+      await until(() => strategy.popupInProgress() === null, 'the popup to end');
+
+      expect(await tokenUser(provider)).toBe(USER);
+      expect(popups).toHaveLength(1);
+    });
+
+    onV5('after requests stopped waiting, a click still replaces the popup at once', async () => {
+      const { provider } = await signedOutProvider();
+      const pending = provider.getAccessToken();
+      await until(() => !!bridgeOf(popups[0]), 'the page-load popup');
+      await jest.advanceTimersByTimeAsync(POPUP_CALLER_WAIT_MS + 1000);
+      expect(await pending).toBe('');
+
+      const click = provider.signInInteractive();
+      await until(() => !!popups[1]?.url, "the click's popup");
+      completeSignIn(popups[1], USER);
+
+      expect(await click).toEqual({ ok: true });
+    });
+
+    onV3V4('3 minutes of MFA: the request that opened the popup still gets the token (no limit on 3/4)', async () => {
+      const { provider } = await signedOutProvider();
+      const pending = provider.getAccessToken();
+      await until(() => !!popups[0]?.url, 'the page-load popup');
+      const done = settled(pending);
+      jest.advanceTimersByTime(3 * 60 * 1000); // synchronous: MSAL polls the window every 30 ms
+      await jest.advanceTimersByTimeAsync(0);
+      expect(done()).toBe(false);
+
+      completeSignIn(popups[0], USER);
+
+      expect(await pending).toBe(accessTokenFor(USER));
+    });
+  });
+
+  describe('logout()', () => {
+    let loggedOut: () => boolean;
+
+    /** Signed in through a click, then signing out: `popups[1]` is the sign-out window. Resolves when logout() does. */
+    async function signingOut(): Promise<void> {
+      const { provider } = await signedOutProvider();
+      const click = provider.signInInteractive();
+      await until(() => !!popups[0]?.url, 'the sign-in popup');
+      completeSignIn(popups[0], USER);
+      expect(await click).toEqual({ ok: true });
+      const done = provider.logout();
+      loggedOut = settled(done);
+      return done;
+    }
+
+    beforeEach(() => jest.useFakeTimers({ advanceTimers: true }));
+    afterEach(() => jest.useRealTimers());
+
+    it('the user closes the sign-out window: logout() ends within about a minute, signed out here', async () => {
+      const done = signingOut();
+      await until(() => !!popups[1]?.url, 'the sign-out popup');
+      popups[1].close();
+      for (let i = 0; i < 65 && !loggedOut(); i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await jest.advanceTimersByTimeAsync(1000);
+      }
+
+      expect(loggedOut()).toBe(true);
+      await done;
+      expect(Object.keys(localStorage).filter(k => k.includes(USER))).toEqual([]);
+    });
+
+    onLatestV5('a slow sign-out is not cut short: the window stays open and MSAL still listens to it', async () => {
+      const done = signingOut();
+      await until(() => !!bridgeOf(popups[1]), 'MSAL to wait for the sign-out window');
+      await jest.advanceTimersByTimeAsync(POPUP_CALLER_WAIT_MS - 5000);
+      expect(loggedOut()).toBe(false);
+      await jest.advanceTimersByTimeAsync(10_000);
+      await done;
+
+      expect(popups[1].closed).toBe(false);
+      expect(bridgeOf(popups[1])).toBeDefined();
+    });
+
+    onLatestV5('a sign-out the user completes ends logout() at once', async () => {
+      const done = signingOut();
+      await until(() => !!bridgeOf(popups[1]), 'MSAL to wait for the sign-out window');
+      expect(loggedOut()).toBe(false);
+      const { searchParams } = new URL(popups[1].url);
+      bridgeOf(popups[1])!.onmessage!({ data: { v: 1, payload: `#state=${searchParams.get('state')}` } });
+
+      await done;
+    });
   });
 
   onV3V4(

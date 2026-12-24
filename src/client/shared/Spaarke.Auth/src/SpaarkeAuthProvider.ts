@@ -2,7 +2,7 @@ import type { IAuthConfig } from './types';
 import { AuthError } from './errors';
 import { resolveConfig, discoverTenantSync, PROACTIVE_REFRESH_INTERVAL_MS } from './config';
 import { normalizeTenant, tenantFromAuthority } from './tenant';
-import type { AuthStrategy, InteractiveSignInFailure, SignInResult } from './strategies/AuthStrategy';
+import type { AuthStrategy, InteractiveSignInFailure, PopupInProgress, SignInResult } from './strategies/AuthStrategy';
 import { BrowserMsalStrategy } from './strategies/BrowserMsalStrategy';
 import { InMemoryCache } from './strategies/InMemoryCache';
 import { broadcastLogout, onAuthBroadcast } from './broadcastChannel';
@@ -118,6 +118,26 @@ export class SpaarkeAuthProvider {
     }
     console.warn(`[SpaarkeAuth] User-initiated sign-in did not complete: ${failure}`);
     return { ok: false, failure };
+  }
+
+  /**
+   * The sign-in popup this page is waiting for, or `null`. 'blocking' (msal-browser 3/4): its window is still open and a
+   * click cannot open another, so do not offer one. 'replaceable' (msal-browser 5): the window may be long closed, and a
+   * click opens a new one.
+   */
+  popupInProgress(): PopupInProgress | null {
+    if (this._successor) return this._successor.popupInProgress();
+    return this._cache.popupInProgress();
+  }
+
+  /**
+   * Call this while the page shows a Sign in button: until the returned function is called, `getAccessToken()` tries
+   * silently and opens no popup of its own, which would only get in the way of the click. `signInInteractive()` is not
+   * affected.
+   */
+  holdAutomaticPopups(): () => void {
+    if (this._successor) return this._successor.holdAutomaticPopups();
+    return this._cache.holdAutomaticPopups();
   }
 
   /**
