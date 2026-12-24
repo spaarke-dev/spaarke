@@ -131,18 +131,19 @@ describe('publish rates and delete draft', () => {
 describe('what the publish dialog says about the rates', () => {
   it('names each Draft card, and allows publishing when a Published card exists', () => {
     const v = version({ rateCards: [card({ name: 'A' }), card({ name: 'P', status: 'Published' }), card({ name: null })] });
-    expect(publishRatesCheck(RATE, v)).toEqual({ hidden: false, draftNames: ['A', 'Unnamed'], ratesMissing: false });
+    expect(publishRatesCheck(RATE, v)).toEqual({ hidden: false, draftNames: ['A', 'Unnamed'], ratesMissing: false, document: 'guidelines.pdf' });
     expect(draftLeftOutLine('A')).toBe("Draft rates 'A' won't be used for billing.");
   });
 
   it('no Published card: rates are missing (Draft only, or none at all)', () => {
-    expect(publishRatesCheck(RATE, version({ rateCards: [card()] }))).toEqual({ hidden: false, draftNames: ['2026 rates'], ratesMissing: true });
-    expect(publishRatesCheck(RATE, version({ rateCards: [] }))).toEqual({ hidden: false, draftNames: [], ratesMissing: true });
+    expect(publishRatesCheck(RATE, version({ rateCards: [card()] }))).toEqual({ hidden: false, draftNames: ['2026 rates'], ratesMissing: true, document: 'guidelines.pdf' });
+    expect(publishRatesCheck(RATE, version({ rateCards: [] }))).toEqual({ hidden: false, draftNames: [], ratesMissing: true, document: 'guidelines.pdf' });
   });
 
-  it('rateCards null or missing (not read), or another type of Procedure: nothing', () => {
-    expect(publishRatesCheck(RATE, version({ rateCards: null }))).toEqual(NO_RATES_CHECK);
-    expect(publishRatesCheck(RATE, version())).toEqual(NO_RATES_CHECK);
+  it('rateCards null or missing (not read), or another type of Procedure: nothing about rates', () => {
+    const unread = { ...NO_RATES_CHECK, document: 'guidelines.pdf' };
+    expect(publishRatesCheck(RATE, version({ rateCards: null }))).toEqual(unread);
+    expect(publishRatesCheck(RATE, version())).toEqual(unread);
     expect(publishRatesCheck({ type: 'Guideline' }, version({ rateCards: [card()] }))).toEqual(NO_RATES_CHECK);
     expect(publishRatesCheck({ type: 'Guideline', rateCardsHidden: true }, version())).toEqual(NO_RATES_CHECK);
   });
@@ -153,7 +154,7 @@ describe('what the publish dialog says about the rates', () => {
     ['rate cards not read', null, []],
   ])('some rates hidden, %s: the visible drafts, who checks the rest, and Publish never off', (_name, rateCards, draftNames) => {
     const check = publishRatesCheck({ type: 'RateCard', rateCardsHidden: true }, version({ rateCards }));
-    expect(check).toEqual({ hidden: true, draftNames, ratesMissing: false });
+    expect(check).toEqual({ hidden: true, draftNames, ratesMissing: false, document: 'guidelines.pdf' });
     const html = dialog(check);
     expect(PUBLISH_RATES_HIDDEN).toBe("You can't see all of this version's rates. The server checks them when you publish.");
     expect(html).toContain('You can&#x27;t see all of this version&#x27;s rates. The server checks them when you publish.');
@@ -170,14 +171,14 @@ describe('what the publish dialog says about the rates', () => {
     );
 
   it('renders the warning and leaves Publish on when only Drafts are left over', () => {
-    const html = dialog({ hidden: false, draftNames: ['A'], ratesMissing: false });
+    const html = dialog({ hidden: false, draftNames: ['A'], ratesMissing: false, document: null });
     expect(html).toContain('Draft rates &#x27;A&#x27; won&#x27;t be used for billing.');
     expect(html).not.toContain('rates first');
     expect(html).not.toMatch(/<button disabled="" data-submit/);
   });
 
   it('renders "publish rates first" and turns Publish off without published rates', () => {
-    const html = dialog({ hidden: false, draftNames: [], ratesMissing: true });
+    const html = dialog({ hidden: false, draftNames: [], ratesMissing: true, document: null });
     expect(PUBLISH_RATES_FIRST).toBe("Publish this version's rates first.");
     expect(html).toContain('Publish this version&#x27;s rates first.');
     expect(html).toMatch(/<button disabled="" data-submit/);
@@ -187,6 +188,22 @@ describe('what the publish dialog says about the rates', () => {
     const html = dialog();
     expect(html).not.toContain('rates');
     expect(html).not.toMatch(/<button disabled="" data-submit/);
+  });
+
+  it('names the document to check, which may be the workbook of other rates (#4602)', () => {
+    const published = [card({ status: 'Published' })];
+    const text = 'This version&#x27;s document is B.xlsx. Check that it holds the published rates: it can&#x27;t be replaced after you publish.';
+    const html = dialog(publishRatesCheck(RATE, version({ rateCards: published, fileName: 'B.xlsx' })));
+    expect(html).toContain(text);
+    expect(html).not.toMatch(/<button disabled="" data-submit/); // a reminder, not a refusal
+    expect(dialog(publishRatesCheck({ ...RATE, rateCardsHidden: true }, version({ rateCards: [], fileName: 'B.xlsx' })))).toContain(text);
+    expect(publishRatesCheck(RATE, version({ rateCards: published, fileName: null })).document).toBe('the attached document');
+  });
+
+  it('says nothing about a document when there is none, when rates come first, or on another type', () => {
+    expect(publishRatesCheck(RATE, version({ rateCards: [], fileId: null, fileName: null })).document).toBeNull();
+    expect(dialog(publishRatesCheck(RATE, version({ rateCards: [card()] })))).not.toContain('document is');
+    expect(dialog(publishRatesCheck({ type: 'Guideline' }, version()))).not.toContain('document is');
   });
 });
 
