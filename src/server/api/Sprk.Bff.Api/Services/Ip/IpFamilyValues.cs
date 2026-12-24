@@ -36,8 +36,9 @@ internal static class IpFamilyValues
     internal const string Empty = "e";
 
     /// <summary>
-    /// The entry of a column that the family gave a value and that was changed on the right before that value could be recorded: it is the
-    /// fingerprint of no value, so whatever the column holds reads as changed here.
+    /// The entry that says a column does not follow the family: it is the fingerprint of no value, so whatever the column holds, also nothing,
+    /// reads as changed here. A push sets it before it writes a column and replaces it once the value has landed
+    /// (<see cref="IpFamilyValueWriter"/>); it stays when that is not known.
     /// </summary>
     internal const string ChangedSince = "-";
 

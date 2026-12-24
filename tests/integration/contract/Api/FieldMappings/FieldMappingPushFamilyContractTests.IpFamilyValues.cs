@@ -20,7 +20,8 @@ namespace Sprk.Bff.Api.Tests.Api.FieldMappings;
 /// <summary>
 /// spaarke-ip-module-r1 (FR-13, FR-20; DEF-31) — a family push into the rights of an IP family: a field that holds what the family gave last is
 /// updated on every right; one changed on a right, in whatever way, keeps its value and comes back as a Confirm item; a confirmed one is
-/// overwritten and follows the family again. What the family gave is recorded by the application once the values are written. Another table's
+/// overwritten and follows the family again. The application marks the columns before the values are written and records what the family gave
+/// after them, so no entry describes an older value once a new one may be there. Another table's
 /// push is unchanged (the other tests of this class).
 /// </summary>
 /// <remarks>Direct calls of the preview and the apply. One scripted set of rights serves the person's query, the push's write as the person
@@ -70,13 +71,17 @@ public partial class FieldMappingPushFamilyContractTests
                     "sprk_ipright", It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
                 .Returns((string _, Guid id, string version, Dictionary<string, object> fields, CancellationToken token) =>
                 {
-                    token.CanBeCanceled.Should().BeFalse("the values are written, so the last step is not the request's to cancel");
                     fields.Keys.Should().Equal(IpFamilyValues.Column);
-                    BeforeRecord?.Invoke(id);
+                    var held = IpFamilyValues.Parse(this[id, IpFamilyValues.Column] as string);
+                    var marks = fields[IpFamilyValues.Column].Equals(this[id, IpFamilyValues.Column])
+                        || IpFamilyValues.Parse((string)fields[IpFamilyValues.Column]).Any(e => e.Value == IpFamilyValues.ChangedSince && held.GetValueOrDefault(e.Key) != e.Value);
+                    if (!marks)
+                        token.CanBeCanceled.Should().BeFalse("the values are written, so the last step is not the request's to cancel");
+                    (marks ? BeforeMark : BeforeRecord)?.Invoke(id);
                     if (version != _versions[id].ToString(CultureInfo.InvariantCulture))
                         return Task.FromException(new DBConcurrencyException());
                     Set(id, IpFamilyValues.Column, fields[IpFamilyValues.Column]);
-                    Order.Add("record");
+                    Order.Add(marks ? "mark" : "record");
                     return Task.CompletedTask;
                 });
         }
@@ -103,8 +108,12 @@ public partial class FieldMappingPushFamilyContractTests
 
         public Action<int>? OnApplicationRead { get; set; }
 
-        /// <summary>Runs just before the application's write reaches the row.</summary>
+        /// <summary>Runs just before the application's write reaches the row: the mark before the values, and the record after them.</summary>
+        public Action<Guid>? BeforeMark { get; set; }
+
         public Action<Guid>? BeforeRecord { get; set; }
+
+        public long Version(Guid id) => _versions[id];
 
         public object? this[Guid id, string column] => _rows[id].GetValueOrDefault(column);
 
@@ -212,7 +221,8 @@ public partial class FieldMappingPushFamilyContractTests
 
     private static async Task<IpApplied> ApplyIp(
         RightsWorld rights, IEnumerable<PushConfirmItem>? confirmed = null, string value = Given, string source = "sprk_ipfamily",
-        bool withCallerQuery = true, Action<Guid>? afterValues = null, Guid[]? writable = null, string[]? columns = null, CancellationToken ct = default)
+        bool withCallerQuery = true, Action<Guid>? afterValues = null, Guid[]? writable = null, string[]? columns = null, CancellationToken ct = default,
+        Action<Guid>? beforeValues = null, bool rightsFault = false)
     {
         var writes = new Dictionary<Guid, Dictionary<string, object?>>();
         var writer = new Mock<IFieldMappingDataverseService>();
@@ -222,6 +232,7 @@ public partial class FieldMappingPushFamilyContractTests
             {
                 person.Should().Be(CallerSystemUserId, "the values are written as the person");
                 payload.Should().NotContainKey(IpFamilyValues.Column, "no write of a person holds the record");
+                beforeValues?.Invoke(id);
                 writes[id] = new Dictionary<string, object?>(payload);
                 foreach (var (column, written) in payload)
                     rights.Set(id, column, written);
@@ -232,6 +243,7 @@ public partial class FieldMappingPushFamilyContractTests
 
         var confirmList = new List<PushConfirmItem>();
         columns ??= [Column];
+        writable ??= [ChildA, ChildB, ChildC];
         var (updated, failed, skipped, errors, results) = await FieldMappingEndpoints.ApplyMappingsToChildRecordsAsync(
             GateOf(rights, source),
             writer.Object,
@@ -245,7 +257,9 @@ public partial class FieldMappingPushFamilyContractTests
             ct,
             appOnlyEntities: rights.Application.Object,
             callerQuery: withCallerQuery ? rights : null,
-            writableAmong: writable is null ? null : (ids, _) => Task.FromResult<IReadOnlyCollection<Guid>>([.. ids.Intersect(writable)]),
+            writableAmong: (ids, _) => rightsFault
+                ? Task.FromException<IReadOnlyCollection<Guid>>(new HttpRequestException("no answer"))
+                : Task.FromResult<IReadOnlyCollection<Guid>>([.. ids.Intersect(writable)]),
             confirmedOverwrites: confirmed?.Select(c => new PushConfirmedOverwrite { RecordId = c.RecordId, Column = c.Column, Token = c.Token }).ToArray(),
             confirmItems: confirmList);
         return new IpApplied(updated, failed, skipped, errors, results, writes, confirmList);
@@ -318,7 +332,7 @@ public partial class FieldMappingPushFamilyContractTests
 
         applied.Confirm.Should().BeEmpty();
         applied.Writes[ChildB].Should().Equal(new Dictionary<string, object?> { [Column] = Given });
-        rights.Order.Should().Equal("values", "record");
+        rights.Order.Should().Equal("mark", "values", "record");
         rights.Entry(ChildB).Should().Be(Print(ChildB, Given));
         (await ApplyIp(rights, value: "NEXT")).Confirm.Should().BeEmpty();
         rights[ChildB, Column].Should().Be("NEXT");
@@ -495,6 +509,7 @@ public partial class FieldMappingPushFamilyContractTests
 
         await ApplyIp(rights, afterValues: id => rights.Set(id, Column, null));
 
+        rights.Entry(ChildB).Should().Be(IpFamilyValues.ChangedSince);
         (await ApplyIp(rights, value: "NEXT")).Confirm.Should().ContainSingle(c => c.RecordId == ChildB && c.Old == null);
     }
 
@@ -510,8 +525,8 @@ public partial class FieldMappingPushFamilyContractTests
 
         await ApplyIp(rights);
 
-        rights.Entry(ChildB).Should().Be(Print(ChildB, Before), "the row changed under the write, so it was decided again on what it holds");
-        rights.Order.Should().Equal("values");
+        rights.Entry(ChildB).Should().Be(IpFamilyValues.ChangedSince, "the row changed under the write, so it was decided again on what it holds");
+        rights.Order.Should().Equal("mark", "values");
     }
 
     [Fact]
@@ -587,6 +602,196 @@ public partial class FieldMappingPushFamilyContractTests
         rights.OnApplicationRead = null;
         rights.BeforeRecord = null;
         (await ApplyIp(rights, value: "NEXT")).Confirm.Should().Contain(c => c.RecordId == ChildB);
+    }
+
+    // ───────────────────────── the mark before the values ─────────────────────────
+
+    [Theory]
+    [InlineData("the record write fails", Before)] // the old value put back
+    [InlineData("the record write fails", null)] // emptied
+    [InlineData("the request is cancelled in flight", Before)]
+    [InlineData("the request is cancelled in flight", null)]
+    [InlineData("the outcome is not known", Before)]
+    [InlineData("the outcome is not known", null)]
+    public async Task Ip_WhenTheValueLandedAndItsRecordDidNot_WhatAPersonPutsThereNext_IsAskedAbout(string what, string? next)
+    {
+        var rights = OnlyB(Before, Before);
+        using var request = new CancellationTokenSource();
+        if (what == "the record write fails")
+            rights.BeforeRecord = _ => throw new HttpRequestException("x");
+
+        var push = () => ApplyIp(rights, ct: request.Token, afterValues: _ =>
+        {
+            if (what == "the request is cancelled in flight")
+            {
+                request.Cancel();
+                throw new OperationCanceledException(request.Token);
+            }
+
+            if (what == "the outcome is not known")
+                throw new TaskCanceledException("no answer in time");
+        });
+        if (what == "the request is cancelled in flight")
+            await push.Should().ThrowAsync<OperationCanceledException>();
+        else
+            await push();
+        rights.BeforeRecord = null;
+        rights[ChildB, Column].Should().Be(Given);
+        rights.Entry(ChildB).Should().Be(IpFamilyValues.ChangedSince);
+        rights.Set(ChildB, Column, next);
+
+        (await PreviewIp(rights)).ConfirmItems.Should().ContainSingle(c => c.RecordId == ChildB && c.Old == next);
+        var applied = await ApplyIp(rights);
+
+        applied.Confirm.Should().ContainSingle(c => c.RecordId == ChildB && c.Old == next);
+        rights[ChildB, Column].Should().Be(next);
+        IpFamilyValues.WasGivenAValue(ChildB, Column, IpFamilyValues.Parse(rights[ChildB, IpFamilyValues.Column] as string))
+            .Should().BeTrue("Repair takes an empty one as emptied on the right");
+    }
+
+    // Stated limit: nothing is put back after a refused write, so the next push asks.
+    [Fact]
+    public async Task Ip_WhenThePersonsWriteIsRefused_TheMarkStays_AndTheNextPushAsks()
+    {
+        var rights = OnlyB(Before, Before);
+        rights.Recorded(ChildB, "X", "X", "sprk_other");
+
+        var applied = await ApplyIp(rights, beforeValues: _ => throw new HttpRequestException("refused", null, System.Net.HttpStatusCode.Forbidden));
+
+        applied.Failed.Should().Be(1);
+        applied.Errors.Should().ContainSingle(e => e.RecordId == ChildB && e.Error == FieldMappingEndpoints.ChildUpdateFailedMessage);
+        rights[ChildB, Column].Should().Be(Before);
+        rights.Order.Should().Equal("mark");
+        rights.Entry(ChildB).Should().Be(IpFamilyValues.ChangedSince);
+        rights.Entry(ChildB, "sprk_other").Should().Be(Print(ChildB, "X", "sprk_other"));
+        (await ApplyIp(rights)).Confirm.Should().ContainSingle(c => c.RecordId == ChildB && c.Old == Before);
+    }
+
+    [Fact]
+    public async Task Ip_ARefusedPush_NeverLeavesAnOldEntryOnAnotherPushsValue()
+    {
+        var rights = OnlyB(Before, Before);
+
+        // A marks. Before A's values are refused, B (a person confirms) marks and writes, and B's record write fails.
+        await ApplyIp(rights, beforeValues: _ =>
+        {
+            rights.BeforeRecord = _ => throw new HttpRequestException("x");
+            var asked = PreviewIp(rights, "THEIRS").GetAwaiter().GetResult().ConfirmItems;
+            ApplyIp(rights, asked, "THEIRS").GetAwaiter().GetResult();
+            rights.BeforeRecord = null;
+            throw new HttpRequestException("refused", null, System.Net.HttpStatusCode.Forbidden);
+        });
+
+        rights[ChildB, Column].Should().Be("THEIRS");
+        rights.Entry(ChildB).Should().Be(IpFamilyValues.ChangedSince);
+        rights.Set(ChildB, Column, Before);
+        (await ApplyIp(rights)).Confirm.Should().Contain(c => c.RecordId == ChildB && c.Old == Before);
+    }
+
+    [Theory]
+    [InlineData(Own)]
+    [InlineData(null)]
+    public async Task Ip_ARightEditedBetweenItsDecisionAndItsMark_IsDecidedAgain(string? edited)
+    {
+        var rights = OnlyB(Before, Before);
+        rights.BeforeMark = id =>
+        {
+            rights.BeforeMark = null;
+            rights.Set(id, Column, edited);
+        };
+
+        var applied = await ApplyIp(rights);
+
+        applied.Writes.Should().BeEmpty();
+        applied.Errors.Should().BeEmpty();
+        rights[ChildB, Column].Should().Be(edited);
+        applied.Confirm.Should().ContainSingle(c => c.RecordId == ChildB && c.Old == edited);
+        applied.Skipped.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task Ip_ARightThatChangesInAnotherField_IsDecidedAgain_AndWrittenOnce()
+    {
+        var rights = OnlyB(Before, Before);
+        rights.BeforeMark = id =>
+        {
+            rights.BeforeMark = null;
+            rights.Set(id, "sprk_title", "X");
+        };
+
+        var applied = await ApplyIp(rights);
+
+        (applied.Updated, applied.Failed, applied.Skipped).Should().Be((1, 0, 2));
+        applied.Results.Should().HaveCount(3);
+        rights.Order.Should().Equal("mark", "values", "record");
+    }
+
+    [Fact]
+    public async Task Ip_ARightThatKeepsChanging_IsNotWritten_AfterThreeTries_AndTheNextOneIs()
+    {
+        var rights = OnlyB(Before, Before);
+        rights.Recorded(ChildB, Own, Before, "sprk_title");
+        rights.Recorded(ChildC, Before, Before);
+        var tries = 0;
+        rights.BeforeMark = id =>
+        {
+            if (id != ChildB)
+                return;
+            tries++;
+            rights.Set(id, "sprk_other", $"{tries}");
+        };
+
+        var applied = await ApplyIp(rights, columns: [Column, "sprk_title"]);
+
+        tries.Should().Be(IpFamilyValueWriter.MaxTries);
+        applied.Writes.Keys.Should().BeEquivalentTo([ChildA, ChildC], "the others have no title yet");
+        applied.Errors.Should().ContainSingle().Which.Error.Should().Be("Not written: the record changed while it was updated; try again.");
+        applied.Confirm.Should().BeEmpty("a record that was not decided is not asked about");
+        rights.Entry(ChildB).Should().Be(Print(ChildB, Before));
+    }
+
+    [Fact]
+    public async Task Ip_WhenTheMarkFails_TheRightIsNotWritten()
+    {
+        var rights = OnlyB(Before, Before);
+        rights.BeforeMark = _ => throw new HttpRequestException("x");
+
+        var applied = await ApplyIp(rights);
+
+        applied.Writes.Should().BeEmpty();
+        applied.Errors.Should().ContainSingle(e => e.RecordId == ChildB && e.Error == FieldMappingPushFamilyValues.UnreadableMessage);
+        rights.Entry(ChildB).Should().Be(Print(ChildB, Before));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // no answer
+    public async Task Ip_APersonWhoMayNotWriteTheRight_LeavesItAsItIs_AlsoItsVersion(bool noAnswer)
+    {
+        var rights = OnlyB(Before, Before);
+        var version = rights.Version(ChildB);
+
+        var applied = await ApplyIp(rights, writable: [], rightsFault: noAnswer);
+
+        rights.Version(ChildB).Should().Be(version);
+        applied.Writes.Should().BeEmpty();
+        applied.Confirm.Should().BeEmpty();
+        applied.Errors.Should().ContainSingle(e => e.RecordId == ChildB
+            && e.Error == FieldMappingEndpoints.ChildNotWritableMessage && e.ReasonCode == FieldMappingEndpoints.ChildNotWritableCode);
+    }
+
+    [Fact]
+    public async Task Ip_TwoPushesAtOnce_TheSecondNeverOverwritesUnasked_BetweenTheFirstOnesMarkAndItsValues()
+    {
+        var rights = OnlyB(Before, Before);
+        IpApplied? second = null;
+
+        await ApplyIp(rights, beforeValues: _ => second ??= ApplyIp(rights, value: "SECOND").GetAwaiter().GetResult());
+
+        second!.Writes.Should().NotContainKey(ChildB);
+        second.Confirm.Should().Contain(c => c.RecordId == ChildB);
+        rights[ChildB, Column].Should().Be(Given);
+        rights.Entry(ChildB).Should().Be(Print(ChildB, Given));
     }
 
     // ───────────────────────── nothing to write; another source; other columns ─────────────────────────

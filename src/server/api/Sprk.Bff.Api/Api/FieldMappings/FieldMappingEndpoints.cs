@@ -1683,9 +1683,30 @@ public static class FieldMappingEndpoints
             ct,
             notWritable: notWritable);
 
+        // DEF-31: which rights the person may write, asked as the person before the application writes anything to one: once for all of them,
+        // when it is first needed. An answer that cannot be had is a no, and the next right asks again.
+        IReadOnlyCollection<Guid>? writableRights = null;
+        async Task<bool> MayWriteAsync(Guid id, CancellationToken token)
+        {
+            try
+            {
+                writableRights ??= await (writableAmong ?? NoChildWritable)(childRecordIds, token);
+                return writableRights.Contains(id);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !token.IsCancellationRequested)
+            {
+                logger.LogWarning(
+                    "Field-mapping push: the caller's rights on {Table} {RecordId} could not be asked: {Fault}", targetEntity, id, ex.GetType().Name);
+                return false;
+            }
+        }
+
+        // DEF-31: a right that changed between its decision and its mark is started again from its first step; how often this one was.
+        var (startedChild, starts) = (-1, 0);
         for (var childIndex = 0; childIndex < childRecordIds.Length; childIndex++)
         {
             ct.ThrowIfCancellationRequested();
+            (startedChild, starts) = (childIndex, childIndex == startedChild ? starts + 1 : 1);
 
             // DI-045 (#2098): checked between children, never inside one, so a child that starts always finishes its follow-up steps
             // (re-file owner step, core-ancestor restamp). The first child is always attempted, so every request makes progress. The
@@ -1851,6 +1872,7 @@ public static class FieldMappingEndpoints
                 // value already is not written either. Every other table: untouched.
                 FieldMappingPushFamilyValues.Gate? familyValues = null;
                 Dictionary<string, object?> alreadyTheSame = [];
+                var confirmItemsBefore = confirmItems?.Count ?? 0;
                 if (updatePayload.Count > 0 && IpFamilyValues.Tracks(targetEntity))
                 {
                     familyValues = await FieldMappingPushFamilyValues.GateAsync(
@@ -1860,6 +1882,17 @@ public static class FieldMappingEndpoints
                     {
                         failed++;
                         errors.Add(new PushFieldMappingsError { RecordId = childRecordId, Error = unreadable });
+                        continue;
+                    }
+
+                    // The application marks a right before the person's write (Write, below), so their Write on it is asked first. No Write, or
+                    // no answer: neither writes it, and nothing about it is reported but the refusal.
+                    if (updatePayload.Count > familyValues.SameKeys.Count + familyValues.KeptKeys.Count
+                        && sourceGate.IsFrom(IpFamilyInvariant.FamilyTable)
+                        && !await MayWriteAsync(childRecordId, ct))
+                    {
+                        failed++;
+                        errors.Add(new PushFieldMappingsError { RecordId = childRecordId, Error = ChildNotWritableMessage, ReasonCode = ChildNotWritableCode });
                         continue;
                     }
 
@@ -2094,6 +2127,11 @@ public static class FieldMappingEndpoints
                     var recordNotFound = false;
                     async Task Write(CancellationToken token)
                     {
+                        // DEF-31: after the last refusal and in front of every way a right is written, the application marks the columns this
+                        // write holds. Not marked: not written.
+                        if (familyValues is not null)
+                            await FieldMappingPushFamilyValues.MarkAsync(appOnlyEntities, sourceGate, childRecordId, familyValues, updatePayload.Keys, token);
+
                         if (Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyCoreRecordGuard.IsUpdateOnlyTarget(targetEntity))
                         {
                             goneCode = await Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyLockedWrite.UpdateExistingSplitAsync(
@@ -2262,6 +2300,30 @@ public static class FieldMappingEndpoints
                             refiledBy = reparent;
                         }
                     }
+                    catch (FieldMappingPushFamilyValues.NotMarkedException notMarked)
+                    {
+                        // Nothing was written as the person. A right that changed since it was decided on is read and decided again, whole.
+                        while (confirmItems?.Count > confirmItemsBefore)
+                            confirmItems.RemoveAt(confirmItems.Count - 1);
+                        if (notMarked.RowChanged && starts < IpFamilyValueWriter.MaxTries)
+                        {
+                            childIndex--;
+                            continue;
+                        }
+
+                        logger.LogWarning(
+                            "Field-mapping push: {Table} {RecordId} was not written, because its record of the family's values could not be marked: {Fault}",
+                            targetEntity, childRecordId, notMarked.InnerException!.GetType().Name);
+                        failed++;
+                        errors.Add(new PushFieldMappingsError
+                        {
+                            RecordId = childRecordId,
+                            Error = notMarked.RowChanged
+                                ? FieldMappingPushFamilyValues.ChangedMeanwhileMessage
+                                : FieldMappingPushFamilyValues.UnreadableMessage,
+                        });
+                        continue;
+                    }
                     catch (KeyNotFoundException) when (recordNotFound)
                     {
                         // The record is gone (or never existed), or a row a lookup in this write names does not exist (both answer
@@ -2294,8 +2356,8 @@ public static class FieldMappingEndpoints
 
                     updated++;
 
-                    // DEF-31: the values are written, so what the family gave is recorded, by the application. Never cancelled with the
-                    // request, never fails the child.
+                    // DEF-31: the values are written, so what the family gave is recorded over the marks, by the application. Never cancelled
+                    // with the request, never fails the child.
                     if (familyValues is not null)
                         await FieldMappingPushFamilyValues.RecordAsync(appOnlyEntities, sourceGate, childRecordId, familyValues, logger);
 
@@ -2357,7 +2419,7 @@ public static class FieldMappingEndpoints
                     if (familyValues?.Give.Count > 0)
                     {
                         await FieldMappingPushFamilyValues.RecordUnwrittenAsync(
-                            appOnlyEntities, sourceGate, writableAmong ?? NoChildWritable, targetEntity, childRecordId, familyValues, alreadyTheSame,
+                            appOnlyEntities, sourceGate, MayWriteAsync, targetEntity, childRecordId, familyValues, alreadyTheSame,
                             logger, ct);
                     }
                 }

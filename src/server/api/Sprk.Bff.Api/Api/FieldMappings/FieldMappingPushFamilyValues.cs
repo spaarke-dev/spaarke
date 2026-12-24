@@ -20,8 +20,9 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// asked about again (a stale-confirm guard, not an authorization: see <see cref="TokenFor"/>).</para>
 /// <para><b>Who reads and writes (ADR-002).</b> The person's own query decides which rights are looked at and which old values may be shown. The
 /// values compared, and the record of what the family gave, are read AS THE APPLICATION (<see cref="IpFamilyValueWriter"/>), for those rights
-/// only: a value the person can't see is never taken for an empty one. The values are written by the push's own write as the person; the
-/// record after them, by the application.</para>
+/// only: a value the person can't see is never taken for an empty one. The values are written by the push's own write as the person. Around
+/// it, when the source is the family, the application marks the columns before (<see cref="MarkAsync"/>, only for a right the person may write)
+/// and records the values after (<see cref="RecordAsync"/>).</para>
 /// <para><b>Additive.</b> Only a table with a value record (<see cref="IpFamilyValues.Tracks"/>, the right) is touched. Ids and column names only
 /// are logged, never a value (ADR-015).</para>
 /// </remarks>
@@ -29,6 +30,9 @@ internal static class FieldMappingPushFamilyValues
 {
     /// <summary>The fixed text of a child that could not be checked. Names no record and no value.</summary>
     internal const string UnreadableMessage = "Not written: the record could not be checked for fields edited on it, so it was left unchanged.";
+
+    /// <summary>The fixed text of a child that kept changing while it was decided on. Names no record and no value.</summary>
+    internal const string ChangedMeanwhileMessage = "Not written: the record changed while it was updated; try again.";
 
     /// <summary>The fixed text on a result for a field kept because it may have been changed on the record.</summary>
     internal const string KeptMessage = "Kept: this field may have been edited on this record; confirm to overwrite it with the family's value.";
@@ -115,17 +119,23 @@ internal static class FieldMappingPushFamilyValues
     /// <param name="SameKeys">Payload keys not to write: fields that hold the family's value already.</param>
     /// <param name="Confirm">The Confirm items for what was kept.</param>
     /// <param name="Give">What to record once the values are written (<see cref="RecordAsync"/>); empty when nothing is to be.</param>
-    /// <param name="Entries">The entries this was decided on.</param>
+    /// <param name="Right">The right this was decided on, as the application read it; <c>null</c> on a failure.</param>
     internal sealed record Gate(
         string? Failure,
         IReadOnlyList<string> KeptKeys,
         IReadOnlyList<string> SameKeys,
         IReadOnlyList<PushConfirmItem> Confirm,
         IReadOnlyList<IpFamilyValues.Candidate> Give,
-        IReadOnlyDictionary<string, string> Entries)
+        IpFamilyValueWriter.Right? Right)
     {
-        internal static Gate Failed { get; } =
-            new(UnreadableMessage, [], [], [], [], new Dictionary<string, string>());
+        internal static Gate Failed { get; } = new(UnreadableMessage, [], [], [], [], null);
+    }
+
+    /// <summary>The columns of a right could not be marked, so its values were not written.</summary>
+    /// <param name="rowChanged">The right changed since it was decided on: it may be read and decided again.</param>
+    internal sealed class NotMarkedException(bool rowChanged, Exception inner) : Exception("The right was not marked, so it is not written.", inner)
+    {
+        internal bool RowChanged { get; } = rowChanged;
     }
 
     /// <summary>
@@ -217,7 +227,33 @@ internal static class FieldMappingPushFamilyValues
             give.Add(new IpFamilyValues.Candidate(item.Column, item.Wire));
         }
 
-        return new Gate(null, kept, same, confirm, give, right.Entries);
+        return new Gate(null, kept, same, confirm, give, right);
+    }
+
+    /// <summary>
+    /// The application's step right before the person's write: every column that write holds is marked as changed
+    /// (<see cref="IpFamilyValueWriter.MarkAsync"/>) on the version <paramref name="gate"/> was decided on. Only for a push whose source is the
+    /// family. When it cannot be done the person's write must not run: <see cref="NotMarkedException"/>.
+    /// </summary>
+    internal static async Task MarkAsync(
+        IGenericEntityService? entities, FieldMappingPushSourceGate source, Guid childId, Gate gate, IEnumerable<string> keys, CancellationToken ct)
+    {
+        if (!source.IsFrom(IpFamilyInvariant.FamilyTable))
+            return;
+
+        var given = gate.Give.Select(g => g.Column).ToHashSet(StringComparer.Ordinal);
+        var columns = keys.Select(ColumnOfKey).Where(given.Contains).Distinct(StringComparer.Ordinal).ToList();
+        if (columns.Count == 0)
+            return;
+
+        try
+        {
+            await IpFamilyValueWriter.MarkAsync(entities!, childId, gate.Right!, columns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new NotMarkedException(ex is System.Data.DBConcurrencyException, ex);
+        }
     }
 
     /// <summary>
@@ -226,19 +262,19 @@ internal static class FieldMappingPushFamilyValues
     /// </summary>
     internal static Task RecordAsync(
         IGenericEntityService? entities, FieldMappingPushSourceGate source, Guid childId, Gate gate, Microsoft.Extensions.Logging.ILogger logger) =>
-        entities is null || !source.IsFrom(IpFamilyInvariant.FamilyTable)
+        entities is null || gate.Right is null || !source.IsFrom(IpFamilyInvariant.FamilyTable)
             ? Task.CompletedTask
-            : IpFamilyValueWriter.RecordAsync(entities, childId, gate.Give, gate.Entries, "push", logger);
+            : IpFamilyValueWriter.RecordAsync(entities, childId, gate.Give, gate.Right.Entries, "push", logger);
 
     /// <summary>
     /// <see cref="RecordAsync"/> for a right whose fields all hold the family's values already. No write of the person's says that they may write
-    /// this right, so that is asked first (<paramref name="writableAmong"/>, as the person), with the source rule. An answer that cannot be had
+    /// this right, so that is asked first (<paramref name="mayWrite"/>, as the person), with the source rule. An answer that cannot be had
     /// records nothing, and never fails the child: nothing was to be written.
     /// </summary>
     internal static async Task RecordUnwrittenAsync(
         IGenericEntityService? entities,
         FieldMappingPushSourceGate source,
-        Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>> writableAmong,
+        Func<Guid, CancellationToken, Task<bool>> mayWrite,
         string targetEntity,
         Guid childId,
         Gate gate,
@@ -246,22 +282,10 @@ internal static class FieldMappingPushFamilyValues
         Microsoft.Extensions.Logging.ILogger logger,
         CancellationToken ct)
     {
-        if (!source.IsFrom(IpFamilyInvariant.FamilyTable))
-            return;
-
-        try
+        if (!source.IsFrom(IpFamilyInvariant.FamilyTable)
+            || await source.RefusalForChildAsync(targetEntity, childId, alreadyTheSame, ct).ConfigureAwait(false) is not null
+            || !await mayWrite(childId, ct).ConfigureAwait(false))
         {
-            if (await source.RefusalForChildAsync(targetEntity, childId, alreadyTheSame, ct).ConfigureAwait(false) is not null
-                || !(await writableAmong([childId], ct).ConfigureAwait(false)).Contains(childId))
-            {
-                return;
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            logger.LogWarning(
-                "Field-mapping push: what the family gave {Table} {RecordId} was not recorded, because the caller's rights could not be asked: {Fault}",
-                targetEntity, childId, ex.GetType().Name);
             return;
         }
 
