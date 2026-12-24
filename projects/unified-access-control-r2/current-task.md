@@ -26,7 +26,7 @@
 - Rules #4523 (408b B1) LANDED on the IP branch; its deploy condition is met. A build with this branch still needs IP's live steps and a master merge I read.
 - Ebilling #4506: AGREED 2ebfab18fc; they merge when CI is clean (local_30cf05b5), then on the build 98 list; Procedures page after build 98 on the owner's go.
 - Intake #4534: MERGED 28fa3ef6a6. Both pages are live on dev; the BFF part comes with build 98.
-- Rules 405n part 1 LANDED 56b00c6822 (local_4d54f7e0). Next: 405h slices 2-4, 405n part 2 (two passes each).
+- Rules 405n part 1 LANDED 56b00c6822. 405h s2-4 AGREE c7dddb38a8 (run pending). Next: 405n part 2 (two).
 
 ## Merge heads AGREED, to land on the IP branch in this order
 LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 34f916883f landed; 405n part 1 56b00c6822. Carry-over: the landed head may differ only under `projects/spaarke-ip-module-r1/`, except `notes/ip-fact-contract-v1.md`.
@@ -42,7 +42,7 @@ LANDED: 405c, 408b B1, and 405k, 405i/405t, 405f (09f5948f53). Renewal landing 3
 rules script id lines 309a554240; one merge of master on the IP branch as its own commit (11 conflicts, I read each); IP closing role LANDED on the IP branch 56d708c310 (live after DEF-40); IP row state 023114ad53; IP scope, zone and lease bce6068888 (follow-up read); IP 064c-1 4a779bcf70; IP renewal key removal 79eb74373c; IP 064h deac7d978c; rules switch e13650f4dc.
 
 ## Designs agreed, builds coming
-- **Rules:** 405s (two on s1 and s2, one on s3); 405k later slices; 405h (two); 405m, 405o, 405q, 405r; 405u (short shape, two); 405v (shape of the second half first); 405w (one, six conditions); deleted-Task findings task before the switch; 414 to 416 re-plan as a separate job (short shape first; storage of result rows goes to the owner through me).
+- **Rules:** 405s (two on s1 and s2, one on s3); 405k later slices; 405m, 405o, 405q, 405r; 405u (short shape, two); 405v (shape of the second half first); 405w (one, six conditions); deleted-Task findings task before the switch; 414 to 416 re-plan as a separate job (short shape first; storage of result rows goes to the owner through me).
 - **IP:** `sprk_localfields` shape; 064c-2 to -4; 064g-2; 064f; history slice 4 (two); one-row read in `IpRenewalHistorySource`; date slices 1 (two) and 2 (one); DEF-46 to 48 short shapes.
 - **Onboarding:** 4d-4 (two); 4e; 4f; task 049 script (two).
 - **Others:** word-add-in task 165 guard line; intake #4439 shape, #4478; ebilling ISS-083 #4465 (one; delete of a Draft card and overlapping publishes); provisioning #4203 item 2 (one; design agreed).
