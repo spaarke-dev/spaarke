@@ -8,7 +8,7 @@
 | Field | Value |
 |---|---|
 | **Active** | Dev BFF deploy of master `35ec5014ab` (merge of #4397) in preparation. **Not deployed yet.** Worktree `C:\wtbffe-35ec5014`; snapshot of build 97 into this worktree's `deploy/rollback/` |
-| **Next action** | 1. Master CI run 51482362215 green with Router "pass" (25 of 28 jobs done, none failed, ~01:50Z). 2. ai-consolidation's OK. 3. Right before the deploy: no `sprk_processingjob` with `sprk_jobtype` 7 and `sprk_status` 0 or 1 created in the last hour (else ask intake). 4. Notices "before", deploy from `C:\wtbffe-35ec5014`, read back, 30-minute watch, log, notices |
+| **Next action** | 1. Master CI run 51482362215 green with Router "pass" (25 of 28 jobs done, none failed, ~01:50Z). 2. All OKs are in. 3. Right before the deploy: no `sprk_processingjob` with `sprk_jobtype` 7 and `sprk_status` 0 or 1 created in the last hour (else ask intake). 4. Notices "before", deploy from `C:\wtbffe-35ec5014`, read back, 30-minute watch, log, notices |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
 | **Cleanup** | None |
 | **Uncommitted** | None |
@@ -50,7 +50,7 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 | provisioning-r1 | Standing OK (uac-r2's record) |
 | uac-r2 (access review) | AGREE at `35ec5014ab`, once Router says "pass"; deploy that SHA only |
 | intake, data-onboarding, word-add-in, rules-engine, messaging, field-mapping, ebilling, ontology | OK (messaging and ontology: once CI is green). intake: BFF only, no engine image or setting |
-| ai-consolidation (`local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`) | waiting |
+| ai-consolidation (`local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`) | OK, once CI is green with no "Failed!" in the logs |
 
 Gates passed ~01:40Z: 245 settings; the four switches absent; both schema verifies PASS; content checks clean; role files equal to build 97's. Snapshot `deploy/rollback/wwwroot-20261224T013108Z` (build 97, 190 files).
 
