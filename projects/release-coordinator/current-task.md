@@ -41,10 +41,13 @@ Panel rollback: see the deploy log.
 
 | Project | Answer |
 |---|---|
-| ebilling, field-mapping, data-onboarding (their own requests); provisioning (standing) | OK |
-| uac-r2 (access review), rules-engine, intake, contracts-r2, word-add-in, messaging, ontology, ai-consolidation | waiting |
+| uac-r2 (access review) | AGREE at the exact SHA, once Router says "pass" |
+| ebilling, field-mapping, data-onboarding, intake, contracts-r2, word-add-in, messaging, ontology, ai-consolidation; provisioning (standing) | OK, most once CI is green. intake: BFF only; the owner's NDA test may run on 98 or 99, so check for an open intake run LAST, right before the restart; send BEFORE and LIVE |
+| rules-engine (whole project) | waiting |
 
-intake decides whether build 99 may go before the owner's Front Door NDA test. rules-engine: confirm nothing reads the missing `sprk_docketreminder` at start-up.
+messaging tells me before it starts its #4501 check: no restart from then until its result.
+
+**Watch for:** ebilling and uac-r2: 4xx/5xx on `/api/finance/procedures/…` and `/api/finance/ratecards/…`, error logs starting "Rate card" (a 4xx on publish is the new rule). uac-r2: 403/404 on the record family read, refused share codes, switched-off jobs; 503 `rules.reminder.off` is expected. ontology: decision plan 503s, unread external flag.
 
 ## Merges and the next build
 
