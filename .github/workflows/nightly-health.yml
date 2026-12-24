@@ -90,6 +90,8 @@ jobs:
   # KEEP THE SHARD FILTERS IN SYNC with `full-unit-tests-shard` in
   # ci-tier2-advisory.yml and with `coverage-shard` below: `rest` is the complement
   # of the named shards, so a test in a new namespace always runs somewhere.
+  # One allowed difference (2026-12-23, ci-self-hosting-r1 task 012): the PR shards
+  # exclude the two seam namespaces, which Tier 1 runs; these nightly legs keep them.
   # Enforced by TestShardFilterSyncGuardTests (ArchTests). 2026-11-30 (#3255): mirrored
   # the PR run's `office-version-save` split out of `api-insights-integration`.
   #
@@ -1127,6 +1129,58 @@ jobs:
           echo "failed=${failed}" >> "$GITHUB_OUTPUT"
 
   # -------------------------------------------------------------------------
+  # secret-scan-history: gitleaks over every commit of every branch
+  # (ci-self-hosting-r1 task 021, spec FR-09). The Router's `secret-scan` job
+  # sees only new commits; this one catches what a newer rule set or allow-list
+  # now reports in old ones. It stays failing until each finding is dealt with.
+  # Run logs of a public repository are public, so the scan runs only once the
+  # repository is private; until then the job says so and passes.
+  # -------------------------------------------------------------------------
+  secret-scan-history:
+    name: Secret scan (full history)
+    if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # Pinned release; keep in step with ci-router.yml and scripts/quality/install-gitleaks.ps1.
+      GITLEAKS_VERSION: '8.30.1'
+      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks (pinned release, checksum verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+
+      - name: Scan every commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SECRET_SCAN_LOCATIONS: 'true'
+        run: |
+          set -euo pipefail
+          # Asked of the API, not the event: a scheduled run's payload does not carry the visibility. An error fails the job.
+          private=$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)
+          case "$private" in
+            true) sh scripts/quality/secret-scan.sh history ;;
+            false) echo "::notice::The history scan starts when the repository is private." ;;
+            *) echo "::error::cannot read the repository's visibility"; exit 1 ;;
+          esac
+
+  # -------------------------------------------------------------------------
   # report: create/update single tracking issue
   # -------------------------------------------------------------------------
   report:
@@ -1285,7 +1339,7 @@ jobs:
   # -------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, host-budget, trivy-fs, dep-audit, graph-app-role-parity]
+    needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, host-budget, trivy-fs, dep-audit, graph-app-role-parity, secret-scan-history]
     if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1322,6 +1376,8 @@ jobs:
             jobs: dep-audit
           - check: nightly-health/graph-app-role-parity
             jobs: graph-app-role-parity
+          - check: secret-scan-history
+            jobs: secret-scan-history
           # Not a job result: decided from knowledge/REFRESH-LOG.md in the decide step.
           # Named monthly/ because it tracks a monthly ritual (it is evaluated nightly,
           # which is cheap and lets the alert close the day the log gets a new entry).

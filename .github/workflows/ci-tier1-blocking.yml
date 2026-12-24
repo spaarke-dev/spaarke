@@ -73,6 +73,8 @@
 name: CI Tier 1 (Blocking)
 
 on:
+  # No `secrets:` block: this workflow reads none and ci-router.yml passes none. A `secrets.X` added below without a
+  # declaration here (`required: true`) is an empty string, not an error. Deploy secrets never belong here.
   workflow_call:
     inputs:
       bff_changed:
@@ -153,6 +155,7 @@ jobs:
               - 'src/server/**'
               - 'tests/unit/**'
               - 'tests/integration/**'
+              - 'tests/Insights/**'
               - 'tests/fixtures/**'
               - 'infrastructure/bicep/**'
               - 'config/**'
@@ -1335,8 +1338,9 @@ jobs:
   #
   # SCOPE: by namespace, `*.Tests.Seam.*` and `*.Tests.Integration.Seam.*`. A test
   # under tests/integration/seam/ with another namespace is NOT covered.
-  # Tier 2's shards still run these tests too (their filters, and the nightly
-  # mirror, are unchanged).
+  # Since 2026-12-23 (ci-self-hosting-r1 task 012) this is the ONLY job of a PR run
+  # that runs these tests: Tier 2's shards exclude both namespaces. The nightly
+  # shards still run them. TestShardFilterSyncGuardTests enforces both.
   #
   # COST (measured 2026-12-14): ~3,500 tests, ~870 test-seconds on ubuntu-latest.
   # Runs in parallel with arch-tests, so a PR waits no longer unless this job
