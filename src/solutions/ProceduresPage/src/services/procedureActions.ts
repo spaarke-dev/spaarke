@@ -175,6 +175,14 @@ export const PROCEDURE_NOT_RELOADED_LINE = 'The Procedure could not be reloaded,
 export const RELOAD_LABEL = 'Reload';
 
 /**
+ * What Retry does in a form dialog: it submits what the form holds now. The page's own retry holds the values of the failed attempt, so after
+ * an edit or a new file it would send the old ones. A notice that offers Reload keeps the page's action. The
+ * dialogs pass no `onRetry` while a write runs, so a second click cannot send it twice.
+ */
+export const dialogRetryAction = (notice: Notice, onRetry: (() => void) | undefined, submit: () => void): (() => void) | undefined =>
+  onRetry && notice.retryLabel !== RELOAD_LABEL ? submit : onRetry;
+
+/**
  * The notice of a failed write, once the reload it asked for has been tried. When that reload failed, the notice must not claim the
  * Procedure was reloaded: the sentence is replaced and the action offered is Reload, not a resend of the write.
  */
@@ -661,16 +669,19 @@ export function versionCreatedNotice(created: { version: ProcedureVersionView; c
 
 /**
  * The publish result (ontology-r1 points 2, 3): counts, not ids. `reloaded` is the Procedure as read after the publish, so the superseded
- * version is named by its number with its new end date; when the reload failed it is not named.
+ * version is named by its number with its new end date; when the reload failed it is not named. A Rate card version without rules is not
+ * "nothing": it is published only with rates, and billing uses them (#4590).
  */
-export function publishResultNotice(published: ProcedureVersionPublished, reloaded: ProcedureView | null): Notice {
+export function publishResultNotice(published: ProcedureVersionPublished, reloaded: ProcedureView | null, type?: string): Notice {
   const v = published.version;
   const total = published.rules.length;
   const replacing = published.rules.filter(r => r.supersededVersionId !== null).length;
   const from = v.effectiveFrom ? ` from ${v.effectiveFrom}` : '';
   const lines: string[] = [];
 
-  if (total === 0) {
+  if (total === 0 && type === 'RateCard') {
+    lines.push(`Version ${v.versionNumber} is in force${from} with its published rates.`);
+  } else if (total === 0) {
     lines.push(`Version ${v.versionNumber} is in force${from} with no rules, so nothing is checked against it.`);
   } else {
     lines.push(`Version ${v.versionNumber} is in force${from}: ${plural(total, 'rule', 'rules')} in force, ${replacing} replacing an earlier version.`);

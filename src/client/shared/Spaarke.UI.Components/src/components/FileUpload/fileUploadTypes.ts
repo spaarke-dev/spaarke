@@ -81,7 +81,7 @@ export interface IFileValidationError {
  * All fields are optional — sensible defaults are used when omitted.
  */
 export interface IFileValidationConfig {
-  /** Maximum file size in bytes. Defaults to 10 MB. */
+  /** Maximum file size in bytes. Defaults to 10 MB. `Infinity`: no limit here, and none is shown (the server decides). */
   maxFileSizeBytes?: number;
   /**
    * Allowed file extensions (with leading dot, lower-cased). Defaults to ['.pdf', '.docx', '.xlsx'].
