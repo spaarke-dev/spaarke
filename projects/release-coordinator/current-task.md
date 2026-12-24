@@ -73,7 +73,7 @@ Holds for #4397 are released. **Merge rule for the waiting PRs (next build):** f
 - **#4525:** its reminder table must exist on dev before the feature is used (schema change: owner's go).
 - **IP branch:** needs rules tasks 408b-1 and 405n part 1 together, IP's live steps on dev, a master merge uac-r2 has read, and the owner's go.
 - **Task 405h:** the BFF application user must be in "Spaarke Rules Engine Field Writers" first; engine jobs off during deploy or rollback of that build. Steps come with its PR.
-- **ci-self-hosting** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): #4579 after #4506: **message it when #4506 merges**, or if I decide not to wait (it asks again if that is still open at ~04:10Z); then tell open PRs to merge master in. #4580 after #4579, if runner-health stays quiet with nothing configured. #4581 (production deploy window) only after the owner's go AND when I say dev is free: merging it deploys the Console to dev, so save the live page first. Tell it when the watch has passed. A deploy-office-addins change comes later; word-add-in must agree.
+- **ci-self-hosting** (`local_2bd1e4d1-f78e-4e18-93de-aeb33d98fc82`): #4579 after #4506: **message it when #4506 merges**, or if I decide not to wait (it asks again if that is still open at ~04:10Z); then tell open PRs to merge master in. #4580 after #4579 (my condition is met). #4581 (production deploy window) only after the owner's go AND when I say dev is free: merging it deploys the Console to dev, so save the live page first. Tell it when the watch has passed. A deploy-office-addins change comes later; word-add-in must agree.
 
 ## Small items
 
