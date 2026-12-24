@@ -112,6 +112,47 @@ public sealed class CreateTaskApplySeamTests
             NullLogger<CommunicationCreateTaskApplyService>.Instance);
     }
 
+    /// <summary>#4448: the apply step reads a STORED HTML email, rebuilt by the real <see cref="CommunicationService"/>.</summary>
+    private void TheStoredEmailIsHtml(string html)
+    {
+        var stored = new Entity("sprk_communication", CommunicationId)
+        {
+            ["sprk_subject"] = "Weekly update",
+            ["sprk_body"] = html,
+            ["sprk_bodyformat"] = new OptionSetValue((int)BodyFormat.HTML),
+        };
+        var rows = new Mock<IGenericEntityService>();
+        rows.Setup(r => r.RetrieveAsync("sprk_communication", CommunicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(stored);
+        var service = Sprk.Bff.Api.Tests.Services.Communication.SuggestAssociationsTests.BuildService(rows.Object);
+        _envelopeReader
+            .Setup(r => r.ReconstructEnvelopeAsync(CommunicationId, It.IsAny<CancellationToken>()))
+            .Returns((Guid id, CancellationToken ct) => service.ReconstructEnvelopeAsync(id, ct));
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheQuoteIsInTheBodyOfAStoredHtmlEmail_CreatesTheTask()
+    {
+        var sut = BuildSut();
+        TheStoredEmailIsHtml("<html><body><p>Please <b>file</b> the discovery responses&nbsp;by <i>September 1</i></p></body></html>");
+
+        await sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+
+        _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ApplyAsync_WhenTheQuoteIsNotInTheStoredHtmlEmail_Refuses422AndNeverCreates()
+    {
+        var sut = BuildSut();
+        TheStoredEmailIsHtml("<html><body><p>The discovery responses were filed.</p></body></html>");
+
+        var act = () => sut.ApplyAsync(ReviewLogId, DefaultRequest(), new ClaimsPrincipal(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be("CITATION_NOT_FOUND");
+        _actionSeam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // (success) — the task is CREATED via the facade; its FR-E5 fields are PATCHed UNDER the confirming user's
     // impersonation (Path B); exactly one append-only Applied audit row is written (actor = the confirming human).
     [Fact]
