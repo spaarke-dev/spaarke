@@ -65,11 +65,13 @@ export function handoffFileToUploaded(file: File): IUploadedFile | null {
  * Fetch the hand-off's session files and return them as `IUploadedFile[]` once
  * the wizard is `open`. Re-fetches when `initialFileRefs` identity changes; clears
  * on close. Never inlines binary through the URL (envelope invariant).
+ * With no `authenticatedFetch` (a host that injects none) nothing is fetched: the
+ * session files are never requested unauthenticated (spaarkeai-mcp-bff-api-r3 task 028).
  */
 export function useHandoffFileLeg(
   open: boolean,
   initialFileRefs: HandoffFileRefs | undefined,
-  authenticatedFetch: (input: string, init?: RequestInit) => Promise<Response>,
+  authenticatedFetch: ((input: string, init?: RequestInit) => Promise<Response>) | undefined,
   bffBaseUrl: string
 ): IUploadedFile[] {
   const [handoffFiles, setHandoffFiles] = React.useState<IUploadedFile[]>([]);
@@ -81,7 +83,7 @@ export function useHandoffFileLeg(
     }
     const sessionId = initialFileRefs?.sessionId;
     const fileIds = initialFileRefs?.fileIds;
-    if (!sessionId || !fileIds || fileIds.length === 0) {
+    if (!sessionId || !fileIds || fileIds.length === 0 || !authenticatedFetch) {
       return;
     }
     const fileNames = initialFileRefs?.fileNames;

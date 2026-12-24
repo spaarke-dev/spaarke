@@ -41,6 +41,10 @@ if [[ "$build" == 1 ]]; then
     (cd "$repo/src/client/widgets/spaarke-playbook-run" && npm install --legacy-peer-deps --no-audit --no-fund && npm run build)
     # r2 task 040: the email compose widget is embedded the same way.
     (cd "$repo/src/client/widgets/spaarke-email-compose" && npm install --legacy-peer-deps --no-audit --no-fund && npm run build)
+    # r3 task 013: the record card widget is embedded the same way.
+    (cd "$repo/src/client/widgets/spaarke-record-card" && npm install --legacy-peer-deps --no-audit --no-fund && npm run build)
+    # r3 task 029: the create widget is embedded the same way.
+    (cd "$repo/src/client/widgets/spaarke-record-create" && npm install --legacy-peer-deps --no-audit --no-fund && npm run build)
   fi
   dotnet build "$host_dir/Mcp.Conformance.Host.csproj" -c Debug
 fi

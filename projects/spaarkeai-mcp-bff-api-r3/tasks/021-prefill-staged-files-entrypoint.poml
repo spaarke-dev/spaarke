@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Pre-fill entry point taking tenant + staged files</title>
+    <phase>1 Create</phase>
+    <gate>Blocked until ai-platform-consolidation-r1 answers the signature proposal (OK, or their own PR that adds it), recorded in notes/decisions.md.</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; refactors two existing service methods (.cs) owned by another project; AI boundary (ADR-013)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Behaviour-preserving refactor of two shared pre-fill services owned by consolidation-r1 with a cross-project coordination boundary and an ADR-013 / ADR-052 token question to verify</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, ai, refactoring, unit-test</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add to MatterPreFillService and ProjectPreFillService an overload that takes (tenantId, caller oid as an opaque id, a read-only list of staged files (name, content type, bytes), traceId, CancellationToken) with no IFormFileCollection or HttpContext, and make the existing HttpContext methods delegate to it so the Console's pre-fill behaviour is byte-for-byte unchanged. Task 023's job handler calls the new overload.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF workspace pre-fill services, the Linear AI consumer facade (IWorkspacePrefillAi) and behaviour-preserving refactoring.</role>
+  <goal>Both services expose a staged-files overload and a shared staged-file validation; the HTTP routes (WorkspaceMatterEndpoints.cs:132, WorkspaceProjectEndpoints.cs:100) and every existing pre-fill test pass unchanged; the overload needs no user token and no HttpContext.</goal>
+
+  <context>
+    <background>Spec FR-03, Assumption "Pre-fill entry point", reuse-scan.md row 8 (verdict: call unchanged; needs a tenant + staged-files entry point that consolidation-r1 owns). Today AnalyzeFilesAsync(IFormFileCollection, string userId, HttpContext, ct) (MatterPreFillService.cs:155; ProjectPreFillService.cs:148) uses HttpContext only for the tid claim (:231-232) and TraceIdentifier (:243) in the linear path; ExtractTextFromFilesAsync (:279) reads IFormFile streams; ValidateFiles(IFormFileCollection) (:104; project :101) checks size (10 MB), AllowedExtensions (:58; .pdf .docx .xlsx .eml; project :57) and content types. The 45 s cap is at :229 (project :218); timeout returns "TIMEOUT: …" (:266); no Action bound returns NotConfiguredReasonCode; no text returns "NO_TEXT: …".</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Workspace/MatterPreFillService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Workspace/ProjectPreFillService.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Workspace/PreFillStagedFile.cs (record PreFillStagedFile(string FileName, string ContentType, ReadOnlyMemory&lt;byte&gt; Content) + shared ValidateStagedFiles used by both services and by 024's FR-02 checks)</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Workspace/MatterPreFillServiceTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Workspace/ProjectPreFillServiceTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IWorkspacePrefillAi.cs (:29 — RunPrefillActionAsync takes tenantId and traceId only)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Workspace/WorkspaceMatterEndpoints.cs (:132) and WorkspaceProjectEndpoints.cs (:100) — callers that must not change</file>
+      <file role="canonical-reference">tests/integration/seam/Ai/EngineCallers/PrefillParityTests.cs and tests/Spaarke.ArchTests/ADR013_LinearConsumerBoundaryTests.cs (must stay green)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">No project task dependency; external dependency on ai-platform-consolidation-r1's OK.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">consolidation-r1 owns MatterPreFillService.cs and ProjectPreFillService.cs: before editing, message the ai-consolidation-r1 session (SendMessage local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f) with the proposed signatures and the delegation plan, wait for OK or their own PR, and record the answer in notes/decisions.md. If they ship it themselves, this task reduces to verifying their overload meets the goal and the acceptance criteria.</constraint>
+    <constraint source="project">The existing public methods AnalyzeFilesAsync(IFormFileCollection, …, HttpContext, …) and ValidateFiles(IFormFileCollection) keep their signatures, results, reason strings, log lines and the 45 s cap; they adapt their inputs (tid claim, TraceIdentifier, IFormFile bytes) and delegate. No existing test is edited to pass; tests are only added.</constraint>
+    <constraint source="ADR-013">The overload reaches AI only through IWorkspacePrefillAi.RunPrefillActionAsync, as the current linear path does; it adds no new AI dependency or Services/Ai internal type (ADR013_LinearConsumerBoundaryTests stays green).</constraint>
+    <constraint source="ADR-052">The overload takes no HttpContext, no IFormFileCollection and no user token, and never builds a detached HttpContext; it must run inside a job handler scope with no request.</constraint>
+    <constraint source="ADR-015">Logs from the overload carry request id, counts, sizes, timings and the opaque caller oid only — never file names, extracted text or field values.</constraint>
+    <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (spec "Placement &amp; New Components"); the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers architecture review; 60 MB is a hard stop); dotnet list package --vulnerable --include-transitive shows no new HIGH CVE.</constraint>
+    <constraint source="ADR-038">New tests go in the existing tests/unit/Sprk.Bff.Api.Tests/Services/Workspace/ files where this area's tests already live; mocks only at module boundaries (IWorkspacePrefillAi, ITextExtractor, consumer routing); no Mock&lt;HttpMessageHandler&gt; or Mock&lt;IServiceClient&gt;.</constraint>
+    <constraint source="project">Before starting, merge origin/master into the branch (merge, never rebase). Before each push run bash scripts/quality/check-changed-cs-format.sh origin/master. CS0618 is a build error: migrate, never suppress.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/notes/reuse-scan.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/streaming-endpoints.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+    <patterns>
+      <pattern name="AI facade for CRUD-side consumers" location="src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IWorkspacePrefillAi.cs">The only AI entry the pre-fill services use</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Merge origin/master (consolidation-r1 task 065 changed these files). Re-read both services; confirm HttpContext is used only for tid and TraceIdentifier, and that IWorkspacePrefillAi needs no user token (no OBO anywhere in the linear path).</step>
+    <step order="2">Message consolidation-r1 with the proposed signatures: Task&lt;PreFillResponse&gt; AnalyzeStagedFilesAsync(string tenantId, string callerOid, IReadOnlyList&lt;PreFillStagedFile&gt; files, string traceId, CancellationToken ct) on MatterPreFillService and the ProjectPreFillResponse twin, plus ValidateStagedFiles; wait for the answer and record it.</step>
+    <step order="3">Add characterization tests first for the HTTP methods' current results on: success, NO_TEXT, not configured, TIMEOUT and EXCEPTION (if not already covered) — they must pass before the refactor.</step>
+    <step order="4">Implement PreFillStagedFile + ValidateStagedFiles (same limits and allow-lists as ValidateFiles); move the text-extraction and linear-call bodies onto the overload; make AnalyzeFilesAsync and ValidateFiles adapt and delegate.</step>
+    <step order="5">Add overload tests; run the Workspace unit tests, PrefillParityTests, ADR013_LinearConsumerBoundaryTests and the workspace contract tests; build; measure publish-size delta and CVE check.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If consolidation-r1 refuses, proposes a different shape, or has not answered, STOP and escalate (root CLAUDE.md §6) with its answer; do not edit their files.</trigger>
+    <trigger>If any step of the pre-fill path (text extraction, consumer routing, IWorkspacePrefillAi) needs a user token, OBO or a claim other than tid, STOP and escalate: the job (023) cannot carry a token (ADR-052, spec ADR Tensions row 3).</trigger>
+    <trigger>If preserving the existing methods' results byte for byte needs a change to an existing test's expectation, STOP and escalate rather than editing the test.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md row 8 (MatterPreFillService.cs:27 / ProjectPreFillService.cs:24, IWorkspacePrefillAi.cs:29; verdict: call unchanged, add an entry point taking tenant + staged files); CAPABILITY-INDEX: no row for pre-fill entry points (searched "pre-fill", "prefill", "PreFill" in .claude/patterns/CAPABILITY-INDEX.md).</existing>
+    <extension>Yes — this IS the extension: an overload on the existing services that the current methods delegate to; PreFillStagedFile is the minimal input type because IFormFile cannot be built outside a request without a fake.</extension>
+    <cost-of-doing-nothing>The pre-fill job (023) cannot call the pre-fill services without an HttpContext and IFormFileCollection, so an attached file can never pre-fill the Create wizard in Copilot (FR-03, success criterion 1).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter Workspace; dotnet test tests/Spaarke.ArchTests</tool>
+    <tool name="terminal">bash scripts/quality/check-changed-cs-format.sh origin/master</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Workspace/MatterPreFillService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Workspace/ProjectPreFillService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Workspace/PreFillStagedFile.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Workspace/MatterPreFillServiceTests.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Workspace/ProjectPreFillServiceTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every pre-existing test touching MatterPreFillService, ProjectPreFillService, PrefillParityTests, ADR013_LinearConsumerBoundaryTests and the workspace pre-fill contract tests passes with no edit to its expectations.</criterion>
+    <criterion testable="true">Given staged files with extractable text and a bound Action, the overload calls IWorkspacePrefillAi.RunPrefillActionAsync with the given tenantId and traceId and returns the same PreFillResponse the HTTP method returns for the same bytes (matter and project).</criterion>
+    <criterion testable="true">With no Action bound the overload returns the NotConfiguredReasonCode response without calling AI; with no extractable text it returns the NO_TEXT response; when AI exceeds 45 s it returns the TIMEOUT response.</criterion>
+    <criterion testable="true">ValidateStagedFiles refuses an empty file, a file over 10 MB, an extension outside .pdf .docx .xlsx .eml and a disallowed content type with the same rules as ValidateFiles; ValidateFiles' messages are unchanged.</criterion>
+    <criterion testable="true">Negative: the overload's signature takes no HttpContext, IFormFileCollection or token, and it runs in a test with no IHttpContextAccessor registered.</criterion>
+    <criterion testable="true">No log line written by the overload contains a file name or extracted text (asserted with a sentinel file name and a sentinel text).</criterion>
+    <criterion testable="true">consolidation-r1's answer is recorded in notes/decisions.md; publish-size delta and CVE check recorded in the PR.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-03, Dependencies ("consolidation-r1 adds (or approves) the pre-fill entry point"). DI unchanged (both services stay Scoped in WorkspaceModule.cs:109/:114; this task does not edit WorkspaceModule.cs, which 011 edits). 024 reuses ValidateStagedFiles for its FR-02 per-file rules so the Console and Copilot share one rule.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

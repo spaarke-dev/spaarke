@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="080" project="spaarkeai-mcp-bff-api-r3">
+  <metadata>
+    <title>Docs and user guidance (FR-19)</title>
+    <phase>3 Wrap-up</phase>
+    <gate>after 049 (Phase 2 deployed and the routing eval written up)</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Documentation only; no code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Documentation from merged code and project notes with named target sections</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary): CAPABILITY-INDEX rows; wave 9, serial</parallel-reason>
+    <deps>049</deps>
+    <tags>docs</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Document what mcp-r3 shipped: a records section in the MCP tool guide and the MCP server architecture doc, CAPABILITY-INDEX rows for the new canonical components not yet added by their tasks, and an end-user guidance page for creating, viewing and updating matters and projects from Spaarke for Microsoft 365 Copilot.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Spaarke technical writing (architecture docs, guides, CAPABILITY-INDEX).</role>
+  <goal>HOW-TO-ADD-AN-MCP-TOOL.md and SPAARKE-MCP-SERVER-ARCHITECTURE.md describe the records tools, widgets, draft store, pre-fill job, limits and kill switch as built; CAPABILITY-INDEX carries the new canonical components; docs/guides/SPAARKE-COPILOT-RECORDS-USER-GUIDE.md gives users the FR-19 guidance.</goal>
+
+  <context>
+    <background>Spec FR-19 (records section in both docs; user guidance: Chat pre-fills from text only, the file limits, Assigned Attorney and Paralegal cannot be changed from Copilot in v1, recommend saying "in Spaarke"). Root CLAUDE.md §1.1: the product name is "Spaarke for Microsoft 365 Copilot" (connector "Spaarke MCP"); engineering identifiers stay. Code is the source of truth (root §2): document what is merged, from src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Records/, Services/Records/, the two widgets, and notes/decisions.md, notes/routing-eval-final.md, notes/spikes/host-file-spikes.md (413 behaviour, Chat files). The old user guide docs/guides/M365-COPILOT-USER-GUIDE.md is retired (kept for history) and must not be revived; docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md is admin-facing. CAPABILITY-INDEX row text may already be collected in notes/capability-index-pending.md by tasks 010, 011 and others.</background>
+    <relevant-files>
+      <file role="modify">docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md (records section: stage → widget → app-only commit, base64 file params, draft store, job-backed pre-fill, ledger partials)</file>
+      <file role="modify">docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md (tool list, widgets, draft store, pre-fill job, limits incl. the request-body limit and 413, kill switch)</file>
+      <file role="modify">.claude/patterns/CAPABILITY-INDEX.md (main session only)</file>
+      <file role="new">docs/guides/SPAARKE-COPILOT-RECORDS-USER-GUIDE.md</file>
+      <file role="canonical-reference">projects/spaarkeai-mcp-bff-api-r3/notes/capability-index-pending.md (if present)</file>
+      <file role="canonical-reference">docs/guides/communication-user-guide.md (user-guide tone and layout to mirror)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="049" status="pending">Phase 2 deployed; final routing eval written</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every statement about behaviour cites or matches merged code; limits are copied from the code constants (file count, per-file and total size, request-body limit, TTL), not from the spec, and any difference from the spec is noted in notes/decisions.md.</constraint>
+    <constraint source="project">The user guide uses product names (Spaarke for Microsoft 365 Copilot, Spaarke Console) and plain words; no engineering identifiers except the tool names in an optional appendix; it qualifies "playbook" if used (spec MUST, D-209). It states: Chat pre-fills from text only (files in Cowork), 5 files / 10 MB each / 30 MB total and the allowed types, Assigned Attorney / Paralegal / Law Firm / Assigned To External cannot be changed from Copilot in v1, every create and save needs the user's press, and "say 'in Spaarke'" for reliable routing.</constraint>
+    <constraint source="project">CAPABILITY-INDEX edits run in the main session (root CLAUDE.md §3); a sub-agent running this task stops before that step and hands the row text to the main session. Add rows only for canonical, reusable components (draft store, RecordFieldSets, RecordUpdateService, record pre-fill job, record-card widget) not already present; follow the file's column format.</constraint>
+    <constraint source="project">Do not edit docs/guides/M365-COPILOT-USER-GUIDE.md (retired) beyond, at most, a link to the new guide in its retirement banner.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>CLAUDE.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/skills/docs-guide/SKILL.md</file>
+      <file>.claude/skills/docs-architecture/SKILL.md</file>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>.claude/skills/widget-design/SKILL.md</file>
+      <file>docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</file>
+      <file>docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/spec.md</file>
+      <file>projects/spaarkeai-mcp-bff-api-r3/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the merged Records tools, Services/Records/, the two widgets and the project notes; list tools (visibility and hints), widgets, limits and reason codes as built.</step>
+    <step order="2">Add the records section to SPAARKE-MCP-SERVER-ARCHITECTURE.md and HOW-TO-ADD-AN-MCP-TOOL.md.</step>
+    <step order="3">Write docs/guides/SPAARKE-COPILOT-RECORDS-USER-GUIDE.md; link it from SPAARKE-MCP-SERVER-ARCHITECTURE.md "Related" and docs/INDEX.md if guides are listed there.</step>
+    <step order="4">Main session: add the CAPABILITY-INDEX rows (from notes/capability-index-pending.md where present).</step>
+    <step order="5">Run the markdown link check used by CI on the changed files (or check each relative link resolves).</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
+    <step order="7">If any deviations from plan, document in projects/spaarkeai-mcp-bff-api-r3/notes/ (decisions go to notes/decisions.md)</step>
+  </steps>
+
+  <escalation>
+    <trigger>If merged behaviour contradicts the spec in a way users would notice (for example a different file limit, or an editable field outside FR-14), STOP and escalate per root CLAUDE.md §6 rather than documenting either version silently.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>docs/guides/M365-COPILOT-USER-GUIDE.md (retired 2026-11-25, history only); docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md (admin runbook); CAPABILITY-INDEX: no user-guide row (docs only).</existing>
+    <extension>No: the old user guide describes a retired agent and is kept for history, and the runbook is for administrators, so neither can carry end-user instructions for the connector's record tools.</extension>
+    <cost-of-doing-nothing>FR-19's user guidance (Chat is text-only, the file limits, which fields cannot be changed, say "in Spaarke") has no home, so users hit refusals with no explanation.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="terminal">Link check; git diff review</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</output>
+    <output type="docs">docs/architecture/SPAARKE-MCP-SERVER-ARCHITECTURE.md</output>
+    <output type="docs">docs/guides/SPAARKE-COPILOT-RECORDS-USER-GUIDE.md</output>
+    <output type="docs">.claude/patterns/CAPABILITY-INDEX.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">SPAARKE-MCP-SERVER-ARCHITECTURE.md lists all eight records tools with visibility (model-visible or app-only) and read-only/destructive/idempotent hints, both widgets with their ui:// URIs, the draft store (TTL, keying), the pre-fill job (queue, stages), the file and request-body limits with the 413 behaviour, and Mcp:Enabled=false switching them off.</criterion>
+    <criterion testable="true">HOW-TO-ADD-AN-MCP-TOOL.md has a records section covering stage → widget → app-only commit, base64 file parameters and the per-area ledger partials.</criterion>
+    <criterion testable="true">The user guide states every point in the user-guide constraint, with limits equal to the code constants.</criterion>
+    <criterion testable="true">CAPABILITY-INDEX has a row for each new canonical component listed in the constraint that was not already present.</criterion>
+    <criterion testable="true">Negative: every relative link in the changed docs resolves; the retired M365-COPILOT-USER-GUIDE.md is not revived.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-19, FR-18 (routing results feed the "say 'in Spaarke'" advice). Location chosen for the user guide: docs/guides/ (beside the other user guides). Task 090 re-checks these docs with /doc-drift-audit.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

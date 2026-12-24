@@ -136,7 +136,12 @@ export class MatterService {
      * AAD tenant ID. No longer read: the server queues post-upload RAG indexing (bff-performance-r1, FR-02), so the
      * client sends no index request. Kept so existing hosts keep compiling.
      */
-    _tenantId?: string
+    _tenantId?: string,
+    /**
+     * The fetch the nav-prop discovery (`discoverNavProps`) runs through (spaarkeai-mcp-bff-api-r3 task 030, FR-04g): a
+     * host with no Dataverse session answers the metadata request itself. Omitted: the global fetch, as before.
+     */
+    private readonly _navPropFetch?: typeof fetch
   ) {
     this._dataService = dataService;
     this._authenticatedFetch = authenticatedFetch;
@@ -187,7 +192,7 @@ export class MatterService {
 
     // Discover correct OData navigation property names from entity metadata
     // (shared discovery + column-keyed adapter — task 016).
-    const navPropMap = toNavPropMap(await discoverNavProps('sprk_matter'));
+    const navPropMap = toNavPropMap(await discoverNavProps('sprk_matter', this._navPropFetch));
 
     // Build full entity payload with scalar fields + lookup bindings
     const entity: Record<string, unknown> = {
@@ -371,7 +376,7 @@ export class MatterService {
         parentEntityName: 'sprk_matters',
         parentEntityId: matterId,
         // Discovered during the uploads; each document create waits for it.
-        navigationProperty: discoverNavProps('sprk_document').then(entries =>
+        navigationProperty: discoverNavProps('sprk_document', this._navPropFetch).then(entries =>
           _resolveNavProp(toNavPropMap(entries), 'sprk_matter')
         ),
         // No `containerId`: `sprk_graphdriveid` comes from the drive the SERVER reported on each upload result,
