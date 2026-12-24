@@ -1,6 +1,6 @@
 # Rules engine job: re-plan of tasks 414, 415 and 416
 
-> Status: **uac-r2 agrees** (design review, 90b50925d5, 2026-12-23, with one change, made here). **The owner approved** the job, its identity, the store and the write cap on 2026-12-23, and added a preview for restricted rights (§5, piece 414f), which uac-r2 has not reviewed yet.
+> Status: **uac-r2 agrees** (design review, 90b50925d5, 2026-12-23, with one change, made here). **The owner approved** the job, its identity, the store and the write cap on 2026-12-23, and added a preview for restricted rights (§5, piece 414f), whose design uac-r2 agreed on 2026-12-24.
 > Decided by the owner (2026-12-23): docket build and impact preview run outside the BFF (D-DK-19), in **the rules engine's own job**, not an extension of the onboarding import job.
 
 ## 1. Shape
@@ -93,7 +93,7 @@ The existing task numbers stay; each is split so that one piece is one pull requ
 | 414c | Paged reader of rights, Actions, runs and open Tasks in a shared library, with a test that it gives the same answers as the BFF's reader, and that the old and new secure rule answer the same for one record. Measure it | 414b; a live IP fact source on master. Two passes |
 | 414d | Impact preview: evaluate old and new, compare, write files, resume after a kill | 414c |
 | 414e | BFF routes: start, stop, status, and the per-reader report. A run that sends no completion (its message was dead-lettered) must end by a time limit, as intake's does; the correlation id must be set and match the job's `SafeId` rule | 414d. Two passes |
-| 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code: [`task-414f-restricted-preview-design.md`](task-414f-restricted-preview-design.md), in review | 414e. Before go-live. Two passes |
+| 414f | Preview per restricted family (owner, 2026-12-23): its own file per family, shown only to people who can open that family, with the No Access check of §3. Its design (who starts it, who is told, and the notice's wording) goes to uac-r2 before any code: [`task-414f-restricted-preview-design.md`](task-414f-restricted-preview-design.md), agreed by uac-r2; owner's decisions 2026-12-24 | 414e. Before go-live. Two passes |
 | 415 | Docket build, evaluation half, as a second run type | 414c; onboarding 040, 056 and 063 on master. Two passes |
 | 416 | Reconciliation, approval and the capped apply in the BFF | 415, 417; 405n on master; onboarding 014, 015 and 016 on master; ADR-002 WP-7 amendment; #4471. Two passes |
 | New deploy task | Deploy the job to DEV, after the conditions in §8. Task 707 covers only the BFF | 414e; owner's go through uac-r2 |

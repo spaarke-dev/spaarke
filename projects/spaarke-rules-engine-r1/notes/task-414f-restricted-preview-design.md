@@ -1,6 +1,6 @@
 # Task 414f: impact preview for restricted families, design
 
-> Status: **uac-r2 agrees with the shape** (PR 4585, 2026-12-24); its seven changes are in. No code before the owner has answered the three questions in §2 and 414c, 414d and 414e are done. The code gets two uac-r2 passes. Needed before go-live (owner, 2026-12-23).
+> Status: **uac-r2 agrees with the shape** (PR 4585, 2026-12-24); its seven changes are in. **The owner answered the three questions in §2** (2026-12-24). No code before 414c, 414d and 414e are done. The code gets two uac-r2 passes. Needed before go-live (owner, 2026-12-23).
 > Builds on [`rules-job-replan.md`](rules-job-replan.md); what is not said here is as it says there.
 > Changes no role, identity, queue, storage account, setting or Dataverse table.
 
@@ -13,17 +13,15 @@ A general impact preview leaves out every restricted right. 414f previews those 
 
 **Example.** An administrator previews release 2027.Q2 and gets the general report. For a restricted matter with four rights, the preview finds two changed due dates. Someone on that matter opens "Previews for my restricted records" and sees those two lines. The administrator's report, progress and history look the same as if that matter did not exist, unless the administrator can open the matter.
 
-## 2. Questions for the owner
+## 2. Owner's decisions (2026-12-24)
 
-The design works with either answer to each. Nothing is assumed until the owner answers.
-
-| # | Question | Recommendation | Alternative |
+| # | Question | Decided | Not chosen |
 |---|---|---|---|
-| Q1 | Who starts a restricted preview? | **It starts by itself after every general preview.** Nobody has to know or ask, and no family is forgotten | A person who can open the family starts it. It is then previewed only if someone thinks of it, and the request needs a restricted run record of its own, which the design below does not have |
+| Q1 | Who starts a restricted preview? | **It starts by itself after every general preview.** Nobody has to know or ask, and no family is forgotten | A person who can open the family starts it. It is then previewed only if someone thinks of it, and the request needs a restricted run record of its own, which this design does not have |
 | Q2 | Who is told that one is ready? | **The people responsible for the affected rights** (assigned attorney and paralegal), if they may open them, and only when something changes. The notice names no record. Administrators are not told. When nobody responsible may open the record, nobody is told and it only shows in the list | Nobody is told; people look in their own list |
 | Q3 | Must a rules release wait until these previews are read? | **No.** The administrator decides when to apply it, and every general report has the same reminder to leave time. What follows: a release can be applied before anyone has read a restricted preview, and the administrator cannot be told so | A fixed waiting time after every preview, the same whether or not restricted rights exist. It also delays urgent corrections |
 
-## 3. How it runs (with the recommended answers)
+## 3. How it runs
 
 | Step | Who | What |
 |---|---|---|
@@ -76,7 +74,7 @@ The rules administrator role gives no extra access here, and is not needed to re
 | List, for everyone, after a run that failed twice | "The latest preview of restricted records did not finish." |
 | Notice (Q2) | "A rules change affects records you are responsible for. Open the preview to see what would change." |
 
-The first text replaces "Restricted rights are never included in previews." It never says whether any exist. The notice goes to one person at a time and at most once per person for the same set of rule versions, however many previews are run and however many families are affected. Whether the person may open the right is decided again when the notice is sent. If Q3 is answered differently, the last sentence of the first text changes.
+The first text replaces "Restricted rights are never included in previews." It never says whether any exist. The notice goes to one person at a time and at most once per person for the same set of rule versions, however many previews are run and however many families are affected. Whether the person may open the right is decided again when the notice is sent.
 
 ## 6. Reuse (root CLAUDE.md section 11)
 
