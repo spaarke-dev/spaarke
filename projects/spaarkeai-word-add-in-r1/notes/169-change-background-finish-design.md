@@ -1,0 +1,91 @@
+# Task 169: finish part of a Change in the background (design only)
+
+Owner, 2026-12-24: "Yes design it". Nothing is built. A build needs the owner's go and uac-r2's agreement.
+Code read at master `3d6231a1c1`. "Change" is `PATCH /api/communications/{id}/filing`.
+
+## Result
+
+**Background work alone saves less than hoped: about 4 s of about 20 s, and only for some Changes.** The two largest steps after the write also take access away, so they must finish before the user is told "done". Distance to Dataverse is the larger cause. Recommendation: settle the server region first (option C), then build option A only if a Change is still too slow.
+
+| Option | What it does | Expected Change (estimate) | Access effect |
+|---|---|---|---|
+| Today (build 98) | everything before the answer | 19.8-28.2 s measured | - |
+| **A. Background, strict** | only steps that can no longer take access away | about 16 s when it applies; otherwise as today | none |
+| **B. Background, wide** | also the re-stamp and the walk over what is filed under the email | about 9-10 s | for some seconds after "done", a person who lost access to the email may still reach items filed under it |
+| **C. Server near Dataverse** | same work, shorter trips | about 7 s, if the region is what we think | none |
+
+A and C can be combined. The estimates use one Change timed step by step on build 94 (28.2 s, 264 calls) and about 200 calls since build 98.
+
+## Why the big steps cannot simply move
+
+uac-r2's line (2026-12-22): filing, owners, Access Permission and every removal stay before the answer.
+
+| Step after the write | Time (build 94) | Can it take access away? | Option A |
+|---|---|---|---|
+| Re-stamp what is filed under the email | 3.0 s | Yes. Access rules read the stamp; a stale one still points at the old record | stays |
+| Access Permission; was it secure | 0.5 s | Yes | stays |
+| Thread follows the email, then read grants | 2.3 s | Yes, when the thread changes owner team. Otherwise it only re-files the thread and grants | moves when the owner team is the same |
+| The email's own shares | 0.6 s | Yes | stays |
+| Walk over the email and what is filed under it | 5.3 s: listing 2.3, preparation 0.8, decisions and shares 2.2 | Yes, if a row has a share or a user owner. Otherwise it can only grant | listing and one read of shares and owners stay; the rest moves when no row has either |
+| Restricted check, Direct participants, gate records | 0.7 s | Yes | stays |
+| Signal | 0.1 s | No | moves |
+
+The work on the email's document (9.4 s on build 94) is owner, Access Permission, stamp and shares. It stays.
+
+## Option A
+
+**When it applies.** All of these, read in the request. Any doubt or fault means everything runs inline, exactly as today:
+1. The email was not in a Secure record before and is not now, and the re-file carries no Secure exit permission.
+2. The email's owner team is the same before and after, and its thread (if any) already belongs to that team.
+3. No row in the family has a direct share for anyone, and none is owned by a user. The listing finished: no fault, not stopped at its 100-row cap.
+
+Emails on records shared with outside users will usually fail condition 3 and gain nothing.
+
+**In the request.** Everything up to the write as today, then every step marked "stays". Then queue one job and answer. If the queue does not accept the job, run the remaining steps inline. The answer's status and body do not change (204, 200 with `documentsLeftBehind`, 409 `refile_unfinished`).
+
+**The job.** `IJobHandler`, type `CommunicationRefileCompletion`, on the existing job queue (ADR-004, ADR-052).
+- Payload: the communication id and the ids of the matter it left, for the signal. No names, no subject, no user rights.
+- It calls the existing `SecureChildReconciler.AfterRefileAsync` for the email, then `RefileCompletionStep.SignalAsync`. One implementation, same order: thread, own shares, walk, Restricted check, gate records.
+- It acts for nobody (`secureExitCaller: null`). If the email has become Secure meanwhile, the thread step refuses to move it out, so it fails closed.
+- It reads the current state, never the state at the time of the request. Two quick Changes give two jobs; the later one finds nothing left to do. The idempotency key is the communication id plus the request id, so a redelivery is recognised but a second Change is not dropped.
+
+**If something fails.**
+
+| Failure | Result |
+|---|---|
+| Server stops after the write, before queueing | As today. The two-minute share job gives the shares; the five-minute stamp job repairs stamps; the thread stays behind |
+| Job fails | Retried by the queue, then dead-lettered with an error log. This is better than today for the thread, which is tried once |
+| Job dead-letters | Shares are repaired by the share job. The thread is not: its sweep is registered disabled, and writes nothing until it is switched to apply |
+| Queue is slow | The email is filed; it appears on the new record's Messages panel later |
+
+**What the user sees.** "Done" sooner. The email shows on the record at once; the Messages panel can lag by a few seconds. No new message in the pane. The pane confirms the email right after a Change, so that request can overlap the job; this needs a test.
+
+**Component justification (CLAUDE.md §11).** Existing: `CoreAncestorRestampJobHandler` is the same shape for one step; the share job repairs shares only. Extension: neither can run the thread step or the signal. Cost of doing nothing: a Change keeps the user waiting about 4 s longer for work that cannot affect who loses access. Placement: BFF, beside `RefileCompletionStep`; no package, endpoint or schedule.
+
+**Tests a build needs.**
+- For a move into, out of and between Secure records, across owner teams, with a shared row, with a user-owned row, and with each check faulting: no job, and the same writes in the same order as today.
+- For a move that qualifies: every write that takes access away happens before the answer; after the job, the end state equals today's.
+- Queue refuses: inline. Job run twice, two Changes in a row, and a confirm during the job: same end state.
+- The email becomes Secure before the job runs: nothing is granted or moved out.
+- `RefileWriterAfterRefileGuardTests` must accept the new caller by name.
+
+## Option B
+
+Same job, but the re-stamp and the whole walk also move for ordinary moves. A person who lost the email would keep items filed under it (events, reviews, files) until the job ends: normally seconds, up to the two- and five-minute repair jobs if it fails. Edits made directly in the model-driven app already depend on those repair jobs, so the window is not new, but here the product would have said "done". This crosses uac-r2's line. **Not recommended.**
+
+## Option C
+
+- Every call to Dataverse from dev takes at least 78 ms. The BFF is in West US 2. The Dataverse address reads as a Virginia datacentre; this is inferred from its name and is **not confirmed**.
+- About 200 calls one after another make up most of a Change. At about 10 ms each, a Change would take about 7 s. Saves would gain too.
+- This is not only a dev matter: `infrastructure/bicep/customer.bicep` defaults customers to `westus2`, while the deployment guide says to match the Azure region to the Dataverse region.
+- First step, read-only: confirm the Dataverse region of dev and of each customer environment. Moving a server, or changing the default, is an infrastructure decision with its own cost and downtime.
+
+## Questions
+
+**uac-r2:** (1) Do the three conditions of option A keep every removal before the answer, or is a removal missed? (2) May the job call `AfterRefileAsync` acting for nobody? (3) Is the overlap with the pane's confirm request safe? (4) Do you agree that option B is out?
+
+**Owner:** confirm the Dataverse region and look at option C first?
+
+## Limits of this design
+
+Read from code and one timed Change; nothing was run. The timings come from one email with one document on dev. How often real emails meet condition 3 is not known.
