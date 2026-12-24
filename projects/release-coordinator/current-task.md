@@ -7,10 +7,10 @@
 
 | Field | Value |
 |---|---|
-| **Active** | **Build 98 `35ec5014ab` is LIVE on the dev BFF since 02:22:55Z; read-back passed.** 30-minute watch to 02:53Z running in the background |
-| **Next action** | After 02:53Z: `projects/release-coordinator/notes/gate-bff-dev.ps1 -Start 2026-12-24T02:22:55Z`; PASS or FAIL into the log and to all peers. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T013108Z` from this worktree, then tell the owner and peers |
+| **Active** | Build 98 `35ec5014ab` is live on the dev BFF; watch PASSED 02:53Z. Nothing is deploying |
+| **Next action** | Build 99: candidate `d5723217e0` (#4578, #4525, #4577, #4506 since build 98). Needs its master CI green (run 51495071132), uac-r2 AGREE, project OKs, a fresh snapshot of build 98, gates, deploy, watch; then `sprk_procedurespage` |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
-| **Cleanup** | None |
+| **Cleanup** | Remove `C:\wtbffe-35ec5014` with `Remove-WorktreeSafe.ps1` |
 | **Uncommitted** | None |
 
 Panel rollback: see the deploy log.
@@ -42,19 +42,7 @@ Panel rollback: see the deploy log.
 #4540 (uac-r2), #4507 (data onboarding), #4515 (word-add-in), #4463 #4450 #4534 #4550 (intake), #4480 #4535 #4513 (rules engine), #4549 (messaging), #4568 `1e60f7f28e` and #4572 `d10f535eb7` (field-mapping), #4569 (word-add-in), #4397 (contracts-r2). Pages for #4534 and #4549 are already live.
 Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control plane), #4499 (workflow file only).
 
-## OKs for `35ec5014ab` (asked 2026-12-24 ~01:35Z)
-
-| Project | Answer |
-|---|---|
-| contracts-r2 | OK; `ContractAgents__EngineOperations__Enabled` stays unset; tell it when dev is live and free |
-| provisioning-r1 | Standing OK (uac-r2's record) |
-| uac-r2 (access review) | AGREE at `35ec5014ab`, once Router says "pass"; deploy that SHA only |
-| intake, data-onboarding, word-add-in, rules-engine, messaging, field-mapping, ebilling, ontology | OK (messaging and ontology: once CI is green). intake: BFF only, no engine image or setting |
-| ai-consolidation (`local_f1dc2d00-b5fb-4521-a8b0-dc3eca6ef66f`) | OK, once CI is green with no "Failed!" in the logs |
-
-All gates passed: CI green, Router UNIT_TESTS pass, 0 failed in every job log, no open intake runs; 245 settings; the four switches absent; both schema verifies PASS; content checks clean; role files equal to build 97's. Snapshot `deploy/rollback/wwwroot-20261224T013108Z` (build 97, 190 files).
-
-**Watch for (peers):** uac-r2: Dataverse codes of refused share writes (#4530), Outlook filing calls and seconds (97: 239 calls/20 s per filing change, 64/16.5 s per new save), 401/403/5xx per route (agent-profile, office/todo, communication), start-up registrations, switched-off jobs idle. ontology: steady 503s on the decision plan, "the caller's external flag could not be read". rules: `[RULES-` exceptions; reminder sweep sends nothing. intake: engine dispatch/completion errors. Rules:Extraction, OfficeNotice and Facts:SyntheticPortfolio switches unchanged.
+## Merges and the next build
 
 Holds for #4397 are released. **Merge rule for the waiting PRs (next build):** first ready merges first; #4566, #4555 and #4579 have no pairwise text conflict (02:05Z). After another lands, run RouteAuthorizationGuardTests on the combined tree; no new CI round if it passes. Also in the next build: #4559. **Merged for the next build:** #4578 `062ad7bfae` (field-mapping; no settings, schema or re-seed); #4525 `5d32d5dde5` (rre-412; ships off, routes answer 503 while off; its table on dev and the switch each need the owner's go); #4577 `e40b871bcc` (data-onboarding; shared library only); #4506 `d5723217e0` (ebilling; no setting, schema or role step on dev). **After that BFF build, never before:** web resource `sprk_procedurespage` from the same commit or later (`src/solutions/ProceduresPage`); then ebilling checks import, publish and delete.
 

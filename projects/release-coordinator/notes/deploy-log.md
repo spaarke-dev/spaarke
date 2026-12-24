@@ -2,7 +2,7 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
-## 2026-12-24 — Dev BFF build 98 at master `35ec5014ab` (merge of #4397): LIVE, 30-minute watch running
+## 2026-12-24 — Dev BFF build 98 at master `35ec5014ab` (merge of #4397): LIVE, watch PASSED
 
 - **Content since build 97's master base:** #4513, #4480, #4450, #4463, #4515, #4507, #4540, #4535, #4534, #4549, #4550, #4568, #4569, #4572, #4397. The first pure-master build on dev since build 89; it contains every commit of build 97.
 - **CI:** run 51482362215 green, Router UNIT_TESTS pass, "Failed: 0" in every test job log.
@@ -10,7 +10,7 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Gates:** content checks clean; both schema verifies PASS; 245 settings; `Rules:IpRenewals`, `Rules:MissSweep`, `Rules:ReminderSweep` and `ContractAgents:EngineOperations` switches absent (off); no open intake run.
 - **Deploy:** `Deploy-BffApi.ps1 -Environment dev` from `C:\wtbffe-35ec5014`, exit 0; 4 critical files match by sha256; application started 02:22:55Z.
 - **Read-back 02:23:43Z:** ProductVersion `1.0.0+35ec5014ab…`, healthz 200, healthz/dataverse 200, anonymous /api/me 401, 245 settings, the four switches still absent.
-- **Watch:** to 02:53Z. Result: pending.
+- **Watch 02:22:55Z to 02:53Z: PASS.** 97 requests, no 5xx, no exceptions, no job failures, no refused ownership, no `[RULES-` codes, no unread external flags, no missing registrations, no trace of the switched-off jobs. 401s: anonymous probes only, no 403. SECURE-CENSUS count is the same as in build 97's first 30 minutes. Health 200/200 afterwards. **Light traffic:** no refused share write, intake engine job or contract review happened, so those paths are unproven on this build. p95 is 4.1 s against 7 ms, but the two windows are not comparable (47 requests then, mostly probes; this one holds the peers' save, filing and profile checks).
 - **Peers' checks (their reports):**
   - intake: PASS, the Console shows a closed decision correctly. Not run: #4550's failure cases (unit tests only), the non-internal reader view and the first engine job (both need the owner's sign-in).
   - contracts-r2: PASS, read-only. Profile routes 401 without a token, 200 signed in, 404 for a missing matter; MCP tool list 31 tools. Not checked: tool calls, profile writes, a non-admin caller, contract reviews (off).
