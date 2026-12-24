@@ -2,6 +2,14 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — `sprk_procedurespage` at master `6b3637be4d`: LIVE
+
+- **Asked by:** ebilling. **Contents since `437893234b`:** #4604 (#4590), #4606 (#4602), and #4598 (a refactor that does not change this page). No server change.
+- **Checks before:** #4606's PR checks all passed and its page inputs equal the merge commit's; clean worktree build; the page's tests 196 passed, 0 failed. Master CI on this commit had not finished.
+- **Live 14:14:33Z,** 1,332,376 bytes, sha256 `e7245548…f044de`, read back identical; the served page holds the new text.
+- **Peer's check:** ebilling's browser check is still to come. Retry after a failed save is covered by automated tests only.
+- **Rollback target:** `sprk_procedurespage-20261224T060534Z.html`.
+
 ## 2026-12-24 — Office add-ins at master `95ed14b0dc`: LIVE
 
 - **Contents since `6cca022eba`:** messaging-r4's composer fixes `dcfb6872ae` and `deca377cb1` (Email tab: a file without a browser type is judged by its extension; removing a file during upload no longer blocks Send). No change in `src/client/office-addins` code.

@@ -17,7 +17,7 @@
 
 Panel rollback: see the deploy log.
 
-**Browser checks still to come:** ebilling for #4570; field-mapping for #4565 (needs the owner's sign-in to dev in that session, and the owner's go for the rename step).
+**Browser checks still to come:** ebilling for #4604 and #4606 (page live 14:14Z) and for #4570; field-mapping for #4565 (needs the owner's sign-in to dev in that session, and the owner's go for the rename step).
 
 ## Pull request
 
@@ -34,7 +34,7 @@ Panel rollback: see the deploy log.
 |---|---|---|
 | BFF | Build 100 `437893234b` (master), since 2026-12-24 05:28:30Z, 245 settings | Build 99 `d5723217e0`: snapshot `deploy/rollback/wwwroot-20261224T043812Z`. OpenAI key rotated 2026-12-23 22:05Z: never restore those two settings from an older settings snapshot |
 | Console `sprk_spaarkeai` | `3442e94243` (same inputs as `437893234b`), 2026-12-24 06:05:12Z, sha `c482fef0…` | `sprk_spaarkeai-20261224T041845Z.html` |
-| `sprk_procedurespage` | `437893234b`, 2026-12-24 06:05:34Z, sha `21739acf…` | `sprk_procedurespage-20261224T042846Z.html` |
+| `sprk_procedurespage` | `6b3637be4d`, 2026-12-24 14:14:33Z, sha `e7245548…` | `sprk_procedurespage-20261224T060534Z.html` |
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |
@@ -66,7 +66,6 @@ Keep one row per surface; add the order it needs (usually BFF first; when a serv
 |---|---|---|
 | Console | `3442e94243` | Nothing |
 | Office add-ins | `95ed14b0dc` (2026-12-24 13:45Z) | Nothing |
-| `sprk_procedurespage` | `437893234b` | #4604 `17f81ecb17` (ebilling, page only, no server change). Deploy once, together with #4606 (#4602), when ebilling sends that commit |
 | BFF | `437893234b` | #4592 `1e5e79a593` (rules-engine): order does not matter; the field lock is live on dev (read 13:20Z), run by uac-r2 on the owner's go. rules-engine OK, no rules switch changes. No BFF restart before the owner's NDA test |
 | `sprk_agentprofile`, `sprk_rulereviewpage` | Before #4598 | #4598 `e9ee1c1f5c`: a refactor with no behaviour change. Goes out with the next deploy of either page |
 
