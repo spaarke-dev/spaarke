@@ -8,9 +8,9 @@ Every entry not already closed was checked against master and its GitHub issue. 
 
 | Disposition | Entries |
 |---|---|
-| **Closed: fixed on master** (issue closed) | DI-001 (#2124), DI-012 (#2502, FR-40), DI-056 (#3359, duplicate of #3363), DI-003 (#2181, #3648), DI-004 (#2188), DI-005 (#2220), DI-008 (#2480 closed 2026-12-08: Repair's `NotRepairedTables` {task, account}; contact by 052f's cascade rules), DI-024 (#3803), DI-031 (#2874 closed 2026-12-08), DI-033 (#2919 closed 2026-12-08; live re-check is UAC-r2's U-11), DI-038 (#3795), DI-043 (#3176), DI-047 (#3246, 2fb28ef39b), DI-051 (#3258 closed 2026-12-08, 08ba672339), DI-053 (#3326), DI-054 (#3327), DI-058 (#3600), DI-059 (#1409), DI-060 (#3684), DI-061 (#3862, #3869; dev re-time after candidate 66), DI-063 and DI-064 (#3897, #3898, #3900; browser check after the next Console deploy) |
+| **Closed: fixed on master** (issue closed) | DI-001 (#2124), DI-002 (#2137, #4572), DI-012 (#2502, FR-40), DI-056 (#3359, duplicate of #3363), DI-003 (#2181, #3648), DI-004 (#2188), DI-005 (#2220), DI-008 (#2480 closed 2026-12-08: Repair's `NotRepairedTables` {task, account}; contact by 052f's cascade rules), DI-024 (#3803), DI-031 (#2874 closed 2026-12-08), DI-033 (#2919 closed 2026-12-08; live re-check is UAC-r2's U-11), DI-038 (#3795), DI-043 (#3176), DI-047 (#3246, 2fb28ef39b), DI-051 (#3258 closed 2026-12-08, 08ba672339), DI-053 (#3326), DI-054 (#3327), DI-058 (#3600), DI-059 (#1409), DI-060 (#3684), DI-061 (#3862, #3869; dev re-time after candidate 66), DI-063 and DI-064 (#3897, #3898, #3900; browser check after the next Console deploy) |
 | **Fixed in the close-out** | DI-023 (#2636): row I-18 rewritten in PR #3917. DI-028 (#2771): deployment guide §6.5.5 corrected in PR #3917 (the provisioning flow already requires the setting per stamp, guide §6.5 list). DI-039 (#3039), DI-044 (#3190), DI-052 (#3280): PR #3922 (also the test-diet move of `PushSourceValueShapeTests.cs`) |
-| **Open, ours, needs a decision or a larger change** | DI-002 (#2137): `TodoSourceAccessFilter` keeps its own Read gate (push uses the shared `MappingSourceReadProbe`). DI-006 (#2238, K). DI-007 (#2479, K; waits for the first system creator). DI-010 (#2484) and DI-045 (#2098): fixed, merged 2026-12-11 (#4132, #4127), not yet live. DI-066 (#4131): decision add-todo / assign-work preflight, handed off. DI-013 (#2538): the two `scripts/backfill-multi-container-multi-index/` scripts contradict FR-40 (owner: delete or keep with a warning). DI-015 (#2540, with ebilling-r1). DI-018 (#2557, UAC-r2 review). DI-022 (#2633, owner-accepted gap). DI-026 (#2701: dev PASS; a reusable check for other environments is not built). DI-029 (#2772: 045e is on master; the non-create paths are not re-verified). DI-045 (#2098, out of scope by spec) |
+| **Open, ours, needs a decision or a larger change** | DI-006 (#2238, K). DI-007 (#2479, K; waits for the first system creator). DI-010 (#2484) and DI-045 (#2098): fixed, merged 2026-12-11 (#4132, #4127), not yet live. DI-066 (#4131): decision add-todo / assign-work preflight, handed off. DI-013 (#2538): the two `scripts/backfill-multi-container-multi-index/` scripts contradict FR-40 (owner: delete or keep with a warning). DI-015 (#2540, with ebilling-r1). DI-018 (#2557, UAC-r2 review). DI-022 (#2633, owner-accepted gap). DI-026 (#2701: dev PASS; a reusable check for other environments is not built). DI-029 (#2772: 045e is on master; the non-create paths are not re-verified). DI-045 (#2098, out of scope by spec) |
 | **Handed off** (another project owns the fix) | DI-011 (#2485, chat), DI-016 (#2549, BFF platform), DI-020 (#2625, inbound mail), DI-021 (#2626, rate card / rule set imports), DI-025 (#2652: `DirectMessageRecipient` is call-only for this project; unified-access-control-r2), DI-030 (#2817, Office save), DI-034 (#2920, fan-out owner; looks fixed, owner to confirm), DI-036 (#2977, messages-enhancements with UAC-r2), DI-037 (#2990), DI-040 (#3126, communication path), DI-041 (#3135, Office save), DI-042 (#3156, upload pipeline), DI-046 (#3245, UAC-r2; closed), DI-048 (#3248), DI-049 (#3249), DI-050 (#3256, theme r3), DI-055 (#3358), DI-057 (#3360), DI-062 (#3879, word-add-in-r1) |
 
 ## DI-001 — Engine writes the wrong CLR type for Default→Money and expression→non-text targets
@@ -31,9 +31,9 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Found** | 2026-10-20, task 003 (pre-existing) |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2137 |
 | **Class** | F1 (existence oracle) + F2 (duplicate mechanism) |
-| **Owner task** | **Timing (F1): fixed by PR #2331** (owner-approved 2026-10-27): quick-create source + Assigned To, push and to-do source use the equalised gate call; `CheckCallerReadAsync` lost its non-equalised mode. **Duplicate copies (F2): still open on #2137**; push consolidates in 040. Other non-equalised sites found in review: #2334 |
+| **Owner task** | **Timing (F1): fixed by PR #2331** (owner-approved 2026-10-27): quick-create source + Assigned To, push and to-do source use the equalised gate call; `CheckCallerReadAsync` lost its non-equalised mode. **Duplicate copies (F2): closed by PRs #4572 and #4578**; push consolidated in 040. Other non-equalised sites found in review: #2334 |
 | **Failure** | `GetCallerRightsAsync` (not timing-equalised) makes a missing id ~1.6 s slower than a denied one, with identical text |
-| **Status** | Reviewed 2026-12-10. Timing (F1) fixed by #2331. Duplicate copies (F2): the push copy was folded into `MappingSourceReadProbe` by task 040. `TodoSourceAccessFilter` keeps its own sequence, but it uses the same equalised gate call and the same `read` policy key, so it behaves the same: hygiene, not a defect. #2137 stays open only for that hygiene item (owner to keep or close). |
+| **Status** | Done here 2026-12-24: PR #4572 merged d10f535eb7, #2137 closed. `TodoSourceAccessFilter` keeps its own table list and calls `MappingSourceReadProbe.CheckCallerReadOnSetAsync`. The record family read, which had the same inline copy, follows in PR #4578. Live with the next dev BFF build. |
 
 ## DI-003 — Seeder creates Copy rules with no `sprk_syncmode`; `/push` skips them in new environments
 
@@ -158,7 +158,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **Found** | 2026-11-03, task 041 adversarial review (finding 8) |
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2539 |
 | **Class** | Out of scope, pre-existing (F1, user-visible text): outside 041's diff, and it touches the JPS node config contract |
-| **Status** | Fixed here in PR #4568 (2026-12-23, owner "continue with next work items"): the node reports the configured index; its own `indexName` is optional and ignored. Done when that PR merges. |
+| **Status** | Done here 2026-12-23: PR #4568 merged 1e60f7f28e, #2539 closed. Live with the next dev BFF build. |
 | **Failure** | `DeliverToIndexNodeExecutor` requires `indexName` and reports it in its output, but the enqueued payload carries no index. Under FR-40 the file always goes to `KnowledgeIndexName`, so the output names the wrong index |
 
 ## DI-015 — Ribbon-only BFF create tables are not in the client set
@@ -358,7 +358,7 @@ Every entry not already closed was checked against master and its GitHub issue. 
 | **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/2936 |
 | **Class** | Pre-existing (messaging-r3's `ConversationWorkspace`), not caused by 055 |
 | **Failure** | The all-mode list loads one `listThreads` page (default 50) and ignores `nextPageToken`, in All and now in Messages. ADR-051 requires infinite lazy-scroll. The server already pages, and `kind=direct` fills each page server-side. |
-| **Status** | Done here 2026-12-23: PR #4565 merged 668569bc6b, #2936 closed. Not live until the Console and `CommunicationConversationPanel` are deployed (owner go). Not checked in a browser. |
+| **Status** | Done here 2026-12-23: PR #4565 merged 668569bc6b, #2936 closed. Live on dev in the Console and the conversation page. The record panel gets it with version 1.18.19 (PR #4574 merged 31c3b40c7d; deploy with the Release coordinator). Not checked in a browser. |
 
 ## DI-036 — Invite-only conversations for private messages about a record (follow-up, not built here)
 

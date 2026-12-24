@@ -9,16 +9,17 @@
 |---|---|
 | **Worktree / branch** | `C:\code_files\spaarke-wt-field-mapping-server-write-path-r1`, `work/field-mapping-server-write-path-r1` (docs branch; reaches master with the next project-branch merge) |
 | **Status** | Every task ✅ (090 closed 2026-12-08). Owner 2026-12-23: "continue with next work items" (the project's open issues). |
-| **Merged 2026-12-23** | #4565 (#2936, thread list lazy scroll) 668569bc6b; #4568 (#2539, index node) 1e60f7f28e. #2922 and #2923 closed (built in November). |
-| **#4572 (#2137)** | To-do filter uses the shared caller-Read check. Worktree `C:\wt2539`, branch `fix/2137-todo-filter-shared-read-check`. uac-r2 AGREE at a7228cf04b; independent review: no defects. Size -41 bytes, no vulnerable packages. A second commit (fault test, doc lines, comment) is being tested in background. **Next:** confirm its tests passed, push, send uac-r2 (`local_94feedd9…`) the difference for AGREE on the new head, update the PR body's size line, wait for green CI and clean job logs, merge pinned to the head, send uac-r2 and the Release coordinator the merge commit, remove the worktree with `Remove-WorktreeSafe.ps1`. |
-| **Panel 1.18.19** | messaging-r4 agreed 2026-12-23. Worktree `C:\wtpanel`, branch `chore/conversation-panel-1.18.19`; build script `panel.sh` in the session scratchpad runs in background (version in manifest, `index.ts`, `solution.xml`; then installs and `build:prod`). **Next:** size close to the committed bundle, copy `bundle.js` and `ControlManifest.xml` from `out/controls/*/` to `Solution/Controls/*/`, check the bundle contains 1.18.19, PR with only the 5 files of d865531dd6's pattern, merge when green, send the Release coordinator the commit. Recheck `src/client/shared` for newer master changes before merging. |
-| **Dev deploys** | Owner rule 2026-12-23: the Release coordinator session decides dev deploys (`docs/procedures/release-coordination.md`); no other session deploys. #4568 is in the next BFF build (waits for #4397). #4565: live in the Console on dev; conversation page being built; panel waits for 1.18.19. Not yet tried in a browser with more than 50 threads. |
+| **Merged 2026-12-23/24** | #4565 (#2936) 668569bc6b; #4568 (#2539) 1e60f7f28e; #4574 (panel PCF 1.18.19) 31c3b40c7d; #4572 (#2137) d10f535eb7. All sent to the Release coordinator. |
+| **#4575 (#2612)** | `scripts/Test-SignalWriterRoles.ps1`, read-only role-holder check. Worktree `C:\wtpanel`, branch `feat/2612-signal-writer-role-check`. uac-r2 AGREE at d979d4ae34. **Next:** merge when CI is green with clean logs, pinned; send uac-r2 the merge commit. uac-r2 will ask for one more run on dev later. |
+| **#4578** | Record family read uses the shared Read check. Worktree `C:\wt2539`, branch `refactor/record-family-shared-read-check`, head 5503a55ca9. **Next:** publish result into the PR body, uac-r2 AGREE, CI green, merge pinned, send the commit to uac-r2 and the Release coordinator. Then remove both worktrees with `Remove-WorktreeSafe.ps1`. |
+| **Browser check on dev** | Console and conversation page have #4565. Needs the owner's sign-in in the browser pane: scroll past 50 threads in All and in Messages (read only). Renaming a thread from a later page is a live write: only on the owner's go. Send the Release coordinator the result. |
+| **Dev deploys** | Owner rule 2026-12-23: the Release coordinator session decides dev deploys (`docs/procedures/release-coordination.md`); no other session deploys. |
 | **Review for mcp-r3** | PR #4566: AGREE sent at c4f21ed40c for the wizard and child-records parts (condition: BFF live before the new wizard bundles). |
 | **Open owner questions** | None. |
 
 ## After those
 
-3. Other open issues: #2540 (needs ebilling-r1), #2485, #2479, #2612, #2652, #2701. Also look at `RecordFamilyEndpoints.cs:149-170`: the same inline Read check (found by the #4572 review); move it to `CheckCallerReadOnSetAsync` or file it.
+3. Other open issues: #2540 (needs ebilling-r1), #2485, #2479, #2652, #2701.
 4. Design #4343 (DI-068) with uac-r2. Details are in the side-session notes folder, not the repo.
 5. When the IP branch merges: name `sprk_regardingipright` and `sprk_regardingipfamily` in `DirectMessageOwnerStepPrivateFilingTests`.
 6. Review data-onboarding-r1's 4d-4 (mapping) PR; 4d-3/4e only if they touch this project's files.
