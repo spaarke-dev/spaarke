@@ -1,6 +1,6 @@
 # Current Task State — ebilling-r1
 
-> **Last Updated:** 2026-12-23, 18:55
+> **Last Updated:** 2026-12-23, 19:20
 > Everything older, verbatim: `notes/handoff-history/current-task-2026-12-22a.md`. Standing rules: project `CLAUDE.md` sections 3, 5 and 6.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -10,14 +10,14 @@
 | **Task** | 196 — Procedures page (FULL). Page, sitemap entry and form button are live on dev; the fixes found by the owner's test are in review |
 | **Step** | Step 6 (read-only forms, PR #4562) is LIVE on dev and checked in the browser 2026-12-23: both forms locked, version Assign gone, the Procedure form's button works. Two faults found: the version button never shows (display rule false on a read-only form) and "+ New" opens a blank locked form. Fix is PR #4570, MERGED as febf5ce7b1001bebd682029efc4e08f57f81ad01; dev request for both ribbons (`Deploy-EbillingProcedureRibbon.ps1`) sent to the coordinator. When live, check in the browser: the version button shows for a reader and not on a blank form; New is gone on the Procedure's form, home grid and subgrid; the version's three Assign hides still hold. Send uac-r2 the result, then close 196 (POML, TASK-INDEX, checklist, portfolio sync). It is a form lock, not protection |
 | **Status** | Build 97 (edd015abb0) LIVE on dev. PR #4506 (ISS-083) held, both reviewers AGREE at 2ebfab18fc3ea151eced7390401d9ec357d77538, CI clean. PR #4567 (#4531) LIVE on dev and checked in the browser 2026-12-23 (display, a save on a draft version, the refusal on a published one); found #4571. PR #4570 merged, waiting for its dev deploy |
-| **Next Action** | (now) On the coordinator's LIVE notice for #4570: the browser checks in the Step row. Meanwhile #4571. (0) HOLD the merge of #4506 until #4397 (contracts-r2) is on master (release coordinator, 2026-12-23; shared files: `DATAVERSE-WRITE-PATH-ARCHITECTURE.md`, `ExternalDocumentNarrowingGuardTests.cs`, `RouteAuthorizationGuardTests.Ledger.cs`). On its notice: merge master into `C:/wt083`, run the tests, push, read CI, ask uac-r2 and ontology-r1 to look at the new head, then merge pinned to it. Deploy requests and CI questions go to the release coordinator (session `local_3e41986c-c4c9-45e5-8384-395a824ad1c3`, `docs/procedures/release-coordination.md`), which replaces uac-r2 for builds and deploys. (1) PR #4506, head 2ebfab18fc3ea151eced7390401d9ec357d77538: CI job logs read, 0 'Failed!'; ontology-r1 AGREE at that head (2026-12-23); uac-r2 AGREE at that head too. Squash is not required for this branch; after the merge send the release coordinator the merge commit, the surfaces (BFF, Procedures page) and the checks to run after the deploy. (2) Checklist AT PASSED 2026-12-23; #4452 closed. 196 step 6 is PR #4562 (see Step). (3) After #4506 is live: check import, publish and delete of rates on dev as the test user |
+| **Next Action** | (now) On the coordinator's LIVE notice for #4570: the browser checks in the Step row. #4571 is PR #4573, head 3a889d9a55545e689941753656844c30bd823dc4 (`C:/wt4531`), reviews asked of ontology-r1 and uac-r2: on AGREE and clean CI merge pinned, then ask the coordinator for `sprk_rulereviewpage` and check it on dev. (0) HOLD the merge of #4506 until #4397 (contracts-r2) is on master (release coordinator, 2026-12-23; shared files: `DATAVERSE-WRITE-PATH-ARCHITECTURE.md`, `ExternalDocumentNarrowingGuardTests.cs`, `RouteAuthorizationGuardTests.Ledger.cs`). On its notice: merge master into `C:/wt083`, run the tests, push, read CI, ask uac-r2 and ontology-r1 to look at the new head, then merge pinned to it. Deploy requests and CI questions go to the release coordinator (session `local_3e41986c-c4c9-45e5-8384-395a824ad1c3`, `docs/procedures/release-coordination.md`), which replaces uac-r2 for builds and deploys. (1) PR #4506, head 2ebfab18fc3ea151eced7390401d9ec357d77538: CI job logs read, 0 'Failed!'; ontology-r1 AGREE at that head (2026-12-23); uac-r2 AGREE at that head too. Squash is not required for this branch; after the merge send the release coordinator the merge commit, the surfaces (BFF, Procedures page) and the checks to run after the deploy. (2) Checklist AT PASSED 2026-12-23; #4452 closed. 196 step 6 is PR #4562 (see Step). (3) After #4506 is live: check import, publish and delete of rates on dev as the test user |
 
 **Uncommitted:** nothing. ISS-083 is pushed (`C:/wt083`), PR #4506 open, reviews asked. `C:/sz83` (two worktrees and two zips from the size measurement) is left for the owner to remove.
 
 ## Open work
 
 - **#4531 (ISS-090) is MERGED**: PR #4567, merge commit 1d7c008fdf23980a0c3b759240c9327139d16937, both reviewers AGREE, CI clean. LIVE on dev and checked 2026-12-23. The test Procedure "TEST AT Guideline 2026-12-23" now has a Draft version 2 with one edited rule. Known limit: a list row whose Procedure link was not returned (created between two reads, or not readable in Dataverse) shows the older scope. Worktree `C:/wt4531` can be removed.
-- **Next small issues:** #4571 (Rule Review hint, can start now), #4533 (server, after #4506 merges), #4532 (Procedures page, after #4506 merges).
+- **Next small issues:** #4533 (server, after #4506 merges), #4532 (Procedures page, after #4506 merges).
 - **PR #4460 (ISS-082, #4452)** MERGED as 603949dc896408e9b42c3c72fe55aa2b076eb0b8 on the owner's go; LIVE in build 97. #4452 closed 2026-12-23, checked on DEV.
 - **PR #4470 (ISS-084, #4466)** MERGED as ca078b4984db2016b05ecf451d63fc56c8705fd5 by ontology-r1, on the owner's go given in its session; LIVE in build 97. #4466 stays open until it is checked on DEV.
   - Then the live role step in uac-r2's session (`-WhatIf`, a plain run on the owner's go there, `-Verify`), once build 97 runs on dev. Customer order: control plane with #4470, then the SpaarkeMaster release with the role, then the BFF.
@@ -53,6 +53,10 @@
 
 - In progress: 079, 161, 196, 201 (owner check). Not started: 112, 136, 153, 162, 163, 190. `TASK-INDEX.md` is the source.
 - Later: #4351 (503 on a probe fault, uac-r2's two passes); ISS-079 (#4362) at the next reseed; ISS-067 (#3934) after data-onboarding's PR; task 200's UI test (AM) and close.
+
+## Local test runs
+
+- Take turns with `Spaarke.ArchTests` on this PC (system monitor, owner's OK, 2026-12-23): start only when no other `testhost.exe` runs it; after about 30 minutes' wait, go ahead once 12 GB of RAM is free. Still run every test; never stop another session's run.
 
 ## Housekeeping
 
