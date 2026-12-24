@@ -305,12 +305,15 @@ export function describeFailure(f: ApiFailure): string {
   return code ? `${text} (${code})` : text;
 }
 
+/** A 403 whose rights check the server could not make (#4351): nothing is known about the caller's rights, so it is never a refusal. */
+export const isRightsUnanswered = (f: ApiFailure): boolean => f.status === 403 && f.reasonCode === 'sdap.access.error.system_failure';
+
 /**
  * uac-r2 condition 5: a Procedure the caller may not read (403) and one that does not exist (404) look the same on the page, so nothing
  * the page shows tells the two apart. A 403 `system_failure` is neither: the server could not check, so it is a failed load with Retry (#4489).
  */
 export const isNotAvailable = (f: ApiFailure): boolean =>
-  (f.status === 403 && f.reasonCode !== 'sdap.access.error.system_failure') || f.status === 404;
+  (f.status === 403 && !isRightsUnanswered(f)) || f.status === 404;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Client

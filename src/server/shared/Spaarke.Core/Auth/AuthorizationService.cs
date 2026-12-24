@@ -570,7 +570,8 @@ public class AuthorizationResult
     public required string RuleName { get; init; }
 
     /// <summary>
-    /// True for a deny decided on an access answer Dataverse did not complete (<see cref="AccessSnapshot.Faulted"/>, #4489): the
+    /// True for a deny decided on an answer Dataverse did not complete (<see cref="AccessSnapshot.Faulted"/>, or a document narrowing
+    /// that could not be read; #4489): the
     /// <see cref="ReasonCode"/> is the rule's, but a missing right was not established. Default false, and false on every allow
     /// whatever was set: it only explains a deny and never decides anything.
     /// </summary>

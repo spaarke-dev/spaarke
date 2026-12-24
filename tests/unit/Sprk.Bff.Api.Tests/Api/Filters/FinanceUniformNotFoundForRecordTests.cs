@@ -150,10 +150,11 @@ public sealed class FinanceUniformNotFoundForRecordTests
         host.HandlerCalls.Should().Be(0);
     }
 
-    [Fact(DisplayName = "#4489 (uac-r2, known limit): the rights question fails and the read probe answers: a missing and an unreadable record give the same status, code and body")]
-    public async Task ThePartialFault_MissingAndUnreadable_AreTheSameAnswer()
+    [Fact(DisplayName = "#4489 (uac-r2, known limit): a complete no for a missing and for an unreadable record gives the same status, code and body, on a write check too")]
+    public async Task ACompleteNo_MissingAndUnreadable_AreTheSameAnswer()
     {
-        // What the real source answers in this state is pinned by AccessCacheFaultCachingTests: a complete "no" for both.
+        // The other half: when the rights question fails and the read probe answers, the real source gives a complete "no" for both
+        // (AccessCacheFaultCachingTests.FinanceRecordCheck_AMissingAndAnUnreadableRecord_AreTheSameNo_WhenTheRightsQuestionFails).
         await using var host = await Host.StartAsync(StepZeroCallerKind.FlagFalse);
         var (missing, unreadable) = (Guid.NewGuid(), Guid.NewGuid());
         host.Access.Grant(Set, unreadable, AccessRights.None);
@@ -165,6 +166,7 @@ public sealed class FinanceUniformNotFoundForRecordTests
             response.StatusCode.Should().Be(HttpStatusCode.NotFound);
             var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
             body.Remove("traceId");
+            body.Remove("correlationId"); // the id of the request, not of the record
             bodies.Add(body.ToJsonString());
         }
 
@@ -198,8 +200,10 @@ public sealed class FinanceUniformNotFoundForRecordTests
         host.HandlerCalls.Should().Be(0);
     }
 
-    [Fact(DisplayName = "#4351 (must not fire): the caller's own cancellation during a check is a cancellation, not a system failure; a timeout is a system failure")]
-    public async Task TheCallersCancellation_IsNotASystemFailure()
+    [Theory(DisplayName = "#4351 (must not fire): the caller's own cancellation during a check is a cancellation, not a system failure; a timeout is a system failure")]
+    [InlineData(FinanceCheckPath.Record)]
+    [InlineData(FinanceCheckPath.Document)] // the shared service answers a cancelled read as a system failure; the filter tells the two apart
+    public async Task TheCallersCancellation_IsNotASystemFailure(FinanceCheckPath path)
     {
         using var cts = new CancellationTokenSource();
         cts.Cancel();
@@ -210,14 +214,21 @@ public sealed class FinanceUniformNotFoundForRecordTests
         (await DecideAsync(new TaskCanceledException("simulated timeout"), CancellationToken.None))
             .Should().Be(FinanceAuthorizationFilter.SystemFailureReasonCode);
 
-        static Task<string?> DecideAsync(Exception thrown, CancellationToken ct)
+        Task<string?> DecideAsync(Exception thrown, CancellationToken ct)
         {
             var access = new FinanceEndpointsAuthorizationContractTests.RecordingAccessDataSource { ThrowOnEveryCall = thrown };
             var authorization = new AuthorizationService(access, [], NullLogger<AuthorizationService>.Instance);
             var http = new DefaultHttpContext { RequestServices = new ServiceCollection().BuildServiceProvider() };
             http.Request.Headers.Authorization = "Bearer caller-token";
             return FinanceAuthorizationFilter.DecideDeclaredChecksAsync(
-                authorization, http, Guid.NewGuid().ToString(), FinanceAuthorizationTargets.ForRecord(Set, RecordId, "finance.read", "test"), ct);
+                authorization, http, Guid.NewGuid().ToString(), FinanceAuthorizationTargets.Authorize(new FinanceAuthorizationCheck
+                {
+                    Path = path,
+                    EntitySetName = Set,
+                    RecordId = RecordId,
+                    Operation = "finance.read",
+                    Source = "test",
+                }), ct);
         }
     }
 
