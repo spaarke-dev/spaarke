@@ -99,6 +99,9 @@ public partial class FieldMappingPushFamilyContractTests
         /// <summary>What the metadata says of a column's field security; null: it says nothing.</summary>
         public Func<string, bool?>? IsSecured { get; set; }
 
+        /// <summary>Lookup columns of the right, each with the table it references.</summary>
+        public Dictionary<string, string> Lookups { get; } = [];
+
         public bool MetadataFaults { get; set; }
 
         public List<string?> PersonQueries { get; } = [];
@@ -153,9 +156,14 @@ public partial class FieldMappingPushFamilyContractTests
             {
                 if (MetadataFaults)
                     return Task.FromException<IReadOnlyList<Dictionary<string, JsonElement>>>(new HttpRequestException("x"));
-                rows = new[] { Column, "sprk_title", "sprk_other" }.Select(name =>
+                rows = new[] { Column, "sprk_title", "sprk_other" }.Concat(Lookups.Keys).Select(name =>
                 {
-                    var row = new Dictionary<string, object?> { ["LogicalName"] = name, ["AttributeType"] = "String", ["IsValidODataAttribute"] = true };
+                    var row = new Dictionary<string, object?>
+                    {
+                        ["LogicalName"] = name,
+                        ["AttributeType"] = Lookups.ContainsKey(name) ? "Lookup" : "String",
+                        ["IsValidODataAttribute"] = true,
+                    };
                     if ((IsSecured is null ? SecuredForThePerson.Contains(name) : IsSecured(name)) is { } secured && odataQuery!.Contains("IsSecured", StringComparison.Ordinal))
                         row["IsSecured"] = secured;
                     return row;
@@ -218,7 +226,7 @@ public partial class FieldMappingPushFamilyContractTests
         _ => Task.FromResult<(Guid? TeamId, string? Refusal)>((null, null)));
 
     private static Task<PushFieldMappingsResponse> PreviewIp(
-        RightsWorld rights, string value = Given, string source = "sprk_ipfamily", bool hiddenSource = false, Guid? sourceId = null) =>
+        RightsWorld rights, string? value = Given, string source = "sprk_ipfamily", bool hiddenSource = false, Guid? sourceId = null) =>
         FieldMappingPushFamily.PreviewAsync(
             new FieldMappingPushFamily.PreviewInput(
                 "sprk_ipright",
@@ -235,7 +243,7 @@ public partial class FieldMappingPushFamilyContractTests
         Dictionary<Guid, Dictionary<string, object?>> Writes, List<PushConfirmItem> Confirm);
 
     private static async Task<IpApplied> ApplyIp(
-        RightsWorld rights, IEnumerable<PushConfirmItem>? confirmed = null, string value = Given, string source = "sprk_ipfamily",
+        RightsWorld rights, IEnumerable<PushConfirmItem>? confirmed = null, string? value = Given, string source = "sprk_ipfamily",
         bool withCallerQuery = true, Action<Guid>? afterValues = null, Guid[]? writable = null, string[]? columns = null, CancellationToken ct = default,
         Action<Guid>? beforeValues = null, bool rightsFault = false, bool hiddenSource = false, Guid? sourceId = null)
     {
@@ -470,29 +478,34 @@ public partial class FieldMappingPushFamilyContractTests
     }
 
     [Theory]
-    [InlineData(Before, Before, "written")]
-    [InlineData(Given, Given, "written")] // equal, and listed like any other
-    [InlineData(null, null, "written")]
-    [InlineData(Own, Before, "confirm")]
-    [InlineData(Given, Before, "confirm")] // equal, and asked about like any other
-    [InlineData(null, Before, "confirm")]
-    public async Task Ip_AFamilyValueThePersonCannotSee_IsNeverShown_AndDecidesNothing(string? holds, string? given, string expected)
+    [InlineData(Before, Before)] // the field follows the family
+    [InlineData(Given, Given)]
+    [InlineData(null, null)]
+    [InlineData(Own, Before)]
+    [InlineData(Given, Before)]
+    [InlineData(null, Before)]
+    public async Task Ip_AFamilyValueThePersonCannotSee_IsNeverShown_DecidesNothing_AndIsAlwaysAskedAbout(string? holds, string? given)
     {
         var rights = OnlyB(holds, given);
         var value = holds == Given ? Given : "NOT-FOR-THEM";
 
         var preview = await PreviewIp(rights, value, hiddenSource: true);
-        var other = await PreviewIp(rights, "SOMETHING-ELSE", hiddenSource: true);
         var applied = await ApplyIp(rights, value: value, hiddenSource: true);
 
-        JsonSerializer.Serialize(preview).Should().Be(JsonSerializer.Serialize(other), "no part of the answer depends on the value");
-        preview.Changes!.Where(c => c.RecordId == ChildB).Select(c => (c.From, c.To))
-            .Should().Equal(expected == "written" ? [(holds, FieldMappingPushFamilyValues.HiddenValue)] : []);
-        preview.ConfirmItems!.Where(c => c.RecordId == ChildB).Select(c => (c.Old, c.New))
-            .Should().Equal(expected == "confirm" ? [(holds, FieldMappingPushFamilyValues.HiddenValue)] : []);
+        foreach (var other in new[] { "SOMETHING-ELSE", null })
+        {
+            JsonSerializer.Serialize(await PreviewIp(rights, other, hiddenSource: true))
+                .Should().Be(JsonSerializer.Serialize(preview), "no part of the answer depends on the value");
+        }
+
+        preview.Changes.Should().BeEmpty();
+        preview.ConfirmItems!.Select(c => (c.RecordId, c.Old, c.New)).Should().Equal(
+            (ChildA, Given, "Nothing, or a value you can't see"),
+            (ChildB, holds, "Nothing, or a value you can't see"),
+            (ChildC, Given, "Nothing, or a value you can't see"));
         applied.Confirm.Should().BeEquivalentTo(preview.ConfirmItems);
-        applied.Writes.Keys.Should().BeEquivalentTo(expected == "written" ? new[] { ChildA, ChildB, ChildC } : new[] { ChildA, ChildC });
-        (applied.Updated, applied.Skipped).Should().Be(expected == "written" ? (3, 0) : (2, 1));
+        applied.Writes.Should().BeEmpty();
+        (applied.Updated, applied.Skipped).Should().Be((0, 3));
 
         var confirmed = await ApplyIp(rights, preview.ConfirmItems, value, hiddenSource: true);
         rights[ChildB, Column].Should().Be(value);
@@ -514,15 +527,82 @@ public partial class FieldMappingPushFamilyContractTests
         JsonSerializer.Serialize(preview).Should().Be(JsonSerializer.Serialize(other), "no part of the answer depends on the value");
     }
 
-    [Fact]
-    public async Task Ip_AConfirmation_CountsOnlyForTheSourceRecordItWasGivenFor()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ip_AConfirmation_CountsOnlyForTheSourceRecordItWasGivenFor(bool hiddenSource)
     {
         var rights = OnlyB(Own, Before);
 
-        var applied = await ApplyIp(rights, (await PreviewIp(rights, sourceId: MatterId)).ConfirmItems);
+        var applied = await ApplyIp(
+            rights, (await PreviewIp(rights, sourceId: MatterId, hiddenSource: hiddenSource)).ConfirmItems, hiddenSource: hiddenSource);
 
         applied.Writes.Should().BeEmpty();
-        applied.Confirm.Should().ContainSingle();
+        applied.Confirm.Should().HaveCount(hiddenSource ? 3 : 1);
+    }
+
+    [Fact]
+    public async Task Ip_AConfirmationOfAFamilyColumnThePersonCannotSee_CountsWhateverItHoldsByThen_ForItsRightAndColumnOnly()
+    {
+        var rights = OnlyB(Own, Before);
+        var whileEmpty = (await PreviewIp(rights, null, hiddenSource: true)).ConfirmItems!;
+        var forB = whileEmpty.Single(c => c.RecordId == ChildB);
+        var forA = whileEmpty.Single(c => c.RecordId == ChildA);
+
+        var refused = await ApplyIp(rights, [forA with { RecordId = ChildB }, forB with { Column = "sprk_title" }], hiddenSource: true);
+        refused.Writes.Should().BeEmpty();
+        refused.Confirm.Should().HaveCount(3);
+
+        var applied = await ApplyIp(rights, [forB], hiddenSource: true);
+        applied.Writes.Keys.Should().Equal(ChildB);
+        rights[ChildB, Column].Should().Be(Given);
+        rights.Entry(ChildB).Should().Be(Print(ChildB, Given));
+    }
+
+    [Theory]
+    [InlineData("sprk_ipfamily", false)]
+    [InlineData("sprk_ipfamily", true)] // no answer
+    [InlineData("sprk_matter", false)]
+    public async Task Ip_AConfirmedFamilyColumnThePersonCannotSee_NeedsTheirWriteOnTheRight_WhateverItHolds(string source, bool noAnswer)
+    {
+        foreach (var value in new[] { Given, null })
+        {
+            var rights = OnlyB(Own, Before);
+            var asked = (await PreviewIp(rights, value, source, hiddenSource: true)).ConfirmItems;
+
+            var applied = await ApplyIp(rights, asked, value, source, writable: [ChildA], rightsFault: noAnswer, hiddenSource: true);
+
+            (applied.Updated, applied.Failed, applied.Skipped).Should().Be(noAnswer ? (0, 3, 0) : (1, 2, 0));
+            applied.Errors.Select(e => (e.RecordId, e.ReasonCode)).Should().Equal(
+                (noAnswer ? new[] { ChildA, ChildB, ChildC } : [ChildB, ChildC]).Select(id => (id, (string?)FieldMappingEndpoints.ChildNotWritableCode)));
+            applied.Writes.Keys.Should().Equal(value is null || noAnswer ? [] : [ChildA]);
+        }
+    }
+
+    [Fact]
+    public void Ip_ARuleOnAFamilyColumnThePersonCannotSee_HasOneResult_AndItsProblemIsLoggedByItsIdOnly()
+    {
+        var hidden = new HashSet<string> { Column };
+        var rights = new RightsWorld();
+        FieldMappingPushFamilyValues.RuleOutcome Outcome(FieldMappingRuleDto rule, object? value) =>
+            FieldMappingPushFamilyValues.ApplyRule(rule, new Dictionary<string, object?> { [Column] = value }, hidden, null, rights);
+
+        foreach (var rule in new[]
+                 {
+                     RuleFor(Column), // written
+                     RuleFor(Column) with { TargetFieldType = "Number" }, // the types do not fit
+                     RuleFor(Column) with { MappingType = "Default" },
+                     RuleFor(Column) with { TargetField = "sprk_regardingrecordid" },
+                 })
+        {
+            var (with, without) = (Outcome(rule, "NOT-FOR-THEM"), Outcome(rule, null));
+            with.Result.Should().BeEquivalentTo(without.Result);
+            (with.Key, with.Hidden).Should().Be((without.Key, without.Hidden));
+            without.Key.Should().Be(rule.MappingType == "Default" || rule.TargetField != Column ? null : Column);
+        }
+
+        rights.Log.Should().ContainSingle("only the value that does not fit is a problem");
+        rights.Log.Single().Should().NotContain("NOT-FOR-THEM");
     }
 
     [Fact]

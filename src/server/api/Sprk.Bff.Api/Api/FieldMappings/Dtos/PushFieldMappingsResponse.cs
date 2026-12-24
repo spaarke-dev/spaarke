@@ -145,7 +145,8 @@ public record PushConfirmItem
     /// <summary>What the field holds now, as text; null when empty. A field the caller can't see has one fixed text, whatever it holds.</summary>
     public string? Old { get; init; }
 
-    /// <summary>What the family would write, as text; null when it would be cleared. A fixed text when the caller can't see it.</summary>
+    /// <summary>What the family would write, as text; null when it would be cleared. A family's column the caller can't see has one fixed
+    /// text, whatever it holds, also nothing: nothing is written then.</summary>
     public string? New { get; init; }
 
     /// <summary>
@@ -174,7 +175,8 @@ public record PushPreviewChange
     /// <summary>What the column holds now, as text; null when empty.</summary>
     public string? From { get; init; }
 
-    /// <summary>What the column would hold, as text; null when it would be cleared.</summary>
+    /// <summary>What the column would hold, as text; null when it would be cleared. Never a value the caller can't see: on a right that is a
+    /// <see cref="PushConfirmItem"/>.</summary>
     public string? To { get; init; }
 
     /// <summary>

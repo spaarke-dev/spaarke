@@ -55,8 +55,8 @@ internal static class FieldMappingPushFamily
     }
 
     /// <summary>What a preview needs besides the services.</summary>
-    /// <param name="HiddenSourceFields">Source fields in <paramref name="SourceValues"/> whose value the caller's own read did not return: a
-    /// change from one is listed with a fixed text, never with the value.</param>
+    /// <param name="HiddenSourceFields">For a right as target: source fields the caller can't see. A rule that reads one is always a Confirm item
+    /// with a fixed text, whatever the field holds, also nothing.</param>
     internal sealed record PreviewInput(
         string TargetEntity,
         IReadOnlyList<RecordFamilyMember> Children,
@@ -97,13 +97,18 @@ internal static class FieldMappingPushFamily
         // What the apply would write to a child (the same rules, in the same order: a later rule's key wins), so the source
         // rule is asked of the preview with the payload the apply asks it with.
         var pushPayload = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var hiddenKeys = new HashSet<string>(StringComparer.Ordinal);
+        var tracksFamily = IpFamilyValues.Tracks(input.TargetEntity);
         foreach (var change in planned)
-            pushPayload[change.Key] = change.Wire;
-        var hiddenKeys = planned.GroupBy(p => p.Key, StringComparer.Ordinal).Where(g => g.Last().Hidden).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        {
+            if (tracksFamily)
+                FieldMappingPushFamilyValues.Put(pushPayload, hiddenKeys, change.Key, change.Wire, change.Hidden);
+            else
+                pushPayload[change.Key] = change.Wire;
+        }
 
         var changes = new List<PushPreviewChange>();
         var confirmItems = new List<PushConfirmItem>();
-        var tracksFamily = IpFamilyValues.Tracks(input.TargetEntity);
         var notWritten = new List<PushFieldMappingsError>();
         var skippedNoWrite = 0;
 
@@ -203,7 +208,7 @@ internal static class FieldMappingPushFamily
                             .ToDictionary(d => d.Key, d => d.Wire, StringComparer.Ordinal);
                         foreach (var item in decided.Where(d => childPayload.ContainsKey(d.Key)))
                         {
-                            var change = childPlanned.Last(p => p.Key == item.Key);
+                            var change = childPlanned.Last(p => FieldMappingPushFamilyValues.ColumnOfKey(p.Key) == item.Column);
                             if (item.Step == FieldMappingPushFamilyValues.Step.Write)
                             {
                                 childChanges.Add(Change(child, change, item.Old));
@@ -248,7 +253,8 @@ internal static class FieldMappingPushFamily
                     // Task 022 fix round 4 (the mapping-source rule): the same question the apply asks before it writes. A child
                     // the apply would not write is not listed with values; it is returned with its code instead.
                     if (childChanges.Count + childConfirm.Count > 0
-                        && await input.SourceGate.RefusalForChildAsync(input.TargetEntity, child.Id, childPayload, ct).ConfigureAwait(false) is { } refusal)
+                        && await input.SourceGate.RefusalForChildAsync(
+                            input.TargetEntity, child.Id, FieldMappingPushFamilyValues.ForTheSourceRule(childPayload, hiddenKeys), ct).ConfigureAwait(false) is { } refusal)
                     {
                         notWritten.Add(new PushFieldMappingsError
                         {
@@ -336,16 +342,12 @@ internal static class FieldMappingPushFamily
             if (!FieldMappingEndpoints.PushMayWrite(input.TargetEntity, rule.TargetField))
                 continue;
 
-            var scratch = new Dictionary<string, object?>();
-            if (FieldMappingEndpoints.ApplyMappingRule(rule, input.SourceValues, scratch, lookupBinds, logger).Status != FieldMappingStatus.Mapped
-                || scratch.Count != 1)
-            {
+            var (_, key, wire, hidden) = FieldMappingPushFamilyValues.ApplyRule(rule, input.SourceValues, input.HiddenSourceFields, lookupBinds, logger);
+            if (key is null)
                 continue;
-            }
 
-            var (key, wire) = scratch.Single();
             var assignedTo = input.IsAssignedToColumn(input.TargetEntity, rule.TargetField);
-            if (input.HiddenSourceFields?.Contains(rule.SourceField) == true)
+            if (hidden)
             {
                 result.Add(new PlannedChange(rule, key, wire, FieldMappingPushFamilyValues.HiddenValue, null, assignedTo, Hidden: true));
                 continue;

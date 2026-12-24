@@ -2,7 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Api.FieldMappings.Dtos;
+using Sprk.Bff.Api.Models.FieldMapping;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
@@ -19,9 +21,11 @@ namespace Sprk.Bff.Api.Api.FieldMappings;
 /// record, the column and the <see cref="PushConfirmItem.Token"/> of the item they were shown, so a value that changed since the preview is
 /// asked about again (a stale-confirm guard, not an authorization: see <see cref="TokenFor"/>).</para>
 /// <para><b>Nothing the person can't read is told.</b> A field they can't see is always a Confirm item with one fixed text
-/// (<see cref="HiddenOldValue"/>), whether it is the family's value, another one or empty; a value of the family's they can't see is
-/// <see cref="HiddenValue"/> everywhere, and never decides what is listed. Stated limit: a family column they can't see and that is empty is
-/// not listed, as a push writes nothing from an empty one.</para>
+/// (<see cref="HiddenOldValue"/>), whether it is the family's value, another one or empty. A field-secured column of the family's that
+/// their own read returned nothing for is always a Confirm item too, with <see cref="HiddenValue"/>: the answer is the same whether the family
+/// holds a value or not, before and after the confirmation (<see cref="ApplyRule"/>, <see cref="Nothing"/>). A person who may read the column
+/// and finds it empty gets the same item. Accepted limit: after a confirmed push, a person who may see the right's own field sees what it
+/// holds, and the right's modified date and audit say whether it was written.</para>
 /// <para><b>Who reads and writes (ADR-002).</b> The person's own query decides which rights are looked at and which old values may be shown. The
 /// values compared, and the record of what the family gave, are read AS THE APPLICATION (<see cref="IpFamilyValueWriter"/>), for those rights
 /// only: a value the person can't see is never taken for an empty one. The values are written by the push's own write as the person. Around
@@ -44,8 +48,14 @@ internal static class FieldMappingPushFamilyValues
     /// <summary>Shown for what a field holds when the person can't see the field: the same whatever it holds, also nothing.</summary>
     internal const string HiddenOldValue = "Empty, or a value you can't see";
 
-    /// <summary>Shown for a value of the family's that the person's own read of the family did not return.</summary>
-    internal const string HiddenValue = "A value you can't see";
+    /// <summary>Shown for a family's column that the person can't see: the same whatever it holds, also nothing.</summary>
+    internal const string HiddenValue = "Nothing, or a value you can't see";
+
+    /// <summary>
+    /// Stands in a payload for a hidden column the family has no value for that could be written, so the column is decided, asked about and
+    /// confirmed like one with a value. It never reaches a write: <see cref="RemoveNothing"/>.
+    /// </summary>
+    private static readonly object Nothing = new();
 
     /// <summary>What stands for a side the person can't see in the token. No canonical form of a value reads like it.</summary>
     private const string HiddenInToken = "?";
@@ -57,6 +67,103 @@ internal static class FieldMappingPushFamilyValues
         (key.EndsWith(BindSuffix, StringComparison.Ordinal) ? key[..^BindSuffix.Length] : key).ToLowerInvariant();
 
     internal static bool IsBind(string key) => key.EndsWith(BindSuffix, StringComparison.Ordinal);
+
+    // ── What the rules write to a right, for the preview and the apply ────────────────────────────────────────────────
+
+    /// <summary>What one rule gives: its field result and, unless <paramref name="Key"/> is <c>null</c>, the payload entry.</summary>
+    /// <param name="Hidden">The person can't see the family's side of the entry.</param>
+    internal sealed record RuleOutcome(FieldMappingResultDto Result, string? Key, object? Wire, bool Hidden);
+
+    /// <summary>
+    /// Applies one rule. A rule that reads a column of <paramref name="hiddenSourceFields"/> has one result and one entry whatever the family
+    /// holds: with nothing to write (no value, or one that does not fit the target) the entry is <see cref="Nothing"/>, and a value that does
+    /// not fit is logged by the rule's id only. A rule that is refused as it is defined is refused as such, whatever its column holds.
+    /// </summary>
+    internal static RuleOutcome ApplyRule(
+        FieldMappingRuleDto rule,
+        Dictionary<string, object?> sourceValues,
+        IReadOnlySet<string>? hiddenSourceFields,
+        IReadOnlyDictionary<FieldMappingRuleDto, LookupBindPlan>? lookupBinds,
+        Microsoft.Extensions.Logging.ILogger? logger)
+    {
+        var written = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (hiddenSourceFields?.Contains(rule.SourceField) != true)
+        {
+            var result = FieldMappingEndpoints.ApplyMappingRule(rule, sourceValues, written, lookupBinds, logger);
+            return result.Status == FieldMappingStatus.Mapped && written.Count == 1
+                ? new RuleOutcome(result, written.Keys.Single(), written.Values.Single(), Hidden: false)
+                : new RuleOutcome(result, null, null, Hidden: false);
+        }
+
+        if (!FieldMappingPushValues.IsCopy(rule)
+            || string.IsNullOrWhiteSpace(rule.TargetField)
+            || CreateTimeFieldMapping.RegardingPairAndResolverColumns.Contains(rule.TargetField.Trim()))
+        {
+            // Asked with a stand-in, so the refusal is the rule's own and not the value's.
+            return new RuleOutcome(
+                FieldMappingEndpoints.ApplyMappingRule(rule, new Dictionary<string, object?> { [rule.SourceField] = "x" }, written, null, logger),
+                null, null, Hidden: false);
+        }
+
+        // Without the logger: what it would log can hold the value.
+        var applied = FieldMappingEndpoints.ApplyMappingRule(rule, sourceValues, written, lookupBinds);
+        var key = lookupBinds?.ContainsKey(rule) == true ? rule.TargetField + BindSuffix : rule.TargetField;
+        object? wire = Nothing;
+        if (applied.Status == FieldMappingStatus.Mapped && written.Count == 1 && ColumnOfKey(written.Keys.Single()) == ColumnOfKey(key))
+            (key, wire) = written.Single();
+        else if (sourceValues.GetValueOrDefault(rule.SourceField) is not null)
+            logger?.LogWarning("Field-mapping push: rule {RuleId} could not copy what its source holds; nothing is written for it", rule.Id);
+
+        return new RuleOutcome(
+            new FieldMappingResultDto { SourceField = rule.SourceField, TargetField = rule.TargetField, Status = FieldMappingStatus.Mapped },
+            key, wire, Hidden: true);
+    }
+
+    /// <summary>
+    /// Puts one rule's entry into a right's payload. A column has one entry, at the place of the first rule that wrote it; the last rule decides
+    /// its value and whether the person can see it. <see cref="Nothing"/> leaves an earlier rule's value there: that is what is written when the
+    /// family has nothing.
+    /// </summary>
+    internal static void Put(Dictionary<string, object?> payload, ISet<string> hiddenKeys, string key, object? wire, bool hidden)
+    {
+        var column = ColumnOfKey(key);
+        var held = payload.Keys.FirstOrDefault(k => ColumnOfKey(k) == column);
+        if (held is not null && ReferenceEquals(wire, Nothing))
+        {
+            key = held;
+        }
+        else if (held is null || held == key)
+        {
+            payload[key] = wire;
+        }
+        else
+        {
+            var entries = payload.ToList();
+            payload.Clear();
+            foreach (var (name, value) in entries)
+                payload.Add(name == held ? key : name, name == held ? wire : value);
+            hiddenKeys.Remove(held);
+        }
+
+        if (hidden)
+            hiddenKeys.Add(key);
+        else
+            hiddenKeys.Remove(key);
+    }
+
+    /// <summary>The payload the source rule is asked with before the person has confirmed: no hidden value is in it, only that its column would be written.</summary>
+    internal static IReadOnlyDictionary<string, object?> ForTheSourceRule(IReadOnlyDictionary<string, object?> payload, IReadOnlySet<string> hiddenKeys) =>
+        hiddenKeys.Count == 0
+            ? payload
+            : payload.ToDictionary(e => e.Key, e => hiddenKeys.Contains(e.Key) ? Nothing : e.Value, StringComparer.Ordinal);
+
+    /// <summary>Takes every <see cref="Nothing"/> out of a payload that is about to be written; <c>true</c> when there was one.</summary>
+    internal static bool RemoveNothing(Dictionary<string, object?> payload)
+    {
+        var keys = payload.Where(e => ReferenceEquals(e.Value, Nothing)).Select(e => e.Key).ToList();
+        keys.ForEach(k => payload.Remove(k));
+        return keys.Count > 0;
+    }
 
     /// <summary>
     /// The confirmation token of one value: it binds the push's source record, the right, the column, the value the field holds now and the
@@ -106,7 +213,7 @@ internal static class FieldMappingPushFamilyValues
     /// <list type="bullet">
     /// <item>A field the person can't see is always asked about. They can see one when their own read returned the value it holds, or when it is
     /// empty and the metadata says that it is not field-secured (<paramref name="notSecured"/>).</item>
-    /// <item>A family's value they can't see (<paramref name="hiddenKeys"/>) is never compared: the right's own entry and value decide.</item>
+    /// <item>A family's side they can't see (<paramref name="hiddenKeys"/>) is always asked about too, and never looked at.</item>
     /// </list>
     /// </summary>
     /// <param name="callerRow">The right as the person's own query returned it: only for what may be shown.</param>
@@ -135,12 +242,12 @@ internal static class FieldMappingPushFamilyValues
             var old = !seen ? HiddenOldValue
                 : held == IpFamilyValues.Empty ? null
                 : IsBind(key) ? FieldMappingPushFamily.CurrentLookup(callerRow, column, null).From
-                : FieldMappingPushFamily.Current(callerRow, column, wire).From;
+                : FieldMappingPushFamily.Current(callerRow, column, null).From;
 
             var newIsHidden = hiddenKeys.Contains(key);
             var next = newIsHidden ? null : IpFamilyValues.Canonical(wire, kind);
             var state = IpFamilyValues.Decide(rightId, column, right.Entries, held, next);
-            var step = !seen ? Step.Ask
+            var step = !seen || newIsHidden ? Step.Ask
                 : state == IpFamilyValues.State.AlreadyTheSame ? Step.Same
                 : IpFamilyValues.FollowsTheFamily(state) ? Step.Write
                 : Step.Ask;
@@ -278,7 +385,8 @@ internal static class FieldMappingPushFamilyValues
                 continue;
             }
 
-            give.Add(new IpFamilyValues.Candidate(item.Column, item.Wire));
+            if (!ReferenceEquals(item.Wire, Nothing))
+                give.Add(new IpFamilyValues.Candidate(item.Column, item.Wire));
         }
 
         return new Gate(null, kept, same, confirm, give, right);
