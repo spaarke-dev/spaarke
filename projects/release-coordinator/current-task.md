@@ -1,19 +1,25 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-23 ~22:15Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-24 ~00:50Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
-| **Active** | Nothing is deploying. Procedure ribbons (#4570) are imported and stored correctly; servers still catching up. BFF waits for #4397 |
-| **Last done** | Conversation page at `668569bc6b` (#4565); #4567 (ebilling: Rule Review page), #4562 (ebilling: read-only Procedure forms, version ribbon) and both messaging PCF controls, live and verified on dev (`notes/deploy-log.md`) |
-| **Next action** | From ~05:20Z on 2026-12-24: `Deploy-EbillingProcedureRibbon.ps1 -Table <each> -Verify`, 8 times per table, read-only. All pass: log it and tell ebilling. Otherwise wait; no re-import. When #4397 merges: release the held PRs, then "Then: the BFF deploy" below |
+| **Active** | PCF CommunicationConversationPanel 1.18.19 (#4574, `31c3b40c7d`, asked by field-mapping-r1, messaging-r4 agrees). Background build in `C:\wtpcf-31c3b40c`; not imported |
+| **Next action** | 1. When the build ends: the fresh bundle must equal the committed one apart from CR and hold "Couldn't load more threads.". Copy `bundle.js`, `ControlManifest.xml`, `styles.css` from `out/controls/*/` to `Solution/Controls/*/`; `cd Solution; pwsh -File pack.ps1`; `scripts/Import-SolutionScoped.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -ZipPath <zip> -SolutionUniqueName CommunicationConversationPanelSolution`. Verify solution 1.18.19, job 100%, live bundle sha256 = build (ignore the `customcontrols` row). Log, then tell field-mapping (`local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`) and messaging (`local_200a8a1d-f1a7-42d0-8e6b-76cf53c42dca`) |
+| **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
+| **Cleanup** | Remove `C:\wtrr-7252a4c7` now and `C:\wtpcf-31c3b40c` after the import, with `Remove-WorktreeSafe.ps1` |
+| **Uncommitted** | None |
+
+Panel rollback: solution 1.18.18 (source `b6e96807ac`); live bytes `cc_Spaarke.Controls.CommunicationConversationPanel__bundle.js-20261223T221109Z` in the restore folder.
+
+**Browser checks still to come:** ebilling for #4573 and #4570; field-mapping for #4565 (needs the owner's sign-in to dev in that session, and the owner's go for the rename step).
 
 ## Pull request
 
-#4563 (this branch): notes and the settings count only. Auto-fix is on. Merge it once CI is clean and no review finding is open.
+#4563 is merged. Later commits on this branch (notes only) need a new PR; none is open.
 
 ## Owner decisions in force
 
@@ -38,6 +44,7 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 
 ## #4397 (contracts-r2) and the merge order
 
+- 2026-12-24: #4572 changed two files #4397 also changes (guard ledger, write-path doc); no text conflict. Asked contracts-r2 (`local_4b9e6f54-af11-4f41-854e-60f66968649b`) to run the ArchTests on the combined tree and say what the merge waits for. Asked field-mapping to hold its next BFF PR if it shares files.
 - Head `47b2ac7756`: that session reports the owner's merge go; CI was running at the last look (50 pass, 7 pending); uac-r2's agreement on this head not seen yet. Its session merges and sends the SHA.
 - **When it lands, tell:** rre-412 (`local_52bf83b9-7ac4-4740-9c89-e8672c8ec736`, holds #4525); ebilling (holds #4506); and mcp-r3, data-onboarding, ip-module, ci-self-hosting (hold any PR that edits `projects/INDEX.md`).
 - Until then check every merge request against #4397's files (`git merge-tree --write-tree --name-only origin/master <head>`).
@@ -61,7 +68,6 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 
 ## Small items
 
-- **CommunicationConversationPanel 1.18.19:** #4574 merged (`31c3b40c7d`); building in `C:\wtpcf-31c3b40c`; then import, verify by bundle sha256, tell field-mapping and messaging.
 - Tell word-add-in-r1 and provisioning-r1 that deploy requests and CI questions come here.
 - Fix `code-page-deploy`'s single-page guidance once `Deploy-WizardCodePages.ps1 -Name` is on master (arrives with #4397).
 
