@@ -119,6 +119,14 @@ It wins over 0a and 0b where they differ.
 
 **ip-module-r1 (2026-12-24, design agreed there, not built):** Repair gets one more rule, for `sprk_ipright` only. A column its family once filled and a person emptied is not filled again (`sprk_familyvalues`). It reaches the shared member through Repair's "also never fill" map, per row, with its own reason. Verify (061) counts such a column as reported, not missing. Whether an import writes the `sprk_familyvalues` entries is open: settle it with 4f or 070. Tell ip-module-r1 when PR 1 is merged.
 
+## 0d. field-mapping-r1's points for PR 2 (2026-12-24, with its AGREE on PR 4614 at 489c536e1e)
+
+The shared member is named `FilingParentMapping.PlanFill` in the code; this design's `Map` means it.
+
+1. A lookup that `OwnershipLookups.IsSecureOnly` names is not a filing parent for mapping: leave it out of the `parents` passed to `MappingSourcePrecedence.Decide` and out of the source check. Needs its own test.
+2. The new caller of `PlanFill` needs field-mapping-r1's review and uac-r2's (the caller pin changes with it).
+3. A never-fill column with the caller's own reason still gets the engine's warning that the server manages the field. The code is right, the text is not. Give it its own text, or no engine warning, in PR 2 or later (the IP module's emptied columns will show it more often).
+
 ## Summary
 
 - Move the pure middle of Repair's mapping step into one shared member. Repair and the bulk load both call it, so they cannot drift.
