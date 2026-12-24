@@ -107,8 +107,7 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 7. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 8. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
 9. ai-consolidation: when a clause already meets the NDA standard's fallback position, should the server accept it (recommends yes) or keep editing?
-10. ontology: a leftover `bash.exe` (pid 39544, in `C:\wt`): stop it, yes or no.
-11. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
+10. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
 
 When the owner approves an Acme server update: the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
