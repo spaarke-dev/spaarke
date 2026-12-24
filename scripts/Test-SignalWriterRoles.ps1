@@ -17,8 +17,9 @@
     not judged. Every business unit's copy of a role is read. A disabled user who holds a role still counts as a holder.
 
     It writes nothing to Dataverse. Output names roles and counts only, never a user, a team or an id.
-    Run it after every solution import. Auth: the operator's own az CLI identity, which must be able to read roles, users and teams
-    in every business unit (System Administrator). No secrets.
+    Run it after every solution import. Auth: the operator's own az CLI identity, which must be a System Administrator, directly or
+    through a team: Dataverse leaves out the rows a sign-in may not read without an error, so the script checks this itself and
+    stops with exit 2 when it is not so. No secrets.
 
 .PARAMETER EnvironmentUrl
     The Dataverse URL, e.g. https://spaarke-acme.crm.dynamics.com.
@@ -86,6 +87,16 @@ function Get-ServiceRoleHolderProblems {
     if ($TeamCount -gt 0) { "service role '$Role' is held by $TeamCount team(s)" }
 }
 
+function Test-SignInIsAdministrator {
+    <# Is the signed-in user among the System Administrator holders that were read, directly or as a member of a team that holds it? #>
+    param(
+        [Parameter(Mandatory)] [guid]$UserId,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [guid[]]$DirectHolderIds,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [guid[]]$TeamMemberIds
+    )
+    return $UserId -ne [guid]::Empty -and ($DirectHolderIds -contains $UserId -or $TeamMemberIds -contains $UserId)
+}
+
 # ============================================================================
 # LIVE READS
 # ============================================================================
@@ -128,6 +139,8 @@ try {
     $problems = @(Get-UnlistedWriterProblems -AllowList $allowList -HoldersByPrivilege $holders)
 
     Write-Host "`n2. Who holds the allow-listed roles"
+    $me = (Invoke-RestMethod -Uri "$base/api/data/v9.2/WhoAmI" -Headers $headers -Method Get).UserId
+    $signInIsAdministrator = $false
     foreach ($role in @($allowList.Values | ForEach-Object { $_ }) | Sort-Object -Unique) {
         $copies = @($roles | Where-Object { $_.name -eq $role })
         if ($copies.Count -eq 0) { Write-Host "   ${role}: not in this environment"; continue }
@@ -141,9 +154,15 @@ try {
         }
         $apps = @($users.Values | Where-Object { $_.applicationid }).Count
         Write-Host "   ${role}: $apps application user(s), $($users.Count - $apps) other user(s), $($teams.Count) team(s) with $($members.Count) member(s)"
+        if ($role -eq 'System Administrator') {
+            $signInIsAdministrator = Test-SignInIsAdministrator -UserId $me -DirectHolderIds @($users.Keys) -TeamMemberIds @($members.Keys)
+        }
         if ($PersonRoles -notcontains $role) {
             $problems += @(Get-ServiceRoleHolderProblems -Role $role -Users @($users.Values) -TeamCount $teams.Count)
         }
+    }
+    if (-not $signInIsAdministrator) {
+        throw 'This sign-in is not a System Administrator here, so some users or teams may have been left out. Nothing is confirmed; sign in as one and retry.'
     }
 }
 catch {

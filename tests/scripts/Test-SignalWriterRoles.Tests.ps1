@@ -2,7 +2,8 @@
 # ---------------------------------------------------------------------------
 # field-mapping-server-write-path-r1 #2612: scripts/Test-SignalWriterRoles.ps1 checks live who may create or write Signals and
 # Decision Records. These tests prove its pure checks with no az or Dataverse call: the allow-list is read whole from the guard test
-# (or the script stops), a role outside a privilege's list is a problem, and a service role held by a person or a team is a problem.
+# (or the script stops), a role outside a privilege's list is a problem, a service role held by a person or a team is a problem, and
+# only a sign-in that is a System Administrator, directly or through a team, can see enough for a pass.
 #
 # Pester 5:  Invoke-Pester tests/scripts/Test-SignalWriterRoles.Tests.ps1
 # ---------------------------------------------------------------------------
@@ -12,7 +13,7 @@ BeforeAll {
     $errs = $null; $tokens = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'scripts/Test-SignalWriterRoles.ps1'), [ref]$tokens, [ref]$errs)
     $errs.Count | Should -Be 0
-    foreach ($name in 'Get-SignalWriterAllowList', 'Get-UnlistedWriterProblems', 'Get-ServiceRoleHolderProblems') {
+    foreach ($name in 'Get-SignalWriterAllowList', 'Get-UnlistedWriterProblems', 'Get-ServiceRoleHolderProblems', 'Test-SignInIsAdministrator') {
         $fn = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true) | Select-Object -First 1
         Invoke-Expression ($fn.Extent.Text -replace "^function $name", "function script:$name")
     }
@@ -60,5 +61,23 @@ Describe 'Get-ServiceRoleHolderProblems' {
     It 'finds a person, and a team even when no person holds the role' {
         @(Get-ServiceRoleHolderProblems -Role 'Service' -Users @($script:App, $script:Person) -TeamCount 0) | Should -Match '1 user'
         @(Get-ServiceRoleHolderProblems -Role 'Service' -Users @() -TeamCount 2) | Should -Match '2 team'
+    }
+}
+
+Describe 'Test-SignInIsAdministrator' {
+    BeforeAll {
+        $script:Me = '11111111-1111-1111-1111-111111111111'
+        $script:Other = '22222222-2222-2222-2222-222222222222'
+    }
+    It 'is true for a direct holder' {
+        Test-SignInIsAdministrator -UserId $script:Me -DirectHolderIds @($script:Other, $script:Me) -TeamMemberIds @() | Should -BeTrue
+    }
+    It 'is true for a member of a team that holds the role' {
+        Test-SignInIsAdministrator -UserId $script:Me -DirectHolderIds @($script:Other) -TeamMemberIds @($script:Me) | Should -BeTrue
+    }
+    It 'is false for neither, for no holders read, and for an empty id' {
+        Test-SignInIsAdministrator -UserId $script:Me -DirectHolderIds @($script:Other) -TeamMemberIds @($script:Other) | Should -BeFalse
+        Test-SignInIsAdministrator -UserId $script:Me -DirectHolderIds @() -TeamMemberIds @() | Should -BeFalse
+        Test-SignInIsAdministrator -UserId ([guid]::Empty) -DirectHolderIds @([guid]::Empty) -TeamMemberIds @() | Should -BeFalse
     }
 }
