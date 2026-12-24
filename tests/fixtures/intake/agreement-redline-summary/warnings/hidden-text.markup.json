@@ -1,0 +1,58 @@
+{
+  "schema_version": "0.1.0",
+  "reader_version": "0.1.1",
+  "offset_unit": "codepoint",
+  "source": {
+    "format": "docx",
+    "sha256": "15dbb24d5a57e462d93d5423ead4c52be78893a537f1dc1b93dab75ef33852d0",
+    "bytes": 1010
+  },
+  "paragraphs": [
+    {
+      "index": 1,
+      "original_index": 1,
+      "accepted_index": 1,
+      "clause": "1.1",
+      "accepted_clause": "1.1",
+      "mark": null,
+      "original": "1.1 The term is  years.",
+      "accepted": "1.1 The term is five years."
+    }
+  ],
+  "changes": [
+    {
+      "id": "c1",
+      "kind": "insert",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 1,
+        "clause": "1.1",
+        "accepted_clause": "1.1",
+        "original": {
+          "start": 16,
+          "end": 16
+        },
+        "accepted": {
+          "start": 16,
+          "end": 20
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": null,
+      "new_text": "five",
+      "author": "Counsel",
+      "date": "2026-01-05T10:00:00Z",
+      "formatting": null,
+      "comments": []
+    }
+  ],
+  "comments": [],
+  "warnings": [
+    {
+      "code": "hidden-text",
+      "paragraph": 1,
+      "message": "the paragraph has text formatted as hidden: Word does not show it, the change list does; treat it as suspect"
+    }
+  ]
+}

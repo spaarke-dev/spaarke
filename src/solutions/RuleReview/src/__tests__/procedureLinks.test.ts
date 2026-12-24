@@ -15,7 +15,7 @@ jest.mock('@spaarke/ui-components', () => ({
 
 import { AssignmentPanel } from '../components/AssignmentPanel';
 import { describeAppliesTo } from '../components/useFirmNames';
-import { createProcedureLinks, describeProcedureScope, type ProcedureLink, type ProcedureOf } from '../services/procedureLinks';
+import { createProcedureLinks, describeProcedureScope, hasNoDraftVersion, isProcedureSet, type ProcedureLink, type ProcedureOf } from '../services/procedureLinks';
 
 const FIRM = '0adc0040-9fd7-f111-84e8-00224829aef9';
 const NAMES = { [FIRM]: 'Acme LLP' };
@@ -64,6 +64,51 @@ describe('createProcedureLinks', () => {
     const links = createProcedureLinks({ retrieveMultipleRecords: jest.fn(async () => Promise.reject(new Error('x'))) });
     expect(await links.all()).toBe('unknown');
     expect(await links.of(SET_ID)).toBe('unknown');
+  });
+
+  describe('whether the Procedure has a Draft version (#4571)', () => {
+    const PROCEDURE = '32d19103-6203-46b5-8c8f-4692cf951f00';
+    const DRAFT = { sprk_status: 100000000 };
+    const ACTIVE = { sprk_status: 100000001 };
+    const withVersions = (versions: () => Promise<unknown[]>, procedureId: string = PROCEDURE.toUpperCase()) => {
+      const retrieveMultipleRecords = jest.fn(async (table: string, _options?: string) =>
+        ({ entities: table === 'sprk_procedureversion' ? await versions() : [{ ...row({ sprk_name: 'P' }), _sprk_procedure_value: procedureId }] }) as never
+      );
+      return { retrieveMultipleRecords, links: createProcedureLinks({ retrieveMultipleRecords }) };
+    };
+
+    it.each([
+      ['a Draft next to a published one', [ACTIVE, DRAFT], true],
+      ['only a published one', [ACTIVE], false],
+      ['no version returned: not readable, so not known', [], undefined],
+    ])('%s', async (_, versions, expected) => {
+      const { links, retrieveMultipleRecords } = withVersions(async () => versions);
+      expect(await links.of(SET_ID)).toMatchObject({ name: 'P' });
+      expect(((await links.of(SET_ID)) as ProcedureLink).hasDraftVersion).toBe(expected);
+      expect(retrieveMultipleRecords.mock.calls[1]).toEqual([
+        'sprk_procedureversion', `?$select=sprk_status&$filter=_sprk_procedure_value eq ${PROCEDURE}`,
+      ]);
+    });
+
+    it('must-fire: a failed version read keeps the Procedure and leaves the Draft unknown', async () => {
+      const { links } = withVersions(async () => Promise.reject(new Error('x')));
+      const of = (await links.of(SET_ID)) as ProcedureLink;
+      expect(of.name).toBe('P');
+      expect(hasNoDraftVersion(of)).toBe(false);
+    });
+
+    it('the list does not read versions', async () => {
+      const { links, retrieveMultipleRecords } = withVersions(async () => [ACTIVE]);
+      await links.all();
+      expect(retrieveMultipleRecords).toHaveBeenCalledTimes(1);
+    });
+
+    it('only a known answer locks the rules; only a known Procedure takes Publish away', () => {
+      expect([link({ hasDraftVersion: false }), link({ hasDraftVersion: true }), link(), null, 'unknown' as const].map(hasNoDraftVersion)).toEqual([
+        true, false, false, false, false,
+      ]);
+      expect([link(), null, 'unknown' as const].map(isProcedureSet)).toEqual([true, false, false]);
+    });
   });
 
   it('never puts an id that is not a GUID in the filter', async () => {

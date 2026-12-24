@@ -730,18 +730,31 @@ describe('Procedure form: Manage in Procedures page (RibbonDiff wiring)', () => 
     for (const id of ids) expect(id.startsWith('sprk.sprk_procedure.')).toBe(true);
   });
 
-  it('is shown only for an existing record (FormStateRule Existing), and is not on a grid', () => {
+  it('is shown on every saved record, also on a form the user can only read, and adds nothing to a grid', () => {
     expect(PROCEDURE_RIBBON).toContain('<DisplayRule Id="sprk.sprk_procedure.FormExisting.DisplayRule" />');
-    expect(PROCEDURE_RIBBON).toMatch(/<DisplayRule Id="sprk\.sprk_procedure\.FormExisting\.DisplayRule">\s*<FormStateRule State="Existing" \/>/);
-    expect(PROCEDURE_RIBBON).not.toContain('HomepageGrid');
-    expect(PROCEDURE_RIBBON).not.toContain('SubGrid');
+    expect(PROCEDURE_RIBBON).toMatch(
+      /<DisplayRule Id="sprk\.sprk_procedure\.FormExisting\.DisplayRule">\s*<FormStateRule State="Create" InvertResult="true" \/>/
+    );
+    const added = Array.from(PROCEDURE_RIBBON.matchAll(/<CustomAction [^>]*Location="([^"]+)"/g), m => m[1]);
+    expect(added).toEqual(['Mscrm.Form.sprk_procedure.MainTab.Actions.Controls._children']);
   });
 
-  it('calls openProceduresPage with the form context, from the script the AP commands use, and hides nothing', () => {
+  it('calls openProceduresPage with the form context, from the script the AP commands use', () => {
     expect(PROCEDURE_RIBBON).toMatch(
       /<JavaScriptFunction Library="\$webresource:sprk_\/scripts\/apexport_ribbon\.js" FunctionName="Spaarke\.ApExport\.Ribbon\.openProceduresPage">\s*<CrmParameter Value="PrimaryControl" \/>/
     );
-    expect(PROCEDURE_RIBBON).not.toContain('HideCustomAction');
+  });
+
+  it('hides exactly the platform New commands: the form is locked, so a new record could not be filled in there', () => {
+    const hidden = Array.from(PROCEDURE_RIBBON.matchAll(/<HideCustomAction HideActionId="([^"]+)" Location="([^"]+)" \/>/g), h => [h[1], h[2]]);
+    expect(hidden.map(h => h[1]).sort()).toEqual([
+      'Mscrm.Form.sprk_procedure.NewRecord',
+      'Mscrm.Form.sprk_procedure.SaveAndNew',
+      'Mscrm.HomepageGrid.sprk_procedure.NewRecord',
+      'Mscrm.SubGrid.sprk_procedure.AddNewStandard',
+      'Mscrm.SubGrid.sprk_procedure.NewRecord',
+    ]);
+    for (const [id, location] of hidden) expect(id).toBe(`sprk.${location}.Hide`);
   });
 });
 
@@ -790,13 +803,13 @@ const PROCEDURE_VERSION_RIBBON = fs.readFileSync(
 );
 
 describe('Procedure Version form: Manage in Procedures page (RibbonDiff wiring)', () => {
-  it('is one button on the main form, for an existing record, calling openProceduresPageFromVersion with the form context', () => {
+  it('is one button on the main form, for every saved record (also read-only), calling openProceduresPageFromVersion with the form context', () => {
     expect(PROCEDURE_VERSION_RIBBON.match(/<Button /g)).toHaveLength(1);
     expect(PROCEDURE_VERSION_RIBBON).toContain('Location="Mscrm.Form.sprk_procedureversion.MainTab.Actions.Controls._children"');
     expect(PROCEDURE_VERSION_RIBBON).toContain('Command="sprk.sprk_procedureversion.Form.ManageProcedures.Command"');
     expect(PROCEDURE_VERSION_RIBBON).toContain('<Title description="Manage in Procedures page" languagecode="1033" />');
     expect(PROCEDURE_VERSION_RIBBON).toMatch(
-      /<DisplayRule Id="sprk\.sprk_procedureversion\.FormExisting\.DisplayRule">\s*<FormStateRule State="Existing" \/>/
+      /<DisplayRule Id="sprk\.sprk_procedureversion\.FormExisting\.DisplayRule">\s*<FormStateRule State="Create" InvertResult="true" \/>/
     );
     expect(PROCEDURE_VERSION_RIBBON).toMatch(
       /<JavaScriptFunction Library="\$webresource:sprk_\/scripts\/apexport_ribbon\.js" FunctionName="Spaarke\.ApExport\.Ribbon\.openProceduresPageFromVersion">\s*<CrmParameter Value="PrimaryControl" \/>/

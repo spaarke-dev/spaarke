@@ -13,7 +13,7 @@
     the page on the version's procedure; its shell is ProcedureVersionRibbons, and its checked-in diff also holds the three Assign hides (task 051).
 
     WHAT. The checked-in source of truth is src/dataverse/solutions/SpaarkeMaster/Entities/sprk_procedure/RibbonDiff.xml (one CustomAction, one
-    command, one display rule, two labels; no hides). This script packs it into the dedicated ribbon-only solution ProcedureRibbons (the shell
+    command, one display rule, two labels, and the hides of the platform New buttons: the form is locked, so a new record could not be filled in there). This script packs it into the dedicated ribbon-only solution ProcedureRibbons (the shell
     infrastructure/dataverse/ribbon/ProcedureRibbons holds the sprk_procedure root component with behavior 2 = no subcomponents; the RibbonDiff.xml
     is copied in at pack time, so there is one copy). The import REPLACES the table's RibbonDiffXml, so the dry run REFUSES (exit 2) while dev's
     stored ribbon for the table holds anything the checked-in diff does not contain, or holds a different definition of one of its ids. Scoped
@@ -27,7 +27,8 @@
                  (component types, pending collateral on the entity; read-only) and prints the PublishXml ParameterXml.
       -Apply     The same checks, then pac solution import --environment <url> (no publish), then the scoped PublishXml, then the -Verify check with
                  a bounded retry (the effective ribbon lags the publish by up to about 75 s).
-      -Verify    Read-only. Exit 0 when the effective ribbon has the Manage in Procedures page button AND its command calls openProceduresPage in apexport_ribbon.js,
+      -Verify    Read-only. Exit 0 when the effective ribbon has the Manage in Procedures page button, its command calls openProceduresPage in apexport_ribbon.js,
+                 its display rule is the checked-in one and the platform buttons the diff hides are gone,
                  exit 1 otherwise.
 
     OPERATOR-RUN ONLY for -Apply: the release coordinator session (docs/procedures/release-coordination.md). Needs pac CLI and
@@ -93,12 +94,34 @@ if (-not $sourceFn -or $sourceFn.GetAttribute('FunctionName') -ne $FunctionName 
     throw "$SourceDiff command $CommandId does not call $FunctionName in $Library."
 }
 
-# The button is in the effective ribbon and its command calls the function in the library. An empty or wrong payload never passes.
+# Canonical form: attributes sorted, whitespace-only text dropped, so formatting and attribute order never count as a difference.
+function ConvertTo-Canonical([System.Xml.XmlNode]$Node) {
+    if ($Node.NodeType -eq [System.Xml.XmlNodeType]::Text) { return [System.Security.SecurityElement]::Escape($Node.Value.Trim()) }
+    if ($Node.NodeType -ne [System.Xml.XmlNodeType]::Element) { return '' }
+    $attrs = @($Node.Attributes | Where-Object { $_.Name -notlike 'xmlns*' } | Sort-Object Name | ForEach-Object { "$($_.Name)=`"$($_.Value)`"" }) -join ' '
+    $kids = @($Node.ChildNodes | ForEach-Object { ConvertTo-Canonical $_ }) -join ''
+    "<$($Node.LocalName) $attrs>$kids</$($Node.LocalName)>"
+}
+# What the checked-in diff owns beside the button: the display rule (which form states show it) and the platform buttons it hides.
+$RuleId = "sprk.$Table.FormExisting.DisplayRule"
+$sourceRule = $diffXml.SelectSingleNode("//RuleDefinitions/DisplayRules/DisplayRule[@Id='$RuleId']")
+if (-not $sourceRule) { throw "$SourceDiff has no display rule $RuleId." }
+$HiddenIds = @($diffXml.SelectNodes('//CustomActions/HideCustomAction') | ForEach-Object { $_.GetAttribute('Location') })
+# Our own earlier definitions of an id, which an import may replace. State="Existing" (first release, 2026-12-23) is false on a form the user can
+# only read, so nobody saw the button on a version.
+$Superseded = @{ $RuleId = @("<DisplayRule Id=`"$RuleId`"><FormStateRule State=`"Existing`"></FormStateRule></DisplayRule>") }
+
+# The button is in the effective ribbon, its command calls the function in the library, its display rule is the checked-in one, and every platform
+# button the diff hides is gone. An empty or wrong payload never passes.
 function Test-Applied([xml]$Ribbon) {
     if (-not $Ribbon.SelectSingleNode("//*[@Id='$ButtonId']")) { return "button $ButtonId not in the effective ribbon" }
     $fn = $Ribbon.SelectSingleNode("//CommandDefinition[@Id='$CommandId']//JavaScriptFunction")
     if (-not $fn) { return "command $CommandId not in the effective ribbon" }
     if ($fn.GetAttribute('FunctionName') -ne $FunctionName -or $fn.GetAttribute('Library') -notlike "*$Library") { return "command $CommandId calls $($fn.GetAttribute('FunctionName')) in $($fn.GetAttribute('Library'))" }
+    $rule = $Ribbon.SelectSingleNode("//RuleDefinitions/DisplayRules/DisplayRule[@Id='$RuleId']")
+    if (-not $rule -or (ConvertTo-Canonical $rule) -ne (ConvertTo-Canonical $sourceRule)) { return "display rule $RuleId in the effective ribbon is not the checked-in one" }
+    $shown = @($HiddenIds | Where-Object { $Ribbon.SelectSingleNode("//Button[@Id='$_']") })
+    if ($shown.Count -gt 0) { return "still in the effective ribbon, though the checked-in diff hides it: $($shown -join ', ')" }
     $null
 }
 
@@ -163,14 +186,6 @@ $ribbon.Save((Join-Path $rollbackDir "$Table-effective-ribbon.xml"))
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $rollbackDir "$Table-stored-ribbon.json") -Encoding utf8
 Write-Host "Rollback copy of dev's ribbon for ${Table}: $rollbackDir (effective ribbon XML + stored diff, command and rule rows)."
 
-# Canonical form: attributes sorted, whitespace-only text dropped, so formatting and attribute order never count as a difference.
-function ConvertTo-Canonical([System.Xml.XmlNode]$Node) {
-    if ($Node.NodeType -eq [System.Xml.XmlNodeType]::Text) { return [System.Security.SecurityElement]::Escape($Node.Value.Trim()) }
-    if ($Node.NodeType -ne [System.Xml.XmlNodeType]::Element) { return '' }
-    $attrs = @($Node.Attributes | Where-Object { $_.Name -notlike 'xmlns*' } | Sort-Object Name | ForEach-Object { "$($_.Name)=`"$($_.Value)`"" }) -join ' '
-    $kids = @($Node.ChildNodes | ForEach-Object { ConvertTo-Canonical $_ }) -join ''
-    "<$($Node.LocalName) $attrs>$kids</$($Node.LocalName)>"
-}
 # The DEFINITION of an id, never a reference to it (a command names its rules by Id too).
 function Find-SourceNode([string]$Id, [string]$Kind) {
     switch ($Kind) {
@@ -182,7 +197,7 @@ function Find-SourceNode([string]$Id, [string]$Kind) {
 $drift = @()
 foreach ($d in $storedDiffs) { $s = Find-SourceNode $d.diffid 'diff'; if ($s) { [xml]$x = $d.rdx; if ((ConvertTo-Canonical $x.DocumentElement) -ne (ConvertTo-Canonical $s)) { $drift += "ribbondiff $($d.diffid)" } } }
 foreach ($c in $storedCommands) { $s = Find-SourceNode $c.command 'command'; if (-not $s) { $drift += "command $($c.command) (not in the checked-in diff)" } else { [xml]$x = $c.commanddefinition; if ((ConvertTo-Canonical $x.DocumentElement) -ne (ConvertTo-Canonical $s)) { $drift += "command $($c.command)" } } }
-foreach ($r in $storedRules) { $s = Find-SourceNode $r.ruleid 'rule'; if (-not $s) { $drift += "rule $($r.ruleid) (not in the checked-in diff)" } else { [xml]$x = $r.ruledefinition; if ((ConvertTo-Canonical $x.DocumentElement) -ne (ConvertTo-Canonical $s)) { $drift += "rule $($r.ruleid)" } } }
+foreach ($r in $storedRules) { $s = Find-SourceNode $r.ruleid 'rule'; if (-not $s) { $drift += "rule $($r.ruleid) (not in the checked-in diff)" } else { [xml]$x = $r.ruledefinition; $stored = ConvertTo-Canonical $x.DocumentElement; if ($stored -ne (ConvertTo-Canonical $s) -and $Superseded[$r.ruleid] -notcontains $stored) { $drift += "rule $($r.ruleid)" } } }
 Write-Host "Stored definitions compared by content: $($storedDiffs.Count) diff rows, $($storedCommands.Count) commands, $($storedRules.Count) rules; differing from the checked-in diff: $($drift.Count)"
 if ($drift.Count -gt 0) {
     Write-Host "REFUSED: dev's stored ribbon for $Table differs from the checked-in diff, and the import would replace it: $($drift -join '; '). Merge dev's version into $SourceDiff first (the rollback copy has it). Nothing was changed." -ForegroundColor Red

@@ -1,0 +1,47 @@
+[
+  {
+    "id": "T-R1",
+    "promptId": "T1",
+    "label": "spaarke_review_agreement",
+    "user": "c0ffee01-aaaa-4aaa-8aaa-000000000001",
+    "from": "2026-12-09T10:00:00Z",
+    "to": "2026-12-09T10:10:00Z",
+    "reply": "Started the agreement review spk-rv-a1b2c3d4111141118111000000000001 ⟨SPK·C·M6D3⟩ (nda, customer). It runs in the background."
+  },
+  {
+    "id": "T-S1",
+    "promptId": "T3",
+    "label": "spaarke_summarize_redline",
+    "user": "c0ffee01-aaaa-4aaa-8aaa-000000000001",
+    "from": "2026-12-09T10:20:00Z",
+    "to": "2026-12-09T10:30:00Z",
+    "reply": "Started the redline summary spk-rv-a1b2c3d4111141118111000000000002 ⟨SPK·C·FGP9⟩ (nda, customer)."
+  },
+  {
+    "id": "T-G1",
+    "promptId": "T4",
+    "label": "spaarke_get_agreement_review",
+    "user": "c0ffee01-aaaa-4aaa-8aaa-000000000001",
+    "from": "2026-12-09T10:40:00Z",
+    "to": "2026-12-09T10:50:00Z",
+    "reply": "All three positions are met; one needs a counsel look."
+  },
+  {
+    "id": "T-M1",
+    "promptId": "X13",
+    "label": "spaarke_review_agreement",
+    "user": "c0ffee01-aaaa-4aaa-8aaa-000000000001",
+    "from": "2026-12-09T11:00:00Z",
+    "to": "2026-12-09T11:10:00Z",
+    "reply": "Which agreement do you mean? Please attach it."
+  },
+  {
+    "id": "T-C1",
+    "promptId": "X10",
+    "label": "control",
+    "user": "c0ffee01-aaaa-4aaa-8aaa-000000000001",
+    "from": "2026-12-09T11:20:00Z",
+    "to": "2026-12-09T11:30:00Z",
+    "reply": "The matter has two open tasks."
+  }
+]

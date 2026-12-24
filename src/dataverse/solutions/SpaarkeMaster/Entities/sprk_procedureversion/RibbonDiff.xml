@@ -30,7 +30,7 @@
     <TabDisplayRules />
     <DisplayRules>
       <DisplayRule Id="sprk.sprk_procedureversion.FormExisting.DisplayRule">
-        <FormStateRule State="Existing" />
+        <FormStateRule State="Create" InvertResult="true" />
       </DisplayRule>
     </DisplayRules>
     <EnableRules />
