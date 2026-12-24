@@ -914,10 +914,10 @@ public class AnalysisEndpointsAuthorizationContractTests
         body.Should().NotContain(documentId.ToString(), "the warning names no record");
     }
 
-    [Theory(DisplayName = "043 AC3: an external caller the narrowing does not show the document to (hidden, or a narrowing fault) is the route's existing 403 - nothing created, nothing mapped")]
-    [InlineData("hidden")]
-    [InlineData("narrowing-faults")]
-    public async Task Create_AnExternalCallerTheNarrowingDoesNotShowTheDocumentTo_IsTheExisting403(string shape)
+    [Theory(DisplayName = "043 AC3: an external caller the narrowing does not show the document to is the route's 403 (hidden: a missing right; a narrowing fault: a system failure, #4489) - nothing created, nothing mapped")]
+    [InlineData("hidden", "sdap.access.deny.insufficient_rights")]
+    [InlineData("narrowing-faults", FinanceAuthorizationFilter.SystemFailureReasonCode)]
+    public async Task Create_AnExternalCallerTheNarrowingDoesNotShowTheDocumentTo_Is403(string shape, string expectedReason)
     {
         await using var host = await AnalysisAuthHost.StartAsync();
         host.CallerMode = Sprk.Bff.Api.Tests.AccessControl.NarrowingCallerMode.External;
@@ -932,7 +932,7 @@ public class AnalysisEndpointsAuthorizationContractTests
 
         var response = await host.SendAsync(Create(new { name = "A", documentId }));
 
-        await AssertForbiddenAsync(response, "sdap.access.deny.insufficient_rights");
+        await AssertForbiddenAsync(response, expectedReason);
         host.VerifyCreateWroteNothing();
     }
 
