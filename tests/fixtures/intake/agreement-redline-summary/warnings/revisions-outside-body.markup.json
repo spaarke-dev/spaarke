@@ -1,0 +1,57 @@
+{
+  "schema_version": "0.1.0",
+  "reader_version": "0.1.1",
+  "offset_unit": "codepoint",
+  "source": {
+    "format": "docx",
+    "sha256": "a95cf96ec5246179e45aaed787088b89e92a2bed20701ee976b2976a6aac7669",
+    "bytes": 1307
+  },
+  "paragraphs": [
+    {
+      "index": 1,
+      "original_index": 1,
+      "accepted_index": 1,
+      "clause": "1.1",
+      "accepted_clause": "1.1",
+      "mark": null,
+      "original": "1.1 The term is  years.",
+      "accepted": "1.1 The term is five years."
+    }
+  ],
+  "changes": [
+    {
+      "id": "c1",
+      "kind": "insert",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 1,
+        "clause": "1.1",
+        "accepted_clause": "1.1",
+        "original": {
+          "start": 16,
+          "end": 16
+        },
+        "accepted": {
+          "start": 16,
+          "end": 20
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": null,
+      "new_text": "five",
+      "author": "Counsel",
+      "date": "2026-01-05T10:00:00Z",
+      "formatting": null,
+      "comments": []
+    }
+  ],
+  "comments": [],
+  "warnings": [
+    {
+      "code": "revisions-outside-body",
+      "message": "word/footer1.xml has tracked changes; only the body is read"
+    }
+  ]
+}

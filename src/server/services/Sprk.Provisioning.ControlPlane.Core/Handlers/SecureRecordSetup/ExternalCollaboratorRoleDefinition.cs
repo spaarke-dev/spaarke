@@ -54,6 +54,8 @@ public sealed class ExternalCollaboratorRoleDefinition
         "sprk_emailartifact", "sprk_attachmentartifact", "sprk_emailreviewlog", "sprk_affinity",
         "sprk_invoice", "sprk_invoicesubmission", "sprk_invoiceapproval", "sprk_invoicecorrection",
         "sprk_externalidentifier", "sprk_billingevent",
+        // specialist-legal-agents-contracts-r2 task 040 (uac-r2 2026-12-08): agent profiles are internal configuration; no external reach.
+        "sprk_agentprofile", "sprk_agentprofileversion",
     ];
 
     private static readonly HashSet<string> LineageAccess = new(StringComparer.Ordinal) { "Read", "Write", "Append", "AppendTo", "Create" };
