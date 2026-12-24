@@ -26,10 +26,12 @@
                  and that the icon exists, refuses on stored drift, saves a rollback copy, packs a scratch zip, runs the import pre-flight
                  (component types, pending collateral on the entity; read-only) and prints the PublishXml ParameterXml.
       -Apply     The same checks, then pac solution import --environment <url> (no publish), then the scoped PublishXml, then the -Verify check with
-                 a bounded retry (the effective ribbon lags the publish by up to about 75 s).
+                 a bounded retry of the effective ribbon only. That is not yet what the app shows; -Verify reads both.
       -Verify    Read-only. Exit 0 when the effective ribbon has the Manage in Procedures page button, its command calls openProceduresPage in apexport_ribbon.js,
                  its display rule is the checked-in one and the platform buttons the diff hides are gone,
-                 exit 1 otherwise.
+                 and the app's own copy (scripts/Test-RibbonAppFeed.ps1) has the checked-in display rule; exit 1 otherwise. The two copies lag
+                 separately, by hours. When only the app's copy is old, never import or publish again: a person runs Command checker >
+                 Regenerate ribbon metadata (ribbon-edit skill). The app's copy is checked for the display rule, not for the hidden buttons.
 
     OPERATOR-RUN ONLY for -Apply: the release coordinator session (docs/procedures/release-coordination.md). Needs pac CLI and
     the operator's own az CLI identity. No secrets.
@@ -132,9 +134,16 @@ $ribbon = Get-EffectiveRibbon
 $problem = Test-Applied $ribbon
 
 if ($Verify) {
-    if (-not $problem) { Write-Host "VERIFY PASS: the Manage in Procedures page button is in the effective ribbon of $Table and calls $FunctionName." -ForegroundColor Green; exit 0 }
-    Write-Host "VERIFY FAIL: $problem. Run again in a few minutes if an import just ran." -ForegroundColor Red
-    exit 1
+    if ($problem) { Write-Host "VERIFY FAIL: $problem. The effective ribbon can lag an import by hours." -ForegroundColor Red; exit 1 }
+    # The app serves its own copy of the ribbon, which lags separately, so the effective ribbon alone never passes.
+    $invert = $sourceRule.SelectSingleNode('FormStateRule').GetAttribute('InvertResult') -eq 'true'
+    & (Join-Path $repo 'scripts' 'Test-RibbonAppFeed.ps1') -Entity $Table -Rules @{ $RuleId = $invert } -EnvironmentUrl $BaseUrl
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "VERIFY FAIL: the effective ribbon of $Table is right, but the app still serves an older copy. Do not import or publish again: a person runs Command checker > Regenerate ribbon metadata (ribbon-edit skill)." -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "VERIFY PASS: the Manage in Procedures page button is in the effective ribbon of $Table and calls $FunctionName, and the app serves the checked-in display rule." -ForegroundColor Green
+    exit 0
 }
 
 # The web resources the command names (the library and the icon) and the page it opens must be on the environment, and the library must define the function.
@@ -244,7 +253,7 @@ Invoke-ScopedSolutionImport -EnvironmentUrl $BaseUrl -ZipPath $zip -SolutionUniq
 foreach ($delay in @(0, 15, 30, 45, 60, 30)) {
     if ($delay -gt 0) { Write-Host "The effective ribbon can lag the publish; re-checking in $delay s."; Start-Sleep -Seconds $delay }
     $problem = Test-Applied (Get-EffectiveRibbon)
-    if (-not $problem) { Write-Host "APPLIED and VERIFIED: the Manage in Procedures page button is on the $Table form and calls $FunctionName." -ForegroundColor Green; exit 0 }
+    if (-not $problem) { Write-Host "APPLIED: the effective ribbon of $Table has the Manage in Procedures page button and it calls $FunctionName. The app may still serve an older copy: run -Verify before calling it live." -ForegroundColor Green; exit 0 }
 }
 Write-Host "APPLIED, but after about 3 minutes: $problem. Run -Verify later; if it still fails, inspect the import." -ForegroundColor Red
 exit 1
