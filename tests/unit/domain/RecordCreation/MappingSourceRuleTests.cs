@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.RecordCreation;
 using Xunit;
@@ -61,6 +62,32 @@ public class MappingSourceRuleTests
             .Should().BeFalse("a secure source the row is not filed under maps nothing into a create not secure from creation");
         RecordCreationService.SourceIsCallersFilingParent(Event, resolution, new Entity(Event))
             .Should().BeFalse("a row filed under nothing (the Project wizard's create) is not filed under the source");
+    }
+
+    /// <summary>An explicit source the row names in a Secure-only lookup alone is not its filing parent, for step 3's gate and for
+    /// step 5's skip; a filing lookup to the same record still makes it one.</summary>
+    [Theory]
+    [InlineData("sprk_canonicaldocument", false)]
+    [InlineData("sprk_parentdocument", true)]
+    public async Task AnExplicitSource_NamedByASecureOnlyLookup_IsNotTheFilingParent(string column, bool filing)
+    {
+        var resolution = new MappingSourceResolution(new MappingSource("sprk_document", Source), MappingSourceOrigin.Explicit, null);
+        var row = new Entity("sprk_document") { [column] = new EntityReference("sprk_document", Source) };
+
+        RecordCreationService.SourceIsCallersFilingParent("sprk_document", resolution, row).Should().Be(filing);
+        (await RecordCreationService.SourceIsCallersFilingRecordAsync(
+                "sprk_document", resolution, row, (_, _) => Task.FromResult<string?>(null), CancellationToken.None))
+            .Should().Be(filing);
+    }
+
+    /// <summary>The Secure decision still reads every parent.</summary>
+    [Fact]
+    public void TheSecureDecisionsParents_StillHoldTheSecureOnlyLookup()
+    {
+        var row = new Entity("sprk_document") { ["sprk_canonicaldocument"] = new EntityReference("sprk_document", Source) };
+
+        RecordOwnershipContext.ParentsOf(row).Should().ContainSingle().Which.RecordId.Should().Be(Source);
+        RecordOwnershipContext.FilingParentsOf(row.Attributes, row.LogicalName).Should().BeEmpty();
     }
 
     [Theory]
