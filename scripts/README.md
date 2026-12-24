@@ -527,6 +527,17 @@ Rationale + verification evidence: [`projects/spaarke-auth-v4-dataverse-MI/notes
 
 ## Operations & Security Scripts
 
+### `deploy/Open-ProdDeployWindow.ps1`
+**Purpose:** Open a time-limited production deploy window: gives a production deploy identity its Azure role for one deployment, then removes it
+**Usage:** 🟡 Occasional - each production deployment that runs in GitHub Actions
+**Lifecycle:** ✅ Maintained (tests: `tests/scripts/Open-ProdDeployWindow.Tests.ps1`)
+**Dependencies:** Azure CLI (`az login`) with the right to assign roles, GitHub CLI
+**Owner:** the repository owner only; it refuses to run inside a Claude Code session
+
+**Procedure:** `docs/procedures/production-release.md`, "Production deploy window". If a window was interrupted, run it with `-CloseOnly`.
+
+---
+
 ### `Rotate-Secrets.ps1`
 **Purpose:** Rotate secrets in Azure Key Vault for platform and customer vaults — handles Storage keys, Service Bus keys, Redis keys, and Entra ID client secrets with zero-downtime rotation
 **Usage:** 🟡 Occasional - Quarterly secret rotation or on-demand

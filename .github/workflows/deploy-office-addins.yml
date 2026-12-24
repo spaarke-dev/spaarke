@@ -1,10 +1,13 @@
 name: Deploy Office Add-ins to Azure Static Web App
 
+# A push to master that changes the add-ins only builds and packages them. Uploading to the dev site is a manual
+# start with the master commit to publish; only the release coordinator starts it, so that the add-ins never run
+# ahead of the BFF they need:  gh workflow run deploy-office-addins.yml -f commit_sha=<full SHA on master>
+
 on:
   push:
     branches:
       - master
-      - work/SDAP-outlook-office-add-in
     paths:
       - 'src/client/office-addins/**'
       # The add-ins consume @spaarke/auth as a `file:` dependency and build it from
@@ -20,14 +23,50 @@ on:
       - 'src/client/shared/Spaarke.Communication.Components/src/components/InvoiceAttachmentMarking/**'
       - '.github/workflows/deploy-office-addins.yml'
   workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: 'Full SHA of the master commit to build and upload'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # A push build has its own group: in the group of a deployment it would replace one that is waiting.
+  group: deploy-office-addins-${{ github.event_name == 'workflow_dispatch' && 'dev' || 'build-only' }}
+  cancel-in-progress: false  # Never cancel in-progress deployments
 
 jobs:
-  build_and_deploy:
+  build:
     runs-on: ubuntu-latest
-    name: Build and Deploy Office Add-ins
+    name: Build and Package Office Add-ins
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
+      # A manual start builds and ships only a commit that is on master. Keep this ahead of the checkout.
+      - name: Check which commit to build
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || fail "A manual run needs commit_sha: the full SHA (40 lowercase hex characters) of the master commit to publish."
+            on_master=$(gh api "repos/$REPO/compare/$COMMIT_SHA...refs/heads/master?per_page=1" --jq .status) || fail "GitHub did not say whether commit $COMMIT_SHA is on master, so nothing is built."
+            [[ "$on_master" =~ ^(ahead|identical)$ ]] || fail "Commit $COMMIT_SHA is not on master (compare: $on_master)."
+          else
+            COMMIT_SHA="$GITHUB_SHA"
+          fi
+          echo "sha=$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "**Commit built:** \`$COMMIT_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/checkout@v6
         with:
+          ref: ${{ steps.commit.outputs.sha }}
           submodules: true
           lfs: false
 
@@ -103,6 +142,33 @@ jobs:
           name: spaarke-addin-unified-package
           path: src/client/office-addins/app-package/*.zip
           if-no-files-found: error
+
+      # What `deploy` uploads to the site, whole. Hidden files included: webpack copies shared/assets/.gitkeep.
+      - name: Upload static site build
+        uses: actions/upload-artifact@v6
+        with:
+          name: spaarke-addin-static-site
+          path: src/client/office-addins/dist
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+
+  deploy:
+    runs-on: ubuntu-latest
+    name: Deploy to Azure Static Web App (dev)
+    needs: build
+    if: github.event_name == 'workflow_dispatch'
+    environment: dev
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+
+      - name: Download static site build
+        uses: actions/download-artifact@v7
+        with:
+          name: spaarke-addin-static-site
+          path: src/client/office-addins/dist
 
       - name: Deploy to Azure Static Web App
         uses: Azure/static-web-apps-deploy@v1
