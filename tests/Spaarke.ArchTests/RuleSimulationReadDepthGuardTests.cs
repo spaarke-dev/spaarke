@@ -10,8 +10,11 @@ namespace Spaarke.ArchTests;
 /// row is owned by the customer's restricted-content owner team in the customer's top business unit, and the BFF is its only reader
 /// (it filters per reader): any depth above Basic reaches every change set of the unit, and Organization depth every customer's. Basic
 /// is allowed: it is how the memberless owner team's own role (<c>config/restricted-content-owner-role.json</c>) lets Dataverse accept
-/// the team as the owner. Write, Create and the other verbs are not Read and are not reported here (the table is writer-only:
-/// <c>WriterOnlyTablesWritersGuardTests</c>).
+/// the team as the owner.
+/// <para>And no role holds Create, Write, AppendTo, Assign, Share or Delete on the table at any depth (<see cref="ChangeVerbs"/>): only the
+/// BFF application user changes a row, through its typed writers (<c>WriterOnlyTablesWritersGuardTests</c>), and the settings apply's preview
+/// check rests on that (docs/data-model/sprk_rulesimulation.md, Security). That rule reads the same role definitions, every
+/// <c>config/*.json</c> (<see cref="JsonChangeFindings"/>) and the control plane's sources (a privilege named in code).</para>
 /// <para>Two sources, the role census: every role definition under <c>src/dataverse/solutions/**/Roles/*.xml</c>
 /// (<see cref="ProcedureRolePrivilegeGuardTests.RoleFiles"/>), and every declared role file <c>config/*role*.json</c> — an entry that
 /// names the table (or its Read privilege) must sit at <c>depth</c> Basic (its own, else the file's); an entry naming another verb's
@@ -143,6 +146,142 @@ public class RuleSimulationReadDepthGuardTests
         var other = JsonFindings(otherVerbs);
         Assert.Empty(other.Findings);
         Assert.Equal(0, other.Mentions);
+    }
+
+    /// <summary>The rights that create or change a row, or let a role hand it on. No role holds one on the table, at any depth.</summary>
+    internal static readonly string[] ChangeVerbs = ["Create", "Write", "AppendTo", "Assign", "Share", "Delete"];
+
+    [Fact(DisplayName = "No role definition grants Create, Write, AppendTo, Assign, Share or Delete on sprk_rulesimulation, at any depth")]
+    public void NoRoleXmlGrantsAChangeOfRuleSimulations()
+    {
+        var roles = ProcedureRolePrivilegeGuardTests.RoleFiles(Path.Combine(SourceScan.RepoRoot, "src", "dataverse", "solutions"));
+        Assert.True(roles.Count >= 12, $"Scanner found only {roles.Count} role definitions (expected >= 12).");
+
+        var violations = roles
+            .SelectMany(path => XmlChangeFindings(File.ReadAllText(path)).Select(v => $"{Path.GetRelativePath(SourceScan.RepoRoot, path)}: {v}"))
+            .ToList();
+
+        Assert.True(violations.Count == 0,
+            "A role grants a right to change sprk_rulesimulation. Only the BFF application user changes the table; remove the grant:\n  "
+            + string.Join("\n  ", violations));
+    }
+
+    [Fact(DisplayName = "No config file (config/*.json) and no control-plane source grants Create, Write, AppendTo, Assign, Share or Delete on sprk_rulesimulation")]
+    public void NoConfigFileOrControlPlaneSourceGrantsAChangeOfRuleSimulations()
+    {
+        var files = Directory.GetFiles(Path.Combine(SourceScan.RepoRoot, "config"), "*.json", SearchOption.TopDirectoryOnly);
+        Assert.True(files.Length >= 20, $"Found only {files.Length} config/*.json files; the scan is not reading what it should.");
+        var sources = Directory.GetFiles(
+            Path.Combine(SourceScan.RepoRoot, "src", "server", "services", "Sprk.Provisioning.ControlPlane.Core"), "*.cs", SearchOption.AllDirectories);
+        Assert.True(sources.Length >= 100, $"Found only {sources.Length} control-plane source files; the scan is not reading what it should.");
+
+        var violations = files.SelectMany(path => JsonChangeFindings(File.ReadAllText(path)).Select(f => $"config/{Path.GetFileName(path)}: {f}"))
+            .Concat(sources.SelectMany(path => ChangePrivileges.Where(p => File.ReadAllText(path).Contains(p, StringComparison.OrdinalIgnoreCase))
+                .Select(p => $"{Path.GetRelativePath(SourceScan.RepoRoot, path)}: names {p}")))
+            .ToList();
+
+        Assert.True(violations.Count == 0,
+            "A role list grants a right to change sprk_rulesimulation, or lists the table without saying which rights it gives. Only the BFF "
+            + "application user changes the table; list Read only, or remove the entry:\n  " + string.Join("\n  ", violations));
+    }
+
+    [Fact(DisplayName = "Change rights must fire / must not fire: each of the six verbs in a role definition is reported at any level; Read, look-alikes and other tables are not")]
+    public void XmlChangeGuard_MustFireAndMustNotFire()
+    {
+        static string Role(params string[] privileges) =>
+            "<Role name=\"Spaarke Example\"><RolePrivileges>"
+            + string.Concat(privileges.Select(p => $"<RolePrivilege name=\"{p}\" level=\"Basic\" />")) + "</RolePrivileges></Role>";
+
+        foreach (var verb in ChangeVerbs)
+        {
+            Assert.Equal([$"prv{verb}sprk_RuleSimulation (Basic)"], XmlChangeFindings(Role($"prv{verb}sprk_RuleSimulation")));
+            Assert.Single(XmlChangeFindings(Role($"PRV{verb.ToUpperInvariant()}SPRK_RULESIMULATION")));
+        }
+
+        Assert.Empty(XmlChangeFindings(Role("prvReadsprk_RuleSimulation", "prvWritesprk_RuleSimulationX", "xprvWritesprk_RuleSimulation", "prvWritesprk_ruleset")));
+    }
+
+    [Fact(DisplayName = "Change rights must fire / must not fire: config files — a privilege name, a verb, an access list, inherited access, or an entry that states no right")]
+    public void JsonChangeGuard_MustFireAndMustNotFire()
+    {
+        foreach (var verb in ChangeVerbs)
+        {
+            Assert.Single(JsonChangeFindings($$"""{ "changes": [ { "role": "R", "privilege": "prv{{verb}}sprk_RuleSimulation", "depth": "Basic" } ] }"""));
+            Assert.Single(JsonChangeFindings($$"""{ "writerRole": { "privileges": [ "prvReadsprk_RuleSimulation", "PRV{{verb.ToUpperInvariant()}}SPRK_RULESIMULATION" ] } }"""));
+            Assert.Single(JsonChangeFindings($$"""{ "grants": [ { "table": "sprk_rulesimulation", "verb": "{{verb}}" } ] }"""));
+            Assert.Single(JsonChangeFindings($$"""{ "lineage": [ { "logicalName": "SPRK_RULESIMULATION", "access": [ "Read", "{{verb}}" ] } ] }"""));
+            Assert.Single(JsonChangeFindings($$"""{ "access": "{{verb}}", "tables": [ { "logicalName": "sprk_rulesimulation" } ] }"""));
+        }
+
+        // config/billing-admin-role-grants.json's shape: the table in one list, the verbs in another. An entry that states no right is reported.
+        Assert.Single(JsonChangeFindings("""{ "adminTables": [ { "logicalName": "sprk_rulesimulation" } ], "adminVerbs": [ { "verb": "Write" } ] }"""));
+        Assert.Single(JsonChangeFindings("""{ "grants": { "tables": [ "sprk_rulesimulation" ] } }"""));
+
+        Assert.Empty(JsonChangeFindings("""{ "access": "Read", "tables": [ { "logicalName": "sprk_rulesimulation", "privilegeName": "prvReadsprk_RuleSimulation" } ] }"""));
+        Assert.Empty(JsonChangeFindings("""{ "changes": [ { "table": "sprk_rulesimulation", "privilege": "prvReadsprk_RuleSimulation" } ] }"""));
+        Assert.Empty(JsonChangeFindings("""{ "grants": [ { "table": "sprk_rulesimulation", "verb": "Read" }, { "table": "sprk_ruleset", "verb": "Write" } ] }"""));
+        Assert.Empty(JsonChangeFindings("""{ "never": [ { "logicalName": "sprk_rulesimulation" } ], "excluded": [ { "logicalName": "sprk_rulesimulation" } ] }"""));
+        Assert.Empty(JsonChangeFindings("""{ "tables": [ { "logicalName": "sprk_rulesimulationx" } ], "privileges": [ "prvWritesprk_RuleSimulationX" ] }"""));
+    }
+
+    private static readonly string[] ChangePrivileges = ChangeVerbs.Select(verb => $"prv{verb}{Table}").ToArray();
+
+    /// <summary>Every change right (<see cref="ChangeVerbs"/>) on <c>sprk_rulesimulation</c> in one role definition, as "name (level)".</summary>
+    internal static List<string> XmlChangeFindings(string roleXml) =>
+        XDocument.Parse(roleXml)
+            .Descendants()
+            .Where(e => e.Name.LocalName == "RolePrivilege")
+            .Where(e => ChangePrivileges.Contains((string?)e.Attribute("name") ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            .Select(e => $"{(string?)e.Attribute("name")} ({(string?)e.Attribute("level") ?? "?"})")
+            .ToList();
+
+    /// <summary>
+    /// The entries of one config file that give a change right on <c>sprk_rulesimulation</c>: an entry holding such a privilege's name (as a
+    /// value, or in a string array it holds), or an entry naming the table whose rights — its own <c>access</c> / <c>verb</c> or its Read
+    /// privilege's name, else the <c>access</c> of the objects around it — include a change verb or are not stated (fail closed: a file may
+    /// keep the verbs in another list). A <c>never</c> or <c>excluded</c> list names what a role does not hold and is skipped.
+    /// </summary>
+    internal static List<string> JsonChangeFindings(string json)
+    {
+        var findings = new List<string>();
+        Visit(JsonNode.Parse(json), []);
+        return findings;
+
+        void Visit(JsonNode? node, string[] inherited)
+        {
+            if (node is JsonArray array)
+            {
+                foreach (var child in array)
+                    Visit(child, inherited);
+                return;
+            }
+
+            if (node is not JsonObject entry)
+                return;
+
+            var stated = Strings(entry["access"]).Concat(Strings(entry["verb"])).ToArray();
+            var rights = stated.Length > 0 ? stated : inherited;
+            var values = entry.SelectMany(p => Strings(p.Value)).ToArray();
+            var named = values.Where(v => ChangePrivileges.Contains(v, StringComparer.OrdinalIgnoreCase)).ToArray();
+            if (named.Length > 0)
+            {
+                findings.Add("names " + string.Join(", ", named));
+            }
+            else if (values.Contains(Table, StringComparer.OrdinalIgnoreCase))
+            {
+                var changes = rights.Where(r => ChangeVerbs.Contains(r, StringComparer.OrdinalIgnoreCase)).ToArray();
+                if (changes.Length > 0)
+                    findings.Add($"{Table} with {string.Join(", ", changes)}");
+                else if (rights.Length == 0 && !values.Contains(ReadPrivilege, StringComparer.OrdinalIgnoreCase))
+                    findings.Add($"{Table} with no right stated");
+            }
+
+            foreach (var (name, child) in entry)
+            {
+                if (name is not ("never" or "excluded"))
+                    Visit(child, rights);
+            }
+        }
     }
 
     /// <summary>Every Read of <c>sprk_rulesimulation</c> above Basic in one role definition, as "name (level)".</summary>

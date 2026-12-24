@@ -593,7 +593,7 @@ jobs:
         run: |
           set -euo pipefail
           shellcheck --severity=error scripts/ci-runners/*.sh scripts/ci-runners/hooks/*.sh scripts/ci-runners/tests/*.sh
-          python3 scripts/ci-runners/tests/test_build_cloud_init.py
+          python3 -m unittest discover -s scripts/ci-runners/tests
           bash scripts/ci-runners/tests/test_hooks.sh
 
       - name: CI runner deploy and redeploy scripts (Pester, az mocked)
