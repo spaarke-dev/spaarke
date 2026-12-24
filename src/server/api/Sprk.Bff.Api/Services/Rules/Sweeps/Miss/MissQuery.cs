@@ -102,8 +102,7 @@ internal sealed record MissVerdict(
 
 /// <summary>Task 405h: an overdue engine Task that is not verified.</summary>
 /// <param name="Reason">Why it is not verified (an <see cref="EngineRowSeal"/> reason).</param>
-/// <param name="StatedRight">The right the row names. Not proven: it only tells a person where to look.</param>
-internal sealed record UnprovenTask(string Reason, Guid? StatedRight);
+internal sealed record UnprovenTask(string Reason);
 
 /// <summary>
 /// The pure per-row decision of the miss sweep (task 411b). Only a verified engine row has a zone (<see cref="EngineEventColumns.ReadOfficeTimeZone"/>;
@@ -149,7 +148,7 @@ internal static class MissDecision
         if (check.Verified is null && OverdueUnproven(row, row.GetAttributeValue<string>(EngineEventColumns.OfficeTimeZone), check.Reason!, now) is { } dates)
         {
             return new MissVerdict(false, TaskUnprovenCode, dates.Due, dates.Today,
-                Unproven: new UnprovenTask(check.Reason!, row.GetAttributeValue<EntityReference>(EngineEventColumns.EngineRight)?.Id));
+                Unproven: new UnprovenTask(check.Reason!));
         }
 
         if (zone.Zone is not { } office || check.Verified is not { } own)

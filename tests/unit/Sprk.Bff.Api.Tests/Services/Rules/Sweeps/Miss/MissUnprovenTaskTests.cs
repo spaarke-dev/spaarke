@@ -68,7 +68,7 @@ public sealed class MissUnprovenTaskTests
         var state = TheItem();
         state.Status.Should().Be(RulesRunStatus.Failed);
         state.ErrorCode.Should().Be("miss.task_unproven");
-        (state.RunId, state.ActionEventId, state.RightId).Should().Be((MissRunId.ReviewItemOf(task.Id), task.Id, MissWorld.Right));
+        (state.RunId, state.ActionEventId, state.RightId).Should().Be((MissRunId.ReviewItemOf(task.Id), task.Id, Guid.Empty), "the right a row states is not proven, so none is named");
         state.Diagnostics.Should().ContainSingle().Which.Should().BeEquivalentTo(
             new RunDiagnostic("OverdueTaskUnproven", RunDiagnosticSeverity.Review, Code: "miss.task_unproven", RowIds: [task.Id], RightUnproven: true));
         _world.OwnersAsked.Should().ContainSingle();
@@ -105,7 +105,7 @@ public sealed class MissUnprovenTaskTests
         run.Counts.Should().Equal(new Dictionary<string, int> { [MissDecision.TaskUnprovenCode] = 1 });
         run.Failed.Should().Be(0);
         RunWrites.Should().Be(writes);
-        TheItem().RightId.Should().Be(MissWorld.Right);
+        TheItem().RightId.Should().Be(Guid.Empty);
         _log.Entries.Count(e => e.Level == LogLevel.Warning).Should().Be(1, "the warning goes with the item");
     }
 

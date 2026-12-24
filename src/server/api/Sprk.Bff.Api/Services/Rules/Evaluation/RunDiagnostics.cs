@@ -66,8 +66,8 @@ internal static class RunDiagnostics
 
     /// <summary>
     /// A run-level kind (task 405h; uac-r2, 2026-12-24): an open engine Task is overdue by its own stored due date and zone and is not verified, so the miss
-    /// sweep did nothing with it. One review item per Task, with the Task's id and <c>MissDecision.TaskUnprovenCode</c>. The right it stands under is from
-    /// a stamp that is not proven (<see cref="RunDiagnostic.RightUnproven"/>).
+    /// sweep did nothing with it. One review item per Task, with the Task's id and <c>MissDecision.TaskUnprovenCode</c>. The run row names no
+    /// right, because the Task's own is not proven (<see cref="RunDiagnostic.RightUnproven"/>): a person opens the Task.
     /// </summary>
     public const string OverdueTaskUnprovenKind = "OverdueTaskUnproven";
 

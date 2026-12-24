@@ -325,7 +325,7 @@ internal sealed class MissSweepService
                 {
                     RunId = runId,
                     ActionEventId = taskId,
-                    RightId = unproven.StatedRight ?? Guid.Empty,
+                    RightId = Guid.Empty, // none: the Task's own is not proven, and the item names the Task
                     PassKey = MissRunId.ReviewItemPassKey,
                     AsOf = RulesRunState.FormatDate(instant.InUtc().Date),
                     EvaluatedAt = RulesRunState.FormatInstant(instant),
