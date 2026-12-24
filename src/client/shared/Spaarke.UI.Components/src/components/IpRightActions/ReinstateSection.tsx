@@ -35,6 +35,8 @@ import {
 import type { IIpReinstatement, IpPreviewState } from './useIpReinstatement';
 
 const useStyles = makeStyles({
+  // The body is a scrolling flex column: without this a message bar is pressed together and the form covers its buttons.
+  messageBar: { flexShrink: 0 },
   section: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM },
   preview: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
   hint: { color: tokens.colorNeutralForeground3 },
@@ -90,13 +92,20 @@ export const ReinstatementProblem: React.FC<IReinstatementProblemProps> = ({
   onReload,
   onSetDates,
 }) => {
+  const styles = useStyles();
+  // The form is longer than a small window, and the person pressed a button at its foot: bring the message to them.
+  const bar = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (lost ?? problem) bar.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [lost, problem]);
+
   if (lost) {
     return (
-      <MessageBar intent="warning" role="alert">
+      <MessageBar ref={bar} intent="warning" className={styles.messageBar} role="alert">
         <MessageBarBody>
           <MessageBarTitle>It is not known whether the right was reinstated</MessageBarTitle>
-          The answer of the server did not arrive. Try again to find out: it sends the same request, and a right that is
-          already reinstated is not reinstated twice.
+          The server gave no clear answer. Try again to find out: it sends the same request, and a right that is already
+          reinstated is not reinstated twice.
           {lost.status > 0 && lost.detail && <div>{lost.detail}</div>}
         </MessageBarBody>
         <MessageBarActions>
@@ -114,7 +123,7 @@ export const ReinstatementProblem: React.FC<IReinstatementProblemProps> = ({
   const reload = needsReload(code);
   const setDates = code === 'ip_base_date_required';
   return (
-    <MessageBar intent="error" role="alert">
+    <MessageBar ref={bar} intent="error" className={styles.messageBar} role="alert">
       <MessageBarBody>
         <MessageBarTitle>{problem.title}</MessageBarTitle>
         {problem.detail}
@@ -157,7 +166,7 @@ const PreviewArea: React.FC<{
       )}
       {state.kind === 'shown' && describePreview(state.preview).map(line => <Text key={line}>{line}</Text>)}
       {state.kind === 'failed' && (
-        <MessageBar intent="error">
+        <MessageBar intent="error" className={styles.messageBar}>
           <MessageBarBody>
             <MessageBarTitle>{state.problem.title}</MessageBarTitle>
             {state.problem.detail}
@@ -223,7 +232,7 @@ export const ReinstateSection: React.FC<IReinstateSectionProps> = ({
         disabled={disabled}
       />
       {stagesError && (
-        <MessageBar intent="error">
+        <MessageBar intent="error" className={styles.messageBar}>
           <MessageBarBody>{stagesError}</MessageBarBody>
         </MessageBar>
       )}

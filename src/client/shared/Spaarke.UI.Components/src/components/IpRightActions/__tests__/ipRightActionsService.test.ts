@@ -68,11 +68,17 @@ const STAGES: IIpStageChoice[] = [
 
 const ok = () => ({ ok: true, status: 204, text: async () => '', json: async () => ({}) }) as unknown as Response;
 const failed = (status: number, body: unknown) =>
-  ({ ok: false, status, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) }) as unknown as Response;
+  ({
+    ok: false,
+    status,
+    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+  }) as unknown as Response;
 
 describe('the bodies', () => {
   it('stage: the stage alone for an open stage; the stage and its reason for a closing one', () => {
-    expect(buildStageChange(current(), { stageId: G(21), closedReasonId: '' }, STAGES)).toEqual({ sprk_stageid: G(21) });
+    expect(buildStageChange(current(), { stageId: G(21), closedReasonId: '' }, STAGES)).toEqual({
+      sprk_stageid: G(21),
+    });
     expect(buildStageChange(current(), { stageId: G(29), closedReasonId: G(40) }, STAGES)).toEqual({
       sprk_stageid: G(29),
       sprk_closedreasonid: G(40),
@@ -86,7 +92,9 @@ describe('the bodies', () => {
   });
 
   it('dates: only the changed date, as yyyy-MM-dd, and a cleared one as null', () => {
-    expect(buildBaseDateChange(current(), { sprk_filingdate: '2026-01-15', sprk_nationalphaseentrydate: '2026-02-01' })).toEqual({
+    expect(
+      buildBaseDateChange(current(), { sprk_filingdate: '2026-01-15', sprk_nationalphaseentrydate: '2026-02-01' })
+    ).toEqual({
       sprk_filingdate: '2026-01-15',
     });
     expect(buildBaseDateChange(current(), { sprk_filingdate: '', sprk_nationalphaseentrydate: '' })).toEqual({
@@ -95,9 +103,15 @@ describe('the bodies', () => {
   });
 
   it('dates, negative: nothing changed, a partial date, or a date before 1753 sends nothing', () => {
-    expect(buildBaseDateChange(current(), { sprk_filingdate: '', sprk_nationalphaseentrydate: '2026-02-01' })).toBeNull();
-    expect(buildBaseDateChange(current(), { sprk_filingdate: '2026-1', sprk_nationalphaseentrydate: '2026-02-01' })).toBeNull();
-    expect(buildBaseDateChange(current(), { sprk_filingdate: '1752-12-31', sprk_nationalphaseentrydate: '2026-02-01' })).toBeNull();
+    expect(
+      buildBaseDateChange(current(), { sprk_filingdate: '', sprk_nationalphaseentrydate: '2026-02-01' })
+    ).toBeNull();
+    expect(
+      buildBaseDateChange(current(), { sprk_filingdate: '2026-1', sprk_nationalphaseentrydate: '2026-02-01' })
+    ).toBeNull();
+    expect(
+      buildBaseDateChange(current(), { sprk_filingdate: '1752-12-31', sprk_nationalphaseentrydate: '2026-02-01' })
+    ).toBeNull();
   });
 
   it('key fields: only what changed, in the route shapes', () => {
@@ -124,7 +138,9 @@ describe('the bodies', () => {
 
   it('key fields: a cleared parent and a cleared number are sent as null', () => {
     const was = current({ parent: { id: G(30), name: 'P-1' } });
-    expect(buildKeyFieldChange(was, { ...currentKeyFields(was), sprk_parentrightid: '', sprk_applicationnumber: ' ' })).toEqual({
+    expect(
+      buildKeyFieldChange(was, { ...currentKeyFields(was), sprk_parentrightid: '', sprk_applicationnumber: ' ' })
+    ).toEqual({
       sprk_parentrightid: null,
       sprk_applicationnumber: null,
     });
@@ -155,7 +171,11 @@ describe('the calls', () => {
 
   it('a returned refusal reaches the caller verbatim: title, detail and code', async () => {
     const fetch = jest.fn(async () =>
-      failed(400, { title: 'Invalid request', detail: 'Nothing was changed: the date is missing.', errorCode: 'ip_base_date_required' })
+      failed(400, {
+        title: 'Invalid request',
+        detail: 'Nothing was changed: the date is missing.',
+        errorCode: 'ip_base_date_required',
+      })
     );
     const err = await changeIpRightStage(fetch, 'https://bff.test', RIGHT, { sprk_stageid: G(21) }).catch(e => e);
     expect(err).toBeInstanceOf(IpRightActionError);
@@ -176,14 +196,28 @@ describe('the calls', () => {
     const fetch = jest.fn(async () => {
       throw thrown;
     });
-    const err = (await changeIpRightKeyFields(fetch, 'https://bff.test', RIGHT, { sprk_register: 'X' }).catch(e => e)) as IpRightActionError;
-    expect(err.problem).toEqual({ status: 409, title: 'Conflict', detail: 'The right changed.', code: 'ip_change_conflict' });
+    const err = (await changeIpRightKeyFields(fetch, 'https://bff.test', RIGHT, { sprk_register: 'X' }).catch(
+      e => e
+    )) as IpRightActionError;
+    expect(err.problem).toEqual({
+      status: 409,
+      title: 'Conflict',
+      detail: 'The right changed.',
+      code: 'ip_change_conflict',
+    });
   });
 
   it('negative: a body that is not ProblemDetails gives the status alone, never the body', async () => {
     const fetch = jest.fn(async () => failed(500, '<html>secret</html>'));
-    const err = (await changeIpRightBaseDates(fetch, 'https://bff.test', RIGHT, { sprk_filingdate: null }).catch(e => e)) as IpRightActionError;
-    expect(err.problem).toEqual({ status: 500, title: 'The change failed (HTTP 500)', detail: undefined, code: undefined });
+    const err = (await changeIpRightBaseDates(fetch, 'https://bff.test', RIGHT, { sprk_filingdate: null }).catch(
+      e => e
+    )) as IpRightActionError;
+    expect(err.problem).toEqual({
+      status: 500,
+      title: 'The change failed (HTTP 500)',
+      detail: undefined,
+      code: undefined,
+    });
   });
 });
 
@@ -204,7 +238,19 @@ describe('the reads', () => {
     const [table, id, options] = retrieveRecord.mock.calls[0] as unknown as [string, string, string];
     expect(table).toBe('sprk_ipright');
     expect(id).toBe(RIGHT);
-    for (const column of ['_sprk_stageid_value', 'sprk_lifecycle', '_sprk_filingtypeid_value', '_sprk_officeid_value', '_sprk_parentrightid_value', 'sprk_entitysize', 'sprk_markform', 'sprk_kindofmark', 'sprk_register', 'sprk_filingdate', 'sprk_nationalphaseentrydate']) {
+    for (const column of [
+      '_sprk_stageid_value',
+      'sprk_lifecycle',
+      '_sprk_filingtypeid_value',
+      '_sprk_officeid_value',
+      '_sprk_parentrightid_value',
+      'sprk_entitysize',
+      'sprk_markform',
+      'sprk_kindofmark',
+      'sprk_register',
+      'sprk_filingdate',
+      'sprk_nationalphaseentrydate',
+    ]) {
       expect(options).toContain(column);
     }
     expect(right.stage).toEqual({ id: G(20), name: 'Draft' });
@@ -254,7 +300,9 @@ describe('ids are GUIDs before they reach a URL or a body (uac-r2)', () => {
     }
     expect(fetch).not.toHaveBeenCalled();
     const retrieveRecord = jest.fn();
-    await expect(readIpRightForActions({ retrieveRecord } as unknown as IDataService, bad)).rejects.toBeInstanceOf(IpRightActionError);
+    await expect(readIpRightForActions({ retrieveRecord } as unknown as IDataService, bad)).rejects.toBeInstanceOf(
+      IpRightActionError
+    );
     expect(retrieveRecord).not.toHaveBeenCalled();
   });
 
@@ -280,7 +328,10 @@ describe('ids are GUIDs before they reach a URL or a body (uac-r2)', () => {
 
   it('must fire: a read row whose lookup id is not a GUID gives no id', async () => {
     const dataService = {
-      retrieveRecord: jest.fn(async () => ({ _sprk_officeid_value: '../x', [`_sprk_officeid_value@OData.Community.Display.V1.FormattedValue`]: 'US' })),
+      retrieveRecord: jest.fn(async () => ({
+        _sprk_officeid_value: '../x',
+        [`_sprk_officeid_value@OData.Community.Display.V1.FormattedValue`]: 'US',
+      })),
     } as unknown as IDataService;
     expect((await readIpRightForActions(dataService, RIGHT)).office).toEqual({ id: '', name: '' });
   });

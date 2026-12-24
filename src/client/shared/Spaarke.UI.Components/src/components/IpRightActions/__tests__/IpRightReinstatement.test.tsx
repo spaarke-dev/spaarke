@@ -575,6 +575,24 @@ describe('a lost answer', () => {
     expect(previews()).toHaveLength(1);
   });
 
+  test('the message is brought into view and keeps its full height, so its button can be reached in a small window', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scrolled = jest.fn();
+    Element.prototype.scrollIntoView = function scrollIntoView(this: Element) {
+      scrolled(this);
+    };
+    try {
+      renderDialog({ previews: [async () => response(PREVIEW)], changes: [noConnection] });
+      await fill();
+      fireEvent.click(button('Reinstate'));
+      const alert = await screen.findByRole('alert');
+      expect(scrolled).toHaveBeenCalledWith(alert);
+      expect(getComputedStyle(alert).flexShrink).toBe('0');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   test.each([
     ['is lost too', noConnection],
     ['is a check that failed', async () => refusal(503, 'ip_reinstatement.record_unreadable', 'Could not be checked.')],
