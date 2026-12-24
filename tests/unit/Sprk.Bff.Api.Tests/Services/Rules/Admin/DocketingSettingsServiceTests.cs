@@ -325,11 +325,12 @@ public class DocketingSettingsServiceTests
     public static TheoryData<string> PreviewMismatches => new()
     {
         "kind", "status", "domain", "version", "person", "missing", "uncompleted", "future", "created-by-a-person", "created-on-behalf", "app-identity-unknown",
+        "changed-by-a-person", "changed-on-behalf", "modifier-missing",
     };
 
-    private static Entity WithOnBehalf(Entity row)
+    private static Entity Stamped(Entity row, string column, Guid? person)
     {
-        row["createdonbehalfby"] = new EntityReference("systemuser", OtherPerson);
+        row[column] = person is { } id ? new EntityReference("systemuser", id) : null;
         return row;
     }
 
@@ -357,7 +358,10 @@ public class DocketingSettingsServiceTests
             "uncompleted" => Preview(previewId, proposal.ProposalId, AdminUser, null),
             "future" => Preview(previewId, proposal.ProposalId, AdminUser, now.AddMinutes(5)),
             "created-by-a-person" => Preview(previewId, proposal.ProposalId, AdminUser, now, createdBy: AdminUser),
-            "created-on-behalf" => WithOnBehalf(Preview(previewId, proposal.ProposalId, AdminUser, now)),
+            "created-on-behalf" => Stamped(Preview(previewId, proposal.ProposalId, AdminUser, now), "createdonbehalfby", OtherPerson),
+            "changed-by-a-person" => Stamped(Preview(previewId, proposal.ProposalId, AdminUser, now), "modifiedby", AdminUser),
+            "changed-on-behalf" => Stamped(Preview(previewId, proposal.ProposalId, AdminUser, now), "modifiedonbehalfby", OtherPerson),
+            "modifier-missing" => Stamped(Preview(previewId, proposal.ProposalId, AdminUser, now), "modifiedby", null),
             "app-identity-unknown" => Unknown(rig, Preview(previewId, proposal.ProposalId, AdminUser, now)),
             _ => null,
         };
@@ -368,8 +372,26 @@ public class DocketingSettingsServiceTests
 
         var result = await rig.Service.ApplyAsync(proposal.ProposalId, previewId, Caller, CancellationToken.None);
 
+        result.Status.Should().Be(StatusCodes.Status400BadRequest);
         result.ErrorCode.Should().Be(DocketingSettingsErrors.PreviewInvalid);
         rig.CurrentVersionId.Should().Be(VersionId(1));
+    }
+
+    [Fact]
+    public async Task The_preview_read_asks_for_every_column_its_check_compares()
+    {
+        // The in-memory rows are returned whole; Dataverse returns only the columns asked for, and an unread column reads as empty.
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+        var proposal = await rig.ProposeAsync(Disabling());
+        var previewId = Guid.NewGuid();
+        rig.Rows.Add(Preview(previewId, proposal.ProposalId, AdminUser, rig.Now));
+
+        var result = await rig.Service.ApplyAsync(proposal.ProposalId, previewId, Caller, CancellationToken.None);
+
+        result.ErrorCode.Should().BeNull(result.Detail);
+        rig.Rows.Queries.Should().ContainSingle(q => q.EntityName == "sprk_rulesimulation").Which.ColumnSet.Columns.Should().BeEquivalentTo(
+            "sprk_rulesimulationid", "sprk_domain", "sprk_kind", "sprk_status", "sprk_settingsversion", "sprk_createdbyperson", "sprk_completedon",
+            "createdby", "createdonbehalfby", "modifiedby", "modifiedonbehalfby");
     }
 
     [Fact]
