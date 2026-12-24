@@ -105,6 +105,24 @@ public sealed class UndoServiceTests
         decision.Touched.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "405h must-fire: a row that says it is a record of a passed date and is not verified is not left out: it refuses the undo and is named")]
+    [InlineData("its type code was changed to say so")]
+    [InlineData("it has no seal")]
+    public async Task Undo_ARowThatOnlySaysItIsATaskMissedRecord_RefusesTheUndo(string how)
+    {
+        var other = Guid.Parse("40300000-0000-4000-8000-000000000204");
+        var row = Untouched(other, (CreateTaskHandler.TypeCodeColumn, how == "it has no seal" ? TaskMissedAction.TypeCode : "RENEWAL.NEXT"));
+        row[CreateTaskHandler.TypeCodeColumn] = TaskMissedAction.TypeCode;
+        if (how == "it has no seal")
+            row[EngineEventColumns.EngineSeal] = null;
+        _created.Add(Untouched(NextRenewal));
+        _created.Add(row);
+
+        var decision = await Service().DecideAsync(Completion, Right, CancellationToken.None);
+
+        decision.Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [other], UndoCodes.Touched));
+    }
+
     [Fact]
     public async Task Undo_RefusesWhenThatRenewalHasBeenEdited_AndNamesIt()
     {

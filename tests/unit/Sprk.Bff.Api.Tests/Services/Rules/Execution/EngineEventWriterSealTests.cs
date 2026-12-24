@@ -148,6 +148,28 @@ public sealed class EngineEventWriterSealTests
         store.Reason().Should().Be(EngineRowSeal.SealMismatch, "the change is not sealed by the write it stopped");
     }
 
+    [Theory(DisplayName = "405h must-fire: the write is bound to the version that was verified: a change right after the first read, before the write is sent, is a Conflict and nothing is written")]
+    [MemberData(nameof(SealingWrites))]
+    public async Task ARowChangedAfterItWasVerified_IsWrittenNothing(string write)
+    {
+        var store = new Store(write);
+        store.AfterFirstRead = row =>
+        {
+            row["sprk_memberkey"] = "changed";
+            row.RowVersion = "43";
+            row["versionnumber"] = 43L;
+        };
+        var before = store.Seal;
+
+        var result = await store.WriteAsync(write);
+
+        (result.Outcome, result.ReasonCode).Should().Be((EngineEventWriteOutcome.Conflict, "engine_write.row_changed"));
+        store.VersionsSent.Should().Equal("42");
+        store.Writes.Should().BeEmpty();
+        store.Seal.Should().Be(before);
+        store.Reason().Should().Be(EngineRowSeal.SealMismatch, "the change is not sealed");
+    }
+
     [Theory(DisplayName = "405h: a close, a group close, a miss and a close by Action write no seal and no sealed value, and the row still verifies")]
     [MemberData(nameof(OtherWrites))]
     public async Task AWriteOfNoSealedValue_LeavesTheSeal(string write)
@@ -234,6 +256,12 @@ public sealed class EngineEventWriterSealTests
 
         internal Action<Entity>? BeforeWrite { get; set; }
 
+        /// <summary>Runs once, when the row has been read for the first time and its answer is on its way.</summary>
+        internal Action<Entity>? AfterFirstRead { get; set; }
+
+        /// <summary>The row version each write was made conditional on.</summary>
+        internal List<string> VersionsSent { get; } = [];
+
         internal List<Dictionary<string, object>> Writes { get; } = [];
 
         internal string? Reason() => EngineRowSeal.Verify(Current, App).Reason;
@@ -286,7 +314,14 @@ public sealed class EngineEventWriterSealTests
             dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).Returns<QueryExpression, CancellationToken>((query, _) =>
             {
                 var id = query.Criteria.Conditions.SelectMany(c => c.Values).OfType<Guid>().Single();
-                return Task.FromResult(new EntityCollection(_rows.TryGetValue(id, out var row) ? [row.To(query.ColumnSet)] : []));
+                var answer = new EntityCollection(_rows.TryGetValue(id, out var row) ? [row.To(query.ColumnSet)] : []);
+                if (id == Row && AfterFirstRead is { } change)
+                {
+                    AfterFirstRead = null;
+                    change(Current);
+                }
+
+                return Task.FromResult(answer);
             });
             dataverse.Setup(d => d.RetrieveAsync("sprk_event", Action, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(new Entity("sprk_event", Action));
             dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync("sprk_event", Row, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
@@ -299,6 +334,7 @@ public sealed class EngineEventWriterSealTests
 
         private Task Apply(List<(Guid Id, Dictionary<string, object> Fields, long Version)> updates)
         {
+            VersionsSent.AddRange(updates.Select(u => u.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             BeforeWrite?.Invoke(Current);
             if (updates.Any(u => _rows[u.Id].RowVersion != u.Version.ToString(System.Globalization.CultureInfo.InvariantCulture)))
                 throw new DBConcurrencyException("changed");

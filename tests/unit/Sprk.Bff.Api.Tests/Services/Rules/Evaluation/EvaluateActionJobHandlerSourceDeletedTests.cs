@@ -1,5 +1,6 @@
 using System.ServiceModel;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
@@ -11,6 +12,8 @@ using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
@@ -182,6 +185,27 @@ public sealed class EvaluateActionJobHandlerSourceDeletedTests
     };
 
     public static TheoryData<string> UnreadableSources() => new(Unreadable.Keys);
+
+    [Theory(DisplayName = "405h must-fire: the inputs of a renewal plan are not read as \"different\" when the source Action cannot be read: that is a fault, and the run is tried again")]
+    [MemberData(nameof(UnreadableSources))]
+    public async Task TheInputsReader_ThrowsForASourceThatCannotBeRead(string why)
+    {
+        var rows = new RunRowsFake();
+        var rig = await EvaluationRig.CreateAsync();
+        rows.Rows[EvaluationRig.ActionId] = CompletionAction(rig);
+        rows.Versions[EvaluationRig.ActionId] = 1;
+        var reader = new RenewalInputsReader(rows.Service, new ServiceCollection().BuildServiceProvider(), TimeProvider.System, RenewalGuards.Switch(true),
+            NullLogger<RenewalInputsReader>.Instance);
+        var request = new PlanExecutionRequest(RunId, EvaluationRig.ActionId, Right, null, null!, "settings-1", "corr-1", null!, Caller: FactCaller.ForBackgroundRun());
+        Func<Task<Entity>> answer = () => Task.FromResult(new Entity("sprk_event", Source));
+        rows.Mock.Setup(e => e.RetrieveAsync("sprk_event", Source, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).Returns(() => answer());
+
+        (await reader.ReadAsync(request, CancellationToken.None)).Should().BeNull("a source Action that exists is an answer: the Action's right cannot be trusted");
+
+        answer = Unreadable[why];
+        await FluentActions.Awaiting(() => reader.ReadAsync(request, CancellationToken.None)).Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("Whether the Action's source Action exists cannot be read.");
+    }
 
     [Theory(DisplayName = "405h must-fire: a source Action that cannot be read is never taken for deleted: retried with nothing written; the last delivery leaves the review item; once it is read as deleted the Action is evaluated and the item is gone")]
     [MemberData(nameof(UnreadableSources))]
