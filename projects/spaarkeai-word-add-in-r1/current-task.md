@@ -6,19 +6,14 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 168 (no file names in Office save logs) and 169 (DESIGN ONLY: finish part of a Change in the background). Owner 2026-12-24: "1. Yes design it 2. Yes remove them" |
-| **Step** | 168: committed as dfc913ba79 on `task/wai-168-office-log-file-names`; new tests pass, and fail on the old code. Full suites and one review running. 169: design written; uac-r2 ruled (C first, B out, A with extra conditions, all in the note) |
-| **Status** | in progress |
-| **Next Action** | 168: PR #4608 open; review findings fixed; publish size unchanged (44.102 MB). Last commit fixes an unrelated test that failed once (CommitRecordCreateToolTests); when its new CI run is green, merge under the merge rule. Remaining file-name logs are tracked in #3465. 169: region looked up (only dev is far: Dataverse East US, server West US 2; Acme and Model 1 Prod are West US). Asked the owner: time one save and one Change on Acme? |
+| **Task** | 169 (DESIGN ONLY: finish part of a Change in the background). 168 is done |
+| **Step** | 169: design written, uac-r2 ruled, regions looked up (only dev is far from Dataverse) |
+| **Status** | waiting for the owner |
+| **Next Action** | Owner to answer: time one save and one Change on Acme? (recommended yes; first check that Acme's build has the speed fixes; it needs one test email and writes test records there). 168 merged as 5663dfd408; it goes live with the next dev build (Release coordinator, waiting for the owner's NDA test) |
 
 PR #4605 (shared UI library in the add-in build paths) is merged, 36e1782103. The dev add-ins are LIVE at master 95ed14b0dc since 2026-12-24 13:45Z (run 51597106896; Release coordinator: all 65 files match the build; rollback 6cca022eba). Not checked in Outlook or Word; the owner can check the Email tab after reopening the pane (.md attachment; remove a file during upload, then Send).
 
-### Files modified (168, committed, all in `C:\wt168`)
-- `src/server/api/Sprk.Bff.Api/`: `Services/Office/{OfficeStorageUploader,OfficeEmailEnricher,OfficeDocumentPersistence,OfficeService}.cs`, `Api/Office/OfficeEndpoints.cs`, `Workers/Office/UploadFinalizationWorker.cs`, `Services/Documents/ContentDedupDetector.cs`, `Services/Email/AttachmentFilterService.cs`: ids + extension instead of names.
-- Tests: new `tests/integration/regression/OfficeSaveLogsCarryNoFileNameTests.cs`, new `tests/Spaarke.ArchTests/OfficeLogFileNameGuardTests.cs`; `UploadFinalizationSameNameAttachmentsTests.World` gained a logger constructor.
-
 ### Critical Context
-168 scope: the Office save, its worker, the duplicate check and the attachment filter. The shared indexing and text-extraction steps after a save (`PostUploadIndexingEnqueuer`, `RagIndexingJobHandler`, `FileIndexingService`, `DocumentIntelligenceService`, `DocumentParserRouter`, ...) STILL log file names: tell the owner plainly and offer it as a follow-up.
 169: uac-r2's stated line: filing, owners, Access Permission and every removal stay before the answer; the rest in a durable ADR-004 job. Existing safety nets: share job and email-alignment job every 2 min, stamp job every 5 min; the thread filing sweep is registered DISABLED and dry-run, so the thread step has no automatic repair today.
 Local tests on this PC: check that no other session runs `Spaarke.ArchTests` before starting it (system monitor's request, owner OK; after about 30 minutes go ahead with 12 GB free). Run the BFF test project's two halves one after the other; hosts time out when the PC is busy. `Spaarke.Rules.Migration.Tests` fails in a CRLF checkout (stage-backfill.json); it passes with LF and in CI.
 
@@ -34,7 +29,7 @@ Local tests on this PC: check that no other session runs `Spaarke.ArchTests` bef
 
 ## Open owner questions (none answered yet)
 1. 169: may we time one save and one Change on Acme (test records there) before deciding on option A? (recommended yes)
-2. Look into moving the dev BFF closer to Dataverse? (78 ms floor per call; Dataverse region inferred, not confirmed)
+2. Look into moving the dev BFF closer to Dataverse? (dev Dataverse is East US, the server West US 2; Acme and Model 1 Prod are both West US)
 3. Save attachments that were not stored with a saved email on their own? (recommended yes)
 4. Write up the multi-record design (one document, one main record, link table to others) and the naming design (rules-based per customer, AI only suggests, own project)?
 5. Fix #4448 here (HTML email body missing on rebuild: AI suggestions cannot be approved)? (recommended yes)
