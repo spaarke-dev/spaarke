@@ -80,7 +80,9 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
     return m ? <Text className={s.error} role="alert">{m}</Text> : null;
   };
 
-  const submit = () =>
+  const nameMissing = values.name.trim().length === 0;
+  const submit = () => {
+    if (nameMissing) return;
     onSubmit({
       ...values,
       firmId: firm?.id.toLowerCase() ?? null,
@@ -88,6 +90,7 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
       externalContactId: external?.id.toLowerCase() ?? null,
       internalContactId: internal?.id.toLowerCase() ?? null,
     });
+  };
 
   return (
     <FormModal
@@ -96,7 +99,7 @@ export const ProcedureFormModal: React.FC<ProcedureFormModalProps> = ({
       onSubmit={submit}
       title={mode === 'create' ? 'New Procedure' : 'Edit Procedure'}
       submitLabel={mode === 'create' ? 'Create' : 'Save'}
-      submitDisabled={values.name.trim().length === 0}
+      submitDisabled={nameMissing}
       busy={busy}
     >
       <Field label="Name" required validationState={err('name') ? 'error' : 'none'} validationMessage={err('name')}>

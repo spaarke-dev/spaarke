@@ -55,6 +55,10 @@ describe('dialogRetryAction', () => {
 
 describe('Retry in each dialog', () => {
   const common = { open: true, version: version(), busy: false, notice: NOTICE, onClose: nothing };
+  const form = {
+    open: true, mode: 'edit' as const, initialNames: {}, busy: false, fieldErrors: [], notice: NOTICE, onClose: nothing,
+    lookups: { searchFirms: async () => [], searchContacts: async () => [], names: async () => ({}) },
+  };
 
   it('dates, publish and the Procedure form submit their own values', () => {
     const old = jest.fn();
@@ -71,8 +75,7 @@ describe('Retry in each dialog', () => {
     const save = jest.fn();
     renderToStaticMarkup(
       React.createElement(ProcedureFormModal, {
-        open: true, mode: 'create', initial: EMPTY_PROCEDURE_FORM, initialNames: {}, busy: false, fieldErrors: [], notice: NOTICE, onRetry: old,
-        lookups: { searchFirms: async () => [], searchContacts: async () => [], names: async () => ({}) }, onClose: nothing, onSubmit: save,
+        ...form, initial: { ...EMPTY_PROCEDURE_FORM, name: 'Guideline' }, onRetry: old, onSubmit: save,
       })
     );
     shownRetry()();
@@ -93,6 +96,15 @@ describe('Retry in each dialog', () => {
       })
     );
     expect(bar.mock.calls.map(c => c[0].onRetry)).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it('the Procedure form does not send a blank name', () => {
+    const save = jest.fn();
+    renderToStaticMarkup(
+      React.createElement(ProcedureFormModal, { ...form, initial: { ...EMPTY_PROCEDURE_FORM, name: ' ' }, onRetry: nothing, onSubmit: save })
+    );
+    shownRetry()();
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('publish does not go round its own checks', () => {
@@ -134,7 +146,25 @@ describe('a new file', () => {
   it('the page clears the message, the field errors and the row errors', () => {
     const code = fs.readFileSync(path.join(__dirname, '../components/ProcedureDetailView.tsx'), 'utf8');
     expect(code.match(/onFileChosen=\{clearDialogAnswer\}/g)).toHaveLength(2);
-    expect(code).toMatch(/const clearDialogAnswer = \(\) => \{\s*setDialogNotice\(null\);\s*setFieldErrors\(\[\]\);\s*setRowErrors\(\[\]\);\s*\};/);
+    expect(code).toMatch(/const clearDialogAnswer = \(\) => \{\s*dialogRetryRef\.current = null;\s*setDialogNotice\(null\);\s*setFieldErrors\(\[\]\);\s*setRowErrors\(\[\]\);\s*\};/);
+  });
+});
+
+describe('the page and its dialogs keep separate retries', () => {
+  const code = fs.readFileSync(path.join(__dirname, '../components/ProcedureDetailView.tsx'), 'utf8');
+
+  it('a failure shown in a dialog never becomes the Retry of a page notice', () => {
+    expect(code).toMatch(/!decision\.readOnly\) \{\s*dialogRetryRef\.current = action;\s*setDialogNotice\(shown\);/);
+    expect(code).toMatch(/closeDialog\(\);\s*retryRef\.current = action;\s*setNotice\(shown\);/);
+    expect(code).toMatch(/const dialogRetry = dialogRetryRef\.current \? \(\) => dialogRetryRef\.current\?\.\(\) : undefined;/);
+  });
+
+  it('the page offers no Retry while a write runs', () => {
+    expect(code).toMatch(/onRetry=\{!busy && retryRef\.current \?/);
+  });
+
+  it('the publish message is told the type of the Procedure', () => {
+    expect(code).toContain('publishResultNotice(result.value, after, viewRef.current?.type)');
   });
 });
 
