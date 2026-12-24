@@ -1,0 +1,58 @@
+{
+  "schema_version": "0.1.0",
+  "reader_version": "0.1.1",
+  "offset_unit": "codepoint",
+  "source": {
+    "format": "text-markup",
+    "sha256": "3e8f350e5aaaf41ee9cd724de17e84f597d6204ac00a11d6c1f4422a103374d9",
+    "bytes": 52
+  },
+  "paragraphs": [
+    {
+      "index": 0,
+      "original_index": 0,
+      "accepted_index": 0,
+      "clause": "1",
+      "accepted_clause": "1",
+      "mark": null,
+      "original": "1. Term 1.1 The term is  years [-and a bit.",
+      "accepted": "1. Term 1.1 The term is five years [-and a bit."
+    }
+  ],
+  "changes": [
+    {
+      "id": "c1",
+      "kind": "insert",
+      "format_only": false,
+      "anchor": {
+        "paragraph": 0,
+        "clause": "1",
+        "accepted_clause": "1",
+        "original": {
+          "start": 24,
+          "end": 24
+        },
+        "accepted": {
+          "start": 24,
+          "end": 28
+        }
+      },
+      "to": null,
+      "topics": [],
+      "old_text": null,
+      "new_text": "five",
+      "author": null,
+      "date": null,
+      "formatting": null,
+      "comments": []
+    }
+  ],
+  "comments": [],
+  "warnings": [
+    {
+      "code": "unmatched-markup",
+      "paragraph": 0,
+      "message": "a markup bracket with no partner in its paragraph is kept as literal text"
+    }
+  ]
+}

@@ -4,8 +4,12 @@
 # Regenerate (Python 3.11, universal markers so the Linux image and a Windows dev venv both resolve):
 #   uv pip compile requirements.in --universal --python-version 3.11 --generate-hashes -o requirements.txt
 #
-# The engines (src/accelerators/core/engines/) need lxml only, exactly as the accelerator ships them.
+# The engines (src/accelerators/core/engines/) need lxml only, exactly as the accelerator ships them, except
+# render_word_playbook.py (export-playbook), which also needs python-docx (below).
 lxml
+# Needed only by render_word_playbook.py (the export-playbook operation); imported only in that child process, never by
+# the entrypoint package (tests/test_new_operations.py scans for it).
+python-docx
 # Entrypoint layer only (owner decision 2026-11-25, spec FR-01): managed-identity auth, peek-lock with
 # lock renewal, explicit dead-lettering, conditional blob writes, and the Azure Monitor OpenTelemetry
 # distro (the same pipeline as the BFF's UseAzureMonitor()). Nothing else is added.
