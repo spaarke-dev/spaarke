@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Runtime.CompilerServices;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -31,12 +32,26 @@ public sealed class EngineEventCreatorClaimHolderTests
         {
             [EngineEventColumns.RunId] = Guid.NewGuid().ToString("D"),
             [EngineEventColumns.Source] = new OptionSetValue(source),
+            [EngineEventColumns.IntentKey] = Key,
+            [EngineEventColumns.RuleKey] = "US-TM-RENEWAL",
+            [EngineEventColumns.RuleVersion] = "3",
+            [EngineEventColumns.ReleaseId] = "docketing/us/2027.Q1.1",
+            [EngineEventColumns.ContentHash] = "sha256:" + new string('a', 64),
             [RunRecorder.CreatedByColumn] = new EntityReference("systemuser", creator),
             [RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", modifier),
         };
         if (onBehalfOf is { } person)
             row[RunRecorder.CreatedOnBehalfByColumn] = new EntityReference("systemuser", person);
-        return row;
+        return row.Sealed();
+    }
+
+    private static EngineEventCreator Creator(Entity row, Guid app)
+    {
+        var dataverse = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(app);
+        dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ReturnsAsync(new EntityCollection([row]));
+        return new EngineEventCreator((RecordCreationService)RuntimeHelpers.GetUninitializedObject(typeof(RecordCreationService)), // never called
+            dataverse.Object, NullLogger<EngineEventCreator>.Instance);
     }
 
     private static async Task<(EngineClaimHolder? Holder, QueryExpression? Query)> FindAsync(Entity? row, Guid app, Exception? fault = null)
@@ -87,7 +102,7 @@ public sealed class EngineEventCreatorClaimHolderTests
         {
             var row = Holder(creator, creator);
             row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, right);
-            return row;
+            return row.Sealed();
         }
 
         var (holder, query) = await FindAsync(About(App), App);
@@ -133,6 +148,26 @@ public sealed class EngineEventCreatorClaimHolderTests
         var holder = (await FindAsync(row, app)).Holder!;
         holder.Verified.Should().BeFalse();
         holder.Resumable.Should().BeFalse();
+    }
+
+    [Theory(DisplayName = "405h must-fire: a holder whose stamps do not match its seal, or that has none, is not verified, not resumable and names no right; its claim is not released")]
+    [InlineData("changed")]
+    [InlineData("no seal")]
+    public async Task AHolderThatDoesNotMatchItsSeal_IsNotVerified(string how)
+    {
+        var row = Holder(App, App);
+        row[EngineEventColumns.EngineRight] = new EntityReference(EngineEventColumns.EngineRightTable, Guid.NewGuid());
+        if (how == "no seal")
+            row.Attributes.Remove(EngineEventColumns.EngineSeal);
+
+        var (holder, query) = await FindAsync(row, App);
+
+        (holder!.Verified, holder.Resumable, holder.RightId).Should().Be((false, false, null));
+        query!.ColumnSet.Columns.Should().Contain(EngineRowSeal.ReadColumns);
+
+        // The run that wrote the row cannot release it either: no delete is asked of the strict store.
+        var run = Guid.Parse(row.GetAttributeValue<string>(EngineEventColumns.RunId));
+        (await Creator(row, App).ReleaseClaimAsync(new EngineRunRoute(EngineRunKind.Evaluation, run), row.Id, Key, CancellationToken.None)).Should().BeFalse();
     }
 
     [Fact(DisplayName = "405a ruling on modifiedby: run rows keep the full check (RunRecorder.IntegrityOf is unchanged: a person's edit is ForeignModified)")]

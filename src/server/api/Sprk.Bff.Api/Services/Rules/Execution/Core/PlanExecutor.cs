@@ -28,6 +28,18 @@ internal static class RulesExecutionEvents
 
     /// <summary>Warning (counted; task 405n): a row names a renewal period's Task and is not the engine's own; the Task was created. Ids only.</summary>
     public static readonly EventId PeriodTaskLookalike = new(50533, nameof(PeriodTaskLookalike));
+
+    /// <summary>
+    /// Task 405h: an engine row whose seal is missing or different, or which is not the engine's own, was refused where its stamps are relied on
+    /// (<see cref="ExecutorCodes.SealRefused"/>; the row's id and the reason only, never a stamp or a seal).
+    /// </summary>
+    public static readonly EventId EngineSealRefused = new(50534, nameof(EngineSealRefused));
+
+    /// <summary>
+    /// Information (counted; task 405h): a renewal period's completion Action was evaluated although its source Action was deleted
+    /// (<see cref="SourceDeletedAction"/>). Ids only.
+    /// </summary>
+    public static readonly EventId SourceActionDeleted = new(50535, nameof(SourceActionDeleted));
 }
 
 /// <summary>The stable codes of the executor (ADR-015). Each fits <c>sprk_processingjob.sprk_errorcode</c> (50 characters).</summary>
@@ -87,6 +99,11 @@ internal static class ExecutorCodes
     internal const string PeriodOpenSideKept = "rules.exec.period_open_side_kept";
 
     /// <summary>
+    /// Task 405h: the row is not verified (<see cref="EngineRowSeal.Verify"/>), so nothing is done with it. The log carries the reason.
+    /// </summary>
+    internal const string SealRefused = "rules.exec.seal_refused";
+
+    /// <summary>
     /// Task 405n (G4): the renewal parts of the plan were made from other inputs than the ones of now (a fact, the Action or the release in force), or the
     /// run recorded none. Nothing of the period is written; every other intent runs. What to do: usually nothing. The change starts an evaluation of its own, or
     /// the daily check finds the period; look at the right only when the period still has no Task after that.
@@ -113,8 +130,9 @@ internal static class ExecutorCodes
     internal const string PeriodOutcomeUnknown = "rules.exec.period_outcome_unknown";
 
     /// <summary>
-    /// Task 405n (uac-r2 2026-12-23): the engine has a Task of this right and type that names this member, and its link to the source Action is empty, so nobody
-    /// can say whether it is the period's Task: no second one is created, and its id is in the outcome. What to do: open that Task. If it is the period's,
+    /// Tasks 405n and 405h (uac-r2 2026-12-23): this application created a Task of this right for this member, and it is not verified
+    /// (<see cref="EngineRowSeal.Verify"/>) or its link to the source Action is empty, so nobody can say whether it is the period's Task: no second one is
+    /// created, and its id is in the outcome. What to do: open that Task. If it is the period's,
     /// nothing more is needed; if it is not, remove it, and the next evaluation creates the period's Task.
     /// </summary>
     internal const string PeriodTaskUnproven = "rules.exec.period_task_unproven";
@@ -159,6 +177,7 @@ internal static class ExecutorCodes
     [
         HandlerNotAvailable, UnknownKind, ClaimFault, HandlerFault, CompensationFault, ClaimRefused, ClaimHolderUnverified, ClosedRecordHeld,
         AlternativeMissing, PeriodNotConfirmed, PeriodHeldBySwitch, PeriodSettled, PeriodAbandoned, PeriodOpenSideKept,
+        SealRefused,
         PeriodStandingAbandoned, PeriodRowUntrusted, PeriodOutcomeUnknown, PeriodTaskUnproven,
         RenewalSuperseded, RenewalInputsNotComparable, RenewalFactNotCounted, NeighbourOutcomeUnknown, PeriodTaskExists, PeriodTaskLookalike, PeriodTasksUnread, RenewalLeaseUnavailable, RenewalInputsUnavailable,
     ];
@@ -744,7 +763,7 @@ internal sealed class PlanExecutor : IPlanExecutor
         if (found.UnprovenId is not null)
         {
             _logger.LogWarning(
-                "[RULES-EXEC] run {RunId}: intent {IntentId}: Task {EventId} names the same member and has no source Action to prove it ({Code}); nothing created.",
+                "[RULES-EXEC] run {RunId}: intent {IntentId}: Task {EventId} is of the same member and cannot be confirmed as the period's ({Code}); nothing created.",
                 request.RunId, task.IntentId, found.UnprovenId, ExecutorCodes.PeriodTaskUnproven);
             return (null, null, found);
         }

@@ -30,6 +30,7 @@ using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Api.Events;
 using Sprk.Bff.Api.Tests.Services.Rules.Closures;
 using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Auth.Rules;
@@ -535,6 +536,7 @@ public sealed class ClosureAuthTests : IAsyncLifetime
     {
         var other = Guid.Parse("40900000-0000-4000-8000-0000000000f8");
         _rig.Rows[E1][EngineEventColumns.EngineRight] = new Microsoft.Xrm.Sdk.EntityReference(EngineEventColumns.EngineRightTable, other);
+        _rig.Rows[E1].Sealed();
         Probe.Grant(E2, AccessRights.Read | AccessRights.Write);
 
         (await CloseAsync(E1)).StatusCode.Should().Be(HttpStatusCode.NotFound, "no Read on the Task");

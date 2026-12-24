@@ -32,7 +32,7 @@ internal static class ClaimOnlyRow
         "sprk_description",
     ];
 
-    /// <summary>The columns <see cref="Is"/> reads, besides the engine stamps <see cref="EngineEventColumns.IsEngineStamped"/> reads.</summary>
+    /// <summary>The columns <see cref="Is"/> reads, besides the ones the check reads (<see cref="EngineRowSeal.ReadColumns"/>).</summary>
     internal static readonly IReadOnlyList<string> ReadColumns =
         [CreateTaskHandler.NameColumn, EngineEventColumns.ConfirmationState, .. AbsentColumns];
 
@@ -58,14 +58,13 @@ internal static class ClaimOnlyRow
         };
     }
 
-    /// <summary>Whether a stored row has the claim-only shape (see the class remarks). Says nothing about whether it was touched.</summary>
-    internal static bool Is(Entity row)
+    /// <summary>Whether a verified row has the claim-only shape (see the class remarks). Says nothing about whether it was touched.</summary>
+    internal static bool Is(VerifiedEngineRow verified)
     {
-        ArgumentNullException.ThrowIfNull(row);
-        return EngineEventColumns.IsEngineStamped(row)
-               && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value == (int)EngineConfirmationState.AutoCreated
-               && row.GetAttributeValue<string>(EngineEventColumns.RuleKey) is { Length: > 0 } ruleKey
-               && string.Equals(row.GetAttributeValue<string>(CreateTaskHandler.NameColumn), NameOf(ruleKey), StringComparison.Ordinal)
+        ArgumentNullException.ThrowIfNull(verified);
+        var row = verified.Row;
+        return row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value == (int)EngineConfirmationState.AutoCreated
+               && string.Equals(row.GetAttributeValue<string>(CreateTaskHandler.NameColumn), NameOf(verified.RuleKey), StringComparison.Ordinal)
                && AbsentColumns.All(column => !Carries(row, column));
     }
 

@@ -1,6 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Rules.Model;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
 
@@ -42,7 +43,7 @@ internal static class EventOutcomeTestData
         return loaded.Value ?? throw new InvalidOperationException("The test catalog did not load: " + string.Join("; ", loaded.Diagnostics.Select(d => d.ToString())));
     }
 
-    /// <summary>A stored engine row (origin Engine and the four required stamps), with the given columns.</summary>
+    /// <summary>A stored engine row (origin Engine and the four required stamps) with the given columns, sealed as the engine's create seals it (task 405h).</summary>
     internal static Entity EngineRow(Guid id, params (string Column, object? Value)[] columns)
     {
         var row = new Entity(EngineEventColumns.Table, id)
@@ -55,6 +56,6 @@ internal static class EventOutcomeTestData
         };
         foreach (var (column, value) in columns)
             row[column] = value;
-        return row;
+        return row.Sealed();
     }
 }

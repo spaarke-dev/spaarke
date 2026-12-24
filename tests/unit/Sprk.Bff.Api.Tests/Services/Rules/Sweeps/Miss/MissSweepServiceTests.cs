@@ -8,6 +8,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Sweeps.Miss;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Sweeps.Miss;
@@ -117,6 +118,7 @@ public sealed class MissSweepServiceTests
     {
         var due = _world.AddTask(Yesterday, member: "period:4/due");
         due[EngineEventColumns.MemberKey] = "period:4/do-not-pay";
+        due.Sealed();
 
         var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
 
@@ -182,7 +184,9 @@ public sealed class MissSweepServiceTests
             task[EngineEventColumns.ConfirmationState] = new Microsoft.Xrm.Sdk.OptionSetValue((int)EngineConfirmationState.Pending);
         var kept = _world.AddTask(Yesterday);
         kept[EngineEventColumns.ConfirmationState] = new Microsoft.Xrm.Sdk.OptionSetValue((int)EngineConfirmationState.Confirmed);
-        _world.AddTask(Yesterday).Attributes.Remove(EngineEventColumns.MemberKey);
+        var unnamed = _world.AddTask(Yesterday);
+        unnamed.Attributes.Remove(EngineEventColumns.MemberKey);
+        unnamed.Sealed();
 
         var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
 

@@ -92,7 +92,7 @@ internal readonly record struct RenewalInputsNow(
 /// <para><b>Two questions, two answers.</b> Whether the inputs are the same, and whether the planner is. A run that has begun is finished on its own plan
 /// (#4382), so a write asks only about the inputs, and the run says when another planner made the plan (<c>RunDiagnostics</c>). A run that has not begun
 /// is planned again, whatever both answers are. Equal inputs under another planner are never "the same plan".</para>
-/// <para><b>Reads.</b> As the application, like the evaluation: the Action as the job trusts it (<c>EvaluateActionJobHandler.ActionRightOfAsync</c>), the
+/// <para><b>Reads.</b> As the application, like the evaluation: the Action as the job trusts it (<c>EvaluateActionJobHandler.ActionRightInRunAsync</c>), the
 /// release in force, the facts through <see cref="IFactResolver"/> (as the background run the request names, never as a caller of its own), and the right's renewal rows, active and inactive
 /// (<see cref="IpRenewalRowReader.ReadRightAsync"/>). The fact source and the rule store are resolved when a renewal part is met, so nothing else needs them.</para>
 /// <para><b>The Action</b> is compared beside the fingerprint: the daily check computes the same fingerprint for a right with no Action.</para>
@@ -193,11 +193,17 @@ internal class RenewalInputsReader
     protected virtual async Task<RenewalInputsRead?> ReadAsAsync(PlanExecutionRequest request, FactCaller caller, CancellationToken ct)
     {
         if (await EvaluateActionJobHandler.ReadActionAsync(_entities, request.ActionEventId, ct).ConfigureAwait(false) is not { } action
-            || action.TypeCode is not { } typeCode || action.BaseDate is not { } baseDate
-            || (await EvaluateActionJobHandler.ActionRightOfAsync(_entities, action.Row, ct).ConfigureAwait(false)).RightId is not { } actionRight)
+            || action.TypeCode is not { } typeCode || action.BaseDate is not { } baseDate)
         {
             return null;
         }
+
+        // Task 405h: the Action as its own run takes it, a completion Action whose source Action was deleted included.
+        var right = await EvaluateActionJobHandler.ActionRightInRunAsync(_entities, action.Row, request.RightId, ct).ConfigureAwait(false);
+        if (right.SourceDeleted?.Reason == Execution.SourceDeletedAction.Unreadable)
+            throw new InvalidOperationException("Whether the Action's source Action exists cannot be read.");
+        if (right.Right.RightId is not { } actionRight)
+            return null;
 
         var applied = await _services.GetRequiredService<RuleStore>().ReadAppliedReleaseAsync(ct).ConfigureAwait(false);
         if (applied.State != AppliedReleaseState.Found || applied.Release?.ContentHash is not { } hash)

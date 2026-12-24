@@ -270,6 +270,7 @@ public static partial class ProblemDetailsHelper
         // rules-engine task 408b: the engine-event lock is not about an owner either.
         Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.LockedReasonCode => "Event right and type are fixed",
         Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.CheckUnavailable => "Event lock check unavailable",
+        Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.BaseDateReasonCode => "Event base date is fixed",
         // rules-engine task 405b: nor is the renewal-task check.
         Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteCode =>
             Sprk.Bff.Api.Services.Rules.Execution.RenewalTaskCloseGuard.UseClosureRouteTitle,

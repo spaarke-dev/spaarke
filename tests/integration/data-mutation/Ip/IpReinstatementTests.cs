@@ -80,6 +80,9 @@ public sealed partial class IpReinstatementTests
     private readonly Dictionary<Guid, Guid> _bffUsers = new() { [Guid.NewGuid()] = App, [Guid.NewGuid()] = Guid.NewGuid() };
     private int _confirmedRaises;
 
+    /// <summary>The raiser of the right's creating Action; none unless a test wires one (<see cref="RaiserOver"/>).</summary>
+    private IpCreatingActionRaiser? _raiser;
+
     /// <summary>The BFF's application ids are configured, and the environment has no user for either.</summary>
     private bool _bffUsersAreAbsent;
 
@@ -116,27 +119,8 @@ public sealed partial class IpReinstatementTests
         _h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((RecordOwnershipContext c, CancellationToken _) =>
                 RecordOwnerResolution.Owned(Guid.NewGuid()) with { CreatedByPerson = c.RequestedBy?.SystemUserId });
-        _h.Rows[("sprk_ipright", RightId)] = new Entity("sprk_ipright", RightId)
-        {
-            ["sprk_familyid"] = new EntityReference("sprk_ipfamily", Family),
-            ["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", Family),
-        };
-        var catalog = new Dictionary<string, Guid>(RecordTypeCatalogStub.SpaarkeDev1, StringComparer.Ordinal)
-        {
-            ["sprk_ipfamily"] = Guid.NewGuid(),
-            ["sprk_ipright"] = Guid.NewGuid(),
-        };
-        var coreAncestors = new CoreAncestorResolver(
-            _h.Entities.Object,
-            (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
-                CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute)
-                    .Concat(CoreAncestorResolver.IntermediateRootColumns.Values.SelectMany(c => c.Select(x => x.Column))),
-                StringComparer.OrdinalIgnoreCase)),
-            NullLogger<CoreAncestorResolver>.Instance);
-        _writer = new DecisionRecordWriter(
-            new OntologyWriterDataverseClient(() => _h.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
-            _h.Ownership.Object, coreAncestors, _h.Entities.Object, new RecordTypeCatalogStub(catalog),
-            new FakeTimeProvider(Now), _h.Log, new GateSharingWorld().Sharing);
+        FiledUnder(_h, RightId, Family);
+        _writer = WriterOver(_h);
         TransactionsCommit();
 
         _appOnly.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
@@ -155,6 +139,35 @@ public sealed partial class IpReinstatementTests
     }
 
     // ── The world ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The right as the writer reads it: filed under <paramref name="family"/>.</summary>
+    internal static void FiledUnder(DecisionRecordWriterTests.Harness harness, Guid right, Guid family) =>
+        harness.Rows[("sprk_ipright", right)] = new Entity("sprk_ipright", right)
+        {
+            ["sprk_familyid"] = new EntityReference("sprk_ipfamily", family),
+            ["sprk_regardingipfamily"] = new EntityReference("sprk_ipfamily", family),
+        };
+
+    /// <summary>The real writer over the harness's doubles, with a record-type catalog that has the two IP tables.</summary>
+    internal static DecisionRecordWriter WriterOver(DecisionRecordWriterTests.Harness harness)
+    {
+        var catalog = new Dictionary<string, Guid>(RecordTypeCatalogStub.SpaarkeDev1, StringComparer.Ordinal)
+        {
+            ["sprk_ipfamily"] = Guid.NewGuid(),
+            ["sprk_ipright"] = Guid.NewGuid(),
+        };
+        var coreAncestors = new CoreAncestorResolver(
+            harness.Entities.Object,
+            (_, _) => Task.FromResult<IReadOnlySet<string>>(new HashSet<string>(
+                CoreAncestorResolver.CoreAncestorLookups.Select(l => l.LookupAttribute)
+                    .Concat(CoreAncestorResolver.IntermediateRootColumns.Values.SelectMany(c => c.Select(x => x.Column))),
+                StringComparer.OrdinalIgnoreCase)),
+            NullLogger<CoreAncestorResolver>.Instance);
+        return new DecisionRecordWriter(
+            new OntologyWriterDataverseClient(() => harness.Org.Object, NullLogger<OntologyWriterDataverseClient>.Instance),
+            harness.Ownership.Object, coreAncestors, harness.Entities.Object, new RecordTypeCatalogStub(catalog),
+            new FakeTimeProvider(Now), harness.Log, new GateSharingWorld().Sharing);
+    }
 
     private static readonly DateTimeOffset Now = new(2026, 12, 9, 10, 0, 0, TimeSpan.Zero);
 
@@ -291,9 +304,9 @@ public sealed partial class IpReinstatementTests
         return body;
     }
 
-    private Task<IResult> Reinstate(Dictionary<string, object?>? body = null, bool wired = true) =>
+    private Task<IResult> Reinstate(Dictionary<string, object?>? body = null, bool wired = true, CancellationToken ct = default) =>
         IpStageChange.ReinstateAsync(RightId, JsonSerializer.SerializeToElement(body ?? Body()), _caller, _appOnly.Object,
-            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-064", CancellationToken.None,
+            new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-064", ct,
             new FakeTimeProvider(Now), wired ? _writer : null, Confirmed, () => _gateway.Object,
             _bffUsers.Keys.ToHashSet());
 
@@ -301,7 +314,7 @@ public sealed partial class IpReinstatementTests
         () =>
         {
             _confirmedRaises++;
-            return null;
+            return _raiser;
         },
         "caller-token");
 
@@ -312,7 +325,7 @@ public sealed partial class IpReinstatementTests
     private Task<IResult> ChangeStage(Guid stage, Guid? closedReason = null) =>
         IpStageChange.ApplyAsync(RightId,
             JsonSerializer.SerializeToElement(new { sprk_stageid = stage.ToString("D"), sprk_closedreasonid = closedReason?.ToString("D") }),
-            _caller, _appOnly.Object, new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), NullLogger.Instance, "trace-064",
+            _caller, _appOnly.Object, new IpBaseDateChange.WriteAccess(_probe.Object, "caller-token"), _log, "trace-064",
             CancellationToken.None, new FakeTimeProvider(Now), _writer, Confirmed);
 
     private static ProblemHttpResult Problem(IResult result, int status, string code)
@@ -376,6 +389,29 @@ public sealed partial class IpReinstatementTests
     {
         Problem(await Preview(date), StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid);
         _caller.Reads.Should().BeEmpty();
+    }
+
+    /// <summary>At 10:00 UTC on 9 December it is already the 10th in UTC+14, and nowhere the 11th.</summary>
+    [Theory]
+    [InlineData("2026-12-10", true)]
+    [InlineData("2026-12-11", false)]
+    public async Task ADateThatIsTodayOnlyInTheEarliestTimeZone_IsAccepted_AndTheDayAfterItIsNot(string date, bool accepted)
+    {
+        Renewal(5);
+        var paid = Body(("feeDate", date));
+        var decided = Body(("reinstatedOn", date));
+
+        if (accepted)
+        {
+            (await Preview(date)).Should().BeOfType<Ok<IpStageChange.ReinstatementPreview>>();
+            Done(await Reinstate(Body(("reinstatedOn", date), ("feeDate", date))));
+            return;
+        }
+
+        Problem(await Preview(date), StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid);
+        Problem(await Reinstate(paid), StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid);
+        Problem(await Reinstate(decided), StatusCodes.Status400BadRequest, IpErrorCodes.ReinstatementInvalid);
+        NothingWrittenOrRaised();
     }
 
     [Theory]
@@ -861,6 +897,87 @@ public sealed partial class IpReinstatementTests
     }
 
     [Fact]
+    public async Task ACallerWhoDisconnectsDuringTheTransaction_StopsNothingThatFollowsIt()
+    {
+        Renewal(5);
+        using var request = new CancellationTokenSource();
+        var secureTeam = Guid.NewGuid();
+        _h.Ownership.Setup(r => r.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RecordOwnerResolution.Owned(secureTeam) with { IsSecureOwner = true });
+        // Dataverse commits, the caller goes away, and the call answers as the SDK does for the token it was given.
+        _h.Org.Setup(o => o.ExecuteAsync(It.IsAny<ExecuteTransactionRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((OrganizationRequest sent, CancellationToken token) =>
+            {
+                _transactions.Add((ExecuteTransactionRequest)sent);
+                Committed((ExecuteTransactionRequest)sent);
+                request.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult<OrganizationResponse>(new ExecuteTransactionResponse());
+            });
+        var ownerReadBack = 0;
+        _h.Org.Setup(o => o.RetrieveAsync("sprk_decisionrecord", It.IsAny<Guid>(), It.IsAny<ColumnSet>(), It.IsAny<CancellationToken>()))
+            .Returns((string table, Guid id, ColumnSet _, CancellationToken token) =>
+            {
+                token.ThrowIfCancellationRequested();
+                ownerReadBack++;
+                return Task.FromResult(new Entity(table, id) { ["owningteam"] = new EntityReference("team", secureTeam) });
+            });
+
+        Done(await Reinstate(ct: request.Token));
+
+        request.IsCancellationRequested.Should().BeTrue();
+        _transactions.Should().ContainSingle();
+        var record = _records.Should().ContainSingle().Subject;
+        ownerReadBack.Should().Be(1, "a secure record's owner is read back after the transaction");
+        _raises.Should().Equal((record.Id, RightId, ActingUser));
+        _confirmedRaises.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task TheCreatingActionsRaise_GetsTheActingUser()
+    {
+        Renewal(5);
+        var raised = new List<(Guid Right, IpCreatingTrigger Trigger, Guid Person)>();
+        _raiser = RaiserOver(raised);
+
+        Done(await Reinstate());
+
+        raised.Should().Equal((RightId, IpCreatingTrigger.Confirmed, ActingUser));
+    }
+
+    /// <summary>The real raiser over the application's Dataverse: the right, its filing type's code, and no Action yet.</summary>
+    private IpCreatingActionRaiser RaiserOver(List<(Guid Right, IpCreatingTrigger Trigger, Guid Person)> raised)
+    {
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        entities.Setup(e => e.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
+        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) => query.EntityName switch
+            {
+                "sprk_ipright" => new EntityCollection(
+                [
+                    new Entity("sprk_ipright", RightId)
+                    {
+                        ["sprk_familyid"] = new EntityReference("sprk_ipfamily", Family),
+                        ["sprk_filingtypeid"] = new EntityReference("sprk_ipfilingtype_ref", FilingType),
+                        ["sprk_filingdate"] = Date("2020-03-01"),
+                    },
+                ]),
+                "sprk_ipfilingtype_ref" => new EntityCollection(
+                    [new Entity("sprk_ipfilingtype_ref", FilingType) { ["sprk_creatingactioncode"] = IpCreatingActionRaiser.FilingCode }]),
+                _ => new EntityCollection(),
+            });
+        entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ReturnsAsync((Entity row, CancellationToken _) => row.Id);
+        _probe.Setup(p => p.GetCallerRightsAsync("caller-token", "sprk_iprights", RightId, It.IsAny<CancellationToken>())).ReturnsAsync(AccessRights.AppendTo);
+        _gateway.Setup(g => g.RaiseCreatingActionAsync(
+                It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid?>(), It.IsAny<IpCreatingTrigger>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback<Guid, Guid, Guid?, IpCreatingTrigger, Guid, CancellationToken>((_, right, _, trigger, person, _) => raised.Add((right, trigger, person)))
+            .ReturnsAsync(IpRaiseOutcome.NoEngine);
+        return new IpCreatingActionRaiser(entities.Object, _probe.Object,
+            new IpCreatingActionWriter(entities.Object, new RecordOwnershipResolverDouble(), NullLogger<IpCreatingActionWriter>.Instance),
+            _gateway.Object, NullLogger<IpCreatingActionRaiser>.Instance);
+    }
+
+    [Fact]
     public async Task ARaiseThatFails_NeverChangesTheAnswer()
     {
         Renewal(5);
@@ -906,6 +1023,28 @@ public sealed partial class IpReinstatementTests
 
         _transactions.Should().ContainSingle();
         NoOtherWriteOrRaise();
+        _log.Messages.Should().ContainSingle(m => m.Contains(ClosedAgain));
+    }
+
+    private const string ClosedAgain = "the right is closed again";
+
+    /// <summary>The first try commits between the repeat's read of the right and its read of the record: Closed is what the right was before.</summary>
+    [Fact]
+    public async Task ARepeatThatReadTheRight_BeforeTheFirstTryCommitted_IsSuccess_WritesNothing_AndRaisesBoth()
+    {
+        Renewal(5);
+        Done(await Reinstate());
+        _raises.Clear();
+        _confirmedRaises = 0;
+        _log.Entries.Clear();
+        StoreRight(ClosedStage, Closed, Lapsed, version: 7);
+
+        Done(await Reinstate());
+
+        _transactions.Should().ContainSingle("the repeat writes nothing");
+        _raises.Should().Equal((_records.Single().Id, RightId, ActingUser));
+        _confirmedRaises.Should().Be(1);
+        _log.Messages.Should().NotContain(m => m.Contains(ClosedAgain));
     }
 
     public static TheoryData<string, string> OtherAnswers() => new()
@@ -1193,6 +1332,70 @@ public sealed partial class IpReinstatementTests
             NothingWrittenOrRaised();
         }
     }
+
+    private const string Corrected = "closed reason corrected";
+
+    /// <summary>NOT_FILED is the application's own write; ABANDONED is recorded, in the writer's transaction.</summary>
+    [Theory]
+    [InlineData("NOT_FILED", false)]
+    [InlineData("ABANDONED", true)]
+    public async Task ACorrectedLapsedReason_IsLoggedOnce_WithBothCodesAndThePerson(string after, bool recorded)
+    {
+        Renewal(5, IpFactCodes.OutcomePaid);
+
+        Done(await ChangeStage(ClosedStage, recorded ? Abandoned : NotFiled));
+
+        (_transactions.Count, _routineWrites.Count).Should().Be(recorded ? (1, 0) : (0, 1));
+        _log.Entries.Where(e => e.Message.Contains(Corrected)).Should().Equal((Microsoft.Extensions.Logging.LogLevel.Information,
+            $"[IP-STAGE-CHANGE] {RightId:D}: closed reason corrected from LAPSED to {after} by {ActingUser:D} (traceId=trace-064)"));
+    }
+
+    [Theory]
+    [InlineData("the application's write fails")]
+    [InlineData("the application's write meets another version")]
+    [InlineData("the recorded write fails")]
+    [InlineData("the recorded write meets another version")]
+    [InlineData("the history shows a lapse")]
+    [InlineData("the history cannot be read")]
+    [InlineData("the lapsed reason again")]
+    [InlineData("a right closed for another reason, corrected")]
+    [InlineData("a right closed for another reason, reopened")]
+    [InlineData("an active right, closed")]
+    public async Task NoCorrectionIsLogged_WhenNothingWasWritten_OrForAnotherChange(string change)
+    {
+        if (change == "the history shows a lapse")
+            Renewal(5, pipeline: IpRenewalDecisionRules.PipelineLapsed);
+        switch (change)
+        {
+            case "the application's write fails": RoutineWriteFaults(new TimeoutException("scripted")); break;
+            case "the application's write meets another version": RoutineWriteFaults(new System.Data.DBConcurrencyException("scripted")); break;
+            case "the recorded write fails": TransactionFaults(Generic); break;
+            case "the recorded write meets another version": TransactionFaults(VersionMismatch); break;
+            case "the history cannot be read": _faultedTable = "sprk_iprenewal"; break;
+            case "a right closed for another reason, corrected":
+            case "a right closed for another reason, reopened": StoreRight(ClosedStage, Closed, Abandoned, version: 7); break;
+            case "an active right, closed": StoreRight(Granted, Active, null, version: 7); break;
+        }
+
+        var result = await (change switch
+        {
+            "the recorded write fails" or "the recorded write meets another version" => ChangeStage(ClosedStage, Abandoned),
+            "the lapsed reason again" => ChangeStage(ClosedStage, Lapsed),
+            "a right closed for another reason, reopened" => ChangeStage(Granted),
+            _ => ChangeStage(ClosedStage, NotFiled),
+        });
+
+        if (change is "the lapsed reason again" or "an active right, closed" || change.StartsWith("a right closed", StringComparison.Ordinal))
+            Done(result);
+        else
+            result.Should().BeOfType<ProblemHttpResult>();
+        _log.Messages.Should().NotContain(m => m.Contains(Corrected));
+    }
+
+    private void RoutineWriteFaults(Exception fault) =>
+        _appOnly.Setup(e => e.UpdateIfRowVersionMatchesAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(fault);
 
     [Fact]
     public async Task AnotherClosedReasonOnALapsedRight_WithAHistoryThatCannotBeRead_IsARetryableRefusal()

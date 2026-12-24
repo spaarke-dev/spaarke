@@ -1,3 +1,4 @@
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -49,7 +50,7 @@ public class EngineOpenBlockReaderTests
             row["createdon"] = created;
         if (due is { } d)
             row[EventStateColumns.DueDate] = d;
-        return row;
+        return row.Sealed();
     }
 
     /// <summary>An engine Action (no block stamps) with its base date.</summary>
@@ -57,7 +58,7 @@ public class EngineOpenBlockReaderTests
     {
         var row = Stamped(id, right ?? Right, "SYS.COMPLETION", 1, createdBy);
         row[EngineEventColumns.BaseDate] = baseDate;
-        return row;
+        return row.Sealed();
     }
 
     internal static string BlockOf(Guid action, string ruleKey = RuleKey, int version = 1) =>
@@ -183,7 +184,7 @@ public class EngineOpenBlockReaderTests
         query.Criteria.Conditions.Should().ContainSingle(c => c.AttributeName == EngineEventColumns.BlockId && c.Operator == ConditionOperator.NotNull);
         query.ColumnSet.Columns.Should().Contain(EngineEventColumns.EngineRightReadColumns)
             .And.Contain([EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.SourceAction, EngineEventColumns.IntentKey, EventStateColumns.StatusCode])
-            .And.NotContain(EngineEventRegardingLock.RightColumn);
+            .And.Contain(EngineRowSeal.ReadColumns, "task 405h: the check's columns, the regarding right among them");
         var type = query.LinkEntities.Should().ContainSingle().Subject;
         (type.LinkToEntityName, type.LinkFromAttributeName, type.JoinOperator, type.EntityAlias).Should().Be((EventTypeColumns.Table, EventTypeColumns.Table, JoinOperator.LeftOuter, EngineOpenBlockReader.TypeAlias));
         type.Columns.Columns.Should().Equal(EventTypeColumns.Kind);
@@ -198,6 +199,7 @@ public class EngineOpenBlockReaderTests
     [InlineData("forperson")]
     [InlineData("noright")]
     [InlineData("notstamped")]
+    [InlineData("notverified")] // task 405h: one changed stamp
     public async Task UntrustedRows_AreLeftOutAndCounted(string forgery)
     {
         var store = new Store();
@@ -208,6 +210,7 @@ public class EngineOpenBlockReaderTests
         {
             case "onbehalf": forged[RunRecorder.CreatedOnBehalfByColumn] = new EntityReference("systemuser", Person); break;
             case "forperson": forged[RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", Person); break;
+            case "notverified": forged[EngineEventColumns.ReleaseId] = "another-release"; break;
             case "notstamped": forged[EngineEventColumns.Source] = new OptionSetValue(0); break;
         }
 
@@ -216,6 +219,7 @@ public class EngineOpenBlockReaderTests
         {
             // A trusted row with no right is not returned by the query; the store ignoring the condition must not widen the set.
             forged.Attributes.Remove(EngineEventColumns.EngineRight);
+            forged.Sealed();
             store.Mock.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EntityCollection([forged, store.Rows[0]]));
         }
@@ -224,7 +228,7 @@ public class EngineOpenBlockReaderTests
 
         read.Outcome.Should().Be(EngineOpenBlocksOutcome.Ok);
         read.Blocks.Should().BeEmpty("the only open member is untrusted, and an untrusted row never makes a block open");
-        read.Excluded.Should().Equal(new Dictionary<string, int> { [EngineOpenBlockCodes.Untrusted] = 1 });
+        read.Excluded.Should().Equal(new Dictionary<string, int> { [forgery == "notverified" ? Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused : EngineOpenBlockCodes.Untrusted] = 1 });
     }
 
     [Fact(DisplayName = "411c S3: a trusted row whose engine right is not asked for (the store ignored the condition) is left out and counted")]
@@ -299,7 +303,7 @@ public class EngineOpenBlockReaderTests
             case "nosource": row.Attributes.Remove(EngineEventColumns.SourceAction); break;
         }
 
-        store.Rows.Add(row);
+        store.Rows.Add(row.Sealed());
 
         var read = await store.ReadAsync();
 
@@ -329,6 +333,7 @@ public class EngineOpenBlockReaderTests
     [InlineData("otherright")]
     [InlineData("personotherright")]
     [InlineData("personnoright")]
+    [InlineData("notverified")] // task 405h: the base date changed
     public async Task AnUntrustedCreatingAction_GivesNoBaseDate(string shape)
     {
         var store = new Store();
@@ -340,6 +345,12 @@ public class EngineOpenBlockReaderTests
             "personotherright" => PersonActionRow(creating, new DateTime(2027, 1, 15), OtherRight),
             _ => PersonActionRow(creating, new DateTime(2027, 1, 15), Guid.Empty),
         });
+        if (shape == "notverified")
+        {
+            store.Rows[0] = EngineAction(creating, new DateTime(2027, 1, 15));
+            store.Rows[0][EngineEventColumns.BaseDate] = new DateTime(2027, 2, 15);
+        }
+
         store.Rows.Add(Member(creating));
 
         var read = await store.ReadAsync();
@@ -550,6 +561,7 @@ public class EngineOpenBlockReaderTests
         store.Rows.Add(Member(PersonAction, "respond", EventStatusCode.Completed));
         var moved = Member(PersonAction, "extend");
         moved[EngineEventColumns.RuleVersion] = "2"; // recalculation re-stamps the version; never the block id or the intent key
+        moved.Sealed();
         store.Rows.Add(moved);
 
         var read = await store.ReadAsync();
@@ -566,7 +578,7 @@ public class EngineOpenBlockReaderTests
         var store = new Store();
         var row = Member(PersonAction);
         row[EngineEventColumns.IntentKey] = "sha256:edited";
-        store.Rows.Add(row);
+        store.Rows.Add(row.Sealed());
 
         var read = await store.ReadAsync();
 

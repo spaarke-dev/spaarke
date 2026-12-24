@@ -220,6 +220,7 @@ describe('documented codes', () => {
     'close_unconfirmed',
     'right_link_mismatch',
     'right_unavailable',
+    'source_action_unproven',
   ].map(code => `rules.closure.${code}`);
   const others = ['rules.close.outcome_not_in_catalog', 'rules.close.task_type_not_in_catalog'];
   const reasons = [
@@ -249,6 +250,7 @@ describe('documented codes', () => {
     // Codes that only ride a 200's siblingsNotClosedCode are worded in `closeNotes`, not as an error sentence.
     const notErrors = [
       'rules.closure.block_plan_unavailable',
+      'rules.closure.sibling_not_found',
       'rules.closure.sibling_not_in_plan',
       'rules.closure.sibling_right_mismatch',
     ];
@@ -276,6 +278,20 @@ describe('documented codes', () => {
       expect(message).toMatch(/needs correcting before this can be recorded as paid/);
     }
   );
+
+  it('an Action whose own source cannot be proven says what is known and what to do, never that rights disagree', () => {
+    const message = messageForFailure(422, 'rules.closure.source_action_unproven', null);
+    expect(message).toBe(
+      "The Action this item was raised by no longer names the Action it came from and couldn't be verified, so nothing was changed. Ask an administrator to check that Action."
+    );
+    expect(message).not.toMatch(/agree|deleted/);
+  });
+
+  it('an item that could not be verified says what to do next', () => {
+    expect(messageForFailure(422, 'rules.closure.stamp_mismatch', 'rules.exec.seal_refused')).toBe(
+      "This item couldn't be verified against the record it came from, so it can't be changed here. Ask an administrator to check it."
+    );
+  });
 
   it('a period that ended without a payment, and a missing date, each say what the person can do', () => {
     expect(messageForFailure(409, 'rules.closure.renewal_ended', null)).toMatch(
@@ -478,5 +494,47 @@ describe('wording', () => {
       '2 related Tasks were left open until they are confirmed.',
       '1 related Task was left open because it could not be checked.',
     ]);
+  });
+
+  it.each([
+    [
+      'rules.exec.seal_refused',
+      '1 related Task was left open because it could not be verified. Ask an administrator to check it.',
+      '3 related Tasks were not closed. At least one of them could not be verified. Ask an administrator to check them.',
+    ],
+    [
+      'rules.closure.sibling_not_found',
+      '1 related Task was not closed because it is no longer in the group. It may have been deleted.',
+      '3 related Tasks were not closed. At least one of them is no longer in the group. It may have been deleted.',
+    ],
+    [
+      'rules.closure.sibling_not_in_plan',
+      '1 related Task was left open because it was not planned in the same group.',
+      '3 related Tasks were not closed. At least one of them was not planned in the same group.',
+    ],
+    [
+      'rules.closure.sibling_right_mismatch',
+      '1 related Task was left open because it could not be confirmed that it is about the same right.',
+      '3 related Tasks were not closed. For at least one of them it could not be confirmed that it is about the same right.',
+    ],
+    [
+      'rules.closure.block_plan_unavailable',
+      '1 related Task was left open because it could not be checked.',
+      '3 related Tasks were left open because they could not be checked.',
+    ],
+  ])('closeNotes says why related Tasks were not closed: %s', (code, one, several) => {
+    const close = {
+      taskId: TASK,
+      outcome: 'Completed',
+      status: 'Completed',
+      siblingsClosed: 0,
+      siblingsAwaitingConfirmation: 0,
+      completion: 'Enqueued',
+      repeated: false,
+      siblingsNotClosedCode: code,
+    };
+    expect(closeNotes({ ...close, siblingsNotClosed: 1 })).toEqual([one]);
+    expect(closeNotes({ ...close, siblingsNotClosed: 3 })).toEqual([several]);
+    expect(closeNotes({ ...close, siblingsNotClosed: 0 })).toEqual([]);
   });
 });

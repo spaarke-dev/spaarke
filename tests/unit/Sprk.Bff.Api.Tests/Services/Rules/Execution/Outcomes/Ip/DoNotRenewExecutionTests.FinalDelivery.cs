@@ -359,7 +359,7 @@ public sealed partial class DoNotRenewExecutionTests
         public Task<PlanExecutionResult> ExecuteAsync(PlanExecutionRequest request, CancellationToken ct)
         {
             request = Request(request);
-            var due = request.Plan.Intents.OfType<CreateTaskIntent>().Single(i => i.MemberKey is DueMember or SecondDueMember);
+            var due = request.Plan.Intents.OfType<CreateTaskIntent>().Single(i => i.MemberKey is DueMember or SecondDueMember or ThirdDueMember);
             var rule = due.Rule with { RuleKey = "OTHER-RULE" };
             var trace = due.Trace with { Rule = rule };
             var action = request.ActionEventId.ToString("D");

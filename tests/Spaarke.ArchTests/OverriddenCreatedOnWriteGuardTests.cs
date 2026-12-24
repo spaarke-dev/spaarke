@@ -15,11 +15,13 @@ namespace Spaarke.ArchTests;
 /// removed change. No BFF path sets it, and none may.</para>
 /// <para><b>Enforced by:</b> this source scan of every <c>.cs</c> file under <c>src/server</c> (CI and the Stop hook). It is wider than the
 /// two tables: ANY mention of the column name (any casing, so an early-bound <c>OverriddenCreatedOn</c> too), comments ignored, fails,
-/// except the one known mention in the baseline below, which is the create-path REFUSAL list
-/// (<c>RecordColumnSets.CommonServerOwnedColumns</c>, which <c>RecordTableRules.CommonServerOwnedColumns</c> is: a caller payload that names the column is refused, never honoured; data-onboarding task 015 step 3b moved the list to <c>Spaarke.Dataverse</c>). That is a
-/// ratchet: a new file, or a second mention in the baseline file, fails; a baseline entry that no longer has its mention fails too, so
+/// except the known mentions in the baseline below. One is the create-path REFUSAL list
+/// (<c>RecordColumnSets.CommonServerOwnedColumns</c>, which <c>RecordTableRules.CommonServerOwnedColumns</c> is: a caller payload that names the column is refused, never honoured; data-onboarding task 015 step 3b moved the list to <c>Spaarke.Dataverse</c>).
+/// The others only READ the column (spaarke-rules-engine-r1 task 405h: a row whose creation date was overridden is not judged by that date); each of them is
+/// the name's own constant, a read of the value or a column to select, and any other use fails. The baseline is a
+/// ratchet: a new file, or one more mention in a baseline file, fails; a baseline entry that no longer has its mention fails too, so
 /// the list shrinks and never goes stale. Controls: planted writes in the two real writer files fire (a quoted name, another casing, the
-/// assignment table); a comment, the real writer files and the refusal list do not.</para>
+/// assignment table), and so does a write in a reading file; a comment, the real writer files, the refusal list and the reads do not.</para>
 /// <para><b>Not covered:</b> a name built at run time (<c>"overridden" + "createdon"</c>); a <c>//</c> inside a string literal before the
 /// name on the same line, which hides the rest of that line from <see cref="SourceScan.CodeText"/>; a write from outside <c>src/server</c>
 /// (client TypeScript through <c>Xrm.WebApi</c>, scripts: <c>scripts/Migrate-DataverseData.ps1</c> only strips the column).</para>
@@ -30,10 +32,22 @@ public sealed class OverriddenCreatedOnWriteGuardTests
 
     private const string RefusalListFile = "src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs";
 
-    /// <summary>Known mentions, by repo-relative path (forward slashes): file → number of mentions. Each is a refusal, not a write.</summary>
+    /// <summary>
+    /// The files that only read the column (task 405h). <c>EngineRowSeal.MissingSealKind</c>: an engine row with no seal is named as older than the start of
+    /// sealing only by its real creation date. <c>EngineSealStart</c>: the same for the row that holds that start.
+    /// </summary>
+    private static readonly string[] ReadingFiles =
+    [
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineRowSeal.cs",
+        "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineSealStart.cs",
+    ];
+
+    /// <summary>Known mentions, by repo-relative path (forward slashes): file → number of mentions. Each is a refusal or a read, not a write.</summary>
     private static readonly Dictionary<string, int> Baseline = new(StringComparer.Ordinal)
     {
         [RefusalListFile] = 1,
+        [ReadingFiles[0]] = 3, // the constant (its name and its value) and one read
+        [ReadingFiles[1]] = 2, // one column to select and one read
     };
 
     private static readonly string[] WriterFiles =
@@ -51,7 +65,7 @@ public sealed class OverriddenCreatedOnWriteGuardTests
 
     private static string Key(string file) => SourceScan.Relative(file).Replace('\\', '/');
 
-    [Fact(DisplayName = "Task 082b (D-203 (8c)): no writer in src/server sets overriddencreatedon; the one mention is the create-path refusal list")]
+    [Fact(DisplayName = "Task 082b (D-203 (8c)): no writer in src/server sets overriddencreatedon; every mention is the create-path refusal list or a listed read")]
     public void NoWriter_SetsOverriddenCreatedOn()
     {
         var files = SourceScan.ServerSourceFiles().ToList();
@@ -84,7 +98,32 @@ public sealed class OverriddenCreatedOnWriteGuardTests
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
 
-    [Fact(DisplayName = "Task 082b (D-203 (8c)): the baseline mention really is the refusal list, not a write")]
+    /// <summary>The three shapes a read has: the constant's declaration, the value read from a row, and a query's column set.</summary>
+    private static readonly Regex ReadShape = new(
+        @"const string OverriddenCreatedOnColumn = ""overriddencreatedon""|\.GetAttributeValue<DateTime\?>\((EngineRowSeal\.)?OverriddenCreatedOnColumn\)|new ColumnSet\([^()]*\bEngineRowSeal\.OverriddenCreatedOnColumn\)",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>The mentions that are left when the reads are taken out.</summary>
+    private static int NotReads(IEnumerable<string> lines) => ColumnName.Matches(ReadShape.Replace(SourceScan.CodeText(lines), string.Empty)).Count;
+
+    [Fact(DisplayName = "Task 082b (D-203 (8c)), 405h: each mention in a reading file is the name's constant, a read of the value or a column to select; a write there, in any shape, is not")]
+    public void TheReadingFiles_OnlyRead()
+    {
+        foreach (var file in ReadingFiles)
+        {
+            var lines = SourceScan.ReadLines(Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar)));
+            Assert.True(NotReads(lines) == 0, $"{file} mentions overriddencreatedon other than to read it");
+
+            foreach (var planted in new[]
+                     {
+                         "row[OverriddenCreatedOnColumn] = created;", "fields[EngineRowSeal.OverriddenCreatedOnColumn] = created;", "[\"overriddencreatedon\"] = created,",
+                         "fields.Add(EngineRowSeal.OverriddenCreatedOnColumn, created);", "var columns = new[] { OverriddenCreatedOnColumn };",
+                     })
+                Assert.Equal(1, NotReads(lines.Append(planted)));
+        }
+    }
+
+    [Fact(DisplayName = "Task 082b (D-203 (8c)): the baseline's refusal mention really is the refusal list, not a write")]
     public void TheBaselineMention_IsTheRefusalList()
     {
         var file = Path.Combine(SourceScan.RepoRoot, RefusalListFile.Replace('/', Path.DirectorySeparatorChar));

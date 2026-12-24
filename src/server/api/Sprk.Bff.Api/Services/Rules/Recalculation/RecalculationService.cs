@@ -508,9 +508,10 @@ internal sealed class RecalculationService
         }
 
         // A row failing K3 is refused with the writer's own code for the rule it fails (an unstamped row NotEngineEventCode, a row the app did
-        // not create for nobody NotEngineTaskCode), so the item reads the same whichever check meets it first; a trusted Task with no engine
+        // not create for nobody NotEngineTaskCode, and one whose seal is missing or different SealRefused: task 405h), so the item reads the same whichever check meets it first; a trusted Task with no engine
         // right is TaskEngineRightUntrusted.
-        var code = read.ReasonCode != EngineEventColumns.EngineRightNotEngineRowCode ? RecalculationCodes.TaskEngineRightUntrusted
+        var code = read.ReasonCode == ExecutorCodes.SealRefused ? ExecutorCodes.SealRefused
+            : read.ReasonCode != EngineEventColumns.EngineRightNotEngineRowCode ? RecalculationCodes.TaskEngineRightUntrusted
             : !EngineEventColumns.IsEngineStamped(row) ? EngineEventWriter.NotEngineEventCode
             : EngineEventWriter.NotEngineTaskCode;
         logger.LogWarning("[RULES-RECALC] run {RunId}: Task {TaskId} has no trusted engine right ({Code}: {Reason}); nothing is written or created for it.",
@@ -656,21 +657,23 @@ internal sealed class RecalculationService
         if (rows.Count > RecalculationChangeSet.MaxItems)
             return diff with { Errors = 1 };
 
+        // Task 405h: only verified rows are matched, counted as claims or moved.
+        var verdicts = rows.Select(r => (Row: r, Verdict: EngineRowSeal.VerifyAndLog(r, app, _logger, "recalculation"))).ToList();
+        var verified = verdicts.Select(v => v.Verdict.Verified).OfType<VerifiedEngineRow>().ToList();
+
         // The intent ids already claimed under the Action (a Task's own key, an earlier D7 claim-only row): D10 claims only what is not.
-        var claimed = rows.Select(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey)).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var claimed = verified.Select(r => r.IntentKey).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var (engineVersion, calendarVersion) = (input.Plan.EngineVersion, PlanExecutor.CalendarStampOf(input.Plan.CalendarVersions));
 
         // uac-r2 K3 ruling: the stamp columns are writer-only on BFF paths only, so a row is a plan's Task only when its intent key is this
         // Action's CreateTask key AND this application created it. A typed engine row with a member key that fails either (a Task re-pointed
         // here through sprk_sourceaction, a person's row with copied stamps) is never selected or written, and is counted, never dropped silently.
-        bool Selected(Entity r) => EngineTaskRow.IsCreateTaskRowOf(r, input.ActionId) && EngineTaskRow.IsAppCreated(r, app);
-        diff.Unselected.AddRange(rows.Where(r => !Selected(r) && EngineEventColumns.IsEngineStamped(r)
-                                                 && !string.IsNullOrWhiteSpace(r.GetAttributeValue<string>(EngineEventColumns.MemberKey))
-                                                 && !string.IsNullOrWhiteSpace(r.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn)))
-            .Select(r => r.Id));
-        var matched = rows.Where(Selected)
-            .GroupBy(r => (RuleKey: r.GetAttributeValue<string>(EngineEventColumns.RuleKey), MemberKey: r.GetAttributeValue<string>(EngineEventColumns.MemberKey)))
-            .ToDictionary(g => g.Key, g => g.ToList());
+        // Task 405h: a row whose seal is missing or different is never selected either, and is always counted.
+        bool Selected(VerifiedEngineRow r) => EngineTaskRow.IsCreateTaskRowOf(r, input.ActionId);
+        diff.Unselected.AddRange(verdicts
+            .Where(v => v.Verdict.IsSealReason || IsTypedEngineRow(v.Row) && !(v.Verdict.Verified is { } own && Selected(own)))
+            .Select(v => v.Row.Id));
+        var matched = verified.Where(Selected).GroupBy(r => (r.RuleKey, MemberKey: r.MemberKey!)).ToDictionary(g => g.Key, g => g.ToList());
 
         var planned = input.Plan.Intents.OfType<CreateTaskIntent>().Where(i => i.Kind == IntentKind.CreateTask).ToList();
         var byKey = new Dictionary<(string RuleKey, string MemberKey), CreateTaskIntent>();
@@ -686,7 +689,7 @@ internal sealed class RecalculationService
             if (group.Count > 1)
             {
                 // Two Tasks under one matching key: the docket is not what the engine made, so nothing is decided for the key.
-                diff.ErrorTasks.Add(group.Select(r => r.Id).ToList());
+                diff.ErrorTasks.Add(group.Select(r => r.EventId).ToList());
                 byKey.Remove(key);
                 continue;
             }
@@ -696,9 +699,9 @@ internal sealed class RecalculationService
             // Task 411c S2 (uac-r2 F2 of ruling C): the Task's own K3-checked engine right must be the right of its Action's trusted run. A
             // Task with another (a person changed it natively) is left out of every item, and its intent is not planned Created under it either.
             // A Task with no trusted right is not decided here: apply refuses it with its own code (TaskEngineRightUntrusted).
-            if (EngineEventColumns.ReadEngineRight(row, app).RightId is { } taskRight && taskRight != input.ActionRightId)
+            if (row.RightId is { } taskRight && taskRight != input.ActionRightId)
             {
-                diff.RightMismatch.Add(row.Id);
+                diff.RightMismatch.Add(row.EventId);
                 byKey.Remove(key);
                 continue;
             }
@@ -706,7 +709,7 @@ internal sealed class RecalculationService
             if (!byKey.Remove(key, out var intent))
             {
                 if (IsMovable(row, input.ActionId))
-                    diff.Items.Add(ChangeSetItem.Superseded(row.Id, matchKey));
+                    diff.Items.Add(ChangeSetItem.Superseded(row.EventId, matchKey));
                 continue;
             }
 
@@ -715,7 +718,7 @@ internal sealed class RecalculationService
             var changes = IsMovable(row, input.ActionId) ? Changes(row, intent, matchKey, engineVersion, calendarVersion, input.ActionRightId) : [];
             if (changes is null)
             {
-                diff.ErrorTasks.Add([row.Id]);
+                diff.ErrorTasks.Add([row.EventId]);
             }
             else if (changes.Count > 0)
             {
@@ -725,16 +728,24 @@ internal sealed class RecalculationService
             {
                 // D10 / D12: a new version that moves no date (or may not move one) still claims its intent id, or the next evaluate
                 // creates a duplicate. Dates and status are never touched.
-                var claim = ChangeSetItem.ClaimOnly(row.Id, matchKey, intent.IntentId, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion, input.ActionRightId);
+                var claim = ChangeSetItem.ClaimOnly(row.EventId, matchKey, intent.IntentId, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion, input.ActionRightId);
                 if (claim.Problem() is null)
                     diff.Items.Add(claim);
                 else
-                    diff.ErrorTasks.Add([row.Id]);
+                    diff.ErrorTasks.Add([row.EventId]);
             }
             else
             {
-                diff.Unchanged.Add(row.Id);
+                diff.Unchanged.Add(row.EventId);
             }
+        }
+
+        // Task 405h: nothing is decided for the member of a refused row that still has this Action's key for it: it is counted, and its intent is not
+        // listed as a Task the plan would create. The row's own columns are used only to leave an item out.
+        foreach (var (row, verdict) in verdicts)
+        {
+            if (verdict.IsSealReason && NamedMemberOf(row, input.ActionId) is { } named)
+                byKey.Remove(named);
         }
 
         foreach (var ((ruleKey, memberKey), intent) in byKey)
@@ -761,17 +772,29 @@ internal sealed class RecalculationService
         return diff with { Errors = errors };
     }
 
+    /// <summary>The rule and member a row not verified names, when its intent key is this Action's CreateTask key for them; else null.</summary>
+    private static (string RuleKey, string MemberKey)? NamedMemberOf(Entity row, Guid actionId) =>
+        row.GetAttributeValue<string>(EngineEventColumns.RuleKey) is { Length: > 0 } rule
+        && row.GetAttributeValue<string>(EngineEventColumns.MemberKey) is { Length: > 0 } member
+        && int.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), NumberStyles.None, CultureInfo.InvariantCulture, out var version)
+        && EngineTaskRow.CreatingVersionOf(row.GetAttributeValue<string>(EngineEventColumns.IntentKey), actionId, rule, version, member) is not null
+            ? (rule, member)
+            : null;
+
+    /// <summary>An engine-stamped row with a member key and a type code: a Task by its columns, whoever it belongs to. It is only counted.</summary>
+    private static bool IsTypedEngineRow(Entity row) =>
+        EngineEventColumns.IsEngineStamped(row)
+        && !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(EngineEventColumns.MemberKey))
+        && !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn));
+
     /// <summary>The Changed items of a matched Task (one per moved column), or <see langword="null"/> when its stamps cannot be carried.</summary>
     private static List<ChangeSetItem>? Changes(
-        Entity row, CreateTaskIntent intent, ChangeSetMatchKey key, string? engineVersion, string? calendarVersion, Guid actionRightId)
+        VerifiedEngineRow row, CreateTaskIntent intent, ChangeSetMatchKey key, string? engineVersion, string? calendarVersion, Guid actionRightId)
     {
-        var before = new ChangeSetStamp(
-            row.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
-            row.GetAttributeValue<string>(EngineEventColumns.ReleaseId),
-            row.GetAttributeValue<string>(EngineEventColumns.ContentHash))
+        var before = new ChangeSetStamp(row.RuleVersion, row.ReleaseId, row.ContentHash)
         {
-            EngineVersion = NonBlank(row.GetAttributeValue<string>(EngineEventColumns.EngineVersion)),
-            CalendarVersion = NonBlank(row.GetAttributeValue<string>(EngineEventColumns.CalendarVersion)),
+            EngineVersion = NonBlank(row.Row.GetAttributeValue<string>(EngineEventColumns.EngineVersion)),
+            CalendarVersion = NonBlank(row.Row.GetAttributeValue<string>(EngineEventColumns.CalendarVersion)),
         };
         var newVersion = Version(intent);
         IEnumerable<(string Column, LocalDate? Desired)> columns = intent.EventKind == PlanEventKind.Task
@@ -785,12 +808,12 @@ internal sealed class RecalculationService
             if (desired is not { } date)
                 continue;
             var after = date.ToDateOnly();
-            var current = DateOf(row, column);
+            var current = column == EngineEventColumns.BaseDate ? row.BaseDate : DateOf(row.Row, column);
             if (current == after)
                 continue;
 
             var item = ChangeSetItem.Changed(
-                row.Id, column, current, after, key, intent.IntentId, newVersion, intent.Rule.ContentHash, before, engineVersion, calendarVersion, actionRightId);
+                row.EventId, column, current, after, key, intent.IntentId, newVersion, intent.Rule.ContentHash, before, engineVersion, calendarVersion, actionRightId);
             if (item.Problem() is not null)
                 return null;
             items.Add(item);
@@ -811,8 +834,8 @@ internal sealed class RecalculationService
     /// do-not-pay record Task (<see cref="EngineTaskRow.IsDoNotPayRecord"/>) is treated as closed even when a person reopened it: it is a record,
     /// not a deadline, so it is never moved or superseded (narrower than the write-time check, which never sees an item for it).
     /// </remarks>
-    private static bool IsMovable(Entity row, Guid actionId) =>
-        EngineTaskRow.IsOpenWork(row) && !EngineTaskRow.IsDoNotPayRecord(row, actionId);
+    private static bool IsMovable(VerifiedEngineRow row, Guid actionId) =>
+        EngineTaskRow.IsOpenWork(row.Row) && !EngineTaskRow.IsDoNotPayRecord(row, actionId);
 
     private static DateOnly? DateOf(Entity row, string column) =>
         row.GetAttributeValue<DateTime?>(column) is { } stored ? DateOnly.FromDateTime(stored) : null;
@@ -824,17 +847,9 @@ internal sealed class RecalculationService
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(
-                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.MemberKey, EngineEventColumns.IntentKey,
-                EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash, EngineEventColumns.EngineVersion,
-                EngineEventColumns.CalendarVersion, EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.StatusCode,
-                EventStateColumns.DueDate,
-                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
-                // uac-r2 K3 ruling: who created the row, and whether it is a typed (Task) row, for the selection and the not-selected count.
-                Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn, RecordCreatorPersonColumn.LogicalName,
-                CreateTaskHandler.TypeCodeColumn,
-                // Task 411c S2: the Task's own engine right (read through ReadEngineRight, K3-checked), compared with its Action's.
-                EngineEventColumns.EngineRight),
+            ColumnSet = new ColumnSet(EngineRowSeal.With(
+                EngineEventColumns.EngineVersion, EngineEventColumns.CalendarVersion, EngineEventColumns.ConfirmationState,
+                EventStateColumns.StateCode, EventStateColumns.StatusCode, EventStateColumns.DueDate, EngineEventColumns.FinalDueDate)),
             TopCount = RecalculationChangeSet.MaxItems + 1,
         };
         query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, actionId);

@@ -19,12 +19,12 @@ internal static class IpReinstatementRules
 {
     /// <summary>
     /// THE lapsed period, from the rows without a design item: the highest of (a) a row whose pipeline is Lapsed and (b) an abandoned row, each only
-    /// when no later paid row follows it, and (c) an open row whose due date is before <paramref name="reinstatedOn"/>. A row that covers several
-    /// periods counts through its last one, for the period and for "later". The due date and <see cref="IpLapsedPeriod.StillOpen"/> are those of the
-    /// row chosen.
+    /// when neither its period nor a later one is paid, and (c) an open row whose due date is before <paramref name="reinstatedOn"/>. A row that covers
+    /// several periods counts through its last one, for the period and for what is paid. The due date and <see cref="IpLapsedPeriod.StillOpen"/> are
+    /// those of the row chosen.
     /// </summary>
     /// <remarks>
-    /// <para>A row whose pipeline is Lapsed counts through (a) only, also when it has no outcome: (c) would let it count although a later period is paid.
+    /// <para>A row whose pipeline is Lapsed counts through (a) only, also when it has no outcome: (c) would let it count although its period or a later one is paid.
     /// An open row with any other pipeline counts through (c), whatever is paid later.</para>
     /// <para><see cref="ShowsALapse"/> differs from this on purpose; see its remarks.</para>
     /// </remarks>
@@ -35,7 +35,7 @@ internal static class IpReinstatementRules
         var lastPaid = rows.Where(r => IpFactCodes.IsPaidOutcome(r.Row.Outcome)).Select(r => r.Last).DefaultIfEmpty(0).Max();
 
         var lapsed = rows
-            .Where(r => ((r.Row.Pipeline == IpRenewalDecisionRules.PipelineLapsed || IsAbandoned(r.Row)) && lastPaid <= r.Last)
+            .Where(r => ((r.Row.Pipeline == IpRenewalDecisionRules.PipelineLapsed || IsAbandoned(r.Row)) && lastPaid < r.Last)
                         || (r.Row.Pipeline != IpRenewalDecisionRules.PipelineLapsed
                             && IpFactCodes.IsOpenOutcome(r.Row.Outcome) && r.Row.DueDate is { } due && due < reinstatedOn))
             .OrderByDescending(r => r.Last).ThenByDescending(r => r.Period)

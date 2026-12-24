@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation.Ip;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -89,7 +90,8 @@ internal static class ActionEvaluationCodes
     /// <summary>The per-Action codes a caller may store as a count.</summary>
     internal static readonly IReadOnlyList<string> Final =
         [RightLinkMismatch, RightNoRun, RightRunUntrusted, TypeMismatch, ActionNotFound, ActionIncomplete, FactsUnavailable, EvaluationFault,
-            RightRunIpMemberUntrusted, OpenBlocksTooLarge, BaseDateMismatch];
+            RightRunIpMemberUntrusted, OpenBlocksTooLarge, BaseDateMismatch,
+            ExecutorCodes.SealRefused, EvaluateActionJobHandler.EngineActionUntrustedCode]; // task 405h: an engine Action that is not verified
 
     internal static readonly IReadOnlyList<string> All =
         [.. Final, SettingsUnavailable, ReleaseUnavailable, ReleaseChanged, OpenBlocksUnavailable, BaseDateUnavailable];
@@ -173,7 +175,8 @@ internal sealed class ActionPlanEvaluator
     /// </summary>
     internal const string IpMemberPassKey = "ipmember";
 
-    private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate", EngineEventRegardingLock.RightColumn];
+    /// <summary>The check's own list (task 405h), which holds the Action's type code, base date and right link.</summary>
+    private static readonly string[] ActionColumns = EngineRowSeal.ReadColumns;
 
     private readonly IGenericEntityService _entities;
     private readonly RunRecorder _runs;
@@ -368,6 +371,10 @@ internal sealed class ActionPlanEvaluator
 
     private async Task<ActionTrustedRight> TrustedRightOfAsync(Guid actionId, Entity action, CancellationToken ct)
     {
+        // Task 405h: an engine Action is used only when it is verified; its type code and base date are read after this.
+        if (await EvaluateActionJobHandler.EngineActionRefusalAsync(_entities, action, _logger, "Action's right", ct).ConfigureAwait(false) is { } refusal)
+            return ActionTrustedRight.None(refusal);
+
         var found = await _runs.FindRunsOfActionAsync(actionId, ct).ConfigureAwait(false);
         if (found.Count > RunRecorder.MaxRunsOfAction)
         {

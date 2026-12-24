@@ -106,7 +106,7 @@ internal static class RenewalGuards
     public static PlanExecutor Executor(
         OutcomeHandlerRegistry handlers, IEngineEventCreator creator, GateSettings? settings = null, ILogger<PlanExecutor>? logger = null,
         IGenericEntityService? entities = null, RenewalInputsReader? inputs = null, IScheduledJobLease? lease = null, IGenericEntityService? tasks = null) =>
-        new(handlers, creator, settings ?? GateSettings.None, Guard(entities, inputs, lease), new RenewalPeriodTaskGuard(tasks ?? NoRows()),
+        new(handlers, creator, settings ?? GateSettings.None, Guard(entities, inputs, lease), new RenewalPeriodTaskGuard(tasks ?? NoRows(), NullLogger<RenewalPeriodTaskGuard>.Instance),
             logger ?? NullLogger<PlanExecutor>.Instance);
 
     /// <summary>Raises the context's period as the executor does: one pass through the guard, then the handler with its proof.</summary>

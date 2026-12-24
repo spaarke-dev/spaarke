@@ -117,6 +117,18 @@ public sealed class IpReinstatementRulesTests
         Lapsed(Row(6, OutcomeAbandoned), Row(5, IpFactCodes.OutcomePaid, covered: 5)).Period.Should().BeNull();
     }
 
+    /// <summary>A period that is itself paid is not the lapsed one, also when it is the last period of the paid block.</summary>
+    [Theory]
+    [InlineData(OutcomeAbandoned, null)]
+    [InlineData(null, PipelineLapsed)]
+    public void ARowInsideAPaidBlock_IsNotTheLapsedPeriod(long? outcome, long? pipeline)
+    {
+        var block = Row(4, IpFactCodes.OutcomePaid, "2025-03-31", covered: 3); // periods 4 to 6
+        Lapsed(Row(5, outcome, "2026-03-31", pipeline), block).Period.Should().BeNull("inside the block");
+        Lapsed(Row(6, outcome, "2026-03-31", pipeline), block).Period.Should().BeNull("the block's last period");
+        Lapsed(Row(7, outcome, "2026-03-31", pipeline), block).Period.Should().Be(7, "the first period after the block is not paid");
+    }
+
     [Fact]
     public void RowsOfADesignItem_AreNeverTheLapsedPeriod_AndAreReported()
     {

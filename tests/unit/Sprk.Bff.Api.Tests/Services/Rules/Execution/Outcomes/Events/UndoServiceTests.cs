@@ -8,6 +8,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events;
@@ -20,7 +21,6 @@ public sealed class UndoServiceTests
 {
     private static readonly Guid Completion = Guid.Parse("40300000-0000-4000-8000-000000000201");
     private static readonly Guid NextRenewal = Guid.Parse("40300000-0000-4000-8000-000000000202");
-    private static readonly Guid Engine = Guid.Parse("40300000-0000-4000-8000-0000000000e1");
     private static readonly Guid Person = Guid.Parse("40300000-0000-4000-8000-0000000000e2");
 
     private static readonly Guid Right = Guid.Parse("40300000-0000-4000-8000-0000000000f1");
@@ -35,7 +35,9 @@ public sealed class UndoServiceTests
     // The run is read by the real RunRecorder (uac-r2 access review F1: who wrote the row is part of the answer).
     private readonly Mock<IGenericEntityService> _runRows = new();
 
-    private Entity _action = EventOutcomeTestData.EngineRow(Completion);
+    private Entity _action = EventOutcomeTestData.EngineRow(Completion,
+        (UndoService.CreatedByColumn, new EntityReference("systemuser", App)),
+        (EngineEventColumns.SourceAction, SourceDeletedTestData.Reference(SourceDeletedTestData.Source)));
     private readonly List<Entity> _created = [];
     private Entity? _run = RunRow(RulesRunStatus.Completed);
 
@@ -47,6 +49,7 @@ public sealed class UndoServiceTests
                 ? Task.FromResult(row)
                 : Task.FromException<Entity>(new System.ServiceModel.FaultException<OrganizationServiceFault>(
                     new OrganizationServiceFault { ErrorCode = -2147220969, Message = "Does Not Exist" })));
+        _dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(App);
         _dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression q, CancellationToken _) =>
             {
@@ -102,6 +105,24 @@ public sealed class UndoServiceTests
         decision.Touched.Should().BeEmpty();
     }
 
+    [Theory(DisplayName = "405h must-fire: a row that says it is a record of a passed date and is not verified is not left out: it refuses the undo and is named")]
+    [InlineData("its type code was changed to say so")]
+    [InlineData("it has no seal")]
+    public async Task Undo_ARowThatOnlySaysItIsATaskMissedRecord_RefusesTheUndo(string how)
+    {
+        var other = Guid.Parse("40300000-0000-4000-8000-000000000204");
+        var row = Untouched(other, (CreateTaskHandler.TypeCodeColumn, how == "it has no seal" ? TaskMissedAction.TypeCode : "RENEWAL.NEXT"));
+        row[CreateTaskHandler.TypeCodeColumn] = TaskMissedAction.TypeCode;
+        if (how == "it has no seal")
+            row[EngineEventColumns.EngineSeal] = null;
+        _created.Add(Untouched(NextRenewal));
+        _created.Add(row);
+
+        var decision = await Service().DecideAsync(Completion, Right, CancellationToken.None);
+
+        decision.Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [other], UndoCodes.Touched));
+    }
+
     [Fact]
     public async Task Undo_RefusesWhenThatRenewalHasBeenEdited_AndNamesIt()
     {
@@ -119,6 +140,7 @@ public sealed class UndoServiceTests
     [InlineData("not-engine")]
     [InlineData("no-modifiedby")]
     [InlineData("refiled")]
+    [InlineData("not-verified")] // task 405h
     public async Task AnyOtherSignOfATouch_RefusesTheWholeUndo(string touch)
     {
         var other = Guid.Parse("40300000-0000-4000-8000-000000000203");
@@ -136,6 +158,9 @@ public sealed class UndoServiceTests
                 break;
             case "not-engine":
                 row.Attributes.Remove(EngineEventColumns.RuleKey);
+                break;
+            case "not-verified":
+                row[EngineEventColumns.MemberKey] = "another-member";
                 break;
             case "refiled":
                 // Review F1: a re-file whose app-only restamp set modifiedby back to the engine identity is still a person's change.
@@ -166,6 +191,29 @@ public sealed class UndoServiceTests
 
         decision.Code.Should().Be(UndoCodes.NotEngineAction);
         decision.Rows.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "405h must-fire: a completion Action that does not match its seal is refused with the seal code, and names no row; one with its source link has no text of its own")]
+    public async Task ACompletionActionThatIsNotVerified_IsRefused()
+    {
+        _action[EngineEventColumns.MemberKey] = "another-member";
+        _created.Add(Untouched(NextRenewal));
+
+        (await Service().DecideAsync(Completion, Right, CancellationToken.None))
+            .Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [], Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused));
+    }
+
+    [Fact(DisplayName = "405h must-fire: a completion Action whose source link is empty is refused with a code and a text of its own, and no source Action is asked for")]
+    public async Task ACompletionActionWithoutItsSourceLink_IsRefusedInPlainWords()
+    {
+        _action = SourceDeletedTestData.CompletionAction(Completion, Right, App);
+        _created.Add(Untouched(NextRenewal));
+
+        var decision = await Service().DecideAsync(Completion, Right, CancellationToken.None);
+
+        decision.Should().BeEquivalentTo(new UndoDecision(UndoState.Refused, [], [], UndoCodes.SourceActionDeleted, UndoCodes.SourceActionDeletedDetail));
+        decision.Detail.Should().Contain("deleted").And.Contain("can't be undone here").And.Contain("one by one").And.NotContainEquivalentOf("missed");
+        _dataverse.Verify(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -264,12 +312,12 @@ public sealed class UndoServiceTests
     {
         var row = EventOutcomeTestData.EngineRow(id,
             (UndoService.StateColumn, new OptionSetValue(0)),
-            (UndoService.CreatedByColumn, new EntityReference("systemuser", Engine)),
-            (UndoService.ModifiedByColumn, new EntityReference("systemuser", Engine)),
+            (UndoService.CreatedByColumn, new EntityReference("systemuser", App)),
+            (UndoService.ModifiedByColumn, new EntityReference("systemuser", App)),
             (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, Completion)),
             (EngineEventCreator.RegardingEventColumn, new EntityReference(EngineEventColumns.Table, Completion)));
         foreach (var (column, value) in overrides)
             row[column] = value;
-        return row;
+        return row.Sealed();
     }
 }
