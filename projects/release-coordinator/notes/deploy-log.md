@@ -2,6 +2,18 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
+## 2026-12-24 — Dev BFF build 99 at master `d5723217e0` (merge of #4506): LIVE, 30-minute watch running
+
+- **Content since build 98:** #4578, #4525, #4577, #4506.
+- **CI:** Router UNIT_TESTS pass; 19 of 19 job logs read, 0 failed, 89,188 passed.
+- **OKs for this SHA:** uac-r2 AGREE (access review); rules-engine, intake, contracts-r2, word-add-in, messaging, ontology, ai-consolidation, ebilling; field-mapping and data-onboarding by their own requests; provisioning standing.
+- **Gates:** content checks clean; both schema verifies PASS; 245 settings; the four switches absent (off); no open intake job, checked again seconds before the deploy.
+- **Deploy:** built first in the clean worktree `C:\wtbffe-d5723217b` with the deploy script's own build steps (all 5 widgets embedded), then `Deploy-BffApi.ps1 -Environment dev -SkipBuild`, 03:52:54Z, exit 0. Splitting the two puts the intake check right before the restart instead of about 15 minutes earlier. The build has 185 files against 190 on the server; the 5 extra (`_backup.filter` and four `appsettings*.json`) are old leftovers no build produces.
+- **Application started 03:54:09Z. Read-back 03:54:43Z:** exact ProductVersion, healthz 200, healthz/dataverse 200, anonymous /api/me 401, 245 settings, the four switches still absent.
+- **Watch:** to 04:24:10Z. Result: pending.
+- **After the watch:** `sprk_procedurespage` from the same commit, then ebilling's browser check, then the page again with #4583.
+- **Rollback target:** build 98 `35ec5014ab`, snapshot `deploy/rollback/wwwroot-20261224T030605Z` in this worktree.
+
 ## 2026-12-24 — Dev BFF build 98 at master `35ec5014ab` (merge of #4397): LIVE, watch PASSED
 
 - **Content since build 97's master base:** #4513, #4480, #4450, #4463, #4515, #4507, #4540, #4535, #4534, #4549, #4550, #4568, #4569, #4572, #4397. The first pure-master build on dev since build 89; it contains every commit of build 97.
