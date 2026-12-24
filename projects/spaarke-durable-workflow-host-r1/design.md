@@ -1,6 +1,6 @@
 # Spaarke Durable Workflow Host R1 — Design (draft for the owner)
 
-> **Status:** v0.3, 2026-12-23. The owner decided that the host is its own project, this one, and that bulk document review is its first workflow. Registered as issue #4582. Nothing is approved to build. Trial plan: [`notes/spike-plan.md`](notes/spike-plan.md).
+> **Status:** v0.4, 2026-12-23. The owner decided that the host is its own project, this one, and that bulk document review is its first workflow. Registered as issue #4582. Trial Step A is done and passed ([results](notes/step-a-results.md)). Step B and the build are not approved. Trial plan: [`notes/spike-plan.md`](notes/spike-plan.md).
 > **Written by:** `spaarke-ai-platform-consolidation-r1`, at the owner's request ("let's get this project defined and ensure coordinated with the rules-engine-r1 project").
 > **Governing rules:** ADR-052 (two durable hosts, one contract), [`SPAARKE-AI-PLATFORM-MODEL.md`](../../docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md) §0.2.
 
@@ -107,7 +107,8 @@ The data and progress rules are good defaults for every workflow on this host.
 
 1. **Answered 2026-12-23:** the host is its own project, taken over from the rules engine ("Its own project").
 2. **Answered 2026-12-23:** the first workflow is bulk document review ("Bulk Document review").
-3. **Open:** may Step A of the trial start? It needs no Azure resource and no AI spend.
+3. **Answered 2026-12-23:** Step A of the trial may start ("Yes proceed"). Done; verdict: go for Step B.
+4. **Later:** may Step B start, with the Azure list in the trial plan §5? Ask when the conditions in the results note §6 hold.
 
 ## 11. Hot-path declaration
 

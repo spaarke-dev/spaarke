@@ -18,6 +18,7 @@
 - **2026-12-23, owner**: "Durable Task service has been discussed--where does this live and where does it stand? let's get this project defined and ensure coordinated with the rules-engine-r1 project". The 2026-12-06 assignment of the host to the rules engine no longer holds: the owner chose a Container Apps Job for that project's heavy work the same day (its `notes/volume-sizing.md` §3). Draft definition: `projects/spaarke-durable-workflow-host-r1/design.md`; the owner has not approved building it.
 - **2026-12-23, owner** ("Its own project"): the Durable Task host belongs to its own project, `spaarke-durable-workflow-host-r1`, not the rules engine project. Not approved: the spike, any Azure resource, or building the host.
 - **2026-12-23, owner** ("Bulk Document review"): the host's first workflow is bulk document review. This also covers registering the project (issue #4582) and writing the dev trial plan (`projects/spaarke-durable-workflow-host-r1/notes/spike-plan.md`), as put to the owner with the question. Not approved: running the trial, any Azure resource, any deploy, or building the host.
+- **2026-12-23, owner** ("Yes proceed"): Step A of the trial may run (made-up data, no Azure resource, no AI spend, trial branch only). Done the same day, all checks passed: `projects/spaarke-durable-workflow-host-r1/notes/step-a-results.md`. Not approved: Step B, any Azure resource, any deploy, or building the host.
 
 ## agent-architecture
 **2026-12-23, owner** (this session):

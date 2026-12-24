@@ -1,6 +1,6 @@
 # Dev trial plan (Phase 0)
 
-> **Status:** 2026-12-23. Plan for the owner. **Nothing here is approved or started**: no code, no Azure resource, no deploy.
+> **Status:** 2026-12-23. **Step A approved by the owner and done: every check passed** ([results](step-a-results.md)). Step B is not approved: no Azure resource, no deploy.
 > **Decided:** the first workflow is bulk document review (owner, 2026-12-23).
 > **Question the trial answers:** can a Durable Task host run a 300-document review reliably, at a cost and speed worth adding a service to every customer environment?
 
@@ -91,7 +91,6 @@ A dedicated identity is proposed because the host needs none of the BFF's access
 ## 8. Not checked yet
 
 - Actual AI allowance on dev and in a customer environment; the figure above is the template's.
-- Real tokens per document, and the action count: both are estimates until measured.
-- Whether the preview in-process test package works with our .NET version.
+- Real tokens per document, and the action count: an estimate until measured. The action count is now measured on the emulator: 912 for 300 documents.
 
 **Sources:** Microsoft Learn: Durable Task Scheduler (limits), billing, choosing a hosting model, scaling in Container Apps, developing with the emulator. Azure Retail Prices API. Repository: ADR-052, `DurableWorkflowContract.cs`, `ServiceBusOptions.cs`, `infrastructure/bicep/modules/openai.bicep`.
