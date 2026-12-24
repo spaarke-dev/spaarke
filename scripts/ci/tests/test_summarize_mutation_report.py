@@ -127,6 +127,11 @@ class SummarizeMutationReportTests(unittest.TestCase):
         self.assertIn("Left for another night: 1 mutant(s)", md)
         self.assertIn("Not testable: 1 mutant(s)", md)
 
+    def test_mutants_stryker_never_ran_are_left_out_not_clean(self):
+        self.run_summary([mutant(1, "Pending", 3), dict(mutant(2, "Ignored", 3), statusReason="Mutant not changed compared to target commit")],
+                         since=self.since)
+        self.assertEqual(self.result["left_out"], [[3, 3], [3, 3]])
+
     # fail closed: a report that does not hold the file is not a clean result for it
     def test_a_report_without_the_expected_file_is_an_error(self):
         self.run_summary([mutant(1, "Killed", 3)], since=self.since, expect="src/Other.cs", code=1)

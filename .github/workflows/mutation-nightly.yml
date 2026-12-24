@@ -31,14 +31,15 @@
 #   51314765693   4,244 / 1,314 /  35 min / over 7 s (cancelled at 190 min)
 #   - 250 code lines per file: 0.4 to 1.4 mutants per code line gives 100 to 350 mutants, so
 #     about 40 min at 7 s. With 35 min of setup that fits 100 min. A slower file fails once,
-#     then runs with half the lines, and half again, until it fits.
+#     then runs with half the lines, and half again. One method is never cut: the two of about
+#     417 code lines may not fit, and then the alert stays open and says so.
 #   - 100 min per job, 3 at a time, 6 files a night: two waves from 09:30 UTC end before
 #     13:00 UTC, the end of the quiet window (ci-self-hosting-r1 FR-05), and leave runners free
 #     for pull requests. 20 of the 28 days with a change from 2026-11-10 to 2026-12-23
 #     touched 5 files or fewer; the rest carries over.
 #
 # CARRY-OVER: files over the limit, the untested part of a capped file, and files whose job
-# failed, was cancelled or timed out are kept in this run's `mutation-state` artifact and
+# failed, was cancelled or timed out, and files with survivors (tested again) are kept in this run's `mutation-state` artifact and
 # retried by the next run on the same branch. A night that never ran loses nothing: the next
 # one starts from the older state. An artifact needs no write permission, branch or service,
 # and unlike a cache it is not evicted.
@@ -110,7 +111,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read   # read the state artifact of an earlier run
+      actions: read   # read the state artifact of an earlier run, and whether a newer run exists
     outputs:
       count: ${{ steps.plan.outputs.count }}
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -119,6 +120,24 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0  # the changed-file diff needs history
+
+      # A re-run of a night that a newer run has followed would judge and save an older state.
+      # Runs on one branch never overlap (`concurrency`), so only a re-run can be behind.
+      - name: Refuse to re-run a night that a newer run has followed
+        if: github.run_attempt > 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          newest="$(gh api -X GET "repos/${REPO}/actions/workflows/mutation-nightly.yml/runs" \
+            -f branch="$BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')"
+          if [ "$newest" != "$GITHUB_RUN_ID" ]; then
+            echo "::error::Run ${newest} is newer; start a new run instead of re-running this one."
+            exit 1
+          fi
 
       # A failed lookup fails the job: treating it as "no state" would silently drop owed files.
       - name: Get the state of the last run on this branch
@@ -221,12 +240,14 @@ jobs:
           LABEL: ${{ matrix.label }}
           PREFIX: ${{ matrix.prefix }}
           SINCE_SHA: ${{ matrix.since }}
+          SPANS: ${{ matrix.spans }}
+          INDEX: ${{ matrix.index }}
         run: |
           set -euo pipefail
           report="$(cat "$RUNNER_TEMP/stryker-out-$LABEL/report.path")"
           python3 scripts/ci/summarize-mutation-report.py --report "$LABEL=$report=${PREFIX%/}" \
-            --expect-path "$FILE" --since "$SINCE_SHA" \
-            --out-md "$RUNNER_TEMP/mutation-summary.md" --out-json "$RUNNER_TEMP/result.json"
+            --expect-path "$FILE" --since "$SINCE_SHA" --spans "$SPANS" \
+            --out-md "$RUNNER_TEMP/mutation-summary.md" --out-json "$RUNNER_TEMP/result-$INDEX.json"
           cat "$RUNNER_TEMP/mutation-summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       # Only a job that got this far has a result; the alert job counts a missing one as a failure.
@@ -234,7 +255,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: mutation-result-${{ matrix.index }}
-          path: ${{ runner.temp }}/result.json
+          path: ${{ runner.temp }}/result-${{ matrix.index }}.json
           if-no-files-found: error
           overwrite: true
           retention-days: 30
@@ -258,6 +279,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read   # whether a newer run exists
       contents: read
       issues: write   # quality alert
     steps:
@@ -268,16 +290,39 @@ jobs:
             .github/actions
             scripts/ci
 
-      # A failed download leaves files missing, and `combine` counts those as failures.
+      # Same check as in `scope`, which "re-run failed jobs" does not run again. A superseded re-run
+      # leaves the state and the alert to the newer run.
+      - name: Is this still the newest run
+        id: newest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then exit 0; fi
+          newest="$(gh api -X GET "repos/${REPO}/actions/workflows/mutation-nightly.yml/runs" \
+            -f branch="$BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')"
+          if [ "$newest" != "$GITHUB_RUN_ID" ]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Run ${newest} is newer; this re-run changes neither the saved state nor the alert."
+          fi
+
+      # A failed download leaves files missing, and `combine` counts those as failures. `merge-multiple`:
+      # without it v7 drops the per-artifact folder when only one artifact matches (a quiet night).
       - name: Download the plan and the results
+        if: steps.newest.outputs.superseded != 'true'
         continue-on-error: true
         uses: actions/download-artifact@v7
         with:
           pattern: mutation-{plan,result-*}
           path: ${{ runner.temp }}/night
+          merge-multiple: true
 
       - name: Combine
         id: combine
+        if: steps.newest.outputs.superseded != 'true'
         shell: bash
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
@@ -285,7 +330,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/ci/mutation-scope.py combine \
-            --plan="$RUNNER_TEMP/night/mutation-plan/plan.json" --results="$RUNNER_TEMP/night" \
+            --plan="$RUNNER_TEMP/night/plan.json" --results="$RUNNER_TEMP/night" \
             --scope-result="$SCOPE_RESULT" --mutate-result="$MUTATE_RESULT" \
             --out-status="$RUNNER_TEMP/status.txt" --out-alert="$RUNNER_TEMP/alert.md" \
             --out-state="$RUNNER_TEMP/state.json" --summary="$GITHUB_STEP_SUMMARY"
@@ -301,7 +346,9 @@ jobs:
       # No file when the scope job failed: the next run then starts from the last good state.
       # A dry run on the default branch must not change what the next real night covers.
       - name: Save the state for the next run
-        if: ${{ !(inputs.dry_run_alert && github.ref_name == github.event.repository.default_branch) }}
+        if: >-
+          steps.newest.outputs.superseded != 'true' &&
+          !(inputs.dry_run_alert && github.ref_name == github.event.repository.default_branch)
         uses: actions/upload-artifact@v6
         with:
           name: mutation-state
@@ -312,7 +359,7 @@ jobs:
 
       # `ok` only when every step above worked, the state upload included.
       - name: Raise or clear the alert
-        if: always()
+        if: always() && steps.newest.outputs.superseded != 'true'
         uses: ./.github/actions/quality-alert
         with:
           check: mutation-nightly

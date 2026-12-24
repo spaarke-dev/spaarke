@@ -3,7 +3,7 @@
 
   plan     before the matrix: which changed allowlisted files run tonight (one job each), which part of
            each file, and which files wait for a later night. Writes plan.json.
-  combine  after the matrix: reads plan.json and one result.json per finished job, and writes the alert
+  combine  after the matrix: reads plan.json and one result-<index>.json per finished job, and writes the alert
            status, the alert text and the state the next night starts from.
 
 Carry-over. The state is a small JSON file, kept as the `mutation-state` artifact of the last run on the
@@ -17,7 +17,11 @@ character spans. A file is cut into chunks at the boundaries between its type me
 changed line are mutated, and only as many per night as `--max-code-lines` allows (at least one). The
 others stay pending. A chunk already tested is remembered by a hash of its text, so it is not repeated
 unless it changes. After a night in which a file's job gave no result, its cap is halved (and halved again), so
-a file that is slower than the cap assumes still gets through.
+a file that is slower than the cap assumes still gets through (one method is never cut, however large).
+
+Survivors. A file with a surviving or uncovered mutant stays pending after all its parts are tested: the parts
+holding them are mutated again each night, after the files with untested code, until a test kills them. Otherwise
+the next quiet night would close the alert with the survivor still there.
 
 Fail closed. A planned file without a result is a failure and stays pending. `ok` needs: every job
 succeeded, nothing pending, and no surviving or uncovered mutant.
@@ -174,7 +178,9 @@ def plan(args):
     changed = git(repo, "-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AMR", base, "HEAD", "--", *ALLOWLIST)
     for path in changed.splitlines():
         if path in files:
-            files[path]["since"] = older(repo, files[path]["since"], base)
+            since = older(repo, files[path]["since"], base)
+            if since != files[path]["since"]:  # more lines of a tested part now count, so its result no longer holds
+                files[path].update(since=since, done={})
         else:
             files[path] = {"path": path, "since": base, "queued": args.today, "failures": 0, "done": {}, "whole": False}
 
@@ -192,13 +198,18 @@ def plan(args):
         # Forget results of a member that has changed since: it is mutated again.
         f["done"] = {h: v for h, v in f["done"].items() if h in {c["hash"] for c in touched}}
         todo = touched if f["whole"] else [c for c in touched if c["hash"] not in f["done"]]
+        f["retest"] = not todo
+        if not todo:  # everything is tested: again only the parts with survivors, the longest untested first
+            order = list(f["done"])
+            todo = sorted((c for c in touched if f["done"][c["hash"]]), key=lambda c: order.index(c["hash"]))
         if not todo:  # what was still owed has been edited away: re-run one tested chunk, which completes the file
             todo = touched[:1]
         f["touched"], f["todo"], f["weight"] = touched, todo, sum(c["weight"] for c in todo)
         ready.append(f)
 
-    # A file whose job keeps failing goes last, so it cannot hold a slot others need; then oldest, then smallest.
-    ready.sort(key=lambda f: (f["failures"], f["queued"], f["weight"], f["path"]))
+    # Untested code before survivors that are only tested again. Within each, a file whose job keeps failing goes last,
+    # so it cannot hold a slot others need; then oldest, then smallest.
+    ready.sort(key=lambda f: (f["retest"], f["failures"], f["queued"], f["weight"], f["path"]))
     tonight, deferred = ready[: args.max_files], ready[args.max_files:]
     for i, f in enumerate(tonight):
         label, prefix, project = next(p for p in PROJECTS if f["path"].startswith(p[1]))
@@ -211,7 +222,7 @@ def plan(args):
             used += c["weight"]
         f.update(index=i, label=label, prefix=prefix, project=project, selected=picked, selected_weight=used,
                  remaining=[c["hash"] for c in f["todo"][len(picked):]],
-                 spans="" if f["whole"] else "".join("{%d..%d}" % (c["a"], c["b"]) for c in picked))
+                 spans="" if f["whole"] else "".join("{%d..%d}" % (c["a"], c["b"]) for c in sorted(picked, key=lambda c: c["a"])))
     result = {"version": 1, "head": head, "base": base, "today": args.today, "notes": notes,
               "run": tonight, "deferred": deferred}
     Path(args.out).write_text(json.dumps(result), encoding="utf8")
@@ -257,25 +268,27 @@ def combine(args):
     failed = partial = 0
     for f in p["run"]:
         r = None
-        path = Path(args.results) / f"mutation-result-{f['index']}" / "result.json"
+        path = Path(args.results) / f"result-{f['index']}.json"
         if path.is_file():
             try:
                 r = json.loads(path.read_text(encoding="utf8"))
             except ValueError:
                 r = None
-        if not r or r.get("path") != f["path"]:
+        # Since and spans too: after "re-run all jobs" a result of the earlier attempt can still be there, for other parts.
+        if not r or any(r.get(k) != f[k] for k in ("path", "since", "spans")):
             failed += 1
-            pending.append(keep(f, failures=f["failures"] + 1))
+            pending.append(keep(f, failures=f["failures"] + 1, whole=False))  # a whole file may simply be too large
             rows.append((f["path"], "❌ no result: the job failed, was cancelled or reached its time limit"))
             findings += [(f["path"], t) for v in f["done"].values() for t in v]
             continue
         done = dict(f["done"])
         for c in f["selected"]:
+            done.pop(c["hash"], None)  # to the end: `plan` tests the longest untested survivors first
             done[c["hash"]] = [x["text"] for x in r["findings"] if c["start"] <= x["line"] <= c["end"]]
+        # A finding outside every selected chunk (never expected) is kept with the last one, so it is not lost.
+        done[f["selected"][-1]["hash"]] += [x["text"] for x in r["findings"]
+                                            if not any(c["start"] <= x["line"] <= c["end"] for c in f["selected"])]
         findings += [(f["path"], t) for v in done.values() for t in v]
-        # A finding outside every selected chunk belongs to a mutant of another one (never expected): still reported.
-        findings += [(f["path"], x["text"]) for x in r["findings"]
-                     if not any(c["start"] <= x["line"] <= c["end"] for c in f["selected"])]
         details.append(r["table"])
         # Left out on purpose: chunks tested on an earlier night and chunks still owed. Anything else is a gap.
         known = (set(f["done"]) | set(f["remaining"])) - {c["hash"] for c in f["selected"]}
@@ -285,10 +298,13 @@ def combine(args):
             partial += 1
             pending.append(keep(f, failures=0, done={}, whole=True))
             rows.append((f["path"], f"⚠️ partly tested: {len(crossing)} mutant(s) on changed lines were in no tested region; the whole file runs next"))
-        elif f["remaining"]:
+        elif f["remaining"] and not f["retest"]:
             partial += 1
             pending.append(keep(f, failures=0, done=done))
             rows.append((f["path"], f"⚠️ partly tested: {f['selected_weight']} of {f['weight']} code lines owed; the rest runs next"))
+        elif any(done.values()):
+            pending.append(keep(f, failures=0, done=done, whole=False))
+            rows.append((f["path"], f"❌ {sum(map(len, done.values()))} mutant(s) not killed; those parts are tested again next night"))
         else:
             rows.append((f["path"], "✅ all changed members tested"))
     for f in p["deferred"]:

@@ -9,7 +9,8 @@ or uncovered mutant with file:line, and writes:
   --out-json     the job's result for `mutation-scope.py combine`, which decides the alert:
                  `path` (--expect-path), `findings` (each counted surviving or no-coverage
                  mutant), `left_out` (first and last line of each mutant on a changed line that
-                 the `mutate` spans excluded, i.e. what this job did NOT test) and `table`
+                 the `mutate` spans excluded or Stryker never ran, i.e. what this job did NOT test), `table`,
+                 and `since` / `spans` as given, which identify the job the result belongs to
 
 --expect-path names the file this job mutated. A report without it is an error, not a clean result.
 
@@ -53,7 +54,8 @@ SURVIVED = {"Survived"}
 UNCOVERED = {"NoCoverage"}
 ACTIVE = KILLED | SURVIVED | UNCOVERED
 MAX_LISTED = 100
-LEFT_OUT = "Removed by mutate filter"  # Stryker's reason for a mutant outside the `mutate` spans
+# Stryker's reasons for an `Ignored` mutant that mean "not tested": outside the `mutate` spans, or outside `since`.
+LEFT_OUT = ("Removed by mutate filter", "Mutant not changed compared to target commit")
 
 
 def md_code(text: str, limit: int = 90) -> str:
@@ -115,6 +117,7 @@ def main() -> int:
                     help="checkout root that absolute report paths are made relative to")
     ap.add_argument("--since", default="",
                     help="the Stryker `since` target: count only mutants on lines changed since it (see the docstring)")
+    ap.add_argument("--spans", default="", help="the Stryker spans this job mutated; copied into --out-json")
     args = ap.parse_args()
 
     rows = []       # (repo path, killed, survived, uncovered, ignored, outside the window)
@@ -157,7 +160,7 @@ def main() -> int:
                 else:
                     ignored += 1
                     if changed and repo_path == args.expect_path:
-                        if m.get("statusReason") == LEFT_OUT:
+                        if status == "Pending" or m.get("statusReason") in LEFT_OUT:
                             left_out.append([first, last])
                         elif status == "CompileError":
                             uncompiled += 1
@@ -214,6 +217,8 @@ def main() -> int:
 
     Path(args.out_json).write_text(json.dumps({
         "path": args.expect_path,
+        "since": args.since,
+        "spans": args.spans,
         "findings": [{"line": f[1], "text": describe(*f)} for f in findings],
         "left_out": left_out,
         "table": "\n".join(table()),

@@ -88,9 +88,8 @@ class Repo(unittest.TestCase):
         run = plan["run"] if plan else []
         for f in run:
             if f["path"] in results:
-                d = night / f"mutation-result-{f['index']}"
-                d.mkdir()
-                (d / "result.json").write_text(json.dumps(results[f["path"]]), encoding="utf8")
+                # One flat folder, as `merge-multiple` leaves it.
+                (night / f"result-{f['index']}.json").write_text(json.dumps(results[f["path"]]), encoding="utf8")
         if mutate is None:
             mutate = "skipped" if not run else "success" if all(f["path"] in results for f in run) else "cancelled"
         self.cli("combine", "--plan", str(night / "plan.json"), "--results", str(night), "--scope-result", scope_result,
@@ -102,7 +101,7 @@ class Repo(unittest.TestCase):
 
     @staticmethod
     def clean(f, findings=(), left_out=()):
-        return {"path": f["path"], "findings": list(findings), "left_out": [list(x) for x in left_out], "table": "| t |"}
+        return {"path": f["path"], "since": f["since"], "spans": f["spans"], "findings": list(findings), "left_out": [list(x) for x in left_out], "table": "| t |"}
 
     def night(self, broken=(), **kw):
         plan = self.plan(**kw)
@@ -172,8 +171,36 @@ class Nights(Repo):
         line = f["selected"][-1]["start"]
         self.combine(plan, {f["path"]: self.clean(f, [{"line": line, "text": "EARLIER"}])})
         _, status, text = self.night(max_code_lines=100)
-        self.assertEqual((status, self.pending()), ("failing", []))
+        self.assertEqual((status, self.pending()), ("failing", ["A.cs"]))
         self.assertIn("EARLIER", text)
+
+    def test_a_survivor_keeps_the_alert_open_on_quiet_nights_until_a_test_kills_it(self):
+        self.commit({DIR + "A.cs": source("A", 3)})
+        plan = self.plan()
+        f = plan["run"][0]
+        hit = f["selected"][1]
+        self.combine(plan, {f["path"]: self.clean(f, [{"line": hit["start"], "text": "SURVIVOR"}])})
+        self.commit({DIR + "B.cs": source("B", 5)})
+        plan, status, text = self.night(max_files=1)
+        self.assertEqual(plan["run"][0]["path"], DIR + "B.cs", "untested code goes first")
+        self.assertEqual((status, self.pending()), ("failing", ["A.cs"]))
+        self.assertIn("SURVIVOR", text)
+        plan, status, _ = self.night()  # nothing new, and the mutant is killed now
+        self.assertEqual([c["hash"] for c in plan["run"][0]["selected"]], [hit["hash"]], "only the part with the survivor")
+        self.assertEqual((status, self.pending()), ("ok", []))
+
+    def test_survivors_over_the_cap_take_turns(self):
+        self.commit({DIR + "A.cs": source("A", 2)})
+        def survive(f):
+            return {f["path"]: self.clean(f, [{"line": c["start"], "text": c["hash"]} for c in f["selected"]])}
+        plan = self.plan()
+        self.combine(plan, survive(plan["run"][0]))
+        seen = set()
+        for _ in range(len(plan["run"][0]["selected"])):
+            p = self.plan(max_code_lines=1)
+            seen |= {c["hash"] for c in p["run"][0]["selected"]}
+            self.assertEqual(self.combine(p, survive(p["run"][0]))[0], "failing")
+        self.assertEqual(seen, {c["hash"] for c in plan["run"][0]["selected"]})
 
     def test_a_tested_member_that_changes_again_is_tested_again(self):
         self.commit({DIR + "A.cs": source("A", 3)})
@@ -226,6 +253,15 @@ class Nights(Repo):
             self.assertEqual(status, "failing", bad)
             self.state = None
 
+    def test_a_result_of_an_earlier_attempt_for_other_parts_is_no_result(self):
+        self.commit({DIR + "A.cs": source("A", 3)})
+        plan = self.plan()
+        f = plan["run"][0]
+        for stale in ({"spans": "{0..1}"}, {"since": "0" * 40}, {"path": "B.cs"}):
+            status, text = self.combine(plan, {f["path"]: self.clean(f) | stale}, mutate="failure")
+            self.assertEqual((status, self.state["pending"][0]["done"]), ("failing", {}), stale)
+            self.assertIn("no result", text)
+
     def test_a_failed_or_cancelled_scope_job_is_failing_and_saves_no_state(self):
         self.commit({DIR + "A.cs": source("A", 1)})
         for result in ("failure", "cancelled"):
@@ -249,6 +285,8 @@ class Nights(Repo):
         self.assertIn("partly tested", text)
         again = self.plan(max_code_lines=1)["run"][0]
         self.assertEqual((again["spans"], again["remaining"]), ("", []))
+        self.night(broken=[DIR + "A.cs"])  # too large as a whole: back to parts, so it cannot get stuck
+        self.assertTrue(self.plan(max_code_lines=1)["run"][0]["remaining"])
 
     def test_mutants_left_for_a_later_part_are_expected(self):
         self.commit({DIR + "A.cs": source("A", 3)})
@@ -267,6 +305,18 @@ class Nights(Repo):
         self.assertEqual(self.pending(), ["B.cs"])
         self.assertEqual(len(self.plan(since=old)["run"]), 2, "A again, and B is still owed")
         self.assertEqual([f["path"] for f in self.plan(since="HEAD")["run"]], [DIR + "B.cs"])
+
+    def test_a_wider_window_tests_finished_parts_again(self):
+        text = source("A", 3)
+        old = self.commit({DIR + "A.cs": text})
+        first = text.replace("x += 1;", "x += 7;")
+        self.commit({DIR + "A.cs": first})
+        self.first = self.git("rev-parse", "HEAD")
+        self.commit({DIR + "A.cs": first.replace("x += 0;", "x += 9;")})
+        self.night(max_code_lines=1)
+        self.assertTrue(self.state["pending"][0]["done"])
+        f = self.plan(since=old)["run"][0]
+        self.assertEqual((f["done"], len(f["selected"])), ({}, 3))
 
     def test_bad_inputs_are_errors(self):
         self.commit({DIR + "A.cs": source("A", 1)})
