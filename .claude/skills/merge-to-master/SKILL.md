@@ -472,21 +472,16 @@ Master is now at: {commit-hash} {commit-message}
 
 ---
 
-### Step 6: Post-Merge Sync (Worktrees)
-
-**If worktrees exist**, sync them with the updated master using `worktree-sync`:
+### Step 6: Post-Merge Worktrees (remove or sync)
 
 ```
-CHECK for worktrees:
-  git worktree list
-
-FOR EACH worktree on a branch that was just merged:
-  REPORT: "Worktree at {path} is on branch {branch} which was merged to master"
-  SUGGEST: "Run `/worktree-sync` in the worktree to update from master"
-
-RECOMMENDED: Use `worktree-sync` (Update Only mode) in each active worktree
-  to guarantee they have the latest master commits.
-  See: .claude/skills/worktree-sync/SKILL.md
+AFTER the PR shows MERGED (not merely auto-merge enabled), for each worktree on a merged branch:
+  TEMPORARY and created by THIS session -> remove it, one path per call, never with -Force:
+      pwsh scripts/worktree/Remove-WorktreeSafe.ps1 -Path {path}
+    Only when HEAD equals the PR's headRefOid and it is clean, ignored files included.
+    Checks: docs/procedures/parallel-claude-sessions.md "Remove your temporary worktrees"
+  A project's long-lived worktree -> keep it; run worktree-sync (Update Only mode) in it
+  The main checkout, a session's home folder, another session's worktree -> leave it alone
 ```
 
 ---
