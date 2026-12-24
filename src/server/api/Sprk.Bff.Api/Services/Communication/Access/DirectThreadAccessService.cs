@@ -773,9 +773,11 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
             return;
         }
 
+        await using var scope = _scopes?.CreateAsyncScope();
         var content = await new DirectMessageParticipantShares(
                 _entityService, _accessGrant, _directMessageOwnerTeam, _configuration,
-                _coreAncestors is { } resolver ? resolver.ProbeColumnsAsync : null, _webApi, _logger, ScopedVisibility())
+                _coreAncestors is { } resolver ? resolver.ProbeColumnsAsync : null, _webApi, _logger,
+                VisibilityIn(scope?.ServiceProvider, communicationId))
             .GrantContentToMessageReadersAsync(communicationId, directTeam, noPair, ct);
         if (!content.Complete)
         {
@@ -785,15 +787,21 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         }
     }
 
-    /// <summary>THE external visibility predicate (the 191h seam) resolved in a scope of its own when it is asked; <c>null</c> without
-    /// a scope factory. A seam that cannot be built throws, which its caller answers as undecided (nobody flagged is granted).</summary>
-    private AppOnlyExternalVisibility? ScopedVisibility() => _scopes is not { } scopes
-        ? null
-        : async (rows, token) =>
+    /// <summary>THE external visibility predicate (the 191h seam) of <paramref name="services"/>, the caller's scope. <c>null</c> without
+    /// one, or when it could not be built (logged): no flagged participant is granted then (every row defers), and the grant goes
+    /// on.</summary>
+    private AppOnlyExternalVisibility? VisibilityIn(IServiceProvider? services, Guid communicationId)
+    {
+        try
         {
-            await using var scope = scopes.CreateAsyncScope();
-            return await scope.ServiceProvider.GetRequiredService<AppOnlyExternalVisibility>()(rows, token);
-        };
+            return services?.GetService<AppOnlyExternalVisibility>();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Message {CommunicationId}: the external visibility decision could not be created.", communicationId);
+            return null;
+        }
+    }
 
     /// <summary>
     /// The thread participants of a Direct-team-owned message with no pair who may be granted Read on it: not barred by the Restricted
@@ -877,20 +885,8 @@ public sealed class DirectThreadAccessService : IDirectThreadAccessService
         }
 
         await using var scope = _scopes.CreateAsyncScope();
-        AppOnlyExternalVisibility? seam;
-        try
-        {
-            seam = scope.ServiceProvider.GetService<AppOnlyExternalVisibility>();
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            // The seam could not be built: no flagged participant is granted here (every row defers), and the grant goes on.
-            _logger.LogWarning(ex, "Message {CommunicationId}: the external visibility decision could not be created.", communicationId);
-            seam = null;
-        }
-
         return await DirectMessageParticipantShares.DecideForDirectParticipantsAsync(
-            seam, communicationId, rows, directPairRecognized, _logger, ct);
+            VisibilityIn(scope.ServiceProvider, communicationId), communicationId, rows, directPairRecognized, _logger, ct);
     }
 
     /// <summary>

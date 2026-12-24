@@ -308,6 +308,9 @@ public class DirectMessageOwnerStepGuardTests
 
         // Must not fire: a create that asks, a listed Email creator, a row built to update (it names an id), another table, a comment.
         Assert.True(problems.Count == 5, string.Join("\n", problems));
+
+        // The question: a member that asks it is found; one that names it only in a comment or a string is not.
+        Assert.Equal(["AsksTheTeamAsync"], MembersMatching(CreateControl.Split('\n'), DirectTeamQuestion));
     }
 
     /// <summary>A NEW communication row: built with no id, or by its logical name.</summary>
@@ -328,11 +331,12 @@ public class DirectMessageOwnerStepGuardTests
             .ToList();
     }
 
+    /// <summary>The members holding a code line that matches <paramref name="shape"/>; a comment or a string that names it does not count.</summary>
     private static IEnumerable<string> MembersMatching(IReadOnlyList<string> lines, Regex shape)
     {
-        var code = lines.Select(SourceScan.StripLineComment).ToList();
-        var members = MembersByLine(Bare(code));
-        return Enumerable.Range(0, code.Count).Where(i => !IsDocComment(code[i]) && shape.IsMatch(code[i])).Select(i => members[i]).Distinct();
+        var bare = Bare(lines.Select(SourceScan.StripLineComment).ToList());
+        var members = MembersByLine(bare);
+        return Enumerable.Range(0, bare.Count).Where(i => !IsDocComment(bare[i]) && shape.IsMatch(bare[i])).Select(i => members[i]).Distinct();
     }
 
     /// <summary>The code lines (no comments) of the members named <paramref name="member"/>.</summary>
@@ -411,8 +415,15 @@ public class DirectMessageOwnerStepGuardTests
                 await _dataverse.CreateAsync(new Entity("sprk_communication"), ct);
             }
 
+            private async Task AsksTheTeamAsync(CancellationToken ct)
+            {
+                await _owners.ResolveOwnerAsync(new RecordOwnershipContext { WhenUnfiled = UnfiledOwnership.DirectMessageTeam }, ct);
+            }
+
             private async Task UpdatesAsync(Guid id, CancellationToken ct)
             {
+                // UnfiledOwnership.DirectMessageTeam
+                _logger.LogInformation("UnfiledOwnership.DirectMessageTeam");
                 await _dataverse.UpdateAsync(new Entity("sprk_communication", id), ct);
             }
 
