@@ -960,6 +960,80 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         _host.MessageSender.Sent.Should().ContainSingle();
     }
 
+    // #4319: a Message is read through the record it is filed under, so its sender also needs Read on the thread's record.
+    // (send-bulk names no thread, so the rule never applies to it.)
+
+    [Fact]
+    public async Task Send_AMessageIntoARecordThreadWithAppendToButNotReadOnItsRecord_Is403_AndNothingIsSent()
+    {
+        var thread = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
+    }
+
+    [Fact]
+    public async Task Send_AnEmailIntoARecordThreadWithAppendToButNotReadOnItsRecord_IsSent()
+    {
+        var thread = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Email", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        _host.Probe.Calls.Should().Contain($"rights {MatterSet}({matter})", "AppendTo on the thread's record is still asked");
+    }
+
+    [Fact]
+    public async Task Send_AMessageIntoARecordThreadWhenTheRightsCheckFaults_Is403_AndNothingIsSent()
+    {
+        var thread = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", matter));
+        _host.Probe.Grant(MatterSet, matter, AccessRights.Read | AccessRights.AppendTo);
+        _host.Probe.ThrowOnEveryCall = new HttpRequestException("RetrievePrincipalAccess faulted");
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
+    }
+
+    /// <summary>The inherited message's record needs AppendTo only, unless it is also the thread's: then the stricter rule holds.</summary>
+    [Theory]
+    [InlineData(false, HttpStatusCode.OK)]
+    [InlineData(true, HttpStatusCode.Forbidden)]
+    public async Task Send_AMessageInheritingFromARecordItsSenderCannotRead_IsRefusedOnlyWhenItIsTheThreadsRecord(
+        bool sameRecord, HttpStatusCode expected)
+    {
+        var thread = Guid.NewGuid();
+        var source = Guid.NewGuid();
+        var inheritedMatter = Guid.NewGuid();
+        var threadMatter = sameRecord ? inheritedMatter : Guid.NewGuid();
+        VisibleThreadAnchoredTo(thread, ("sprk_regardingmatter", threadMatter));
+        VisibleCommunication(source, regardingMatter: inheritedMatter);
+        AppOnlyCommunication(source);
+        _host.Probe.Grant(MatterSet, threadMatter, AccessRights.Read | AccessRights.AppendTo);
+        _host.Probe.Grant(MatterSet, inheritedMatter, AccessRights.AppendTo);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", threadId: thread, inheritFrom: source)));
+
+        response.StatusCode.Should().Be(expected, await response.Content.ReadAsStringAsync());
+    }
+
     [Fact]
     public async Task Send_IntoAThreadWhoseRegardingCannotBeRead_Is403_AndNothingIsSent()
     {

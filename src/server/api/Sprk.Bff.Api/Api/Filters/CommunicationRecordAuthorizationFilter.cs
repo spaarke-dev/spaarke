@@ -794,7 +794,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                 request.ThreadId,
                 request.InheritRegardingFromCommunicationId,
                 request.Associations,
-                SendDenyReasonCode);
+                SendDenyReasonCode,
+                isMessage: request.CommunicationType == CommunicationType.Message);
         }
 
         public async Task<Denial?> AuthorizeSendBulkAsync()
@@ -804,7 +805,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                 return null;
 
             // Once for the WHOLE request, before the first per-recipient send: a deny is one 403, never a 207 with
-            // per-recipient failures (which would still have sent to the recipients before the failing one).
+            // per-recipient failures (which would still have sent to the recipients before the failing one). It names no thread,
+            // so the Message thread rule (#4319, step 3b) never applies to it.
             return await AuthorizeSendBodyAsync(
                 request.AttachmentDocumentIds, threadId: null, inheritFrom: null, request.Associations, SendBulkDenyReasonCode);
         }
@@ -816,7 +818,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             Guid? threadId,
             Guid? inheritFrom,
             CommunicationAssociation[]? associations,
-            string reasonCode)
+            string reasonCode,
+            bool isMessage = false)
         {
             // SendAsync's own cap, BEFORE any rights query: 151 ids must not cost 151 Dataverse round trips.
             if (attachmentIds is { Length: > MaxAttachmentCount })
@@ -846,6 +849,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
 
             // (3) Associations and every regarding record copied from the inherit-from communication: AppendTo.
             var targets = new List<(string EntitySet, Guid RecordId)>();
+            (string EntitySet, Guid RecordId)? readTarget = null; // #4319: the one target that needs Read too
             foreach (var association in associations ?? Array.Empty<CommunicationAssociation>())
             {
                 var set = string.IsNullOrWhiteSpace(association?.EntityType)
@@ -860,6 +864,9 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
             //      thread's regarding record (CommunicationService.ApplyTargetThreadAsync). The record written is the
             //      record checked: the thread's anchor, read as the caller, in the priority order the send uses. A thread
             //      that cannot be read is a deny (fail closed); a thread with no regarding adds no target.
+            //      #4319: a MESSAGE also needs Read on that record: it is read through the record it is filed under, so a sender
+            //      with AppendTo alone could not see their own message. An email's sender has it in their mailbox, so an email
+            //      keeps AppendTo. Known limit: the thread may be filed under another record between this check and the join.
             if (threadId is { } regardingThreadId && associations is not { Length: > 0 })
             {
                 CommunicationThreadReadService.ThreadRegardingTarget? threadRegarding = null;
@@ -878,6 +885,8 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                     if (set is null)
                         return Forbidden(reasonCode); // a thread regarding we cannot address is never guessed
                     targets.Add((set, threadRecordId));
+                    if (isMessage)
+                        readTarget = (set, threadRecordId);
                 }
             }
 
@@ -908,7 +917,7 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
                 }
             }
 
-            return await HaveRightsOnAllAsync(targets, AccessRights.AppendTo) ? null : Forbidden(reasonCode);
+            return await HaveRightsOnAllAsync(targets, AccessRights.AppendTo, readTarget) ? null : Forbidden(reasonCode);
         }
 
         /// <summary>Read and AppendTo on the regarding record, Create on sprk_event, and Assign when the owner is someone else.</summary>
@@ -984,14 +993,23 @@ public sealed class CommunicationRecordAuthorizationFilter : IEndpointFilter
         private IRecordRightsSource CallerRights =>
             _callerRights ??= new CallerTokenRightsSource(Required<CallerRecordAccessProbe>, _token);
 
-        private Task<bool> HaveRightsOnAllAsync(IReadOnlyList<(string EntitySet, Guid RecordId)> targets, AccessRights required) =>
+        /// <summary>The caller holds <paramref name="required"/> on every target, and Read as well on
+        /// <paramref name="alsoRead"/> (one of them), all from one rights query.</summary>
+        private Task<bool> HaveRightsOnAllAsync(
+            IReadOnlyList<(string EntitySet, Guid RecordId)> targets, AccessRights required,
+            (string EntitySet, Guid RecordId)? alsoRead = null) =>
             Safely("rights on the body records", async () =>
             {
                 var distinct = targets.Distinct().ToList();
                 if (distinct.Count == 0)
                     return true;
                 var rights = await Required<CallerRecordAccessProbe>().GetCallerRightsForRecordsAsync(_token, distinct, Ct);
-                return rights.Count == distinct.Count && rights.All(r => (r & required) == required);
+                return rights.Count == distinct.Count
+                    && rights.Zip(distinct, (held, target) =>
+                    {
+                        var needed = target == alsoRead ? required | AccessRights.Read : required;
+                        return (held & needed) == needed;
+                    }).All(holds => holds);
             });
 
         private Task<bool> HoldsPrivilegeAsync(string privilegeName) =>

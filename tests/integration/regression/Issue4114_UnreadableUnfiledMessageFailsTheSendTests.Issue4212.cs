@@ -2,8 +2,10 @@ using FluentAssertions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Dataverse;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.Regression;
@@ -40,6 +42,112 @@ public partial class Issue4114_UnreadableUnfiledMessageFailsTheSendTests
             "the named thread is the conversation's, not this send's");
         _resolver.Invocations.Should().BeEmpty("a named thread is never re-resolved");
         _arrivedReads.Should().BeEmpty("a failed send notifies nobody");
+    }
+
+    private void TheThreadRefusesTheMessage(string refusalCode) =>
+        _entities
+            .Setup(e => e.UpdateAsync(
+                "sprk_communication", MessageId,
+                It.Is<Dictionary<string, object>>(d => d.ContainsKey(ThreadLookup)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new RecordOwnerUnresolvedException(
+                "sprk_communication", RecordOwnerResolution.Refused(refusalCode, "the parent record's team Blue Team has no owner")));
+
+    /// <summary>#4318: a refusal every retry would get again has its own answer, one sentence for each, naming nothing; the undo is the 503's.</summary>
+    [Theory]
+    [InlineData(RecordOwnerRefusal.NoDefaultOwnerTeam)]
+    [InlineData(RecordOwnerRefusal.NoOwnerSource)]
+    [InlineData(RecordOwnerRefusal.DirectTeamUnusable)]
+    public async Task SendMessage_UnfiledSendIntoAThreadThatRefusesIt_Is409ThreadRefused_NotTryAgain_AndIsUndoneInFull(string refusalCode)
+    {
+        TheThreadRefusesTheMessage(refusalCode);
+        var docId = await SeedAsync("Contract.pdf");
+
+        var act = () => Service().SendAsync(
+            MessageTo(OtherAddress) with { ThreadId = DirectThread, AttachmentDocumentIds = new[] { docId } }, Caller(), CancellationToken.None);
+
+        var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        problem.StatusCode.Should().Be(409);
+        problem.Code.Should().Be(CommunicationService.ThreadRefusedMessageCode);
+        problem.Detail.Should().Be(
+            "This conversation can't take the message, so it was not sent. Sending it again won't help. "
+            + "Start a new conversation, or ask an administrator.");
+        problem.Extensions!.Keys.Should().Equal("correlationId");
+        _events.Should().EndWith(new[]
+        {
+            $"delete:sprk_communicationattachment:{AttachmentRowId}",
+            $"delete:sprk_document:{DocumentRowId}",
+            $"spe-delete:{ArchiveDrive}:copy-1",
+            $"delete:sprk_communication:{MessageId}",
+        });
+        _arrivedReads.Should().BeEmpty("a failed send notifies nobody");
+    }
+
+    /// <summary>#4318: these two say something could not be READ this time, so a retry may work and the 503 stays.</summary>
+    [Theory]
+    [InlineData(RecordOwnerRefusal.DirectTeamUnavailable)]
+    [InlineData(RecordOwnerRefusal.ParentUndetermined)]
+    public async Task SendMessage_UnfiledSendWhoseThreadStampCouldNotBeDecided_KeepsThe503(string refusalCode)
+    {
+        TheThreadRefusesTheMessage(refusalCode);
+
+        var act = () => Service().SendAsync(MessageTo(OtherAddress) with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
+
+        var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        problem.StatusCode.Should().Be(503);
+        problem.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+    }
+
+    [Fact]
+    public async Task SendMessage_IntoAThreadThatRefusesIt_WhoseMessageDeleteFails_IsStill409_AndLogsTheLeftoverAsAnError()
+    {
+        TheThreadRefusesTheMessage(RecordOwnerRefusal.NoDefaultOwnerTeam);
+        _failTheMessageDelete = true;
+
+        var act = () => Service().SendAsync(MessageTo(OtherAddress) with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.ThreadRefusedMessageCode);
+        _log.Entries.Should().Contain(e =>
+            e.Level == Microsoft.Extensions.Logging.LogLevel.Error && e.Message.Contains("could not be deleted", StringComparison.Ordinal));
+    }
+
+    /// <summary>#4504: files are stored side by side, so one that finishes after another failed must still reach the undo.</summary>
+    [Fact]
+    public async Task SendMessage_WhoseSecondFileIsStoredAfterTheFirstFailed_UndoesTheSecondToo()
+    {
+        ResolverJoinsNoThread(throws: false);
+        var firstFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _uploads
+            .Setup(u => u.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, string path, Stream _, CancellationToken _) =>
+            {
+                if (path.EndsWith("_First.pdf", StringComparison.Ordinal))
+                {
+                    firstFailed.SetResult();
+                    throw new HttpRequestException("simulated fault on the first file's upload");
+                }
+
+                await firstFailed.Task;
+                await Task.Delay(50);
+                return new FileHandleDto(
+                    Id: "copy-late", Name: path, ParentId: null, Size: 10,
+                    CreatedDateTime: DateTimeOffset.UnixEpoch, LastModifiedDateTime: DateTimeOffset.UnixEpoch,
+                    ETag: null, IsFolder: false, WebUrl: null);
+            });
+        var first = await SeedAsync("First.pdf");
+        var second = await SeedAsync("Second.pdf");
+
+        var act = () => Service().SendAsync(
+            MessageTo(OtherAddress, ThirdAddress) with { AttachmentDocumentIds = new[] { first, second } }, Caller(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<SdapProblemException>()).Which.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        _events.Should().Equal(
+            "create:sprk_communication",
+            "create:sprk_document",
+            "create:sprk_communicationattachment",
+            $"delete:sprk_communicationattachment:{AttachmentRowId}",
+            $"delete:sprk_document:{DocumentRowId}",
+            $"spe-delete:{ArchiveDrive}:copy-late",
+            $"delete:sprk_communication:{MessageId}");
     }
 
     [Fact]

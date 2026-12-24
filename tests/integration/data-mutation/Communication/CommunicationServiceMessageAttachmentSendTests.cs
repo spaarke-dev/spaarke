@@ -102,10 +102,13 @@ public class CommunicationServiceMessageAttachmentSendTests
             .Returns((Entity entity, CancellationToken token) =>
             {
                 token.ThrowIfCancellationRequested(); // as a real Dataverse call does for a cancelled token
-                _events.Add("create:" + entity.LogicalName);
-                if (entity.LogicalName == "sprk_communication" && _failTheRecordCreate)
-                    throw new HttpRequestException("simulated Dataverse fault on the record create");
-                _created.Add(entity);
+                lock (_created) // #4504: a send's files are created side by side
+                {
+                    _events.Add("create:" + entity.LogicalName);
+                    if (entity.LogicalName == "sprk_communication" && _failTheRecordCreate)
+                        throw new HttpRequestException("simulated Dataverse fault on the record create");
+                    _created.Add(entity);
+                }
                 return Task.FromResult(entity.LogicalName switch
                 {
                     "sprk_communication" => MessageId,
@@ -393,6 +396,62 @@ public class CommunicationServiceMessageAttachmentSendTests
             e.Level == LogLevel.Warning && e.Message.Contains(Correlation) && e.Message.Contains(notes.Id.ToString()));
     }
 
+    /// <summary>
+    /// #4504: files are stored at most three at a time, and the answer keeps the sender's order whatever order they finish in. Each
+    /// upload waits until three are in flight, so storing one at a time never gets past the first.
+    /// </summary>
+    [Fact]
+    public async Task SendMessage_WithSeveralAttachments_StoresThreeAtOnce_AndReportsThemInTheSendersOrder()
+    {
+        var gate = new object();
+        var threeInFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int inFlight = 0, most = 0;
+        _uploads
+            .Setup(u => u.UploadSmallAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, string path, Stream _, CancellationToken _) =>
+            {
+                lock (gate)
+                {
+                    most = Math.Max(most, ++inFlight);
+                    if (inFlight == 3)
+                        threeInFlight.TrySetResult();
+                }
+
+                try
+                {
+                    await threeInFlight.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    await Task.Delay(50); // long enough for a fourth to start, were it let in
+                    if (path.EndsWith("_1.pdf", StringComparison.Ordinal))
+                        await secondFailed.Task.WaitAsync(TimeSpan.FromSeconds(10)); // the first file fails last
+                    if (path.EndsWith("_4.pdf", StringComparison.Ordinal))
+                        secondFailed.TrySetResult();
+                    if (path.EndsWith("_1.pdf", StringComparison.Ordinal) || path.EndsWith("_4.pdf", StringComparison.Ordinal))
+                        return null;
+                    return new FileHandleDto(
+                        Id: $"copy-of-{path}", Name: path, ParentId: null, Size: 10,
+                        CreatedDateTime: DateTimeOffset.UnixEpoch, LastModifiedDateTime: DateTimeOffset.UnixEpoch,
+                        ETag: null, IsFolder: false, WebUrl: null);
+                }
+                finally
+                {
+                    lock (gate)
+                        inFlight--;
+                }
+            });
+        var docs = new List<SourceDoc>();
+        foreach (var name in new[] { "1.pdf", "2.pdf", "3.pdf", "4.pdf", "5.pdf" })
+            docs.Add(await SeedAsync(name));
+
+        var response = await Service().SendAsync(WithAttachments(docs.ToArray()), Caller(), CancellationToken.None);
+
+        most.Should().Be(3);
+        response.AttachmentCount.Should().Be(3);
+        response.AttachmentsNotAttached!.Select(n => n.FileName).Should().Equal("1.pdf", "4.pdf");
+        _created.Where(e => e.LogicalName == "sprk_document").Select(d => d.GetAttributeValue<string>("sprk_filename"))
+            .Should().BeEquivalentTo("2.pdf", "3.pdf", "5.pdf");
+    }
+
     [Fact]
     public async Task SendMessage_WhenTheRecordCreateFails_Is503MessageNotSaved_AndAttachesNothing()
     {
@@ -455,6 +514,42 @@ public class CommunicationServiceMessageAttachmentSendTests
 
         response.AttachmentsNotAttached.Should().BeNull();
         _uploaded.Select(u => u.Path).Should().Equal($"{MessageId:N}_Contract.pdf", $"{MessageId:N}_Contract (2).pdf");
+    }
+
+    /// <summary>
+    /// #4421: the copy carries the document's own name, never the SPE stored name; the type is still the stored file's.
+    /// MUTATION: naming the copy after the drive item again fails the first four cases.
+    /// </summary>
+    [Theory]
+    [InlineData("nda-01 - Clean.docx", "3b8e2afe_clean.docx", "3b8e2afe_clean.docx", "nda-01 - Clean.docx")]
+    [InlineData("nda-01 - Clean.docx", null, "3b8e2afe_clean.docx", "nda-01 - Clean.docx")]
+    [InlineData("Master agreement", "Contract.docx", "3b8e2afe_Contract.docx", "Contract.docx")]
+    [InlineData("Master agreement v1.2", null, "3b8e2afe.docx", "Master agreement v1.2.docx")]
+    [InlineData("Untitled", null, "Contract.docx", "Contract.docx")]
+    public async Task SendMessage_NamesTheCopyAfterTheDocument_NotItsStoredFile(
+        string documentName, string? fileName, string storedName, string expected)
+    {
+        var doc = await SeedAsync(documentName, storedName: storedName, fileName: fileName);
+
+        await Service().SendAsync(WithAttachments(doc), Caller(), CancellationToken.None);
+
+        var copy = _created.Single(e => e.LogicalName == "sprk_document");
+        copy.GetAttributeValue<string>("sprk_documentname").Should().Be(expected);
+        copy.GetAttributeValue<string>("sprk_filename").Should().Be(expected);
+        _created.Single(e => e.LogicalName == "sprk_communicationattachment").GetAttributeValue<string>("sprk_name").Should().Be(expected);
+    }
+
+    /// <summary>#4421: the name columns are editable, so an allowed-looking name on a stored file of another type is still refused.</summary>
+    [Fact]
+    public async Task SendMessage_WhenTheDocumentIsNamedAsAnAllowedTypeButTheStoredFileIsNot_Is415()
+    {
+        var doc = await SeedAsync("Contract.pdf", storedName: "setup.exe", fileName: "Contract.pdf");
+
+        var refusal = await RefusedBeforeTheSendAsync(WithAttachments(doc));
+
+        refusal.StatusCode.Should().Be(415);
+        refusal.Code.Should().Be("ATTACHMENT_TYPE_NOT_ALLOWED");
+        refusal.Detail.Should().Contain("Contract.pdf.exe", "the name keeps the stored file's real type");
     }
 
     /// <summary>
@@ -604,7 +699,9 @@ public class CommunicationServiceMessageAttachmentSendTests
     }
 
     /// <summary>A document whose row, SPE metadata and bytes are served; <paramref name="reportedSize"/> null = SPE reports none.</summary>
-    private async Task<SourceDoc> SeedAsync(string name, long? reportedSize = 1024, string drive = SourceDrive, bool hasPointer = true)
+    private async Task<SourceDoc> SeedAsync(
+        string name, long? reportedSize = 1024, string drive = SourceDrive, bool hasPointer = true, string? storedName = null,
+        string? fileName = null)
     {
         var doc = new SourceDoc(Guid.NewGuid(), $"item-{Guid.NewGuid():N}", name, drive, Encoding.UTF8.GetBytes($"bytes-of-{name}"));
 
@@ -614,11 +711,12 @@ public class CommunicationServiceMessageAttachmentSendTests
             {
                 Id = doc.Id.ToString(),
                 Name = name,
+                FileName = fileName,
                 GraphDriveId = hasPointer ? drive : null,
                 GraphItemId = hasPointer ? doc.ItemId : null,
             });
         await _metadata.SetFileMetadataAsync(drive, doc.ItemId, new FileHandleDto(
-            Id: doc.ItemId, Name: name, ParentId: null, Size: reportedSize,
+            Id: doc.ItemId, Name: storedName ?? name, ParentId: null, Size: reportedSize,
             CreatedDateTime: DateTimeOffset.UnixEpoch, LastModifiedDateTime: DateTimeOffset.UnixEpoch,
             ETag: null, IsFolder: false, WebUrl: null));
         _spe.Setup(s => s.DownloadFileAsync(drive, doc.ItemId, It.IsAny<CancellationToken>()))
