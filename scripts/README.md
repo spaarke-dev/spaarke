@@ -1502,6 +1502,20 @@ Detail: [`projects/unified-access-control-r2/notes/task-144-named-secure-owner-t
 
 ## Testing & Validation Scripts
 
+### `Test-RibbonAppFeed.ps1`
+**Purpose:** READ-ONLY. Checks the ribbon copy the app serves (`GetClientMetadata`), which lags `RetrieveEntityRibbon` (the copy the ribbon deploy scripts' `-Verify` reads) by hours. Exit 0 only when every named display rule has the expected `InvertResult` in every copy.
+**Usage:** 🟢 After every ribbon import, before calling the buttons live.
+**Lifecycle:** ✅ Maintained (added 2026-12-24 by `release-coordinator`)
+**Dependencies:** Azure CLI signed in with read access to the environment.
+**Owner:** release coordinator
+
+**Command:**
+```powershell
+& ./scripts/Test-RibbonAppFeed.ps1 -Entity sprk_procedure -Rules @{ 'sprk.sprk_procedure.FormExisting.DisplayRule' = $true }
+```
+
+---
+
 ### `Test-SpeContainerPermissionPaging.ps1`
 **Purpose:** Settles one open question — does `GET /storage/fileStorage/containers/{id}/permissions` actually emit `@odata.nextLink`? `unified-access-control-r2` task 024 fixed both ExternalAccess reads to follow it, but could only verify the CODE defect, not the exploitability: Microsoft documents `$skip`/`$top`/`$orderBy`/`$filter` and **not** `$skiptoken` for this endpoint, and the sample response carries no `nextLink`. **Read-only** — issues GETs, creates/modifies/deletes nothing.
 **Usage:** 🔵 One-shot — run once against dev, record the verdict, then the question is closed.

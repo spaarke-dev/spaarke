@@ -36,7 +36,7 @@ uac-r2 runs no more dev deploys and sends requesters here. It stays the reviewer
 ## 2026-12-23 — The live dev BFF is not a master commit
 
 The read-back showed ProductVersion `edd015abb0`. `git merge-base --is-ancestor edd015abb0 origin/master` exits 1: the commit is the tip of `deploy/build97`, a chain of "dev candidate" merges (builds 83 to 97) of master into `work/specialist-legal-agents-contracts-r2` (PR 4397, open, conflicting). So for at least ten days dev has run master plus that project's unmerged work, and "deploy master" would take that work off dev.
-Next time: after every BFF read-back, run the ancestor check against `origin/master` before planning anything. Not enforced yet; candidate: add the check to `scripts/Test-BffDevDeployReadback.ps1`.
+Next time: after every BFF read-back, run the ancestor check against `origin/master` before planning anything. Enforced by: `scripts/Test-BffDevDeployReadback.ps1`, which exits 1 when the live commit is not on `origin/master`.
 
 ## 2026-12-23 — Gate 6 settings count in the procedure is stale
 
@@ -57,7 +57,7 @@ Next time: after every BFF read-back, run the ancestor check against `origin/mas
 ## 2026-12-23 — The PCF registry row is not evidence of a deploy
 
 After a good import, `customcontrols.version` stayed at the old value for both messaging controls. I re-imported the first one before finding that this is known: `scripts/lib/Publish-SolutionComponents.ps1` (type 66 comment) and `projects/bff-performance-r1/notes/lessons-learned.md` both say so. A scoped publish does not refresh that row.
-**Next time:** verify a PCF deploy by the solution version, the import job, and the sha256 of the live `cc_<namespace>.<control>/bundle.js` against the local build. Ignore the row, and do not read a control's live version from it either (the read-back method above lists `customcontrols`: use the bundle). Candidate: add the bundle check to `pcf-deploy` Step 6.
+**Next time:** verify a PCF deploy by the solution version, the import job, and the sha256 of the live `cc_<namespace>.<control>/bundle.js` against the local build. Ignore the row, and do not read a control's live version from it either (the read-back method above lists `customcontrols`: use the bundle). Enforced by: `pcf-deploy` Step 6 has the bundle check.
 
 ## 2026-12-23 — A button in the effective ribbon can still be hidden
 
@@ -67,13 +67,13 @@ After a good import, `customcontrols.version` stayed at the old value for both m
 ## 2026-12-24 — Ribbon commands and rules lag for hours, server by server
 
 After the #4570 import, repeated reads of the effective ribbon returned three states: the new rule, the previous import's rule, and no command at all. The stored rows were right. I republished the table, which did nothing. Already recorded in `projects/spaarke-intake-pipeline-r1/notes/018-record-decisions.md` and `projects/spaarke-mda-darkmode-theme-r3/notes/deploy-041-theme-ribbon.md`: servers converge about 5 hours after the last import; publishing, regenerating and identical re-imports do not help, and a re-import restarts the wait. The app reads a further cache (`GetClientMetadata`), so users can see the change later still.
-**Next time:** judge a ribbon import by the stored `ribbonrules`, `ribboncommands` and `ribbondiffs` rows and the import job. Import all related ribbons together, tell the requester to wait, and recheck with 8 reads after about 7.5 hours (measured on #4570: imports 00:00Z and 00:13Z, still 5 of 8 and 2 of 8 at 05:25Z, 8 of 8 at 07:34Z). The "about 75 s" in `ribbon-edit` and the deploy scripts is too short.
+**Next time:** judge a ribbon import by the stored `ribbonrules`, `ribboncommands` and `ribbondiffs` rows and the import job. Import all related ribbons together, tell the requester to wait, and recheck with 8 reads after about 7.5 hours (measured on #4570: imports 00:00Z and 00:13Z, still 5 of 8 and 2 of 8 at 05:25Z, 8 of 8 at 07:34Z). The "about 75 s" in the deploy scripts' comments is too short; `ribbon-edit` is corrected.
 **Recurring pattern:** twice in one day (PCF registry row, ribbon lag) another project had already written the answer down. Search `projects/*/notes` for the surface before a deploy, and before reacting to an odd read-back.
 
 ## 2026-12-24 — I called a ribbon ready while the app still served the old one
 
 `-Verify` reads `RetrieveEntityRibbon` and passed 16 of 16, so I told ebilling and the owner that the #4570 buttons were live. The app reads `GetClientMetadata`, which still had the old rules more than 7 hours after the import. Two projects had already written this down, in notes I had cited for the lag.
-**Next time:** a ribbon is live only when `notes/Test-RibbonAppFeed.ps1` passes and someone has seen it in the app. After a ribbon import, ask the owner for Command checker (`&ribbondebug=true`) > Regenerate ribbon metadata right away, instead of waiting hours; then check the app feed; then clear the browser cache or use a private window.
+**Next time:** a ribbon is live only when `scripts/Test-RibbonAppFeed.ps1` passes and someone has seen it in the app. After a ribbon import, ask the owner for Command checker (`&ribbondebug=true`) > Regenerate ribbon metadata right away, instead of waiting hours; then check the app feed; then clear the browser cache or use a private window.
 
 ## 2026-12-24 — A failed folder lookup made `npm install` run at the repo root
 

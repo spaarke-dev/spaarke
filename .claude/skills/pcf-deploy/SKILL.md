@@ -222,7 +222,7 @@ Copy this into your working notes and tick each item as you go:
 - [ ] Step 3: Copy Build Output to Solution
 - [ ] Step 4: Pack Solution ZIP
 - [ ] Step 5: Import to Dataverse
-- [ ] Step 6: Verify (solution version equals the ZIP `<Version>`, importjob `progress` is 100)
+- [ ] Step 6: Verify (solution version equals the ZIP `<Version>`, importjob `progress` is 100, live bundle sha256 equals the packed one)
 ```
 
 ## Deployment Steps
@@ -315,6 +315,22 @@ GET {org}/api/data/v9.2/importjobs?$select=solutionname,progress,data&$filter=so
 ```
 
 A `progress` below 100 means the import failed; the `data` XML holds the `result="failure"` text.
+
+Then compare the live bundle with the one you packed. Do not judge by `customcontrols.version`: it stays at the old value after a good import.
+
+```powershell
+$org = 'https://<org>.crm.dynamics.com'; $wr = 'cc_<Namespace>.<Control>/bundle.js'   # the name in ControlManifest.xml
+$h = @{ Authorization = "Bearer $(az account get-access-token --resource $org --query accessToken -o tsv)" }
+$row = (Invoke-RestMethod -Headers $h -Uri "$org/api/data/v9.2/webresourceset?`$select=content&`$filter=name eq '$wr'").value
+if (@($row).Count -ne 1) { throw "$wr not found" }
+# CRLF is folded to LF on both sides: a Windows checkout changes the leading license comment.
+function Get-BundleHash([byte[]]$Bytes) { $l = [Text.Encoding]::Latin1; [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($l.GetBytes($l.GetString($Bytes).Replace("`r`n", "`n")))) }
+$live = Get-BundleHash ([Convert]::FromBase64String($row[0].content))
+$local = Get-BundleHash ([IO.File]::ReadAllBytes((Resolve-Path 'Solution/Controls/*/bundle.js').Path))
+"live $live"; "local $local"; "match: $($live -eq $local)"
+```
+
+A mismatch means the old bundle is still published.
 
 ```bash
 pac solution list | grep -i "{SolutionName}"
