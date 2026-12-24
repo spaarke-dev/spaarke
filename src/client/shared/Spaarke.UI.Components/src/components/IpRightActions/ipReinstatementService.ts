@@ -205,7 +205,8 @@ export function describePreview(preview: IIpReinstatementPreview): string[] {
       year: 'numeric',
     });
     lines.push(`Lapsed period: ${preview.lapsedPeriod}${due ? `, due ${due}` : ''}`);
-    if (preview.stillOpen) lines.push('It is still open.');
+    if (preview.stillOpen)
+      lines.push('It is still open. If you reinstate the right, the renewal Task for this period will not come back.');
   }
   if (preview.hasDesignItemRows) lines.push('Renewals of individual designs are not changed by this.');
   return lines;

@@ -206,7 +206,7 @@ describe('the preview', () => {
   it('says what was found', () => {
     expect(describePreview(preview({ stillOpen: true }))).toEqual([
       'Lapsed period: 5, due 1 March 2026',
-      'It is still open.',
+      'It is still open. If you reinstate the right, the renewal Task for this period will not come back.',
     ]);
     expect(describePreview(preview({ dueDate: '' }))).toEqual(['Lapsed period: 5']);
     expect(describePreview(preview({ lapsedPeriod: null, dueDate: '', hasDesignItemRows: true }))).toEqual([

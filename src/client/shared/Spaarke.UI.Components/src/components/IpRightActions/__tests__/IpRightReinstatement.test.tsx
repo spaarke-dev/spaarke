@@ -287,7 +287,11 @@ describe('the form', () => {
     const { posts, patches, onClose, onChanged, write } = renderDialog();
     await fill();
     expect(within(status()).getByText('Lapsed period: 5, due 1 March 2026')).toBeInTheDocument();
-    expect(within(status()).getByText('It is still open.')).toBeInTheDocument();
+    expect(
+      within(status()).getByText(
+        'It is still open. If you reinstate the right, the renewal Task for this period will not come back.'
+      )
+    ).toBeInTheDocument();
     fireEvent.click(button('Reinstate'));
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
