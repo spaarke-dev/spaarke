@@ -42,6 +42,9 @@ public partial class FieldMappingPushFamilyContractTests
 
         public Dictionary<string, object?> Family { get; } = new() { [Column] = Given };
 
+        /// <summary>Family columns the person's own read returns as empty (field security); the application's read returns them.</summary>
+        public HashSet<string> SecuredForThePerson { get; } = [];
+
         public static async Task<FamilyPushWorld> StartAsync(
             string caller = CallerVerdictServices.Internal, AccessRights rights = AccessRights.Read | AccessRights.Write,
             Entity? family = null, params FieldMappingRuleEntity[] rules)
@@ -110,20 +113,27 @@ public partial class FieldMappingPushFamilyContractTests
         }
 
         public Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(string entitySetName, string? odataQuery, CancellationToken ct) =>
-            QueryAsync(entitySetName, odataQuery, CallerSystemUserId, ct);
+            ReadAsync(entitySetName, odataQuery, CallerSystemUserId, asThePerson: false, ct);
 
         public Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(
-            string entitySetName, string? odataQuery, Guid callerSystemUserId, CancellationToken ct)
+            string entitySetName, string? odataQuery, Guid callerSystemUserId, CancellationToken ct) =>
+            ReadAsync(entitySetName, odataQuery, callerSystemUserId, asThePerson: true, ct);
+
+        private Task<IReadOnlyList<Dictionary<string, JsonElement>>> ReadAsync(
+            string entitySetName, string? odataQuery, Guid callerSystemUserId, bool asThePerson, CancellationToken ct)
         {
             switch (entitySetName)
             {
                 case "sprk_ipfamilies":
                     FamilyReads++;
-                    return Rows(new Dictionary<string, object?>(Family) { ["sprk_ipfamilyid"] = FamilyId });
+                    return Rows(new Dictionary<string, object?>(Family.Where(c => !asThePerson || !SecuredForThePerson.Contains(c.Key)))
+                    {
+                        ["sprk_ipfamilyid"] = FamilyId,
+                    });
                 case "EntityDefinitions(LogicalName='sprk_ipfamily')/Attributes":
                     return Rows([.. Family.Keys.Select(column => new Dictionary<string, object?>
                     {
-                        ["LogicalName"] = column, ["AttributeType"] = "String", ["IsValidODataAttribute"] = true, ["IsSecured"] = false,
+                        ["LogicalName"] = column, ["AttributeType"] = "String", ["IsValidODataAttribute"] = true, ["IsSecured"] = SecuredForThePerson.Contains(column),
                     })]);
                 case "EntityDefinitions(LogicalName='sprk_ipright')/ManyToOneRelationships":
                     return Rows(new Dictionary<string, object?>
@@ -245,6 +255,45 @@ public partial class FieldMappingPushFamilyContractTests
     }
 
     [Fact]
+    public async Task IpFamilySource_AFamilyValueThePersonCannotSee_IsInNoAnswer_AndIsWrittenOnlyWhereItMayBe()
+    {
+        await using var world = await FamilyPushWorld.StartAsync();
+        world.SecuredForThePerson.Add(Column);
+        world.Rights.Recorded(ChildB, Own, Before);
+
+        var (_, preview) = await world.PreviewAsync();
+        var (_, applied) = await world.ApplyAsync();
+        world.Rights[ChildB, Column].Should().Be(Own, "it was changed on the right, and nobody confirmed");
+        var (_, confirmed) = await world.PushAsync(new
+        {
+            sourceEntity = "sprk_ipfamily",
+            sourceRecordId = FamilyId,
+            targetEntity = "sprk_ipright",
+            childIds = new[] { ChildB },
+            confirmedOverwrites = applied["confirmItems"]!.AsArray().Select(c => new
+            {
+                recordId = c!["recordId"]!.GetValue<Guid>(),
+                column = c["column"]!.GetValue<string>(),
+                token = c["token"]!.GetValue<string>(),
+            }),
+        });
+
+        foreach (var answer in new[] { preview, applied, confirmed })
+            answer.ToJsonString().Should().NotContain(Given);
+        preview["changes"]!.AsArray().Select(c => c!["to"]!.GetValue<string>()).Should().Equal(
+            FieldMappingPushFamilyValues.HiddenValue, FieldMappingPushFamilyValues.HiddenValue);
+        foreach (var answer in new[] { preview, applied })
+        {
+            var item = answer["confirmItems"]!.AsArray().Should().ContainSingle().Subject!;
+            (item["recordId"]!.GetValue<Guid>(), item["new"]!.GetValue<string>()).Should().Be((ChildB, FieldMappingPushFamilyValues.HiddenValue));
+        }
+
+        confirmed["updatedCount"]!.GetValue<int>().Should().Be(1);
+        foreach (var id in new[] { ChildA, ChildB, ChildC })
+            world.Rights[id, Column].Should().Be(Given);
+    }
+
+    [Fact]
     public async Task ARightAsThePushSource_IsTheOne404_WithNoRightsAsked()
     {
         await using var world = await FamilyPushWorld.StartAsync();
@@ -267,6 +316,7 @@ public partial class FieldMappingPushFamilyContractTests
             ["sprk_issecure"] = what == "secure",
             [InheritedAccessPermission.Column] = new OptionSetValue(what == "secure" ? InheritedAccessPermission.Standard : InheritedAccessPermission.Restricted),
         });
+        world.Rights.Recorded(ChildB, Own, Before);
 
         var (_, preview) = await world.PreviewAsync();
         var (_, applied) = await world.ApplyAsync();
@@ -276,6 +326,7 @@ public partial class FieldMappingPushFamilyContractTests
         {
             answer["errors"]!.AsArray().Select(e => (e!["recordId"]!.GetValue<Guid>(), e["reasonCode"]!.GetValue<string>()))
                 .Should().BeEquivalentTo([(ChildA, reasonCode), (ChildB, reasonCode), (ChildC, reasonCode)]);
+            (answer["confirmItems"]?.AsArray().Count ?? 0).Should().Be(0, "a right that is refused is not asked about");
         }
 
         world.Writes.Should().BeEmpty();

@@ -1699,6 +1699,9 @@ public static class FieldMappingEndpoints
             ct,
             notWritable: notWritable);
 
+        static PushFieldMappingsError SourceRefused(Guid id, string code) =>
+            new() { RecordId = id, Error = FieldMappingPushSourceGate.MessageFor(code), ReasonCode = code };
+
         // DEF-31: which rights the person may write, asked as the person before the application writes anything to one: once for all of them,
         // when it is first needed. An answer that cannot be had is a no, and the next right asks again.
         IReadOnlyCollection<Guid>? writableRights = null;
@@ -1907,6 +1910,15 @@ public static class FieldMappingEndpoints
                 var confirmItemsBefore = confirmItems?.Count ?? 0;
                 if (updatePayload.Count > 0 && IpFamilyValues.Tracks(targetEntity))
                 {
+                    // The source rule comes first, as in the preview: a right the source's values may not be copied to is only refused, never
+                    // asked about. It is asked again below on what is left to write.
+                    if (await sourceGate.RefusalForChildAsync(targetEntity, childRecordId, updatePayload, ct) is { } notCopied)
+                    {
+                        failed++;
+                        errors.Add(SourceRefused(childRecordId, notCopied));
+                        continue;
+                    }
+
                     familyValues = await FieldMappingPushFamilyValues.GateAsync(
                         callerQuery, appOnlyEntities, targetEntity, childRecordId, updatePayload, confirmedOverwrites,
                         callerSystemUserId, hiddenKeys, NotSecuredAsync, sourceGate.SourceRecord, ct, logger);
@@ -1966,12 +1978,7 @@ public static class FieldMappingEndpoints
                     if (await sourceGate.RefusalForChildAsync(targetEntity, childRecordId, updatePayload, ct) is { } sourceRefusal)
                     {
                         failed++;
-                        errors.Add(new PushFieldMappingsError
-                        {
-                            RecordId = childRecordId,
-                            Error = FieldMappingPushSourceGate.MessageFor(sourceRefusal),
-                            ReasonCode = sourceRefusal,
-                        });
+                        errors.Add(SourceRefused(childRecordId, sourceRefusal));
                         continue;
                     }
 
