@@ -88,3 +88,10 @@ Owner's go in chat; submitted by the intake session in the owner's signed-in bro
 - Document: the original in `C:\tmp\intake-a7` no longer exists, so an equivalent synthetic plant-care SOW with the same file name was written for this run.
 - The Console page was opened by its web resource address, not inside the app: the Assistant and the submit work there, the Workspace does not.
 - Not covered: the same document through the Front Door.
+
+## Dev BFF build 98 (master 35ec5014ab, live 2026-12-24 02:22:55Z)
+
+Carries #4450, #4463, #4534, #4550 and #4397. Engine image and settings unchanged.
+- Console, a closed decision (DR-1245), owner account, read-only: PASS, shown in full by the new BFF.
+- #4550's two failure cases are not provoked on dev; unit tests cover them.
+- Open, both need the owner's sign-in as Tony Howe: the view of a reader who is not internal, and the first intake engine job on this build (none has run on dev since 2026-12-11).
