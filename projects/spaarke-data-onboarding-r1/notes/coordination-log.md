@@ -806,3 +806,11 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 
 - Rulings: `015-slice-4e-design.md` §14. Binding on task 042 (writes `sprk_loadedby` once), 049 (creates it; the app role is assigned to the migration identity only) and the loader (writes only from an answer given while Loading).
 - 4e-2 is built on the project branch, worktree `C:\code_files\spaarke-wt-onboarding-015-route`.
+
+## 2026-12-24: uac-r2 AGREE on 4e-2 (a4ed5e3b2d)
+
+- Merged unchanged into the project branch. Rulings: `015-slice-4e-design.md` §14 and §15.
+- **049 / 080, before the first load in an environment:** one Staged question by the migration identity must answer 200. With an empty loader that also proves the BFF's Read on `sprk_loadedby`. A 503 with `[FLS-READ]` in the log means the Read is missing. Check then too that Dataverse's denial text names the privilege (prvReadUser, prvReadTeam, prvReadBusinessUnit).
+- **Loader (035/037):** an undecided or refused row that comes from the configuration is reported as a configuration fault, never as a row to correct. Small calls: 200 distinct questions may take most of a minute (estimate).
+- **Next master merge:** `RecordPrefillJobHandler` (PR #4566) needs a MigrationGuard verdict.
+- Filed for contracts-r2: issue #4594 (100 ms regex limit in key-term validation).
