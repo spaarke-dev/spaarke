@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-24 ~19:00Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-24 ~19:50Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -92,21 +92,21 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, ~15:55Z)
+## Open for the owner (survey of the sessions, ~19:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
 
-1. intake: look at RQST-0025 as Tony Howe, then submit the test NDA. Holds up the engine image and the next BFF build. Intake may first submit one synthetic NDA itself (§6); no image change while its engine run is going.
-2. mcp-r3: did the owner press Save on MAT-000127 at ~11:36 local? And the fix for #4621 (Copilot Chat asks permission in a loop on create and update; nothing is saved): mcp-r2 advises a re-test before removing the permission prompt.
-3. field-mapping: nothing to answer; both fixes are built. #4618 (unread marks, client only, `ConversationWorkspace` in `Spaarke.UI.Components`) is being merged: wait for its deploy request, then find every surface that bundles it (Console, conversation page, panel PCF) from the build output. #4619 (mapping) needs uac-r2 and the next BFF build.
-4. ci-self-hosting: nothing to answer (#4615 merged). Benchmark VM in `rg-spaarke-ci-runners` runs until ~21:00Z: leave it alone; PC awake, app open.
-5. system-monitor: delete all 38 old worktrees or only the 35 clean ones? Recommend the 35.
-6. messaging: archive the project? Recommend yes, after the timeline browser check.
-7. (Answered) word-add-in times a save and a Change on Acme after Acme's next update. When the owner approves an Acme server update: the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
-8. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
-9. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
-10. quality-alert session (`local_57dd8900-9bf9-4033-82d6-4a3a864bb0d9`): sign in to dev in its browser pane, or do the timeline check: open a Message form, the timeline loads and shows 1.0.14 / 1.0.12, switch threads mid-load. Messaging's archive waits for it.
-11. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later").
+1. intake: the test NDA as Tony Howe (RQST-0025 to look at first). Not started at ~18:58Z. Holds up the engine image and the next BFF build.
+2. word-add-in: add all three safeguards to its email text fix (Quick Save only on a sure match; tasks found in sent emails wait for approval; the demo welcome email stored without its password)? Recommend yes to all. Its fix is on hold until then.
+3. ci-self-hosting: (a) replace the deployment keys of the two production static sites, (b) a PR for its runner firewall fix. The benchmark was restarted: the VM in `rg-spaarke-ci-runners` runs until ~00:30Z, PC awake until then, leave it alone.
+4. field-mapping: sign in to dev in its browser pane (its thread list check). Panel PCF 1.18.20 is #4629: deploy when it sends the master commit. #4619 waits for the next BFF build.
+5. mcp-r3: did the owner press Save on MAT-000127 at ~11:36 local? It is preparing a PR.
+6. messaging: archive the project? Recommend yes; the timeline check is done (#4611 loads; mid-load switch not tried by hand).
+7. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
+8. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
+9. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
+
+When the owner approves an Acme server update: the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
 #4608 and #4610 are merged.
 Working or nothing to do: uac-r2, ip-module, data-onboarding, provisioning (release PR being built), rules-engine, rre-414 (waits for IP's data source and tables), ebilling, ontology, contracts-r2, ai-consolidation. rre-408b: the owner said leave it; do not raise 408b-2 again.
