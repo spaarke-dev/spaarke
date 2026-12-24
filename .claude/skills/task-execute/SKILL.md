@@ -673,6 +673,8 @@ TRANSITION current-task.md:
 
 **After the last task.** When every task in TASK-INDEX.md is ✅, run `/repo-cleanup`, then invoke `merge-to-master` in Single Merge mode for the current branch (Path A: PR with auto-merge; the required checks decide). Report the PR link. Do not ask first (root §6). Branch work is not on master until that PR merges.
 
+**Remove finished temporary worktrees.** When a task's PR has merged, and before the session ends, remove the worktrees this session created for it (task, sub-agent, review, measurement, deploy): only ones merged at the same head and clean, only through `scripts/worktree/Remove-WorktreeSafe.ps1`, never with `-Force`. Never the main checkout, a project's long-lived worktree, a session's home folder or another session's folder. Checks and command: `docs/procedures/parallel-claude-sessions.md` "Remove your temporary worktrees". A PR still waiting on auto-merge keeps its worktree; the `session-worktrees.py` hook reminds you once it has merged.
+
 **Why reset instead of accumulate?** `current-task.md` is for recovery, not history — history lives in `TASK-INDEX.md`, the POML status and notes, and git. Measured cost of not resetting (2026-10-06): three active projects had 150 / 445 / 483 KB files, read at Step 0 and Step 2 of every task (~120k tokens at the top end) before any work began.
 
 ---
