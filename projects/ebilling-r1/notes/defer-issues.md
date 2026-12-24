@@ -3641,6 +3641,7 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 ## ISS-091 — the New Procedure form keeps a corrected field's message, and typing in the Firm box can land in Name
 
 - **GitHub:** #4532. Found on dev, checklist AT, 2026-12-23.
+- **Closed 2026-12-24.** Point 1 is fixed and live on dev. Point 2 was the browser test tool: its "type" action refocuses the last text box, also after a click on a plain button; with key presses Name keeps its text.
 
 ## ISS-092 — a rate card import says "nothing was saved" when creating the card timed out after it was saved
 
