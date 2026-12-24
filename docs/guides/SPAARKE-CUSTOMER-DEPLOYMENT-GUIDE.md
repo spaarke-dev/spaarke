@@ -811,6 +811,7 @@ the intake engine (`deployIntakeEngine`) and the rules engine job (`deployRulesJ
 <!-- /contents:azure-not-included -->
 
 Each job would also add its own managed identity and its own Service Bus queues, and the rules engine job its own storage account.
+By default only the job and the BFF get data access to that account; give it to nobody else.
 
 Also not included: a virtual network, a Power BI workspace or capacity, and a separate development or staging environment for
 the customer (the BFF has a `staging` slot, nothing more).
