@@ -66,8 +66,8 @@ Slice 1 has its own file, `task-405h-engine-seal.md`. This file holds what slice
 ### An overdue Task that is not verified
 
 1. **Which rows.** A row that says it is an engine Task (its origin, a stamp, a right or a seal), is open work, and has a stored due date before today in its own stored zone, and that `EngineRowSeal.Verify` refuses. A row another person made, or this application made for a person, is a person's Task and gives nothing. So do a Task that is not due, a closed one, and a row whose zone cannot be read.
-2. **What happens.** The miss sweep does nothing with the Task: no mark, no notice, no Action. It leaves one run row with one review item, `OverdueTaskUnproven`: code `miss.task_unproven`, the Task's id, and `rightUnproven`. The run row is Failed and stands under the Task and the right its row states.
-3. **Once.** The run id is computed from the Task alone (`MissRunId.ReviewItemOf`). A later sweep, a parallel one, another due date or another stated right finds the item and writes nothing. A run row that is not intact, or that a sweep began and did not finish, is not taken for the item and is written again.
+2. **What happens.** The miss sweep does nothing with the Task: no mark, no notice, no Action. It leaves one run row with one review item, `OverdueTaskUnproven`: code `miss.task_unproven`, the Task's id, and `rightUnproven`. The run row is Failed and stands under the Task. It names no right, because the Task's own is not proven; a person opens the Task.
+3. **Once.** The run id is computed from the Task alone (`MissRunId.ReviewItemOf`). A later sweep, a parallel one, another due date or another right on the row finds the item and writes nothing. A run row that is not intact, or that a sweep began and did not finish, is not taken for the item and is written again.
 4. **A write that fails** is counted as `miss.task_unproven.retry`, the row counts for the next run, and the other rows go on.
 5. **Log.** Warning when the item is written or could not be written, Information when it is there already. Ids and codes only.
 6. **The Task is verified later.** The sweep handles it as any other. The item stays: `CompletionActionUnproven` is settled by the run it stands on, and this run row has no later run of its own. To settle it, the sweep would have to look for an item for every Task it marks.
@@ -251,7 +251,7 @@ Seeds of any completion Action, the overdue Task, the conditions no test held be
 | Miss: a closed Task is shown | 2: the same |
 | Miss: a Task that is not due is shown; one that is due today is shown | 2 each: the same |
 | Miss: overdue by UTC, not the row's zone | 1: the same |
-| Miss: the item's id depends on the right | 3: `ALaterSweep_FindsTheItem`, `AnOverdueTaskThatIsNotVerified_IsShownOnce`, `ARowOfAPerson_IsNotTheItem` |
+| Miss: the item's id also depends on why the Task is not verified | 3: `ALaterSweep_FindsTheItem`, `AnOverdueTaskThatIsNotVerified_IsShownOnce`, `ARowOfAPerson_IsNotTheItem` |
 | Miss: every sweep writes the item | 4: `ALaterSweep_FindsTheItem` |
 | Miss: a run row that is not intact is taken for the item | 1: `ARowOfAPerson_IsNotTheItem` |
 | Miss: a run row that was begun and not finished is taken for it | 1: `AFailedFinish_IsFinishedByTheNextSweep` |
@@ -325,7 +325,7 @@ With the two right checks:
 
 The two failures are the two of the run above; the class of the second alone: Failed: 0, Passed: 55, Total: 55. `Spaarke.ArchTests` runs whole on the last commit; its result is in the hand-off report.
 
-With any completion Action, the overdue Task and the texts (production code of `163b1cf7a5`; the later commits hold tests and this note):
+With any completion Action, the overdue Task and the texts (on the last commit that changes production code, the one that takes the right out of the overdue Task's item):
 
 | Run | Result, as printed |
 |---|---|
