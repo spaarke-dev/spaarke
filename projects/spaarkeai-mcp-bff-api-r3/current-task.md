@@ -11,9 +11,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | Deploys 019 / 039 / 049 to DEV (`/project-pipeline` Step 5), through PR [#4566](https://github.com/spaarke-dev/spaarke/pull/4566) |
-| **Step** | All build tasks are done (001-003, 010-013, 020-030, 040-044). PR open; reviews requested 2026-12-23 (receipt confirmed in all four transcripts). Nothing is deployed. |
-| **Status** | PR head 6a1b0061ae: CI green (57 passed, 3 skipped; Router and unit-test verdict pass), uac-r2 AGREE. Only local check left: RouteAuthorizationGuardTests + TestShardFilterSyncGuardTests on the head combined with master 4ba4dee2f7 (#4579, #4580; local merge 1e4673090e, not pushed): log m4ba-arch.log in $TEMP/r3full-0f0652. gitleaks is not installed; a text search of our added lines found only made-up test values. |
-| **Next Action** | (1) If m4ba-arch passes and master is still 4ba4dee2f7: merge PR 4566 pinned to 6a1b0061ae (owner rule 2026-12-23). If master moved, repeat the two guards on the new combination. (2) Do not push the local commits before that. (3) Tell the owner, uac-r2 (`local_94feedd9-4df1-43b0-b64b-8f530ca3626a`) and the release coordinator (`local_3e41986c-c4c9-45e5-8384-395a824ad1c3`) the merge SHA; send the coordinator the DEV deploy request: the diff adds no app setting, schema or role step; BFF before any rebuilt Create Matter / Create Project bundle; is DEV Redis sized for drafts (up to about 42 MB each, 4 h)? (4) Live checks 019/039/049, then 080 and 090. |
+| **Step** | All build tasks are done (001-003, 010-013, 020-030, 040-044). PR 4566 merged 2026-12-23. Nothing is deployed. |
+| **Status** | PR 4566 MERGED as 3442e94243e3b77fd2b8bd06cb0e9fa804f40423 (head 6a1b0061ae, on master ccb136968f). uac-r2 and the release coordinator were sent the merge commit; the DEV deploy request (019, 039 and 049 in one deploy) is with the release coordinator for the build after 99. |
+| **Next Action** | (1) Wait for the release coordinator (`local_3e41986c-c4c9-45e5-8384-395a824ad1c3`): build live with its SHA, and whether DEV Redis is sized for drafts (up to about 42 MB each, 4 h); if unknown, start with small files. (2) Live checks 019/039/049: tool list, Copilot Chat and Cowork end to end, routing eval, 30 MB in 5 files within 30 s, 20-page pre-fill timing, #4242 memory, widget polling stop. (3) Then 080 (docs) and 090 (wrap-up). Before customers use this: #4272. |
 
 ### Reviews requested (answer: AGREE or changes, on the head read)
 
