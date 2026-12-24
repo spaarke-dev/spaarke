@@ -415,9 +415,38 @@ internal sealed class MissWorld
             System.Threading.Tasks.Task.FromResult(false);
     }
 
+    // ── Task 405h: the run rows, where the review item of an overdue Task that is not verified is kept ──
+
+    /// <summary>The run rows (<c>sprk_processingjob</c>), a store of their own.</summary>
+    public Evaluation.RunRowsFake Runs { get; } = new() { Identity = App };
+
+    /// <summary>What a run row's owner was resolved from, in order.</summary>
+    public List<RecordOwnershipContext> OwnersAsked { get; } = [];
+
+    /// <summary>Runs once, before a run row's owner is answered (another sweep at the same moment).</summary>
+    public Func<Task>? BeforeRunOwner { get; set; }
+
+    private Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder Recorder(TimeProvider time)
+    {
+        var owners = new Mock<IRecordOwnershipResolver>();
+        owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .Returns<RecordOwnershipContext, CancellationToken>(async (context, _) =>
+            {
+                OwnersAsked.Add(context);
+                if (BeforeRunOwner is { } before)
+                {
+                    BeforeRunOwner = null;
+                    await before();
+                }
+
+                return RecordOwnerResolution.Owned(Guid.Parse("41100000-0000-4000-8000-0000000d0000"));
+            });
+        return new(Runs.Service, owners.Object, time, NullLogger<Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder>.Instance);
+    }
+
     /// <summary>The miss sweep at <paramref name="now"/> (a fake clock), over this store.</summary>
     public MissSweepService Sweep(DateTimeOffset now) => new(
-        Dataverse.Object, Writer(), Notifier(), Actions(), new DocketingSettingsStore(Dataverse.Object),
+        Dataverse.Object, Writer(), Notifier(), Actions(), Recorder(new FakeTimeProvider(now)), new DocketingSettingsStore(Dataverse.Object),
         Options.Create(new MissSweepOptions { Enabled = Enabled, RecordTaskMissed = RecordTaskMissed, PageSize = PageSize, MaxPagesPerRun = MaxPages }),
         new FakeTimeProvider(now), Cursor, SweepLogger)
     {

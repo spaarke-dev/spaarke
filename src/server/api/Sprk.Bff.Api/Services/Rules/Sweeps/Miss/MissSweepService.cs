@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk;
 using NodaTime;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
@@ -47,6 +48,10 @@ internal sealed record MissSweepRun(
 /// counted and left for the next run (every 15 minutes).</para>
 /// <para><b>Notice (task 411d).</b> Before the mark, each of the Task's slot assignees is told through THE rules notice delivery
 /// (<see cref="MissNotifier"/>); the switches stop the notice as well as the mark.</para>
+/// <para><b>An overdue Task that is not verified (task 405h; uac-r2, 2026-12-24).</b> It is not marked: no notice, no TaskMissed Action, no write of the
+/// Task. A person is shown it once: one run row with one review item (<see cref="RunDiagnostics.OverdueTaskUnprovenKind"/>), found again by every later run
+/// (<see cref="MissRunId.ReviewItemOf"/>). An item that could not be written is counted (<see cref="UnprovenRetryCode"/>) and tried again by the next run.
+/// The item stays when the Task is verified later; the Task is then handled as any other.</para>
 /// <para><b>Identity.</b> Background: app-only reads and writes, no caller, no caller-scoped facts (this sweep reads no facts).</para>
 /// <para><b>Placement</b> (bff-extensions.md; design 16.3): the BFF, on the ADR-036 in-process scheduler (<see cref="MissSweepJob"/>); the write
 /// is the engine writer's, which lives here; nothing pure is added to Spaarke.Rules.</para>
@@ -105,6 +110,9 @@ internal sealed class MissSweepService
     /// <summary>Task 411c-2: a TaskMissed refusal that named no code of its own (the enqueuer always names one; kept so a count is never lost).</summary>
     internal const string TaskMissedRefusedCode = "miss.task_missed.refused";
 
+    /// <summary>Task 405h: the review item of an overdue Task that is not verified could not be written: the next run tries again.</summary>
+    internal const string UnprovenRetryCode = "miss.task_unproven.retry";
+
     /// <summary>The distributed-cache key of the run cursor (uac-r2 411 pass 1 F1).</summary>
     internal const string CursorKey = "rules:miss-sweep:cursor";
 
@@ -125,6 +133,7 @@ internal sealed class MissSweepService
     private readonly EngineEventWriter _writer;
     private readonly MissNotifier _notifier;
     private readonly CompletionActionEnqueuer _actions;
+    private readonly RunRecorder _runs;
     private readonly DocketingSettingsStore _settings;
     private readonly MissSweepOptions _options;
     private readonly TimeProvider _time;
@@ -136,6 +145,7 @@ internal sealed class MissSweepService
         EngineEventWriter writer,
         MissNotifier notifier,
         CompletionActionEnqueuer actions,
+        RunRecorder runs,
         DocketingSettingsStore settings,
         IOptions<MissSweepOptions> options,
         TimeProvider time,
@@ -146,6 +156,7 @@ internal sealed class MissSweepService
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _notifier = notifier ?? throw new ArgumentNullException(nameof(notifier));
         _actions = actions ?? throw new ArgumentNullException(nameof(actions));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -258,6 +269,9 @@ internal sealed class MissSweepService
         CancellationToken ct)
     {
         var verdict = MissDecision.Decide(row, app, instant);
+        if (verdict.Unproven is { } unproven)
+            return await ShowUnprovenAsync(row.Id, unproven, instant, counts, correlationId, ct).ConfigureAwait(false);
+
         if (!verdict.Missed)
         {
             Count(counts, verdict.ReasonCode!);
@@ -289,6 +303,55 @@ internal sealed class MissSweepService
             // A retry (a coded one, or a fault thrown to the run's per-row catch) starts the window, once: only when the read answered "none".
             if (outcome == RowOutcome.Retry && first.RecordOnRetry && !ct.IsCancellationRequested)
                 await RecordFirstAttemptAsync(row.Id, runId, today, due, correlationId, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Task 405h: the one review item of an overdue Task that is not verified. An item that is there is left as it is. A fault never leaves this method: it is
+    /// counted, and the next run tries again. Ids and codes only.
+    /// </summary>
+    private async Task<RowOutcome> ShowUnprovenAsync(
+        Guid taskId, UnprovenTask unproven, Instant instant, Dictionary<string, int> counts, string correlationId, CancellationToken ct)
+    {
+        var runId = MissRunId.ReviewItemOf(taskId);
+        try
+        {
+            var item = RunDiagnostics.OverdueTaskUnproven(taskId);
+            var stored = await _runs.ReadAsync(runId, ct).ConfigureAwait(false);
+            var written = false;
+            if (stored is not { IsIntact: true, Status: RulesRunStatus.Failed, State.Diagnostics: { } kept } || !kept.Any(d => d.Kind == item.Kind))
+            {
+                var seed = new RulesRunState
+                {
+                    RunId = runId,
+                    ActionEventId = taskId,
+                    RightId = unproven.StatedRight ?? Guid.Empty,
+                    PassKey = MissRunId.ReviewItemPassKey,
+                    AsOf = RulesRunState.FormatDate(instant.InUtc().Date),
+                    EvaluatedAt = RulesRunState.FormatInstant(instant),
+                };
+                var state = stored?.State ?? (await _runs.StartAsync(seed, correlationId, ct).ConfigureAwait(false)).State;
+                state.Status = RulesRunStatus.Failed;
+                state.ErrorCode = MissDecision.TaskUnprovenCode;
+                state.Diagnostics = [item];
+                if (await _runs.FinishAsync(state, ct).ConfigureAwait(false) != RunWriteOutcome.Written)
+                    throw new InvalidOperationException($"The review item {runId} was not written.");
+                written = true;
+            }
+
+            Count(counts, MissDecision.TaskUnprovenCode);
+            _logger.Log(written ? LogLevel.Warning : LogLevel.Information,
+                "[RULES-MISS] Task {TaskId} is overdue and is not verified ({Code}, {Reason}); nothing is done with it; run {RunId} holds the review item: correlation {CorrelationId}.",
+                taskId, MissDecision.TaskUnprovenCode, unproven.Reason, runId, correlationId);
+            return RowOutcome.Skipped;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            Count(counts, UnprovenRetryCode);
+            _logger.LogWarning(
+                "[RULES-MISS] Task {TaskId} is overdue and is not verified ({Code}, {Reason}); its review item could not be written ({ExceptionType}); the next run tries again: correlation {CorrelationId}.",
+                taskId, UnprovenRetryCode, unproven.Reason, ex.GetType().Name, correlationId);
+            return RowOutcome.Retry;
         }
     }
 

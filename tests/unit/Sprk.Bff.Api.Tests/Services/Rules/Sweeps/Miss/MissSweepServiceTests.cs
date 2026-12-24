@@ -134,7 +134,6 @@ public sealed class MissSweepServiceTests
         { "person-made", EngineEventColumns.OfficeZoneNotEngineTaskCode },
         { "made-for-a-person", EngineEventColumns.OfficeZoneNotEngineTaskCode },
         { "made-on-a-persons-behalf", EngineEventColumns.OfficeZoneNotEngineTaskCode },
-        { "not-verified", Sprk.Bff.Api.Services.Rules.Execution.Core.ExecutorCodes.SealRefused }, // task 405h
     };
 
     [Theory(DisplayName = "411 (uac-r2 must fire): a row with no trusted zone is skipped and counted by its reason code: no miss, never UTC")]
@@ -150,11 +149,8 @@ public sealed class MissSweepServiceTests
             "unknown" => _world.AddTask(due, zone: "UTC+01"),
             "person-made" => _world.AddTask(due, creator: MissWorld.Person),
             "made-for-a-person" => _world.AddTask(due, forPerson: true),
-            "not-verified" => _world.AddTask(due),
             _ => _world.AddTask(due, onBehalf: true),
         };
-        if (@case == "not-verified")
-            task[EngineEventColumns.OfficeTimeZone] = "Asia/Tokyo";
 
         var run = await _world.Sweep(NewYorkFiveAfterMidnight).RunAsync("corr-1", CancellationToken.None);
 
