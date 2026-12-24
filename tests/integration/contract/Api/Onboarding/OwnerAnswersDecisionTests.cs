@@ -1,6 +1,8 @@
 using System.Collections.Frozen;
+using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
@@ -245,24 +247,111 @@ public sealed class OwnerAnswersDecisionTests
     [Theory]
     [InlineData("disabled")]
     [InlineData("application user")]
-    [InlineData("outside the customer's units")]
+    [InlineData("in the root unit")]
+    [InlineData("in another customer's unit")]
     [InlineData("unknown")]
-    [InlineData("customer unit not set")]
     public async Task AnActingUserWhoIsNotAnEnabledPersonOfTheCustomer_IsRefused_WithOneCode(string who)
     {
         var user = who switch
         {
             "disabled" => World.DisabledPerson,
             "application user" => World.Application,
-            "outside the customer's units" => World.Outsider,
-            "unknown" => Guid.NewGuid(),
-            _ => World.Person,
+            "in the root unit" => World.Outsider,
+            _ => Guid.NewGuid(),
         };
-        if (who == "customer unit not set")
-            _world.Directory.CustomerBusinessUnitSetting = null;
+        if (who == "in another customer's unit")
+        {
+            var unit = Guid.NewGuid();
+            _world.Directory.WithBusinessUnit(unit, "Another customer", parent: Directory.GeneralBu).WithUser(user, Guid.NewGuid(), unit);
+        }
 
-        foreach (var table in new[] { MatterTable, Project, Event, Communication, Document })
+        foreach (var table in Unfiled)
             (await _world.AskAsync(Ask(table, actingUser: user))).RefusalCode.Should().Be("onboarding.owner_answers.acting_user_refused", table);
+        _world.AnswersLog.Entries.Should().NotContain(e => e.Level == LogLevel.Error, "nothing is wrong with the configuration");
+    }
+
+    private static readonly string[] Unfiled = [MatterTable, Project, Event, Communication, Document];
+
+    [Theory]
+    [InlineData("not set", "NotSet")]
+    [InlineData("no GUID", "NotSet")]
+    [InlineData("all zeros", "NotSet")]
+    [InlineData("the root", "AnswerIsRootBusinessUnit")]
+    [InlineData("a unit that does not exist", "ParentChainUnreadable")]
+    [InlineData("a unit that cannot be read", "TimeoutException")]
+    public async Task ACustomerUnitThatNamesNoCustomer_IsAFaultOfTheConfiguration_LoggedOncePerCall(string setting, string status)
+    {
+        _world.Directory.CustomerBusinessUnitSetting = setting switch
+        {
+            "not set" => null,
+            "no GUID" => "the customer",
+            "all zeros" => Guid.Empty.ToString("D"),
+            "the root" => Directory.GeneralBu.ToString("D"),
+            "a unit that does not exist" => Guid.NewGuid().ToString("D"),
+            _ => Directory.ChildBu.ToString("D"),
+        };
+        if (setting == "a unit that cannot be read")
+            DenyReadsOf("businessunit", new TimeoutException(), IsWalkFrom(Directory.ChildBu));
+
+        await RowsOfAnUndecidedPerson(World.Person);
+
+        var logged = _world.AnswersLog.Entries.Where(e => e.Level == LogLevel.Error).Should().ContainSingle().Subject;
+        logged.Message.Should().Contain("ExternalAccess:CustomerBusinessUnitId").And.Contain(status);
+    }
+
+    [Theory]
+    [InlineData("a parent that does not exist", "ParentChainUnreadable")]
+    [InlineData("a parent of its own", "ParentChainLoops")]
+    [InlineData("a unit that cannot be read", "TimeoutException")]
+    public async Task APersonWhoseUnitChainCannotBeRead_IsUndecided_AndNotRefused(string chain, string status)
+    {
+        var (person, unit) = (Guid.NewGuid(), Guid.NewGuid());
+        _world.Directory
+            .WithBusinessUnit(unit, "Tax", parent: chain switch
+            {
+                "a parent that does not exist" => Guid.NewGuid(),
+                "a parent of its own" => unit,
+                _ => Directory.ChildBu,
+            })
+            .WithUser(person, Guid.NewGuid(), unit);
+        if (chain == "a unit that cannot be read")
+            DenyReadsOf("businessunit", new TimeoutException(), IsWalkFrom(unit));
+
+        await RowsOfAnUndecidedPerson(person);
+
+        _world.AnswersLog.Entries.Where(e => e.Level == LogLevel.Error).Should().NotBeEmpty().And.OnlyContain(e => e.Message.Contains(status));
+    }
+
+    private static Func<QueryExpression, bool> IsWalkFrom(Guid unit) =>
+        query => query.Criteria.Conditions.Any(c => c.AttributeName == "businessunitid" && unit.Equals(c.Values.Single()));
+
+    /// <summary>In one call: a row the person would decide is undecided, and a row something else owns gets its owner.</summary>
+    private async Task RowsOfAnUndecidedPerson(Guid person)
+    {
+        var owned = Ask(Event, pairType: World.MatterType, pairRecord: World.MatterInSubUnit, actingUser: person);
+        var secure = Ask(Project, pairType: World.MatterType, pairRecord: World.SecureMatter, actingUser: person);
+        var asked = Unfiled.Select(table => Ask(table, actingUser: person)).Append(owned).Append(secure)
+            .Select(question => new AskedOwnerQuestion(Guid.NewGuid(), question)).ToList();
+
+        var answers = await _world.Answers().AnswerAsync(asked, CancellationToken.None);
+
+        answers.Take(Unfiled.Length).Should().OnlyContain(a => a.State == "refused" && a.Code == "onboarding.owner_answers.unavailable");
+        (answers[^2].State, answers[^2].TeamId).Should().Be(("owned", Directory.CustomerChildTeam), answers[^2].Code);
+        answers[^1].State.Should().Be("secure", answers[^1].Code);
+        OwnerAnswersContract.Read(new OwnerAnswersResponse(OwnerAnswersContract.LoadingStatus, answers), asked.Select(a => a.Id), OwnerAnswerUse.Write)
+            .Values.Take(Unfiled.Length).Should().OnlyContain(a => a.Equals(OwnerAnswer.Undecided));
+    }
+
+    [Fact]
+    public async Task AFault_IsNotKept_ForTheSameQuestionAskedAgainInTheCall()
+    {
+        var failed = false;
+        DenyReadsOf("businessunit", new TimeoutException(), _ => !failed && (failed = true));
+        var question = Ask(MatterTable, actingUser: World.Person);
+
+        var answers = await _world.Answers().AnswerAsync([new(Guid.NewGuid(), question), new(Guid.NewGuid(), question)], CancellationToken.None);
+
+        answers.Select(a => a.Code ?? a.State).Should().Equal("onboarding.owner_answers.unavailable", "owned");
     }
 
     private static readonly Guid[] UnusableUsers = [World.DisabledPerson, World.Application, World.Outsider, Guid.Parse("4e2fffff-0000-4000-8000-000000000002")];
@@ -465,6 +554,23 @@ public sealed class OwnerAnswersDecisionTests
 
         (await _world.AnswerAsync(Ask(Event, pairType: World.MatterType, pairRecord: World.Matter))).Code.Should().Be(code);
         (await _world.AnswerAsync(Ask(Project, pairType: World.MatterType, pairRecord: World.Matter))).Code.Should().Be(code);
+    }
+
+    private static HttpRequestException Http403(string reason) => new(reason, null, HttpStatusCode.Forbidden);
+
+    [Theory]
+    [InlineData("Response status code does not indicate success: 403 (Forbidden).", "onboarding.owner_answers.unavailable")]
+    [InlineData("Principal user is missing prvReadsprk_Matter privilege", "record_owner_parent_unresolved")]
+    [InlineData("Principal user is missing prvReadTeam privilege", "onboarding.owner_answers.unavailable")]
+    public async Task AnHttpRefusal_IsTheParentsOnlyWhenItNamesThePrivilege(string reason, string code)
+    {
+        // The parent's own read (an event's, a project's) and the read of the record an invoice is stamped from.
+        DenyReadsOf(MatterTable, Http403(reason));
+        _world.Stamps.FailRead("sprk_invoice", World.Invoice, Http403(reason));
+
+        (await _world.AnswerAsync(Ask(Event, [(MatterTable, World.Matter)]))).Code.Should().Be(code);
+        (await _world.AnswerAsync(Ask(Project, pairType: World.MatterType, pairRecord: World.Matter))).Code.Should().Be(code);
+        (await _world.AnswerAsync(Ask(Event, [("sprk_invoice", World.Invoice)]))).Code.Should().Be(code);
     }
 
     [Fact]

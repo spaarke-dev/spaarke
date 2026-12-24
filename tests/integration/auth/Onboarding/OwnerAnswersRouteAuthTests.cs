@@ -117,6 +117,68 @@ public sealed class OwnerAnswersRouteAuthTests
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         (await OwnerAnswersHost.CodeAsync(response, "batchStatus")).Should().Be(said);
+        _world.Reads.Should().Equal(claimed ? ["caller", "batch"] : ["caller", "batch", "proof"]);
+    }
+
+    // ── An empty loader: the BFF's read of the secured column is proven first ─────────────────────────────────────
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Staged, true)]
+    [InlineData(ImportBatchStatus.Staged, false)]
+    [InlineData(ImportBatchStatus.Loading, true)]
+    [InlineData(ImportBatchStatus.Loading, false)]
+    public async Task ALoaderTheBffMayNotRead_Is503_WhetherTheBatchIsClaimedOrNot(ImportBatchStatus status, bool claimed)
+    {
+        _world.BatchRow = World.BatchIn(status, claimed ? new EntityReference("systemuser", World.OtherLoader) : null);
+        _world.LoadedByIsMasked = true;
+        _world.ReadGrants.Clear();
+        await using var host = await _world.StartAsync();
+
+        await ShouldBeUnavailable(await host.AskAsync());
+        _world.Reads.Should().Equal("caller", "batch", "proof");
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Staged, HttpStatusCode.OK)]
+    [InlineData(ImportBatchStatus.Loading, HttpStatusCode.NotFound)]
+    public async Task ALoaderProvenEmpty_MeansNobodyClaimedTheBatch(ImportBatchStatus status, HttpStatusCode answer)
+    {
+        _world.BatchRow = World.BatchIn(status, null);
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(answer);
+        _world.Reads.Should().Equal("caller", "batch", "proof");
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Staged)]
+    [InlineData(ImportBatchStatus.Loading)]
+    public async Task AProofThatFaults_OrProvesAnotherColumn_Is503(ImportBatchStatus status)
+    {
+        _world.BatchRow = World.BatchIn(status, null);
+        await using var host = await _world.StartAsync();
+
+        _world.ReadGrants.Clear();
+        _world.ReadGrants.Add((ImportBatchStore.EntityName, ImportBatchStore.StagedByColumn));
+        _world.ReadGrants.Add(("sprk_storedfile", ImportBatchStore.LoadedByColumn));
+        await ShouldBeUnavailable(await host.AskAsync());
+
+        _world.ProofFault = new TimeoutException();
+        await ShouldBeUnavailable(await host.AskAsync());
+    }
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Staged, true, HttpStatusCode.OK)]
+    [InlineData(ImportBatchStatus.Loading, true, HttpStatusCode.OK)]
+    [InlineData(ImportBatchStatus.Approved, false, HttpStatusCode.NotFound)]
+    [InlineData(ImportBatchStatus.Released, false, HttpStatusCode.NotFound)]
+    public async Task TheProof_IsNotAsked_ForALoaderThatHasAValue_OrAnotherStatus(ImportBatchStatus status, bool claimed, HttpStatusCode answer)
+    {
+        _world.BatchRow = World.BatchIn(status, claimed ? new EntityReference("systemuser", World.Loader) : null);
+        _world.ReadGrants.Clear();
+        await using var host = await _world.StartAsync();
+
+        (await host.AskAsync()).StatusCode.Should().Be(answer);
         _world.Reads.Should().Equal("caller", "batch");
     }
 
@@ -152,7 +214,8 @@ public sealed class OwnerAnswersRouteAuthTests
         var response = await host.AskAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        var logged = _world.Log.Entries.Should().ContainSingle().Subject;
+        // The proof of an empty loader logs its own line, about the column and not the batch.
+        var logged = _world.Log.Entries.Should().ContainSingle(e => !e.Message.StartsWith("[FLS-READ]", StringComparison.Ordinal)).Subject;
         logged.Level.Should().Be(LogLevel.Information);
         logged.Message.Should().Contain(World.Batch.ToString("D")).And.Contain(World.Loader.ToString("D"));
 
@@ -213,6 +276,48 @@ public sealed class OwnerAnswersRouteAuthTests
 
         await using var host = await _world.StartAsync();
 
+        await ShouldBeUnavailable(await host.AskAsync());
+    }
+
+    private static IEnumerable<ImportBatchStatus?> OtherStatuses() =>
+        Enum.GetValues<ImportBatchStatus>().Except([ImportBatchStatus.Loading, ImportBatchStatus.Staged]).Cast<ImportBatchStatus?>().Append(null);
+
+    public static TheoryData<ImportBatchStatus?> OtherStatusNames() => new(OtherStatuses());
+
+    /// <summary>A batch in another status; null is a stored status that names none.</summary>
+    private static Entity InAnotherStatus(ImportBatchStatus? status)
+    {
+        var row = World.BatchIn(status ?? ImportBatchStatus.Loading, null);
+        if (status is null)
+            row[ImportBatchStore.StatusColumn] = new OptionSetValue(1);
+        return row;
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherStatusNames))]
+    public async Task ABatchInAnotherStatus_IsNotFound_WhateverItsLoaderHolds(ImportBatchStatus? status)
+    {
+        await using var host = await _world.StartAsync();
+        foreach (var value in new object[] { new EntityReference("team", World.Loader), "text", new EntityReference("systemuser", Guid.Empty) })
+        {
+            _world.BatchRow = InAnotherStatus(status);
+            _world.BatchRow[ImportBatchStore.LoadedByColumn] = value;
+
+            (await host.AskAsync()).StatusCode.Should().Be(HttpStatusCode.NotFound, value.ToString());
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherStatusNames))]
+    public async Task ABatchThatCouldNotBeRead_Is503_InAnotherStatusToo(ImportBatchStatus? status)
+    {
+        _world.BatchRow = InAnotherStatus(status);
+        await using var host = await _world.StartAsync();
+
+        _world.LoadedByExists = false;
+        await ShouldBeUnavailable(await host.AskAsync());
+
+        _world.BatchReadFault = new TimeoutException();
         await ShouldBeUnavailable(await host.AskAsync());
     }
 

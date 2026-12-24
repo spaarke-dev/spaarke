@@ -51,8 +51,10 @@ public sealed record ImportBatchTransitionResult(ImportBatchTransitionOutcome Ou
 
 /// <summary>A batch and the identity that loads it, from one read (<see cref="ImportBatchStore.ReadWithLoaderAsync"/>).</summary>
 /// <param name="Batch">The batch.</param>
-/// <param name="LoaderId">The <c>systemuser</c> that claimed the batch; null when none did, or when the value is not readable.</param>
-/// <param name="LoaderIsReadable">False when the column holds something other than a reference to a <c>systemuser</c>.</param>
+/// <param name="LoaderId">The <c>systemuser</c> that claimed the batch; null when the column came back empty, or when the value is not
+/// readable. Empty is "nobody claimed it" only for a caller that has proven its read of the secured column.</param>
+/// <param name="LoaderIsReadable">False when the column holds something other than a reference to a <c>systemuser</c>. True for an empty
+/// column, which this read cannot tell from a hidden one.</param>
 public sealed record ImportBatchLoaderRead(ImportBatchSnapshot Batch, Guid? LoaderId, bool LoaderIsReadable);
 
 /// <summary>
@@ -418,8 +420,9 @@ public class ImportBatchStore
 
     /// <summary>
     /// The batch and who loads it (<see cref="LoadedByColumn"/>), in ONE read, for the owner-answers route (slice 4e-2). Null when the
-    /// batch does not exist; any other fault propagates, one naming a column that does not exist included. Dataverse leaves an empty
-    /// column out of a row it returns, so a row without the column holds no loader.
+    /// batch does not exist; any other fault propagates, one naming a column that does not exist included. Dataverse leaves out of a row
+    /// both an empty column and a field-secured one the reader may not read, so a row without the column says only that no value was
+    /// returned: whoever decides on "no loader" proves the read of <see cref="LoadedByColumn"/> first.
     /// </summary>
     /// <remarks>Component justification (CLAUDE.md §11): Existing — <see cref="ReadAsync"/>. Extension — its extra columns come back as
     /// bare ids, so the table a lookup names cannot be told; this shares its row read and its snapshot. Cost of doing nothing — a value

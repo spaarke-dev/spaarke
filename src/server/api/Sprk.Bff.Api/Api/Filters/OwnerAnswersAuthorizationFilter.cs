@@ -34,7 +34,8 @@ public static class OwnerAnswersAuthorizationFilterExtensions
 /// </summary>
 /// <remarks>
 /// <para><b>The token.</b> App-only, of this tenant, for this API, carrying <see cref="AppRoleValue"/> (<see cref="AppOnlyRoleToken"/>).
-/// The role is this route's own: no other route accepts it, and it is assigned to the migration identity only.</para>
+/// The role opens no other route, and it is assigned to the migration identity only. Its token still authenticates on routes that ask
+/// only for a signed-in caller.</para>
 /// <para><b>The identity.</b> The token's object id names exactly one <c>systemuser</c>, enabled and an application user. None, two,
 /// a disabled one or a person is 403. A read that failed is 503. The batch route then compares this <c>systemuserid</c> with the one
 /// that claimed the batch.</para>

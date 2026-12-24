@@ -45,6 +45,7 @@ internal sealed class OwnerAnswersWorld
     public static readonly Guid Loader = Guid.Parse("4e200000-0000-4000-8000-000000000001");
     public static readonly Guid OtherLoader = Guid.Parse("4e200000-0000-4000-8000-000000000002");
     public static readonly Guid Batch = Guid.Parse("4e200000-0000-4000-8000-000000000003");
+    public static readonly Guid BffUser = Guid.Parse("4e200000-0000-4000-8000-000000000004");
 
     public static readonly Guid Person = Guid.Parse("4e200000-0000-4000-8000-000000000011");
     public static readonly Guid PersonOid = Guid.Parse("4e200000-0000-4000-8000-000000000012");
@@ -133,11 +134,23 @@ internal sealed class OwnerAnswersWorld
     /// <summary>False: the environment has no <c>sprk_loadedby</c>, so a read naming it faults.</summary>
     public bool LoadedByExists { get; set; } = true;
 
+    /// <summary>True: the BFF may not read <c>sprk_loadedby</c>, so Dataverse leaves it out of the row whatever it holds.</summary>
+    public bool LoadedByIsMasked { get; set; }
+
+    /// <summary>The columns a field security profile of the BFF's user grants Read on.</summary>
+    public List<(string Table, string Column)> ReadGrants { get; } = [(ImportBatchStore.EntityName, ImportBatchStore.LoadedByColumn)];
+
+    /// <summary>Thrown by the first read of the secured-column proof, when set.</summary>
+    public Exception? ProofFault { get; set; }
+
     /// <summary>The resolver's answer, when a test replaces the real one.</summary>
     public RecordOwnerResolution? ResolverAnswer { get; set; }
 
-    /// <summary>The batch route's reads, in order: "caller", "batch".</summary>
+    /// <summary>The batch route's reads, in order: "caller", "batch", "proof".</summary>
     public List<string> Reads { get; } = [];
+
+    /// <summary>What the answers service logged.</summary>
+    public CapturingLog<OwnerAnswersService> AnswersLog { get; } = new();
 
     public CapturingLog<OwnerAnswersEndpointsLog> Log { get; } = new();
 
@@ -212,7 +225,7 @@ internal sealed class OwnerAnswersWorld
     }
 
     public OwnerAnswersService Answers() =>
-        new(Creation(), Entities(), Configuration, NullLogger<OwnerAnswersService>.Instance);
+        new(Creation(), Entities(), Configuration, AnswersLog);
 
     /// <summary>The answer to one question, as the loader reads it from the route's response.</summary>
     public async Task<OwnerAnswer> AskAsync(OwnerQuestion question)
@@ -234,6 +247,8 @@ internal sealed class OwnerAnswersWorld
             .Returns((QueryExpression query, CancellationToken ct) =>
             {
                 ct.ThrowIfCancellationRequested();
+                if (ReadPermissionAnswer(query) is { } permissions)
+                    return permissions;
                 if (query.EntityName != "systemuser" || query.Criteria.Conditions.All(c => c.AttributeName != "azureactivedirectoryobjectid"))
                     return Task.FromResult(Directory.Answer(query));
 
@@ -252,6 +267,28 @@ internal sealed class OwnerAnswersWorld
             .Returns((string table, Guid id, string[] columns, CancellationToken _) =>
                 table == ImportBatchStore.EntityName ? ReadBatch(id, columns) : Task.FromResult(RowOf(table, id)));
         return entities.Object;
+    }
+
+    /// <summary>The reads of the secured-column proof: the BFF's own user, his System Administrator role (he holds none), his grants.</summary>
+    private Task<EntityCollection>? ReadPermissionAnswer(QueryExpression query)
+    {
+        switch (query.EntityName)
+        {
+            case "systemuser" when query.Criteria.Conditions.Any(c => c.Operator == ConditionOperator.EqualUserId):
+                Reads.Add("proof");
+                return ProofFault is { } fault
+                    ? Task.FromException<EntityCollection>(fault)
+                    : Task.FromResult(new EntityCollection([new Entity("systemuser", BffUser) { ["systemuserid"] = BffUser }]));
+            case "role":
+                return Task.FromResult(new EntityCollection());
+            case "fieldpermission":
+                var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "attributelogicalname").Values;
+                return Task.FromResult(new EntityCollection(ReadGrants.Where(g => asked.Contains(g.Column))
+                    .Select(g => new Entity("fieldpermission", Guid.NewGuid()) { ["entityname"] = g.Table, ["attributelogicalname"] = g.Column })
+                    .ToList()));
+            default:
+                return null;
+        }
     }
 
     /// <summary>A row the single create reads back by id after it decided: a user's, a team's or a business unit's.</summary>
@@ -275,7 +312,7 @@ internal sealed class OwnerAnswersWorld
             return Task.FromException<Entity>(Fault(-2147220969));
 
         var read = new Entity(row.LogicalName, row.Id);
-        foreach (var column in columns.Where(row.Contains))
+        foreach (var column in columns.Where(c => row.Contains(c) && !(LoadedByIsMasked && c == ImportBatchStore.LoadedByColumn)))
             read[column] = row[column];
         return Task.FromResult(read);
     }

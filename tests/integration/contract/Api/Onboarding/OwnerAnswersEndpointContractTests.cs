@@ -3,6 +3,11 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Moq;
@@ -202,4 +207,22 @@ public sealed class OwnerAnswersHostedRouteTests(KeylessProofHost host) : IClass
         host.Dataverse.Verify(d => d.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()), Times.Never);
         host.Dataverse.Verify(d => d.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Fact]
+    public void TheRoute_CarriesItsSizeLimit() =>
+        TheRoute().Metadata.GetMetadata<IRequestSizeLimitMetadata>()!.MaxRequestBodySize.Should().Be(OwnerAnswersRequestReader.MaxBodyBytes);
+
+    [Fact]
+    public void TheRoute_IsRateLimited_AndSaysSo()
+    {
+        var route = TheRoute();
+
+        route.Metadata.GetMetadata<EnableRateLimitingAttribute>()!.PolicyName.Should().Be("job-submission");
+        route.Metadata.GetMetadata<DisableRateLimitingAttribute>().Should().BeNull();
+        route.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Select(m => m.StatusCode)
+            .Should().BeEquivalentTo([200, 400, 401, 403, 404, 413, 429, 503]);
+    }
+
+    private Endpoint TheRoute() => host.Services.GetServices<EndpointDataSource>().SelectMany(s => s.Endpoints)
+        .Where(e => e.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName == "AnswerImportBatchOwners").Distinct().Single();
 }

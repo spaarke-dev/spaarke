@@ -8,16 +8,18 @@ using Xunit;
 namespace Spaarke.ArchTests;
 
 /// <summary>
-/// spaarke-data-onboarding-r1 task 015 slice 4e-2: the app role of the owner-answers route is that route's alone. No other route accepts
-/// it, the filter that accepts it is attached to one route, and it admits by the app-only token test, which refuses a delegated token.
+/// spaarke-data-onboarding-r1 task 015 slice 4e-2: the app role of the owner-answers route opens that route only. The filter that accepts
+/// it is attached to one route, no other code uses the filter, and it admits by the app-only token test, which refuses a delegated token.
 /// </summary>
-/// <remarks>Reads the syntax of <c>src/server/api/Sprk.Bff.Api</c>, and asks the token test itself. Not seen: a role name built from
+/// <remarks>The role is the subject here, not the token: a route that asks only for a signed-in caller authenticates it like any other.
+/// Reads the syntax of <c>src/server/api/Sprk.Bff.Api</c>, and asks the token test itself. Not seen: a role name built from
 /// parts, and reflection. Enforced by: this guard (ArchTests in CI and the Stop hook).</remarks>
 public class OwnerAnswersRoleGuardTests
 {
     private const string Role = OwnerAnswersAuthorizationFilter.AppRoleValue;
     private const string Filter = "OwnerAnswersAuthorizationFilter";
     private const string Attach = "Add" + Filter;
+    private const string Extensions = Filter + "Extensions";
     private const string FilterFile = "src/server/api/Sprk.Bff.Api/Api/Filters/OwnerAnswersAuthorizationFilter.cs";
     private const string RouteFile = "src/server/api/Sprk.Bff.Api/Api/Onboarding/OwnerAnswersEndpoints.cs";
     private const string Route = "/api/onboarding/batches/{batchId:guid}/owner-answers";
@@ -60,6 +62,44 @@ public class OwnerAnswersRoleGuardTests
                && whole.FirstAncestorOrSelf<GenericNameSyntax>() is not { Identifier.ValueText: "ILogger" };
     }
 
+    /// <summary>
+    /// Every use, in <paramref name="file"/>, of a static member of the filter or of its registration class that is not allowed there. In
+    /// the filter's own file everything is. Elsewhere, only the route's own endpoint file may use any, and only these three:
+    /// <list type="bullet">
+    /// <item><c>CallerOf</c>: the route compares the admitted identity with the one that claimed the batch.</item>
+    /// <item><c>Unavailable</c>: the route's one 503.</item>
+    /// <item>The registration extension, which attaches the filter (<see cref="RoutesWithTheFilter"/> pins to which route).</item>
+    /// </list>
+    /// <c>AppRoleValue</c> is not on the list: nothing outside the filter's file needs it. A <c>nameof</c> of the filter itself and a
+    /// logger's category use no member. A using directive that opens the registration class is reported, since its members then have no
+    /// receiver; <see cref="NamesTheRole"/> reports one that names the filter.
+    /// </summary>
+    internal static IEnumerable<string> MembersNotAllowed(string source, string file)
+    {
+        if (file == FilterFile)
+            return [];
+
+        string[] allowed = file == RouteFile ? [$"{Filter}.CallerOf", $"{Filter}.Unavailable", $"{Extensions}.{Attach}"] : [];
+        var nodes = Parse(source).DescendantNodes().ToList();
+        var members = nodes.OfType<MemberAccessExpressionSyntax>()
+            .Select(access => (Receiver: LastNameOf(access.Expression), Member: access.Name.Identifier.ValueText))
+            .Where(use => use.Receiver is Filter or Extensions)
+            .Select(use => $"{use.Receiver}.{use.Member}");
+        var opened = nodes.OfType<UsingDirectiveSyntax>()
+            .Where(directive => directive.DescendantTokens().Any(t => t.IsKind(SyntaxKind.IdentifierToken) && t.ValueText == Extensions))
+            .Select(_ => $"using {Extensions}");
+        return members.Concat(opened).Except(allowed).ToList();
+    }
+
+    /// <summary>The last name of a receiver, whatever namespace or alias qualifies it.</summary>
+    private static string? LastNameOf(ExpressionSyntax receiver) => receiver switch
+    {
+        SimpleNameSyntax name => name.Identifier.ValueText,
+        MemberAccessExpressionSyntax qualified => qualified.Name.Identifier.ValueText,
+        AliasQualifiedNameSyntax alias => alias.Name.Identifier.ValueText,
+        _ => null,
+    };
+
     /// <summary>Whether the filter admits only through the app-only token test, asked for its own role and nothing before it.</summary>
     internal static bool AdmitsByTheAppOnlyTest(string source)
     {
@@ -86,6 +126,10 @@ public class OwnerAnswersRoleGuardTests
     [Fact(DisplayName = "Slice 4e-2: the owner-answers filter is attached to the owner-answers route and to no other")]
     public void TheFilter_IsOnOneRoute() =>
         Assert.Equal([$"{RouteFile}: {Route}"], Sources().SelectMany(s => RoutesWithTheFilter(s.Text, s.File == FilterFile).Select(route => $"{s.File}: {route}")));
+
+    [Fact(DisplayName = "Slice 4e-2: only the owner-answers route uses the filter's members, and only the ones it needs")]
+    public void OnlyTheRoute_UsesTheFiltersMembers() =>
+        Assert.Empty(Sources().SelectMany(s => MembersNotAllowed(s.Text, s.File).Select(member => $"{s.File}: {member}")));
 
     [Fact(DisplayName = "Slice 4e-2: the owner-answers filter admits by the app-only token test alone")]
     public void TheFilter_AdmitsByTheAppOnlyTest() =>
@@ -165,6 +209,48 @@ public class OwnerAnswersRoleGuardTests
         {
             Assert.Empty(RoutesWithTheFilter(Body(other)));
         }
+
+        // Members: fires on a helper of the filter called from another filter, in every way to write it, and on the route's own
+        // members used elsewhere or others used by the route.
+        const string keyless = "src/server/api/Sprk.Bff.Api/Api/Filters/KeylessProofAuthorizationFilter.cs";
+        string KeylessCalling(string call) =>
+            $"class KeylessProofAuthorizationFilter {{ static bool IsAdmitted(P u, string t, string c) => Test(u, t, c) || {call}; }}";
+        foreach (var call in new[]
+                 {
+                     "OwnerAnswersAuthorizationFilter.Admits(u, t, c)", "Filters.OwnerAnswersAuthorizationFilter.Admits(u, t, c)",
+                     "global::Sprk.Bff.Api.Api.Filters.OwnerAnswersAuthorizationFilter.Admits(u, t, c)", "u.Is(OwnerAnswersAuthorizationFilter.Admits)",
+                 })
+        {
+            Assert.Equal(["OwnerAnswersAuthorizationFilter.Admits"], MembersNotAllowed(KeylessCalling(call), keyless));
+        }
+
+        Assert.Equal(["OwnerAnswersAuthorizationFilterExtensions.Admits"],
+            MembersNotAllowed(KeylessCalling("OwnerAnswersAuthorizationFilterExtensions.Admits(u, t, c)"), keyless));
+        Assert.Equal(["using OwnerAnswersAuthorizationFilterExtensions"],
+            MembersNotAllowed("using static Sprk.Bff.Api.Api.Filters.OwnerAnswersAuthorizationFilterExtensions; " + KeylessCalling("Admits(u, t, c)"), keyless));
+        foreach (var member in new[] { "CallerOf", "Unavailable" })
+        {
+            var use = Body($"var x = OwnerAnswersAuthorizationFilter.{member}(h);");
+            Assert.Single(MembersNotAllowed(use, keyless));
+            Assert.Empty(MembersNotAllowed(use, RouteFile));
+        }
+
+        Assert.Single(MembersNotAllowed(Body("var x = OwnerAnswersAuthorizationFilter.Admits(u, t, c);"), RouteFile));
+        Assert.Single(MembersNotAllowed(Body("var x = OwnerAnswersAuthorizationFilter.AppRoleValue;"), RouteFile));
+        // Not: the filter's own file, another filter's member, a comment, a name, a logger's category, the route's registration.
+        Assert.Empty(MembersNotAllowed(Body("var x = OwnerAnswersAuthorizationFilter.AppRoleValue;"), FilterFile));
+        foreach (var other in new[]
+                 {
+                     "var x = KeylessProofAuthorizationFilter.IsAdmitted(u, t, c);",
+                     "Go(); // OwnerAnswersAuthorizationFilter.Admits(u, t, c)",
+                     "var n = nameof(OwnerAnswersAuthorizationFilter);",
+                     "var l = s.GetRequiredService<ILogger<OwnerAnswersAuthorizationFilter>>();",
+                 })
+        {
+            Assert.Empty(MembersNotAllowed(Body(other), keyless));
+        }
+
+        Assert.Empty(MembersNotAllowed(Body("app.MapPost(\"/a\", H).AddOwnerAnswersAuthorizationFilter();"), RouteFile));
 
         // Admits by the app-only test.
         string FilterOf(string body) => $"class OwnerAnswersAuthorizationFilter {{ async ValueTask<object> InvokeAsync(C c, D next) {{ {body} }} }}";

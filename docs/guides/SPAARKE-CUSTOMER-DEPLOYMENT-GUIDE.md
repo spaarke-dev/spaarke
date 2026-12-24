@@ -2035,14 +2035,20 @@ role, privilege and depth on the Stored File and nothing else. `scripts/onboardi
 nothing until both of these exist, so the BFF may be deployed before them:
 
 1. **Schema first.** `sprk_importbatch` holds the lookup `sprk_loadedby` to `systemuser` (task 049): the identity that claimed the batch.
-   Without the column every call answers 503 `ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`; it is never read as an empty one.
+   Without the column every call answers 503 `ONBOARDING_OWNER_ANSWERS_UNAVAILABLE`; it is never read as an empty one. The column is
+   field-secured, so the BFF's application user needs **Read** on `sprk_importbatch.sprk_loadedby`: through a field security profile it
+   holds, directly or through a team, or through the System Administrator role. Without a proven Read, a Staged or Loading batch whose
+   column comes back empty answers the same 503, and the BFF log says `[FLS-READ]` with the column.
 2. **Then the app role.** Define the application role `Onboarding.OwnerAnswers` (allowed member types: Applications) on the BFF's app
-   registration and assign it to the migration identity **only**. No other route accepts it, and this route accepts no person's token.
+   registration and assign it to the migration identity **only**. The role opens no other route, but its token still authenticates on
+   routes that ask only for a signed-in caller. This route accepts no person's token.
    The migration identity must also be exactly one enabled application user in the environment. Until then every call answers 403.
 
 No new setting. The rows' mapped creators are accepted only when they are enabled people whose business unit has the same top business
-unit (the unit directly below the root) as the one set in `ExternalAccess__CustomerBusinessUnitId`; when that setting is empty every one
-of them is refused, and the BFF logs an error naming it. A refused creator refuses only a row whose owner he would decide.
+unit (the unit directly below the root) as the one set in `ExternalAccess__CustomerBusinessUnitId`. When that setting is empty or no
+GUID, or names the root, a missing unit or one the BFF cannot read, every row such a creator would decide is undecided
+(`onboarding.owner_answers.unavailable`), and the BFF logs one error per call naming the setting and why; correct it and ask again. A
+creator who is refused, or cannot be judged, holds back only a row whose owner he would decide.
 
 **Release order for a BFF that contains #4478 (decision answers that may leave a written record unnamed).** The pages that
 bundle the Decision wizard, `sprk_spaarkeai` and `sprk_recorddecisions`, go first; the BFF second. The wizard from #4478 works

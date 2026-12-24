@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
+using Spaarke.Dataverse;
 using Spaarke.Dataverse.Invariants;
 using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Onboarding;
 
 namespace Sprk.Bff.Api.Api.Onboarding;
@@ -15,6 +17,9 @@ namespace Sprk.Bff.Api.Api.Onboarding;
 /// <para><b>Which batch:</b> <see cref="Decide"/>. While it is Loading, the identity that claimed it, under an approval that holds;
 /// while it is Staged, so the rows can be counted before the approval, a batch nobody else claimed. Any other batch is the one 404 a
 /// batch that does not exist gets.</para>
+/// <para><b>An empty loader</b> of a Staged or Loading batch counts as empty only while the application's read of the secured column is
+/// proven (<see cref="SecuredColumnReadProof"/>); without the proof the route is unavailable. The proof is made for the call that needs
+/// it and not kept.</para>
 /// <para><b>In an own file, not in <c>OnboardingAdminEndpoints</c>:</b> that group is for people, each route behind the batch approver
 /// team; this one is for an application and accepts no person's token.</para>
 /// </remarks>
@@ -43,6 +48,7 @@ public static class OwnerAnswersEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         return app;
     }
@@ -60,12 +66,20 @@ public static class OwnerAnswersEndpoints
         Open,
     }
 
+    /// <summary>Whether the batch rule turns on the loader being empty: the status allows questions, and the column held nothing.</summary>
+    internal static bool DependsOnAnEmptyLoader(ImportBatchLoaderRead? read) =>
+        read is { Batch.Status: ImportBatchStatus.Staged or ImportBatchStatus.Loading, LoaderIsReadable: true, LoaderId: null };
+
     /// <summary>The batch rule. <c>Reason</c> is for the log only.</summary>
-    internal static (Gate Gate, string Reason) Decide(ImportBatchLoaderRead? read, Guid caller) => read switch
+    /// <param name="read">The batch and its loader.</param>
+    /// <param name="caller">The calling application's user.</param>
+    /// <param name="emptyLoaderIsProven">True only when an empty loader is proven to be empty.</param>
+    internal static (Gate Gate, string Reason) Decide(ImportBatchLoaderRead? read, Guid caller, bool emptyLoaderIsProven) => read switch
     {
         null => (Gate.NotFound, "no_such_batch"),
         { Batch.Status: not (ImportBatchStatus.Staged or ImportBatchStatus.Loading) } => (Gate.NotFound, "wrong_status"),
         { LoaderIsReadable: false } => (Gate.Unavailable, "loader_unreadable"),
+        { LoaderId: null } when !emptyLoaderIsProven => (Gate.Unavailable, "loader_read_unproven"),
         { LoaderId: { } loader } when loader != caller => (Gate.NotFound, "another_loader"),
         { Batch.Status: ImportBatchStatus.Staged } => (Gate.Open, "staged"),
         { LoaderId: null } => (Gate.NotFound, "no_loader"),
@@ -74,7 +88,8 @@ public static class OwnerAnswersEndpoints
     };
 
     private static async Task<IResult> AnswerAsync(
-        Guid batchId, HttpContext http, ImportBatchStore batches, OwnerAnswersService service, ILoggerFactory loggers, CancellationToken ct)
+        Guid batchId, HttpContext http, ImportBatchStore batches, IGenericEntityService dataverse, OwnerAnswersService service,
+        ILoggerFactory loggers, CancellationToken ct)
     {
         http.Response.Headers.CacheControl = "no-store";
         var logger = loggers.CreateLogger(typeof(OwnerAnswersEndpoints).FullName!);
@@ -84,9 +99,13 @@ public static class OwnerAnswersEndpoints
         }
 
         ImportBatchLoaderRead? read;
+        bool emptyLoaderIsProven;
         try
         {
             read = await batches.ReadWithLoaderAsync(batchId, ct).ConfigureAwait(false);
+            emptyLoaderIsProven = DependsOnAnEmptyLoader(read)
+                && await new SecuredColumnReadProof(dataverse, ImportBatchStore.EntityName, ImportBatchStore.LoadedByColumn, logger)
+                    .IsProvenAsync(ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -94,7 +113,7 @@ public static class OwnerAnswersEndpoints
             return OwnerAnswersAuthorizationFilter.Unavailable(http);
         }
 
-        var (gate, reason) = Decide(read, caller);
+        var (gate, reason) = Decide(read, caller, emptyLoaderIsProven);
         if (gate == Gate.NotFound)
         {
             logger.LogInformation("Owner answers for batch {BatchId} refused to {CallerId} ({Reason})", batchId, caller, reason);

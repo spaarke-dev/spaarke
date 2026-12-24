@@ -177,3 +177,13 @@ The short shape for email documents (staging plan B8) follows separately, before
 6. **The app role is this route's own.** A guard pins that no other route accepts it and that this one accepts no delegated token. Assigning it is a live step: the owner's go, after uac-r2 has seen that only the migration identity gets it.
 7. **Built on the project branch**, not as a PR to master: the batch code is only here. Two passes on one named commit range with a complete run. uac-r2 compares the range again when the BFF code goes to master.
 8. **NEW-7's text** changes in the same range: complete the pair from the source record, do not drop it; a person decides when the source has only half.
+
+## 15. uac-r2 on 4e-2, both passes (2026-12-24)
+
+- An acting user who may not act refuses only a row nothing else owns: agreed.
+- A customer unit that is unset, the root, missing or unreadable is a fault of the configuration (undecided, logged as an error), never a refusal of the person. So is an unreadable unit chain of the person. A person who sits in the root unit is refused.
+- An empty `sprk_loadedby` counts as empty only with the secured-column read proof for the BFF. Otherwise 503, in both states.
+- A missing column or a failed batch read is 503 for every status. An unreadable value under another status is the 404.
+- The approval is judged from the one read. The caller lookup counts disabled users. Refused answers list no parents.
+- **For the loader:** a refusal that comes from configuration (no Secure team, no default team) is final and keeps its code, and is reported as a configuration fault, not as a row to correct.
+- **For the email-document shape, before 4f:** a document filed only under an unfiled message is refused here, where a create gives the person's team.
