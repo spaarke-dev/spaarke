@@ -28,10 +28,13 @@ public sealed partial class SecureChildOwnershipAiToolTests
             table, id, Payload(body), _user, _world.Resolver(), Restamper(), Children(), HttpContextOfCaller(),
             NullLogger<Program>.Instance, CancellationToken.None);
 
-    /// <summary>The body of the one PATCH the caller's client received.</summary>
+    /// <summary>
+    /// The body of the one PATCH the caller's client received. A party row's inherited flag travels in it; a right's list of local fields
+    /// does not: the application writes that separately, before it.
+    /// </summary>
     private JsonElement TheOnePatch()
     {
-        var (_, body) = _user.Patches.Should().ContainSingle("the edit and its marks are ONE write").Subject;
+        var (_, body) = _user.Patches.Should().ContainSingle("the caller is sent one PATCH for the edit").Subject;
         return JsonDocument.Parse(body).RootElement.Clone();
     }
 

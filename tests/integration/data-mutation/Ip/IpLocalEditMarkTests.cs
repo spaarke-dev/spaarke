@@ -1,4 +1,6 @@
 using System.Data;
+using System.Net;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -8,6 +10,7 @@ using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Api.FieldMappings;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Tests.Api.FieldMappings;
 using Xunit;
 using CallerPatch = Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyLockedWrite.CallerPatch;
 using CallerPatchKind = Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyLockedWrite.CallerPatchKind;
@@ -214,6 +217,7 @@ public class IpLocalEditMarkTests
     [InlineData(403)]
     [InlineData(404)]
     [InlineData(412)]
+    [InlineData(429)]
     public async Task AClearRefusal_IsNotCheckedAfterwards(int status)
     {
         var right = new ScriptedRight { List = Title };
@@ -228,6 +232,26 @@ public class IpLocalEditMarkTests
     }
 
     [Theory]
+    [InlineData(DataverseUserClientErrorCodes.OboExchangeFailed)]
+    [InlineData(DataverseUserClientErrorCodes.UserContextRequired)]
+    [InlineData(DataverseUserClientErrorCodes.OboNotConfigured)]
+    public async Task ARequestThatWasNeverSent_IsAClearNo_AndIsNotCheckedAfterwards(string code)
+    {
+        var right = new ScriptedRight { List = Title };
+
+        var written = await Edit(right, [Title], _ =>
+        {
+            right.SetList(null);
+            return Task.FromResult(new CallerPatch(CallerPatchKind.ClientFailure, DataverseUserResponse.Fail(0, code, "Scripted.")));
+        });
+
+        written.ClientFailure!.ErrorCode.Should().Be(code);
+        right.List.Should().BeNull("nothing was sent, so nothing was edited");
+        right.PersonReads.Should().BeEmpty("no check runs after a request that was never sent");
+    }
+
+    [Theory]
+    [InlineData(200)] // a success status whose body could not be read
     [InlineData(408)]
     [InlineData(500)]
     [InlineData(503)]
@@ -406,6 +430,68 @@ public class IpLocalEditMarkTests
         var line = right.Log.Should().ContainSingle().Subject;
         line.Level.Should().Be(LogLevel.Warning);
         line.Message.Should().Contain(RightId.ToString()).And.Contain(Title).And.NotContain(FamilysValue);
+    }
+
+    // ── What "still holds the pushed value" means for each shape the record read returns ───────────────────────────────
+
+    // Each held value is the JSON Dataverse sends; the production reader turns it into the value the push compares (a whole number or a
+    // choice as a long, a yes/no as a bool, a date-only value as its text, an empty lookup as null). The written value is the push's.
+    [Theory]
+    [InlineData("sprk_claimscount", 12, "12", true)]
+    [InlineData("sprk_claimscount", 12, "13", false)]
+    [InlineData("sprk_isdivisional", true, "true", true)]
+    [InlineData("sprk_isdivisional", true, "false", false)]
+    [InlineData("sprk_isdivisional", false, "false", true)]
+    [InlineData("sprk_isdivisional", false, "true", false)]
+    [InlineData("sprk_filingdate", "2026-01-15", "\"2026-01-15\"", true)]
+    [InlineData("sprk_filingdate", "2026-01-15", "\"2026-01-16\"", false)]
+    [InlineData("sprk_righttype", 100000001, "100000001", true)]
+    [InlineData("sprk_righttype", 100000001, "100000002", false)]
+    [InlineData("sprk_ApplicantId@odata.bind", null, "null", true)]
+    [InlineData("sprk_ApplicantId@odata.bind", null, "\"a0350000-0000-4000-8000-0000000000cc\"", false)]
+    public async Task AConfirmedName_ComesOffOnlyWhileTheRecordReadStillHoldsThePushedValue(
+        string key, object? written, string heldJson, bool comesOff)
+    {
+        var column = FieldMappingPushLocalFields.ColumnOfKey(key);
+        var property = FieldMappingPushLocalFields.IsBind(key) ? $"_{column}_value" : column;
+        var server = new RecordReadServer(column, property, heldJson);
+        var log = new ScriptedRight();
+
+        await FieldMappingPushLocalFields.ReleaseConfirmedAsync(
+            new OfflineWebApiService(server), RightId, [column], new Dictionary<string, object?> { [key] = written }, log);
+
+        server.RowReads.Should().Be(1);
+        server.ListWrites.Should().Equal(comesOff ? ["{\"sprk_localfields\":null}"] : Array.Empty<string>());
+        log.Log.Should().BeEmpty("a value held or edited again is an ordinary outcome, not a failed last step");
+    }
+
+    /// <summary>Dataverse as the application's record read and conditional write of one right see it.</summary>
+    private sealed class RecordReadServer(string column, string property, string heldJson) : HttpMessageHandler
+    {
+        public int RowReads { get; private set; }
+        public List<string> ListWrites { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = Uri.UnescapeDataString(request.RequestUri!.PathAndQuery);
+            if (path.Contains("EntityDefinitions(LogicalName='sprk_ipright')", StringComparison.Ordinal))
+                return Json("{\"EntitySetName\":\"sprk_iprights\"}");
+
+            path.Should().Contain($"sprk_iprights({RightId})");
+            if (request.Method == HttpMethod.Patch)
+            {
+                request.Headers.IfMatch.ToString().Should().Be("W/\"7\"");
+                ListWrites.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            path.Should().EndWith($"$select=sprk_localfields,versionnumber,{property}");
+            RowReads++;
+            return Json($"{{\"versionnumber\":7,\"sprk_localfields\":\"{column}\",\"{property}\":{heldJson}}}");
+        }
+
+        private static HttpResponseMessage Json(string body) =>
+            new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 
     // ── The route's answers ────────────────────────────────────────────────────────────────────────────────────────────

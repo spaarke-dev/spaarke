@@ -228,13 +228,24 @@ public partial class FieldMappingPushFamilyContractTests
         push.Dataverse.NoList.Add(ChildA); // the application's read answers without this row
         if (faults)
         {
-            push.Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new HttpRequestException("x"));
+            push.Entities.Setup(e => e.RetrieveMultipleAsync(
+                    It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_ipright"
+                        && q.ColumnSet.Columns.Contains(IpFieldOwnership.LocalFieldsColumn)),
+                    It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("the list read failed"));
         }
 
         var preview = () => PreviewIp(push);
 
-        await preview.Should().ThrowAsync<Exception>();
+        if (faults)
+        {
+            await preview.Should().ThrowAsync<HttpRequestException>().WithMessage("the list read failed");
+        }
+        else
+        {
+            await preview.Should().ThrowAsync<InvalidOperationException>()
+                .WithMessage("The list of fields edited on a record could not be read.");
+        }
     }
 
     // ───────────────────────── apply ─────────────────────────
