@@ -44,9 +44,9 @@ Not BFF: #4521 (Dataverse solution, rules engine), #4519 (provisioning control p
 
 ## #4397 (contracts-r2) and the merge order
 
-- 2026-12-24: #4572 changed two files #4397 also changes (guard ledger, write-path doc); no text conflict. Asked contracts-r2 (`local_4b9e6f54-af11-4f41-854e-60f66968649b`) to run the ArchTests on the combined tree and say what the merge waits for. Asked field-mapping to hold its next BFF PR if it shares files.
+- 2026-12-24: #4572 changed two files #4397 also changes (guard ledger, write-path doc); no text conflict. Asked contracts-r2 (`local_4b9e6f54-af11-4f41-854e-60f66968649b`) to run the ArchTests on the combined tree and say what the merge waits for. field-mapping holds #4578 (BFF, record family read; shares the guard ledger) until told #4397 is on master.
 - Head `47b2ac7756`: that session reports the owner's merge go; CI was running at the last look (50 pass, 7 pending); uac-r2's agreement on this head not seen yet. Its session merges and sends the SHA.
-- **When it lands, tell:** rre-412 (`local_52bf83b9-7ac4-4740-9c89-e8672c8ec736`, holds #4525); ebilling (holds #4506); and mcp-r3, data-onboarding, ip-module, ci-self-hosting (hold any PR that edits `projects/INDEX.md`).
+- **When it lands, tell:** rre-412 (`local_52bf83b9-7ac4-4740-9c89-e8672c8ec736`, holds #4525); ebilling (holds #4506); and mcp-r3, data-onboarding, ip-module, ci-self-hosting (hold any PR that edits `projects/INDEX.md`); and field-mapping (`local_ea19e2cc-fbe1-4041-ac63-449ed8cccf6b`, holds #4578).
 - Until then check every merge request against #4397's files (`git merge-tree --write-tree --name-only origin/master <head>`).
 
 ## Then: the BFF deploy
