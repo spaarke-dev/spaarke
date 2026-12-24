@@ -563,11 +563,12 @@ To add a CI job:
    ```
 
 2. Pin each action to a commit SHA, with the tag as a comment: `uses: owner/action@<40-hex SHA> # v6`.
-3. Switch GitHub's cache off on our runners: `if: vars.CI_SELF_HOSTED != 'true'` on an `actions/cache` step, and `cache: ${{ vars.CI_SELF_HOSTED != 'true' && 'npm' || '' }}` on a setup action.
-4. Use only tools that `scripts/ci-runners/bootstrap.sh` installs or that the job downloads itself. A job on our runners has no `sudo`, and other jobs run on the same machine at the same time, so it must not listen on a fixed port.
-5. A job that cannot meet these conditions keeps `runs-on: ubuntu-latest` and gets a line with the reason in `HostedJobs` in the guard class.
+3. Switch GitHub's cache off on our runners: `if: vars.CI_SELF_HOSTED != 'true'` on an `actions/cache` step, and `cache: ${{ vars.CI_SELF_HOSTED != 'true' && 'npm' || '' }}` on a setup action. A job that stays on a hosted runner keeps its cache: no condition there.
+4. Use only tools that `scripts/ci-runners/bootstrap.sh` installs or that the job downloads itself. A job on our runners has no `sudo`, and other jobs run on the same machine at the same time, so it must not listen on a fixed port or write to a fixed path such as `/tmp/x` (use `$RUNNER_TEMP`). It has no Docker either: no `container:` or `services:`.
+5. Read no secret except `secrets.GITHUB_TOKEN`, in any key. A job that needs another secret stays on a hosted runner.
+6. A job that cannot meet these conditions keeps `runs-on: ubuntu-latest` and gets a line with the reason in `HostedJobs` in the guard class.
 
-A workflow whose artifact a deploy or publish workflow downloads stays on hosted runners as a whole.
+A workflow whose artifact a deploy or publish workflow downloads stays on hosted runners as a whole. A workflow that stays hosted calls no workflow that can use our runners, and a job that signs in, names an environment or reads a secret downloads no artifact of a run that can use them.
 
 Enforced by: `WorkflowRunnerPolicyGuardTests` (`tests/Spaarke.ArchTests/`), which runs in the Tier 1 `arch-tests` job. Its baseline, `Baselines/workflow-runner-policy-baseline.json`, lists the violations that existed when the rule was added. It only shrinks: delete an entry when you fix it.
 

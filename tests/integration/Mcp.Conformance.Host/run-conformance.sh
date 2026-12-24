@@ -8,7 +8,8 @@
 # passes; 1 on a regression or a stale baseline entry. Results (checks.json per scenario) and the host log (host.log) land in $OUT; the default
 # is a new temp directory ($RUNNER_TEMP when set), never the repository. The folder is printed at the end.
 # Needs: .NET SDK 10, Node 22+ (the suite imports fs.globSync). Pass MCP_SKIP_WIDGET=1 to leave the widget unbuilt (the resources/read
-# caching check then fails).
+# caching check then fails). MCP_CONFORMANCE_PORT and MCP_CONFORMANCE_DIRECT_PORT set the host's two ports (default 5081 and 5082); 0 means
+# a free port, chosen when the host starts, for a machine that runs several of these at once.
 set -euo pipefail
 
 node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
@@ -51,14 +52,38 @@ fi
 
 (cd "$conf_dir" && npm ci --no-audit --no-fund)
 
-dotnet "$host_dir/bin/Debug/net10.0/Mcp.Conformance.Host.dll" "$injected_port" "$direct_port" >"$log" 2>&1 &
-host_pid=$!
-trap 'kill "$host_pid" 2>/dev/null || true' EXIT
+free_ports() { # two different free loopback ports
+  node -e 'const net = require("net"), a = net.createServer(), b = net.createServer();
+    a.listen(0, "127.0.0.1", () => b.listen(0, "127.0.0.1", () => {
+      console.log(a.address().port + " " + b.address().port); a.close(); b.close(); }));'
+}
 
-for _ in $(seq 1 120); do
-  grep -q '^READY ' "$log" 2>/dev/null && break
-  kill -0 "$host_pid" 2>/dev/null || { echo "The conformance host exited before it was ready:"; tail -40 "$log"; exit 2; }
-  sleep 1
+requested_injected="$injected_port"
+requested_direct="$direct_port"
+host_pid=
+trap '[[ -z "$host_pid" ]] || kill "$host_pid" 2>/dev/null || true' EXIT
+
+# Another process can take a chosen port before the host binds it. The host then exits, and the next attempt chooses again.
+for attempt in 1 2 3 4 5; do
+  if [[ "$requested_injected" == 0 || "$requested_direct" == 0 ]]; then
+    ports="$(free_ports)"
+    [[ "$requested_injected" != 0 ]] || injected_port="${ports% *}"
+    [[ "$requested_direct" != 0 ]] || direct_port="${ports#* }"
+  fi
+  dotnet "$host_dir/bin/Debug/net10.0/Mcp.Conformance.Host.dll" "$injected_port" "$direct_port" >"$log" 2>&1 &
+  host_pid=$!
+
+  for _ in $(seq 1 120); do
+    grep -q '^READY ' "$log" 2>/dev/null && break 2
+    kill -0 "$host_pid" 2>/dev/null || break
+    sleep 1
+  done
+  kill -0 "$host_pid" 2>/dev/null && break # still starting after 120 s: reported below
+  if [[ "$attempt" != 5 && -n "${ports:-}" ]] && grep -qi 'address already in use' "$log"; then
+    echo "Port $injected_port or $direct_port was taken before the host bound it; choosing again."
+    continue
+  fi
+  echo "The conformance host exited before it was ready:"; tail -40 "$log"; exit 2
 done
 grep -q '^READY ' "$log" || { echo "The conformance host was not ready after 120 s:"; tail -40 "$log"; exit 2; }
 

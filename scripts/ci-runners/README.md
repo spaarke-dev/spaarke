@@ -68,7 +68,7 @@ The local disk is wiped on redeploy and deallocate.
 ## Known limits
 
 - The shared .NET and tool directories are read-only for jobs. A `setup-*` step that wants a version the VM lacks fails instead of installing it. The VM has the SDK of `global.json` and the literal `node-version` and `python-version` pins of the workflows. After `setup-python`, `pip install` goes to the slot's home directory.
-- No job can use sudo, and none can use Docker unless its slot is in `DOCKER_SLOTS`. These need Docker and stay on hosted runners: `verdict-script-tests` in `ci-standalone-checks.yml` (the container test below) and `build-scan-push` in `build-intake-engine-image.yml` and `build-provisioning-sidecar.yml`.
+- No job can use sudo, and none can use Docker unless its slot is in `DOCKER_SLOTS`. These need Docker and stay on hosted runners: `verdict-script-tests` in `ci-standalone-checks.yml` (the container test below) `build-test-scan` in `build-rules-job-image.yml`, and `build-scan-push` in `build-intake-engine-image.yml` and `build-provisioning-sidecar.yml`.
 - After every job a slot is offline for a few seconds. GitHub queues a job again when its runner does not pick it up within 60 seconds, so a job assigned in that gap starts later but is not lost.
 - The runner prints that `--once` may be removed one day. Without it the listener would keep running between jobs and only the hooks would clean up. After a new runner version, check that the service restarts after a job (`journalctl -u spaarke-ci-runner@ci-light-1`).
 - The runners do not update themselves, because they cannot write their own directory. `Redeploy-CiRunner.ps1` brings the newest version; GitHub sends no job to a runner more than 30 days behind a release.

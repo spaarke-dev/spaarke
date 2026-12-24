@@ -59,10 +59,9 @@ on:
         type: boolean
         default: false
 
+# Read only. A job that writes says so itself: `bundle-size` (contents), `report`, `alerts` and `duplication-sweep` (issues).
 permissions:
-  contents: write   # for optional baseline update commit
-  issues: write     # for tracking issue
-  pull-requests: read
+  contents: read
 
 concurrency:
   group: nightly-health
@@ -309,8 +308,10 @@ jobs:
   bundle-size:
     name: Bundle size drift
     if: github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
-    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 30
+    permissions:
+      contents: write   # the optional baseline update commit
     outputs:
       drift_summary: ${{ steps.measure.outputs.drift_summary }}
       regressions_found: ${{ steps.measure.outputs.regressions_found }}
@@ -985,11 +986,11 @@ jobs:
               ' 2>/dev/null || echo 0) && \
               echo "$pkg_dir: $vulns" && \
               total=$((total + vulns)) && \
-              echo "total=$total" > /tmp/npm-audit-total
+              echo "total=$total" > "$RUNNER_TEMP/npm-audit-total"
             )
             # Re-read total (subshell side-effect workaround)
-            if [ -f /tmp/npm-audit-total ]; then
-              total=$(cat /tmp/npm-audit-total | sed 's/total=//')
+            if [ -f "$RUNNER_TEMP/npm-audit-total" ]; then
+              total=$(cat "$RUNNER_TEMP/npm-audit-total" | sed 's/total=//')
             fi
           done < <(find . -name package-lock.json -not -path '*/node_modules/*' 2>/dev/null)
           echo "npm_count=$total" >> "$GITHUB_OUTPUT"
@@ -1190,6 +1191,9 @@ jobs:
     if: always() && github.event.schedule != '40 10 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write     # the tracking issue
     steps:
       - name: Checkout
         uses: actions/checkout@v6

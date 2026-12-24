@@ -743,7 +743,6 @@ jobs:
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
-        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true  # cache is an optimization, never a gate
         with:
           path: ~/.nuget/packages
@@ -786,7 +785,6 @@ jobs:
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
-        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true  # cache is an optimization, never a gate
         with:
           path: ~/.nuget/packages
@@ -884,7 +882,6 @@ jobs:
 
       - name: Cache NuGet packages
         uses: actions/cache@v6
-        if: vars.CI_SELF_HOSTED != 'true'
         continue-on-error: true  # cache is an optimization, never a gate
         with:
           path: ~/.nuget/packages
@@ -1228,8 +1225,8 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────────
   mcp-conformance:
     name: MCP conformance (2026-07-28)
-    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
-    timeout-minutes: 15   # hang guard; ~1 min of job commands measured locally
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
+    timeout-minutes: 30   # hang guard; 9 to 12 min on a 4 vCPU hosted runner, and hosted runners of a private repository have 2 vCPU
     needs: classify-tier1
     if: ${{ github.event_name == 'workflow_dispatch' || needs.classify-tier1.outputs.mcp_conformance != 'false' }}
     steps:
@@ -1347,6 +1344,9 @@ jobs:
         env:
           OUT: ${{ runner.temp }}/conformance-results
           MCP_SKIP_WIDGET: '1'   # built by the previous step
+          # 0 = a free port, chosen when the host starts: on our runners other jobs run on the same machine.
+          MCP_CONFORMANCE_PORT: '0'
+          MCP_CONFORMANCE_DIRECT_PORT: '0'
         run: bash tests/integration/Mcp.Conformance.Host/run-conformance.sh
 
       # run-conformance.sh writes the suite's per-scenario results AND the host's
