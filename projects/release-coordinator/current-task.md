@@ -9,7 +9,7 @@
 |---|---|
 | **Active** | Build 99 `d5723217e0` is LIVE on the dev BFF since 03:54:09Z; 30-minute watch until 04:24:10Z |
 | **Next action** | After 04:24:10Z: `notes/gate-bff-dev.ps1 -Start 2026-12-24T03:54:09Z -End 2026-12-24T04:24:10Z`, judge, log, tell the peers. On failure: `scripts/Deploy-BffApi.ps1 -Environment dev -SkipBuild -PublishPath deploy/rollback/wwwroot-20261224T030605Z` from this worktree, then tell the owner and peers. Then `sprk_procedurespage`: built, `C:\wtbffe-d5723217\src\solutions\ProceduresPage\dist\sprk_procedurespage.html`, 1,331,087 bytes, sha `3f904e2f…db2272`; live copy saved as `sprk_procedurespage-20261216T040501Z.html`. **Then #4583 `033884f14d` (page only): deploy the page again, but only after ebilling has checked build 99 with the first page.** |
-| **Right after the watch** | Restore the Console: `scripts/Deploy-WebResourceInline.ps1`, `sprk_spaarkeai` from `C:\code_files\spaarke-restore-points\dev\webresources\sprk_spaarkeai-20261224T012852Z.html`; read back sha `c8b40fc1…`. Reason and re-publish after build 100: deploy log |
+| **After build 100** | Publish the Console again (restored to `35ec5014ab` at 04:18:45Z, see the deploy log). Before that: no publish of `sprk_creatematterwizard` or `sprk_createprojectwizard` from `3442e94243` or later; count matters and projects created on dev since 03:55Z once more (0 at 04:19Z; an open tab can still run the faulty page) |
 | **Then** | 2. From ~05:20Z on 2026-12-24 (session cron b9b080a0, lost if the session ends): `scripts/ebilling/Deploy-EbillingProcedureRibbon.ps1 -Table <sprk_procedureversion, sprk_procedure> -Verify`, 8 times each, read-only. All pass: log it, tell ebilling (`local_30cf05b5-ae55-4588-9fbb-b39b1093d5f6`). Otherwise wait; never re-import |
 | **Cleanup** | After build 99's watch: remove `C:\wtbffe-d5723217` and `C:\wtbffe-d5723217b` |
 | **Uncommitted** | None |
@@ -32,7 +32,7 @@ Panel rollback: see the deploy log.
 | Surface | Commit / version | Rollback |
 |---|---|---|
 | BFF | Build 99 `d5723217e0` (master), since 2026-12-24 03:54:09Z, 245 settings | Build 98 `35ec5014ab`: snapshot `deploy/rollback/wwwroot-20261224T030605Z`. OpenAI key rotated 2026-12-23 22:05Z: never restore those two settings from an older settings snapshot |
-| Console `sprk_spaarkeai` | `3442e94243` (merge workflow, 03:55:04Z), AHEAD of the BFF: to be restored to `35ec5014ab` | Restore points |
+| Console `sprk_spaarkeai` | `35ec5014ab`, restored 2026-12-24 04:18:45Z, sha `c8b40fc1…` | Restore points |
 | `sprk_communicationconversationpage.html` | `668569bc6b` (2026-12-24 00:17Z) | Restore points |
 | `sprk_recorddecisions` | `28fa3ef6a6` (19:45Z) | Restore points |
 | Other web resources | No single commit; full read-back of 301 on 2026-12-23 ~19:00Z | Restore points, `drift-20261223T1900Z` |

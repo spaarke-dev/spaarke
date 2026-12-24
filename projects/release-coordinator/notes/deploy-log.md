@@ -2,11 +2,15 @@
 
 Newest first. One section per deploy or rollback: date, surface, commit, who asked, checks, read-back, watch result, rollback target.
 
-## 2026-12-24 — Console `sprk_spaarkeai` at `3442e94243` (merge workflow, #4566): LIVE, AHEAD OF THE BFF
+## 2026-12-24 — Console `sprk_spaarkeai` at `3442e94243` (merge workflow, #4566): ahead of the BFF, RESTORED to `35ec5014ab`
 
 - Published by run 51504065906; modified 03:55:04Z, 6,690,636 bytes, sha256 `c482fef0…ea6209e`. Found at ~04:13Z; nobody was told before.
 - **Problem:** the Create Matter and Create Project dialogs now link a project and a matter with `PUT /api/v1/child-records/sprk_project/{id}/matters/{id}`, which build 99 does not have. By the code, the record is created and only the link fails (not tried on dev). mcp-r3's stated order was BFF first; the workflow does not know it.
-- **Decision:** restore the previous Console (`35ec5014ab`, `sprk_spaarkeai-20261224T012852Z.html`) after build 99's watch; #4566 is the only change between the two. Publish this version again after build 100 (`sprk_spaarkeai-20261224T035504Z.html`, or newer).
+- **Worse than first read (field-mapping, by the code):** the project is not filed under the matter either, so its access would not follow the matter, and the dialog's warning does not say so.
+- **Restored 04:18:45Z,** during build 99's watch because of that: `Deploy-WebResourceInline.ps1` with `sprk_spaarkeai-20261224T012852Z.html`. Read-back: 6,688,997 bytes, sha256 `c8b40fc1…` = the saved copy; the new call is gone. mcp-r3 and field-mapping agreed; #4566 is the only change taken back.
+- **Affected records: none.** No `sprk_matter` or `sprk_project` was created on dev from 03:55:00Z to 04:19:17Z. A tab opened in that time keeps the new Console until it is reloaded, so check once more before build 100.
+- `sprk_creatematterwizard` and `sprk_createprojectwizard` (live since 2026-12-10) do not have the new call; do not publish them from `3442e94243` or later before build 100.
+- **After build 100:** publish the Console again from the build's commit or later.
 
 ## 2026-12-24 — Dev BFF build 99 at master `d5723217e0` (merge of #4506): LIVE, 30-minute watch running
 
