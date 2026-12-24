@@ -3649,3 +3649,7 @@ The Finance filter maps a privilege fault to the same 403 `insufficient_privileg
 ## ISS-093 — Rule Review offers to edit a published Procedure rule that the server then refuses
 
 - **GitHub:** #4571. The hint says "Edit it to draft a new version"; a Procedure needs a new version first. Nothing is lost or saved wrongly. Found on dev, 2026-12-23.
+
+## ISS-094 — Procedures page: message text runs out of its box, import dialog keeps an old error, wrong size limit shown
+
+- **GitHub:** #4590. Display only; nothing is saved wrongly. Found on dev (build 99), 2026-12-24 UTC.
