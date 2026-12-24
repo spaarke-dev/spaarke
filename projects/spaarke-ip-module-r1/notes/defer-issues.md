@@ -798,3 +798,9 @@ Found while building the DEF-40 (c) review fixes, 2026-12-22 (def40-c-notes.md, 
 - **Done:** the move to another family (ae344c6a34, on the work branch with 8180d658d1).
 - **Order of the rest:** the family wizard's run, the numbering definition, then the log lines of the base-date, link and party changes.
 - **When:** with the next change to each file.
+
+## DEF-53: an unconfirmed recorded close has its own answer, and two small text points (https://github.com/spaarke-dev/spaarke/issues/4599)
+
+- **Required:** the recorded close answers an unknown outcome with its own code, as the reinstatement does, and says that nothing was changed when the writer cannot be reached before anything is sent.
+- **Text:** the class comment of `IpLookupEndpoints` on `inventor-matches` (a POST with a body); the log tag of the shared internal-caller filter.
+- **When:** with the next change to each file. Nothing that is written changes.
