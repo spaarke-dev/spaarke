@@ -95,3 +95,11 @@ Carries #4450, #4463, #4534, #4550 and #4397. Engine image and settings unchange
 - Console, a closed decision (DR-1245), owner account, read-only: PASS, shown in full by the new BFF.
 - #4550's two failure cases are not provoked on dev; unit tests cover them.
 - Open, both need the owner's sign-in as Tony Howe: the view of a reader who is not internal, and the first intake engine job on this build (none has run on dev since 2026-12-11).
+
+## Synthetic NDA through both engine jobs, dev 2026-12-24 (BFF build 100, engine image 81b77e8e): PASS
+
+Console, owner's account, submitted by the intake session under root CLAUDE.md §6 "Test data on dev" (#4610). First intake engine jobs since 2026-12-11, and the first with #4397's completion routing.
+- RQST-0030 (`Synthetic-NDA-Larkmere-Pellbrook-2.docx`): submitted 16:22:47Z, Awaiting approval by 16:27:08Z. Segment and redline each succeeded on the first try, output checks passed, no repair needed. Redline, External Redline and Clean copy created; one Work Item "Intake request awaiting approval" (Decide, Open). Left at Awaiting approval; not approved.
+- RQST-0029 (`Synthetic-NDA-Larkmere-Pellbrook.docx`, submitted 16:02:26Z): segment and analysis passed, redline failed with `engine_failed` on every delivery and was dead-lettered. Cause: the hand-built file has no `word/_rels/document.xml.rels`, which `ooxml_redline.py` assumes. Reproduced locally; filed as #4617 (low; Word files not affected; also in the engine on master). The dispatch timeout should hold the run about 30 minutes after 16:06:26Z.
+- The owner's `nda-01-bluefin-harbor-mutual3.docx` passes the same engine steps locally with a one-edit plan.
+- Not covered: Front Door, status emails, the approval and return steps, the requester's view. Those are the owner's Tony Howe checks.
