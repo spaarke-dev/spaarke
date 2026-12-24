@@ -11,6 +11,8 @@ Newest first. One section per deploy or rollback: date, surface, commit, who ask
 - **Deploy:** built first in the clean worktree `C:\wtbffe-d5723217b` with the deploy script's own build steps (all 5 widgets embedded), then `Deploy-BffApi.ps1 -Environment dev -SkipBuild`, 03:52:54Z, exit 0. Splitting the two puts the intake check right before the restart instead of about 15 minutes earlier. The build has 185 files against 190 on the server; the 5 extra (`_backup.filter` and four `appsettings*.json`) are old leftovers no build produces.
 - **Application started 03:54:09Z. Read-back 03:54:43Z:** exact ProductVersion, healthz 200, healthz/dataverse 200, anonymous /api/me 401, 245 settings, the four switches still absent.
 - **Watch:** to 04:24:10Z. Result: pending.
+- **Peers' checks (their reports):**
+  - contracts-r2: PASS, read-only, same results as on 98. Profile routes 401/200/404 as expected; MCP tool list 31 tools. Not checked: tool calls, profile writes, a non-admin caller, contract reviews (off).
 - **After the watch:** `sprk_procedurespage` from the same commit, then ebilling's browser check, then the page again with #4583.
 - **Rollback target:** build 98 `35ec5014ab`, snapshot `deploy/rollback/wwwroot-20261224T030605Z` in this worktree.
 
