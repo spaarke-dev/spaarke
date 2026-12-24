@@ -99,7 +99,7 @@ The owner answers in the session that asked. Test data on dev: PR #4610 (root `C
 3. uac-r2: lock "Created By (Person)" on the IP Renewal table on dev?
 4. ci-self-hosting: benchmark VM as `Standard_D16ads_v6`?
 5. messaging: pass its private access note to uac-r2? (details stay out of git)
-6. field-mapping: sign in for the thread list check, with or without a rename.
+6. field-mapping: fix the late unread marks now? (paging of #4565/#4574 checked OK on dev. Server log: 52 unread-count requests hung 47-240 s after a Dataverse 500; likely the limit on simultaneous requests, not proven; evidence sent to field-mapping.)
 7. rre-414: a question is open on its screen (not read here).
 8. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 9. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
