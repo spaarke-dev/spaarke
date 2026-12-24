@@ -57,7 +57,7 @@ function loadCached(host: string): Promise<ILoadResult> {
  * so every caller shares one request; a failed read is shared for `PUBLIC_CONFIG_RETRY_MS`, after which the next
  * call asks again. Resolves to `{}` for an empty host, a failure or a malformed body; never rejects.
  */
-export function fetchPublicFeatureFlags(bffBaseUrl: string): Promise<Record<string, boolean>> {
+export function fetchPublicFeatureFlags(bffBaseUrl: string | undefined): Promise<Record<string, boolean>> {
   const host = normalizeBffBaseUrl(bffBaseUrl ?? '');
   if (!host) return Promise.resolve({});
   return loadCached(host).then(r => r.flags);
