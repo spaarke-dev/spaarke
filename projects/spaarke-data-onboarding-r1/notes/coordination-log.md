@@ -787,3 +787,11 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 
 - Merge no PR that touches `src/server` or `tests/Spaarke.ArchTests`, #4577 included, until the coordinator says #4397 has landed. That message also ends the `projects/INDEX.md` hold. Pushing and CI go on as normal.
 - #4577 at 81890db8e2: uac-r2's pass is running and asked to keep the head still. Size on that head: +0.01 MB (43.614 to 43.625).
+
+## 2026-12-23: holds over; uac-r2 asks for changes on #4577, fixed
+
+- #4397 is on master (35ec5014ab): the server-merge and `projects/INDEX.md` holds are over. We confirmed to the release coordinator that 35ec5014ab (with #4507) has no prerequisite from this project; #4577 goes in the next deploy.
+- uac-r2's pass on 81890db8e2: CHANGES, five points, fixed in 5ab7fd586a; master merged in as 6e34288e8d. The Secure decision comes before a project's re-file answer (`ProjectPairCheck` 276); a message in a thread is undecided; a lookup names a record of its own table.
+- **For 4e-2:** the route must answer `Secure` for a project whose pair names a Secure record; the create's own path turns a Secure project into a refusal.
+- **For the email document shape:** settle the document under an unfiled communication (refused today, never a wrong owner).
+- uac-r2 checks the difference itself; no second full pass unless the approach changes. It wants Invariants, the full BFF unit project and ArchTests on the new head.
