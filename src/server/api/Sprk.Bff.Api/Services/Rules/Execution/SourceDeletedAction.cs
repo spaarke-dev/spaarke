@@ -16,8 +16,10 @@ internal sealed record SourceDeletedAnswer(SourceDeletedAction? Action, string? 
 /// <summary>
 /// The answer "verified, source deleted" (task 405h; uac-r2, 2026-12-23): a renewal period's completion Action whose every stamp is the engine's own and
 /// whose source Action was deleted, so Dataverse emptied the link. It is an answer of its own, beside verified and refused: it is no
-/// <see cref="VerifiedEngineRow"/>, <see cref="EngineRowSeal.Verify"/> refuses the row, and so does every reader that asks it. Only the evaluation of that
-/// Action asks this question (ArchTest <c>EngineRowSealGuardTests</c>), so that the next period is planned; the row gets nothing else.
+/// <see cref="VerifiedEngineRow"/>, <see cref="EngineRowSeal.Verify"/> refuses the row, and so does every reader that asks it. Three ask this question
+/// (ArchTest <c>EngineRowSealGuardTests</c>): the evaluation of that Action, so that the next period is planned; and the right check of a close or confirm
+/// (<c>ClosureRight</c>) and of IP's completion intake (<c>IpRenewalCompletionIntake</c>), which only compare its right with the own right of the next
+/// period's row. The row gets nothing else.
 /// </summary>
 /// <remarks>
 /// <para><b>The candidate.</b> One id (<see cref="AskAsync"/>, where K is the completion Action). Its entry is written with the Action, in its one create

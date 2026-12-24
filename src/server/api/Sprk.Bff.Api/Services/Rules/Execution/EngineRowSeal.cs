@@ -21,8 +21,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution;
 /// stamp that cannot be read) is a mismatch.</para>
 /// <para><b>Who seals.</b> The creator (<see cref="ForCreate"/>, in the one create) and the writer (<see cref="Reseal"/>, in the conditional write of the
 /// row it verified). No other code gives a stored row a seal, and a row without one is never given one.</para>
-/// <para><b>A deleted source Action.</b> Dataverse then empties the link, so the row is not verified. The evaluation of a renewal period's completion Action
-/// has an answer of its own for it (<see cref="SourceDeletedAction"/>); here, and for every other reader, the row is refused.</para>
+/// <para><b>A deleted source Action.</b> Dataverse then empties the link, so the row is not verified. A renewal period's completion Action has an answer of its
+/// own for it (<see cref="SourceDeletedAction"/>, which names who asks); here, and for every other reader, the row is refused.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineEventColumns.IsEngineStamped"/> and
 /// <see cref="EngineTaskRow.IsAppCreated"/>, which this asks, and <c>EngineTaskOrigin</c>, which ties a Task's intent key to its Action. (2) Extension:
 /// they compare a row's columns with one another; none can say that the row still carries what was written. (3) Cost of doing nothing: the condition for

@@ -23,8 +23,19 @@ internal static class UndoCodes
     /// </summary>
     internal const string RunTampered = "rules.undo.run_tampered";
 
+    /// <summary>
+    /// The completion Action is not verified and its source link is empty (task 405h; uac-r2, 2026-12-23): Dataverse empties it when the Action it came from
+    /// is deleted. Read from the row alone, so it only chooses the words of the refusal.
+    /// </summary>
+    internal const string SourceActionDeleted = "rules.undo.source_action_deleted";
+
+    /// <summary>What a person is told for <see cref="SourceActionDeleted"/>. True also for a link that was removed while that Action is still there.</summary>
+    internal const string SourceActionDeletedDetail =
+        "The earlier Action this one came from was deleted, or its link was removed, so this can't be undone here. " +
+        "You can still open the Tasks it created and change them, or close those that can be closed, one by one.";
+
     /// <summary>Every code, for the length test.</summary>
-    internal static readonly IReadOnlyList<string> All = [NotEngineAction, Touched, EvaluationPending, RunTampered];
+    internal static readonly IReadOnlyList<string> All = [NotEngineAction, Touched, EvaluationPending, RunTampered, SourceActionDeleted];
 }
 
 /// <summary>How an undo was decided.</summary>
@@ -40,8 +51,11 @@ internal enum UndoState
     Pending,
 }
 
-/// <summary>The undo decision: the rows to cancel, or why not and which rows were touched. Ids only (ADR-015).</summary>
-internal sealed record UndoDecision(UndoState State, IReadOnlyList<Guid> Rows, IReadOnlyList<Guid> Touched, string? Code = null);
+/// <summary>
+/// The undo decision: the rows to cancel, or why not and which rows were touched. Ids only (ADR-015). <paramref name="Detail"/> is a fixed text for the
+/// person, when the code has one.
+/// </summary>
+internal sealed record UndoDecision(UndoState State, IReadOnlyList<Guid> Rows, IReadOnlyList<Guid> Touched, string? Code = null, string? Detail = null);
 
 /// <summary>
 /// Undo of a completion (spaarke-rules-engine-r1 task 403; design 6.2 "Undo reopens"; FR-17): decides what a completion Action created that
@@ -109,6 +123,8 @@ internal sealed class UndoService
         if (action.Count == 0)
             return new UndoDecision(UndoState.Refused, [], [], UndoCodes.NotEngineAction);
         var verdict = EngineRowSeal.VerifyAndLog(action[0], app, _logger, "undo");
+        if (verdict.Reason == EngineRowSeal.SealMismatch && action[0].GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction) is null)
+            return new UndoDecision(UndoState.Refused, [], [], UndoCodes.SourceActionDeleted, UndoCodes.SourceActionDeletedDetail);
         if (verdict.Verified is null)
             return new UndoDecision(UndoState.Refused, [], [], verdict.IsSealReason ? Core.ExecutorCodes.SealRefused : UndoCodes.NotEngineAction);
 

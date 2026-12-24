@@ -28,9 +28,9 @@ public sealed partial class EvaluateActionJobHandler
     internal sealed record RunActionRight(ActionRight Right, SourceDeletedAnswer? SourceDeleted);
 
     /// <summary>
-    /// <see cref="ActionRightOfAsync"/> for the evaluation of the Action itself: the run, and the comparison of its renewal inputs before a write. The only
-    /// caller of <see cref="SourceDeletedAction.AskAsync"/>, and called by those two alone (ArchTest <c>EngineRowSealGuardTests</c>). Every other reader keeps
-    /// the refusal.
+    /// <see cref="ActionRightOfAsync"/> for the evaluation of the Action itself: the run, and the comparison of its renewal inputs before a write. Called by
+    /// those two alone (ArchTest <c>EngineRowSealGuardTests</c>). The two right checks that also ask <see cref="SourceDeletedAction.AskAsync"/> have a call of
+    /// their own; every other reader keeps the refusal.
     /// </summary>
     internal static async Task<RunActionRight> ActionRightInRunAsync(IGenericEntityService entities, Entity action, Guid rightId, CancellationToken ct)
     {
