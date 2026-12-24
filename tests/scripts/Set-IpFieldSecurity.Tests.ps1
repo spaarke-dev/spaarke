@@ -219,7 +219,7 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
                         return @{ value = @(& $row @{ savedqueryid = "view-$t"; layoutxml = "<grid><row>$cells</row></grid>" }) }
                     }
                     '^customcontroldefaultconfigs\?' { return @{ value = @(if ($w.EditableGrid) { & $row @{ controldescriptionxml = '<x><EnableEditing static="true" type="Enum">yes</EnableEditing></x>' } }) } }
-                    '^webresourceset\?' { return @{ value = @($w.WebResources | ForEach-Object { & $row @{ name = $_.name; webresourcetype = 3; content = $(if ($null -ne $_.text) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.text)) }) } }) } }
+                    '^webresourceset\?' { return @{ value = @($w.WebResources | ForEach-Object { & $row @{ name = $_.name; webresourcetype = 3; ismanaged = [bool]$_.managed; content = $(if ($null -ne $_.text) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.text)) }) } }) } }
                     '^workflows\?' { return @{ value = @($w.Processes | ForEach-Object { & $row $_ }) } }
                     "^fieldpermissions\?.*expand=fieldsecurityprofileid.*entityname eq '([^']+)' and attributelogicalname eq '([^']+)'" {
                         # Every profile that may create or update the column, the accepted writers included.
@@ -775,6 +775,28 @@ Describe 'Set-IpFieldSecurity.ps1 (mocked Dataverse)' {
             (Invoke-Apply 'IpRightStatus').ExitCode | Should -Be 0
             $w = Reset-World 'IpRightStatus' 'Before'; $w.WebResources += @{ name = 'sprk_empty.js'; text = $null }
             Assert-Refused (Invoke-Apply 'IpRightStatus') "FAIL\s+\(p4\) web resource 'sprk_empty\.js' was read without content"
+        }
+        It 'accepts the one managed Microsoft file whose stored content is empty' {
+            $w = Reset-World 'IpRightStatus' 'Before'
+            $w.WebResources += @{ name = 'cc_MscrmControls.KbEditorControl.KbEditorControl/libs/Preview/browserPreivewFrame.html'; text = ''; managed = $true }
+            $run = Invoke-Apply 'IpRightStatus'
+            $run.ExitCode | Should -Be 0
+            $run.Output | Should -Match 'INFO\s+\(p4\) web resource .+browserPreivewFrame\.html. is a managed Microsoft file with empty content'
+        }
+        It 'refuses an empty web resource when <Case> (must fire)' -ForEach @(
+            @{ Case = 'the Microsoft file is not managed'; Resource = @{ name = 'cc_MscrmControls.KbEditorControl.KbEditorControl/libs/Preview/browserPreivewFrame.html'; text = ''; managed = $false } }
+            @{ Case = 'the Microsoft file was read without a content value'; Resource = @{ name = 'cc_MscrmControls.KbEditorControl.KbEditorControl/libs/Preview/browserPreivewFrame.html'; text = $null; managed = $true } }
+            @{ Case = 'its name differs only in case'; Resource = @{ name = 'cc_MscrmControls.KbEditorControl.KbEditorControl/libs/Preview/BrowserPreivewFrame.html'; text = ''; managed = $true } }
+            @{ Case = 'it is another file of the same control'; Resource = @{ name = 'cc_MscrmControls.KbEditorControl.KbEditorControl/libs/Preview/other.html'; text = ''; managed = $true } }
+            @{ Case = 'it is any other managed file'; Resource = @{ name = 'msdyn_empty.js'; text = ''; managed = $true } }
+        ) {
+            $w = Reset-World 'IpRightStatus' 'Before'; $w.WebResources += $Resource
+            Assert-Refused (Invoke-Apply 'IpRightStatus') "FAIL\s+\(p4\) web resource '$([regex]::Escape($Resource.name))' was read without content"
+        }
+        It 'the Microsoft file is scanned like any other when it has content (must fire)' {
+            $w = Reset-World 'IpRightStatus' 'Before'
+            $w.WebResources += @{ name = 'cc_MscrmControls.KbEditorControl.KbEditorControl/libs/Preview/browserPreivewFrame.html'; text = 'await x.updateRecord("sprk_ipright",i,{sprk_lifecycle:1})'; managed = $true }
+            Assert-Refused (Invoke-Apply 'IpRightStatus') "browserPreivewFrame\.html' WRITES sprk_ipright"
         }
         It 'reads every page of the <Case> (must fire)' -ForEach @(
             @{ Case = 'web resources'; Paged = '^webresourceset\?'; Change = { param($w) $w.WebResources += @{ name = 'sprk_page.html'; text = 'await x.updateRecord("sprk_ipright",i,{sprk_lifecycle:1})' } }; Pattern = "web resource 'sprk_page\.html' WRITES sprk_ipright" }
