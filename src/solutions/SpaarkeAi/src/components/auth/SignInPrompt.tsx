@@ -18,7 +18,15 @@
  * user who closed or lost the Microsoft window must be able to open another (#3891). What a second
  * click does is up to `@spaarke/auth`: on msal-browser 5, which cannot see a closed window, the new
  * attempt replaces the old one; on msal-browser 3/4, which report a closed window at once, the
- * window is still open, so the answer is 'busy' and the first attempt carries on.
+ * window is still open, so the answer is 'busy' and the first attempt carries on. The status text says
+ * which of the two applies.
+ *
+ * While the prompt shows, background requests may sign in silently but not open a sign-in window of
+ * their own (`holdAutomaticPopups`): it would be in the way of the click.
+ *
+ * Without an auth provider (`ready` false: initialisation failed, or is still running after all this
+ * time) there is nothing to sign in with, so the button reloads the page instead. It turns into Sign in
+ * by itself when the provider appears.
  *
  * Fluent v9, semantic tokens only (ADR-021), so it follows light and dark themes.
  *
@@ -29,6 +37,7 @@ import * as React from "react";
 import { Button, MessageBar, MessageBarBody, Spinner, Text, makeStyles, tokens } from "@fluentui/react-components";
 import { getAuthProvider } from "@spaarke/auth";
 import type { InteractiveSignInFailure } from "@spaarke/auth";
+import { reloadPage } from "../../utils/reloadPage";
 
 const useStyles = makeStyles({
   root: {
@@ -81,10 +90,13 @@ export const SIGN_IN_AGAIN_AFTER_MS = 5000;
 
 /** Status text, first seconds of a sign-in. */
 export const SIGNING_IN_STATUS = "Signing in. Complete sign-in in the Microsoft window.";
-/** Status text once another click is allowed. */
+/** Shown with a Reload button when the page has no auth provider. */
+export const SIGN_IN_NOT_READY_MESSAGE =
+  "Spaarke could not reach the sign-in service. Check your connection, then select Reload to try again.";
+/** Status text once another click is allowed and would open a new window. */
 export const SIGN_IN_WAITING_STATUS =
   "Waiting for you to finish in the Microsoft window. If you closed it or cannot find it, select Sign in to open a new one.";
-/** Status text after a second click while the first window is still open. */
+/** Status text while the first window is certainly still open, so another click opens none (msal-browser 3/4). */
 export const SIGN_IN_WINDOW_OPEN_STATUS =
   "The Microsoft sign-in window is still open. Finish signing in there, or close it and select Sign in.";
 
@@ -103,11 +115,13 @@ export function signInFailureMessage(failure: InteractiveSignInFailure | undefin
 }
 
 export interface SignInPromptProps {
+  /** The auth provider exists, so a click can sign in (see the file header). */
+  ready: boolean;
   /** Runs after a successful sign-in (see the file header). */
   onSignedIn: () => void;
 }
 
-export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Element {
+export function SignInPrompt({ ready, onSignedIn }: SignInPromptProps): React.JSX.Element {
   const styles = useStyles();
   const [signingIn, setSigningIn] = React.useState(false);
   const [signedIn, setSignedIn] = React.useState(false);
@@ -128,6 +142,8 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
     return () => clearTimeout(againTimer.current);
   }, []);
 
+  React.useEffect(() => (ready ? getAuthProvider().holdAutomaticPopups() : undefined), [ready]);
+
   const handleSignIn = async (): Promise<void> => {
     // Call the provider FIRST: any await before it can let the click's user activation lapse.
     let pending: ReturnType<ReturnType<typeof getAuthProvider>["signInInteractive"]>;
@@ -145,7 +161,10 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
     setWindowStillOpen(false);
     setCanSignInAgain(false);
     clearTimeout(againTimer.current);
-    againTimer.current = setTimeout(() => setCanSignInAgain(true), SIGN_IN_AGAIN_AFTER_MS);
+    againTimer.current = setTimeout(() => {
+      setWindowStillOpen(getAuthProvider().popupInProgress() === "blocking");
+      setCanSignInAgain(true);
+    }, SIGN_IN_AGAIN_AFTER_MS);
     let result: Awaited<typeof pending>;
     try {
       result = await pending;
@@ -191,7 +210,9 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
           Sign in to Spaarke to use the Console
         </Text>
         <Text className={styles.detail}>
-          Spaarke could not sign you in automatically. Select Sign in to open the Microsoft sign-in window.
+          {ready
+            ? "Spaarke could not sign you in automatically. Select Sign in to open the Microsoft sign-in window."
+            : SIGN_IN_NOT_READY_MESSAGE}
         </Text>
       </div>
       <div role="status" aria-live="polite" className={styles.detail} data-testid="sign-in-status">
@@ -208,9 +229,9 @@ export function SignInPrompt({ onSignedIn }: SignInPromptProps): React.JSX.Eleme
         size="large"
         disabledFocusable={waiting || signedIn}
         icon={waiting ? <Spinner size="tiny" /> : undefined}
-        onClick={() => void handleSignIn()}
+        onClick={ready ? () => void handleSignIn() : reloadPage}
       >
-        {waiting ? "Signing in..." : "Sign in"}
+        {!ready ? "Reload" : waiting ? "Signing in..." : "Sign in"}
       </Button>
     </div>
   );

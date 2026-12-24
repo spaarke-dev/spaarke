@@ -468,7 +468,8 @@ async function bootstrap(): Promise<void> {
   //
   //    The wait is bounded (#4627): initialisation runs one full silent sign-in, about 10 s when
   //    Entra never answers, and may end in a popup that stays open. Past the limit the page renders
-  //    and the auth probe takes it from there; the calls below that need a token wait for it.
+  //    and the auth probe takes it from there: <App> shows its loading state, not the shell, until
+  //    initialisation has created the auth provider (tenant discovery can outlast the limit).
   // -------------------------------------------------------------------------
   const initialiseAuth = async (): Promise<void> => {
     try {
@@ -492,7 +493,7 @@ async function bootstrap(): Promise<void> {
       console.warn("[SpaarkeAi] Eager auth init failed, will retry on first use:", err);
     }
   };
-  await settleWithin(initialiseAuth(), AUTH_INIT_RENDER_LIMIT_MS);
+  const authSettled = initialiseAuth(); // never rejects
 
   // -------------------------------------------------------------------------
   // 2a. Notification-spine FIRST consumer wiring (spaarke-notification-spine-r1
@@ -500,11 +501,15 @@ async function bootstrap(): Promise<void> {
   //     kind-routed callback fires) — the real suggestion/communication UI is
   //     task 051's job. Fire-and-forget + non-fatal, same pattern as auth init
   //     above: a notifications-spine failure must never block SpaarkeAi's own
-  //     bootstrap. Started AFTER auth init so negotiate has a valid token
-  //     (or, past the limit above, shares the acquisition still in flight).
+  //     bootstrap. The handlers are registered now; the connection starts when
+  //     auth init has SETTLED (not when the wait below gives up), so negotiate
+  //     does not fail with the first sign-in attempt. If there is still no
+  //     token then, <App> connects it once a later attempt succeeds.
   //     See src/services/notificationsBootstrap.ts.
   // -------------------------------------------------------------------------
-  void initNotificationsClient();
+  void initNotificationsClient(authSettled);
+
+  await settleWithin(authSettled, AUTH_INIT_RENDER_LIMIT_MS);
 
   // -------------------------------------------------------------------------
   // 2b. Ontology admin gate (spaarke-ontology-platform-r1 task 104, D-22). One

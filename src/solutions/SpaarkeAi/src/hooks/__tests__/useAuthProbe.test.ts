@@ -14,8 +14,10 @@ import { renderHook, waitFor, act } from "@testing-library/react";
 jest.mock("@spaarke/auth", () => ({
   getAuthProvider: jest.fn(),
 }));
+jest.mock("../../services/authInit", () => ({ ensureAuthInitialized: jest.fn() }));
 
 import { getAuthProvider } from "@spaarke/auth";
+import { ensureAuthInitialized } from "../../services/authInit";
 import {
   useAuthProbe,
   AUTH_INIT_RENDER_LIMIT_MS,
@@ -24,11 +26,13 @@ import {
 } from "../useAuthProbe";
 
 const mockedGetAuthProvider = getAuthProvider as jest.Mock;
+const mockedInitialise = ensureAuthInitialized as jest.Mock;
 
 describe("useAuthProbe", () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockedGetAuthProvider.mockReset();
+    mockedInitialise.mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -116,6 +120,7 @@ describe("useAuthProbe", () => {
     mockedGetAuthProvider.mockImplementation(() => {
       throw new Error("Auth not initialized");
     });
+    mockedInitialise.mockRejectedValue(new Error("tenant_unresolved"));
     const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
 
     const { result } = renderHook(() => useAuthProbe());
@@ -129,7 +134,31 @@ describe("useAuthProbe", () => {
 
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.signInDue).toBe(true);
+    expect(result.current.providerReady).toBe(false);
+    expect(mockedInitialise).toHaveBeenCalledTimes(AUTH_PROBE_RETRY_DELAYS_MS.length + 1); // each attempt tries again
     warnSpy.mockRestore();
+  });
+
+  it("the provider appears while initialisation is still running: providerReady and the token follow, nothing is retried", async () => {
+    mockedInitialise.mockReturnValue(new Promise(() => undefined)); // its first silent sign-in takes long
+    mockedGetAuthProvider.mockImplementation(() => {
+      throw new Error("Auth not initialized");
+    });
+    const { result } = renderHook(() => useAuthProbe());
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3000);
+    });
+    expect(result.current.providerReady).toBe(false);
+
+    const getAccessToken = jest.fn().mockResolvedValue("tok");
+    mockedGetAuthProvider.mockReset().mockReturnValue({ getAccessToken });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(200);
+    });
+
+    expect(result.current).toMatchObject({ providerReady: true, isAuthenticated: true, signInDue: false });
+    expect(getAccessToken).toHaveBeenCalledTimes(1);
+    expect(mockedInitialise).toHaveBeenCalledTimes(1);
   });
 
   it("retry() re-probes in place after a sign-in cached a token: one attempt, isAuthenticated flips, signInDue clears", async () => {

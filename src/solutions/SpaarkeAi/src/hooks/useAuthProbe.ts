@@ -32,6 +32,7 @@
  */
 import * as React from "react";
 import { getAuthProvider } from "@spaarke/auth";
+import { ensureAuthInitialized } from "../services/authInit";
 
 /**
  * Bounded retry delays (ms) between the 5 attempts: 10 s in all. The attempts come on top: a silent
@@ -50,8 +51,45 @@ export const AUTH_INIT_RENDER_LIMIT_MS = 4000;
 /** How long after mount the probe asks for a sign-in click while its attempts continue. */
 export const SIGN_IN_PROMPT_AFTER_MS = 9000;
 
+/** How often to look for the auth provider while initialisation is still creating it. */
+const PROVIDER_POLL_MS = 100;
+
+function hasAuthProvider(): boolean {
+  try {
+    getAuthProvider();
+    return true;
+    // eslint-disable-next-line no-restricted-syntax -- "not initialised" is the answer this function reports, not a failure
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves once the auth provider exists; rejects when initialisation fails. It exists well before
+ * initialisation ends (which includes a full silent sign-in), so this looks for it instead of
+ * waiting for the end. Joins the initialisation `main.tsx` started, or starts another after a failure.
+ */
+async function waitForAuthProvider(isCancelled: () => boolean): Promise<void> {
+  if (hasAuthProvider()) return;
+  const init = { ended: false };
+  const initialisation = (async () => ensureAuthInitialized())();
+  const end = (): void => {
+    init.ended = true;
+  };
+  const settled = initialisation.then(end, end);
+  while (!init.ended && !isCancelled() && !hasAuthProvider()) {
+    await Promise.race([settled, new Promise<void>(resolve => setTimeout(resolve, PROVIDER_POLL_MS))]);
+  }
+  if (init.ended) await initialisation; // rejects with the reason when it failed
+}
+
 /** What the probe reports; see {@link useAuthProbe}. */
 export interface AuthProbeState {
+  /**
+   * The auth provider exists. Until then nothing that uses `@spaarke/auth` may render: the shell's
+   * providers call `useAuth()`, which throws without one.
+   */
+  providerReady: boolean;
   /** A token was acquired: the shell can render auth-aware UI. */
   isAuthenticated: boolean;
   /**
@@ -91,6 +129,7 @@ export interface AuthProbeState {
 export function useAuthProbe(): AuthProbeState {
   const [isAuthenticated, setIsAuthenticated] = React.useState<boolean>(false);
   const [signInDue, setSignInDue] = React.useState<boolean>(false);
+  const [providerReady, setProviderReady] = React.useState<boolean>(hasAuthProvider);
   // 0 = the mount probe (full backoff); each retry() starts one more run with a single attempt.
   const [run, setRun] = React.useState<number>(0);
 
@@ -101,17 +140,21 @@ export function useAuthProbe(): AuthProbeState {
 
   React.useEffect(() => {
     let cancelled = false;
+    const isCancelled = (): boolean => cancelled;
     const delays = run === 0 ? AUTH_PROBE_RETRY_DELAYS_MS : [];
     const promptTimer = setTimeout(() => setSignInDue(true), SIGN_IN_PROMPT_AFTER_MS);
 
     const probeAuth = async (): Promise<void> => {
       for (let attempt = 0; attempt <= delays.length; attempt++) {
-        if (cancelled) return;
+        if (isCancelled()) return;
         try {
           // Inside the try: a provider that failed to initialise throws here, and must still end
           // in `signInDue` (the sign-in prompt) rather than an unhandled rejection and a spinner.
+          await waitForAuthProvider(isCancelled);
+          if (isCancelled()) return;
+          setProviderReady(true);
           const accessToken = await getAuthProvider().getAccessToken();
-          if (cancelled) return;
+          if (isCancelled()) return;
           if (accessToken) {
             clearTimeout(promptTimer);
             setSignInDue(false);
@@ -119,7 +162,7 @@ export function useAuthProbe(): AuthProbeState {
             return;
           }
         } catch (err) {
-          if (cancelled) return;
+          if (isCancelled()) return;
           console.warn("[SpaarkeAi] Auth probe attempt failed:", err);
         }
 
@@ -128,7 +171,7 @@ export function useAuthProbe(): AuthProbeState {
         }
       }
 
-      if (!cancelled) {
+      if (!isCancelled()) {
         console.warn(
           "[SpaarkeAi] Auth probe exhausted all retries — no token acquired. isAuthenticated remains false."
         );
@@ -145,5 +188,5 @@ export function useAuthProbe(): AuthProbeState {
     };
   }, [run]);
 
-  return { isAuthenticated, signInDue, retry };
+  return { providerReady, isAuthenticated, signInDue, retry };
 }

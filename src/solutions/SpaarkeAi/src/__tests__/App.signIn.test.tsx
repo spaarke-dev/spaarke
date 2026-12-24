@@ -21,16 +21,21 @@ jest.mock("../components/shell/ThreePaneShell", () => ({
 jest.mock("../ensureNavigatorPane", () => ({ ensureNavigatorPane: jest.fn() }));
 jest.mock("../config/runtimeConfig", () => ({ getBffBaseUrl: () => "https://bff.test" }));
 jest.mock("../utils/reloadPage", () => ({ reloadPage: jest.fn() }));
+jest.mock("../services/authInit", () => ({ ensureAuthInitialized: jest.fn(async () => undefined) }));
+jest.mock("../services/notificationsBootstrap", () => ({ connectNotifications: jest.fn() }));
 
 import { getAuthProvider } from "@spaarke/auth";
 import { App } from "../App";
 import { AUTH_PROBE_RETRY_DELAYS_MS, SIGN_IN_PROMPT_AFTER_MS } from "../hooks/useAuthProbe";
 import { reloadPage } from "../utils/reloadPage";
+import { connectNotifications } from "../services/notificationsBootstrap";
 import { SIGN_IN_FAILED_MESSAGE, SIGN_IN_MISMATCH_MESSAGE } from "../components/auth/SignInPrompt";
 import { hasReloadedForSignIn } from "../utils/signInReloadGuard";
 
 const mockedGetAuthProvider = getAuthProvider as jest.Mock;
 const mockedReload = reloadPage as jest.Mock;
+
+const popupState = { holdAutomaticPopups: () => () => undefined, popupInProgress: () => null };
 
 /** Run the probe to exhaustion: every attempt returns no token. */
 async function exhaustProbe(): Promise<void> {
@@ -60,6 +65,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
     }
     jest.useFakeTimers();
     mockedReload.mockReset();
+    (connectNotifications as jest.Mock).mockClear();
     token = "";
     failure = "failed";
     sessionStorage.clear();
@@ -67,6 +73,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
     mockedGetAuthProvider.mockReturnValue({
       getAccessToken: jest.fn(async () => token),
       signInInteractive,
+      ...popupState,
     });
     warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
   });
@@ -141,6 +148,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
     expect(mockedReload).not.toHaveBeenCalled();
     expect(screen.queryByTestId("sign-in-prompt")).toBeNull();
     expect(hasReloadedForSignIn()).toBe(false);
+    expect(connectNotifications).toHaveBeenCalledTimes(1); // no reload to do it
   });
 
   it("a flag left over from an abandoned attempt long ago does not stop a new sign-in from reloading", async () => {
@@ -208,7 +216,7 @@ describe("App — Sign in gate when silent sign-in fails (#4110)", () => {
 
     beforeEach(() => {
       const attempt = new Promise<string>(resolve => (release = resolve));
-      mockedGetAuthProvider.mockReturnValue({ getAccessToken: jest.fn(() => attempt), signInInteractive });
+      mockedGetAuthProvider.mockReturnValue({ getAccessToken: jest.fn(() => attempt), signInInteractive, ...popupState });
     });
 
     it("the prompt replaces the shell before the first attempt has even ended; a late silent success brings the shell back", async () => {

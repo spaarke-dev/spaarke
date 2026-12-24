@@ -55,6 +55,8 @@ import {
 import { getBffBaseUrl } from "./config/runtimeConfig";
 import { useAuthProbe } from "./hooks/useAuthProbe";
 import { SignInPrompt } from "./components/auth/SignInPrompt";
+import { AuthLoadingState } from "./components/conversation/ConversationPaneChrome";
+import { connectNotifications } from "./services/notificationsBootstrap";
 import { reloadPage } from "./utils/reloadPage";
 import { clearReloadForSignIn, hasReloadedForSignIn, markReloadForSignIn } from "./utils/signInReloadGuard";
 import { ThreePaneShell } from "./components/shell/ThreePaneShell";
@@ -176,7 +178,7 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // its docblock for the FIX 3 root-cause writeup) so the shell can render
   // auth-aware UI; it does NOT store the token string in React state, which
   // was the root cause of the 401-after-idle bug (audit §H-5).
-  const { isAuthenticated, signInDue, retry } = useAuthProbe();
+  const { providerReady, isAuthenticated, signInDue, retry } = useAuthProbe();
   // #4110: silent sign-in failed for good (incognito, third-party cookies blocked, no cached
   // account) — the shell would sit on "Initializing…" forever, so offer the one thing that can
   // open a sign-in popup: a click. The probe asks for it early and keeps trying behind the prompt
@@ -187,7 +189,8 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // Ontology admin gate) starts signed in. If this load already came from that reload, the page
   // could not find the account again (cookie / cache not shared when embedded cross-site): a
   // second reload would loop, so re-probe in place instead. The token is in the provider's cache,
-  // so the shell renders; only that bootstrap stays down until the next reload.
+  // so the shell renders and notifications connect; only the Ontology admin gate waits for the next
+  // reload.
   const reloading = React.useRef(false);
   const handleSignedIn = React.useCallback(() => {
     if (hasReloadedForSignIn() || !markReloadForSignIn()) {
@@ -201,8 +204,11 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
   // Any load that authenticates ends the loop guard: a later sign-in may reload again. Except the
   // load that is about to reload: a probe attempt that was running at the click shares its token, so
   // `isAuthenticated` flips here too, and the reloaded page still needs the flag.
+  // The notifications connection may have been tried before there was a token; connect it now.
   React.useEffect(() => {
-    if (isAuthenticated && !reloading.current) clearReloadForSignIn();
+    if (!isAuthenticated || reloading.current) return;
+    clearReloadForSignIn();
+    void connectNotifications();
   }, [isAuthenticated]);
 
   const bffBaseUrl = (() => {
@@ -284,7 +290,10 @@ function AppWithAuth(props: AppProps): React.JSX.Element {
           the panes; the toggle sits in the Workspace pane header, left of its ⋮ menu. */}
       <div className={styles.layoutShell}>
         {needsSignIn ? (
-          <SignInPrompt onSignedIn={handleSignedIn} />
+          <SignInPrompt ready={providerReady} onSignedIn={handleSignedIn} />
+        ) : !providerReady ? (
+          // The render limit in main.tsx can pass before the auth provider exists; the shell would throw.
+          <AuthLoadingState />
         ) : (
           <ThreePaneShell
             bffBaseUrl={bffBaseUrl}
