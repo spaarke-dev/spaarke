@@ -1004,7 +1004,7 @@ public partial class FieldMappingPushFamilyContractTests
         var answers = await OneAnswerAsync(Given, rules: RuleOf(Column, Column));
 
         WarningsIn(answers[0]).Should().NotContain(UnseenWarning, "a preview confirms nothing");
-        WarningsIn(answers[1]).Should().NotContain(UnseenWarning, "nothing was confirmed");
+        WarningsIn(answers[1]).Should().BeEmpty("nothing was confirmed, and a field that is kept has its own field result");
         SavedForAll(answers[2]);
     }
 

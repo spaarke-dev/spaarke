@@ -1781,6 +1781,7 @@ public static class FieldMappingEndpoints
 
         // DEF-31: a right that changed between its decision and its mark is started again from its first step; how often this one was.
         var (startedChild, starts) = (-1, 0);
+        var confirmItemsBefore = 0;
         for (var childIndex = 0; childIndex < childRecordIds.Length; childIndex = NextChild(childIndex))
         {
             ct.ThrowIfCancellationRequested();
@@ -1965,7 +1966,8 @@ public static class FieldMappingEndpoints
                 // value already is not written either. Every other table: untouched.
                 var familyValues = unseen?.Gate;
                 var alreadyTheSame = unseen?.AlreadyTheSame ?? [];
-                var confirmItemsBefore = confirmItems?.Count ?? 0;
+                if (unseen is null)
+                    confirmItemsBefore = confirmItems?.Count ?? 0;
                 if (unseen is null && updatePayload.Count > 0 && IpFamilyValues.Tracks(targetEntity))
                 {
                     // The source rule comes first, as in the preview: a right the source's values may not be copied to is only refused, never
@@ -2565,7 +2567,7 @@ public static class FieldMappingEndpoints
                 fieldResults.AddRange(recordFieldResults);
 
                 // Task 080: a column is named only from a child whose results are reported (a child refused whole is not).
-                if (emailDocumentSkippedColumns is not null)
+                if (emailDocumentSkippedColumns is not null && emailDocuments.Contains(childRecordId))
                 {
                     foreach (var skip in recordFieldResults.Where(r => r.RecordId is not null && r.Status == FieldMappingStatus.Skipped))
                         emailDocumentSkippedColumns.Add(skip.TargetField);
