@@ -107,7 +107,7 @@ env:
 jobs:
   scope:
     name: Decide what runs tonight
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci-light' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -117,7 +117,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0  # the changed-file diff needs history
 
@@ -181,7 +181,7 @@ jobs:
             --out="$RUNNER_TEMP/plan.json" --github-output="$GITHUB_OUTPUT" --summary="$GITHUB_STEP_SUMMARY"
 
       - name: Upload the plan
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: mutation-plan
           path: ${{ runner.temp }}/plan.json
@@ -193,7 +193,7 @@ jobs:
     name: Mutate ${{ matrix.name }}
     needs: scope
     if: needs.scope.outputs.count != '0'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
     timeout-minutes: 100  # see LIMITS above
     strategy:
       fail-fast: false
@@ -201,12 +201,12 @@ jobs:
       matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0  # Stryker's `since` needs history
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 10.0.x
 
@@ -252,7 +252,7 @@ jobs:
 
       # Only a job that got this far has a result; the alert job counts a missing one as a failure.
       - name: Upload the result
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: mutation-result-${{ matrix.index }}
           path: ${{ runner.temp }}/result-${{ matrix.index }}.json
@@ -262,7 +262,7 @@ jobs:
 
       - name: Upload the mutation report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: mutation-report-${{ matrix.index }}-${{ matrix.name }}
           path: |
@@ -276,7 +276,7 @@ jobs:
     name: Quality alert (mutation-nightly)
     needs: [scope, mutate]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest  # stays hosted; reason: HostedJobs in WorkflowRunnerPolicyGuardTests.cs
     timeout-minutes: 5
     permissions:
       actions: read   # whether a newer run exists
