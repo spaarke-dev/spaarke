@@ -100,7 +100,9 @@ function webApi(): IWebApiWithCreate & { deleteRecord: jest.Mock } {
   } as unknown as IWebApiWithCreate & { deleteRecord: jest.Mock };
 }
 
-const isUpload = (name: string) => (url: string) => url.includes('/files/') && url.endsWith(`/${name}`);
+/** The file name an upload URL ends in, without its query. */
+const uploadName = (url: string) => decodeURIComponent(url.split('?')[0].split('/').pop()!);
+const isUpload = (name: string) => (url: string) => url.includes('/files/') && uploadName(url) === name;
 const isDocumentCreate = (url: string) => url.endsWith('/api/v1/child-records/sprk_document');
 const isAttachOf = (docId: string) => (url: string) => url.endsWith(`/api/v1/documents/${docId}/file`);
 const isAnalyze = (url: string) => url.endsWith('/analyze');
@@ -121,7 +123,7 @@ async function answerAllNewestFirst(ctl: ReturnType<typeof controllableFetch>): 
     const next = ctl.pending.pop();
     if (!next) return;
     if (next.url.includes('/files/')) {
-      next.answer(uploadAnswer(decodeURIComponent(next.url.split('/').pop()!)));
+      next.answer(uploadAnswer(uploadName(next.url)));
     } else if (next.url.endsWith('/child-records/sprk_document')) {
       const name = JSON.parse(String(next.init?.body)).sprk_documentname as string;
       next.answer(response(201, { id: `doc-${name.replace('.pdf', '')}` }));
@@ -147,7 +149,7 @@ describe('EntityCreationService concurrent file chains (FR-03)', () => {
     await settle();
 
     // All three are in flight before any answers.
-    expect(ctl.pending.map(p => p.url.split('/').pop())).toEqual(['a.pdf', 'b.pdf', 'c.pdf']);
+    expect(ctl.pending.map(p => uploadName(p.url))).toEqual(['a.pdf', 'b.pdf', 'c.pdf']);
     for (const name of ['c.pdf', 'b.pdf', 'a.pdf']) {
       ctl.take(isUpload(name)).answer(uploadAnswer(name));
       await settle();
@@ -223,10 +225,10 @@ describe('EntityCreationService concurrent file chains (FR-03)', () => {
     const run = service.uploadFilesToSpe('sprk_matter', 'm-1', [first, wizardFile('other.pdf'), second]);
     await settle();
     // The second "scan" waits for the first; "other" does not.
-    expect(ctl.pending.map(p => p.url.split('/').pop())).toEqual(['scan.pdf', 'other.pdf']);
+    expect(ctl.pending.map(p => uploadName(p.url))).toEqual(['scan.pdf', 'other.pdf']);
     ctl.take(isUpload('scan.pdf')).answer(uploadAnswer('scan.pdf'));
     await settle();
-    expect(ctl.pending.map(p => p.url.split('/').pop())).toEqual(['other.pdf', 'SCAN.pdf']);
+    expect(ctl.pending.map(p => uploadName(p.url))).toEqual(['other.pdf', 'SCAN.pdf']);
     await answerAllNewestFirst(ctl);
 
     expect((await run).uploadedFiles.map(f => f.clientFileId)).toEqual(['f-scan.pdf', 'f-other.pdf', 'f-second']);
@@ -251,14 +253,14 @@ describe('EntityCreationService concurrent file chains (FR-03)', () => {
     for (let guard = 0; guard < 200; guard++) {
       await settle();
       if (ctl.pending.length === 0) break;
-      const inFlight = ctl.pending.map(p => decodeURIComponent(p.url.split('/').pop()!));
+      const inFlight = ctl.pending.map(p => uploadName(p.url));
       // Requests are only removed by this loop, so every combination that was ever in flight is seen here.
       if (inFlight.some(n => large.has(n))) {
         inFlightWhileLarge.push(inFlight);
         inFlight.filter(n => large.has(n) && !largeStarted.includes(n)).forEach(n => largeStarted.push(n));
       } else maxSmallTogether = Math.max(maxSmallTogether, inFlight.length);
       const next = ctl.pending.pop()!;
-      next.answer(uploadAnswer(decodeURIComponent(next.url.split('/').pop()!)));
+      next.answer(uploadAnswer(uploadName(next.url)));
     }
     const result = await run;
 
@@ -490,7 +492,7 @@ describe('EntityCreationService.uploadAndCreateDocuments: one chain per file (FR
 
   const link = { parentEntityName: 'sprk_matters', parentEntityId: 'm-1', navigationProperty: 'sprk_Matter' };
   const onMatter = { entityLogicalName: 'sprk_matter', recordId: 'm-1' };
-  const nameOf = (p: IPending) => decodeURIComponent(p.url.split('/').pop()!);
+  const nameOf = (p: IPending) => uploadName(p.url);
   const isAnyUpload = (url: string) => url.includes('/files/');
 
   it("creates a file's document as soon as its own upload finishes, while the other uploads are in flight", async () => {

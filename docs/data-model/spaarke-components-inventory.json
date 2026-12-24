@@ -4,12 +4,12 @@
     "publisher": "Spaarke",
     "publisherId": "6aeef721-ba73-f011-b4cb-6045bdd6a665",
     "publisherPrefix": "sprk",
-    "timestamp": "2026-12-16T10:05:07Z",
-    "totalSolutions": 81,
-    "includedSolutions": 77,
+    "timestamp": "2026-12-24T08:24:53Z",
+    "totalSolutions": 82,
+    "includedSolutions": 78,
     "excludedSolutions": 4,
-    "totalComponents": 3171,
-    "distinctComponents": 2015,
+    "totalComponents": 3173,
+    "distinctComponents": 2016,
     "excludePatterns": "Test$|Temp|SCRATCH|MasterTest|TestSpaarke"
   },
   "solutions": [
@@ -70,9 +70,16 @@
       "solutionId": "3d58cec2-f765-4f62-be35-27fcfdbd1408"
     },
     {
+      "uniqueName": "ProcedureVersionRibbons",
+      "friendlyName": "Procedure Version Ribbons",
+      "version": "1.0.0.0",
+      "isManaged": false,
+      "solutionId": "458be470-6aa3-45f3-8994-29417111eac3"
+    },
+    {
       "uniqueName": "CommunicationConversationPanelSolution",
       "friendlyName": "Communication Conversation Panel Solution",
-      "version": "1.18.16",
+      "version": "1.18.19",
       "isManaged": false,
       "solutionId": "79fef26b-244c-4168-bcfd-2f65f6c93155"
     },
@@ -107,7 +114,7 @@
     {
       "uniqueName": "CommunicationMessageActionsSolution",
       "friendlyName": "Communication Message Actions Solution",
-      "version": "1.0.13",
+      "version": "1.0.14",
       "isManaged": false,
       "solutionId": "ed51e98c-ca13-402d-8244-41acbac019d3"
     },
@@ -666,7 +673,7 @@
     },
     {
       "typeName": "Entity",
-      "count": 612
+      "count": 613
     },
     {
       "typeName": "EntityRelationship",
@@ -674,7 +681,7 @@
     },
     {
       "typeName": "EnvironmentVariableDefinition",
-      "count": 41
+      "count": 42
     },
     {
       "typeName": "EnvironmentVariableValue",
@@ -10419,8 +10426,8 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "84c62c2d-3985-492a-88e0-7f27de0381c8",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "ProcedureVersionRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -11532,6 +11539,13 @@
       "ComponentType": 380,
       "ComponentTypeName": "EnvironmentVariableDefinition",
       "ObjectId": "8f0e93df-0440-f111-bec7-7c1e520aa4df",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 380,
+      "ComponentTypeName": "EnvironmentVariableDefinition",
+      "ObjectId": "8f99b928-d3fe-f111-a2cf-002248359bb2",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
