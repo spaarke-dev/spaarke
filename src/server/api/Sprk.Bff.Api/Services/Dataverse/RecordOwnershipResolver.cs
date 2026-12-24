@@ -686,6 +686,18 @@ public sealed record RecordOwnershipContext
     }
 
     /// <summary>
+    /// The records a row is filed under, for field mapping: <see cref="ParentsOf(IEnumerable{KeyValuePair{string, object}}, string?)"/>
+    /// without the lookups that count for the Secure decision only (<see cref="RecordOwnershipResolver.IsSecureOnlyParent"/>). The
+    /// field-mapping push leaves the same lookups out. Never used for the Secure decision, which reads every parent; the
+    /// owner's primary order leaves the same lookups out itself (<see cref="OrderedParentsOf"/>).
+    /// </summary>
+    public static IReadOnlyList<RecordOwnershipParent> FilingParentsOf(IEnumerable<KeyValuePair<string, object>> fields, string? table)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        return ParentsOf(fields.Where(f => !RecordOwnershipResolver.IsSecureOnlyParent(table, f.Key)), table);
+    }
+
+    /// <summary>
     /// UAC task 194b: <see cref="ParentsOf(Entity)"/> in a FIXED order, so the first parent (the PRIMARY, whose business unit
     /// decides an ordinary row's owner) never depends on the order Dataverse returns the row's attributes in. The order is the
     /// row's table's lookup order in <c>SecureChildLineage</c> (<see cref="Sprk.Bff.Api.Services.Access.SecureChildLineage.Table.LookupOrder"/>,
