@@ -1,6 +1,6 @@
 # Current state — release-coordinator
 
-> **Last Updated**: 2026-12-24 ~22:45Z. State, not history: rewrite at every checkpoint.
+> **Last Updated**: 2026-12-24 ~23:55Z. State, not history: rewrite at every checkpoint.
 > Deployed work: `notes/deploy-log.md`. How-to, and uac-r2's handover: `notes/lessons.md`. Standing rules: `CLAUDE.md`.
 
 ## Quick Recovery (READ THIS FIRST)
@@ -94,7 +94,7 @@ Procedure: `docs/procedures/dev-bff-deploy-coordination.md`. Plus: read "Failed:
 - **Rules job (#4555, rre-414 `local_40bb426b-9bac-41c2-a50a-b7093d6ec210`):** stays undeployed (`deployRulesJob = false`); the first deployment needs the owner's go.
 - **mcp-r3** (`local_9eb81da0-c2c0-47c5-875c-c97aeb3c234f`): tell it when the build with #4566 is live. Dev Redis (`spaarke-bff-redis-dev`, Balanced_B0, AllKeysLRU, about 1% used) is small for its 42 MB, 4-hour drafts: small files first. Its MCP route now takes 48 MiB requests (owner decision 2026-12-12; sign-in and rate limit run before the body is read); one such call can use about 250 to 420 MiB of BFF memory (#4242), so it tells me before a large test and I watch memory.
 
-## Open for the owner (survey of the sessions, ~21:50Z)
+## Open for the owner (survey of the sessions, ~23:50Z)
 
 The owner answers in the session that asked. Test data on dev: allowed inside the limits of root `CLAUDE.md` §6 (#4610, on master `3ee8f7f82a`); intake, ebilling and mcp-r3 were pointed to it ~16:05Z.
 
@@ -102,11 +102,13 @@ The owner answers in the session that asked. Test data on dev: allowed inside th
 2. word-add-in: add all three safeguards to its email text fix (Quick Save only on a sure match; tasks found in sent emails wait for approval; the demo welcome email stored without its password)? Recommend yes to all. Its fix is on hold until then.
 3. ci-self-hosting: (a) switch on the production deploy gate (five GitHub environment settings; a GitHub deploy of the production Console stops working), (b) a PR for its runner firewall fix. The site keys are replaced. Benchmark at 17 of 115 runs at ~20:25Z: may run well past ~00:30Z; VM in `rg-spaarke-ci-runners`, PC awake, leave it alone.
 4. field-mapping: sign in to dev in its browser pane (its thread list check). Panel PCF 1.18.20 is live. #4619 waits for the next BFF build.
-5. mcp-r3: Auto-fix on #4632, yes or not now (uac-r2 and mcp-r2 agree at `e8d233f26f`; waits for CI and its ArchTests). Did the owner press Save on MAT-000127 at ~11:36 local?
-6. messaging: archive the project? Recommend yes; the timeline check passed (#4611, quality-alert session).
+5. code-reuse: (a) Console sign-in after a slow silent sign-in needs one click instead of a window opening by itself (recommends yes), (b) the new INV-2 and INV-10 wording, (c) the cookie check. The MSAL 5 library is not pushed yet.
+6. messaging: #4643 on hold: who is notified of a reply, everyone in the conversation (its recommendation) or only the people the sender picks. Archiving waits for #4643.
 7. mcp-r2: go for its browser checks (019, 029, 039) and wrap-up 090.
 8. accelerator-claude-r2: run L1 in Claude (since 2026-12-22).
-9. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
+9. ai-consolidation: when a clause already meets the NDA standard's fallback position, should the server accept it (recommends yes) or keep editing?
+10. ontology: a leftover `bash.exe` (pid 39544, in `C:\wt`): stop it, yes or no.
+11. Here: the add-ins' Email tab (`.md` file; remove a file during upload); Regenerate ribbon metadata ("later"). Optional: the two redirect URIs on the BFF's app registration.
 
 When the owner approves an Acme server update: the commit must contain #4462, #4488, #4515, #4569; tell word-add-in the commit and time.
 
