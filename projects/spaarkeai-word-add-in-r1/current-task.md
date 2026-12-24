@@ -6,26 +6,17 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | 167 - the Outlook save stops waiting for the AI classification (owner go 2026-12-23: "Yes, build it") |
-| **Step** | 5 of 7: fix the review findings, full test run (steps: 1 worktree, 2 save + job, 3 re-save, 4 tests, 5 independent review, 6 PR + uac-r2, 7 merge + records) |
-| **Status** | in-progress. FULL rigor, opus tier, directional steps |
-| **Next Action** | In `C:\wt167`: commit the review fixes, merge origin/master, build `Spaarke.sln` + ArchTests, run every test project at that head, size + CVE, push, open the PR |
-
-### State of `C:\wt167` (branch `work/word-add-in-167-defer-classification`, not pushed)
-- `4e7ac5effc`: the whole change with tests and docs. Builds clean.
-- Uncommitted: fixes for the three review findings (done, not built yet): override reason carried inside `decision` (`AssociationProvenanceJson.CarryOver`); a host stop during the label write propagates (`IncomingAssociationResolver`, two catches); `AddDeferredClassificationAsync` listed in uac-r2's `ExternalDocumentNarrowingGuardTests` (tell uac-r2); tests for each.
-- The one full review pass is done (Opus, no access or filing regression found). Later checks cover the fix diff only.
-
-### Test facts
-- Before the fixes: BFF `.Services.` half 20,931 passed; Core, Rules, Rules.Cli, Scheduling, Spe.Integration, BFF.IntegrationTests passed. BFF other half: host time-outs because too much ran at once. Run it alone (or 2 parts at most), never beside the other projects.
-- `Spaarke.Rules.Migration.Tests` stage-backfill check fails in this checkout: the committed report has CRLF here (LF in git); not this change; check it is green in CI.
-- Then: publish size (procedure in `.claude/constraints/azure-deployment.md`, `C:\tmp\pubsize\167`), CVE list, PR (placement + component justification for `AssociationProvenanceJson`), uac-r2 agreement at the exact head with every project's result, merge under the merge rule. Deploy and timing need separate owner goes.
+| **Task** | none active. 167 is merged (#4569, d963bf9500, 2026-12-23) |
+| **Step** | - |
+| **Status** | waiting for the owner |
+| **Next Action** | Ask for the owner's go to deploy 167 (and 166 step 2) to dev through the release coordinator; after it is live, a separate go to time a save and a Change |
 
 ### Critical Context
-Binding design and uac-r2's conditions: `notes/167-defer-ai-classification-design.md` (the conditional write uses `IGenericEntityService.UpdateIfRowVersionMatchesAsync`; say so to uac-r2). uac-r2's agreement is a peer's, not the owner's approval.
+167: the Outlook save no longer waits for the AI classification; the background job adds the labels. Expected about 3.4 s faster (estimate from one save).
+Local tests on this PC: check that no other session runs `Spaarke.ArchTests` before starting it (system monitor's request, owner OK; after about 30 minutes go ahead with 12 GB free). Run the BFF test project's two halves one after the other; hosts time out when the PC is busy. `Spaarke.Rules.Migration.Tests` fails in a CRLF checkout (stage-backfill.json); it passes with LF and in CI.
 
 ## Lanes
-- **167** — building in `C:\wt167` (see Quick Recovery).
+- **167** — merged (#4569, d963bf9500). Not deployed, not timed.
 - **After build 98 is live** (owner go needed): offer to time Change again (build 97: save 16.5 s, Change 19.2-22.4 s; table in `notes/164-166-slow-save-and-change.md`).
 - **165** — merged, live on dev, timed (16.5 s, was 21.8 s).
 - **164** — merged (6cca022eba), confirmed live on the dev site 2026-12-22. Owed: the owner's Outlook check.
@@ -55,7 +46,7 @@ Binding design and uac-r2's conditions: `notes/167-defer-ai-classification-desig
 
 ## Other state
 - Housekeeping owed: POML 163 + TASK-INDEX row for #3880 (merged #4320).
-- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt157`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms), then `C:\wt164`, `C:\wt165`, `C:\wt166`, `C:\wt166b` (all merged). `C:\wt160e` is not ours.
+- Worktrees to remove later (Remove-WorktreeSafe.ps1 only): `C:\wt156`, `C:\wt157`, `C:\wt3880`, `C:\wt4331` (after uac-r2 confirms), then `C:\wt164`, `C:\wt165`, `C:\wt166`, `C:\wt166b`, `C:\wt167` (all merged). `C:\wt160e` is not ours.
 - Uncommitted here, leave alone: `.claude/agent-memory/researcher/*`. Stray copies, never commit, delete before merging master: `src/server/api/Sprk.Bff.Api/Api/DocumentPutEmailRefile.cs`, `tests/Spaarke.ArchTests/EmailDocumentLookupWriteGuardTests.cs`, `tests/integration/contract/Api/Documents/DocumentEmailIdentityCommunicationOnlyContractTests.cs`.
 - This branch is about 8,300 commits behind master: build code only in fresh master worktrees.
 

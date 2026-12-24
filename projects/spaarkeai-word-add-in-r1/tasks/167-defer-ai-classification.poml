@@ -3,7 +3,7 @@
   <metadata>
     <title>Outlook save: run the AI classification in the background job</title>
     <phase>Phase 7: email filing alignment (owner UAT follow-ups, 2026-12-22)</phase>
-    <status>in-progress</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <model-tier>opus</model-tier>
     <effort>high</effort>
@@ -49,5 +49,11 @@
     <criterion testable="true">Release build 0/0; every test project run on the head with only known failures; publish size reported.</criterion>
   </acceptance-criteria>
   <escalation><trigger>The build shows the classification can change a filing, an owner or a share.</trigger></escalation>
-  <notes></notes>
+  <notes>
+    Merged under the owner's merge rule: PR #4569 (d963bf9500, 2026-12-23). uac-r2 agreed at 6c011c8193. Not deployed; the time saved is not measured.
+    Deviation from the design: the conditional write uses IGenericEntityService.UpdateIfRowVersionMatchesAsync (accepted by uac-r2).
+    One Opus review: three findings, all fixed (override reason read from the wrong place in the trail; a host stop during the label write was swallowed; the new writer missing from the document-narrowing guard list).
+    Known limits: in the PR description. Publish size +0.003 MB.
+    rework: fix-round-1 task 167
+  </notes>
 </task>
