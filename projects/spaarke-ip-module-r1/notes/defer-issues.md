@@ -728,7 +728,7 @@ Read only, on DEV, in uac-r2's session, on the owner's go (uac-r2, 2026-12-22). 
 **Field security, renewal row, second step (uac-r2, 2026-12-23).** `sprk_basisdate`, `sprk_basiskind`, `sprk_instructiondeadline`, `sprk_originalduedate`, `sprk_engineruleref` and `sprk_engineruleversion` join target `IpRenewalRow`.
 - Required before `Rules:IpRenewals:Enabled` goes on in any environment: in the target, applied and verified there (a live step of its own, on its own go). They may follow the target's first live step on DEV.
 - Required before a customer environment uses the module: `IsSecured` 1 and their rows in the SpaarkeMaster source (DEF-51).
-- Code: a test that pins the refusal of the six on the generic create and update. `IpRenewalRules` and `GenericCreateOnlyRefused` already refuse them, so `RecordTableRules` needs no change for that.
+- Code: done. `IpRenewalUserPathTests` pins the refusal of the six on the generic update, in every key form and through the Update Record node, and the refusal of the generic create of a renewal.
 
 **Field security, `sprk_ipright.sprk_localfields` (uac-r2, 2026-12-23).** Not in a target yet. First the application writes the marks, after the check of the caller's own access (`ChildRecordEndpoints`, and the field-mapping push); then the column is secured. The shape goes to uac-r2 before the code.
 
