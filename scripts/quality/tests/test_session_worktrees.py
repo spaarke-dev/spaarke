@@ -107,6 +107,7 @@ class SessionWorktreesTests(unittest.TestCase):
                 ("one-a", "git worktree add ../one-a -b x"),
                 ("two-b", "git -C C:/somewhere worktree add --detach \"$root\\two-b\" origin/master"),
                 ("three", "cd /x && git worktree add -q " + os.path.join(self.tmp, "three").replace("\\", "/")),
+                ("wt-var", f'wt="{os.path.join(self.tmp, "wt-var")}"; git worktree add --detach "$wt" x'),
                 ("m", f"git worktree add -q {os.path.join(self.tmp, 'm')}")):
             with self.subTest(command):
                 path = self.merged(name, command=command)
@@ -125,6 +126,19 @@ class SessionWorktreesTests(unittest.TestCase):
             with self.subTest(command):
                 self.merged(name, command=command)
                 self.assertEqual(self.hook("SessionStart"), "")
+
+    def test_does_not_claim_a_folder_that_only_shares_a_name(self):
+        for i, command in enumerate(("git worktree add -b t2 ../a/review", "git worktree add C:/wt1 -b task/review",
+                                     "git worktree add -b review ../zzzz review", "git worktree add $x/a/review",
+                                     "cd review && git worktree add ../zzzz")):
+            with self.subTest(command):
+                self.merged(f"b{i}/review", command=command)
+                self.assertEqual(self.hook("SessionStart"), "")
+
+    def test_claims_nothing_when_two_worktrees_fit(self):
+        self.merged("p/same", command="git status")
+        self.merged("q/same", command="git worktree add $root/same")
+        self.assertEqual(self.hook("SessionStart"), "")
 
     def test_does_not_claim_an_older_worktree_or_an_app_home_folder(self):
         for name in ("older", "apphome"):

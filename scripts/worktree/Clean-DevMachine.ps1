@@ -61,7 +61,8 @@
     Minimum idle days for a temporary worktree (every worktree that is not a project worktree). Default 3.
 
 .PARAMETER ProjectMinIdleDays
-    Minimum idle days for a project worktree (folder spaarke-wt-* or branch work/*). Default 14.
+    Minimum idle days for a project worktree (folder spaarke-wt-* or branch work/*). Default 14. A larger
+    -MinIdleDays applies to them too.
 
 .PARAMETER SessionRoot
     Folder holding the Claude desktop app's session records (local_*.json, at any depth). Default: the app's own data
@@ -280,8 +281,9 @@ function Get-SessionHome([string]$root) {
     # Folders of every session that is not archived. Throws when the records cannot be found or read: a home folder we
     # cannot see is one we could delete.
     $roots = if ($root -ne 'auto') { @($root) } else {
-        @(Get-Item -Path "$env:LOCALAPPDATA\Claude-Data\*\claude-code-sessions", "$env:APPDATA\Claude\claude-code-sessions" -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.FullName })
+        $data = "$env:LOCALAPPDATA\Claude-Data"
+        $parents = @("$env:APPDATA\Claude") + @(if (Test-Path -LiteralPath $data) { [IO.Directory]::EnumerateDirectories($data) })
+        @($parents | ForEach-Object { Join-Path $_ 'claude-code-sessions' })
     }
     $records = @($roots | Where-Object { Test-Path -LiteralPath $_ } |
         ForEach-Object { [IO.Directory]::EnumerateFiles($_, 'local_*.json', [IO.SearchOption]::AllDirectories) })
@@ -297,6 +299,8 @@ function Get-SessionHome([string]$root) {
         $folders = @($session['cwd'], $session['originCwd'], $session['worktreePath'] | Where-Object { $_ -is [string] -and $_ })
         $homes += $folders.Count
         if ($session['isArchived'] -is [bool] -and $session['isArchived']) { continue }
+        # a session record without a folder: its home would go unprotected (other files here have no isArchived)
+        if (-not $folders -and $session.ContainsKey('isArchived')) { throw "no folder in $(Split-Path -Leaf $file) (has the format changed?)" }
         foreach ($folder in $folders) { ConvertTo-NormalPath $folder }
     }
     if (-not $homes) { throw 'no session record names a folder (has the format changed?)' }
@@ -365,15 +369,20 @@ function Test-Merged([string]$head) {
 function Get-IdleDays([long]$unixTime) { ([DateTimeOffset]::UtcNow - [DateTimeOffset]::FromUnixTimeSeconds($unixTime)).TotalDays }
 
 function Get-ReflogTime([string]$worktree) {
-    # Unix time of the newest reflog ENTRY, read from the file's last line (no git process); 0 when there is none.
-    # Not the file time, which `git gc` rewrites.
+    # Unix time of the newest reflog ENTRY, read from the file's last line (no git process). Not the reflog's file time,
+    # which `git gc` rewrites. Without an entry: when the worktree was added or last switched. 0 when nothing is known.
     $pointer = Join-Path $worktree '.git'
     if (-not [IO.File]::Exists($pointer) -or [IO.File]::ReadAllText($pointer) -notmatch '^gitdir:\s*(.+?)\s*$') { return 0 }
-    $log = Join-Path ([IO.Path]::GetFullPath($Matches[1], $worktree)) 'logs/HEAD'
-    if (-not [IO.File]::Exists($log)) { return 0 }
-    $last = [IO.File]::ReadLines($log) | Select-Object -Last 1
+    $admin = [IO.Path]::GetFullPath($Matches[1], $worktree)
+    $log = Join-Path $admin 'logs/HEAD'
+    $last = if ([IO.File]::Exists($log)) { [IO.File]::ReadLines($log) | Select-Object -Last 1 }
     if ("$last" -match '> (\d+) [+-]\d{4}(?:\t|$)') { return [long]$Matches[1] }
-    return 0
+    $newest = [long]0
+    foreach ($file in 'HEAD', 'commondir') {
+        $path = Join-Path $admin $file
+        if ([IO.File]::Exists($path)) { $newest = [Math]::Max($newest, [DateTimeOffset]::new([IO.File]::GetLastWriteTimeUtc($path)).ToUnixTimeSeconds()) }
+    }
+    return $newest
 }
 
 function Get-WorktreeKeepReason([hashtable]$wt) {
@@ -387,7 +396,7 @@ function Get-WorktreeKeepReason([hashtable]$wt) {
     if ($sessionHomes | Where-Object { Test-AtOrUnder $_ $wt.Path }) { return 'home folder of a Claude session that is not archived' }
 
     $project = (Split-Path -Leaf $wt.Path) -like 'spaarke-wt-*' -or $wt.Branch -like 'refs/heads/work/*'
-    $minimum = if ($project) { $ProjectMinIdleDays } else { $MinIdleDays }
+    $minimum = if ($project) { [Math]::Max($MinIdleDays, $ProjectMinIdleDays) } else { $MinIdleDays }
     $newest = Get-ReflogTime $wt.Path
     $idle = Get-IdleDays $newest
     if ($idle -ge $minimum) {                                # a recent reflog entry settles it without starting git

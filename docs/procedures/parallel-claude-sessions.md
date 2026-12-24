@@ -487,8 +487,8 @@ folder (your own included), or a folder another session created. If the script r
 Two things back this up:
 
 - **Reminder.** The hook `scripts/quality/session-worktrees.py` notes which session ran `git worktree add` and lists that
-  session's merged worktrees still on disk at session start, on a prompt (each at most every 4 hours), and after a fetch or
-  merge. It never deletes. It misses worktrees added by a script file or through a variable that holds the whole path, and
+  session's merged worktrees still on disk at session start, and on a prompt or after a fetch or merge (there
+  each at most every 4 hours). It never deletes. It misses worktrees added by a script file or through a variable whose value the command does not show, and
   squash merges. Tests: `scripts/quality/tests/test_session_worktrees.py`.
 - **Safety net.** `scripts/worktree/Clean-DevMachine.ps1` runs from a Windows scheduled task. It removes merged, clean,
   unused worktrees idle for 3 days (14 for a project's worktree), and never the home folder of a Claude desktop session that

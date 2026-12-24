@@ -274,6 +274,21 @@ Describe 'Clean-DevMachine.ps1 recent activity on an old commit' {
     AfterAll { Remove-Fixture $script:F }
 
     It 'keeps it' { Test-Reported $script:R $script:Fresh 'active 0 day' }
+
+    It 'keeps it when it has no reflog, because it was added today' {
+        Remove-Item -LiteralPath "$($script:F.Main)\.git\worktrees\checkedout-today\logs\HEAD"
+        Test-Reported (Invoke-Clean $script:F -MinIdleDays 14) $script:Fresh 'active 0 day'
+    }
+
+    It 'waits 3 days by default and 14 for a project worktree, or longer when -MinIdleDays is longer' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile($script:Script, [ref]$null, [ref]$null)
+        $default = @{}
+        foreach ($p in $ast.ParamBlock.Parameters) { $default[$p.Name.VariablePath.UserPath] = "$($p.DefaultValue)" }
+        $default.MinIdleDays | Should -Be '3'
+        $default.ProjectMinIdleDays | Should -Be '14'
+        $project = New-Worktree $script:F 'spaarke-wt-x'
+        Test-Reported (Invoke-Clean $script:F -MinIdleDays 60 -More '-ProjectMinIdleDays', '0') $project 'active 0 day\(s\) ago \(< 60\)'
+    }
 }
 
 Describe 'Clean-DevMachine.ps1 project worktrees wait longer' {
@@ -350,19 +365,30 @@ Describe 'Clean-DevMachine.ps1 unreadable session records' {
         $script:F = New-Fixture
         $script:Done = New-Worktree $script:F 'done'
         $script:Record = "$($script:F.Sessions)\account\org\local_main.json"
+        # a healthy record beside the bad one: the bad one alone must stop the run
+        Add-Session $script:F 'healthy' @{ cwd = $script:F.Main; isArchived = $false }
+        # app files that are not sessions carry no isArchived and must not stop it
+        Add-File "$($script:F.Sessions)\waiting-input\local_x.json" '{"v":1,"entries":[]}'
         $script:Good = Get-Content -LiteralPath $script:Record -Raw
     }
     AfterAll { Remove-Fixture $script:F }
 
     It 'keeps every worktree and exits 1: <name>' -ForEach @(
-        @{ name = 'broken file'; text = '{"cwd": ' }
-        @{ name = 'renamed fields'; text = '{"folder": "C:\\x"}' }
-        @{ name = 'no records'; text = $null }) {
-        if ($null -eq $text) { Remove-Item -LiteralPath $script:Record } else { Set-Content -LiteralPath $script:Record -Value $text }
+        @{ name = 'broken file'; text = '{"cwd": '; why = 'cannot read local_main' }
+        @{ name = 'renamed folder field'; text = '{"folder":"C:/x","isArchived":false}'; why = 'no folder in local_main' }
+        @{ name = 'not a record'; text = '[]'; why = 'unexpected content in local_main' }) {
+        Set-Content -LiteralPath $script:Record -Value $text
         $r = Invoke-Clean $script:F
         $r.Code | Should -Be 1 -Because $r.Out
-        $r.Out | Should -Match 'WORKTREES SKIPPED: cannot tell which folders are home'
+        $r.Out | Should -Match "WORKTREES SKIPPED: cannot tell which folders are home to a Claude session: $why"
         Test-Reported $r $script:Done 'cannot tell which folders are home'
+    }
+
+    It 'keeps every worktree and exits 1 when there are no records at all' {
+        New-Item -ItemType Directory -Path "$($script:F.Root)\empty" | Out-Null
+        $r = Invoke-Clean $script:F -More '-SessionRoot', "$($script:F.Root)\empty"
+        $r.Code | Should -Be 1 -Because $r.Out
+        Test-Reported $r $script:Done 'cannot tell which folders are home to a Claude session: no session records found'
     }
 
     It 'removes it once the records are readable again' {

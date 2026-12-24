@@ -9,13 +9,14 @@ Which session created a worktree. Git does not record it, so this hook does: aft
 contains `git ... worktree add` it writes the session id to `spaarke-session.json` in the worktree's git admin folder
 (<common>/worktrees/<name>/), which git deletes together with the worktree. A worktree is claimed only when
   - it has no owner yet, was added in the last CLAIM_WINDOW_SECONDS, and is not a home folder the desktop app made, and
-  - the command names it: its full path, its last two path parts, or its folder name when that is 4+ characters.
+  - it is the path argument of that `worktree add`: the same path, or, when the argument starts with a variable or the
+    shell had changed folder, the only such worktree whose path ends in the rest of it (one short name is not enough).
 Anything else stays unclaimed and is never listed. Not claimed: a worktree added by a script file, in a background
-command that had not finished, or through a variable holding the whole path. The nightly cleanup
+command that had not finished, or through a variable whose value the command does not show. The nightly cleanup
 (scripts/worktree/Clean-DevMachine.ps1) is the net for those. A session id is kept on resume and shared by sub-agents.
 
 What is listed: an owned worktree whose HEAD is exactly the commit a merge on origin/master brought in, that is, the
-head its pull request merged at. A worktree with no work of its own, or with commits made after the merge, is not
+head its pull request merged at (a review checkout of that head included). A worktree still on a master commit, or with commits made after the merge, is not
 listed; nor is a squash-merged branch, which local refs cannot show. Never listed: the session's own folder, a locked worktree,
 a project's long-lived worktree (folder `spaarke-wt-*` or branch `work/*`).
 
@@ -52,11 +53,14 @@ def read(path):
         return ""
 
 
-def norm(path):
+def to_native(path):
+    """Git Bash spells C:\\x as /c/x."""
     m = re.match(r"^/([a-zA-Z])(/.*)?$", path) if os.name == "nt" else None
-    if m:
-        path = f"{m.group(1)}:{m.group(2) or '/'}"
-    return os.path.normcase(os.path.abspath(path))
+    return f"{m.group(1)}:{m.group(2) or '/'}" if m else path
+
+
+def norm(path):
+    return os.path.normcase(os.path.abspath(to_native(path)))
 
 
 def under(child, parent):
@@ -109,20 +113,45 @@ def save_owner(admin, data):
         pass
 
 
-def names(command, path):
-    """True when the command text names this worktree folder."""
-    text = command.replace("\\", "/").lower()
-    full = path.replace("\\", "/").lower()
-    parts = [p for p in full.split("/") if p]
-    spellings = [full, "/".join(parts[-2:])]
-    if re.match(r"^[a-z]:/", full):
-        spellings.append("/" + full[0] + full[2:])
-    if len(parts[-1]) >= 4:
-        spellings.append(parts[-1])
-    return any(re.search(r"(?<![\w.-])" + re.escape(s) + r"(?![\w-]|\.\w)", text) for s in spellings)
+def added_paths(command):
+    """The path argument of every `git worktree add` in the command, as written."""
+    for m in WORKTREE_ADD.finditer(command):
+        rest = re.split(r"[;&|\n)]", command[m.end():], maxsplit=1)[0]
+        tokens = iter(re.findall(r"\"[^\"]*\"|'[^']*'|\S+", rest))
+        for token in tokens:
+            if token in ("-b", "-B", "--reason"):
+                next(tokens, None)
+            elif not token.startswith("-"):
+                yield token.strip("\"'")
+                break
 
 
-def claim(common, command, session, now):
+def pick(written, command, cwd, candidates):
+    """The one candidate path that `written` names, or None. candidates: normalized absolute paths."""
+    whole = re.fullmatch(r"\$\{?(\w+)\}?", written)
+    if whole:  # wt=C:/x; git worktree add $wt
+        value = re.search(r"(?<!\w)" + whole[1] + r"\s*=\s*(\"[^\"$]+\"|'[^']+'|[^\s;&|\"'$]+)", command)
+        if not value:
+            return None
+        written = value[1].strip("\"'")
+    written = written.replace("\\", "/")
+    if "$" not in written:
+        exact = norm(os.path.join(cwd, to_native(os.path.expanduser(written))))
+        if exact in candidates:
+            return exact
+        if os.path.isabs(to_native(written)):
+            return None
+    tail = re.sub(r"^(?:.*\$(?:\{[^}]*\}|[\w:.]+)|\.{1,2}(?=/))", "", written)   # drop up to the last variable
+    tail = re.sub(r"^(?:/?\.{1,2}(?=/))+", "", tail).strip("/")
+    if "$" in tail or ("/" not in tail and len(tail) < 4):
+        return None
+    ending = os.path.normcase("/" + tail).replace("/", os.sep)
+    fits = [c for c in candidates if c.endswith(ending)]
+    return fits[0] if len(fits) == 1 else None
+
+
+def claim(common, command, cwd, session, now):
+    recent = {}
     for admin in admin_dirs(common):
         if os.path.exists(os.path.join(admin, MARKER)) or os.path.exists(os.path.join(admin, APP_MARKER)):
             continue
@@ -131,7 +160,12 @@ def claim(common, command, session, now):
         except OSError:
             continue
         path = worktree_path(admin)
-        if now - added <= CLAIM_WINDOW_SECONDS and path and names(command, path):
+        if path and now - added <= CLAIM_WINDOW_SECONDS:
+            recent[norm(path)] = (admin, path)
+    for written in added_paths(command):
+        hit = pick(written, command, cwd, list(recent))
+        if hit:
+            admin, path = recent.pop(hit)
             save_owner(admin, {"session": session, "path": path, "claimedAt": int(now)})
 
 
@@ -206,7 +240,7 @@ def main():
         return
     if event == "PostToolUse":
         if adds:
-            claim(common, command, session, now)
+            claim(common, command, cwd, session, now)
         if not moved:
             return
     homes = [norm(p) for p in (cwd, os.environ.get("CLAUDE_PROJECT_DIR")) if p]
