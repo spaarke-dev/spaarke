@@ -29,18 +29,22 @@
 #   47271261212   5,176 /   435 / 128 min / 7.0 s   (before the full-path fix in run-stryker.sh)
 #   47142672987   3,728 /   293 /  74 min / 22 s    (mostly static mutants, which run every test)
 #   51314765693   4,244 / 1,314 /  35 min / over 7 s (cancelled at 190 min)
+#   51508916245   4,319 /    70 /  35 min / 5 s
+#   51508916245   4,087 /   217 /  45 min / over 15 s (cancelled at 100 min; a static table)
 #   - 250 code lines per file: 0.4 to 1.4 mutants per code line gives 100 to 350 mutants, so
-#     about 40 min at 7 s. With 35 min of setup that fits 100 min. A slower file fails once,
-#     then runs with half the lines, and half again. One method is never cut: the two of about
-#     417 code lines may not fit, and then the alert stays open and says so.
+#     about 40 min at 7 s. With 35 to 45 min of setup that fits 100 min. A slower file fails
+#     once, then runs with half the lines and 200 min, and half the lines again. One member is
+#     never cut: the two methods of about 417 code lines may not fit even then, and the alert
+#     then stays open and says so.
 #   - 100 min per job, 3 at a time, 6 files a night: two waves from 09:30 UTC end before
 #     13:00 UTC, the end of the quiet window (ci-self-hosting-r1 FR-05), and leave runners free
 #     for pull requests. 20 of the 28 days with a change from 2026-11-10 to 2026-12-23
-#     touched 5 files or fewer; the rest carries over.
+#     touched 5 files or fewer; the rest carries over. Retries run last, so only a slow one can
+#     end after 13:00: at 14:30 at the latest with up to three retries, later with more.
 #
-# CARRY-OVER: files over the limit, the untested part of a capped file, and files whose job
-# failed, was cancelled or timed out, and files with survivors (tested again) are kept in this run's `mutation-state` artifact and
-# retried by the next run on the same branch. A night that never ran loses nothing: the next
+# CARRY-OVER: files over the limit, the untested part of a capped file, files whose job failed,
+# was cancelled or timed out, and files with survivors (tested again) are kept in this run's
+# `mutation-state` artifact and retried by the next run on the same branch. A night that never ran loses nothing: the next
 # one starts from the older state. An artifact needs no write permission, branch or service,
 # and unlike a cache it is not evicted.
 #
@@ -194,7 +198,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.count != '0'
     runs-on: ${{ vars.CI_SELF_HOSTED == 'true' && 'spaarke-ci' || 'ubuntu-latest' }}
-    timeout-minutes: 100  # see LIMITS above
+    timeout-minutes: ${{ matrix.minutes }}  # 100, or 200 for a retry; see LIMITS above
     strategy:
       fail-fast: false
       max-parallel: 3

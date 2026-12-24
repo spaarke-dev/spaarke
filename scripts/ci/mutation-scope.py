@@ -16,8 +16,10 @@ Cap. Stryker's `since` mode re-tests every mutant of a changed FILE, but its `mu
 character spans. A file is cut into chunks at the boundaries between its type members; only chunks holding a
 changed line are mutated, and only as many per night as `--max-code-lines` allows (at least one). The
 others stay pending. A chunk already tested is remembered by a hash of its text, so it is not repeated
-unless it changes. After a night in which a file's job gave no result, its cap is halved (and halved again), so
-a file that is slower than the cap assumes still gets through (one method is never cut, however large).
+unless it changes. After a night in which a file's job gave no result, its cap is halved (and halved again) and
+its job gets twice the time, so a file that is slower than the cap assumes still gets through. Both, because one
+member is never cut: run 51508916245 timed out on the 101-line static table of SecureChildLineage.cs, whose 217
+mutants each run all 4,087 selected tests.
 
 Survivors. A file with a surviving or uncovered mutant stays pending after all its parts are tested: the parts
 holding them are mutated again each night, after the files with untested code, until a test kills them. Otherwise
@@ -48,6 +50,7 @@ ALLOWLIST = [
 ]
 PROJECTS = [("bff", BFF, "Sprk.Bff.Api.csproj"), ("dataverse", DATAVERSE, "Spaarke.Dataverse.csproj")]
 MAX_FINDINGS = 40
+JOB_MINUTES = 100  # the time limit of a mutation job; twice that for a retry. See LIMITS in the workflow.
 _HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", re.M)
 
 
@@ -222,12 +225,13 @@ def plan(args):
             used += c["weight"]
         f.update(index=i, label=label, prefix=prefix, project=project, selected=picked, selected_weight=used,
                  remaining=[c["hash"] for c in f["todo"][len(picked):]],
+                 minutes=JOB_MINUTES * (2 if f["failures"] else 1),
                  spans="" if f["whole"] else "".join("{%d..%d}" % (c["a"], c["b"]) for c in sorted(picked, key=lambda c: c["a"])))
     result = {"version": 1, "head": head, "base": base, "today": args.today, "notes": notes,
               "run": tonight, "deferred": deferred}
     Path(args.out).write_text(json.dumps(result), encoding="utf8")
 
-    matrix = [{k: f[k] for k in ("index", "path", "label", "project", "prefix", "since", "spans")} | {"name": Path(f["path"]).name}
+    matrix = [{k: f[k] for k in ("index", "path", "label", "project", "prefix", "since", "spans", "minutes")} | {"name": Path(f["path"]).name}
               for f in tonight]
     if args.github_output:
         with open(args.github_output, "a", encoding="utf8") as fh:
@@ -306,7 +310,8 @@ def combine(args):
             pending.append(keep(f, failures=0, done=done, whole=False))
             rows.append((f["path"], f"❌ {sum(map(len, done.values()))} mutant(s) not killed; those parts are tested again next night"))
         else:
-            rows.append((f["path"], "✅ all changed members tested"))
+            skipped = f"; {r['uncompiled']} mutant(s) Stryker could not compile were not tested" if r.get("uncompiled") else ""
+            rows.append((f["path"], "✅ all changed members tested" + skipped))
     for f in p["deferred"]:
         pending.append(keep(f))
         rows.append((f["path"], f"⏳ deferred (waiting since {f['queued']})"))

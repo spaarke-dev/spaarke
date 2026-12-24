@@ -126,6 +126,7 @@ class SummarizeMutationReportTests(unittest.TestCase):
         self.assertEqual(self.result["left_out"], [[6, 6]])
         self.assertIn("Left for another night: 1 mutant(s)", md)
         self.assertIn("Not testable: 1 mutant(s)", md)
+        self.assertEqual(self.result["uncompiled"], 1)
 
     def test_mutants_stryker_never_ran_are_left_out_not_clean(self):
         self.run_summary([mutant(1, "Pending", 3), dict(mutant(2, "Ignored", 3), statusReason="Mutant not changed compared to target commit")],

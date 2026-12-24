@@ -134,6 +134,14 @@ class Nights(Repo):
         self.assertEqual((plan["run"], status), ([], "ok"))
         self.assertIn("No changed security file is waiting", text)
 
+    def test_mutants_that_do_not_compile_are_shown(self):
+        self.commit({DIR + "A.cs": source("A", 1)})
+        plan = self.plan()
+        f = plan["run"][0]
+        status, text = self.combine(plan, {f["path"]: self.clean(f) | {"uncompiled": 8}})
+        self.assertEqual(status, "ok")
+        self.assertIn("8 mutant(s) Stryker could not compile were not tested", text)
+
     def test_a_surviving_mutant_is_failing(self):
         self.commit({DIR + "A.cs": source("A", 1)})
         plan = self.plan()
@@ -228,14 +236,14 @@ class Nights(Repo):
         self.assertEqual((status, self.pending()), ("ok", []))
 
     # ---- jobs without a result
-    def test_cancelled_job_is_a_failure_and_is_retried_with_half_the_cap(self):
+    def test_cancelled_job_is_a_failure_and_is_retried_with_half_the_cap_and_twice_the_time(self):
         self.commit({DIR + "A.cs": source("A", 6), DIR + "B.cs": source("B", 1)})
         plan, status, text = self.night(broken=[DIR + "A.cs"], max_code_lines=24)
         self.assertEqual((status, self.pending()), ("failing", ["A.cs"]))
         self.assertIn("no result", text)
         before = next(f for f in plan["run"] if f["path"].endswith("A.cs"))["selected_weight"]
         retry = self.plan(max_code_lines=24)["run"][0]
-        self.assertEqual(retry["failures"], 1)
+        self.assertEqual((retry["failures"], retry["minutes"], plan["run"][0]["minutes"]), (1, 200, 100))
         self.assertLessEqual(retry["selected_weight"], 12)
         self.assertGreater(before, 12)
 

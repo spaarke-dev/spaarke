@@ -9,7 +9,7 @@ or uncovered mutant with file:line, and writes:
   --out-json     the job's result for `mutation-scope.py combine`, which decides the alert:
                  `path` (--expect-path), `findings` (each counted surviving or no-coverage
                  mutant), `left_out` (first and last line of each mutant on a changed line that
-                 the `mutate` spans excluded or Stryker never ran, i.e. what this job did NOT test), `table`,
+                 the `mutate` spans excluded or Stryker never ran, i.e. what this job did NOT test), `uncompiled` (their number), `table`,
                  and `since` / `spans` as given, which identify the job the result belongs to
 
 --expect-path names the file this job mutated. A report without it is an error, not a clean result.
@@ -221,6 +221,7 @@ def main() -> int:
         "spans": args.spans,
         "findings": [{"line": f[1], "text": describe(*f)} for f in findings],
         "left_out": left_out,
+        "uncompiled": uncompiled,
         "table": "\n".join(table()),
     }), encoding="utf8")
 
