@@ -989,9 +989,15 @@ elseif ($IsIpTarget) {
     $ipList = New-IpColumnList -Columns $columnsOf -EntitySets $entitySets
 
     # Web resources: every deployed JavaScript (3) and HTML (1) one, and by column name the libraries the tables' forms load.
+    # A managed Microsoft file (solution msdynce_KnowledgeManagementFeatures) whose stored content is empty; it writes nothing. Exactly this name,
+    # managed and read as an empty text: any other one without content fails.
+    $emptyByMicrosoft = 'cc_MscrmControls.KbEditorControl.KbEditorControl/libs/Preview/browserPreivewFrame.html'
     $scanned = 0; $hits = 0
-    foreach ($wr in @(Get-DvAll "webresourceset?`$select=name,content,webresourcetype&`$filter=webresourcetype eq 1 or webresourcetype eq 3" 25)) {
+    foreach ($wr in @(Get-DvAll "webresourceset?`$select=name,content,webresourcetype,ismanaged&`$filter=webresourcetype eq 1 or webresourcetype eq 3" 25)) {
         $scanned++
+        if ($wr.name -ceq $emptyByMicrosoft -and $wr.ismanaged -eq $true -and $wr.content -is [string] -and $wr.content.Length -eq 0) {
+            Report 'INFO' "(p4) web resource '$emptyByMicrosoft' is a managed Microsoft file with empty content; it writes nothing"; continue
+        }
         if (-not $wr.content) { $hits++; Report 'FAIL' "(p4) web resource '$($wr.name)' was read without content, so it is not known what it writes"; continue }
         $text = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($wr.content))
         $writes = @(Find-IpClientWrite -Text $text -List $ipList -NavigationNames $navigationNames | ForEach-Object { "$($_.Table) ($($_.Shape): $($_.Detail))" })
