@@ -43,7 +43,7 @@ Panel rollback: see the deploy log.
 |---|---|
 | uac-r2 (access review) | AGREE at the exact SHA, once Router says "pass" |
 | ebilling, field-mapping, data-onboarding, intake, contracts-r2, word-add-in, messaging, ontology, ai-consolidation; provisioning (standing) | OK, most once CI is green. intake: BFF only; the owner's NDA test may run on 98 or 99, so check for an open intake run LAST, right before the restart; send BEFORE and LIVE |
-| rules-engine (whole project) | waiting |
+| rules-engine (whole project) | OK; nothing reads the missing reminder table while the switch is off. Leave unchanged: `Rules:Extraction`, `Rules:OfficeNotice`, `Rules:Facts:SyntheticPortfolio`, `Rules:Facts:IpAdapterEnabled` |
 
 messaging tells me before it starts its #4501 check: no restart from then until its result.
 
